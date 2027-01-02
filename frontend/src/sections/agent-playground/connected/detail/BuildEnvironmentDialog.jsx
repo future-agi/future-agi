@@ -27,8 +27,8 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
-  agentDetailQueryKey,
   pollWhileChecking,
+  refreshAfterAgentEnvironmentBuild,
   toVersion,
   useAgentDetail,
   useAgentVersion,
@@ -43,6 +43,12 @@ import {
   createHarnessJob,
   harnessIdempotencyKey,
 } from "src/api/harness/harness";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MAX_SCENARIO_COUNT } from "src/pages/dashboard/harness/requestMapper";
@@ -51,7 +57,8 @@ import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/fo
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
-import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
+import { takeReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
+import { AGENT_PROMPT_MAX_CHARS } from "src/api/agents/agentConstants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
@@ -72,7 +79,7 @@ import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import {
   missingChoiceText,
   normaliseChoices,
-} from "src/sections/agent-playground/connect/envChoices";
+} from "src/sections/common/agents/envChoices";
 
 const DEFAULT_SCENARIO_COUNT = 10;
 const DEFAULT_PARALLELISM = 1;
@@ -175,7 +182,7 @@ function PreflightCard({
       >
         <Iconify
           icon="solar:danger-triangle-bold"
-          width={16}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0 }}
         />
         <Typography
@@ -297,7 +304,7 @@ function PreflightCard({
         ) : (
           <Iconify
             icon={headerIcon}
-            width={16}
+            width={14}
             sx={{ color: headerColor, flexShrink: 0 }}
           />
         )}
@@ -312,7 +319,7 @@ function PreflightCard({
           color="inherit"
           disabled={Boolean(isRefreshing ?? preflight.isFetching)}
           onClick={() => (onRerun ? onRerun() : preflight.refetch?.())}
-          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           Re-run
@@ -373,12 +380,27 @@ PreflightCard.propTypes = {
   confirmReady: PropTypes.bool,
 };
 
+// Append "environment" unless the base name already ends with that word.
+export function defaultEnvironmentName(agentName) {
+  const base = String(agentName ?? "").trim();
+  if (!base) return "Environment";
+  return /(?:^|[\s_-])environment$/i.test(base) ? base : `${base} environment`;
+}
+
 /**
  * Build an environment from this agent: name it, describe what it should test,
  * pick a checked version and starting scenario count, attach files or a
- * Knowledge Base, review preflight, and build.
+ * Knowledge Base, review preflight, and build. A page that opens it for a
+ * purpose fills in what to test (`initialTestFocus`) and is told the
+ * environment's id once its build starts (`onBuilding`).
  */
-export default function BuildEnvironmentDialog({ agent, open, onClose }) {
+export default function BuildEnvironmentDialog({
+  agent,
+  open,
+  onClose,
+  initialTestFocus = "",
+  onBuilding,
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const reduceMotion = usePrefersReducedMotion();
@@ -417,10 +439,38 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(open && agent.id),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+      (!event.agent_definition_id ||
+        event.agent_definition_id === String(agent.id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-definition-versions", agent.id],
+      });
+    },
+  });
   // Polls while a version is checked, so one that passes becomes pickable.
   const list = useAgentDefinitionVersions({
     selectedAgentId: agent.id,
-    refetchInterval: pollWhileChecking,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    // A version another page read as being checked may have passed since: the
+    // event that said so reached nobody here, and no other one comes.
+    refetchOnMount: (queryState) =>
+      pollWhileChecking(queryState) ? "always" : true,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const baseMs = pollWhileChecking(queryState);
+      // With the socket up too: when another environment ends its reading of a
+      // version, the update names that environment, not this agent.
+      if (connected && baseMs !== false) return baseMs;
+      return fallbackRefetchInterval(queryState, {
+        active: baseMs !== false,
+        baseMs: baseMs || MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
   const allVersions = useMemo(
     () =>
@@ -441,13 +491,13 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     return newest?.check === "pending" ? newest : null;
   }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
-  const [name, setName] = useState(`${agent.name} environment`);
+  const [name, setName] = useState(() => defaultEnvironmentName(agent.name));
   const [scenarioText, setScenarioText] = useState(
     String(DEFAULT_SCENARIO_COUNT),
   );
   const scenarioCount = scenarioCountOf(scenarioText);
   const sources = useBuildSources();
-  const [testFocus, setTestFocus] = useState("");
+  const [testFocus, setTestFocus] = useState(initialTestFocus);
   const [building, setBuilding] = useState(false);
   const inFlight = useRef(false);
   const buildKey = useRef(null);
@@ -776,9 +826,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         }),
         buildKey.current,
       );
-      queryClient.invalidateQueries({
-        queryKey: agentDetailQueryKey(agent.id),
-      });
+      refreshAfterAgentEnvironmentBuild(queryClient, agent.id);
+      onBuilding?.(dto.job.job_id);
+      takeReturnToTopic(dto.job.job_id);
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
@@ -1129,4 +1179,6 @@ BuildEnvironmentDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  initialTestFocus: PropTypes.string,
+  onBuilding: PropTypes.func,
 };

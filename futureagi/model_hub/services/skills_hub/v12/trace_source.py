@@ -175,7 +175,8 @@ def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
     ref = normalize_trace_ref(trace_ref)
     project = authorize_trace_source(principal=principal, trace_ref=ref)
     stamp = datetime.fromisoformat(ref["start_time"])
-    result = V2AnalyticsQueryService().execute_ch_query(
+    analytics = V2AnalyticsQueryService()
+    result = analytics.execute_ch_query(
         """SELECT toString(project_id) AS project_id, trace_id, id,
             observation_type, service_name, start_time, toString(_version) AS _version,
             is_deleted, input, output, attributes_extra AS span_attributes,
@@ -211,7 +212,7 @@ def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
             "The source span is unavailable or physically ambiguous.",
             status=422,
         )
-    row = result.data[0]
+    row = dict(result.data[0])
     actual_time = row.get("start_time")
     if isinstance(actual_time, datetime) and timezone.is_naive(actual_time):
         actual_time = actual_time.replace(tzinfo=UTC)

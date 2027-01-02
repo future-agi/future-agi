@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "quickbooks"
-version: "1.0.0"
+version: "1.1.0"
 name: "QuickBooks Online"
 description: "Query invoices, customers, bills, and Profit & Loss statements via Intuit QuickBooks Online."
 vendor:

@@ -16,6 +16,7 @@ import { diffArrays } from "diff";
 import { fmtCost } from "src/sections/common/format/fmt";
 import { provenanceOf } from "./provenanceModel";
 import { mcpEnvSecrets } from "src/sections/common/RunSources/endpoint/requestModel";
+import { withRecordedTarget } from "src/sections/common/RunSettings/targetLinks";
 
 /** Every axis, in chip order (R4-SPEC D7; `model` = the main model, `models` = the others). */
 export const AXES = Object.freeze([
@@ -62,8 +63,65 @@ const MINUS = "−"; // U+2212, as in the spec labels
 
 const isRunLike = (x) =>
   x && typeof x === "object" && ("run_id" in x || "config" in x);
-/** A config from a run (its `.config`) or a config passed directly. */
-const configOf = (x) => (isRunLike(x) ? x.config ?? null : x ?? null);
+
+const recordedPromptOf = (run) => {
+  const r = withRecordedTarget(run);
+  const t = r?.target;
+  if (r?.target_type !== "prompt" || !t) return null;
+  if (
+    !t.prompt_id &&
+    !t.prompt_name &&
+    !t.prompt_version_id &&
+    !t.prompt_version_name
+  )
+    return null;
+  return {
+    id: t.prompt_id ?? null,
+    name: t.prompt_name ?? null,
+    version: t.prompt_version_name ?? null,
+    version_id: t.prompt_version_id ?? null,
+  };
+};
+
+const recordedAgentOf = (run) => {
+  const r = withRecordedTarget(run);
+  const t = r?.target;
+  if (r?.target_type !== "agent" || !t) return null;
+  if (!t.graph_id && !t.graph_name && !t.version_id && !t.version_name)
+    return null;
+  return {
+    graph_id: t.graph_id ?? null,
+    name: t.graph_name ?? null,
+    version: t.version_name ?? null,
+    version_id: t.version_id ?? null,
+  };
+};
+
+/** A config from a run (enriched with `recorded_target`) or a bare config. */
+export function resolvedConfigOf(x) {
+  if (!isRunLike(x)) return x ?? null;
+  const base = x.config ?? null;
+  if (!base) return null;
+  const prompt = !base.prompt ? recordedPromptOf(x) : null;
+  const agent = recordedAgentOf(x);
+  if (!prompt && !agent) return base;
+  return {
+    ...base,
+    ...(prompt ? { prompt } : null),
+    ...(agent
+      ? {
+          agent: {
+            ...agent,
+            ...(base.agent ?? {}),
+            name: base.agent?.name ?? agent.name,
+            version: base.agent?.version ?? agent.version,
+          },
+        }
+      : null),
+  };
+}
+
+const configOf = resolvedConfigOf;
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const text = (v) =>
@@ -129,10 +187,22 @@ function promptChips(a, b) {
   const sameText =
     (pa?.text_hash && pb?.text_hash && pa.text_hash === pb.text_hash) ||
     promptText(pa) === promptText(pb);
-  if (pa?.id === pb?.id && pa?.version === pb?.version && sameText) return [];
+  const sameVersionId =
+    !pa?.version_id || !pb?.version_id || pa.version_id === pb.version_id;
+  if (
+    pa?.id === pb?.id &&
+    pa?.version === pb?.version &&
+    sameVersionId &&
+    sameText
+  )
+    return [];
   const sameName = (pa?.name ?? null) === (pb?.name ?? null);
   const side = (p) =>
-    p ? (sameName ? text(p.version) : `${p.name} ${p.version}`) : "none";
+    p
+      ? sameName
+        ? text(p.version)
+        : [p.name, p.version].filter(Boolean).join(" ") || text(p.version)
+      : "none";
   const stats = wordStats(promptText(pa), promptText(pb));
   const changedWords = stats.plus + stats.minus > 0;
   let label = `prompt ${side(pa)}${ARROW}${side(pb)}`;
@@ -156,9 +226,12 @@ function provOf(c) {
   return provCache.get(c);
 }
 
+/** A config's own model: the server's run list names it `model.name`. */
+export const namedModelOf = (c) => c?.model?.id ?? c?.model?.name;
+
 /** The run's main model: R2 `model.id` / harness model, else R4 `models` main, voice LLM, agent's first node. */
 const modelOf = (c) =>
-  c?.model?.id ??
+  namedModelOf(c) ??
   c?.harness?.model ??
   c?.voice?.llm?.model ??
   provOf(c)?.models?.find((m) => m.role === "main")?.id ??

@@ -22,8 +22,9 @@ import {
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
   MOVE_PROJECT_WARNING,
@@ -34,11 +35,19 @@ import {
 } from "./autoTracerCatalog";
 import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
+import { LineSkeleton } from "./bits";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
-import ObserveProjectPicker from "./ObserveProjectPicker";
+import ObserveProjectPicker from "src/sections/common/agents/ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 const NEXT_STEPS_HIDDEN_PREFIX = "agent.nextSteps.hidden.";
+
+const ENDED_UNBUILT = new Set([
+  ENV_STATUS.FAILED,
+  ENV_STATUS.CANCELLED,
+  ENV_STATUS.EXPIRED,
+  ENV_STATUS.SOURCE_FAILED,
+]);
 
 const readHidden = (agentId) => {
   if (!agentId) return false;
@@ -154,7 +163,7 @@ export function ConnectTracesDrawer({
           {DRAWER_TITLE[mode]}
         </Typography>
         <IconButton size="small" onClick={close} aria-label="Close">
-          <Iconify icon="solar:close-circle-linear" width={20} />
+          <Iconify icon="solar:close-circle-linear" width={18} />
         </IconButton>
       </Stack>
       <Box sx={{ px: 3, py: 3, flex: 1, overflowY: "auto" }}>
@@ -301,7 +310,7 @@ function PathCell({
             spacing={0.25}
             sx={{ color: "text.secondary" }}
           >
-            <Iconify icon="solar:check-circle-linear" width={14} />
+            <Iconify icon="solar:check-circle-linear" width={13} />
             <Typography sx={{ typography: "s2", color: "inherit" }}>
               Done
             </Typography>
@@ -393,7 +402,9 @@ const CONFIRM = {
  *   steps, while Build environment is enabled right away.
  * - Linked agents can hide Next steps (stored in localStorage) and can build
  *   an environment immediately, even while waiting for the first trace.
- * - Supports `?setup=tracing` to auto-open inline Set up tracing.
+ * - Supports `?setup=tracing` to auto-open inline Set up tracing, and
+ *   `?setup=project` the choice of its project, also where it has one, on the
+ *   one `projectId` and `projectName` say.
  */
 export default function AgentNextSteps({ agent }) {
   const navigate = useNavigate();
@@ -402,7 +413,8 @@ export default function AgentNextSteps({ agent }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const managed = Boolean(agent?.managedByEnvironment);
-  const canEditRole = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const canEditRole =
+    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const canEdit = canEditRole && !managed;
   const denied = (action) =>
     managed
@@ -411,8 +423,10 @@ export default function AgentNextSteps({ agent }) {
         ? ""
         : `You don't have permission to ${action}.`;
 
-  const setupRequested = searchParams.get("setup") === "tracing";
+  const setup = searchParams.get("setup");
+  const setupRequested = setup === "tracing" || setup === "project";
   const [panelMode, setPanelMode] = useState(null);
+  const [askedProject, setAskedProject] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [hidden, setHidden] = useState(() => readHidden(agent.id));
 
@@ -436,8 +450,16 @@ export default function AgentNextSteps({ agent }) {
         ? Boolean(agent.observabilityEnabled)
         : project.hasTraces !== false));
   const provider = agent.source ?? agent.provider;
+  const envLoading = environments.isLoading;
   const envs = environments.data ?? [];
-  const envDone = agent.environmentCount > 0;
+  // A list that could not be read: go by the agent's own count.
+  const envDone = environments.data
+    ? envs.some((e) => e.status === ENV_STATUS.READY || e.lastRun)
+    : !envLoading && agent.environmentCount > 0;
+  const envCount = envDone
+    ? 0
+    : envs.filter((e) => !ENDED_UNBUILT.has(e.status)).length;
+  const envPending = envCount > 0;
   const busy = link.isPending || observability.isPending;
 
   useEffect(() => {
@@ -449,15 +471,20 @@ export default function AgentNextSteps({ agent }) {
     setHidden(false);
     if (isPhone) {
       setPanelMode(null);
-    } else if (!project) {
+    } else if (!project || setup === "project") {
       setPanelMode("link");
     } else if (!isHosted) {
       setPanelMode("setup");
     }
+    const id = searchParams.get("projectId");
+    setAskedProject(
+      id ? { id, name: searchParams.get("projectName") || id } : null,
+    );
     const next = new URLSearchParams(searchParams);
-    next.delete("setup");
+    ["setup", "projectId", "projectName"].forEach((key) => next.delete(key));
     setSearchParams(next, { replace: true });
   }, [
+    setup,
     setupRequested,
     project,
     isHosted,
@@ -690,31 +717,50 @@ export default function AgentNextSteps({ agent }) {
 
   // One primary button for the whole card: the first undone step with an action.
   const primaryStep =
-    !tracesDone && traces?.action ? "traces" : !envDone ? "environment" : null;
+    !tracesDone && traces?.action
+      ? "traces"
+      : !envLoading && !envDone && !envPending
+        ? "environment"
+        : null;
 
-  const environment = envDone
+  const viewEnvironments = () =>
+    navigate(`${agentDetailPath(agent.id, "environments")}${search}`);
+
+  const environment = envLoading
     ? {
-        title: envs.length
-          ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
-          : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
-        body: "Environment · scenarios run against simulated tools, data and callers",
-        action: {
-          label: "View environments",
-          onClick: () =>
-            navigate(`${agentDetailPath(agent.id, "environments")}${search}`),
-        },
-      }
-    : {
-        title: "Build an environment",
-        body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
-        actionNode: (
-          <BuildEnvironmentButton
-            agent={agent}
-            canEdit={canEditRole}
-            primary={primaryStep === "environment"}
+        title: (
+          <LineSkeleton
+            data-testid="next-step-environment-loading"
+            sx={{ width: "40%" }}
           />
         ),
-      };
+        body: <LineSkeleton sx={{ width: "80%" }} />,
+      }
+    : envPending
+      ? {
+          title: `${envCount} environment${envCount === 1 ? "" : "s"} not ready yet`,
+          body: `Environment · approve or finish building ${envCount === 1 ? "it" : "them"} before scenarios can run`,
+          action: { label: "Review environments", onClick: viewEnvironments },
+        }
+      : envDone
+        ? {
+            title: envs.length
+              ? `${envs[0].name}${envs.length > 1 ? ` +${envs.length - 1} more` : ""}`
+              : `${agent.environmentCount} environment${agent.environmentCount === 1 ? "" : "s"}`,
+            body: "Environment · scenarios run against simulated tools, data and callers",
+            action: { label: "View environments", onClick: viewEnvironments },
+          }
+        : {
+            title: "Build an environment",
+            body: "Run scenarios against simulated tools, data and callers, and let Epoch try fixes.",
+            actionNode: (
+              <BuildEnvironmentButton
+                agent={agent}
+                canEdit={canEditRole}
+                primary={primaryStep === "environment"}
+              />
+            ),
+          };
 
   const copy = confirming && CONFIRM[confirming];
 
@@ -793,7 +839,7 @@ export default function AgentNextSteps({ agent }) {
           <Stack direction="row" alignItems="center" spacing={1.25}>
             <Iconify
               icon="solar:graph-new-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -866,8 +912,12 @@ export default function AgentNextSteps({ agent }) {
           agent={agent}
           mode={panelMode}
           canEdit={canEdit}
+          askedProject={askedProject}
           onModeChange={setPanelMode}
-          onClose={() => setPanelMode(null)}
+          onClose={() => {
+            setPanelMode(null);
+            setAskedProject(null);
+          }}
         />
       )}
 

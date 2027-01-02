@@ -93,11 +93,32 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 	}
 	var rejected []routing.AutoRejection
 	endpoints := map[string]*catalog.Endpoint{}
+	bundleTier := catalog.BundleTier(rc.Metadata[metaBundleTier])
+	bundlePromo := rc.Metadata[metaBundlePromo] == "true"
+	var bundlePol catalog.BundleTierPolicy
+	hasBundlePol := false
+	if bundleTier != "" && h.bundlePolicies != nil {
+		if pol, err := h.bundlePolicies.Policy(bundleTier, bundlePromo, 0); err == nil {
+			bundlePol = pol
+			hasBundlePol = true
+		}
+	}
 	kept := pool[:0]
 	for i, c := range pool {
 		model := c.Model
 		if upstream, ok := sentAs[i]; ok {
 			model = upstream
+		}
+		if bundleTier != "" {
+			spec, known := catalog.ClassifyBundleModel(model)
+			if !hasBundlePol || !known || !bundlePol.AllowsModel(spec) {
+				rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: "bundle_tier_excluded"})
+				continue
+			}
+			if !bundlePol.AllowsFrontier() && routing.IsProprietaryProvider(c.ProviderID, "") {
+				rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: "bundle_proprietary_excluded"})
+				continue
+			}
 		}
 		if rc.Routing.ComputerUse.Required {
 			h.observeHookAt(hookCheckEligibility, rc, c.ProviderID, model)
@@ -129,6 +150,8 @@ func (h *Handlers) buildAutoPoolForComputerUse(ctx context.Context, rc *models.R
 			rejected = append(rejected, routing.AutoRejection{Model: c.Model, Reason: v.Code})
 			continue
 		}
+		c.Ended = h.mayBeGone(orgCfg, c.ProviderID, model)
+		c.OnlyAlone = len(listed) == 0 && h.autoOnlyWhenNamed(orgCfg, c.ProviderID, c.Model)
 		kept = append(kept, c)
 	}
 	return h.chooseManagedSourcesWithEndpoints(rc, orgCfg, kept, endpoints), rejected
@@ -170,7 +193,7 @@ func (h *Handlers) listedAutoCandidates(ctx context.Context, rc *models.RequestC
 func (h *Handlers) listedAutoPool(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, listed []string) (pool []routing.AutoCandidate, sentAs map[int]string) {
 	orgID := rc.Metadata["org_id"]
 	for _, m := range listed {
-		if p, providerID, host, _ := h.orgProviderFor(orgID, orgCfg, m, rc.Flags.AdmissionDryRun != nil); providerID != "" {
+		if p, providerID, host, _ := h.orgProviderFor(rc, orgID, orgCfg, m, rc.Flags.AdmissionDryRun != nil); providerID != "" {
 			// The org's own provider is sent the id it registered
 			// (orgModelFor), on which the candidate is described (as the org
 			// sees it: autoCandidateFor) and judged, as a provider-prefixed
@@ -273,7 +296,9 @@ func (h *Handlers) modelInfoFor(orgCfg *tenant.OrgConfig, providerID, model stri
 	return info
 }
 
-// baseModelInfo is modelInfoFor before the org's view.
+// baseModelInfo is modelInfoFor before the org's view. A model the table lists
+// no price for under providerID (OpenAI's newest on Azure, Claude on OpenRouter)
+// has its vendor's list price here, so an own key of that provider can serve it.
 func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 	if m, ok := h.catalog.Load().Get(providerID, model); ok {
 		if m.DynamicPrice {
@@ -281,8 +306,10 @@ func (h *Handlers) baseModelInfo(providerID, model string) *modeldb.ModelInfo {
 		}
 		return m.ModelInfo(providerID+"/"+model, providerID)
 	}
-	if info, ok := h.ModelDB().ForProvider(providerID, model); ok {
-		return info
+	if db := h.ModelDB(); db != nil {
+		if info, ok := db.OnTable(h.ConfigPriceTable(providerID)).ForProvider(providerID, model); ok {
+			return info
+		}
 	}
 	return nil
 }
@@ -327,18 +354,24 @@ func (h *Handlers) chooseManagedSources(rc *models.RequestContext, orgCfg *tenan
 }
 
 func (h *Handlers) chooseManagedSourcesWithEndpoints(rc *models.RequestContext, orgCfg *tenant.OrgConfig, pool []routing.AutoCandidate, endpoints map[string]*catalog.Endpoint) []routing.AutoCandidate {
-	byModel := map[string][]int{}
+	// A source whose vendor ended the model is not weighed against one that has it.
+	type offer struct {
+		model string
+		ended bool
+	}
+	byModel := map[offer][]int{}
 	for i, c := range pool {
 		if h.registry.IsManaged(c.ProviderID) && !orgHasCredentials(orgCfg, c.ProviderID) {
-			byModel[c.Model] = append(byModel[c.Model], i)
+			byModel[offer{c.Model, c.Ended}] = append(byModel[offer{c.Model, c.Ended}], i)
 		}
 	}
 	drop := map[int]bool{}
 	var choices []sourceChoice
-	for model, idx := range byModel {
+	for of, idx := range byModel {
 		if len(idx) < 2 {
 			continue
 		}
+		model := of.model
 		sources := make([]eligibility.Source, len(idx))
 		for j, i := range idx {
 			sources[j] = h.managedSource(pool[i].ProviderID, model)

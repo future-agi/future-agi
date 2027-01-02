@@ -3,10 +3,26 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
-from typing import TypedDict
+from collections.abc import Collection, Iterable, Mapping
+from typing import Any, TypedDict
 
-from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Value, When
+from django.contrib.postgres.fields import ArrayField
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Count,
+    Exists,
+    F,
+    Field,
+    Func,
+    JSONField,
+    OuterRef,
+    Q,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 
@@ -15,13 +31,21 @@ from simulate.models import (
     CallExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    SimulateEvalConfig,
     TestExecution,
 )
+from simulate.services.run_results_v3 import _call_verdict
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
     HARNESS_ERROR,
     SKIPPED_HARNESS_STATUSES,
+    LiveEval,
+    judged_by_required_evals,
+    live_eval_specs_by_run_test,
+    required_eval_rule_on,
 )
+from simulate.types import is_worker_subject
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 _TERMINAL = frozenset(
     {
@@ -154,12 +178,12 @@ def call_outcome_counts(
 
 
 def receipt_counts(tally: ReceiptTally) -> OutcomeCounts:
-    """The counts a hosted run is judged by: each receipt by its status, except that a passed receipt whose call has
-    no score is counted as no score rather than passed."""
+    """The counts a hosted run is judged by: each receipt by its graded outcome (`receipt_outcome_expressions`
+    already counts a passed or failed receipt whose call has no score as no score)."""
     by_status = tally["by_status"]
     no_score = tally["no_score_by_status"]
     return {
-        "passed": by_status.get("passed", 0) - no_score.get("passed", 0),
+        "passed": by_status.get("passed", 0),
         "failed": by_status.get("failed", 0),
         "errored": by_status.get("errored", 0),
         "skipped": by_status.get("skipped", 0),
@@ -184,12 +208,8 @@ def outcome_fields(
         counts = None
     by_status = receipts["by_status"] if receipts is not None else None
     return {
-        # A passed receipt whose call has no score is not a pass, as `receipt_counts` reads it.
         "outcome_passed": (
-            receipts["by_status"].get("passed", 0)
-            - receipts["no_score_by_status"].get("passed", 0)
-            if receipts is not None
-            else None
+            by_status.get("passed", 0) if by_status is not None else None
         ),
         "outcome_failed": (
             by_status.get("failed", 0) if by_status is not None else None
@@ -212,6 +232,19 @@ def outcome_fields(
     }
 
 
+def _withheld_receipt_q() -> Q:
+    return Q(
+        **{
+            f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        }
+    ) | Q(
+        execution__isnull=True,
+        **{
+            f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        },
+    )
+
+
 def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     """Each receipt's call outcome and graded outcome, as run tallies read them.
 
@@ -219,6 +252,7 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
     the type checker see the annotated fields.
     """
+    withheld_q = _withheld_receipt_q()
     return (
         # A receipt with no execution (a registration's own call) reads its
         # registration's call.
@@ -264,12 +298,15 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
                 ),
                 then=Value("errored"),
             ),
-            # A failed receipt its call has no score for (only checks its proof
-            # never verified failed) is not the agent's failure: counted with the
-            # no-score calls, outside the pass rate.
+            # A passed or failed receipt whose call has no score is not a scored
+            # verdict: counted with the no-score calls, outside the pass rate.
             When(
-                Q(status="failed") & Q(call_outcome=NO_SCORE),
+                Q(status__in=("passed", "failed")) & Q(call_outcome=NO_SCORE),
                 then=Value(NO_SCORE),
+            ),
+            When(
+                Q(status="passed") & withheld_q,
+                then=Value("skipped"),
             ),
             default=F("status"),
             output_field=CharField(),
@@ -277,14 +314,91 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     )
 
 
-def graded_receipt_outcome(outcome: str, call_outcome: str) -> str:
-    """One receipt's outcome as ``receipt_counts`` counts it.
+def required_evals_by_job(
+    jobs: Collection[HostedHarnessJob],
+) -> dict[uuid.UUID, dict[str, LiveEval]]:
+    if not required_eval_rule_on():
+        return {}
+    run_test_ids = {job.run_test_id for job in jobs if job.run_test_id}
+    if not run_test_ids:
+        return {}
+    live_evals = live_eval_specs_by_run_test(run_test_ids)
+    required_evals: dict[uuid.UUID, dict[str, LiveEval]] = {}
+    for job in jobs:
+        if (live := live_evals.get(job.run_test_id)) is None:
+            continue
+        required_ids = live.required_ids()
+        if judged_by_required_evals(required_ids):
+            required_evals[job.pk] = {
+                eval_id: live[eval_id] for eval_id in required_ids
+            }
+    return required_evals
 
-    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_expressions``. A
-    passed receipt whose call has no score is counted as no score, not passed.
+
+def _receipt_call_field(name: str, output_field: Field) -> Case:
+    return Case(
+        When(execution__isnull=False, then=F(f"execution__call_execution__{name}")),
+        default=F(f"scenario__call_execution__{name}"),
+        output_field=output_field,
+    )
+
+
+def _required_eval_outputs(eval_ids: Collection[str]) -> Func:
+    return Func(
+        _receipt_call_field("eval_outputs", JSONField()),
+        Value(sorted(eval_ids), output_field=ArrayField(TextField())),
+        template=(
+            "(SELECT jsonb_object_agg(entry.key, jsonb_build_object("
+            "'status', entry.value -> 'status', "
+            "'output', entry.value -> 'output', "
+            "'output_type', entry.value -> 'output_type', "
+            "'reason_code', entry.value -> 'reason_code', "
+            "'subject', entry.value -> 'subject')) "
+            "FROM (SELECT %(expressions)s OFFSET 0) AS stored(outputs, eval_ids) "
+            "CROSS JOIN LATERAL jsonb_each(CASE "
+            "WHEN jsonb_typeof(stored.outputs) = 'object' THEN stored.outputs END"
+            ") AS entry WHERE entry.key = ANY(stored.eval_ids))"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def receipt_outcome_with_evals(
+    *,
+    outcome: str,
+    call_status: str | None,
+    eval_outputs: Any,
+    required_evals: Mapping[str, LiveEval],
+    withheld: bool = False,
+) -> str:
+    """Adjust a current receipt's graded outcome for required evaluation verdicts.
+
+    Mirrors ``call_outcome`` / ``_outcome_by_required`` so ``outcome_passed``,
+    ``outcome_failed``, ``outcome_skipped``, ``outcome_no_score``, ``outcome_status``,
+    and ``pass_rate`` reflect required evaluation failures consistently with
+    ``graded_passed`` / ``graded_measured`` / ``graded_pass_rate`` while leaving
+    legacy and optional-only runs untouched.
     """
-    if outcome == "passed" and call_outcome == NO_SCORE:
-        return NO_SCORE
+    if (
+        not required_evals
+        or outcome in ("cancelled", "errored", "failed")
+        or call_status != CallExecution.CallStatus.COMPLETED
+    ):
+        return outcome
+
+    entries = eval_outputs if isinstance(eval_outputs, dict) else {}
+    verdicts = {
+        _call_verdict(entry, live.config, {eval_id: live.spec})
+        for eval_id, live in required_evals.items()
+        if isinstance((entry := entries.get(eval_id)), dict)
+        and not is_worker_subject(entry.get("subject"))
+    }
+    if "failed" in verdicts:
+        return "failed"
+    if withheld:
+        return "skipped"
+    if outcome == "passed" and ("error" in verdicts or "skipped" in verdicts):
+        return "skipped"
     return outcome
 
 
@@ -295,8 +409,11 @@ def receipt_outcome_counts(
 ) -> dict[uuid.UUID, ReceiptTally]:
     """Each job's receipts counted by status, and how many of each belong to a call with no score.
 
-    A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted. ``job_ids`` must
-    already be scoped to the caller."""
+    A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted.
+    Required evaluation verdicts (failures, errors, and skips) adjust each current receipt's graded
+    outcome so run summaries agree with ``graded_passed`` / ``graded_measured``, while runs without
+    required evaluations keep the existing SQL tally path unchanged. ``job_ids`` must already be
+    scoped to the caller."""
     job_list = list(jobs) if jobs is not None else None
     job_ids = [job.pk for job in job_list] if job_list is not None else list(job_ids)
     tallies: dict[uuid.UUID, ReceiptTally] = {}
@@ -309,13 +426,21 @@ def receipt_outcome_counts(
 
     current = Q(pk__in=[])
     selected_reruns = Q(pk__in=[])
-    job_rows = (
-        job_list
-        if job_list is not None
-        else HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
-            "id", "current_attempt_number", "payload"
+    if job_list is not None:
+        job_rows = eval_jobs = job_list
+    else:
+        job_rows = list(
+            HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids)
+            .annotate(
+                _has_evals=Exists(
+                    SimulateEvalConfig.objects.filter(
+                        run_test_id=OuterRef("run_test_id"), deleted=False
+                    )
+                )
+            )
+            .only("id", "current_attempt_number", "payload", "run_test_id")
         )
-    )
+        eval_jobs = [job for job in job_rows if getattr(job, "_has_evals", False)]
     for job in job_rows:
         current |= Q(job_id=job.pk) & current_receipt_filter(job)
         rerun_keys = (job.payload.get("metadata") or {}).get(RERUN_EXECUTION_KEYS)
@@ -332,21 +457,81 @@ def receipt_outcome_counts(
         receipt_of_deleted_call
     )
     call_outcome, outcome = receipt_outcome_expressions()
-    for row in (
-        receipts.annotate(call_outcome=call_outcome, outcome=outcome)
-        .values("job_id", "outcome", "call_outcome")
-        .annotate(count=Count("id"))
-        .order_by()
-    ):
-        tally = tallies.setdefault(
-            row["job_id"], {"by_status": {}, "no_score_by_status": {}}
+
+    required_evals = required_evals_by_job(eval_jobs)
+    plain_job_ids = [job.pk for job in job_rows if job.pk not in required_evals]
+    if plain_job_ids:
+        plain_receipts = (
+            receipts.filter(job_id__in=plain_job_ids) if required_evals else receipts
         )
-        status = row["outcome"]
-        tally["by_status"][status] = tally["by_status"].get(status, 0) + row["count"]
-        if row["call_outcome"] == NO_SCORE:
-            tally["no_score_by_status"][status] = (
-                tally["no_score_by_status"].get(status, 0) + row["count"]
+        for row in (
+            plain_receipts.annotate(call_outcome=call_outcome, outcome=outcome)
+            .values("job_id", "outcome", "call_outcome")
+            .annotate(count=Count("id"))
+            .order_by()
+        ):
+            tally = tallies.setdefault(
+                row["job_id"], {"by_status": {}, "no_score_by_status": {}}
             )
+            status = row["outcome"]
+            tally["by_status"][status] = (
+                tally["by_status"].get(status, 0) + row["count"]
+            )
+            if row["call_outcome"] == NO_SCORE:
+                tally["no_score_by_status"][status] = (
+                    tally["no_score_by_status"].get(status, 0) + row["count"]
+                )
+
+    if required_evals:
+        for (
+            job_id,
+            receipt_outcome,
+            receipt_call_outcome,
+            receipt_withheld,
+            call_status,
+            eval_outputs,
+        ) in (
+            receipts.filter(job_id__in=required_evals)
+            .annotate(
+                call_outcome=call_outcome,
+                outcome=outcome,
+                withheld=Case(
+                    When(_withheld_receipt_q(), then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
+                call_status=_receipt_call_field("status", CharField()),
+                required_eval_outputs=_required_eval_outputs(
+                    {eval_id for evals in required_evals.values() for eval_id in evals}
+                ),
+            )
+            .values_list(
+                "job_id",
+                "outcome",
+                "call_outcome",
+                "withheld",
+                "call_status",
+                "required_eval_outputs",
+            )
+            .order_by()
+        ):
+            final_status = receipt_outcome_with_evals(
+                outcome=receipt_outcome,
+                call_status=call_status,
+                eval_outputs=eval_outputs,
+                required_evals=required_evals[job_id],
+                withheld=receipt_withheld,
+            )
+            tally = tallies.setdefault(
+                job_id, {"by_status": {}, "no_score_by_status": {}}
+            )
+            tally["by_status"][final_status] = (
+                tally["by_status"].get(final_status, 0) + 1
+            )
+            if receipt_call_outcome == NO_SCORE and final_status == receipt_outcome:
+                tally["no_score_by_status"][final_status] = (
+                    tally["no_score_by_status"].get(final_status, 0) + 1
+                )
     # A rerun can stop or fail before replacing its old receipt. Only a current
     # receipt for this job and call takes precedence over the terminal call status.
     call_receipts = receipts.filter(

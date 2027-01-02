@@ -7,6 +7,13 @@ import { myEnvironmentsListKey } from "src/api/simulate-environments/environment
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
 import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  backedOffPollMs,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
+import {
   ACTIVE_BENCHMARK_JOB_STATUSES,
   benchmarkCatalogEntryFromApi,
   benchmarkImportFromApi,
@@ -113,30 +120,61 @@ export function usePublicBenchmarks({ enabled = true } = {}) {
         ? data.results.map(benchmarkCatalogEntryFromApi).filter(Boolean)
         : [],
     enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
 }
 
 export function benchmarkPollIntervalMs(pollCount) {
-  if (pollCount < 10) return 1500;
-  if (pollCount < 30) return 3000;
-  return 5000;
+  return backedOffPollMs(MIN_FALLBACK_POLL_MS, Math.max(0, pollCount - 1));
 }
 
 export function useBenchmarkImport(
   importId,
   { enabled = true, polling = false } = {},
 ) {
-  return useQuery({
-    queryKey: benchmarkImportKey(importId),
-    queryFn: () => getBenchmarkImport(importId),
-    enabled: enabled && Boolean(importId),
-    retry: false,
-    refetchInterval: (query) => {
-      if (!polling) return false;
-      if (query.state.status === "error") return false;
-      return benchmarkPollIntervalMs(query.state.dataUpdateCount ?? 0);
+  const queryClient = useQueryClient();
+  const isEnabled = enabled && Boolean(importId);
+  const queryKey = benchmarkImportKey(importId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled && polling,
+    matches: (event) => {
+      if (event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT) {
+        return event.import_id === String(importId);
+      }
+      if (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) {
+        const cached = queryClient.getQueryData(queryKey);
+        const targetIds = [
+          cached?.jobId,
+          cached?.parityJobId,
+          cached?.lockJobId,
+          cached?.environmentId,
+        ].filter(Boolean);
+        return targetIds.some(
+          (id) =>
+            event.job_id === String(id) || event.environment_id === String(id),
+        );
+      }
+      return false;
     },
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
+  return useQuery({
+    queryKey,
+    queryFn: () => getBenchmarkImport(importId),
+    enabled: isEnabled,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) =>
+      fallbackRefetchInterval(query, {
+        active: polling && query.state.status !== "error",
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }

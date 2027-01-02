@@ -1,15 +1,24 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { kpisKeyPrefix } from "src/hooks/useKpis";
 import { harnessEnvironmentKey } from "./environment";
 import { runEvaluationsAgain } from "./harnessEnvironments";
+import { liveRunKey, liveRunTrialsKeyPrefix } from "./liveRun";
+import { runCostKey } from "./runCost";
 
 // Prefixes of the run page's own reads: the header summary and every table
 // page share the first, analytics has its own.
+export const runResultsKeyPrefix = ["simulation-run-results-v3"];
+export const runAnalyticsKeyPrefix = ["simulation-run-analytics-v3"];
+export const runTestExecutionsKeyPrefix = ["run-test-executions"];
+export const liveRunKeyPrefix = ["simulation-live-run"];
+export const liveRunTrialKeyPrefix = ["simulation-live-trial"];
+
 export const runResultsKey = (executionId) => [
-  "simulation-run-results-v3",
+  ...runResultsKeyPrefix,
   executionId,
 ];
 export const runAnalyticsKey = (executionId) => [
-  "simulation-run-analytics-v3",
+  ...runAnalyticsKeyPrefix,
   executionId,
 ];
 // Every run comparison: a change to either run's evals changes it, so the
@@ -24,8 +33,33 @@ export const callDetailKeyPrefix = ["simulation-call-detail-v3"];
 export function refreshGradedRun(queryClient, executionId) {
   queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
   queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+  queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+  queryClient.invalidateQueries({
+    queryKey: liveRunTrialsKeyPrefix(executionId),
+  });
+  queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
   // A call drawer opened from here on must not serve the old verdict.
   queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+}
+
+export function refreshEnvironmentRunVerdicts(
+  queryClient,
+  { envId, runTestId } = {},
+) {
+  queryClient.invalidateQueries({
+    queryKey: runTestId
+      ? [...runTestExecutionsKeyPrefix, runTestId]
+      : runTestExecutionsKeyPrefix,
+  });
+  queryClient.invalidateQueries({ queryKey: runResultsKeyPrefix });
+  queryClient.invalidateQueries({ queryKey: runAnalyticsKeyPrefix });
+  queryClient.invalidateQueries({ queryKey: kpisKeyPrefix });
+  queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+  queryClient.invalidateQueries({
+    queryKey: envId ? [...compareRunsKeyPrefix, envId] : compareRunsKeyPrefix,
+  });
+  queryClient.invalidateQueries({ queryKey: liveRunKeyPrefix });
+  queryClient.invalidateQueries({ queryKey: liveRunTrialKeyPrefix });
 }
 
 /**
@@ -62,6 +96,11 @@ export function useRunNewEvals() {
       const status = error?.statusCode;
       if (status == null || status >= 500 || status === 409) {
         queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
+        queryClient.invalidateQueries({ queryKey: liveRunKey(executionId) });
+        queryClient.invalidateQueries({
+          queryKey: liveRunTrialsKeyPrefix(executionId),
+        });
+        queryClient.invalidateQueries({ queryKey: runCostKey(executionId) });
       }
     },
   });

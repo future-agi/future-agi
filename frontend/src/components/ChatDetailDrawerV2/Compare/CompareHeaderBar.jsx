@@ -36,13 +36,13 @@ const CompareHeaderBar = ({ onBack, scenarioName, sessionId }) => {
             "&:hover": { bgcolor: "action.hover" },
           }}
         >
-          <Iconify icon="solar:arrow-left-linear" width={14} />
+          <Iconify icon="solar:arrow-left-linear" width={13} />
         </IconButton>
 
         <Stack sx={{ minWidth: 0, flex: 1 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               lineHeight: 1.2,
@@ -56,7 +56,7 @@ const CompareHeaderBar = ({ onBack, scenarioName, sessionId }) => {
           {subtitle && (
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 lineHeight: 1.4,
                 whiteSpace: "nowrap",

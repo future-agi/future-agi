@@ -1,6 +1,8 @@
 """Functional CRUD + sub-resource + trial-route coverage for the agent prompt optimiser viewset."""
 
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from django.db import connection
@@ -24,6 +26,9 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
     TrialItemResult,
+)
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
 )
 
 
@@ -216,8 +221,10 @@ def mock_provider_logo(monkeypatch):
 
 
 @pytest.fixture
-def mock_optimiser_side_effects(monkeypatch):
-    calls = {"api_key": [], "steps": [], "workflow": []}
+def mock_optimiser_side_effects(
+    monkeypatch: pytest.MonkeyPatch, optimization_license: Callable[[bool], None]
+) -> dict[str, list[Any]]:
+    calls: dict[str, list[Any]] = {"api_key": [], "steps": [], "workflow": []}
 
     def fake_get_api_key_for_model(**kwargs):
         calls["api_key"].append(kwargs)
@@ -332,6 +339,43 @@ class TestAgentPromptOptimiserCRUD:
 
         assert rows == expected
         assert many_run_trial_queries == one_run_trial_queries
+
+    @pytest.mark.parametrize("rerun", [False, True])
+    def test_license_required_to_run_but_history_stays_readable(
+        self,
+        auth_client: Any,
+        active_fixture: SimpleNamespace,
+        mock_provider_logo: None,
+        mock_optimiser_side_effects: dict[str, list[Any]],
+        optimization_license: Callable[[bool], None],
+        rerun: bool,
+    ) -> None:
+        path = "/simulate/api/agent-prompt-optimiser/"
+        run = active_fixture.run
+        optimization_license(False)
+        listing = auth_client.get(path)
+        assert listing.status_code == 200
+        assert str(run.id) in {row["id"] for row in listing.data["result"]["table"]}
+        detail = auth_client.get(f"{path}{run.id}/")
+        assert detail.status_code == 200
+        assert detail.data["result"]["optimiser_name"] == run.name
+
+        payload = _create_payload(active_fixture.test_execution.id)
+        if rerun:
+            payload.update(name=f"{run.name} - Rerun", model=run.model)
+        runs = AgentPromptOptimiserRun.no_workspace_objects.filter(
+            test_execution=active_fixture.test_execution
+        )
+        before = runs.count()
+        response = auth_client.post(path, payload, format="json")
+        assert response.status_code == 402
+        assert response.json()["error"]["code"] == "LICENSE_MISSING"
+        assert runs.count() == before
+        assert not any(mock_optimiser_side_effects.values())
+
+        optimization_license(True)
+        assert auth_client.post(path, payload, format="json").status_code == 201
+        assert len(mock_optimiser_side_effects["workflow"]) == 1
 
     def test_create_persists_run_scoped_to_workspace(
         self,
@@ -813,3 +857,165 @@ class TestAgentPromptOptimiserTrialRoutes:
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+HUGE = 10**15
+
+VALID_CONFIGURATIONS = {
+    "random_search": {"num_variations": 3},
+    "protegi": {
+        "beam_size": 4,
+        "num_gradients": 4,
+        "errors_per_gradient": 4,
+        "prompts_per_gradient": 1,
+        "num_rounds": 3,
+    },
+    "bayesian": {"min_examples": 2, "max_examples": 4, "n_trials": 5},
+    "metaprompt": {"task_description": "Shorter answers", "num_rounds": 4},
+    "promptwizard": {"mutate_rounds": 3, "refine_iterations": 2, "beam_size": 2},
+    "gepa": {"max_metric_calls": 40},
+}
+
+NUMERIC_SETTINGS = [
+    (optimiser_type, key)
+    for optimiser_type, configuration in VALID_CONFIGURATIONS.items()
+    for key in configuration
+    if key != "task_description"
+]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestAgentPromptOptimiserSettingLimits:
+    def _create(self, client, fixture, optimiser_type, configuration):
+        payload = {
+            **_create_payload(fixture.test_execution.id),
+            "optimiser_type": optimiser_type,
+            "configuration": configuration,
+        }
+        return client.post(
+            "/simulate/api/agent-prompt-optimiser/", payload, format="json"
+        )
+
+    def _assert_refused(self, response, fixture, key, calls):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["result"].startswith(
+            f"configuration: {key} must be a whole number from 1 to "
+        )
+        runs = AgentPromptOptimiserRun.no_workspace_objects.filter(
+            test_execution=fixture.test_execution
+        )
+        assert [run.id for run in runs] == [fixture.run.id]
+        assert calls["steps"] == []
+        assert calls["workflow"] == []
+
+    @pytest.mark.parametrize(("optimiser_type", "key"), NUMERIC_SETTINGS)
+    def test_create_rejects_huge_value(
+        self,
+        auth_client,
+        active_fixture,
+        mock_optimiser_side_effects,
+        optimiser_type,
+        key,
+    ):
+        configuration = {**VALID_CONFIGURATIONS[optimiser_type], key: HUGE}
+
+        response = self._create(
+            auth_client, active_fixture, optimiser_type, configuration
+        )
+
+        self._assert_refused(response, active_fixture, key, mock_optimiser_side_effects)
+
+    @pytest.mark.parametrize("value", [101, 0, -1, "3", True, 2.5, None])
+    def test_create_rejects_value_outside_range(
+        self, auth_client, active_fixture, mock_optimiser_side_effects, value
+    ):
+        configuration = {**VALID_CONFIGURATIONS["protegi"], "num_rounds": value}
+
+        response = self._create(auth_client, active_fixture, "protegi", configuration)
+
+        self._assert_refused(
+            response, active_fixture, "num_rounds", mock_optimiser_side_effects
+        )
+
+    def test_create_rejects_too_many_candidates_in_total(
+        self, auth_client, active_fixture, mock_optimiser_side_effects
+    ):
+        configuration = {
+            "mutate_rounds": 50,
+            "refine_iterations": 50,
+            "beam_size": 20,
+        }
+
+        response = self._create(
+            auth_client, active_fixture, "promptwizard", configuration
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "prompt candidates" in response.data["result"]
+        assert mock_optimiser_side_effects["workflow"] == []
+
+    @pytest.mark.parametrize(
+        ("optimiser_type", "configuration"),
+        [
+            *VALID_CONFIGURATIONS.items(),
+            ("random_search", {"num_variations": 100}),
+            ("gepa", {"max_metric_calls": 10_000}),
+            ("protegi", {**VALID_CONFIGURATIONS["protegi"], "num_rounds": 100}),
+        ],
+    )
+    def test_create_accepts_values_in_range(
+        self,
+        auth_client,
+        active_fixture,
+        mock_optimiser_side_effects,
+        optimiser_type,
+        configuration,
+    ):
+        response = self._create(
+            auth_client, active_fixture, optimiser_type, configuration
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        run = AgentPromptOptimiserRun.no_workspace_objects.get(id=response.data["id"])
+        assert run.configuration == configuration
+        assert mock_optimiser_side_effects["workflow"] == [str(run.id)]
+
+    @pytest.mark.parametrize("value", [HUGE, 0, "3"])
+    def test_patch_rejects_value_outside_range(
+        self, auth_client, active_fixture, value
+    ):
+        run = active_fixture.run
+        original = dict(run.configuration)
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {"configuration": {**original, "num_rounds": value}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert b"num_rounds must be a whole number" in response.content
+        run.refresh_from_db()
+        assert run.configuration == original
+
+    def test_patch_rejects_unchanged_stored_settings_outside_range(
+        self, auth_client, active_fixture
+    ):
+        run = active_fixture.run
+        original_model = run.model
+        run.configuration = {**run.configuration, "num_rounds": HUGE}
+        run.save(update_fields=["configuration"])
+
+        response = auth_client.patch(
+            f"/simulate/api/agent-prompt-optimiser/{run.id}/",
+            {"model": "sample-model"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert b"num_rounds must be a whole number" in response.content
+        run.refresh_from_db()
+        assert run.model == original_model
+        assert run.configuration["num_rounds"] == HUGE

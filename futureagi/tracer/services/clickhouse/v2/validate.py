@@ -55,7 +55,6 @@ from adapter import (  # noqa: E402
     row_to_tuple,
 )
 
-
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log = structlog.get_logger("validate")
 
@@ -208,12 +207,16 @@ def layer_a_counts(
             )
 
     status = "pass" if not diffs else "fail"
+    # Buckets with missing spans come first (day order otherwise): ch25_doctor
+    # --fix heals the short buckets it finds in this capped list, so buckets
+    # with extra spans must not push them out of it.
+    examples = sorted(diffs, key=lambda d: d["delta"] >= 0)
     return {
         "status": status,
         "buckets_checked": len(all_keys),
         "buckets_matched": len(all_keys) - len(diffs),
         "buckets_diff": len(diffs),
-        "diff_examples": diffs[:max_diff_examples],
+        "diff_examples": examples[:max_diff_examples],
     }
 
 
@@ -441,7 +444,6 @@ def _ch_select_expr_for(col: str) -> str:
 
 _CH_SELECT_COLUMNS_SQL = ", ".join(_ch_select_expr_for(c) for c in CH_INSERT_COLUMNS)
 
-
 _NULL_LEAF = object()  # sentinel to drop
 
 
@@ -658,7 +660,7 @@ def layer_b_deep_equal(
             parameters={"ids": tuple(chunk)},
         ).result_rows
         for row_tuple in rows:
-            d = dict(zip(CH_INSERT_COLUMNS, row_tuple))
+            d = dict(zip(CH_INSERT_COLUMNS, row_tuple, strict=True))
             ch_rows[d["id"]] = d
 
     diffs: list[dict[str, Any]] = []

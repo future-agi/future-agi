@@ -1,8 +1,19 @@
-// OME-403: every script door (the Your code card, a waiting run's local
-// script command, the Upload results tile) follows this one switch. The
-// generated scripts (run_and_upload.py / run_and_upload.ts) call the
-// /model-hub/experiment-runs/ REST routes directly and install published
-// packages today, so SDK_RUN_COMMANDS_PUBLISHED is true.
+import {
+  CLI_INSTALL,
+  cliCommands,
+  shortScript,
+  shortWayFor,
+} from "src/sections/common/RunSources/snippets/sdkShort";
+
+// every script door (the Your code card, a waiting run's local
+// command, the Upload results tile) follows this one switch. Each door shows
+// the short ways first (`fagi` commands, the SDK snippet, a notebook:
+// RunSources/snippets/sdkShort.js) and keeps the full generated scripts
+// (run_and_upload.py / run_and_upload.ts) one click behind them. Those call
+// the /model-hub/experiment-runs/ REST routes directly and install packages
+// published today, so SDK_RUN_COMMANDS_PUBLISHED is true. The short ways need
+// newer releases than the ones named in sdkShort.js (CLI_NEEDS and its
+// neighbours), and the doors say so.
 //
 // Keep the gate intact: if SDK_RUN_COMMANDS_PUBLISHED is set to false, Your
 // code falls back to YourCodeRunnerPanel (SDK_NOT_PUBLISHED_LINE), the other
@@ -14,15 +25,16 @@
 export const SDK_RUN_COMMANDS_MIN_VERSION = "0.8.0";
 export const SDK_RUN_COMMANDS_PUBLISHED = true;
 
-/** Shown with every Python script command. */
-export const SDK_INSTALL_LINE =
-  "pip install -U futureagi fi-instrumentation-otel requests";
+// What the full generated script imports besides the SDK.
+const RUNNER_PACKAGES = " fi-instrumentation-otel requests";
+/** Shown with every command of the full Python script. */
+export const SDK_INSTALL_LINE = `pip install -U futureagi${RUNNER_PACKAGES}`;
 /** What the fallback Your code panel says when the publish switch is off. */
 export const SDK_NOT_PUBLISHED_LINE =
-  "Run an experiment here in Future AGI, or use the Your code script below. It needs Python 3 and the packages in its install line and uploads the results itself.";
+  "Run an experiment here in Future AGI, or run your own code with the CLI or the SDK below. Each uploads the results itself.";
 /** The fallback panel's line when no in-product run can be offered here. */
 export const SDK_RUNNER_ONLY_LINE =
-  "Use the Your code script below. It needs Python 3 and the packages in its install line and uploads the results itself.";
+  "Run your own code with the CLI or the SDK below. Each uploads the results itself.";
 /** What every other held door says when the publish switch is off. */
 export const SDK_UPLOAD_NEEDS_CLI_LINE =
   "To run from your own code now, pick Your code: its script needs Python 3 and the packages in its install line and uploads the results itself.";
@@ -91,15 +103,23 @@ export function sdkInstallInfo({
   const rc = published === true ? null : sdkPrereleaseSource();
   if (!rc) return { install: SDK_INSTALL_LINE };
   return {
-    install: `pip install -U "futureagi @ ${rc.url}" fi-instrumentation-otel requests`,
+    install: `pip install -U "futureagi @ ${rc.url}"${RUNNER_PACKAGES}`,
     sha256Line: `SHA-256: ${rc.sha256}`,
     label: SDK_RC_LABEL,
     httpsLine: SDK_RC_HTTPS_LINE,
   };
 }
-/** Where the script reads its credentials from. */
+/**
+ * The same install without the packages only the full script imports: what
+ * the SDK snippet, the short script and the notebook need.
+ */
+export function sdkShortInstall(info = sdkInstallInfo()) {
+  return { ...info, install: info.install.replace(RUNNER_PACKAGES, "") };
+}
+
+/** Where the SDK and the scripts read their credentials from. */
 export const SDK_CREDENTIALS_LINE =
-  "Set FI_API_KEY and FI_SECRET_KEY (and FI_BASE_URL for self-hosted installs) in your environment before running the script.";
+  "Set FI_API_KEY and FI_SECRET_KEY (and FI_BASE_URL for self-hosted installs) in your environment first.";
 
 const PY_TARGET = "agent.py:target";
 const TS_TARGET = "src/app.ts:target";
@@ -133,8 +153,7 @@ const scriptHead = (lang) =>
   lang === "typescript"
     ? "npx tsx run_and_upload.ts"
     : "python run_and_upload.py";
-const defaultTarget = (lang) =>
-  lang === "typescript" ? TS_TARGET : PY_TARGET;
+const defaultTarget = (lang) => (lang === "typescript" ? TS_TARGET : PY_TARGET);
 
 /** `python run_and_upload.py --agent TARGET [--run RUN_ID]` (or TS). */
 export function sdkRunCodeCommand({ target, runId, lang = "python" } = {}) {
@@ -147,12 +166,38 @@ export function sdkRunCodeCommand({ target, runId, lang = "python" } = {}) {
   return out.join(" ");
 }
 
-/** The two script lines for a waiting run: start it, and retry failed rows. */
-export function sdkWaitingRunCommands({
-  target,
-  runId,
-  lang = "python",
-} = {}) {
+/**
+ * How a waiting run is started the short way: `fagi eval run … --run-id <id>`
+ * for a Python agent, or the short SDK script where the CLI cannot do it (a
+ * TypeScript agent, several tries, picked rows). The script has the run's id
+ * inside, so its command names none.
+ * @param {{runId: string, datasetId?: string, experimentId?: string,
+ *   lang?: string, tries?: number, rowIds?: string[]}} p
+ * @returns {{way: "cli"|"script", command: string, install: string,
+ *   fileName: string|null}}
+ */
+export function sdkWaitingShortCommand({ lang = "python", ...ids } = {}) {
+  if (shortWayFor({ lang, ...ids }) === "cli")
+    return {
+      way: "cli",
+      command: cliCommands(ids).local,
+      install: CLI_INSTALL,
+      fileName: null,
+    };
+  const script = shortScript({ lang, ...ids });
+  return {
+    way: "script",
+    command: script.runCommand,
+    install: lang === "typescript" ? script.install : sdkShortInstall().install,
+    fileName: script.fileName,
+  };
+}
+
+/**
+ * The full script's two lines for a waiting run: start it, and retry only
+ * its failed rows (which the short ways cannot do).
+ */
+export function sdkWaitingRunCommands({ target, runId, lang = "python" } = {}) {
   const t = word(target || defaultTarget(lang));
   const head = scriptHead(lang);
   return {

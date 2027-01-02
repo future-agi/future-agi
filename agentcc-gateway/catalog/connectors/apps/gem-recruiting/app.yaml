@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gem-recruiting"
-version: "1.0.0"
+version: "1.0.1"
 name: "Gem"
 description: "Talent CRM for candidate sourcing, recruiting outreach sequences, and projects."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.gem.com/v0/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.gem.com/v0/reference"

@@ -17,8 +17,10 @@ import {
   formatCostQuantity,
   formatCostRate,
   formatCostTimestamp,
+  formatCreditLimit,
   formatRunCredits,
   formatRunCreditsWithUnit,
+  parseCredits,
   useRunCostDetail,
 } from "src/api/simulate-environments/runCost";
 import type {
@@ -29,10 +31,10 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import SideDrawer from "../../../components/SideDrawer";
 
-const ACTION_LABELS: Record<
-  RunCostByActionApi["action"],
-  { title: string; subtitle: string }
-> = {
+type ActionLabel = { title: string; subtitle: string };
+
+const ACTION_LABELS: Record<RunCostByActionApi["action"], ActionLabel> &
+  Record<string, ActionLabel> = {
   simulation: {
     title: "Simulation",
     subtitle: "Simulated caller and actors",
@@ -41,7 +43,28 @@ const ACTION_LABELS: Record<
     title: "Evaluations",
     subtitle: "Platform evaluators and judges",
   },
+  // The server counts memory in the credits of this row only.
+  "sandbox compute": {
+    title: "Sandbox compute",
+    subtitle: "Quantity and rate are for vCPU. Credits include memory.",
+  },
 };
+
+/** The memory of the sandbox compute row. The generated contract does not name it
+ * yet, and a server from before it sends none. */
+type MemoryUse = {
+  memory_gib_hours?: number | null;
+  memory_rate_credits?: number | null;
+};
+
+function actionSubtitle(
+  label: ActionLabel,
+  { memory_gib_hours: hours, memory_rate_credits: rate }: MemoryUse,
+): string {
+  if (hours == null || rate == null) return label.subtitle;
+  const memory = `${formatCostQuantity(hours, "gib_hours")} at ${formatCostRate(rate, "gib_hours")}`;
+  return `Quantity and rate are for vCPU. Credits include memory: ${memory}.`;
+}
 
 const UNCOUNTED_LABELS: Record<string, { title: string; note: string }> = {
   error_localizer: {
@@ -99,8 +122,9 @@ export interface RunCostDrawerProps {
 
 /**
  * Right-side Cost drawer opened from the run header's credit figure.
- * Shows the list-rate total (running/provisional/final), the two metered
- * by-action rows summing to the total, late-usage adjustment history when
+ * Shows the list-rate total (running/provisional/final), the metered by-action
+ * rows (simulation, evaluations and, when the run used it, sandbox compute)
+ * summing to the total, late-usage adjustment history when
  * present, uncharged calls excluded from the total, and items not gated by
  * the per-run credit limit.
  */
@@ -150,10 +174,11 @@ export default function RunCostDrawer({
 
   const metaParts: string[] = [];
   if (cost?.state) metaParts.push(stateCaption(cost.state));
-  if (cost?.max_credits != null) {
+  const runLimit = parseCredits(cost?.max_credits);
+  if (runLimit != null) {
     metaParts.push(
-      `Run limit ${cost.max_credits.toLocaleString("en-US")} credits${
-        cost.limit_reached_at ? " · reached" : ""
+      `Run limit ${formatCreditLimit(runLimit)} credits${
+        cost?.limit_reached_at ? " · reached" : ""
       }`,
     );
   }
@@ -266,6 +291,7 @@ export default function RunCostDrawer({
                         title: row.action,
                         subtitle: "",
                       };
+                      const subtitle = actionSubtitle(label, row as MemoryUse);
                       const sharePct =
                         totalCredits != null && totalCredits > 0
                           ? Math.round((row.credits / totalCredits) * 100)
@@ -281,14 +307,14 @@ export default function RunCostDrawer({
                             >
                               {label.title}
                             </Typography>
-                            {label.subtitle && (
+                            {subtitle && (
                               <Typography
                                 sx={{
                                   typography: "s3",
                                   color: "text.tertiary",
                                 }}
                               >
-                                {label.subtitle}
+                                {subtitle}
                               </Typography>
                             )}
                           </TableCell>

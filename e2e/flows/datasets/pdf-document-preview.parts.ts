@@ -84,7 +84,7 @@ export async function runPdfPreviewFlow(
       // Exclude the experiment grid's pinned Average footer; this is the seeded data row.
       const cell = page.locator(`.ag-center-cols-container .ag-row [col-id="${columnId}"]`);
       await expect(cell).toHaveCount(1, { timeout: UI_READY });
-      await cell.getByText('Click here', { exact: true }).click();
+      await cell.getByText('Upload file', { exact: true }).click();
       const upload = page.getByRole('dialog').filter({ has: page.getByText('Upload File', { exact: true }) });
       const bytes = await uploadPdfFixture(upload.locator('input[type="file"]'), name, unreadable);
       await upload.getByRole('button', { name: 'Upload', exact: true }).click();

@@ -48,10 +48,33 @@ REPORTED_COST_KEYS = (
 # marks only a profiled producer's or a non-additive span (converter.go trackCost);
 # the other copies carry no marker, and their cost keys say whether a cost was reported.
 COST_KIND_KEY = "fi.cost.kind"
-# The ASCII whitespace Go's strings.TrimSpace trims from a cost text. Go also trims
-# Unicode spaces such as U+00A0; this does not.
-_COST_TEXT_SPACE = " \\t\\n\\v\\f\\r"
+# Go's unicode.IsSpace characters trimmed by strings.TrimSpace (ASCII + Unicode
+# spaces U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028-U+2029, U+202F, U+205F, U+3000).
+# Escaped with doubled backslashes for ClickHouse SQL string literals so RE2 receives
+# \x09, \x{00A0}, etc. rather than SQL-unescaped raw bytes.
+_COST_TEXT_SPACE_CLASS = (
+    r"[\\x09-\\x0D\\x20\\x{0085}\\x{00A0}\\x{1680}\\x{2000}-\\x{200A}"
+    r"\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}]"
+)
+_COST_TEXT_SPACE_REGEX = f"^{_COST_TEXT_SPACE_CLASS}+|{_COST_TEXT_SPACE_CLASS}+$"
+# Go strconv.ParseFloat grammar for finite decimal and hexadecimal float strings
+# with underscore digit separators (matching fi-collector/pkg/adapter/adapter.go).
+_GO_DECIMAL_FLOAT_SQL_REGEX = (
+    r"^[+-]?(?:[0-9](?:_?[0-9])*(?:\\.(?:[0-9](?:_?[0-9])*)?)?"
+    r"|\\.[0-9](?:_?[0-9])*)(?:[eE][+-]?[0-9](?:_?[0-9])*)?$"
+)
+_GO_HEX_FLOAT_SQL_REGEX = (
+    r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
+    r"|\\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
+)
+# Go strconv.ParseFloat also parses case-insensitive NaN and [+-]Inf(inity); preserving
+# those as Float64 NaN/Inf ensures _reported_cost_sql's arrayAll(isFinite(...)) still
+# flags non-finite text totals alongside valid numeric cost parts.
+_GO_SPECIAL_FLOAT_SQL_REGEX = r"^(?i)(?:nan|[+-]?inf(?:inity)?)$"
 READ_TIMEOUT_MS = 2000
+RUN_USAGE_MAX_TIMEOUT_MS = 15_000
+_RUN_USAGE_BASE_CALLS = 50
+_RUN_USAGE_MS_PER_EXTRA_CALL = 20
 MAX_TRACES = 200
 # Reset pairs per usage read; the size the span reader uses for ids in a query.
 _RESET_PAIRS_PER_READ = 2500
@@ -204,25 +227,27 @@ def _job_scope_params(source: RunTracesSource) -> dict[str, Any]:
         "job_id": str(job.id),
         "window_start": job.created_at,
         "window_end": job.terminal_at or timezone.now(),
+        "call_mark_key": CALL_MARK_KEY,
     }
 
 
-# A trace belongs to the call named on its earliest span that names one.
+_HAS_CALL_MARK = f"notEmpty({cols.ATTRS_STRING}[%(call_mark_key)s])"
+
+# A trace belongs to the call named on its earliest span that names a non-empty one.
 _CALL_OF_TRACE = (
-    f"argMinIf({cols.ATTRS_STRING}['{CALL_MARK_KEY}'], start_time, "
-    f"mapContains({cols.ATTRS_STRING}, '{CALL_MARK_KEY}')) AS call_execution_id"
+    f"argMinIf({cols.ATTRS_STRING}[%(call_mark_key)s], start_time, "
+    f"{_HAS_CALL_MARK}) AS call_execution_id"
 )
 
 
 def _span_call_columns() -> str:
-    """A span's call, over its copies: whether a copy names one, the greater id when two
-    copies name two, and when its marked copies start. An unmarked copy's start is not
-    the mark's."""
-    marked = f"mapContains({cols.ATTRS_STRING}, '{CALL_MARK_KEY}')"
+    """A span's call, over its copies: whether a copy names a non-empty one, the greater
+    id when two copies name two, and when its marked copies start. An unmarked copy or an
+    empty mark is not the mark's."""
     return (
-        f"max({marked}) AS names_call, "
-        f"max({cols.ATTRS_STRING}['{CALL_MARK_KEY}']) AS span_call, "
-        f"minIf(start_time, {marked}) AS marked_start"
+        f"max({_HAS_CALL_MARK}) AS names_call, "
+        f"max({cols.ATTRS_STRING}[%(call_mark_key)s]) AS span_call, "
+        f"minIf(start_time, {_HAS_CALL_MARK}) AS marked_start"
     )
 
 
@@ -236,7 +261,7 @@ def run_traces_sql() -> str:
     call_trace_ids = (
         "SELECT DISTINCT trace_id FROM spans "
         f"{_job_scope_sql()}"
-        f"AND {cols.ATTRS_STRING}['{CALL_MARK_KEY}'] = %(call_execution_id)s "
+        f"AND {cols.ATTRS_STRING}[%(call_mark_key)s] = %(call_execution_id)s "
         "AND start_time > %(attempt_since)s"
     )
     return (
@@ -360,16 +385,30 @@ def _cost_kind_sql() -> str:
     return f"{cols.ATTRS_STRING}['{COST_KIND_KEY}']"
 
 
+def _cost_text_float_sql(expr: str) -> str:
+    """Parse a cost text value in ClickHouse SQL as Go's ``strconv.ParseFloat(strings.TrimSpace(s), 64)``."""
+    trimmed = f"replaceRegexpAll({expr}, '{_COST_TEXT_SPACE_REGEX}', '')"
+    # Strip valid Go underscore digit separators only after validating Go's decimal or
+    # hex-float grammar (ClickHouse toFloat64OrNull supports both decimal and 0x...p... hex
+    # floats once underscores are removed, and rejects non-matching strings as NULL).
+    valid_go_float = (
+        f"(match({trimmed}, '{_GO_DECIMAL_FLOAT_SQL_REGEX}') "
+        f"OR match({trimmed}, '{_GO_HEX_FLOAT_SQL_REGEX}') "
+        f"OR match({trimmed}, '{_GO_SPECIAL_FLOAT_SQL_REGEX}'))"
+    )
+    normalized = f"replaceAll({trimmed}, '_', '')"
+    return f"if({valid_go_float}, toFloat64OrNull({normalized}), CAST(NULL, 'Nullable(Float64)'))"
+
+
 def _cost_values_sql() -> str:
     """The numbers a span row's cost keys hold, as the collector reads them (adapter.go
-    firstNumber: a number, or text with its whitespace trimmed)."""
+    firstNumber: a number, or text with Unicode whitespace trimmed and Go float syntax)."""
     attrs, numbers = cols.ATTRS_STRING, cols.ATTRS_NUMBER
-    keys = ", ".join(f"'{key}'" for key in REPORTED_COST_KEYS)
-    text = f"toFloat64OrNull(trimBoth(value, '{_COST_TEXT_SPACE}'))"
+    text = _cost_text_float_sql("value")
     return (
-        f"arrayConcat(mapValues(mapFilter((key, value) -> key IN ({keys}), {numbers})), "
+        f"arrayConcat(mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), {numbers})), "
         "arrayMap(value -> assumeNotNull(value), arrayFilter(value -> isNotNull(value), "
-        f"arrayMap(value -> {text}, mapValues(mapFilter((key, value) -> key IN ({keys}), "
+        f"arrayMap(value -> {text}, mapValues(mapFilter((key, value) -> has(%(reported_cost_keys)s, key), "
         f"{attrs}))))))"
     )
 
@@ -488,6 +527,29 @@ def _epoch_ms(at: datetime) -> float:
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).timestamp() * 1000
 
 
+def _run_usage_timeout_ms(
+    execution: TestExecution, *, call_count: int | None = None
+) -> int:
+    """Scale the ClickHouse usage read budget with the run's call count.
+
+    Small runs keep ``READ_TIMEOUT_MS``; larger runs scale linearly up to
+    ``RUN_USAGE_MAX_TIMEOUT_MS`` so high-volume jobs do not fail with a 503
+    before ClickHouse finishes aggregating their spans.
+    """
+    if call_count is None:
+        execution_id = getattr(execution, "id", None)
+        if execution_id is None:
+            return READ_TIMEOUT_MS
+        call_count = CallExecution.objects.filter(
+            test_execution_id=execution_id
+        ).count()
+    extra_calls = max(int(call_count) - _RUN_USAGE_BASE_CALLS, 0)
+    return min(
+        READ_TIMEOUT_MS + extra_calls * _RUN_USAGE_MS_PER_EXTRA_CALL,
+        RUN_USAGE_MAX_TIMEOUT_MS,
+    )
+
+
 def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     """Each call's model calls in a run, by call id; a call that exported no LLM or
     embedding span, and that the sandbox did not flag partial, is missing. None when the run's agent is not traced, so none of its
@@ -499,6 +561,7 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
     source = run_traces_source(execution)
     if source is None:
         return None
+    timeout_ms = _run_usage_timeout_ms(execution)
     resets = call_resets(execution)
     calls = list(resets)
     rows: list[Any] = []
@@ -510,8 +573,12 @@ def run_usage(execution: TestExecution) -> dict[str, CallUsage] | None:
         }
         read, _columns, _elapsed_ms = get_clickhouse_client().execute_read(
             run_usage_sql(),
-            {**_job_scope_params(source), **_reset_params(chunk)},
-            timeout_ms=READ_TIMEOUT_MS,
+            {
+                **_job_scope_params(source),
+                **_reset_params(chunk),
+                "reported_cost_keys": list(REPORTED_COST_KEYS),
+            },
+            timeout_ms=timeout_ms,
         )
         # A reset call is bound only by the chunk that holds its reset; in another
         # chunk it reads unbounded. A call never reset reads the same in every chunk.

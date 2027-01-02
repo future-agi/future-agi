@@ -58,12 +58,12 @@ export default function PreviewAccordionCategorical({
                   <Iconify
                     color="text.primary"
                     icon="solar:command-linear"
-                    height={12}
-                    width={12}
+                    height={11}
+                    width={11}
                   />
                 </IconButton>
                 <Typography
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={theme.typography.fontWeightMedium}
                   sx={{ paddingRight: "5px" }}
                   color="text.primary"
@@ -81,8 +81,8 @@ export default function PreviewAccordionCategorical({
                 >
                   <Iconify
                     icon="solar:trash-bin-trash-bold"
-                    height={16}
-                    width={16}
+                    height={14}
+                    width={14}
                   />
                 </IconButton>
               )}
@@ -118,7 +118,7 @@ export default function PreviewAccordionCategorical({
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 color: theme.palette.text.secondary,
               }}
@@ -139,8 +139,8 @@ export default function PreviewAccordionCategorical({
               <Iconify
                 color="text.primary"
                 icon="flat-color-icons:flash-auto"
-                height={24}
-                width={24}
+                height={22}
+                width={22}
               />
             </IconButton>
           )}
@@ -177,7 +177,7 @@ export default function PreviewAccordionCategorical({
                 bgcolor={"background.neutral"}
                 fontWeight={"600"}
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   padding: "5px 10px",
                   borderLeft: index === 0 ? "none" : "1px solid black",
                   borderRight:

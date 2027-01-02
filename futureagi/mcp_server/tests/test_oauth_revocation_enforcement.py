@@ -1536,6 +1536,7 @@ async def test_no_workspace_code_does_not_bind_to_other_org_no_workspace_connect
         response_types=["code"],
         token_endpoint_auth_method="none",
     )
+    await provider.register_client(client)
     code_str = f"code-{uuid4().hex}"
     now = time.time()
     auth_code = FutureAGIAuthorizationCode(

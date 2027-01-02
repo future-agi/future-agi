@@ -131,6 +131,33 @@ export function primaryPassMetric(metrics) {
   );
 }
 
+/**
+ * Resolve a requested metric key (e.g. `?metric=eval:acc` or `ops:latency`
+ * from a leaderboard comparison link) against the results summary metrics.
+ */
+export function resolveRequestedMetric(requestedKey, summary) {
+  const raw = String(requestedKey ?? "").trim();
+  if (!raw || !summary) return null;
+  const all = [
+    ...(summary.metrics ?? []),
+    ...(summary.human_metrics ?? []),
+    ...(summary.system_metrics ?? []),
+  ];
+  const exact = all.find((m) => m?.key === raw);
+  if (exact) return exact;
+  const strip = (s) => String(s ?? "").replace(/^(?:eval|ops|system|human):/, "");
+  const stripped = strip(raw);
+  return (
+    all.find(
+      (m) =>
+        m?.key === stripped ||
+        strip(m?.key) === stripped ||
+        (m?.id != null && String(m.id) === stripped) ||
+        (m?.eval_id != null && String(m.eval_id) === stripped),
+    ) ?? null
+  );
+}
+
 const isScored = (v) =>
   v === 0 ||
   v === 1 ||

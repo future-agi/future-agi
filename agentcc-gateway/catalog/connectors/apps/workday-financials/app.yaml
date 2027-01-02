@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "workday-financials"
-version: "1.0.0"
+version: "1.0.1"
 name: "Workday Financials"
 description: "Cloud enterprise financial management for accounting journals, supplier invoices, and worktags."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://community.workday.com/sites/default/files/file-hosting/restapi/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://community.workday.com/sites/default/files/file-hosting/restapi/"

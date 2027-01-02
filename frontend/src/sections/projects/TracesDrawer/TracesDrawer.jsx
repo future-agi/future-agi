@@ -1,565 +1,231 @@
-import React from "react";
-import {
-  Box,
-  Drawer,
-  Typography,
-  Chip,
-  useTheme,
-  Tabs,
-  Tab,
-  Skeleton,
-} from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { readQuery, endpoints } from "src/utils/axios";
-import { useScrollEnd } from "src/hooks/use-scroll-end";
+import { Portal } from "@mui/material";
+import FocusTrap from "@mui/material/Unstable_TrapFocus";
+import SideDrawer from "src/components/side-drawer";
+import FalconAISidebar from "src/sections/falcon-ai/FalconAISidebar";
+import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import SessionScreen from "./SessionScreen";
+import { useScreenChoices } from "./screenChoices";
+import useBackStep from "./useBackStep";
 
-import SessionConversation from "./SessionConversation";
-import { MAX_LOADED_TRACES } from "./sessionView";
-import SessionEvalsList from "./SessionEvalsList";
-import logger from "src/utils/logger";
-import { format, parseISO } from "date-fns";
-import SvgColor from "src/components/svg-color";
-import Header from "./Header";
-import Filters from "./Filters";
-import { useParams } from "react-router";
-import { useTraceDrawerStore } from "./useTraceDrawerStore";
-import { formatMs } from "src/utils/utils";
-import InlineAnnotator from "src/components/InlineAnnotator";
-import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
-import { useWorkspace } from "src/contexts/WorkspaceContext";
-import { formatCost } from "../LLMTracing/formatters";
+// The session screen in a drawer beside the page it was opened from. That page
+// stays alive: a click on another row of it shows that one in the open screen.
 
-function a11yProps(index) {
-  return {
-    id: `simple-tab-${index}`,
-    "aria-controls": `simple-tabpanel-${index}`,
-  };
+// As wide as three quarters of the window, but words need no more than that;
+// where so little of the page would be left that it shows nothing, all of it.
+const LEAST = 960;
+const MOST = 1400;
+const SHARE = 0.72;
+const WHOLE_BELOW = 1120;
+// How narrow and how wide it can be pulled.
+const PULLED_LEAST = 720;
+const PULLED_SHARE = 0.95;
+const KEY_STEP = 40;
+const NARROW = 480;
+
+// So much of what the page behind says is worth leaving in sight.
+const READABLE = 480;
+
+/** The usual width. `page`: where the page behind begins, and where in it its
+ * words do. Where too little of those would be left, the screen covers the
+ * page from its own edge, instead of cutting it somewhere in the middle. */
+const usualIn = (room, page) => {
+  const usual = Math.max(LEAST, Math.min(MOST, Math.round(room * SHARE)));
+  const cuts = page && room - usual - page.words < READABLE;
+  return cuts ? Math.max(usual, Math.round(room - page.left)) : usual;
+};
+const mostIn = (room) => Math.round(room * PULLED_SHARE);
+
+/** What Tab stops at in the screen, in its order: only what one sees. */
+const stopsIn = (root) =>
+  [
+    ...root.querySelectorAll(
+      "a[href], button, input, select, textarea, summary, [tabindex]",
+    ),
+  ].filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.disabled &&
+      (el.checkVisibility?.({ visibilityProperty: true }) ?? true),
+  );
+
+function useRoom(taken) {
+  const [room, setRoom] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const look = () => setRoom(window.innerWidth);
+    window.addEventListener("resize", look);
+    return () => window.removeEventListener("resize", look);
+  }, []);
+  return room - taken;
 }
 
-// Rows across every loaded page of the session-query infinite data.
-const countLoadedTraces = (data) =>
-  data?.pages?.reduce(
-    (count, page) => count + (page?.data?.result?.response?.length ?? 0),
-    0,
-  ) ?? 0;
+/** The edge one pulls: with the mouse, with the arrow keys, and back to the
+ * usual width with a double click. */
+function Grip({ width, onPull, onUsual }) {
+  const start = useRef(null);
+  return (
+    <div
+      className="grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Width of this screen"
+      aria-valuenow={Math.round(width)}
+      title="Pull to change the width, double click for the usual one"
+      tabIndex={0}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        start.current = { x: event.clientX, width };
+      }}
+      onPointerMove={(event) => {
+        if (!start.current) return;
+        onPull(start.current.width + start.current.x - event.clientX);
+      }}
+      onPointerUp={() => {
+        start.current = null;
+      }}
+      onPointerCancel={() => {
+        start.current = null;
+      }}
+      onDoubleClick={onUsual}
+      onKeyDown={(event) => {
+        const by = { ArrowLeft: KEY_STEP, ArrowRight: -KEY_STEP }[event.key];
+        if (!by) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onPull(width + by);
+      }}
+    />
+  );
+}
+Grip.propTypes = {
+  width: PropTypes.number.isRequired,
+  onPull: PropTypes.func.isRequired,
+  onUsual: PropTypes.func.isRequired,
+};
 
+/**
+ * The session screen (SessionScreenProps in screenTypes) in its drawer.
+ * `width="narrow"`: beside a panel, 480 px. `addressed`: the opener has the
+ * session in its own address or in its own step of the history, and closes it
+ * itself when somebody goes back. `ariaLabel`: what a screen reader calls it,
+ * for an opener that says why it is open (`notice`). `page`: how far from the
+ * left the opener's page begins, and its words do, in px (usualIn).
+ */
 const TracesDrawer = ({
   open,
   onClose,
   rowData,
-  userIdForUserMode,
-  navigationContext,
+  width = "wide",
+  addressed = false,
+  ariaLabel = "Session",
+  page = null,
+  ...props
 }) => {
-  const theme = useTheme();
-  const { projectId, observeId } = useParams();
-  const projectIdToUse = projectId || observeId;
-  const sessionId = rowData?.session_id;
-  const [currentSessionId, setCurrentSessionId] = React.useState(null);
-  const [navigationDirection, setNavigationDirection] = React.useState(null);
-  const [activeTab, setActiveTab] = React.useState(0);
-  const { viewType, setViewType } = useTraceDrawerStore();
+  // The screen, once it is there: it comes a moment after the drawer.
+  const [screen, setScreen] = useState(null);
+  // The assistant's panel keeps its place at the right edge of the window.
+  const assistant = useFalconStore((state) => state.isSidebarOpen);
+  const taken = assistant ? FalconAISidebar.SIDEBAR_WIDTH : 0;
+  const room = useRoom(taken);
+  const { width: pulled, setWidth } = useScreenChoices();
+  const whole = room < WHOLE_BELOW;
+  const most = mostIn(room);
+  let px = pulled === null ? usualIn(room, page) : Math.min(pulled, most);
+  if (width === "narrow") px = Math.min(NARROW, room);
+  else if (whole) px = room;
+  const pull = (next) =>
+    setWidth(Math.round(Math.max(PULLED_LEAST, Math.min(most, next))));
+  const isFull = (pulled ?? 0) >= most - 4;
 
-  const activeSessionId = currentSessionId || sessionId;
-  const { currentWorkspaceId } = useWorkspace();
-  const hasListContext = navigationContext !== undefined;
-  const contextInScope =
-    !hasListContext ||
-    Boolean(
-      currentWorkspaceId &&
-        navigationContext?.workspace_id === currentWorkspaceId &&
-        (navigationContext.project_id === null ||
-          (typeof navigationContext.project_id === "string" &&
-            navigationContext.project_id)) &&
-        Array.isArray(navigationContext.filters) &&
-        Array.isArray(navigationContext.sort_params),
-    );
+  // Opened, or another row pressed in the page behind: the words take the
+  // focus. After the drawer has noted what to give it back to.
+  const opening = `${rowData?.session_id}:${rowData?.opened ?? ""}`;
+  useEffect(() => {
+    if (open) screen?.focusWords();
+  }, [open, opening, screen]);
 
-  const {
-    data: queryData,
-    isPlaceholderData,
-    isLoading,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isFetching,
-    isError,
-    refetch,
-  } = useInfiniteQuery({
-    queryKey: [
-      "traceSession",
-      "capture-coverage-v1",
-      activeSessionId,
-      userIdForUserMode,
-      currentWorkspaceId,
-      navigationContext,
-    ],
-    queryFn: ({ pageParam }) => {
-      if (!contextInScope) throw new Error("Session list workspace changed");
-      return readQuery(
-        endpoints.project.traceSessionQuery(activeSessionId),
-        {
-          params: {
-            page_number: pageParam,
-            page_size: 10,
-            ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
-            ...(navigationContext !== undefined
-              ? { navigation_context: JSON.stringify(navigationContext) }
-              : {}),
-          },
-        },
-      );
-    },
-    getNextPageParam: (page, _, pageParams) => {
-      return page.data?.result?.next ? pageParams + 1 : null;
-    },
-    initialPageParam: 0,
-    enabled: Boolean(activeSessionId) && contextInScope,
-  });
-  // Disabled queries can retain cached data; global keepPreviousData can also
-  // supply another context's pages. Gate every consumer, not only the arrows.
-  const _traceDetail =
-    contextInScope && (!hasListContext || !isPlaceholderData)
-      ? queryData
-      : undefined;
-  // Hidden or out-of-scope data never offers more pages or a load error.
-  const canLoadMore = Boolean(_traceDetail) && Boolean(hasNextPage);
-  const loadError = contextInScope && Boolean(isError);
-
-  // "Load all traces": fetch the remaining pages up to MAX_LOADED_TRACES.
-  // loadAllRun holds the id of the only run allowed to keep paging; the loop
-  // checks it before every page, so bumping it stops an in-flight run after
-  // its current page.
-  const loadAllRun = React.useRef(0);
-  // The run shown as loading and the session it pages; null when none runs.
-  const [loadAllShown, setLoadAllShown] = React.useState(null);
-  // Derived, so a close or a session change hides it at once, even before a
-  // cancelled run's last page settles.
-  const loadingAll =
-    open &&
-    loadAllShown !== null &&
-    loadAllShown.sessionId === activeSessionId;
-  const stopLoadAll = () => {
-    loadAllRun.current += 1;
-    setLoadAllShown(null);
-  };
-  // The parent can also close the drawer or swap the session without going
-  // through handleClose or the arrows. Either change, or an unmount, cancels
-  // the running loop. Only the ref changes here; no state is derived.
-  React.useEffect(
-    () => () => {
-      loadAllRun.current += 1;
-    },
-    [open, activeSessionId],
-  );
-  const handleLoadAll = async () => {
-    if (
-      loadingAll ||
-      !contextInScope ||
-      (hasListContext && isPlaceholderData)
-    ) {
-      return;
-    }
-    const run = loadAllRun.current + 1;
-    loadAllRun.current = run;
-    setLoadAllShown({ run, sessionId: activeSessionId });
-    try {
-      // cancelRefetch: false joins a page fetch that is already running.
-      let result = await fetchNextPage({ cancelRefetch: false });
-      while (
-        run === loadAllRun.current &&
-        !result?.isError &&
-        result?.hasNextPage &&
-        countLoadedTraces(result?.data) < MAX_LOADED_TRACES
-      ) {
-        result = await fetchNextPage({ cancelRefetch: false });
-      }
-    } finally {
-      // Clear only this run's entry, even when it was cancelled, so a newer
-      // run keeps its indicator and a stopped one never sticks.
-      setLoadAllShown((shown) => (shown?.run === run ? null : shown));
-    }
-  };
-
-  // useScrollEnd binds through a callback ref, so the listener follows the
-  // node: the Evals box, a remounted SessionConversation, or a reopened
-  // drawer. It always calls the latest callback, so it needs no deps.
-  const scrollRef = useScrollEnd(() => {
-    if (
-      !contextInScope ||
-      (hasListContext && isPlaceholderData) ||
-      isFetchingNextPage ||
-      isLoading ||
-      loadingAll
-    ) {
-      return;
-    }
-    fetchNextPage();
-  });
-
-  const sessionMetadata =
-    _traceDetail?.pages[0]?.data?.result?.session_metadata;
-  const captureCoverage =
-    _traceDetail?.pages[0]?.data?.result?.capture_coverage;
-  // Stable between renders, so the conversation's turn and search memos only
-  // rebuild when a page actually arrives.
-  const traces = React.useMemo(
-    () =>
-      _traceDetail?.pages?.reduce((acc, page) => {
-        logger.debug({ page });
-        return [...acc, ...page.data.result.response];
-      }, []) || [],
-    [_traceDetail],
-  );
-
-  // On an infinite query, refetch() only re-reads pages already loaded. When a
-  // later page failed, retry that page; otherwise (nothing loaded, or no next
-  // page to retry) refetch.
-  const handleRetry = () => {
-    if (traces.length > 0 && canLoadMore) {
-      fetchNextPage({ cancelRefetch: false });
-      return;
-    }
-    refetch();
-  };
-
-  const handleTraceNavigation = (direction) => {
-    const sessionIdKey =
-      direction === "next" ? "next_session_id" : "previous_session_id";
-    const targetId = sessionMetadata?.[sessionIdKey];
-
-    if (targetId) {
-      stopLoadAll();
-      setNavigationDirection(direction);
-      setCurrentSessionId(targetId);
-    }
-  };
-
-  const hasNextTrace = Boolean(sessionMetadata?.next_session_id);
-  const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
-
-  const handleClose = () => {
-    stopLoadAll();
+  // An opener that hides the screen for a moment, as while its own data is
+  // read again, finds it as it was; one that somebody closed begins anew.
+  const memory = useRef({});
+  const closed = () => {
+    memory.current = {};
     onClose();
-    setCurrentSessionId(null);
-    setNavigationDirection(null);
-    setActiveTab(0);
+  };
+  // Back closes the session and leaves the page it was opened from.
+  const leaveStep = useBackStep("openSession", open && !addressed, closed);
+  const close = () => {
+    leaveStep();
+    closed();
   };
 
-  // Separate loading states
-  const isInitialLoading = isLoading && !_traceDetail;
-  const isNavigationLoading =
-    isFetching && !isFetchingNextPage && !sessionMetadata;
-  const isNextLoading = isNavigationLoading && navigationDirection === "next";
-  const isPrevLoading = isNavigationLoading && navigationDirection === "prev";
-
-  const covered = useDrawerCovered(open);
-
-  React.useEffect(() => {
-    if (!isFetching && navigationDirection) {
-      setNavigationDirection(null);
-    }
-  }, [isFetching, navigationDirection]);
-
+  const canPull = width === "wide" && !whole;
+  // Where nothing of the page is left in sight, as on a phone or with much
+  // zoom, Tab goes round in the screen. Beside a page one sees, or beside the
+  // assistant, it goes on to that.
+  const covers = open && px >= room && !assistant;
   return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={handleClose}
-      BackdropProps={{ invisible: true }}
-      sx={{
-        ...coveredDrawerSx(covered),
-        width: "97.5vw",
-        flexShrink: 0,
-        "& .MuiDrawer-paper": {
-          width: "97.5vw",
-          backgroundColor: "background.paper",
-          padding: 2,
-        },
-      }}
-    >
-      <Box
-        sx={{
-          width: "100%",
-          display: "flex",
-          flexDirection: "column",
-          height: "100vh",
-          overflow: "hidden",
+    // A persistent drawer renders in place, not in a portal: inside another
+    // drawer it would be hidden with that one.
+    <Portal>
+      <SideDrawer
+        size="lg"
+        open={open}
+        onClose={close}
+        variant="persistent"
+        // Closed there is no screen: nothing is asked for or kept.
+        SlideProps={{ mountOnEnter: true, unmountOnExit: true }}
+        PaperProps={{
+          role: "dialog",
+          "aria-label": ariaLabel,
+          "aria-modal": covers || undefined,
+          sx: {
+            width: px,
+            height: "100vh",
+            position: "fixed",
+            right: taken,
+            overflow: "visible",
+            borderRadius: 0,
+            ...(whole && { borderLeft: 0 }),
+          },
         }}
       >
-        <Box
-          sx={{
-            flexShrink: 0,
-            display: "flex",
-            flexDirection: "column",
-            gap: 1.5,
-
-            zIndex: 10,
-            pb: 1.5,
-          }}
+        <FocusTrap
+          open={covers}
+          getTabbable={stopsIn}
+          // The drawer and the screen look after the focus themselves, and what
+          // lies over them, as an open trace or a menu, may take it.
+          disableAutoFocus
+          disableEnforceFocus
+          disableRestoreFocus
         >
-          <Header
-            hasNextTrace={hasNextTrace}
-            hasPrevTrace={hasPrevTrace}
-            handleNextTrace={() => handleTraceNavigation("next")}
-            handlePrevTrace={() => handleTraceNavigation("prev")}
-            onClose={handleClose}
-            rowData={sessionMetadata}
-            isNextLoading={isNextLoading}
-            isPrevLoading={isPrevLoading}
-          />
-          <Box display="flex" gap={1}>
-            {isInitialLoading || isNextLoading || isPrevLoading ? (
-              <>
-                <Skeleton
-                  variant="rounded"
-                  width={150}
-                  height={25}
-                  sx={{ borderRadius: "8px" }}
-                />
-                <Skeleton
-                  variant="rounded"
-                  width={130}
-                  height={25}
-                  sx={{ borderRadius: "8px" }}
-                />
-                <Skeleton
-                  variant="rounded"
-                  width={140}
-                  height={25}
-                  sx={{ borderRadius: "8px" }}
-                />
-                <Skeleton
-                  variant="rounded"
-                  width={180}
-                  height={25}
-                  sx={{ borderRadius: "8px" }}
-                />
-              </>
-            ) : (
-              <>
-                <Chip
-                  label={
-                    <Typography
-                      variant="s2"
-                      sx={{ color: "text.primary" }}
-                      fontWeight={"fontWeightRegular"}
-                    >
-                      Total Duration:{" "}
-                      {sessionMetadata?.duration
-                        ? formatMs(sessionMetadata.duration * 1000)
-                        : "N/A"}
-                    </Typography>
-                  }
-                  icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
-                  sx={{
-                    border: "1px solid",
-                    borderColor: "divider",
-                    backgroundColor: "background.default",
-                    color: "text.secondary",
-                    "& .MuiChip-icon": {
-                      color: "text.secondary",
-                    },
-                    "&:hover": {
-                      backgroundColor: "background.paper",
-                      borderColor: "divider",
-                    },
-                  }}
-                />
-                <Chip
-                  label={
-                    <Typography
-                      typography="s2"
-                      sx={{ color: "text.primary" }}
-                      fontWeight={"fontWeightRegular"}
-                    >
-                      {captureCoverage ? "Observed Cost: " : "Total Cost: "}
-                      {sessionMetadata?.total_cost == null
-                        ? "N/A"
-                        : formatCost(sessionMetadata.total_cost)}
-                    </Typography>
-                  }
-                  icon={
-                    <img
-                      src={`/assets/icons/ic_dollar.svg`}
-                      alt="Coins Icon"
-                      style={{
-                        width: 15,
-                        height: 15,
-                      }}
-                    />
-                  }
-                  sx={{
-                    border: "1px solid",
-                    borderColor: "divider",
-                    backgroundColor: "background.default",
-                    color: "text.secondary",
-                    "& .MuiChip-icon": {
-                      filter:
-                        theme.palette.mode === "light"
-                          ? "none"
-                          : "invert(1) brightness(0.9)",
-                    },
-                    "&:hover": {
-                      backgroundColor: "background.paper",
-                      borderColor: "divider",
-                    },
-                  }}
-                />
-                <Chip
-                  label={
-                    <Typography
-                      variant="s2"
-                      sx={{ color: "text.primary" }}
-                      fontWeight={"fontWeightRegular"}
-                    >
-                      Total Traces:{" "}
-                      {sessionMetadata?.total_traces
-                        ? sessionMetadata.total_traces
-                        : "N/A"}
-                    </Typography>
-                  }
-                  sx={{
-                    border: "1px solid",
-                    borderColor: "divider",
-                    backgroundColor: "background.default",
-                    color: "text.secondary",
-                    "&:hover": {
-                      backgroundColor: "background.paper",
-                      borderColor: "divider",
-                    },
-                  }}
-                />
-                <Chip
-                  label={
-                    <Typography
-                      variant="s2"
-                      sx={{ color: "text.primary" }}
-                      fontWeight={"fontWeightRegular"}
-                    >
-                      Started:{" "}
-                      {sessionMetadata?.start_time
-                        ? format(
-                            parseISO(sessionMetadata.start_time),
-                            "dd/MM/yyyy - HH:mm",
-                          )
-                        : "N/A"}
-                    </Typography>
-                  }
-                  sx={{
-                    border: "1px solid",
-                    borderColor: "divider",
-                    backgroundColor: "background.default",
-                    color: "text.secondary",
-                    "&:hover": {
-                      backgroundColor: "background.paper",
-                      borderColor: "divider",
-                    },
-                  }}
-                />
-                {sessionMetadata?.user_id && (
-                  <Chip
-                    label={
-                      <Typography
-                        variant="s2"
-                        sx={{ color: "text.primary" }}
-                        fontWeight={"fontWeightRegular"}
-                      >
-                        User ID: {sessionMetadata.user_id}
-                      </Typography>
+          <div tabIndex={-1} style={{ display: "contents" }}>
+            <SessionScreen
+              {...props}
+              ref={setScreen}
+              open={open}
+              memory={memory.current}
+              onClose={close}
+              rowData={rowData}
+              width={width}
+              fullWidth={
+                canPull
+                  ? {
+                      on: isFull,
+                      toggle: () => setWidth(isFull ? null : most),
                     }
-                    icon={<Iconify icon="solar:user-linear" width={14} />}
-                    sx={{
-                      border: "1px solid",
-                      borderColor: "divider",
-                      backgroundColor: "background.default",
-                      color: "text.secondary",
-                      "& .MuiChip-icon": {
-                        color: "text.secondary",
-                      },
-                      "&:hover": {
-                        backgroundColor: "background.paper",
-                        borderColor: "divider",
-                      },
-                    }}
-                  />
-                )}
-              </>
-            )}
-          </Box>
-          <CaptureCoverageNotice coverage={captureCoverage} />
-          <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
-            <Tabs
-              value={activeTab}
-              onChange={(_, v) => setActiveTab(v)}
-              aria-label="session drawer tabs"
-              textColor="primary"
-              indicatorColor="primary"
-              sx={{ boxShadow: "none",
-                "& .MuiTab-root": {
-                  paddingX: 1.75,
-                },
-              }}
+                  : null
+              }
             >
-              <Tab
-                icon={
-                  <SvgColor
-                    sx={{ width: "16px" }}
-                    src={"/assets/icons/ic_message.svg"}
-                  />
-                }
-                iconPosition="start"
-                label="Session History"
-                {...a11yProps(0)}
-              />
-              <Tab
-                icon={<Iconify icon="solar:chart-square-bold" width={16} />}
-                iconPosition="start"
-                label="Evals"
-                {...a11yProps(1)}
-              />
-            </Tabs>
-          </Box>
-          {activeTab === 0 && (
-            <Box sx={{ px: 1, maxHeight: "50vh", overflowY: "auto" }}>
-              <InlineAnnotator
-                sourceType="trace_session"
-                sourceId={activeSessionId}
-                projectId={projectIdToUse}
-                compact
-              />
-            </Box>
-          )}
-          {activeTab === 0 && (
-            <Filters viewType={viewType} setViewType={setViewType} />
-          )}
-        </Box>
-        {activeTab === 0 ? (
-          // key resets search, selection and the open trace per session.
-          <SessionConversation
-            key={activeSessionId}
-            traces={traces}
-            loaded={Boolean(_traceDetail?.pages?.length)}
-            loading={isInitialLoading}
-            isFetchingNextPage={isFetchingNextPage}
-            hasNextPage={canLoadMore}
-            loadingAll={loadingAll}
-            onLoadAll={handleLoadAll}
-            error={loadError}
-            onRetry={handleRetry}
-            activeSessionId={activeSessionId}
-            projectId={projectIdToUse}
-            scrollRef={scrollRef}
-          />
-        ) : (
-          <Box sx={{ flex: 1, overflow: "auto" }} ref={scrollRef}>
-            <SessionEvalsList sessionId={activeSessionId} />
-          </Box>
-        )}
-      </Box>
-    </Drawer>
+              {canPull && (
+                <Grip width={px} onPull={pull} onUsual={() => setWidth(null)} />
+              )}
+            </SessionScreen>
+          </div>
+        </FocusTrap>
+      </SideDrawer>
+    </Portal>
   );
 };
 
@@ -567,8 +233,13 @@ TracesDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   rowData: PropTypes.object,
-  userIdForUserMode: PropTypes.string,
-  navigationContext: PropTypes.object,
+  width: PropTypes.oneOf(["wide", "narrow"]),
+  addressed: PropTypes.bool,
+  ariaLabel: PropTypes.string,
+  page: PropTypes.shape({
+    left: PropTypes.number.isRequired,
+    words: PropTypes.number.isRequired,
+  }),
 };
 
 export default TracesDrawer;

@@ -57,7 +57,7 @@ export default function SecretHeaders({ headers, onChange, testIdPrefix }) {
       <Box>
         <Button
           size="small"
-          startIcon={<Iconify icon="mdi:plus" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={() => onChange([...list, { name: "", secret: "" }])}
           data-testid={testIdPrefix ? `${testIdPrefix}-add` : undefined}
           sx={{ typography: "s2" }}

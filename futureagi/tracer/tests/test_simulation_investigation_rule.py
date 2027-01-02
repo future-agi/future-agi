@@ -24,6 +24,7 @@ from tracer.services.simulation_investigation import (
     simulation_evidence_page,
 )
 from tracer.services.trace_investigation import (
+    canonical_wire_result_digest,
     claim_due_investigations,
     publish_investigation,
 )
@@ -130,7 +131,7 @@ def test_a_conflict_outside_the_rule_is_not_read_as_a_run_in_progress(
     assert _jobs(execution) == {}
 
 
-def _read_every_call():
+def _read_every_call(*, expected_summary=None):
     """Plays the worker: claims each due call, reads its evidence, and publishes a
     report finding one failure. Returns the calls the evidence pages served."""
     served = set()
@@ -147,6 +148,10 @@ def _read_every_call():
             served.update(call["call_execution_id"] for call in page["calls"])
             job = TraceInvestigationJob.no_workspace_objects.get(id=claim["job_id"])
             result = _failure_result(claim, job.call_execution)
+            if expected_summary:
+                assert page["calls"][0]["call_summary"] == expected_summary
+                result["findings"][0]["statement"] = expected_summary
+                result["result_digest"] = canonical_wire_result_digest(result)
             publish_investigation(
                 idempotency_key=str(claim["attempt_id"]),
                 lease_token=claim["lease_token"],
@@ -567,3 +572,201 @@ def test_a_copy_of_the_debug_project_does_not_count_a_call_twice(
     assert len(diagnosis["findings"]) == read
     assert diagnosis["report"]["coverage"]["observed_call_count"] == read
     assert diagnosis["report"]["coverage"]["read_complete"] is True
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_call_rerun_refreshes_only_replaced_evidence(
+    auth_client, organization, workspace, count
+):
+    from simulate.models import AgentDefinition
+    from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.views.run_test import TestExecutionRerunView
+
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    execution.agent_definition = AgentDefinition.objects.create(
+        agent_name="Refund agent",
+        organization=organization,
+        workspace=workspace,
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        inbound=True,
+        languages=["en"],
+    )
+    execution.save(update_fields=["agent_definition"])
+    execution.calls.update(phone_number="+1234567890")
+    url = _url(execution)
+    assert auth_client.post(url).status_code == 202
+    _read_every_call()
+    assert auth_client.get(url).json()["findings"]
+    calls = list(
+        execution.calls.filter(status=CallExecution.CallStatus.COMPLETED)[:count]
+    )
+    ids = {str(call.id) for call in calls}
+    jobs = TraceInvestigationJob.objects.filter(call_execution_id__in=ids)
+    reports = [job.current_report for job in jobs]
+    if count == 1:
+        clear_call_for_rerun(calls[0], clear_metadata=False)
+    else:
+        _, errors = TestExecutionRerunView()._prepare_call_executions_for_rerun_bulk(
+            calls, "call_and_eval"
+        )
+        assert not errors
+    CallExecution.objects.filter(id__in=ids).update(
+        status=CallExecution.CallStatus.COMPLETED,
+        duration_seconds=42,
+        call_summary="New refund error",
+    )
+    before = _jobs(execution)
+    read = auth_client.get(url).json()
+    assert read["status"] == "not_requested"
+    assert read["findings"] == []
+    assert read["cost"]["calls_count"] == count
+    assert _jobs(execution) == before
+    assert auth_client.post(url).json()["status"] == "pending"
+    pending = _jobs(execution)
+    assert auth_client.post(url).json()["status"] == "pending"
+    assert _jobs(execution) == pending
+    assert _read_every_call(expected_summary="New refund error") == ids
+    refreshed = auth_client.get(url).json()
+    assert refreshed["status"] == "completed"
+    assert (
+        sum(row["statement"] == "New refund error" for row in refreshed["findings"])
+        == count
+    )
+    for report in reports:
+        report.refresh_from_db()
+        assert not report.is_current
+        assert report.job.current_report_id != report.id
+
+
+def test_call_rerun_fences_a_late_publication(auth_client, organization, workspace):
+    from simulate.services.call_rerun import clear_call_for_rerun
+
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    url = _url(execution)
+    assert auth_client.post(url).status_code == 202
+    claim = claim_due_investigations(
+        worker_id="late", engine_version="omega-v1", limit=1
+    )["claims"][0]
+    job = TraceInvestigationJob.objects.get(id=claim["job_id"])
+    call = job.call_execution
+    old = _failure_result(claim, call)
+    clear_call_for_rerun(call, clear_metadata=False)
+    assert auth_client.post(url).status_code == 409
+    CallExecution.objects.filter(id=call.id).update(
+        status=CallExecution.CallStatus.FAILED, duration_seconds=42
+    )
+    with pytest.raises(SimulationInvestigationConflict, match="not active"):
+        simulation_evidence_page(
+            attempt_id=claim["attempt_id"], lease_token=claim["lease_token"], cursor=0
+        )
+    publish_investigation(
+        idempotency_key=str(claim["attempt_id"]),
+        lease_token=claim["lease_token"],
+        result=old,
+        wire_result_digest=old["result_digest"],
+    )
+    job.refresh_from_db()
+    assert job.current_report_id is None
+    assert job.state == TraceInvestigationJobState.CANCELLED
+    assert auth_client.get(url).json()["status"] == "not_requested"
+    assert auth_client.post(url).json()["status"] == "pending"
+    assert str(call.id) in _read_every_call()
+    assert auth_client.get(url).json()["status"] == "completed"
+
+
+def test_eval_only_keeps_the_same_attempt_and_diagnosis(
+    auth_client, organization, workspace
+):
+    from simulate.services.call_rerun import stage_eval_only_calls_locked
+    from simulate.services.eval_result_store import Replacement
+
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    url = _url(execution)
+    assert auth_client.post(url).status_code == 202
+    _read_every_call()
+    before = auth_client.get(url).json()["findings"]
+    jobs = _jobs(execution)
+    execution = TestExecution.objects.select_for_update().get(pk=execution.pk)
+    call = execution.calls.filter(status=CallExecution.CallStatus.COMPLETED).first()
+    ids, errors, _ = stage_eval_only_calls_locked(
+        [call], rerun_eval_ids=[], replacement=Replacement.new()
+    )
+    assert not errors and ids == [str(call.pk)]
+    assert before and auth_client.get(url).json()["findings"] == before
+    assert _jobs(execution) == jobs
+
+
+def test_start_check_uses_force_primary_and_exists_and_one_call_set(
+    organization, workspace, monkeypatch
+):
+    from contextlib import contextmanager
+
+    import tfc.routers
+    from tracer.services import simulation_investigation
+
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    entered = []
+    seen_call_ids = []
+
+    @contextmanager
+    def _track_primary():
+        entered.append(True)
+        yield
+
+    orig_refusal = simulation_investigation.debug_failures_refusal
+
+    def _spy_refusal(exc, *, call_ids=None):
+        assert entered, "debug_failures_refusal must run inside force_primary()"
+        seen_call_ids.append(call_ids)
+        return orig_refusal(exc, call_ids=call_ids)
+
+    monkeypatch.setattr(tfc.routers, "force_primary", _track_primary)
+    monkeypatch.setattr(
+        simulation_investigation, "debug_failures_refusal", _spy_refusal
+    )
+    # _has_failing_call uses .exists(), so failing_call_count should not be called.
+    jobs = ensure_simulation_investigation(execution)
+    assert entered == [True]
+    assert len(seen_call_ids) == 1
+    assert seen_call_ids[0] is not None
+    assert {job.call_execution_id for job in jobs} <= set(seen_call_ids[0])
+
+
+def test_run_results_v3_avoids_per_request_connected_call_recount(
+    auth_client, organization, workspace, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.views import run_results_v3
+
+    cache.clear()
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    calls = []
+    orig = run_results_v3.connected_call_count
+
+    def _spy(exc):
+        calls.append(exc.id)
+        return orig(exc)
+
+    monkeypatch.setattr(run_results_v3, "connected_call_count", _spy)
+    url = f"/simulate/v3/test-executions/{execution.id}/calls/"
+    first = auth_client.get(url)
+    second = auth_client.get(url)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["execution"]["connected_calls"] >= 15
+    assert (
+        second.json()["execution"]["connected_calls"]
+        == first.json()["execution"]["connected_calls"]
+    )
+    assert calls == [execution.id]

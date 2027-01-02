@@ -9,8 +9,10 @@ import {
   buildConfigPatch,
   guardrailsForSave,
   guardrailsWithPlaintextSecrets,
+  isConfigConflict,
   isStoredChecksMap,
   postConfigPatch,
+  postGuardrailsWithCredential,
   refreshAfterConfigSave,
   reportConfigWarnings,
   saveErrorMessage,
@@ -24,11 +26,14 @@ import {
   draftCheck,
   mapEditForSave,
   normalizeGuardrails,
+  policyOwnerOf,
+  RULE_TO_CATALOG,
   ruleBodyForSave,
+  sectionHasChecks,
 } from "../catalog/rule-model";
-import { writableOrgConfig } from "../../utils/orgConfig";
 
-const REQUEST_CONFIG = { timeout: 30000 };
+// The writes here report a missing plan or license themselves.
+const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
 
 // What every guardrail write reports: a warning when Django saved the config
 // but could not push it to the gateway (`gateway_synced: false`), in the
@@ -65,8 +70,9 @@ const postGateway = (url, body, action) =>
  * dev's update-guardrail does NOT encrypt partner credentials, any save that
  * carries a new plaintext credential is NEVER sent to update-guardrail: when
  * the full orgConfig is available it routes through POST /agentcc/org-configs/
- * (which encrypts credentials into AgentccGuardrailPolicy), and otherwise it
- * refuses to save unencrypted. Array-shaped policy-synced checks cannot be
+ * (which encrypts credentials into AgentccGuardrailPolicy) with every other
+ * section as it is active at that moment, and otherwise it refuses to save
+ * unencrypted. Array-shaped policy-synced checks cannot be
  * deleted via DELETE update-guardrail (dev accepts POST only), so removal is
  * disabled for those checks and must be done on the Policies tab.
  */
@@ -106,19 +112,25 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
               variant: "error",
             });
           }
+          if (isConfigConflict(err)) refreshAfterConfigSave(queryClient);
           throw err;
         }),
-    [write],
+    [queryClient, write],
   );
 
   // The whole section, edited as a checks map, saved through update-config.
   const saveSection = useCallback(
     (edit, action) => {
-      const normalized = normalizeGuardrails(saved || {});
+      // A rule's switch leaves an empty `checks` beside the rules. With it, a
+      // draft without the last rule equals the stored section and the removal
+      // would send nothing, so an empty `checks` is left out here.
+      const { checks: _noChecks, ...rulesOnly } = saved || {};
+      const base = sectionHasChecks(saved) ? saved : rulesOnly;
+      const normalized = normalizeGuardrails(base);
       const edited = { ...normalized, checks: edit({ ...normalized.checks }) };
-      const toSave = guardrailsForSave(edited, saved || {});
+      const toSave = guardrailsForSave(edited, base);
       const patch = buildConfigPatch(
-        { guardrails: saved || {} },
+        { guardrails: base },
         { guardrails: toSave },
         ["guardrails"],
       );
@@ -138,6 +150,12 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     ({ catalogName, meta, check, form, label = undefined }) => {
       if (STORED_ONLY_CHECKS.has(catalogName))
         return Promise.reject(new Error("This saved check is read-only."));
+      if (policyOwnerOf(check))
+        return Promise.reject(
+          new Error(
+            "Policy-owned guardrails are read-only here. Edit the owning policy instead.",
+          ),
+        );
       const name = label || meta?.label || catalogName;
       const body = isStoredChecksMap(saved)
         ? mapEditForSave({ check, meta, catalogName, form })
@@ -166,12 +184,11 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
             },
           };
           const toSave = guardrailsForSave(edited, saved || {});
-          return postGateway(
-            endpoints.gateway.orgConfig.create,
+          return postGuardrailsWithCredential(
             {
-              ...writableOrgConfig(orgConfig),
               guardrails: toSave,
-              change_description: `Update ${name} guardrail credentials`,
+              saved: orgConfig,
+              changeDescription: `Update ${name} guardrail credentials`,
             },
             `Saving ${name}`,
           );
@@ -195,6 +212,12 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         return Promise.reject(
           new Error("This saved check cannot be enabled here."),
         );
+      if (row?.policyOwned || policyOwnerOf(row?.check))
+        return Promise.reject(
+          new Error(
+            "Policy-owned guardrails are read-only here. Edit the owning policy instead.",
+          ),
+        );
       const verb = enabled ? "on" : "off";
       return run(
         () =>
@@ -216,21 +239,46 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
   const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
     hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
-  const isPlainChecksList =
-    hasChecksArray && saved.checks.length > 0 && !isPolicyChecksList;
+  const hasNonEmptyChecksArray = hasChecksArray && saved.checks.length > 0;
   const canRemoveRule = !isPolicyChecksList;
+
+  const isRowPolicyManaged = useCallback(
+    (row) => {
+      if (!hasChecksArray || !row) return false;
+      return saved.checks.some((entry) => {
+        if (!entry?._policy || !entry?.name) return false;
+        const policyName =
+          typeof entry._policy_name === "string"
+            ? entry._policy_name.trim()
+            : "";
+        if (policyName.startsWith("__")) return false;
+        const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
+        return (
+          catalogName === row.id ||
+          entry.name === row.ruleName ||
+          entry.name === row.id
+        );
+      });
+    },
+    [hasChecksArray, saved],
+  );
+
+  const canRemoveRow = useCallback(
+    (row) => !isRowPolicyManaged(row),
+    [isRowPolicyManaged],
+  );
 
   const removeRule = useCallback(
     (row) =>
       run(
         () => {
-          if (isPolicyChecksList) {
+          if (isRowPolicyManaged(row)) {
             throw new Error(
               "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
               { cause: "policy_managed_check_removal" },
             );
           }
-          if (isPlainChecksList) {
+          if (hasNonEmptyChecksArray) {
             return axios
               .delete(endpoints.gateway.updateGuardrail(gatewayId), {
                 ...REQUEST_CONFIG,
@@ -251,7 +299,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [gatewayId, isPlainChecksList, isPolicyChecksList, run, saveSection],
+    [gatewayId, hasNonEmptyChecksArray, isRowPolicyManaged, run, saveSection],
   );
 
   const saveTimeout = useCallback(
@@ -274,6 +322,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     toggleRule,
     removeRule,
     canRemoveRule,
+    canRemoveRow,
     saveTimeout,
     isSaving: write.isPending,
   };

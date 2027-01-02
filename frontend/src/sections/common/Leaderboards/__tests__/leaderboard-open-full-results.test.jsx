@@ -99,6 +99,32 @@ describe("Open full results", () => {
     expect(href.searchParams.get("from")).toBe(`${BOARD_PATH}?sort=acc`);
   });
 
+  it("focuses experiment-backed runs via baseline= without setting drawer run=", () => {
+    const expRow = { ...board.rows[0], experiment_id: "exp-1" };
+    render(
+      <MemoryRouter initialEntries={[`${BOARD_PATH}?sort=acc`]}>
+        <Routes>
+          <Route
+            path={BOARD_PATH}
+            element={
+              <LeaderboardRunDrawer
+                board={{ ...board, rows: [expRow] }}
+                run={expRow}
+                onClose={() => {}}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole("link", { name: "Open full results" });
+    const href = new URL(link.getAttribute("href"), "http://x");
+    expect(href.pathname).toBe("/dashboard/develop/experiment/exp-1/data");
+    expect(href.searchParams.get("baseline")).toBe("r2");
+    expect(href.searchParams.get("run")).toBeNull();
+    expect(href.searchParams.get("from")).toBe(`${BOARD_PATH}?sort=acc`);
+  });
+
   for (const width of [1440, 390]) {
     it(`removes the drawer before the next page loads at ${width} px`, () => {
       setWidth(width);

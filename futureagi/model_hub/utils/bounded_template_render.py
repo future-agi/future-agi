@@ -35,6 +35,7 @@ from model_hub.utils.prompt_sandbox import (
     JsonStr,
     PromptRenderLimitError,
     SecurityError,
+    UnresolvedTemplateNamesError,
 )
 
 DEFAULT_RENDER_TIMEOUT_SECONDS = 2.0
@@ -307,8 +308,13 @@ def render_jinja_bounded(
     max_render_chars: int = DEFAULT_MAX_JINJA_RENDER_CHARS,
     timeout_seconds: float | None = None,
     max_memory_bytes: int | None = None,
+    strict: bool = False,
 ) -> str:
-    """Render a Jinja2 template in an isolated, bounded 1-shot worker subprocess."""
+    """Render a Jinja2 template in an isolated, bounded 1-shot worker subprocess.
+
+    With ``strict``, a missing name the template prints or uses raises
+    ``UnresolvedTemplateNamesError`` (see ``render_in_sandbox``).
+    """
     encoded_vars = normalize_variables_for_worker(variables)
     eff_timeout = _configured_timeout() if timeout_seconds is None else timeout_seconds
     if eff_timeout <= 0:
@@ -326,6 +332,7 @@ def render_jinja_bounded(
             "max_render_chars": max_render_chars,
             "max_memory_bytes": eff_mem,
             "max_cpu_seconds": max_cpu,
+            "strict": strict,
         },
         ensure_ascii=False,
     ).encode("utf-8")
@@ -357,6 +364,9 @@ def render_jinja_bounded(
         return rendered
 
     err = resp.get("error")
+    if err == "unresolved" and strict:
+        names = resp.get("names")
+        raise UnresolvedTemplateNamesError(names if isinstance(names, list) else [])
     if err == "security":
         raise SecurityError("Operation is not permitted in prompt templates.")
     if err == "syntax":

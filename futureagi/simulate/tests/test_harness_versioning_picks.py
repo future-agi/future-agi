@@ -38,6 +38,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    execution_manifest_for_job,
     job_pins,
     resolve_run_pins,
 )
@@ -88,7 +89,7 @@ def _ready(environment, agent_version_id, environment_version, suite_version):
     from tfc.utils import storage_client
 
     runtime = _runtime(agent_version_id)
-    object_key = f"bundles/{uuid.uuid4().hex}.tar.gz"
+    object_key = f"harness-bundles/{uuid.uuid4().hex}.tar.gz"
     # A ready bundle's archive is stored; readiness reads it before a run.
     storage_client._client.objects[object_key] = archives.pack_archive({})
     row, _ = HarnessAssembledBundle._base_manager.update_or_create(
@@ -632,7 +633,7 @@ class TestPickedRun:
         assert metadata["assembly"]["cached"] is True
         assert metadata["assembly"]["defaults"] is False
         assert metadata["selected_scenario_keys"] == [ONLY_IN_S1]
-        assert [entry["scenario_key"] for entry in metadata["execution_manifest"]] == [
+        assert [entry["scenario_key"] for entry in execution_manifest_for_job(run)] == [
             ONLY_IN_S1
         ]
 
@@ -1167,6 +1168,52 @@ class TestWarnings:
             one["code"] for one in self._warnings(environment)
         }
 
+    def test_checks_not_measured_warns_when_calls_are_not_seen(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.models import HarnessSuiteMember
+        from simulate.services import harness_scenario_lifecycle
+
+        environment = _environment(user, workspace, "pk-w-calls-unseen", storage)
+        keys = sorted(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).values_list("scenario_key", flat=True)
+        )
+        kept = {
+            "format": 2,
+            "proved": False,
+            "kept_as_written": True,
+            "blocked_reason": "solution_assumed",
+            "assumed": ["post_reply"],
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
+        }
+        HarnessSuiteValidation.no_workspace_objects.create(
+            suite_version=environment.suite_version,
+            environment_version=environment.environment_version,
+            status="partial",
+            proved_at=timezone.now(),
+            proofs={keys[0]: kept},
+        )
+
+        # The pair's readiness reads the agent's tool calls as not shared with the run.
+        monkeypatch.setattr(
+            harness_scenario_lifecycle, "uncaptured", lambda *a, **k: {"tool_calls"}
+        )
+        (warning,) = [
+            one
+            for one in self._warnings(environment)
+            if one["code"] == "checks_not_measured"
+        ]
+        assert warning["scenario_keys"] == [keys[0]]
+        # The check no call can verify is promised unmeasured first; the one a call's own tool calls score follows.
+        message = warning["message"]
+        assert 0 <= message.index("thread_holds_reply") < message.index("reply_posted")
+
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage
     ):
@@ -1280,7 +1327,20 @@ class TestWarnings:
         environment = _environment(user, workspace, "pk-w-off", storage)
         settings.HARNESS_VERSIONING_ENABLED = False
 
-        assert preview_run(environment) == {
+        plan = preview_run(environment)
+        assert {
+            key: plan[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": None,
                 "environment": None,
@@ -1306,6 +1366,9 @@ class TestWarnings:
                 "max_allowed": None,
             },
         }
+        assert isinstance(plan["conversations"], int) and plan["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in plan["readiness_lines"])
+        assert plan["blockers"] == []
 
 
 class TestRunPlan:
@@ -1324,7 +1387,23 @@ class TestRunPlan:
         response = self._plan(auth_client, environment)
 
         assert response.status_code == 200, response.content
-        assert response.json() == {
+        body = response.json()
+        assert {
+            key: body[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "trials",
+                "calls",
+                "max_executions",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": {"id": str(environment.agent_version_id), "label": "v1"},
                 "environment": {
@@ -1362,6 +1441,9 @@ class TestRunPlan:
                 "max_allowed": None,
             },
         }
+        assert isinstance(body["conversations"], int) and body["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in body["readiness_lines"])
+        assert body["blockers"] == []
 
     def test_run_plan_reports_the_configured_cap(
         self, auth_client, user, workspace, storage, settings
@@ -1425,7 +1507,23 @@ class TestRunPlan:
         )
 
         assert response.status_code == 200, response.content
-        assert response.json() == {
+        body = response.json()
+        assert {
+            key: body[key]
+            for key in (
+                "versions",
+                "warnings",
+                "bundle_cached",
+                "blocked_tools",
+                "runnable",
+                "blocked_code",
+                "held_back",
+                "trials",
+                "calls",
+                "max_executions",
+                "cost",
+            )
+        } == {
             "versions": {
                 "agent": None,
                 "environment": None,
@@ -1454,6 +1552,9 @@ class TestRunPlan:
                 "max_allowed": None,
             },
         }
+        assert isinstance(body["conversations"], int) and body["conversations"] >= 0
+        assert any(line["check"] == "cancel" for line in body["readiness_lines"])
+        assert body["blockers"] == []
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"
 
@@ -2043,6 +2144,28 @@ class TestABrowserAgentRunsOnlyWithSites:
             run = _create(environment, VersionPicks(agent_version_id=a2.id))
 
         assert run.agent_version_id == a2.id
+
+    def test_a_browser_agent_runs_where_the_environment_uses_local_world(
+        self, user, workspace, storage
+    ):
+        environment = _environment(user, workspace, "pk-browser-local-world", storage)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **environment.payload,
+                "metadata": {
+                    **(environment.payload.get("metadata") or {}),
+                    "surface_works_by": "page",
+                    "browser_local_world": True,
+                },
+            }
+        )
+        environment.refresh_from_db()
+
+        with _reads_as_browser(environment.agent_version_id):
+            run = _create(environment)
+
+        assert run.agent_version_id == environment.agent_version_id
+        assert run.payload["metadata"]["browser_local_world"] is True
 
     def test_a_chat_agent_runs_where_the_environment_names_sites(
         self, user, workspace, storage

@@ -1,14 +1,19 @@
 """OTel ingestion → ObservationSpan write path.
 
-CH25-TODO: KEEP-PG. This entire module is the OTel ingest write
-endpoint — every ObservationSpan.objects.create() / Trace.objects.get/
-create is a dual-write source-of-truth operation (D-027). CH receives
-the row via PeerDB CDC after the PG transaction commits. There is no
-CH-write path by design; CHSpanReader cannot be applied here.
+CH25-TODO: KEEP-PG. Every ObservationSpan.objects.create() / Trace.objects.get/
+create here is the Postgres source-of-truth write (D-027). Where the legacy PG
+span CDC chain runs, PeerDB carries the committed row to ClickHouse. Where it
+is dropped (CH25_DROP_LEGACY_CDC_CHAIN, or CH25_SPAN_DUAL_WRITE set), the span
+is mirrored to ClickHouse ``spans`` after commit by
+``tracer.services.clickhouse.v2.span_writer``, as the trace is by
+``trace_writer``. CHSpanReader cannot be applied here.
 """
 
+import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -24,10 +29,8 @@ from django.db import (
 )
 from django.utils.crypto import salted_hmac
 
-from model_hub.models.prompt_label import PromptLabel
-from model_hub.models.run_prompt import PromptVersion
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import PROJECT_TYPES
+from tracer.models.project import PROJECT_TYPES, Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
@@ -41,20 +44,34 @@ from tracer.utils import pii_scrubber
 from tracer.utils.helper import get_default_project_session_config
 from tracer.utils.nonfinite_floats import sanitize_nonfinite_floats
 from tracer.utils.otel import SpanAttributes, convert_otel_span_to_observation_span
+from tracer.utils.pii_hide_io import (
+    hide_io_in_attributes,
+    hide_io_in_events,
+    hide_io_in_metadata,
+    hide_io_in_span,
+    hide_io_value,
+)
 from tracer.utils.pii_scrubber import (
     NESTED_KEY_MAX_DEPTH,
     IdSigner,
     PIIScrubError,
     ScrubCache,
     id_token,
+    is_metadata_link_id,
     require_engines,
     scrub_column_source_values,
     scrub_pii_in_id,
+    scrub_pii_in_metadata,
     scrub_pii_in_span_batch,
     scrub_pii_in_value,
     scrub_span_attributes,
 )
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_settings import (
+    get_pii_settings_for_projects,
+    hides_io,
+    project_ingest_hides_io,
+)
+from tracer.utils.prompt_linking import resolve_prompt_version_and_label
 from tracer.utils.semantic_conventions import get_attribute
 
 logger = structlog.get_logger(__name__)
@@ -72,6 +89,11 @@ _ADAPTER_CONTENT_KEY_PREFIXES = (
     "traceloop.entity.output",
     "traceloop.association.properties",
     "langfuse.",
+)
+_ADAPTER_METADATA_KEY_PREFIXES = (
+    "traceloop.association.properties",
+    "langfuse.observation.metadata",
+    "langfuse.trace.metadata",
 )
 
 
@@ -134,6 +156,16 @@ def _scrub_adapter_value(
     has each item matched under the same path; keys and order are kept. Past
     ``_ADAPTER_WALK_MAX_DEPTH`` levels, such a dict or list is scrubbed whole."""
     if _is_adapter_key(path):
+        lower = path.lower()
+        if lower in _ADAPTER_METADATA_KEY_PREFIXES:
+            return scrub_pii_in_metadata(value, strict=True, cache=cache)
+        for prefix in _ADAPTER_METADATA_KEY_PREFIXES:
+            dotted = f"{prefix}."
+            if lower.startswith(dotted):
+                meta_suffix = path[len(dotted) :]
+                if is_metadata_link_id(meta_suffix, value):
+                    return value
+                break
         return scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(value, dict | list) or not _leads_to_adapter_key(path):
         return value
@@ -239,6 +271,15 @@ def _batch_cache(caches: dict[str, ScrubCache] | None, name: str) -> ScrubCache 
     return None if caches is None else caches.setdefault(name, {})
 
 
+def hide_io_in_otel_spans(spans: list, pii_settings: dict[str, bool]) -> None:
+    """Hide, in place, the content of each span whose project is redacted in the
+    ``hide_io`` mode by *pii_settings*. Called before the scrubs, which then scan
+    only what is left (``pii_hide_io``)."""
+    for span in spans:
+        if isinstance(span, dict) and hides_io(pii_settings, _project_name(span)):
+            hide_io_in_span(span)
+
+
 def scrub_otel_span_fields(
     spans: list,
     pii_settings: dict[str, bool],
@@ -335,14 +376,13 @@ def _redaction_settings(
 ) -> dict[str, bool]:
     """Whether each project name of *span_dicts* redacts; empty when none of them
     names a project."""
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
+    # The setting is read per name in the request's workspace, across project
+    # types: any project with the name and redaction on redacts it.
     projects: set[tuple[str, str | None]] = set()
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
+            # A list or dict type could not be hashed; the type does not decide.
             kind: object = span.get("project_type")
             projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:
@@ -372,6 +412,7 @@ def scrub_pii_in_otel_spans(
     link's attributes get the content-key rule. The fields conversion fills from
     the ids, the end user's ids, the span ids of the links and other
     attributes are scrubbed after it (``scrub_converted_otel_span``).
+    The content of a span whose project uses the ``hide_io`` mode is hidden first.
     Raises ``SpanFieldValueError``, before anything is scrubbed, when the status
     of a span of such a project is not one of its choices, ``PIIScrubError`` when
     such a span cannot be scrubbed, and ``ValueError`` when its resource
@@ -400,6 +441,8 @@ def scrub_pii_in_otel_spans(
             model = get_attribute(attributes, "model_name")
             if isinstance(model, str):
                 pricing_models[index] = model
+    hide_io_in_otel_spans(spans, pii_settings)
+    views = [_flat_view(span) for span in span_dicts]
     scrub_pii_in_span_views(views, pii_settings)
     for span, view in zip(span_dicts, views, strict=True):
         if pii_settings.get(view["project_name"], False):
@@ -469,6 +512,9 @@ def scrub_pii_in_otel_spans(
 #
 # Text that scrubbing changed is cut to its column's length: a token can be
 # longer than the value it replaces.
+#
+# In the ``hide_io`` mode the content fields are hidden before all of this
+# (``_hide_row_io``).
 _SPAN_ROW_STRUCTURAL_FIELDS = frozenset(
     {
         "project",
@@ -538,6 +584,14 @@ _SPAN_ROW_CONTENT_FIELDS = (
     "status_message",
     "tags",
 )
+# How ``_hide_row_io`` treats a row in the ``hide_io`` mode. These text fields
+# name or label the span and are only scanned; an object keeps its names; a list
+# column stays a list. Any field no table names is hidden whole.
+_SPAN_ROW_LABEL_FIELDS = frozenset(
+    {"model", "provider", "operation_name", "semconv_source", "name", "tags"}
+)
+_ROW_METADATA_FIELDS = frozenset({"metadata", "model_parameters"})
+_SPAN_ROW_LIST_FIELDS = frozenset({"input_images", "eval_input"})
 
 
 class SpanFieldValueError(ValueError):
@@ -579,7 +633,10 @@ def _column_length(field: str) -> int | None:
 def _scrub_whole(field: str, value: object, cache: ScrubCache | None = None) -> object:
     """*value* scrubbed strictly. Text that scrubbing changed is cut to the
     column's length, since a token can be longer than the value it replaces."""
-    scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
+    if field == "metadata":
+        scrubbed = scrub_pii_in_metadata(value, strict=True, cache=cache)
+    else:
+        scrubbed = scrub_pii_in_value(value, strict=True, cache=cache)
     if not isinstance(scrubbed, str) or scrubbed == value:
         return scrubbed
     limit = _column_length(field)
@@ -765,6 +822,37 @@ def insert_changed_span(span: ObservationSpan) -> bool:
     return True
 
 
+def _hide_row_io(row: dict) -> None:
+    """Hide, in place, the content of an ``ObservationSpan`` field dict, before it
+    is scanned. The legacy copy of the attributes stays the same object when it
+    was one."""
+    attributes = row.get("span_attributes")
+    shares_attributes = row.get("eval_attributes") is attributes
+    for field, value in list(row.items()):
+        if (
+            value is None
+            or field in _SPAN_ROW_STRUCTURAL_FIELDS
+            or field in _SPAN_ROW_CHOICE_FIELDS
+            or field in _SPAN_ROW_ID_FIELDS
+            or field in _SPAN_ROW_LABEL_FIELDS
+        ):
+            continue
+        if field in _ROW_METADATA_FIELDS:
+            row[field] = hide_io_in_metadata(value)
+        elif field == "span_events" and isinstance(value, list):
+            row[field] = hide_io_in_events(value)
+        elif field in _SPAN_ROW_LIST_FIELDS and isinstance(value, list):
+            row[field] = []
+        elif isinstance(value, dict) and (
+            field == "resource_attributes" or field in _END_USER_ID_ROW_FIELDS
+        ):
+            row[field] = hide_io_in_attributes(value)
+        else:
+            row[field] = hide_io_value(value)
+    if attributes is not None and shares_attributes:
+        row["eval_attributes"] = row["span_attributes"]
+
+
 def _is_event(entry: object) -> bool:
     """Whether the batch scrubber scrubbed *entry* as an event."""
     return isinstance(entry, dict) and isinstance(entry.get("attributes"), dict)
@@ -788,6 +876,17 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
         )
         for key, item in entry.items()
     }
+
+
+def _scrub_call_logs_attribute(attributes: dict) -> dict:
+    """Scrub Vapi ``call_logs`` in *attributes* using the voice-call rules."""
+    if "call_logs" not in attributes or attributes["call_logs"] is None:
+        return attributes
+    from tracer.utils.observability_provider import scrub_call_logs
+
+    updated = dict(attributes)
+    updated["call_logs"] = scrub_call_logs(attributes["call_logs"])
+    return updated
 
 
 def _scrub_row_field(
@@ -822,7 +921,8 @@ def _scrub_row_field(
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
-            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            scrubbed = _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            return _scrub_call_logs_attribute(scrubbed)
         if field == "resource_attributes":
             return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
@@ -830,7 +930,7 @@ def _scrub_row_field(
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_keyed_ids(scrubbed, sign)
+        return _scrub_call_logs_attribute(_scrub_keyed_ids(scrubbed, sign))
     return _scrub_whole(field, value, cache)
 
 
@@ -996,27 +1096,51 @@ def _scrub_link_id(value: object, sign: IdSigner | None) -> object:
     return value if scrubbed == str(value) else scrubbed
 
 
+def _try_parse_json_link_container(value: str) -> list | dict | None:
+    """Decode JSON text carrying a link list or object; return None otherwise."""
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, (list, dict)) else None
+
+
 def _scrub_link_ids(link: object, sign: IdSigner | None) -> object:
     """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
-    (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
-    is left as it is."""
-    if not isinstance(link, dict):
-        return link
-    scrubbed = dict(link)
-    for key in _LINK_ID_KEYS:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_link_id``); the dict is not edited. Non-dict entries (JSON
+    strings, nested lists, or opaque values) are parsed when JSON-structured
+    or scrubbed directly with ``_scrub_link_id``."""
+    if isinstance(link, dict):
+        scrubbed = dict(link)
+        for key in _LINK_ID_KEYS:
+            if scrubbed.get(key) is not None:
+                scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
+        return scrubbed
+    if isinstance(link, list):
+        return [_scrub_link_ids(item, sign) for item in link]
+    if isinstance(link, str):
+        parsed = _try_parse_json_link_container(link)
+        if parsed is not None:
+            return json.dumps(_scrub_link_ids(parsed, sign))
+        return _scrub_link_id(link, sign)
+    return _scrub_link_id(link, sign) if link is not None else link
 
 
 def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
-    (``_scrub_link_ids``); neither the dict nor the list is edited. A value
-    there that is not a list is left as it is."""
-    links: object = attributes.get(_LINKS_ATTRIBUTE)
-    if not isinstance(links, list):
+    (``_scrub_link_ids``); neither the dict nor the list is edited. Non-list
+    values (such as JSON-encoded link arrays, single dicts, or opaque strings)
+    are parsed when JSON-structured or scrubbed directly so the same span-id
+    redaction rule applies on every path."""
+    if _LINKS_ATTRIBUTE not in attributes:
         return attributes
-    scrubbed: list = [_scrub_link_ids(link, sign) for link in links]
+    links: object = attributes.get(_LINKS_ATTRIBUTE)
+    if links is None:
+        return attributes
+    scrubbed = _scrub_link_ids(links, sign)
     return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
 
 
@@ -1089,16 +1213,32 @@ def _redacting_rows(rows: list[dict]) -> list[dict]:
     return targets
 
 
+def _hiding_projects(rows: list[dict]) -> set:
+    """The keys of the projects of *rows*, which redact, in the ``hide_io`` mode."""
+    projects = {row["project"].pk: row["project"] for row in rows}
+    return {pk for pk, project in projects.items() if project_ingest_hides_io(project)}
+
+
 def scrub_pii_in_trace_rows(rows: list[dict]) -> None:
     targets = _redacting_rows(rows)
     if not targets:
         return
     require_engines()
+    hiding = _hiding_projects(targets)
     for row in targets:
+        if row["project"].pk in hiding:
+            for field in ("input", "output", "error"):
+                if field in row:
+                    row[field] = hide_io_value(row[field])
+            if row.get("metadata") is not None:
+                row["metadata"] = hide_io_in_metadata(row["metadata"])
         for field in ("name", "input", "output", "metadata", "tags", "error"):
             value = row.get(field)
             if value is not None:
-                scrubbed = scrub_pii_in_value(value, strict=True)
+                if field == "metadata":
+                    scrubbed = scrub_pii_in_metadata(value, strict=True)
+                else:
+                    scrubbed = scrub_pii_in_value(value, strict=True)
                 if field == "name" and isinstance(scrubbed, str) and scrubbed != value:
                     column = cast(models.Field, Trace._meta.get_field("name"))
                     scrubbed = scrubbed[: column.max_length]
@@ -1136,6 +1276,9 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     A string that is wholly one base64 data URI of media (an inline image) keeps
     its payload; only its type and parameters are scanned.
 
+    A row of a project in the ``hide_io`` mode has its content hidden first
+    (``_hide_row_io``); the rules above then apply to what is left.
+
     Raises ``SpanFieldValueError``, before anything is scrubbed, when a choice
     field of such a row holds a value outside its choices, and its subclass
     ``SpanIdCollisionError`` for ambiguous identities. With ``partial=True``,
@@ -1149,6 +1292,10 @@ def scrub_pii_in_span_rows(rows: list[dict], *, partial: bool = False) -> set[st
     sent_users = [_sent_end_user_ids(row) for row in rows]
     original_pks = [str(row.get("pk", row.get("id"))) for row in rows]
     try:
+        hiding = _hiding_projects(targets)
+        for row in targets:
+            if row["project"].pk in hiding:
+                _hide_row_io(row)
         # The batch scrubber groups by project name; the project id stands in for
         # it, so each project keeps its own results.
         views = []
@@ -1323,7 +1470,9 @@ def _scrub_converted_attributes(row: dict, cache: ScrubCache | None) -> None:
         row["eval_attributes"] = scrub_column_source_values(legacy, cache=cache)
 
 
-def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> None:
+def scrub_converted_otel_span(
+    parsed: dict, cache: ScrubCache | None = None, *, hide_io: bool = False
+) -> None:
     """Scrub, in place, what conversion of a span of a redacting project filled
     from values the scrub before it does not reach, by bulk create's rule:
     ``_CONVERTED_TEXT_FIELDS`` whole, and ``_CONVERTED_ID_FIELDS`` with the same
@@ -1339,6 +1488,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     names it by that token. *parsed* is the converter's result; the single-span
     and batch paths both call this, so the same span is stored the same way by
     either. Whole-value results are kept in *cache* when one is given.
+    With *hide_io*, the content columns are hidden whatever attribute conversion
+    filled them from (``_hide_row_io``).
 
     Raises ``PIIScrubError`` when the engines are unavailable or a value cannot be
     scrubbed; the caller must then not store the span. No error carries a value.
@@ -1347,6 +1498,8 @@ def scrub_converted_otel_span(parsed: dict, cache: ScrubCache | None = None) -> 
     row = parsed["observation_span"]
     sign = _id_signer(row["project"].pk)
     try:
+        if hide_io:
+            _hide_row_io(row)
         for field in (*_CONVERTED_ID_FIELDS, *_CONVERTED_TEXT_FIELDS):
             value: object = row.get(field)
             if value is not None and not _is_otel_hex_id(field, value):
@@ -1381,7 +1534,11 @@ def scrub_converted_otel_spans(
         sent = _row_ids(row)
         pk = str(row["id"])
         if name is not None and pii_settings.get(name, False):
-            scrub_converted_otel_span(result, _batch_cache(caches, name))
+            scrub_converted_otel_span(
+                result,
+                _batch_cache(caches, name),
+                hide_io=hides_io(pii_settings, name),
+            )
         pairs = list(zip(sent, _row_ids(row), strict=True))
         # Normalization drops non-hex links. A supplied token still refuses
         # its source span even if no link target survived conversion.
@@ -1454,6 +1611,18 @@ def create_single_otel_span(
     pii_settings: dict[str, bool] | None = None,
 ):
     """Store one span. For pre-scrubbed data, pass the first pass's decisions."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    if is_gateway_otel_span(data) and is_gateway_log_storage_off(organization_id):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     parsed_data = prepare_otel_span(
         data, organization_id, user_id, workspace_id, pii_settings=pii_settings
     )
@@ -1466,17 +1635,93 @@ def _admit_single_span(parsed_data: dict) -> None:
         raise SpanIdCollisionError(ID_REFUSAL)
 
 
-def store_otel_span(parsed_data: dict, organization_id: UUID | str):
-    """Roll back trace creation too if a changed primary key is refused."""
+@contextmanager
+def mirrored_otel_spans() -> Iterator[list[dict[str, Any]]]:
+    """Mirror the spans ``store_otel_span`` stores in the block in one insert.
+
+    Yields the list to pass to ``store_otel_span``. A stored span adds its
+    ClickHouse row once its write commits, so a write that rolls back adds
+    none. Leaving the block, by an exception too, schedules one mirror of the
+    rows after commit (span_writer), skipped while the legacy CDC chain feeds
+    ``spans``.
+    """
+    from tracer.services.clickhouse.v2 import span_writer
+
+    span_rows: list[dict[str, Any]] = []
+    try:
+        yield span_rows
+    finally:
+        # Outside a transaction each committed store has added its row by
+        # now; inside one, the rows are added at commit, before this mirror.
+        if span_writer.span_dual_write_enabled() and (
+            span_rows or transaction.get_connection().in_atomic_block
+        ):
+            transaction.on_commit(
+                lambda: span_writer.mirror_spans_to_clickhouse(span_rows)
+            )
+
+
+def hold_projects_to_seed(parsed_spans: Iterable[dict]) -> None:
+    """Take, for the caller's transaction, each project whose first session is
+    among these spans. Storing one writes the project's session settings after
+    its trace, and a delete takes the project before its traces: call this
+    before the first span is stored, so that neither waits for the other."""
+    ids = {
+        parsed["project"].pk
+        for parsed in parsed_spans
+        if parsed.get("session_name") is not None
+        and not parsed["project"].session_config
+    }
+    if ids:
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in=ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+
+def store_otel_span(
+    parsed_data: dict,
+    organization_id: UUID | str,
+    span_rows: list[dict[str, Any]] | None = None,
+):
+    """Roll back trace creation too if a changed primary key is refused.
+
+    With ``span_rows`` (``mirrored_otel_spans``), the span's ClickHouse row is
+    added to it once the write commits; without it, the span is mirrored on
+    its own after commit.
+    """
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    span_payload = parsed_data.get("observation_span")
+    if is_gateway_otel_span(span_payload) and is_gateway_log_storage_off(
+        organization_id
+    ):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     if not settings.ID_TOKEN_SECRET:
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
         with transaction.atomic(using="default"):
-            return _store_otel_span(parsed_data, organization_id)
-    return _store_otel_span(parsed_data, organization_id)
+            hold_projects_to_seed([parsed_data])
+            return _store_otel_span(parsed_data, organization_id, span_rows)
+    return _store_otel_span(parsed_data, organization_id, span_rows)
 
 
-def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
+def _store_otel_span(
+    parsed_data: dict,
+    organization_id: UUID | str,
+    span_rows: list[dict[str, Any]] | None = None,
+):
     _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
     _admit_single_span(parsed_data)
 
@@ -1556,35 +1801,17 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
         and val.get("observation_type", None) == "llm"
     ):
         prompt_details = parsed_data["prompt_details"]
-        prompt_template_name = prompt_details.get("prompt_template_name", None)
-        prompt_template_version = prompt_details.get("prompt_template_version", None)
-        prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-        if prompt_template_name and prompt_template_label:
-            filters: dict[str, Any] = {
-                "original_template__name": prompt_template_name,
-                "original_template__organization": organization_id,
-                "labels__name": prompt_template_label,
-            }
-
-            if prompt_template_version:
-                filters["template_version"] = prompt_template_version
-
-            prompt_version = PromptVersion.objects.filter(**filters).first()
-
-            if prompt_version:
-                prompt_labels_ids = prompt_version.labels.through.objects.filter(
-                    promptversion_id=prompt_version
-                ).values_list("promptlabel_id", flat=True)
-                req_label = None
-                if prompt_labels_ids:
-                    req_label = PromptLabel.no_workspace_objects.filter(
-                        id__in=prompt_labels_ids, name=prompt_template_label
-                    ).first()
-
-                if req_label:
-                    val["prompt_version"] = prompt_version
-                    val["prompt_label_id"] = str(req_label.id)
+        prompt_version, req_label = resolve_prompt_version_and_label(
+            organization_id,
+            prompt_template_name=prompt_details.get("prompt_template_name"),
+            prompt_template_version=prompt_details.get("prompt_template_version"),
+            prompt_template_label=prompt_details.get("prompt_template_label"),
+            workspace=getattr(parsed_data.get("project"), "workspace", None),
+        )
+        if prompt_version is not None:
+            val["prompt_version"] = prompt_version
+            if req_label is not None:
+                val["prompt_label_id"] = str(req_label.id)
 
     val = sanitize_nonfinite_floats(val)
     try:
@@ -1615,12 +1842,15 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    # Whether this span gave the trace tags or a session it did not have yet.
+    trace_changed = False
     span_tags = getattr(observation_span, "tags", None)
     if span_tags:
         from tracer.utils.trace_ingestion import _merge_trace_tags
 
         merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
         if merged_tags:
+            trace_changed = merged_tags != trace.tags
             trace.tags = merged_tags
     trace.save()
 
@@ -1638,6 +1868,7 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
         ts_id = deterministic_trace_session_id(
             observation_span.project.id, parsed_data["session_name"]
         )
+        trace_changed = trace_changed or str(trace.session_id) != str(ts_id)
         trace.session_id = ts_id
         trace.save()
         _ch_session = CuratedSession(
@@ -1654,9 +1885,11 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
     # CH25: mirror the trace into the CH `traces` table (the app-level
     # replacement for the removed PeerDB CDC path that fed trace_dict). Gate on
     # the ROOT span — it carries the trace's identity + input/output, so this
-    # fires ~once per trace instead of once per span. Post-commit + best-effort
-    # so a CH hiccup never breaks PG ingestion.
-    if observation_span.parent_span_id is None:
+    # fires ~once per trace instead of once per span — or on a child span that
+    # changed the trace, which can arrive after the root was mirrored.
+    # Post-commit + best-effort so a CH hiccup never breaks PG ingestion.
+    is_root = observation_span.parent_span_id is None
+    if is_root or trace_changed:
         from tracer.services.clickhouse.v2.trace_writer import (
             mirror_traces_to_clickhouse,
         )
@@ -1665,6 +1898,7 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid])
         )
 
+    if is_root:
         # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
         # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC id stamped
         # above (_ch_end_user ~L80, _ch_session ~L165). The PG get_or_create is
@@ -1685,5 +1919,22 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
                     )
                 )
             )
+
+    # CH25: mirror the span itself into CH `spans`, every span and not only the
+    # root, as the app-level replacement for the removed PG span CDC chain.
+    # Captured after the session stamp above and registered after the trace
+    # mirror. Post-commit + best-effort; skipped while the legacy chain still
+    # feeds `spans`. A caller's ``span_rows`` takes the row on commit instead,
+    # to mirror every span of its request at once.
+    from tracer.services.clickhouse.v2 import span_writer
+
+    if span_writer.span_dual_write_enabled():
+        span_row = span_writer.span_to_pg_row(observation_span, trace.session_id)
+        if span_rows is None:
+            transaction.on_commit(
+                lambda: span_writer.mirror_spans_to_clickhouse([span_row])
+            )
+        else:
+            transaction.on_commit(partial(span_rows.append, span_row))
 
     return observation_span

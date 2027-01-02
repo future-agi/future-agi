@@ -1,4 +1,4 @@
-import { Box, Avatar, Typography } from "@mui/material";
+import { Box, Avatar, Typography, useMediaQuery } from "@mui/material";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -14,7 +14,10 @@ import Image from "src/components/image";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
+import KeyAccessChip from "./KeyAccessChip";
+import KeyCards from "./KeyCards";
 import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
+import { DEFAULT_KEY_ACCESS, keyAccessLabel, keyKindLabel } from "./keyScopes";
 import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
 
@@ -32,6 +35,8 @@ export default function DevKeysView() {
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
   // Stays true after the first open so the dialog keeps its close transition.
   const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+  // The columns do not fit below this width (as in Settings > Developer).
+  const phone = useMediaQuery("(max-width:639.95px)");
 
   const handleSearchQueryChange = useCallback((value) => {
     setSearchQuery(value);
@@ -89,31 +94,60 @@ export default function DevKeysView() {
         id: "key_name",
         accessorKey: "key_name",
         header: "Key Name",
-        meta: { flex: 1 },
-        cell: ({ getValue, row }) => (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              minWidth: 0,
-              width: "100%",
-            }}
-          >
-            <Typography
-              variant="body2"
-              noWrap
-              sx={{ fontSize: 12, minWidth: 0, flex: "0 1 auto" }}
+        minSize: 220,
+        meta: { flex: 1.6 },
+        cell: ({ getValue, row }) => {
+          const name = getValue();
+          return (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                minWidth: 0,
+                width: "100%",
+              }}
             >
-              {getValue()}
-            </Typography>
-            <KeyStatusChip row={row.original} />
-          </Box>
-        ),
+              <Typography
+                variant="body2"
+                noWrap
+                title={name || undefined}
+                sx={{ fontSize: 11, minWidth: 0, flex: "0 1 auto" }}
+              >
+                {name}
+              </Typography>
+              <KeyStatusChip row={row.original} />
+            </Box>
+          );
+        },
+      },
+      {
+        id: "access",
+        accessorKey: "scope",
+        header: "Access",
+        size: 170,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const { scope, type } = row.original;
+          const kind = keyKindLabel(type);
+          if (!kind && (!scope || scope === DEFAULT_KEY_ACCESS)) {
+            return (
+              <Typography
+                variant="body2"
+                noWrap
+                sx={{ fontSize: 11, color: "text.secondary" }}
+              >
+                {keyAccessLabel(scope)}
+              </Typography>
+            );
+          }
+          return <KeyAccessChip scope={scope} type={type} sx={{ ml: 0 }} />;
+        },
       },
       {
         id: "api_key",
         accessorKey: "api_key",
         header: "API Key",
+        minSize: 145,
         meta: { flex: 1 },
         enableSorting: false,
         cell: ({ getValue }) => <SecretKeyRenderer value={getValue()} />,
@@ -122,6 +156,7 @@ export default function DevKeysView() {
         id: "secret_key",
         accessorKey: "secret_key",
         header: "Secret Key",
+        minSize: 120,
         meta: { flex: 1 },
         enableSorting: false,
         // The API Key cell already takes focus for the same tooltip.
@@ -133,6 +168,7 @@ export default function DevKeysView() {
         id: "created_by",
         accessorKey: "created_by",
         header: "Created By",
+        minSize: 130,
         meta: { flex: 1 },
         cell: ({ getValue }) => {
           const val = getValue();
@@ -147,7 +183,7 @@ export default function DevKeysView() {
                   height: 24,
                 }}
               />
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {val}
               </Typography>
             </Box>
@@ -158,14 +194,14 @@ export default function DevKeysView() {
         id: "created_at",
         accessorKey: "created_at",
         header: "Created at",
-        meta: { flex: 1 },
+        size: 115,
         cell: ({ getValue }) => {
           const val = getValue();
           if (!val) return "";
           const date = new Date(val);
           if (isNaN(date.getTime())) return "";
           return (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {format(date, "MM-dd-yyyy")}
             </Typography>
           );
@@ -175,7 +211,7 @@ export default function DevKeysView() {
         id: "expires_at",
         accessorKey: "expires_at",
         header: "Expires",
-        meta: { flex: 1 },
+        size: 115,
         cell: ({ row }) => <KeyExpiryStatus row={row.original} />,
       },
       {
@@ -217,17 +253,25 @@ export default function DevKeysView() {
       />
       {hasData ? (
         <>
-          <DataTable
-            columns={columns}
-            data={rows}
-            isLoading={isLoading}
-            rowCount={total}
-            sorting={sorting}
-            onSortingChange={setSorting}
-            getRowId={(row) => row.id}
-            rowHeight={ROW_HEIGHT.default}
-            emptyMessage="No keys found"
-          />
+          {phone ? (
+            <KeyCards
+              rows={rows}
+              isLoading={isLoading}
+              onRefresh={handleRefresh}
+            />
+          ) : (
+            <DataTable
+              columns={columns}
+              data={rows}
+              isLoading={isLoading}
+              rowCount={total}
+              sorting={sorting}
+              onSortingChange={setSorting}
+              getRowId={(row) => row.id}
+              rowHeight={ROW_HEIGHT.default}
+              emptyMessage="No keys found"
+            />
+          )}
           <DataTablePagination
             page={page}
             pageSize={pageSize}
@@ -262,7 +306,7 @@ export default function DevKeysView() {
               color: "text.secondary",
             }}
           >
-            <Iconify icon="solar:key-square-linear" width={28} />
+            <Iconify icon="solar:key-square-linear" width={25} />
           </Box>
           <Box
             display="flex"

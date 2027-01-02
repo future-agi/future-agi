@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "yardi-voyager"
-version: "1.0.0"
+version: "1.0.1"
 name: "Yardi Voyager"
 description: "Integrate commercial and multifamily leases, unit availability, and AP invoices in Yardi."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.yardi.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.yardi.com/"

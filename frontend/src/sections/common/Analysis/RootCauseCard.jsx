@@ -260,6 +260,8 @@ const RootCauseCard = ({
       })
     : null;
   const seeWhyHref = traceHref ? withCand(traceHref, cause, data) : null;
+  const testFixVariant = traceHref ? "outlined" : "contained";
+  const testFixColor = traceHref ? "inherit" : "primary";
   const rule = [
     `Rows where ${view.label(cause.run_id)} fails ${cause.failed_eval_name}${view.pattern ? " and the other runs pass" : ` and ${view.label(cause.baseline_run_id)} passes`}, grouped by the first step where the two traces differ.`,
     vs && !view.pattern
@@ -349,8 +351,8 @@ const RootCauseCard = ({
       >
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
-            icon="mdi:magnify-scan"
-            width={18}
+            icon="solar:magnifer-linear"
+            width={16}
             sx={{ color: "primary.main" }}
           />
           <Typography typography="s1" fontWeight="fontWeightSemiBold">
@@ -362,9 +364,11 @@ const RootCauseCard = ({
           icon={
             <Iconify
               icon={
-                confirmed ? "mdi:check-circle-outline" : "mdi:creation-outline"
+                confirmed
+                  ? "solar:check-circle-linear"
+                  : "solar:stars-minimalistic-linear"
               }
-              width={14}
+              width={13}
             />
           }
           label={
@@ -374,7 +378,7 @@ const RootCauseCard = ({
           }
           color={confirmed ? "success" : "default"}
           variant="outlined"
-          sx={{ height: 22, typography: "s3" }}
+          sx={{ typography: "s3" }}
         />
       </Stack>
       <Stack gap={0.5}>
@@ -415,7 +419,9 @@ const RootCauseCard = ({
               <Button
                 size="small"
                 variant="contained"
-                startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+                startIcon={
+                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                }
                 color="primary"
                 onClick={() => navigate(seeWhyHref)}
                 data-testid="root-cause-see-why"
@@ -436,10 +442,10 @@ const RootCauseCard = ({
               <span>
                 <Button
                   size="small"
-                  variant={traceHref ? "outlined" : "contained"}
-                  color={traceHref ? "inherit" : "primary"}
+                  variant={testFixVariant}
+                  color={testFixColor}
                   disabled={!canEdit}
-                  endIcon={<Iconify icon="mdi:arrow-right" width={16} />}
+                  endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
                   onClick={testFix}
                 >
                   Test a fix
@@ -466,8 +472,12 @@ const RootCauseCard = ({
               onClick={() => setMore((m) => !m)}
               endIcon={
                 <Iconify
-                  icon={more ? "mdi:chevron-up" : "mdi:chevron-down"}
-                  width={16}
+                  icon={
+                    more
+                      ? "solar:alt-arrow-up-linear"
+                      : "solar:alt-arrow-down-linear"
+                  }
+                  width={14}
                 />
               }
               sx={{ ml: "auto" }}

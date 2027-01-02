@@ -65,7 +65,7 @@ export default function NodeOutputListView({
             sx={{
               "& .MuiInputBase-root": {
                 height: 36,
-                fontSize: "12px",
+                fontSize: "11px",
               },
               "& .MuiOutlinedInput-root": {
                 borderRadius: 1,
@@ -76,7 +76,7 @@ export default function NodeOutputListView({
                 <InputAdornment position="start">
                   <SvgColor
                     src="/assets/icons/app/ic_search.svg"
-                    sx={{ width: 16, height: 16, bgcolor: "text.disabled" }}
+                    sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
                   />
                 </InputAdornment>
               ),

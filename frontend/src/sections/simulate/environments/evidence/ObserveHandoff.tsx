@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
   useLinkedEnvironments,
@@ -17,7 +16,7 @@ import {
   type ObserveKind,
   type ObserveSelection,
 } from "src/api/simulate-environments/evidenceReview";
-import { ADD_PARAM } from "./sourcePanel";
+import { handoffTarget, type PickedTopic } from "./sourcePanel";
 import LinkProjectModal, { type LinkedAgentRef } from "./LinkProjectModal";
 import { HANDOFF_COPY } from "./reviewCopy";
 
@@ -34,14 +33,16 @@ export interface ObserveHandoffProps {
   ids?: string[];
   selection?: ObserveSelection;
   linkedAgent?: LinkedAgentRef | null;
+  // The topic of a report the ids are, and the days they are from, so the
+  // drawer names it and lists them alone.
+  topic?: PickedTopic;
+  window?: { start: string; end: string };
+  // Before the picks are taken to an environment, so the page can keep a way
+  // back from it; `waits` where it is still to be built, or being built, and
+  // takes them later.
+  onLeave?: (envId: string, waits?: boolean) => void;
   onClose: () => void;
 }
-
-// Where the picks land: the environment's Add scenarios drawer, on "From
-// production", with the picks in router state. A filter does not fit in a
-// URL, so a reload keeps the tile and loses the picks.
-const handoffTarget = (envId: string, kind: ObserveKind) =>
-  `${paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios")}&${ADD_PARAM}=production&kind=${kind}`;
 
 // B7: secondary line showing which agent and pinned version/branch@sha each
 // environment tests, so a project linked to several environments is unambiguous.
@@ -68,6 +69,9 @@ export default function ObserveHandoff({
   ids,
   selection,
   linkedAgent,
+  topic,
+  window,
+  onLeave,
   onClose,
 }: ObserveHandoffProps) {
   const navigate = useNavigate();
@@ -93,6 +97,7 @@ export default function ObserveHandoff({
     null;
 
   const go = (envId: string) => {
+    onLeave?.(envId);
     onClose();
     navigate(handoffTarget(envId, kind), {
       state: {
@@ -100,6 +105,8 @@ export default function ObserveHandoff({
         projectId,
         kind,
         ...(selection ? { selection } : { ids }),
+        ...(topic ? { topic } : {}),
+        ...(window ? { window } : {}),
       },
     });
   };
@@ -119,6 +126,7 @@ export default function ObserveHandoff({
         linkedAgent={resolvedLinkedAgent}
         nonReadyEnvironments={nonReadyList}
         onClose={onClose}
+        onLeave={(envId) => onLeave?.(envId, true)}
         onLinked={go}
       />
     );
@@ -157,7 +165,7 @@ export default function ObserveHandoff({
       {environments.isError ? (
         <MenuItem onClick={() => environments.refetch()}>
           <ListItemIcon>
-            <Iconify icon="solar:refresh-linear" width={16} />
+            <Iconify icon="solar:refresh-linear" width={14} />
           </ListItemIcon>
           {`${HANDOFF_COPY.loadError} ${HANDOFF_COPY.retry}`}
         </MenuItem>
@@ -167,7 +175,7 @@ export default function ObserveHandoff({
         return (
           <MenuItem key={env.id} onClick={() => go(env.id)}>
             <ListItemIcon>
-              <Iconify icon="solar:test-tube-linear" width={16} />
+              <Iconify icon="solar:test-tube-linear" width={14} />
             </ListItemIcon>
             {caption ? (
               <Box sx={{ minWidth: 0 }}>

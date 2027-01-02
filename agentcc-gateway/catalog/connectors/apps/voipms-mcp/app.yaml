@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: voipms-mcp
+version: 1.0.0
+name: VoIP.ms
+description: Manage phone numbers, SMS/MMS, voicemail, faxing, and call routing for your VoIP.ms account.
+vendor:
+  name: VoIP.ms
+  domains:
+  - ecliptical.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://ecliptical.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ecliptical.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

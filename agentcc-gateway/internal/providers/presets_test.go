@@ -67,6 +67,21 @@ func TestPreset_Groq(t *testing.T) {
 	}
 }
 
+func TestPreset_GreenPT(t *testing.T) {
+	cfg := &config.ProviderConfig{Type: "greenpt"}
+	applyProviderPreset(cfg)
+
+	if cfg.BaseURL != "https://api.greenpt.ai" {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, "https://api.greenpt.ai")
+	}
+	if cfg.APIFormat != "openai" {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, "openai")
+	}
+	if cfg.APIPathPrefix == nil || *cfg.APIPathPrefix != "/v1" {
+		t.Errorf("APIPathPrefix = %v, want /v1", cfg.APIPathPrefix)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 4. applyProviderPreset — "azure" fills only APIFormat (no BaseURL in preset)
 // ---------------------------------------------------------------------------
@@ -122,6 +137,75 @@ func TestPreset_Telnyx(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// 4c. applyProviderPreset — known type "atlascloud" fills BaseURL and APIFormat
+// ---------------------------------------------------------------------------
+
+func TestPreset_AtlasCloud(t *testing.T) {
+	cfg := &config.ProviderConfig{
+		Type: "atlascloud",
+	}
+	applyProviderPreset(cfg)
+
+	wantURL := "https://api.atlascloud.ai"
+	wantFmt := "openai"
+	wantPrefix := "/v1"
+
+	if cfg.BaseURL != wantURL {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, wantURL)
+	}
+	if cfg.APIFormat != wantFmt {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, wantFmt)
+	}
+	// The version segment lives in APIPathPrefix rather than in BaseURL.
+	// Leaving it unset would resolve to "" and strip /v1 from every request.
+	if cfg.APIPathPrefix == nil {
+		t.Fatal("APIPathPrefix = nil, want a stated prefix")
+	}
+	if *cfg.APIPathPrefix != wantPrefix {
+		t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, wantPrefix)
+	}
+
+	wantChat := "https://api.atlascloud.ai/v1/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 4d. applyProviderPreset — known type "deepinfra" uses /v1/openai prefix
+// ---------------------------------------------------------------------------
+
+func TestPreset_DeepInfra(t *testing.T) {
+	cfg := &config.ProviderConfig{
+		Type: "deepinfra",
+	}
+	applyProviderPreset(cfg)
+
+	// DeepInfra serves OpenAI-compatible routes under /v1/openai.
+	wantURL := "https://api.deepinfra.com"
+	wantFmt := "openai"
+	wantPrefix := "/v1/openai"
+
+	if cfg.BaseURL != wantURL {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, wantURL)
+	}
+	if cfg.APIFormat != wantFmt {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, wantFmt)
+	}
+	if cfg.APIPathPrefix == nil {
+		t.Fatal("APIPathPrefix = nil, want a stated prefix")
+	}
+	if *cfg.APIPathPrefix != wantPrefix {
+		t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, wantPrefix)
+	}
+
+	wantChat := "https://api.deepinfra.com/v1/openai/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // 5. applyProviderPreset — explicit BaseURL is NOT overridden by preset
 // ---------------------------------------------------------------------------
 
@@ -169,23 +253,31 @@ func TestPreset_ExplicitAPIFormatPreserved(t *testing.T) {
 
 func TestPreset_KnownProvidersComplete(t *testing.T) {
 	expected := map[string]ProviderPreset{
-		"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
-		"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"together":    {BaseURL: "https://api.together.xyz", APIFormat: "openai", PathPrefix: "/v1"},
-		"fireworks":   {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
-		"deepinfra":   {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"perplexity":  {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"cerebras":    {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"xai":         {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
-		"huggingface": {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
-		"anyscale":    {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
-		"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
-		"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
-		"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
-		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
-		"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
+		"groq":             {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
+		"mistral":          {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"together":         {BaseURL: "https://api.together.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"fireworks":        {BaseURL: "https://api.fireworks.ai/inference", APIFormat: "openai", PathPrefix: "/v1"},
+		"deepinfra":        {BaseURL: "https://api.deepinfra.com", APIFormat: "openai", PathPrefix: "/v1/openai"},
+		"perplexity":       {BaseURL: "https://api.perplexity.ai", APIFormat: "openai", PathPrefix: ""},
+		"cerebras":         {BaseURL: "https://api.cerebras.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"xai":              {BaseURL: "https://api.x.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"huggingface":      {BaseURL: "https://router.huggingface.co", APIFormat: "openai", PathPrefix: "/v1"},
+		"anyscale":         {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"replicate":        {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"openrouter":       {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
+		"minimax":          {BaseURL: "https://api.minimax.io", APIFormat: "openai", PathPrefix: "/v1"},
+		"vercel":           {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
+		"orcarouter":       {BaseURL: "https://api.orcarouter.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"telnyx":           {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
+		"api-route":        {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"atlascloud":       {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"nodecode":         {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"greenpt":          {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"parasail":         {BaseURL: "https://api.parasail.io", APIFormat: "openai", PathPrefix: "/v1"},
+		"nebius":           {BaseURL: "https://api.studio.nebius.com", APIFormat: "openai", PathPrefix: "/v1"},
+		"sglang_dedicated": {BaseURL: "", APIFormat: "openai", PathPrefix: "/v1"},
+		"azure":            {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
+		"twelvelabs":       {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
 	}
 
 	// Verify every expected provider is present with the correct values.
@@ -249,8 +341,8 @@ func TestPreset_AllKnownProviders_ApplyDefaults(t *testing.T) {
 				t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, preset.BaseURL)
 			}
 
-			// For non-azure providers, BaseURL must be non-empty.
-			if name != "azure" && cfg.BaseURL == "" {
+			// For providers other than explicit-URL presets (azure, sglang_dedicated), BaseURL must be non-empty.
+			if name != "azure" && name != "sglang_dedicated" && cfg.BaseURL == "" {
 				t.Errorf("BaseURL is empty after applying preset for %q (expected non-empty)", name)
 			}
 
@@ -264,7 +356,7 @@ func TestPreset_AllKnownProviders_ApplyDefaults(t *testing.T) {
 				if *cfg.APIPathPrefix != preset.PathPrefix {
 					t.Errorf("APIPathPrefix = %q, want %q", *cfg.APIPathPrefix, preset.PathPrefix)
 				}
-				if preset.PathPrefix == "" {
+				if preset.PathPrefix == "" && name != "perplexity" {
 					t.Errorf("preset %q states no PathPrefix; an openai-format preset "+
 						"must state one explicitly, or every URL loses its version segment", name)
 				}
@@ -314,5 +406,71 @@ func TestPreset_BothExplicitFieldsPreserved(t *testing.T) {
 	}
 	if cfg.APIFormat != customFmt {
 		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, customFmt)
+	}
+}
+
+func TestPreset_MiniMax(t *testing.T) {
+	tests := []struct {
+		name         string
+		cfg          config.ProviderConfig
+		wantURL      string
+		wantFmt      string
+		wantEndpoint string
+	}{
+		{
+			name:         "global OpenAI default",
+			cfg:          config.ProviderConfig{Type: "minimax"},
+			wantURL:      "https://api.minimax.io",
+			wantFmt:      "openai",
+			wantEndpoint: "https://api.minimax.io/v1/chat/completions",
+		},
+		{
+			name: "China OpenAI override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimaxi.com",
+				APIFormat: "openai",
+			},
+			wantURL:      "https://api.minimaxi.com",
+			wantFmt:      "openai",
+			wantEndpoint: "https://api.minimaxi.com/v1/chat/completions",
+		},
+		{
+			name: "global Anthropic override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimax.io/anthropic",
+				APIFormat: "anthropic",
+			},
+			wantURL: "https://api.minimax.io/anthropic",
+			wantFmt: "anthropic",
+		},
+		{
+			name: "China Anthropic override",
+			cfg: config.ProviderConfig{
+				Type:      "minimax",
+				BaseURL:   "https://api.minimaxi.com/anthropic",
+				APIFormat: "anthropic",
+			},
+			wantURL: "https://api.minimaxi.com/anthropic",
+			wantFmt: "anthropic",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			applyProviderPreset(&tt.cfg)
+			if tt.cfg.BaseURL != tt.wantURL {
+				t.Errorf("BaseURL = %q, want %q", tt.cfg.BaseURL, tt.wantURL)
+			}
+			if tt.cfg.APIFormat != tt.wantFmt {
+				t.Errorf("APIFormat = %q, want %q", tt.cfg.APIFormat, tt.wantFmt)
+			}
+			if tt.wantEndpoint != "" {
+				if got := tt.cfg.EndpointURL("/v1/chat/completions"); got != tt.wantEndpoint {
+					t.Errorf("EndpointURL = %q, want %q", got, tt.wantEndpoint)
+				}
+			}
+		})
 	}
 }

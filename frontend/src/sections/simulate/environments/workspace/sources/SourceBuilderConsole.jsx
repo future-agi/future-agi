@@ -15,6 +15,7 @@ import {
   useSourceCapabilities,
 } from "src/api/simulate-environments/sourceImports";
 import { draftsKey } from "src/api/simulate-environments/versions";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import Iconify from "src/components/iconify";
 import ShimmerText from "../../components/ShimmerText";
@@ -29,6 +30,7 @@ import {
 } from "./sources.constants";
 import { BUILD_FILES_ACCEPT } from "../../buildDrawer/forms/shared/buildFiles";
 
+/** @param {import("../../buildEnvironment/console/BuilderConsole").BuilderConsoleProps & { envId: string, onSend: (text: string) => void }} props */
 export default function SourceBuilderConsole({
   envId,
   turns = [],
@@ -106,7 +108,7 @@ export default function SourceBuilderConsole({
       });
       setReviewId(batch.reviewId);
       showOnRead.current = batch.reviewId;
-      client.invalidateQueries({ queryKey: ["harness-job", envId] });
+      client.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       pending.current = null;
       setState(null);
     } catch (err) {
@@ -188,9 +190,10 @@ export default function SourceBuilderConsole({
         // narrow chat column.
         <Alert severity="error">
           {state.error}
-          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, ml: -1 }}>
+          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
             {state.kbFileMissing ? (
               <Button
+                variant="outlined"
                 size="small"
                 onClick={() => {
                   pending.current = null;
@@ -201,7 +204,7 @@ export default function SourceBuilderConsole({
                 {KB_FILE_MISSING_COPY.chooseAnother}
               </Button>
             ) : (
-              <Button size="small" onClick={prepare}>
+              <Button variant="outlined" size="small" onClick={prepare}>
                 Retry
               </Button>
             )}
@@ -226,7 +229,11 @@ export default function SourceBuilderConsole({
       reviewId === id ? (
         editor(id)
       ) : (
-        <Button disabled={Boolean(reviewId)} onClick={() => setReviewId(id)}>
+        <Button
+          variant="outlined"
+          disabled={Boolean(reviewId)}
+          onClick={() => setReviewId(id)}
+        >
           View attached source review
         </Button>
       );
@@ -324,7 +331,7 @@ function ChatFileRows({ names, reading }) {
             "& + &": { borderTop: 1, borderColor: "divider" },
           }}
         >
-          <Iconify icon="solar:file-text-linear" width={16} />
+          <Iconify icon="solar:file-text-linear" width={14} />
           <Typography
             variant="body2"
             sx={{ flex: 1, overflowWrap: "anywhere" }}

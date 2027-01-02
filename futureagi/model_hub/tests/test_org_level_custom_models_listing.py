@@ -43,13 +43,15 @@ LIST_URL = "/model-hub/custom-models/"
 SIMPLIFIED_LIST_URL = "/model-hub/custom-models/list/"
 EDIT_URL = "/model-hub/custom_models/edit/"
 DELETE_URL = "/model-hub/custom_models/delete/"
+MODELS_LIST_URL = "/model-hub/api/models_list/"
 
 TEST_PASSWORD = "Synthetic-Password-123!"
-ORG_OPENAI_CRED = "synth-org-openai-cred-alpha9876"
+# The last four characters of each fake key below hold a letter outside a-f.
+ORG_OPENAI_CRED = "synth-org-openai-cred-alpha9q76"
 ORG_CUSTOM_URL = "https://org-endpoint.example/v1/chat?token=org-query-secret-7777"
-ORG_CUSTOM_TOKEN = "Bearer org-custom-header-token-4321"
-ORG_PROVIDER_KEY = "synth-org-provider-key-charlie5678"
-WS_PROVIDER_KEY = "synth-ws-provider-key-echo6543"
+ORG_CUSTOM_TOKEN = "Bearer org-custom-header-token-4k21"
+ORG_PROVIDER_KEY = "synth-org-provider-key-charlie5w78"
+WS_PROVIDER_KEY = "synth-ws-provider-key-echo6m43"
 WS_OPENAI_CRED = "synth-ws-openai-cred-bravo1234"
 FOREIGN_ORG_CRED = "synth-foreign-org-cred-zulu8888"
 
@@ -397,6 +399,10 @@ def org_model_env():
 
 
 def _assert_no_org_credentials_in_payload(payload) -> None:
+    # The reply is masked to the last four characters of a key, so those four
+    # are what must not appear. Each key's last four hold a letter outside a-f
+    # (see the constants above): the ids in a payload are random hex and
+    # timestamps, and a tail of hex digits turns up in them by chance.
     serialized = json.dumps(payload)
     for secret_fragment in (
         ORG_OPENAI_CRED,
@@ -405,7 +411,7 @@ def _assert_no_org_credentials_in_payload(payload) -> None:
         "org-endpoint.example",
         "org-query-secret-7777",
         ORG_CUSTOM_TOKEN,
-        "4321",
+        ORG_CUSTOM_TOKEN[-4:],
         ORG_PROVIDER_KEY,
         ORG_PROVIDER_KEY[-4:],
         WS_PROVIDER_KEY,
@@ -520,6 +526,50 @@ def test_non_default_workspace_lists_org_models_read_only_without_credentials(
     assert sibling_detail.status_code == status.HTTP_404_NOT_FOUND
     foreign_detail = client.get(_detail_url(env.foreign_org_model.id))
     assert foreign_detail.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize("workspace_kind", ["default", "non_default"])
+def test_model_picker_offers_an_org_level_custom_model_in_every_workspace(
+    org_model_env, workspace_kind
+):
+    """No provider key is saved for the model's provider: its own row makes it
+    available, in the default workspace and in any other one."""
+    env = org_model_env
+    workspace = env.default_ws if workspace_kind == "default" else env.non_default_ws
+    client = _jwt_client(env.owner, env.org, workspace)
+
+    resp = client.get(MODELS_LIST_URL, {"name": env.org_custom_model.user_model_id})
+
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    (row,) = resp.data["results"]
+    assert row["model_name"] == env.org_custom_model.user_model_id
+    assert row["is_available"] is True
+
+
+def test_model_picker_ignores_custom_models_of_a_sibling_workspace(org_model_env):
+    """A sibling workspace's model does not make its provider available."""
+    env = org_model_env
+    _create_custom_model(
+        env.org,
+        workspace=env.default_ws,
+        user=env.owner,
+        name=f"default-ws-claude-{uuid.uuid4().hex[:6]}",
+        provider="anthropic",
+        key_config={"key": WS_OPENAI_CRED},
+    )
+
+    def availability(workspace):
+        client = _jwt_client(env.owner, env.org, workspace)
+        resp = client.get(MODELS_LIST_URL, {"search": "anthropic/claude"})
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        return {
+            row["is_available"]
+            for row in resp.data["results"]
+            if row["providers"] == "anthropic"
+        }
+
+    assert availability(env.default_ws) == {True}
+    assert availability(env.non_default_ws) == {False}
 
 
 @pytest.mark.parametrize("workspace_kind", ["default", "non_default"])
@@ -738,3 +788,27 @@ def test_no_workspace_member_still_lists_zero_models_even_with_org_models(
     assert str(env.non_default_ws_model.id) in admin_ids
     admin_org_row = _row_by_id(admin_full.data["results"], env.org_openai_model.id)
     assert admin_org_row["read_only"] is False
+
+
+def test_the_credential_check_ignores_digits_that_ids_contain_by_chance():
+    # Ids are random hex, so a run of digits like a key's last four characters
+    # turns up in them now and then; that is not a leak.
+    ids = [
+        "00009876-0000-0000-0000-000000004321",
+        "00005678-0000-0000-0000-000000006543",
+    ]
+    _assert_no_org_credentials_in_payload({"results": [{"id": i} for i in ids]})
+
+
+@pytest.mark.parametrize(
+    "leaked",
+    [
+        ORG_OPENAI_CRED[-4:],
+        ORG_PROVIDER_KEY[-4:],
+        WS_PROVIDER_KEY[-4:],
+        ORG_CUSTOM_TOKEN[-4:],
+    ],
+)
+def test_the_credential_check_still_sees_a_masked_key_tail(leaked):
+    with pytest.raises(AssertionError):
+        _assert_no_org_credentials_in_payload({"api_key": f"****{leaked}"})

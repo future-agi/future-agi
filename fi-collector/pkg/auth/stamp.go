@@ -66,7 +66,11 @@ func StampResourceAttrs(ctx context.Context, a *Authenticator, cacheKey string, 
 		case ProjectTypeExperiment:
 			req.experiment = true
 			if _, found := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, pn, ProjectTypeExperiment); !found {
-				req.lookup = true
+				if a != nil && a.hasNoExperimentProject(result.OrgID, result.WorkspaceID, pn) {
+					req.noExperiment = true
+				} else {
+					req.lookup = true
+				}
 			}
 		case ProjectTypeObserve:
 			req.observe = true

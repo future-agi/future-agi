@@ -8,11 +8,13 @@ import math
 
 import pytest
 
+from model_hub.serializers.contracts import EvalTemplateCreateV2RequestSerializer
 from model_hub.utils.scoring import (
     apply_choice_scores,
     determine_pass_fail,
     extract_eval_value,
     normalize_score,
+    savable_choice_scores,
     score_eval_output,
     validate_choice_scores,
     validate_pass_threshold,
@@ -280,6 +282,70 @@ class TestValidateChoiceScores:
 
 
 @pytest.mark.unit
+class TestSavableChoiceScores:
+    @pytest.mark.parametrize(
+        "output_type, scores, saved",
+        [
+            ("percentage", {"Choice 1": 0.5}, None),
+            ("percentage", {"Good": 1.0, "Bad": 0.0}, {"Good": 1.0, "Bad": 0.0}),
+            ("percentage", None, None),
+            ("deterministic", {"Yes": 1.0}, {"Yes": 1.0}),
+            ("pass_fail", {"Yes": 1.0}, {"Yes": 1.0}),
+            (None, {"Yes": 1.0}, {"Yes": 1.0}),
+        ],
+    )
+    def test_drops_only_a_one_label_scoring_map(self, output_type, scores, saved):
+        assert savable_choice_scores(output_type, scores) == saved
+
+
+@pytest.mark.unit
+class TestCreateSerializerChoiceLabels:
+    """The create serializer checks the choices that the view will save."""
+
+    @staticmethod
+    def _serializer(output_type, scores, model="turing_large"):
+        return EvalTemplateCreateV2RequestSerializer(
+            data={
+                "name": "choice-labels",
+                "instructions": "Rate {{output}}",
+                "model": model,
+                "output_type": output_type,
+                "choice_scores": scores,
+            }
+        )
+
+    @pytest.mark.parametrize(
+        "output_type, scores",
+        [
+            ("percentage", {"Choice 1": 0.5}),
+            ("percentage", {"Good": 1.0, "Bad": 0.0}),
+            ("percentage", None),
+            ("deterministic", {"Yes": 1.0, "No": 0.0}),
+        ],
+    )
+    def test_accepts(self, output_type, scores):
+        serializer = self._serializer(output_type, scores)
+        assert serializer.is_valid(), serializer.errors
+
+    @pytest.mark.parametrize(
+        "output_type, scores",
+        [
+            ("percentage", {"Yes": 1.0, "yes ": 0.0}),
+            ("deterministic", {"Yes": 1.0}),
+            ("deterministic", {"Yes": 1.0, "yes": 0.0}),
+        ],
+    )
+    def test_rejects(self, output_type, scores):
+        serializer = self._serializer(output_type, scores)
+        assert not serializer.is_valid()
+        assert list(serializer.errors) == ["choice_scores"]
+
+    def test_leaves_decision_model_labels_to_their_own_rules(self):
+        serializer = self._serializer("deterministic", {"Yes": 1.0}, model="jev-latest")
+        assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.unit
 class TestValidatePassThreshold:
     def test_valid_float(self):
         assert validate_pass_threshold(0.5) == []
@@ -508,6 +574,11 @@ class TestScoreEvalOutputRawRunResult:
             )
             == 0.5
         )
+
+    def test_absent_pass_fail_verdict_uses_the_requested_fallback(self):
+        template = _FullTemplate(output="Pass/Fail", output_type_normalized="pass_fail")
+        batch = _EvalRunResult(eval_results=[None])
+        assert score_eval_output(batch, template, default_score=None) is None
 
     def test_nested_list_first_element_unwrapped(self):
         template = _FullTemplate(output="score")

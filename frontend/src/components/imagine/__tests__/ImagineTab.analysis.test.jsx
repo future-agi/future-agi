@@ -35,10 +35,15 @@ vi.mock("src/sections/falcon-ai/components/MessageList", () => ({
 }));
 
 vi.mock("src/sections/falcon-ai/components/ChatInput", () => ({
-  default: ({ onSend }) => (
-    <button type="button" onClick={() => onSend("Summarize this trace")}>
-      Ask Falcon
-    </button>
+  default: ({ onSend, onStop }) => (
+    <>
+      <button type="button" onClick={() => onSend("Summarize this trace")}>
+        Ask Falcon
+      </button>
+      <button type="button" onClick={() => onStop?.()}>
+        Stop Falcon
+      </button>
+    </>
   ),
 }));
 
@@ -98,20 +103,23 @@ const ask = async () => {
 // Falcon's widget event, arriving on the chat panel's socket.
 const deliver = (
   widget,
-  { action = "add", conversationId = "conv-1" } = {},
+  { action = "add", conversationId = "conv-1", messageId } = {},
 ) => {
   act(() => {
     mocks.sockets[mocks.sockets.length - 1].onWidgetRender({
       conversation_id: conversationId,
       action,
       widget,
+      ...(messageId ? { message_id: messageId } : {}),
     });
   });
 };
 
+const panelStore = () => mocks.sockets[mocks.sockets.length - 1]?.store;
+
 // Falcon's reply is complete, as its "done" frame tells the chat.
 const finish = () => {
-  act(() => useFalconStore.getState().setStreaming(false));
+  act(() => panelStore()?.getState().setStreaming(false));
 };
 
 const saveView = () => {
@@ -321,8 +329,8 @@ describe("ImagineTab analysis", () => {
       view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
       await ask();
 
-      expect(useFalconStore.getState().isStreaming).toBe(false);
-      expect(useFalconStore.getState().messages.at(-1).error).toBe(
+      expect(panelStore().getState().isStreaming).toBe(false);
+      expect(panelStore().getState().messages.at(-1).error).toBe(
         "Falcon isn't connected. Try again in a moment.",
       );
       expect(enqueueSnackbar).toHaveBeenCalledWith(
@@ -369,6 +377,25 @@ describe("ImagineTab analysis", () => {
 
       view.rerender(tab());
       expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
+    });
+
+    it("moves a half-width widget without changing its row or spans", async () => {
+      render(tab());
+      await ask();
+      const notes = {
+        ...notesWidget("notes", "Trace A notes"),
+        position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+      };
+      deliver(notes);
+      // Falcon sends only the position keys that change.
+      deliver(
+        { id: "notes", type: "markdown", position: { col: 6 } },
+        { action: "update" },
+      );
+
+      expect(saveView().config.widgets).toEqual([
+        { ...notes, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
+      ]);
     });
 
     it("ignores widgets for a conversation its chat did not ask in", async () => {
@@ -526,13 +553,265 @@ describe("ImagineTab analysis", () => {
         screen.getByText("Most latency is in the retriever."),
       ).toBeInTheDocument();
 
-      // Rerun asks again with the same identity
-      fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      // Rerun sends rerun: true and replaces the cached text once polled
+      axios.get.mockResolvedValueOnce({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "Fresh rerun latency breakdown.",
+              },
+            ],
+          },
+        },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      });
       expect(axios.post).toHaveBeenCalledTimes(2);
       expect(axios.post).toHaveBeenLastCalledWith(
         endpoints.imagineAnalysis.trigger,
-        request,
+        { ...request, rerun: true },
       );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(
+        screen.getByText("Fresh rerun latency breakdown."),
+      ).toBeInTheDocument();
+    });
+
+    it("waits for a slow rerun POST before polling so stale completed rows are not written back", async () => {
+      const ids = {
+        saved_view_id: VIEW_1,
+        trace_id: TRACE_A,
+        project_id: PROJECT_1,
+      };
+      useImagineStore
+        .getState()
+        .setAnalysis(VIEW_1, TRACE_A, "summary", "Old completed answer.");
+
+      let resolveRerun;
+      axios.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRerun = resolve;
+          }),
+      );
+      axios.get.mockResolvedValue({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "New rerun answer.",
+              },
+            ],
+          },
+        },
+      });
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          traceId: ids.trace_id,
+          projectId: ids.project_id,
+          savedViewId: ids.saved_view_id,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      expect(screen.getByText("Old completed answer.")).toBeInTheDocument();
+
+      // Clicking Rerun clears cache and starts a single rerun POST without firing a duplicate trigger or premature poll.
+      fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post).toHaveBeenCalledWith(
+        endpoints.imagineAnalysis.trigger,
+        expect.objectContaining({
+          saved_view_id: VIEW_1,
+          trace_id: TRACE_A,
+          rerun: true,
+        }),
+      );
+      expect(axios.get).not.toHaveBeenCalled();
+
+      // Once the rerun POST finishes, polling starts and loads the new content.
+      await act(async () => {
+        resolveRerun({
+          data: {
+            result: {
+              analyses: [{ widget_id: "summary", status: "running" }],
+            },
+          },
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(axios.get).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("New rerun answer.")).toBeInTheDocument();
+    });
+
+    describe("when the analysis is refused with a 402", () => {
+      const REASON =
+        "Usage is paused, because the monthly spend limit of $300.00 is reached. Raise it on the Billing page.";
+      // As the shared axios client rejects: the body, with its status.
+      const refusal = (body = {}) => ({
+        status: false,
+        code: "BUDGET_PAUSED",
+        error_code: "BUDGET_PAUSED",
+        message: REASON,
+        detail: REASON,
+        error: REASON,
+        statusCode: 402,
+        ...body,
+      });
+      const savedTab = (widgets = [summaryWidget()]) =>
+        tab({ savedViewId: VIEW_1, savedWidgets: widgets, readOnly: true });
+      const wait = (ms) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      beforeEach(() => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.useFakeTimers();
+      });
+      afterEach(() => {
+        // eslint-disable-next-line no-console
+        console.error.mockRestore();
+      });
+
+      it("shows the server's reason instead of loading forever", async () => {
+        axios.post.mockRejectedValue(refusal());
+        render(savedTab());
+        await wait(0);
+
+        expect(screen.getByText("Analysis not run.")).toBeInTheDocument();
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+        expect(
+          screen.queryByText("Analyzing this trace..."),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText("Running...")).not.toBeInTheDocument();
+
+        // One look for saved answers, then nothing more is asked.
+        await wait(30000);
+        expect(axios.post).toHaveBeenCalledTimes(1);
+        expect(axios.get).toHaveBeenCalledTimes(1);
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+      });
+
+      it("says how to go on when the plan's free usage is used up", async () => {
+        axios.post.mockRejectedValue(
+          refusal({
+            message: "Free tier AI credits limit reached",
+            upgrade_cta: {
+              text: "Upgrade to Team for pay-as-you-go usage",
+              plan: "team",
+            },
+          }),
+        );
+        render(savedTab());
+        await wait(0);
+
+        expect(
+          screen.getByText(
+            /Free tier AI credits limit reached\. Upgrade to Team for pay-as-you-go usage\./,
+          ),
+        ).toBeInTheDocument();
+      });
+
+      it("falls back to its own sentence when the reason cannot be shown", async () => {
+        axios.post.mockRejectedValue(
+          refusal({ message: "Traceback (most recent call last)" }),
+        );
+        render(savedTab());
+        await wait(0);
+
+        expect(screen.getByText(/needs credits or a plan/)).toBeInTheDocument();
+        expect(screen.queryByText(/Traceback/)).not.toBeInTheDocument();
+      });
+
+      it("still shows the analyses that finished before", async () => {
+        axios.post.mockRejectedValue(refusal());
+        axios.get.mockResolvedValue({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Finished before the pause.",
+                },
+              ],
+            },
+          },
+        });
+        render(savedTab([summaryWidget(), { ...summaryWidget(), id: "new" }]));
+        await wait(0);
+
+        expect(
+          screen.getByText("Finished before the pause."),
+        ).toBeInTheDocument();
+        expect(screen.getAllByText("Analysis not run.")).toHaveLength(1);
+        expect(
+          screen.queryByText("Analyzing this trace..."),
+        ).not.toBeInTheDocument();
+      });
+
+      it("keeps the reason on screen after a refused rerun, and Rerun works later", async () => {
+        useImagineStore
+          .getState()
+          .setAnalysis(VIEW_1, TRACE_A, "summary", "Old completed answer.");
+        axios.post.mockRejectedValueOnce(refusal());
+        axios.get.mockResolvedValue({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Old completed answer.",
+                },
+              ],
+            },
+          },
+        });
+        render(savedTab());
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+        await wait(10000);
+
+        expect(screen.getByText(/monthly spend limit/)).toBeInTheDocument();
+        expect(axios.get).not.toHaveBeenCalled();
+
+        axios.post.mockResolvedValueOnce({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Answer after adding credits.",
+                },
+              ],
+            },
+          },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Rerun" }));
+        await wait(0);
+        expect(
+          screen.getByText("Answer after adding credits."),
+        ).toBeInTheDocument();
+      });
     });
 
     it("keeps each saved view's own answer on the same trace", async () => {
@@ -611,10 +890,13 @@ describe("ImagineTab analysis", () => {
       expect(useImagineStore.getState().conversationId).toBeNull();
     });
 
-    it("opening an empty saved view shows an empty chat, not the previous view's thread", () => {
+    it("opening an empty saved view clears its own panel chat without wiping the global Falcon sidebar", () => {
+      // Simulate an active Falcon sidebar thread running in the global store.
       useFalconStore.setState({
-        currentConversationId: "conv-v1",
-        messages: [{ id: "u0", role: "user", content: "Show errors" }],
+        currentConversationId: "sidebar-conv",
+        messages: [{ id: "sb-1", role: "user", content: "Sidebar question" }],
+        isStreaming: true,
+        streamingMessageId: "sb-assistant",
       });
       const view = render(
         tab({
@@ -625,19 +907,89 @@ describe("ImagineTab analysis", () => {
         }),
       );
       fireEvent.click(screen.getByRole("button", { name: "Chat" }));
-      // Falcon is still answering in view one's thread
-      act(() => useFalconStore.getState().setStreaming(true, "assistant-1"));
-      expect(useFalconStore.getState().messages).toHaveLength(1);
+      // Imagine's own panel is answering in view one's thread.
+      act(() => {
+        panelStore().setState({
+          currentConversationId: "conv-v1",
+          messages: [{ id: "u0", role: "user", content: "Show errors" }],
+          isStreaming: true,
+          streamingMessageId: "assistant-1",
+        });
+      });
+      expect(panelStore().getState().messages).toHaveLength(1);
 
       view.rerender(
         tab({ savedViewId: VIEW_2, savedWidgets: [], readOnly: true }),
       );
 
-      const falcon = useFalconStore.getState();
-      expect(falcon.currentConversationId).toBeNull();
-      expect(falcon.messages).toEqual([]);
-      // The chat input is not left waiting on a reply it no longer shows
-      expect(falcon.isStreaming).toBe(false);
+      // The panel's own chat resets cleanly.
+      const own = panelStore().getState();
+      expect(own.currentConversationId).toBeNull();
+      expect(own.messages).toEqual([]);
+      expect(own.isStreaming).toBe(false);
+
+      // The global Falcon sidebar thread and streaming state remain intact.
+      const sidebar = useFalconStore.getState();
+      expect(sidebar.currentConversationId).toBe("sidebar-conv");
+      expect(sidebar.messages).toHaveLength(1);
+      expect(sidebar.isStreaming).toBe(true);
+    });
+
+    it("allows Imagine to send even while the global Falcon sidebar is streaming", async () => {
+      useFalconStore.setState({
+        currentConversationId: "sidebar-conv",
+        isStreaming: true,
+        streamingMessageId: "sb-assistant",
+      });
+
+      render(tab());
+      await ask();
+
+      expect(mocks.sendChat).toHaveBeenCalledTimes(1);
+      expect(useFalconStore.getState().currentConversationId).toBe(
+        "sidebar-conv",
+      );
+      expect(useFalconStore.getState().isStreaming).toBe(true);
+    });
+
+    it("ignores late widget frames from a stopped run after sending the next request", async () => {
+      const view = render(tab());
+      await ask();
+      // Server assigns message_id "msg-1" to the first run.
+      act(() => {
+        panelStore().getState().setStreaming(true, "msg-1");
+      });
+      // User clicks Stop, server acknowledges stop, then user switches trace and sends again.
+      fireEvent.click(screen.getByRole("button", { name: "Stop Falcon" }));
+      finish();
+
+      view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_2 }));
+      await ask();
+
+      // A late frame from the stopped run ("msg-1") arrives in transit — must be dropped.
+      deliver(summaryWidget("Stale Trace A reply"), { messageId: "msg-1" });
+      expect(screen.queryByText("Stale Trace A reply")).not.toBeInTheDocument();
+
+      // The new run's own reply ("msg-2") renders on Trace B.
+      deliver(summaryWidget("Fresh Trace B reply"), { messageId: "msg-2" });
+      expect(screen.getByText("Fresh Trace B reply")).toBeInTheDocument();
+    });
+
+    it("offers a Save view action in the unsaved analysis prompt", async () => {
+      const view = render(tab());
+      await ask();
+      deliver(summaryWidget("Trace A has no errors."));
+      finish();
+
+      // Move to another trace so the unsaved dynamic widget asks to save.
+      view.rerender(tab({ traceId: TRACE_B, projectId: PROJECT_1 }));
+      expect(screen.getByText(SAVE_PROMPT)).toBeInTheDocument();
+
+      const saveBtn = screen.getByRole("button", { name: "Save view" });
+      fireEvent.click(saveBtn);
+
+      // Popover opens with the view name input.
+      expect(screen.getByPlaceholderText("View name")).toBeInTheDocument();
     });
 
     it("saves without folding another view's chat into its prompts", () => {

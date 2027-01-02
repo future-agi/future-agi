@@ -35,7 +35,7 @@ type fuzzyGateway struct {
 
 func newFuzzyGateway(t *testing.T) *fuzzyGateway {
 	t.Helper()
-	g := &fuzzyGateway{fuzzy: cache.NewSemanticStore(0.8, 256, 100)}
+	g := &fuzzyGateway{fuzzy: cache.NewSemanticStore(100)}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") { // the start-up connectivity check
 			w.WriteHeader(http.StatusOK)
@@ -64,7 +64,7 @@ func newFuzzyGateway(t *testing.T) *fuzzyGateway {
 	cp := cacheplugin.NewFromStore(cache.NewStore(100), time.Minute)
 	cp.SetSemanticStoreFromConcrete(g.fuzzy)
 	tenants := tenant.NewStore()
-	tenants.Set("org-g24", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+	tenants.Set("org-g24", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}})
 	var db atomic.Pointer[modeldb.ModelDB]
 	db.Store(modeldb.New(modeldb.BundledModels, nil))
 	srv := server.New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), cp), keyStore, nil, nil, nil, &db, tenants, nil)
@@ -104,7 +104,7 @@ func TestFuzzyCacheSkippedForAgentTraffic(t *testing.T) {
 
 	// Untagged, the near-duplicate is served by the fuzzy layer. A hit
 	// stores nothing, so the tagged call below finds no exact entry either.
-	near := "what is the capital of france?"
+	near := "What is the capital of France."
 	w = g.chat(t, near)
 	if got := w.Header().Get(cacheplugin.HeaderCacheStatus); got != "HIT" || g.upstream.Load() != 1 {
 		t.Fatalf("untagged near-duplicate: status %q after %d upstream calls; want a fuzzy HIT", got, g.upstream.Load())

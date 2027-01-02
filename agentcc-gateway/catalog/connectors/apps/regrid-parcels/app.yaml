@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "regrid-parcels"
-version: "1.0.0"
+version: "1.0.1"
 name: "Regrid Parcels"
 description: "Look up US land parcel boundaries, APNs, standardized zoning codes, and owners via Regrid."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://regrid.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://regrid.com/docs/api"

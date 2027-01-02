@@ -106,7 +106,6 @@
         "time": "2026-09-01T10:00:21.500000+00:00"
       }
     ],
-    "gen_ai.provider.name": "openai",
     "gen_ai.request.model": "gpt-4o-mini",
     "gen_ai.span.kind": "CONVERSATION",
     "gen_ai.system": "vapi",

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "marketmuse"
-version: "1.0.0"
+version: "1.0.1"
 name: "MarketMuse"
 description: "AI content planning and topic authority platform identifying high-impact organic SEO clusters."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.marketmuse.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.marketmuse.com/"

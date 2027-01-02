@@ -24,6 +24,7 @@ from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.evals_metric import EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
+from tracer.models.trace import TraceOverlay
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
 
@@ -314,3 +315,50 @@ def test_single_project_span_list_is_unchanged(auth_client, copies):
     assert copies["config_b"] not in child
     root = rows[(copies["project_a"], trace_id, copies["root_id"])]
     assert root[copies["label"]] == 5
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("project", ["project_a", "project_b", None])
+def test_span_list_filters_by_the_owning_trace_bookmark(auth_client, copies, project):
+    # Both projects carry identical span and trace ids. Only A is bookmarked.
+    for key in ("project_a", "project_b"):
+        TraceOverlay.objects.create(
+            project_id=copies[key],
+            trace_id=copies["trace_id"],
+            bookmarked=key == "project_a",
+        )
+    request = _user_spans_request(copies)
+    if project:
+        request["project_id"] = copies[project]
+    filters = json.loads(request["filters"])
+    filters.append(
+        {
+            "column_id": "trace_bookmarked",
+            "filter_config": {
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        }
+    )
+    request["filters"] = json.dumps(filters)
+    response = auth_client.post(LIST_SPANS, request, format="json")
+    expected = {
+        (copies["project_a"], copies["trace_id"], copies[span])
+        for span in ("root_id", "child_id")
+    }
+    if project == "project_b":
+        expected.clear()
+    assert set(_rows_by_identity(response)) == expected
+    metadata = response.data["result"]["metadata"]
+    assert metadata["bookmark_filter_truncated"] is False
+    if not expected:
+        assert metadata["query_complete"] is True
+        assert metadata["has_more"] is False
+
+    # Turning Bookmarked off omits the leaf and restores all scoped rows.
+    request["filters"] = json.dumps(filters[:-1])
+    unfiltered = auth_client.post(LIST_SPANS, request, format="json")
+    assert len(_rows_by_identity(unfiltered)) == (2 if project else 4)
+    assert "bookmark_filter_truncated" not in unfiltered.data["result"]["metadata"]

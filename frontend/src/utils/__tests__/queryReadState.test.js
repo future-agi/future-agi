@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AGGREGATION_POLL_MAX_ATTEMPTS,
   AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES,
+  AGGREGATION_POLL_MAX_QUEUED_WINDOWS,
   AGGREGATION_POLL_TIMEOUT_MS,
   AGGREGATION_REQUEST_TIMEOUT_MS,
   awaitAggregationRequestWithDeadline,
@@ -98,6 +99,7 @@ describe("queryReadState", () => {
     expect(getAggregationRefreshState(payload)).toEqual({
       isRefreshing: true,
       refreshFailed: false,
+      isQueued: false,
     });
   });
 
@@ -131,6 +133,7 @@ describe("queryReadState", () => {
     expect(getAggregationRefreshState(payload)).toEqual({
       isRefreshing: false,
       refreshFailed: true,
+      isQueued: false,
     });
   });
 
@@ -249,6 +252,154 @@ describe("queryReadState", () => {
     expect(controller.isActive()).toBe(false);
     expect(controller.isExhausted()).toBe(true);
     expect(controller.getTerminationReason()).toBe("transport_failures");
+  });
+
+  it("reads the queued flag only when the server sets it to true", () => {
+    expect(
+      getAggregationRefreshState({
+        result: { query_refreshing: true, query_queued: true },
+      }).isQueued,
+    ).toBe(true);
+    expect(
+      getAggregationRefreshState({
+        result: { query_refreshing: true },
+      }).isQueued,
+    ).toBe(false);
+    expect(
+      getAggregationRefreshState({
+        result: { query_refreshing: true, query_queued: "true" },
+      }).isQueued,
+    ).toBe(false);
+  });
+
+  it("spends a queued extension only when the window would otherwise end", () => {
+    let now = 1_000;
+    const controller = createAggregationPollController({ now: () => now });
+    controller.start();
+
+    for (let index = 0; index < 10; index += 1) {
+      controller.noteQueued();
+      now += 3_000;
+      expect(controller.nextDelay()).not.toBe(false);
+    }
+    expect(controller.snapshot()).toMatchObject({
+      startedAt: 1_000,
+      queuedExtensions: 0,
+    });
+
+    now = 1_000 + AGGREGATION_POLL_TIMEOUT_MS - 1;
+    expect(controller.nextDelay()).toBe(getAggregationPollDelay(0));
+    expect(controller.snapshot()).toMatchObject({
+      attempt: 0,
+      startedAt: now,
+      queuedExtensions: 1,
+      queuedInWindow: false,
+    });
+
+    // The extended window had no queued answer, so it ends normally.
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(controller.nextDelay()).toBe(false);
+    expect(controller.getTerminationReason()).toBe("poll_budget");
+  });
+
+  it("keeps polling past two windows while queued, up to the bounded number of extensions", () => {
+    expect(AGGREGATION_POLL_MAX_QUEUED_WINDOWS).toBeGreaterThanOrEqual(2);
+    const firstStart = 1_000;
+    let now = firstStart;
+    const controller = createAggregationPollController({ now: () => now });
+    controller.start();
+
+    for (
+      let extension = 1;
+      extension <= AGGREGATION_POLL_MAX_QUEUED_WINDOWS;
+      extension += 1
+    ) {
+      controller.noteQueued();
+      now += AGGREGATION_POLL_TIMEOUT_MS;
+      expect(controller.nextDelay()).toBe(getAggregationPollDelay(0));
+      expect(controller.isExhausted()).toBe(false);
+    }
+    expect(now - firstStart).toBeGreaterThanOrEqual(
+      2 * AGGREGATION_POLL_TIMEOUT_MS,
+    );
+
+    controller.noteQueued();
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(now - firstStart).toBe(
+      (1 + AGGREGATION_POLL_MAX_QUEUED_WINDOWS) * AGGREGATION_POLL_TIMEOUT_MS,
+    );
+    expect(controller.nextDelay()).toBe(false);
+    expect(controller.getTerminationReason()).toBe("poll_budget");
+  });
+
+  it("pauses an unqueued read after one window, by time and by attempts", () => {
+    let now = 1_000;
+    const controller = createAggregationPollController({ now: () => now });
+    controller.start();
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(controller.nextDelay()).toBe(false);
+    expect(controller.getTerminationReason()).toBe("poll_budget");
+
+    controller.reset();
+    controller.start();
+    for (let index = 0; index < AGGREGATION_POLL_MAX_ATTEMPTS; index += 1) {
+      expect(controller.nextDelay()).not.toBe(false);
+      expect(controller.recordAttempt()).toBe(true);
+    }
+    expect(controller.nextDelay()).toBe(false);
+    expect(controller.getTerminationReason()).toBe("poll_budget");
+    expect(controller.snapshot().queuedExtensions).toBe(0);
+  });
+
+  it("extends a window queued until late once, then ends the next unqueued window", () => {
+    const firstStart = 1_000;
+    let now = firstStart;
+    const controller = createAggregationPollController({ now: () => now });
+    controller.start();
+
+    now = firstStart + 210_000;
+    controller.noteQueued();
+    expect(controller.nextDelay()).toBe(getAggregationPollDelay(0));
+
+    // The read was admitted and now reports plain running answers.
+    now = firstStart + AGGREGATION_POLL_TIMEOUT_MS - 500;
+    expect(controller.nextDelay()).toBe(getAggregationPollDelay(0));
+    expect(controller.snapshot()).toMatchObject({
+      startedAt: now,
+      queuedExtensions: 1,
+    });
+
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(controller.nextDelay()).toBe(false);
+    expect(controller.getTerminationReason()).toBe("poll_budget");
+  });
+
+  it("clears the queued window and extension count on reset and stop", () => {
+    let now = 1_000;
+    const controller = createAggregationPollController({ now: () => now });
+    controller.start();
+    controller.noteQueued();
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(controller.nextDelay()).toBe(getAggregationPollDelay(0));
+    controller.noteQueued();
+
+    controller.reset();
+    expect(controller.snapshot()).toMatchObject({
+      queuedInWindow: false,
+      queuedExtensions: 0,
+    });
+    controller.start();
+    now += AGGREGATION_POLL_TIMEOUT_MS;
+    expect(controller.nextDelay()).toBe(false);
+
+    controller.reset();
+    controller.start();
+    controller.noteQueued();
+    controller.stop();
+    expect(controller.snapshot()).toMatchObject({
+      queuedInWindow: false,
+      queuedExtensions: 0,
+    });
   });
 
   it("aborts the underlying aggregation request at its transport deadline and ignores late completion", async () => {
@@ -420,6 +571,18 @@ describe("queryReadState", () => {
       }),
     ).toBe("degraded");
     expect(getFilterValueReadMessage("degraded")).toMatch(/retry/i);
+  });
+
+  it("asks for no exact value when the list takes only its own options", () => {
+    for (const state of ["error", "degraded"]) {
+      expect(getFilterValueReadMessage(state)).toBe(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      );
+      expect(getFilterValueReadMessage(state, { fixedValues: true })).toBe(
+        "Suggestions are temporarily unavailable. Retry.",
+      );
+    }
+    expect(getFilterValueReadMessage("complete", { fixedValues: true })).toBeNull();
   });
 
   it("recognizes sampled metadata on public chart-series arrays", () => {

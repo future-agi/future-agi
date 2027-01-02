@@ -2,10 +2,12 @@ import uuid
 
 import jsonschema
 from django.db import models
+from referencing.exceptions import Unresolvable
 
 from agent_playground.models.node import Node
 from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.port import Port
+from agent_playground.utils.jsonschema import validate as validate_jsonschema
 from tfc.utils.base_model import BaseModel
 
 
@@ -71,13 +73,19 @@ class ExecutionData(BaseModel):
             return True, None
 
         try:
-            jsonschema.validate(instance=self.payload, schema=self.port.data_schema)
+            validate_jsonschema(self.payload, self.port.data_schema)
             return True, None
         except jsonschema.ValidationError as e:
             return False, {
                 "message": e.message,
                 "path": list(e.path),
                 "schema_path": list(e.schema_path),
+            }
+        except (jsonschema.SchemaError, Unresolvable, RecursionError) as e:
+            return False, {
+                "message": str(e),
+                "path": [],
+                "schema_path": [],
             }
 
     def save(self, *args, **kwargs):
@@ -90,4 +98,11 @@ class ExecutionData(BaseModel):
         if not self.node_id:
             self.node = self.node_execution.node
 
-        super().save(*args, **kwargs)
+        payload = self.payload
+        if payload is None:
+            # A bare None is SQL NULL, which the column refuses; store JSON null.
+            self.payload = models.Value(None, models.JSONField())
+        try:
+            super().save(*args, **kwargs)
+        finally:
+            self.payload = payload

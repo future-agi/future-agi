@@ -84,6 +84,15 @@ func CallOf(rc *models.RequestContext) (*Call, bool) {
 	return call, call != nil
 }
 
+// The request log and the request's trace span read a capability call's
+// answer through models.AnswerStatus.
+func init() {
+	models.RegisterAnswerProbe(func(rc *models.RequestContext) bool {
+		call, ok := CallOf(rc)
+		return ok && call.Response() != nil
+	})
+}
+
 func callOf(rc *models.RequestContext) *Call {
 	if v, ok := calls.Load(rc); ok {
 		return v.(*Call)

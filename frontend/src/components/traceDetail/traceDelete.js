@@ -20,6 +20,30 @@ export function useCanDeleteTraces() {
   return canDeleteTraces(role);
 }
 
+const PROXY_CUT_STATUSES = [408, 502, 503, 504, 520, 522, 524];
+
+/**
+ * True when a delete request ended without the server's own answer: a proxy
+ * gave up waiting, or the connection broke. The server finishes a delete it
+ * has begun, so such an end is neither a failure nor a success. A refusal of
+ * the API, its own 503 included, always names a `code`.
+ */
+export function deleteOutcomeUnknown(error) {
+  const status = error?.statusCode ?? error?.response?.status;
+  if (status === undefined) {
+    return ["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"].includes(
+      error?.transportCode,
+    );
+  }
+  const code = error?.code ?? error?.response?.data?.code;
+  return PROXY_CUT_STATUSES.includes(status) && !code;
+}
+
+export function deleteOutcomeUnknownMessage(count) {
+  const one = count === 1;
+  return `The connection ended before the server answered. It may still be deleting ${one ? "this trace" : "these traces"}. If ${one ? "it is" : "some are"} still listed in a few minutes, delete ${one ? "it" : "them"} again.`;
+}
+
 export function deleteTracesLabel(count) {
   return `Delete ${count.toLocaleString()} ${count === 1 ? "trace" : "traces"}`;
 }
@@ -44,4 +68,29 @@ export function deleteTracesAction({ count, canDelete, allSelected = false }) {
     disabled: disabledReason !== null,
     disabledReason,
   };
+}
+
+/**
+ * The trace list's Actions menu entry for a selection, as a list of zero or
+ * one action. Delete takes the picked trace ids of one project, so the
+ * cross-project user view (no project) offers none. A header select-all or
+ * an "all matching" selection is counted but refused: its grid state lists
+ * the rows left out, not the rows picked. Otherwise the count is the number
+ * of picked ids, the same ids the delete sends.
+ */
+export function traceListDeleteActions({
+  projectId,
+  pickedIds,
+  selectAll = false,
+  selectAllCount = 0,
+  canDelete,
+}) {
+  if (!projectId) return [];
+  return [
+    deleteTracesAction({
+      count: selectAll ? selectAllCount : (pickedIds || []).length,
+      canDelete,
+      allSelected: selectAll,
+    }),
+  ];
 }

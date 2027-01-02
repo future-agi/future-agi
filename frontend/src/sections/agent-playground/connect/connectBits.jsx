@@ -65,7 +65,14 @@ TextLink.propTypes = {
   sx: PropTypes.object,
 };
 
-export function OptionCard({ icon, label, short, selected, onSelect }) {
+export function OptionCard({
+  icon,
+  label,
+  short,
+  selected,
+  onSelect,
+  disabled = false,
+}) {
   return (
     <Stack
       component="label"
@@ -77,15 +84,18 @@ export function OptionCard({ icon, label, short, selected, onSelect }) {
         py: 1.25,
         borderRadius: "6px",
         border: "1px solid",
-        cursor: "pointer",
+        cursor: disabled ? "not-allowed" : "pointer",
+        opacity: disabled ? 0.6 : 1,
         borderColor: selected ? "text.primary" : "divider",
         bgcolor: selected ? "action.selected" : "transparent",
-        "&:hover": { bgcolor: selected ? "action.selected" : "action.hover" },
+        "&:hover": disabled
+          ? undefined
+          : { bgcolor: selected ? "action.selected" : "action.hover" },
       }}
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
       />
       <Box flex={1} minWidth={0}>
@@ -101,7 +111,8 @@ export function OptionCard({ icon, label, short, selected, onSelect }) {
       <Radio
         size="small"
         checked={selected}
-        onChange={onSelect}
+        disabled={disabled}
+        onChange={disabled ? undefined : onSelect}
         sx={{ p: 0, flexShrink: 0 }}
       />
     </Stack>
@@ -113,6 +124,7 @@ OptionCard.propTypes = {
   short: PropTypes.string.isRequired,
   selected: PropTypes.bool,
   onSelect: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
 };
 
 export function Panel({ title, reach, children }) {

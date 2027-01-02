@@ -5,6 +5,7 @@ import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import { alpha } from "@mui/material/styles";
 
+import { copyText } from "../code/clipboard";
 import StudioIcon from "./StudioIcon";
 
 const MONO =
@@ -16,10 +17,19 @@ const MONO =
 // paragraph.
 export default function CopyableCommand({ command, testId }) {
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const timer = useRef(null);
   const textRef = useRef(null);
+  const mountedRef = useRef(false);
+  const attemptRef = useRef(0);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   const selectText = () => {
     const node = textRef.current;
@@ -32,15 +42,39 @@ export default function CopyableCommand({ command, testId }) {
   };
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // No clipboard permission: select the text so Cmd/Ctrl+C works.
-      selectText();
+    const attempt = attemptRef.current + 1;
+    attemptRef.current = attempt;
+    clearTimeout(timer.current);
+    timer.current = null;
+    if (mountedRef.current) {
+      setCopied(false);
+      setCopyFailed(false);
     }
+
+    let didCopy = false;
+    try {
+      didCopy = await copyText(command, textRef.current?.parentElement);
+    } catch {
+      didCopy = false;
+    }
+
+    if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+    if (!didCopy) {
+      // No clipboard permission or fallback support: select the text so
+      // Cmd/Ctrl+C works and explain how to finish the copy manually.
+      selectText();
+      setCopyFailed(true);
+      return;
+    }
+
+    setCopied(true);
+    timer.current = setTimeout(() => {
+      if (mountedRef.current) {
+        setCopied(false);
+        timer.current = null;
+      }
+    }, 1800);
   };
 
   return (
@@ -50,6 +84,7 @@ export default function CopyableCommand({ command, testId }) {
       sx={{
         display: "flex",
         alignItems: "center",
+        flexWrap: "wrap",
         gap: 1,
         pl: 1.5,
         pr: 0.5,
@@ -67,7 +102,7 @@ export default function CopyableCommand({ command, testId }) {
       <Box
         component="span"
         aria-hidden
-        sx={{ fontFamily: MONO, fontSize: 13, color: "text.disabled" }}
+        sx={{ fontFamily: MONO, fontSize: 12, color: "text.disabled" }}
       >
         $
       </Box>
@@ -79,8 +114,8 @@ export default function CopyableCommand({ command, testId }) {
           flex: 1,
           minWidth: 0,
           fontFamily: MONO,
-          fontSize: 13,
-          lineHeight: "20px",
+          fontSize: 12,
+          lineHeight: "18px",
           color: "text.primary",
           whiteSpace: "normal",
           py: 0.5,
@@ -106,6 +141,21 @@ export default function CopyableCommand({ command, testId }) {
           <StudioIcon name={copied ? "check" : "copy"} size={16} />
         </IconButton>
       </Tooltip>
+      {copyFailed ? (
+        <Box
+          component="span"
+          aria-live="polite"
+          aria-atomic="true"
+          data-testid={testId ? `${testId}-failure` : undefined}
+          sx={{
+            flexBasis: "100%",
+            color: "error.main",
+            typography: "s2",
+          }}
+        >
+          Copy failed. Press Cmd/Ctrl+C to copy manually.
+        </Box>
+      ) : null}
     </Box>
   );
 }

@@ -145,7 +145,7 @@ export function modelRoutes(row) {
       provider: row.model?.provider || "",
       sendAs: row.id,
       managed: true,
-      on: row.managedOn,
+      on: true,
     });
   }
   row.ownRoutes.forEach((r) =>

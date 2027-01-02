@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "drone-ci"
-version: "1.0.0"
+version: "1.0.1"
 name: "Drone CI"
 description: "Manage Drone CI container-native pipelines, builds, repository secrets, and cron schedules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.drone.io/api/overview/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.drone.io/api/overview/"

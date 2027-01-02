@@ -37,12 +37,46 @@ type Config struct {
 	// resolves (FI_MAX_PROJECT_VERSION_KEYS); the rest stay unversioned.
 	// 0 or below → MaxProjectVersionKeysPerRequest.
 	MaxProjectVersionKeys int `yaml:"max_project_version_keys"`
+	// APISecretPepper and APISecretPeppersRetired verify hmac-sha256$<id>$<hex>
+	// hashes in accounts_orgapikey.secret_key_hash.
+	APISecretPepper         string `yaml:"api_secret_pepper"`
+	APISecretPeppersRetired string `yaml:"api_secret_peppers_retired"`
+	// CloudDeployment holds the CLOUD_DEPLOYMENT region (US, EU, DEV) for
+	// Future AGI Cloud installs. Unset or any other value (including "false")
+	// means a self-hosted install where Cloud free-tier hard caps do not apply.
+	CloudDeployment string `yaml:"cloud_deployment"`
+}
+
+// ValidateAPISecretPeppers checks that any configured current pepper satisfies
+// the shared minimum length requirement before opening pools or serving OTLP.
+func (c Config) ValidateAPISecretPeppers() error {
+	_, err := newSecretMatcher(c.APISecretPepper, c.APISecretPeppersRetired)
+	return err
 }
 
 // UsageEventsOn reports whether the collector writes usage events: unless
 // configured otherwise, it does.
 func (c Config) UsageEventsOn() bool {
 	return c.UsageEvents == nil || *c.UsageEvents
+}
+
+// IsCloudDeployment reports whether deployment names a Future AGI Cloud region
+// (US, EU, DEV), matching tfc.ee_loader.is_cloud_env and
+// agentcc-gateway/internal/config.IsCloudDeployment. Any other value, including
+// empty or "false", means a self-hosted install.
+func IsCloudDeployment(deployment string) bool {
+	switch strings.ToUpper(strings.TrimSpace(deployment)) {
+	case "US", "EU", "DEV":
+		return true
+	default:
+		return false
+	}
+}
+
+// CloudDeploymentOn reports whether the collector is configured for a Future
+// AGI Cloud region (CLOUD_DEPLOYMENT=US|EU|DEV).
+func (c Config) CloudDeploymentOn() bool {
+	return IsCloudDeployment(c.CloudDeployment)
 }
 
 // EndpointFromEnv builds a PostgreSQL URL from separate endpoint fields. No

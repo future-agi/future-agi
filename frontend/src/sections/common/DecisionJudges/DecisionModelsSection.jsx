@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, MenuItem, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { CREDENTIAL_MODE } from "src/sections/develop-detail/Common/modelAccess";
 import { useDecisionModels } from "./useDecisionModels";
 
 /**
@@ -30,6 +31,15 @@ export default function DecisionModelsSection({
   }, [rows, search]);
   if (!isSurfaceShown("models.decision")) return null;
   if (!isLoading && !isError && !shown.length) return null;
+  const hasManaged =
+    !isLoading &&
+    !isError &&
+    rows.some(
+      (r) =>
+        r.provider === "typesafe" &&
+        r.credential_mode === CREDENTIAL_MODE.MANAGED &&
+        r.ready,
+    );
   return (
     <Box data-testid="decision-models-section">
       <Typography
@@ -39,21 +49,22 @@ export default function DecisionModelsSection({
           pt: 1.5,
           pb: 0.25,
           display: "block",
-          fontSize: "11px",
+          fontSize: "10px",
           fontWeight: 600,
-                    letterSpacing: "0.5px",
+          letterSpacing: "0.5px",
           color: "primary.main",
         }}
       >
-        Decision models · your key
+        {hasManaged ? "Decision models" : "Decision models · your key"}
       </Typography>
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ px: 1.5, pb: 0.5, display: "block", fontSize: "11px" }}
+        sx={{ px: 1.5, pb: 0.5, display: "block", fontSize: "10px" }}
       >
-        Answer a typed question (yes/no, a choice, a score). Billed to your
-        provider key; no Future AGI credits.
+        {hasManaged
+          ? "Answer a typed question (yes/no, a choice, a score). Uses your provider key when configured; Jev can also run on Future AGI credits."
+          : "Answer a typed question (yes/no, a choice, a score). Billed to your provider key; no Future AGI credits."}
       </Typography>
       {isLoading && (
         <Typography
@@ -108,8 +119,8 @@ export default function DecisionModelsSection({
               }}
             >
               <Iconify
-                icon={r.ready ? "mdi:scale-balance" : "mdi:key-alert-outline"}
-                width={18}
+                icon={r.ready ? "solar:scale-linear" : "solar:key-linear"}
+                width={16}
                 sx={{
                   mt: 0.25,
                   color: selected
@@ -124,7 +135,7 @@ export default function DecisionModelsSection({
                 <Stack direction="row" alignItems="center" gap={0.75}>
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "13px", fontWeight: 500 }}
+                    sx={{ fontSize: "12px", fontWeight: 500 }}
                     noWrap
                   >
                     {r.id}
@@ -132,7 +143,7 @@ export default function DecisionModelsSection({
                   <Typography
                     component="span"
                     sx={{
-                      fontSize: "11px",
+                      fontSize: "10px",
                       px: 0.5,
                       borderRadius: 0.5,
                       bgcolor: "action.hover",
@@ -146,14 +157,14 @@ export default function DecisionModelsSection({
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ fontSize: "11px", display: "block" }}
+                  sx={{ fontSize: "10px", display: "block" }}
                 >
                   {r.priceText}
                 </Typography>
                 <Typography
                   variant="caption"
                   sx={{
-                    fontSize: "11px",
+                    fontSize: "10px",
                     display: "block",
                     color: r.ready ? "text.secondary" : "warning.dark",
                     textDecoration: r.ready ? "none" : "underline",
@@ -164,8 +175,8 @@ export default function DecisionModelsSection({
               </Box>
               {selected && (
                 <Iconify
-                  icon="mdi:check"
-                  width={16}
+                  icon="solar:check-linear"
+                  width={14}
                   sx={{ color: "primary.main", flexShrink: 0, mt: 0.25 }}
                 />
               )}

@@ -26,7 +26,7 @@ export default function CollabValueSelect({ value, onChange, property }) {
           "aria-label": `${property?.name ?? "Field"} value`,
           "data-testid": `collab-value-${property?.id ?? ""}`,
         }}
-        sx={{ "& .MuiInputBase-root": { fontSize: 12, height: 28 } }}
+        sx={{ "& .MuiInputBase-root": { fontSize: 11, height: 28 } }}
       >
         {options.map((v) => (
           <MenuItem key={v} value={v}>

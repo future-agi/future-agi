@@ -16,6 +16,7 @@ from agentcc.services.log_ingestion import (
     _ingest_org_logs,
     ingest_request_logs,
 )
+from ee.usage.schemas.event_types import BillingEventType
 
 
 def _entry(request_id, key_id=None, *, org=None, **fields):
@@ -117,11 +118,19 @@ class TestMixedOrgBatch:
             ]
         )
 
+        events = [call.args[0] for call in mock_emit.call_args_list]
         metered = {
             event.org_id: event.amount
-            for event in (call.args[0] for call in mock_emit.call_args_list)
+            for event in events
+            if event.event_type == BillingEventType.GATEWAY_REQUEST
         }
         assert metered == {str(organization.id): 2, str(other_org.id): 1}
+        # The stored rows' log bytes are metered under each row's own org too.
+        assert {
+            event.org_id
+            for event in events
+            if event.event_type == BillingEventType.GATEWAY_LOG_BYTES
+        } == {str(organization.id), str(other_org.id)}
 
     def test_an_entry_with_no_known_org_is_skipped(self, organization):
         count = ingest_request_logs(
@@ -178,10 +187,10 @@ class TestMixedOrgBatch:
     @pytest.mark.parametrize(
         "refused_fields",
         [
-            {"model": "m" * 300},
-            {"response_body": {"text": "before\u0000after"}},
+            {"total_tokens": 2**40},
+            {"metadata": {"text": "before\u0000after"}},
         ],
-        ids=["value-longer-than-its-column", "nul-in-json"],
+        ids=["number-out-of-range", "nul-in-json"],
     )
     def test_a_row_the_database_refuses_drops_alone(self, organization, refused_fields):
         with capture_logs() as logs:
@@ -205,7 +214,7 @@ class TestMixedOrgBatch:
         # The log names the database error (class 22, data exception) by its
         # code, never the refused value.
         assert refused[0]["sqlstate"].startswith("22")
-        assert "m" * 300 not in str(logs)
+        assert str(2**40) not in str(logs)
         assert "before" not in str(logs)
 
 
@@ -249,7 +258,7 @@ class TestKeyUseStaysWithItsOrg:
         assert _last_used("key-owner") is not None
 
     def test_a_key_now_in_another_org_is_not_marked_used(self, organization, other_org):
-        def move_key(org, logs):
+        def move_key(org, logs, keys=None):
             # The key changes organization after its entry was placed.
             key = AgentccAPIKey.no_workspace_objects.filter(gateway_key_id="key-owner")
             key.update(organization=other_org)

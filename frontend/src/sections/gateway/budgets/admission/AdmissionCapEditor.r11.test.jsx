@@ -17,6 +17,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -66,7 +67,7 @@ async function openDraft() {
   post.mockReset().mockImplementation(backend.post);
   render(
     <QueryClientProvider client={client}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
   const summary = await screen.findByTestId("admission-policy-current");
@@ -144,10 +145,7 @@ describe("loaded activation draft", () => {
   it("explains immediate activation plainly and shows the exact enforced amount in USD", async () => {
     const { draft } = await openDraft();
     expect(draft).toHaveTextContent(
-      "Activate draft turns on budgets and applies these caps immediately.",
-    );
-    expect(draft).toHaveTextContent(
-      "It does not save other changes in this editor.",
+      "Activate draft turns on budgets and applies these caps immediately; other changes in this editor aren't saved.",
     );
     expect(draft).not.toHaveTextContent(
       /micro-dollar|fail-closed|max_tokens|revision-checked|hierarchical budgets/,

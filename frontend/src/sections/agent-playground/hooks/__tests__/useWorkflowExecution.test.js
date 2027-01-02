@@ -147,6 +147,93 @@ describe("useWorkflowExecution", () => {
       );
     });
 
+    it.each([
+      ["never filled", null],
+      ["missing", undefined],
+      ["cleared", ""],
+      ["whitespace only", " \n "],
+    ])("does not run when a later row's cell is %s", async (_, value) => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset.mockResolvedValue({
+        rows: [
+          { id: "r1", cells: [{ value: "a" }, { value: "b" }] },
+          { id: "r2", cells: [{ value: "c" }, { value }] },
+          { id: "r3", cells: [{ value: "d" }, { value: "e" }] },
+        ],
+        metadata: { next_page: null },
+      });
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      const drawer = useGlobalVariablesDrawerStore.getState();
+      expect(drawer).toMatchObject({
+        open: true,
+        pendingRun: true,
+        targetRow: { id: "r2", number: 2 },
+      });
+      expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+        "Fill in all variables in row 2 before running",
+        expect.objectContaining({ variant: "warning" }),
+      );
+      expect(result.current.isInitiating).toBe(false);
+    });
+
+    it("checks the rows of every page", async () => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset.mockImplementation(async (_g, _v, params) =>
+        params.page_number === 1
+          ? {
+              rows: [{ id: "r1", cells: [{ value: "ok" }] }],
+              metadata: { next_page: 2 },
+            }
+          : {
+              rows: [{ id: "r101", cells: [{ value: "" }] }],
+              metadata: { next_page: null },
+            },
+      );
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      expect(useGlobalVariablesDrawerStore.getState().targetRow).toEqual({
+        id: "r101",
+        number: 101,
+        params: { page_number: 2, page_size: 100 },
+      });
+    });
+
+    it("runs once when every row of every page is filled", async () => {
+      setupNodes([createPromptNode("n1")]);
+      mockFetchGraphDataset
+        .mockResolvedValueOnce({
+          rows: [{ id: "r1", cells: [{ value: "ok" }] }],
+          metadata: { next_page: 2 },
+        })
+        .mockResolvedValueOnce({
+          rows: [{ id: "r101", cells: [{ value: "0" }] }],
+          metadata: { next_page: null },
+        });
+      mockExecuteDataset.mockResolvedValue({
+        data: { result: { execution_ids: ["exec-1", "exec-2"] } },
+      });
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockFetchGraphDataset).toHaveBeenCalledTimes(2);
+      expect(mockExecuteDataset).toHaveBeenCalledTimes(1);
+      expect(useGlobalVariablesDrawerStore.getState().open).toBe(false);
+    });
+
     it("shows error snackbar when variable fetch fails", async () => {
       const nodes = [createPromptNode("n1")];
       setupNodes(nodes);
@@ -181,6 +268,36 @@ describe("useWorkflowExecution", () => {
       const runState = useWorkflowRunStore.getState();
       expect(runState.workflowState).toBe(WORKFLOW_STATE.RUNNING);
       expect(runState.executionId).toBe("exec-1");
+      expect(mockExecuteDataset).toHaveBeenCalledWith({
+        graphId: "graph-123",
+        maxConcurrentNodes: undefined,
+      });
+    });
+
+    it("forwards the agent's stored step concurrency to execute", async () => {
+      const nodes = [createPromptNode("n1")];
+      setupNodes(nodes);
+      useAgentPlaygroundStore.setState({
+        currentAgent: { max_concurrent_nodes: 3 },
+        nodes: useAgentPlaygroundStore.getState().nodes,
+        edges: useAgentPlaygroundStore.getState().edges,
+      });
+      mockFetchGraphDataset.mockResolvedValue({
+        rows: [{ cells: [{ value: "ok" }] }],
+      });
+      mockExecuteDataset.mockResolvedValue({
+        data: { result: { execution_ids: ["exec-1"] } },
+      });
+
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockExecuteDataset).toHaveBeenCalledWith({
+        graphId: "graph-123",
+        maxConcurrentNodes: 3,
+      });
     });
 
     it("sets ERROR state and calls failRun on execution failure", async () => {
@@ -224,6 +341,61 @@ describe("useWorkflowExecution", () => {
         "Generic failure",
         expect.objectContaining({ variant: "error" }),
       );
+    });
+  });
+
+  describe("an inactive version", () => {
+    const openInactive = () => {
+      setupNodes([createPromptNode("n1")]);
+      useAgentPlaygroundStore.setState({
+        currentAgent: {
+          id: "graph-123",
+          version_id: "v1",
+          version_name: "Version 2",
+          version_status: "inactive",
+        },
+      });
+      mockFetchGraphDataset.mockResolvedValue({
+        rows: [{ cells: [{ value: "ok" }] }],
+      });
+      mockExecuteDataset.mockResolvedValue({
+        data: { result: { execution_ids: ["exec-1"] } },
+      });
+    };
+
+    it("asks first: Run neither activates it nor runs", async () => {
+      openInactive();
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow();
+      });
+
+      expect(mockActivateVersion).not.toHaveBeenCalled();
+      expect(mockExecuteDataset).not.toHaveBeenCalled();
+      expect(useWorkflowRunStore.getState().runInactiveDialogOpen).toBe(true);
+      expect(useWorkflowRunStore.getState().workflowState).toBe(
+        WORKFLOW_STATE.IDLE,
+      );
+      expect(result.current.isInitiating).toBe(false);
+    });
+
+    it("makes it active and runs it once confirmed", async () => {
+      openInactive();
+      mockActivateVersion.mockResolvedValue({});
+      const { result } = renderHook(() => useWorkflowExecution());
+      await act(async () => {
+        await result.current.runWorkflow({ activateInactive: true });
+      });
+
+      expect(mockActivateVersion).toHaveBeenCalledWith({
+        graphId: "graph-123",
+        versionId: "v1",
+      });
+      expect(mockExecuteDataset).toHaveBeenCalledTimes(1);
+      expect(useAgentPlaygroundStore.getState().currentAgent).toMatchObject({
+        version_status: "active",
+        version_name: "Version 2",
+      });
     });
   });
 

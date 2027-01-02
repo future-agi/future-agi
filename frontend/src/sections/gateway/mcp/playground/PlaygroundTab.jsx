@@ -1,4 +1,11 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
@@ -33,6 +40,7 @@ import {
   useTestMCPTool,
 } from "../hooks/useMCPConfig";
 import { isMCPRuntimeOff } from "../hooks/mcpRuntimeState";
+import { useMCPToolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import { useConnectorCatalog } from "../../connectors/hooks/useConnectorCatalog";
 import { ownAppRoutes } from "../../connectors/hooks/useOwnOAuthApp";
 import { connectableApps } from "../../connectors/catalog-model";
@@ -49,6 +57,7 @@ import {
   valuesFromArguments,
 } from "../../connectors/tool-form";
 import JsonBlock from "../components/JsonBlock";
+import KeyValueList from "../components/KeyValueList";
 import { ASSISTANT_BOTTOM_CLEARANCE } from "../components/layoutClearance";
 import McpIcon from "../components/McpIcon";
 import SectionTitle from "../components/SectionTitle";
@@ -56,12 +65,14 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import RuntimeNotice from "../runtimeNotice";
 import { MCP_PREVIOUS_RESULT } from "../runtimeStrings";
 import { startingArguments, toolFacts, toolSchema } from "./toolFacts";
+import { didNotRun, NOT_SENT_CODES, RUN_UNCONFIRMED } from "./toolRun";
 import { forgetCarriedRun, hasCarriedRun, readCarriedRun } from "./carriedRun";
 import {
   connectorHref,
   readConnectorFilters,
   readConnectorReturn,
 } from "../../connectors/links";
+import { PageLink } from "../../components/frame";
 
 const TraceDetailDrawer = lazy(
   () => import("src/components/traceDetail/TraceDetailDrawerV2"),
@@ -104,10 +115,6 @@ function Panel({ children }) {
 }
 
 Panel.propTypes = { children: PropTypes.node };
-
-function guardTone(value) {
-  return value === "pass" ? "healthy" : "error";
-}
 
 // The text a run's error shows: a string as it is, an error object's message
 // (else its code), never "[object Object]".
@@ -274,6 +281,7 @@ const PlaygroundRunner = ({
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const { canEdit } = useGatewayAdmin();
+  const { explorer: callLog } = useMCPToolCallFeatures(gatewayId);
   const { currentOrganizationId } = useOrganization();
   const [returnApp] = useState(() =>
     readConnectorReturn(
@@ -298,6 +306,7 @@ const PlaygroundRunner = ({
         to={connectorHref(knownReturn?.id, readConnectorFilters(searchParams))}
         typography="s2"
         color="text.link"
+        underline="hover"
         sx={{
           display: "inline-flex",
           alignItems: "center",
@@ -318,7 +327,9 @@ const PlaygroundRunner = ({
     isFetching,
     refetch,
   } = useMCPTools(gatewayId, { enabled: active && !runtimeOff });
-  const testMutation = useTestMCPTool();
+  // The result below words each failure: no toast beside it, which would call a
+  // run that may have happened a failure.
+  const testMutation = useTestMCPTool({ meta: { errorHandled: true } });
   const [selectedTool, setSelectedTool] = useState(
     () => searchParams.get("tool") || null,
   );
@@ -393,6 +404,8 @@ const PlaygroundRunner = ({
   );
   const result = execution?.response;
   const requestSequence = useRef(0);
+  // Set at once, so a second click before the next render sends nothing.
+  const inFlight = useRef(false);
   useEffect(
     () => () => {
       requestSequence.current += 1;
@@ -520,7 +533,7 @@ const PlaygroundRunner = ({
   };
 
   const handleExecute = (confirmed = false) => {
-    if (runDisabled) return;
+    if (runDisabled || inFlight.current) return;
     let args;
     if (fields) {
       const parsed = validateToolArguments(
@@ -557,21 +570,23 @@ const PlaygroundRunner = ({
     const request = { gatewayId, name: toolName, arguments: args };
     const sequence = ++requestSequence.current;
     setExecution({ request, response: null });
+    inFlight.current = true;
     const complete = (response) => {
+      inFlight.current = false;
       if (sequence === requestSequence.current)
         setExecution({ request, response });
     };
     testMutation.mutate(request, {
       onSuccess: complete,
       onError: (err) =>
-        complete({
-          error:
-            err?.response?.data?.result ||
-            err?.response?.data?.message ||
-            err?.message ||
-            "Request failed",
-          is_error: true,
-        }),
+        complete(
+          didNotRun(err)
+            ? {
+                error: { message: err.message, code: err.code },
+                is_error: true,
+              }
+            : RUN_UNCONFIRMED,
+        ),
     });
   };
 
@@ -613,23 +628,25 @@ const PlaygroundRunner = ({
           severity={mcpTools ? "warning" : "error"}
           action={
             <Button
-              aria-label="Retry tools"
+              variant="outlined"
+              size="small"
+              color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
             >
-              Retry
+              Try again
             </Button>
           }
         >
           {mcpTools
             ? "Tool inventory is stale. The refresh failed; showing the last loaded tools."
-            : "Tool inventory is unavailable. Retry to load tools; this does not run a tool."}
+            : "Tool inventory is unavailable. Try again to load tools; this does not run a tool."}
         </Alert>
       )}
       <Panel>
         <SectionTitle
           title="Run a tool"
-          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server."
+          note="Choose a tool and edit its arguments here. Running a tool requires MCP to be on and an organization Owner or Admin. A run invokes the tool on its server. This runs as an organization admin, not as one of your keys."
         />
         <Autocomplete
           options={toolNames}
@@ -670,28 +687,29 @@ const PlaygroundRunner = ({
         {selected && facts.description && (
           <Typography typography="s2">{facts.description}</Typography>
         )}
-        {selected && (facts.version || facts.deprecated || postureBadges.length > 0) && (
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-            {postureBadges.map((badge) => (
-              <GatewayStatusChip
-                key={badge.label}
-                tone={badge.tone}
-                label={badge.label}
-                showIcon={badge.showIcon}
-              />
-            ))}
-            {facts.version && (
-              <GatewayStatusChip
-                tone="neutral"
-                label={facts.version}
-                showIcon={false}
-              />
-            )}
-            {facts.deprecated && (
-              <GatewayStatusChip tone="warning" label="Deprecated" />
-            )}
-          </Box>
-        )}
+        {selected &&
+          (facts.version || facts.deprecated || postureBadges.length > 0) && (
+            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+              {postureBadges.map((badge) => (
+                <GatewayStatusChip
+                  key={badge.label}
+                  tone={badge.tone}
+                  label={badge.label}
+                  showIcon={badge.showIcon}
+                />
+              ))}
+              {facts.version && (
+                <GatewayStatusChip
+                  tone="neutral"
+                  label={facts.version}
+                  showIcon={false}
+                />
+              )}
+              {facts.deprecated && (
+                <GatewayStatusChip tone="warning" label="Deprecated" />
+              )}
+            </Box>
+          )}
         {selected && facts.deprecated && facts.deprecationNote && (
           <Typography typography="s2" color="text.secondary">
             {facts.deprecationNote}
@@ -734,7 +752,7 @@ const PlaygroundRunner = ({
             helperText={
               jsonError || 'An object, for example {"query": "refund"}.'
             }
-            InputProps={{ sx: { fontFamily: GATEWAY_MONO, fontSize: 12 } }}
+            InputProps={{ sx: { fontFamily: GATEWAY_MONO } }}
           />
         ) : (
           fields.map((field) => (
@@ -752,7 +770,7 @@ const PlaygroundRunner = ({
         )}
         {fields && (
           <Box>
-            <Button size="small" onClick={toggleJson}>
+            <Button size="small" variant="outlined" onClick={toggleJson}>
               {jsonMode ? "Edit as a form" : "Edit as JSON"}
             </Button>
           </Box>
@@ -829,46 +847,57 @@ const PlaygroundRunner = ({
           )}
           {result && (
             <>
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-                <GatewayStatusChip
-                  tone={result.is_error || result.error ? "error" : "healthy"}
-                  label={result.is_error || result.error ? "Error" : "Success"}
-                />
-                {result.duration_ms != null && (
+              <Box>
+                {result.code === RUN_UNCONFIRMED.code ? (
+                  <GatewayStatusChip tone="warning" label="Run not confirmed" />
+                ) : (
                   <GatewayStatusChip
-                    tone="neutral"
-                    label={formatLatency(result.duration_ms)}
-                    showIcon={false}
+                    tone={result.is_error || result.error ? "error" : "healthy"}
+                    label={
+                      result.is_error || result.error ? "Error" : "Success"
+                    }
                   />
                 )}
-                {(result.server_id || result.server) && (
-                  <GatewayStatusChip
-                    tone="neutral"
-                    label={`Ran on server ${result.server_id || result.server}`}
-                    showIcon={false}
-                  />
-                )}
-                {result.guardrail_pre && result.guardrail_pre !== "skipped" && (
-                  <GatewayStatusChip
-                    tone={guardTone(result.guardrail_pre)}
-                    label={`Operator guard, pre: ${result.guardrail_pre}`}
-                  />
-                )}
-                {result.guardrail_post &&
-                  result.guardrail_post !== "skipped" && (
-                    <GatewayStatusChip
-                      tone={guardTone(result.guardrail_post)}
-                      label={`Operator guard, post: ${result.guardrail_post}`}
-                    />
-                  )}
               </Box>
-              <Typography typography="s2" color="text.secondary">
-                {
-                  "The guard checks are the gateway operator's. The organization's MCP guardrails are not applied on this gateway."
-                }
-              </Typography>
+              <KeyValueList
+                rows={[
+                  {
+                    label: "Latency",
+                    value:
+                      result.duration_ms != null
+                        ? formatLatency(result.duration_ms)
+                        : null,
+                  },
+                  {
+                    label: "Server",
+                    value: result.server_id || result.server || null,
+                    mono: true,
+                  },
+                  {
+                    label: "Operator guard, pre",
+                    value:
+                      result.guardrail_pre && result.guardrail_pre !== "skipped"
+                        ? result.guardrail_pre
+                        : null,
+                  },
+                  {
+                    label: "Operator guard, post",
+                    value:
+                      result.guardrail_post &&
+                      result.guardrail_post !== "skipped"
+                        ? result.guardrail_post
+                        : null,
+                  },
+                ]}
+              />
               {result.error && (
-                <Alert severity="error">{errorText(result.error)}</Alert>
+                <Alert
+                  severity={
+                    result.code === RUN_UNCONFIRMED.code ? "warning" : "error"
+                  }
+                >
+                  {errorText(result.error)}
+                </Alert>
               )}
               {(result.content || []).map((part, index) => (
                 <JsonBlock
@@ -880,7 +909,15 @@ const PlaygroundRunner = ({
                   label={`Result part ${index + 1}`}
                 />
               ))}
-              <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", pt: 0.5 }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1,
+                  flexWrap: "wrap",
+                  pt: 0.5,
+                }}
+              >
                 {resultTraceId && (
                   <Button
                     size="small"
@@ -894,23 +931,19 @@ const PlaygroundRunner = ({
                   size="small"
                   variant="outlined"
                   startIcon={
-                    <McpIcon
-                      name={resultCopied ? "check" : "copy"}
-                      size={14}
-                    />
+                    <McpIcon name={resultCopied ? "check" : "copy"} size={14} />
                   }
                   onClick={copyResultJson}
                 >
                   {resultCopied ? "Copied JSON" : "Copy result JSON"}
                 </Button>
-                <Button
-                  component={RouterLink}
-                  to={`${paths.dashboard.gateway.mcp}?tab=calls`}
-                  size="small"
-                  variant="text"
-                >
-                  View in Tool calls
-                </Button>
+                {callLog && !NOT_SENT_CODES.has(result.error?.code) && (
+                  <PageLink
+                    to={`${paths.dashboard.gateway.mcp}?tab=calls&sub=log`}
+                  >
+                    View in Tool calls
+                  </PageLink>
+                )}
               </Box>
             </>
           )}

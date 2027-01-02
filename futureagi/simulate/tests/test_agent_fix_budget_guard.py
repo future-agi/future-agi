@@ -297,7 +297,7 @@ class TestVoiceAndObservedRateBudgetGuard:
         ).get(id=fix_run.id)
         preview = recheck_preview(fix_run)
         assert preview is not None
-        assert preview["estimated_credits"] == 240.0
+        assert preview["estimated_credits"] == 2.4
 
     def test_sql_with_spend_keeps_constant_queries_with_voice_and_observed_subqueries(
         self, environment, user

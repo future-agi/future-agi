@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: site-screenshot
+version: 1.0.0
+name: ScreenshotMCP
+description: Desktop and mobile website screenshots plus page context for AI agents and automation workflows.
+vendor:
+  name: ScreenshotMCP
+  domains:
+  - web-tasarimci.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://snapforge.web-tasarimci.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://snapforge.web-tasarimci.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

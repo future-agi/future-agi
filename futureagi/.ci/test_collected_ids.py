@@ -24,6 +24,9 @@ from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
+# The day the expiry dates in runtime-skips.json were last set. The tests read the
+# committed rules as of it, so they do not age.
+RULES_DAY = datetime.date(2026, 12, 24)
 WORKFLOW = (ROOT / ".github/workflows/backend-ci.yml").read_text(encoding="utf-8")
 
 
@@ -301,8 +304,22 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     # on CI: it skipped 0 times in #4296's own run and its landing merge group
     # (artifact backend-runtime-skips 14893650282). Its rule is gone as well.
     HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
-    # The measurement date; rules are read as of it so these tests do not age.
-    DAY = datetime.date(2026, 11, 22)
+    # These files' live tests no longer dial a hard-coded local port: they take
+    # the CI ClickHouse sidecar through the shared conftest opener, so their
+    # measured "local ClickHouse is unavailable" skips cannot happen on CI.
+    # Their rules are gone as well.
+    SIDECAR = (
+        "tracer/tests/test_exact_attribute_detail.py",
+        "tracer/tests/test_span_attribute_null_target_grain.py",
+    )
+    # These session suites create their own databases and run only in the
+    # owned-session job; every other run leaves them uncollected (root
+    # conftest), so their ch_rehearsal harness skips cannot happen. Their 42
+    # measured skips are listed under retired and their rule entries are gone.
+    OWNED_SESSIONS = frozenset(
+        (CI / "owned-session-modules.txt").read_text().splitlines()
+    )
+    DAY = RULES_DAY
 
     def rules(self, path=None, today=None):
         today = today or self.DAY
@@ -401,16 +418,42 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
         # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
         # change-discovery tests added later, plus four ready-copy source cases
-        # measured on 9 Dec. Each is under an exact, ticketed,
-        # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 748)
+        # measured on 9 Dec, plus the release's deferred-slice and opt-in skips
+        # measured on 12 and 14 Dec, less the 24 Billing V2 made run (see
+        # test_retired_measured_skips_have_no_rule), plus its 2 loader skips
+        # measured on 15 Dec, less the 320 the 17 Dec integration merges made
+        # run, plus the 216 lifecycle skips that now wait for the route test
+        # support, less the 3 the 18 Dec round-14 integration made run, less the 1
+        # the QA land super-batch (#13023, #12941's managed_models) made run,
+        # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
+        # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
+        # tests whose fixture now seeds an Organization (#12733), less the 42
+        # harness skips of the owned session suites (see OWNED_SESSIONS), plus
+        # the 6 Live View opt-in ALK contract and live-provider tests (#6269),
+        # less the 5 omega_hub teardown tests that now run once
+        # scripts/omega-hub/teardown_bucket.py is present, less the 1 hosted
+        # sandbox job limit skip, now that the cloud overlay's billing.yaml has
+        # that row.
+        # Each is under an exact, ticketed, owned and expiring rule.
+        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        self.assertEqual(self.MEASURED["total"], 576)
+        self.assertEqual(
+            sum(pair["tests"] for pair in self.MEASURED["pairs"]),
+            self.MEASURED["total"],
+        )
+        kept = {
+            **self.MEASURED,
+            "pairs": [
+                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
+            ],
+        }
         error, report, _ = self.report(
-            self.measured_rows(), files=self.measured_files()
+            self.measured_rows(kept), files=self.measured_files()
         )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"])
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -418,14 +461,17 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # It was measured before #4296 made the retired suites run; their skips
         # there had the same reasons and counts as on the internal run, and
         # none of those files imports the private package. They are left out,
-        # and so are the hourly-state file's 2 skips (see HOURLY). What is
+        # and so are the hourly-state file's 2 skips (see HOURLY). What was
         # kept is exactly what #4296's landing merge group measured, file by
-        # file: 274 skips (artifact backend-runtime-skips 14893650282).
-        self.assertEqual(self.MEASURED_OSS["total"], 1818)
+        # file: 274 skips (artifact backend-runtime-skips 14893650282), less
+        # the SIDECAR files' 2 since.
+        self.assertEqual(self.MEASURED_OSS["total"], 1815)
         retired = set(self.RETIRED["files"])
         self.assertEqual(len(retired), 46)
         self.assertNotIn(self.HOURLY, retired)
         retired.add(self.HOURLY)
+        retired.update(self.SIDECAR)
+        retired.update(self.OWNED_SESSIONS)
         kept = {
             **self.MEASURED_OSS,
             "pairs": [
@@ -433,7 +479,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             ],
         }
         dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
-        self.assertEqual(dropped, 1542 + 2)
+        self.assertEqual(dropped, 1542 + 2 + 2 + 42)
         error, report, _ = self.report(
             self.measured_rows(kept, runs="oss"),
             files={pair["file"] for pair in kept["pairs"]},
@@ -447,9 +493,47 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_retired_suites_have_no_rule(self):
         # A skip in a file whose suite now runs is unexpected again.
         rules = self.rules()
-        for path in [*self.RETIRED["files"], self.HOURLY]:
+        for path in [
+            *self.RETIRED["files"],
+            self.HOURLY,
+            *self.SIDECAR,
+            *self.OWNED_SESSIONS,
+        ]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
+
+    def test_retired_measured_skips_have_no_rule(self):
+        # Billing V2 (#10222) ships the three modules these TH-13800 skips waited
+        # for, so their 24 tests run. On 17 Dec #12171 and #11921 ship three
+        # more and #11019 drops one import, so 320 more run. On 18 Dec the
+        # round-14 integration ships agentcc.models.managed_tool_price_rate, so 3
+        # more run, and the QA land super-batch ships
+        # agentcc.serializers.managed_models (#12941), so 1 more runs. On 19 Dec
+        # batch r33 ships accounts.services.hard_erase (#12955), so 1 more runs.
+        # The Slice F fixture seeds its Organization (#12733), so 3 more run.
+        # The owned session suites run in their own job, so their 42 harness
+        # skips are retired as well. The Omega Hub local teardown script now
+        # ships, so its 5 teardown skips are retired too. The cloud overlay's
+        # billing.yaml has the hosted sandbox job limit row, so 1 more runs.
+        # Their files may keep other rules, so the skip itself, by file and
+        # reason, must be unexpected again.
+        retired = self.MEASURED["retired"]["pairs"]
+        self.assertEqual(sum(pair["tests"] for pair in retired), 400)
+        self.assertFalse(
+            {(p["file"], p["reason"]) for p in retired}
+            & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
+        )
+        rules = self.rules()
+        for row in self.measured_rows({"pairs": retired}):
+            with self.subTest(test=row["test"], reason=row["skips"][0]["reason"]):
+                self.assertIsNone(checker.allowing_rule(row, rules))
+        _, report, _ = self.report(
+            self.measured_rows({"pairs": retired}),
+            files={pair["file"] for pair in retired},
+            partial=True,
+        )
+        self.assertEqual(len(report["tests"]), 400)
+        self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
         rules = self.rules()
@@ -477,8 +561,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                     },
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
-        # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 253)
+        # installed and its suites run. #13091 adds 3 live opt-in tests; the
+        # 42 of the owned session suites left it (see OWNED_SESSIONS).
+        self.assertEqual(sum(rules[0]["files"].values()), 214)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
@@ -659,7 +744,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 runs,
             )
 
-    def test_every_committed_rule_expires_within_45_days_of_the_measurement(self):
+    def test_every_committed_rule_expires_within_45_days_of_the_day_it_was_set(self):
         for rule in self.rules():
             days = (datetime.date.fromisoformat(rule["expires"]) - self.DAY).days
             self.assertTrue(0 <= days <= checker.MAX_RUNTIME_SKIP_DAYS, rule)
@@ -668,7 +753,11 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_an_expired_rule_allows_nothing_and_fails_the_check(self):
         pair = self.measured("test_derived_metric_user_rules_clickhouse")
-        rules = self.rules(today=datetime.date(2027, 1, 7))
+        last = max(rule["expires"] for rule in self.rules())
+        rules = self.rules(
+            today=datetime.date.fromisoformat(last) + datetime.timedelta(days=1)
+        )
+        rule = next(rule for rule in rules if pair["file"] in rule["files"])
         self.assertTrue(all(rule["expired"] for rule in rules))
         error, report, out = self.report(
             self.rows([(pair["file"], pair["reason"])]), rules=rules, files=set()
@@ -678,7 +767,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "1 eligible tests reported unexpected runtime skips; 1 runtime-skip rule problems",
         )
         self.assertEqual(report["allowed"], [])
-        self.assertIn("expired on 2027-01-06", report["rule_problems"][0])
+        self.assertIn(f"expired on {rule['expires']}", report["rule_problems"][0])
         self.assertIn("::error title=Backend run-time skip rule::", out)
 
     def test_a_scheduled_rule_file_that_matched_nothing_fails(self):
@@ -722,7 +811,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         "why": "Earlier tests on the shard decide it.",
                         "issue": "TH-1",
                         "owner": "tracer",
-                        "expires": "2027-01-06",
+                        "expires": RULES_DAY.isoformat(),
                     }
                 ]
             )
@@ -814,7 +903,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "why": "100%\nsecond line",
             "issue": "TH-1",
             "owner": "a",
-            "expires": "2026-12-01",
+            "expires": RULES_DAY.isoformat(),
         }
         rules = self.rules(self.rule_file([good]))
         _, _, out = self.report([], rules=rules, files={"a/tests/test_a.py"})
@@ -832,6 +921,8 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             "owner": "a",
             "expires": "2026-12-01",
         }
+        longest = RULES_DAY + datetime.timedelta(days=checker.MAX_RUNTIME_SKIP_DAYS)
+        too_long = longest + datetime.timedelta(days=1)
         with tempfile.TemporaryDirectory() as temp:
             path = pathlib.Path(temp) / "rules.json"
             for bad in (
@@ -847,7 +938,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                 ),
                 json.dumps([{**good, "owner": " "}]),
                 json.dumps([{k: v for k, v in good.items() if k != "expires"}]),
-                json.dumps([{**good, "expires": "2027-01-07"}]),  # 46 days after DAY
+                json.dumps([{**good, "expires": too_long.isoformat()}]),
                 json.dumps([{**good, "expires": "1 Jan 2027"}]),
                 json.dumps([{**good, "reason": "x"}]),  # unanchored
                 json.dumps([{**good, "files": "a/tests/*.py"}]),
@@ -873,7 +964,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                         good,
                         {
                             **good,
-                            "expires": "2027-01-06",
+                            "expires": longest.isoformat(),
                             "runs": "oss",
                             "tests": ["a/tests/test_a.py::TestA::test_a[1-x]"],
                         },
@@ -905,14 +996,9 @@ class WorkerNeutralReasonTest(unittest.TestCase):
     WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
 
     def rehearsal_rule(self):
-        (rule,) = [
-            rule
-            for rule in checker.read_runtime_skip_rules(
-                today=datetime.date(2026, 12, 9)
-            )
-            if "tracer/tests/test_ch25_session_trace_ids_sliceD.py" in rule["files"]
-        ]
-        return rule["pattern"]
+        # The committed ch_rehearsal rule is retired (the session suites now
+        # create their own databases); an exact rule of the same shape stands in.
+        return re.compile("^(?:" + re.escape(self.REASON.format("test_tfc")) + ")$")
 
     def test_a_worker_s_database_reads_as_the_one_process_database(self):
         raw = self.REASON.format("test_tfc_gw2")
@@ -1122,7 +1208,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 side_effect=lambda _, field: jobs if field == "jobs" else artifacts,
             ),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             # A producer the listings do not show is read again after a pause.
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
@@ -1311,9 +1397,7 @@ class ProducerIdentityTest(unittest.TestCase):
             patch.dict(os.environ, env),
             patch.object(checker, "pages", side_effect=pages),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(
-                checker, "run_date", return_value=datetime.date(2026, 11, 22)
-            ) as dated,
+            patch.object(checker, "run_date", return_value=RULES_DAY) as dated,
             patch.object(checker.time, "sleep"),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1437,7 +1521,7 @@ class ProducerIdentityTest(unittest.TestCase):
             patch.object(checker, "pages", side_effect=pages),
             patch.object(checker, "gh_api", side_effect=own_api),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 22)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -1514,9 +1598,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 patch.dict(os.environ, env),
                 patch.object(checker, "pages", side_effect=pages),
                 patch.object(checker.subprocess, "run", side_effect=refused),
-                patch.object(
-                    checker, "run_date", return_value=datetime.date(2026, 11, 22)
-                ),
+                patch.object(checker, "run_date", return_value=RULES_DAY),
                 patch.object(checker.time, "sleep") as slept,
                 contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaises(checker.GhApiError),
@@ -1732,7 +1814,7 @@ class ProducerIdentityTest(unittest.TestCase):
                 side_effect=lambda _, field: jobs if field == "jobs" else listed,
             ),
             patch.object(checker, "verify_artifact", side_effect=artifact),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 11, 25)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             patch.object(checker.time, "sleep") as slept,
             contextlib.redirect_stdout(io.StringIO()) as output,
         ):
@@ -2559,6 +2641,87 @@ class PluginProtocolTest(unittest.TestCase):
                         json.loads(terminal.read_text())[:2], [digest, display]
                     )
 
+    def test_a_crashed_xdist_worker_s_test_is_recorded_as_failed(self):
+        # The controller's crash report has no ci_terminal_status and never
+        # reaches teardown: the test still gets a failed row and a retry id.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_crash.py").write_text(
+                "import os\n\ndef test_ok(): pass\n\ndef test_crash(): os._exit(1)\n"
+            )
+            terminal = root / "terminal.jsonl"
+            terminal.write_text("")
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root,
+                "-p",
+                "xdist.plugin",
+                "-n",
+                "1",
+                "--max-worker-restart=0",
+                f"--ci-terminal-ids={terminal}",
+                f"--ci-failed-ids={failed}",
+                "test_crash.py",
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("AttributeError", result.stdout + result.stderr)
+            rows = {
+                row[1]: row[2]
+                for row in map(json.loads, terminal.read_text().splitlines())
+            }
+            self.assertIn("test_crash.py::test_crash", rows, rows)
+            self.assertTrue(
+                any(
+                    status == "failed"
+                    for _, status, *_ in rows["test_crash.py::test_crash"]
+                ),
+                rows,
+            )
+            self.assertIn("test_crash.py::test_crash", failed.read_text().splitlines())
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_xdist_shard_that_lost_queued_tests_names_none_to_retry(self):
+        # The watchdog ends one worker of two. The session still finishes, but
+        # the tests queued on that worker never run: retrying the one failed
+        # test would turn the shard green without them.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_queue.py").write_text(
+                "import time\nimport pytest\n\n"
+                "@pytest.mark.parametrize('value', range(40))\n"
+                "def test_value(value):\n"
+                "    time.sleep(30 if value == 0 else 0.2)\n"
+            )
+            terminal = root / "terminal.jsonl"
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root,
+                "-p",
+                "xdist",
+                "-n",
+                "2",
+                "--max-worker-restart=0",
+                "--dist",
+                "worksteal",
+                "--ci-test-timeout=2",
+                f"--ci-hang-dump={root / 'hang.txt'}",
+                f"--ci-terminal-ids={terminal}",
+                f"--ci-failed-ids={failed}",
+                check=False,
+                timeout=60,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+            lost = 40 - len(rows)
+            self.assertGreater(lost, 0, result.stdout)
+            self.assertEqual(
+                [row[1] for row in rows if ["???", "failed"] in row[2]],
+                ["test_queue.py::test_value[0]"],
+            )
+            self.assertFalse(failed.exists())
+            self.assertIn(f"{lost} tests never ran", result.stdout)
+
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -3044,6 +3207,8 @@ class WorkflowTest(unittest.TestCase):
             "test",
             "collection",
             "terminal-parity",
+            "attachment-schema-isolated",
+            "owned-session",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",
@@ -3690,7 +3855,7 @@ class HybridAndPerSuiteParityTest(unittest.TestCase):
             patch.object(
                 checker, "verify_artifact", side_effect=lambda a, _r: by_id[a["id"]]
             ),
-            patch.object(checker, "run_date", return_value=datetime.date(2026, 12, 9)),
+            patch.object(checker, "run_date", return_value=RULES_DAY),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             # Mode B main (2 shards) + Mode A metrics (1 shard) qualifies cleanly.

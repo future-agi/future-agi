@@ -19,6 +19,7 @@ import (
 type Plugin struct {
 	emitter     *TraceEmitter
 	flusher     *LogFlusher
+	authoring   *AuthoringOutbox
 	cfg         config.RequestLoggingConfig
 	redactor    *privacy.Redactor
 	tenantStore *tenant.Store
@@ -43,6 +44,10 @@ func (p *Plugin) SetFlusher(f *LogFlusher) {
 	p.flusher = f
 }
 
+func (p *Plugin) SetAuthoringOutbox(o *AuthoringOutbox) { p.authoring = o }
+
+func (p *Plugin) IsAccessGate() bool { return true }
+
 func (p *Plugin) SetRedactor(r *privacy.Redactor) {
 	p.redactor = r
 }
@@ -52,7 +57,12 @@ func (p *Plugin) Priority() int        { return 900 }
 func (p *Plugin) IsPostParallel() bool { return true } // Read-only observer, safe to parallelize.
 
 // ProcessRequest is a no-op for the logging plugin.
-func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if isAuthoring(rc) {
+		if p.authoring == nil || p.authoring.Ready(ctx) != nil {
+			return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage meter is unavailable"))
+		}
+	}
 	return pipeline.ResultContinue()
 }
 
@@ -64,7 +74,23 @@ func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pip
 const guardrailWarningsMetadata = "guardrail_warnings"
 
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
-func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if isAuthoring(rc) {
+		if usage := rc.UsageForAccounting(); p.authoring != nil && usage != nil && !rc.Flags.CacheHit {
+			// Construct only accounting fields: never serialize guest content or metadata.
+			rec := TraceRecord{RequestID: rc.RequestID, Timestamp: rc.StartTime,
+				AuthKeyID: rc.Metadata["auth_key_id"], Model: rc.Model,
+				ResolvedModel: rc.ResolvedModel, Provider: rc.Provider,
+				PromptTokens:       usage.PromptTokens,
+				CompletionTokens:   usage.CompletionTokens,
+				CachedPromptTokens: usage.CachedTokens(),
+				TotalTokens:        usage.TotalTokens}
+			if err := p.authoring.Put(rec); err != nil {
+				return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage could not be persisted"))
+			}
+		}
+		return pipeline.ResultContinue()
+	}
 	if !p.cfg.Enabled || p.emitter == nil {
 		return pipeline.ResultContinue()
 	}
@@ -138,7 +164,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	if p.flusher != nil {
-		p.flusher.EnqueueRequest(record, rc, LogEntryOptions{IncludeBodies: includeBodies, ContentMode: content})
+		row := p.flusher.requestRow(record, rc, LogEntryOptions{IncludeBodies: includeBodies, ContentMode: content})
+		if take := models.LogRowTaker(ctx); take != nil && len(rc.Errors) > 0 && models.NotDispatched(ctx) {
+			take(row)
+		} else {
+			row.Send()
+		}
 	}
 
 	return pipeline.ResultContinue()
@@ -186,9 +217,16 @@ func (p *Plugin) contentMode(rc *models.RequestContext) models.ContentMode {
 }
 
 // logStorageDisabled reports whether the request's organization has Gateway Log
-// Storage set to OFF (ZDR passthrough).
+// Storage set to OFF (ZDR passthrough), or the request itself enforces ZDR
+// content-free logging (e.g., all ZDR model-bundle requests).
 func (p *Plugin) logStorageDisabled(rc *models.RequestContext) bool {
-	if p.tenantStore == nil || rc == nil {
+	if rc == nil {
+		return false
+	}
+	if rc.Privacy.LogStorageDisabled() || models.BundleZDR(rc) {
+		return true
+	}
+	if p.tenantStore == nil {
 		return false
 	}
 	orgID := rc.Metadata["org_id"]
@@ -269,18 +307,60 @@ const shutdownFlushTimeout = 4 * time.Second
 // last, bounded attempt to deliver the request logs still buffered for the
 // webhook.
 func (p *Plugin) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
+	defer cancel()
+	p.CloseContext(ctx)
+}
+
+// CloseContext drains buffered trace records, flushes webhook request logs and
+// makes a last attempt to deliver queued authoring usage, all bounded by ctx.
+// Returns promptly if ctx expires.
+func (p *Plugin) CloseContext(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), shutdownFlushTimeout)
+		defer cancel()
+	}
 	var wg sync.WaitGroup
+	if p.authoring != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.authoring.Flush(ctx)
+		}()
+	}
 	if p.flusher != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
-			defer cancel()
 			p.flusher.Close(ctx)
 		}()
 	}
 	if p.emitter != nil {
-		p.emitter.Close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.emitter.Close()
+		}()
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// Dropped returns the cumulative count of request log records dropped by the flusher.
+func (p *Plugin) Dropped() int64 {
+	if p == nil || p.flusher == nil {
+		return 0
+	}
+	return p.flusher.Dropped()
 }

@@ -8,29 +8,57 @@ import { useEffect, useRef, useState } from "react";
 
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useEpochSocket, usePageVisible } from "src/hooks/useEpochSocket";
+import { ENVIRONMENT_LIST_STALE_TIME_MS } from "src/hooks/useEnvironmentStatusSocket";
 import axios, { endpoints } from "src/utils/axios";
+import { getApiErrorData, getApiErrorStatus } from "src/utils/apiError";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
-import { isDesignEnvId } from "./designEnvironment";
+import { isDesignEnvId } from "./designDrafts";
 import { invalidateCodingAgentBrief } from "./codingAgentBriefKey";
 import { environmentVersionsKey } from "./versions";
 
 // Fix my agent v0 (agent-fix-runs).
 export const FIX_LIVE_STATES = new Set(["queued", "running", "stopping"]);
+export const EPOCH_UPDATE_DEBOUNCE_MIN_MS = 400;
+export const EPOCH_UPDATE_DEBOUNCE_JITTER_MS = 1100;
+
+export function nextEpochUpdateDelayMs(random = Math.random) {
+  return (
+    EPOCH_UPDATE_DEBOUNCE_MIN_MS +
+    Math.floor(random() * EPOCH_UPDATE_DEBOUNCE_JITTER_MS)
+  );
+}
 export const FIX_POLL_FALLBACK_MS = 60_000;
 export const FIX_POLL_DISCONNECTED_MS = 15_000;
 export const FIX_POLL_MS = FIX_POLL_FALLBACK_MS;
 
 // Failures that are ours, not the agent's: the user can only retry.
+// Keep in sync with PLATFORM_FAILURE_CODES in futureagi/simulate/selectors/agent_fix.py.
 export const OUR_FAILURES = new Set([
   "fix_engine_failed",
   "fix_engine_died",
+  "fix_recheck_prepare_failed",
+  "fix_sandbox_failed",
+  "fix_sandbox_unavailable",
+  "fix_verify_unavailable",
   "fix_watch_failed",
   "fix_workflow_lost",
   "fix_dispatch_failed",
   "fix_variations_failed",
   "fix_variations_timeout",
+  "public_base_url_missing",
   "scheduler_unavailable",
+]);
+
+// Subset of OUR_FAILURES whose stored failure.message holds internal operator
+// config or workflow-activity text; suppressed from the inline EpochEnding excerpt
+// while pre-existing engine failures (e.g. fix_engine_died) keep their excerpt.
+export const INTERNAL_CONFIG_FAILURE_CODES = new Set([
+  "fix_recheck_prepare_failed",
+  "fix_sandbox_failed",
+  "fix_sandbox_unavailable",
+  "fix_verify_unavailable",
+  "public_base_url_missing",
 ]);
 
 export const FIX_RUNS_PAGE_SIZE = 25;
@@ -84,10 +112,14 @@ export const fixPollInterval = (fix, { socketConnected = false } = {}) =>
       : FIX_POLL_DISCONNECTED_MS
     : false;
 
-// One server page, 1-based, as { results, count }; with states, only the fixes
-// in them, counted alone. Without envId, the epochs of every environment in the
-// workspace (or of `agentDefinitionId` alone); `search` matches an environment's
-// or an agent's name.
+/**
+ * One server page, 1-based, as { results, count }; with states, only the fixes
+ * in them, counted alone. Without envId, the epochs of every environment in the
+ * workspace (or of `agentDefinitionId` alone); `search` matches an environment's
+ * or an agent's name.
+ * @param {string | null | undefined} envId
+ * @param {{ page?: number, limit?: number, states?: readonly string[], search?: string, agentDefinitionId?: string, signal?: AbortSignal }} [options]
+ */
 export async function listFixRuns(
   envId,
   {
@@ -96,6 +128,7 @@ export async function listFixRuns(
     states = [],
     search = "",
     agentDefinitionId = "",
+    signal,
   } = {},
 ) {
   // A design's environment has no fixes; it isn't on the server yet.
@@ -105,19 +138,21 @@ export async function listFixRuns(
   if (agentDefinitionId) params.agent_definition_id = agentDefinitionId;
   if (states.length) params.state = states.join(",");
   if (search) params.search = search;
-  const res = await axios.get(endpoints.agentFixRuns.list(), { params });
+  const res = await axios.get(endpoints.agentFixRuns.list(), {
+    params,
+    signal,
+  });
   return res.data;
 }
 
-export async function getFixRun(fixId) {
-  const res = await axios.get(endpoints.agentFixRuns.detail(fixId));
+export async function getFixRun(fixId, { signal } = {}) {
+  const res = await axios.get(endpoints.agentFixRuns.detail(fixId), {
+    signal,
+  });
   return res.data;
 }
 
-// The app's axios rejects with the body spread plus statusCode; an
-// axios-style { response } is accepted too.
-export const isNotFound = (error) =>
-  (error?.response?.status ?? error?.statusCode) === 404;
+export const isNotFound = (error) => getApiErrorStatus(error) === 404;
 
 // Only a list showing a live fix polls, so a list of other statuses (Ready for
 // review, say) would miss the fix that just reached it. The list that saw it
@@ -228,6 +263,7 @@ function useFixRunsList({
 
   const { connected } = useEpochSocket({
     enabled: Boolean(allowed && enabled && (hasLive || pageVisible)),
+    environmentId: envId || null,
     onEvent: (msg) => {
       if (msg?.type === "reconnected") {
         queryClient.invalidateQueries({ queryKey: key });
@@ -236,8 +272,8 @@ function useFixRunsList({
       if (msg?.type === "epoch_update") {
         if (
           envId &&
-          msg.data?.environment_id &&
-          String(msg.data.environment_id) !== String(envId)
+          (!msg.data?.environment_id ||
+            String(msg.data.environment_id) !== String(envId))
         ) {
           return;
         }
@@ -246,7 +282,7 @@ function useFixRunsList({
         debounceTimerRef.current = setTimeout(() => {
           debounceTimerRef.current = null;
           refreshFixRuns(queryClient, targetEnvId);
-        }, 400);
+        }, nextEpochUpdateDelayMs());
         return;
       }
       if (msg?.type === "epoch_queue_changed") {
@@ -274,15 +310,19 @@ function useFixRunsList({
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: key,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listFixRuns(envId, {
         page: page + 1,
         limit: pageSize,
         states,
         search,
         agentDefinitionId,
+        signal,
       }),
     enabled: allowed && enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // The list says why it failed, and steps back from a page past the end
     // at once: no toast, and no retry of a 404.
     meta: { errorHandled: true },
@@ -326,7 +366,10 @@ function useFixRunsList({
 
 export function useFixRun(fixId) {
   const queryClient = useQueryClient();
-  const [socketWanted, setSocketWanted] = useState(false);
+  const [socketTarget, setSocketTarget] = useState({
+    wanted: false,
+    environmentId: null,
+  });
   const dataRef = useRef(null);
   const queueTimerRef = useRef(null);
 
@@ -338,7 +381,9 @@ export function useFixRun(fixId) {
   );
 
   const { connected } = useEpochSocket({
-    enabled: Boolean(fixId && socketWanted),
+    enabled: Boolean(fixId && socketTarget.wanted),
+    environmentId: socketTarget.environmentId,
+    fixRunId: fixId || null,
     onEvent: (msg) => {
       if (!fixId) return;
       if (msg?.type === "reconnected") {
@@ -346,7 +391,11 @@ export function useFixRun(fixId) {
         return;
       }
       if (msg?.type === "epoch_update") {
-        if (String(msg.data?.fix_run_id) !== String(fixId)) return;
+        if (
+          !msg.data?.fix_run_id ||
+          String(msg.data.fix_run_id) !== String(fixId)
+        )
+          return;
         queryClient.invalidateQueries({ queryKey: fixRunKey(fixId) });
         if (msg.data?.state && !FIX_LIVE_STATES.has(msg.data.state)) {
           const targetEnvId =
@@ -377,8 +426,10 @@ export function useFixRun(fixId) {
 
   const { data, isLoading, error } = useQuery({
     queryKey: fixRunKey(fixId),
-    queryFn: () => getFixRun(fixId),
+    queryFn: ({ signal }) => getFixRun(fixId, { signal }),
     enabled: !!fixId,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       fixPollInterval(query.state.data, { socketConnected: connected }),
   });
@@ -388,9 +439,16 @@ export function useFixRun(fixId) {
       data &&
       (FIX_LIVE_STATES.has(data.state) || data.eval_grading === "pending"),
   );
+  const nextEnvironmentId = needsLiveSocket
+    ? data?.environment_id || null
+    : null;
   useEffect(() => {
-    setSocketWanted(needsLiveSocket);
-  }, [needsLiveSocket]);
+    setSocketTarget((prev) =>
+      prev.wanted === needsLiveSocket && prev.environmentId === nextEnvironmentId
+        ? prev
+        : { wanted: needsLiveSocket, environmentId: nextEnvironmentId },
+    );
+  }, [needsLiveSocket, nextEnvironmentId]);
   return { fix: data, isLoading, error };
 }
 
@@ -400,11 +458,9 @@ const PATCH_OFFER_CODES = new Set([
   "github_repository_invalid",
 ]);
 
-// The app's axios rejects with the body spread plus statusCode; an
-// axios-style { response } is accepted too.
 export function fixErrorOf(error) {
-  const data = error?.response?.data ?? error ?? {};
-  const status = error?.response?.status ?? error?.statusCode;
+  const data = getApiErrorData(error);
+  const status = getApiErrorStatus(error);
   if (status === 402) {
     const stringCode =
       typeof data.error === "string" && /^[a-z][a-z0-9_]*$/.test(data.error)
@@ -436,6 +492,8 @@ export async function stopFixRun(fixId) {
   return res.data;
 }
 
+// The winner ships as is; a trial only its must-pass check refused ships with
+// the user's reason (options.overrideReason).
 export async function shipCandidate(fix, candidateId, options = {}) {
   const body = options?.overrideReason
     ? { override_reason: options.overrideReason }
@@ -654,9 +712,13 @@ export async function collectAllCalls(fetchPage, pageSize = CALLS_PAGE_SIZE) {
 }
 
 // One check run's per-call results, mapped the way the run page maps them.
-export async function fetchCheckRunTasks(testExecutionId) {
+export async function fetchCheckRunTasks(testExecutionId, { signal } = {}) {
   const rows = await collectAllCalls((page, pageSize) =>
-    fetchRunCalls(testExecutionId, { page, page_size: pageSize }),
+    fetchRunCalls(
+      testExecutionId,
+      { page, page_size: pageSize },
+      { signal },
+    ),
   );
   return rows.map((row) => mapCallRow(row));
 }
@@ -703,7 +765,8 @@ export function useFixScenarioRows(fix, candidateId) {
   const results = useQueries({
     queries: runs.map((run) => ({
       queryKey: ["agent-fix-run-check-tasks", run.test_execution_id],
-      queryFn: () => fetchCheckRunTasks(run.test_execution_id),
+      queryFn: ({ signal }) =>
+        fetchCheckRunTasks(run.test_execution_id, { signal }),
       enabled: !!run.test_execution_id,
       staleTime: 1000 * 60 * 5,
     })),
@@ -727,8 +790,9 @@ export const fixLaunchOptionsKey = (sourceRunId) => [
   sourceRunId,
 ];
 
-export async function getLaunchOptions(sourceRunId) {
+export async function getLaunchOptions(sourceRunId, { signal } = {}) {
   const res = await axios.get(endpoints.agentFixRuns.launchOptions(), {
+    signal,
     params: { source_run_id: sourceRunId },
   });
   return res.data;
@@ -766,7 +830,7 @@ export const epochTargetsNote = ({ imported, added }) => {
 export function useFixLaunchOptions(sourceRunId, { enabled = true } = {}) {
   const { data, isLoading, error } = useQuery({
     queryKey: fixLaunchOptionsKey(sourceRunId),
-    queryFn: () => getLaunchOptions(sourceRunId),
+    queryFn: ({ signal }) => getLaunchOptions(sourceRunId, { signal }),
     enabled: enabled && !!sourceRunId,
   });
   return { options: data, isLoading, error };

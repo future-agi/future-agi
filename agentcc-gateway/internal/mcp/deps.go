@@ -21,6 +21,7 @@ import (
 // Frozen: members are only ever added.
 type Deps struct {
 	Events        models.EventSink // [discard]
+	UsageEvents   models.EventSink // [nil: optional kind=mcp_call usage event sink]
 	Dialer        Dialer           // [net.Dialer]
 	ClientFactory ClientFactory    // [today's client, wrapped]
 	// ClientAdmission is the one admission decision. Tenancy evaluates it at
@@ -38,6 +39,11 @@ type Deps struct {
 	// the spend guard and before RESERVE. [none; MCP billing installs the
 	// key-limit check and the all-level hold]
 	KeyLimits Holder
+
+	// SpendPause refuses a call that is not managed while everything its org
+	// spends is paused. A managed call meets that pause in SpendGuard. [nil: no
+	// pause is read; MCP billing installs it with redis.quota_url]
+	SpendPause func(cc *CallContext) *Denial
 
 	BearerVerifier      BearerVerifier    // [reject JWTs]
 	ResourceMetadataURL string            // [""]

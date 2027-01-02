@@ -17,11 +17,9 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { fmtCount, fmtMs } from "src/sections/common/format/fmt";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import { useExperimentForm } from "src/sections/develop-detail/Experiment/ExperimentFormContext";
-import { VOCAB } from "src/sections/common/vocab";
 import {
   useRunActivity,
   usePersistedRunProgress,
@@ -30,7 +28,6 @@ import {
 import {
   STAND_IN_EVENTS,
   liveCountsOf,
-  standInTip,
   terminalStripLine,
 } from "src/sections/common/Connect/connectCopy";
 import { useWizardLayer } from "./pickerUi";
@@ -127,39 +124,14 @@ const SANDBOX_ITEMS = [
   { id: "rows", label: null },
 ];
 
-/**
- * The `Simulated` tag next to a stand-in button (S2), with the one wording
- * `Stands in for <the machine> sending results.` (L7c g1, the capability contract c: no
- * playback variant on progress lines).
- */
-export function SimulatedTag({ event }) {
-  return (
-    <CustomTooltip show size="small" arrow title={standInTip(event)}>
-      <Typography
-        typography="s3"
-        color="text.secondary"
-        data-testid="simulated-tag"
-        sx={{
-          px: 0.75,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 0.5,
-          flexShrink: 0,
-        }}
-      >
-        {VOCAB.SIMULATED}
-      </Typography>
-    </CustomTooltip>
-  );
-}
-SimulatedTag.propTypes = { event: PropTypes.string };
+export { SimulatedTag } from "./SimulatedTag";
 
 function Check({ done, children }) {
   return (
     <Stack direction="row" alignItems="center" gap={0.75}>
       <Iconify
-        icon={done ? "mdi:check-circle" : "mdi:circle-outline"}
-        width={16}
+        icon={done ? "solar:check-circle-bold" : "solar:circle-linear"}
+        width={14}
         sx={{ color: done ? "success.main" : "text.disabled", flexShrink: 0 }}
       />
       <Typography
@@ -321,8 +293,8 @@ export default function TodayStatus({
       >
         {first ? (
           <Iconify
-            icon={passed ? "mdi:check-circle" : "mdi:close-circle"}
-            width={16}
+            icon={passed ? "solar:check-circle-bold" : "solar:close-circle-bold"}
+            width={14}
             sx={{ color: passed ? "success.main" : "error.main" }}
           />
         ) : (
@@ -375,12 +347,12 @@ export default function TodayStatus({
             <Iconify
               icon={
                 finished
-                  ? "mdi:check-circle"
+                  ? "solar:check-circle-bold"
                   : streaming || (act && act.done > 0)
-                    ? "mdi:progress-clock"
+                    ? "solar:clock-circle-linear"
                     : passed
-                      ? "mdi:check-circle"
-                      : "mdi:close-circle"
+                      ? "solar:check-circle-bold"
+                      : "solar:close-circle-bold"
               }
               width={18}
               sx={{
@@ -463,11 +435,11 @@ export default function TodayStatus({
             <Box>
               <Button
                 size="small"
-                variant={finished ? "contained" : "outlined"}
+                variant="outlined"
                 color="primary"
                 onClick={onOpenResults}
                 data-testid="open-results"
-                endIcon={<Iconify icon="mdi:arrow-right" width={16} />}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
               >
                 {openResultsLabel}
               </Button>
@@ -536,8 +508,8 @@ export default function TodayStatus({
           data-testid="nothing-yet"
         >
           <Iconify
-            icon="mdi:help-circle-outline"
-            width={16}
+            icon="solar:question-circle-linear"
+            width={14}
             sx={{ color: "text.secondary", mt: "2px" }}
           />
           <Typography typography="s2" color="text.secondary">

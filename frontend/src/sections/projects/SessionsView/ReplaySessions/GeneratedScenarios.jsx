@@ -45,8 +45,8 @@ export const GeneratedScenarios = React.memo(({ scenarioDetail: scenario }) => {
         >
           <SvgColor
             sx={{
-              height: 16,
-              width: 16,
+              height: 14,
+              width: 14,
             }}
             src={
               expandView

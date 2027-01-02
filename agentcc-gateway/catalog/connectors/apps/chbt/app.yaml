@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: chbt
+version: 1.0.0
+name: ЧБТ — чат-боты
+description: 'Бот ЧБТ в вашем ИИ: статистика, воронки сценариев, заявки, диалоги, правка сценариев.'
+vendor:
+  name: ЧБТ — чат-боты
+  domains:
+  - chbt.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://chbt.io/help/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://chbt.io/help/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

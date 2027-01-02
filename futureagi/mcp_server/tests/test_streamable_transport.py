@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 from contextlib import asynccontextmanager
@@ -12,9 +13,10 @@ from django.core.cache import cache
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull
+from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
-from mcp_server import mcp_app
+from mcp_server import mcp_app, rate_limiter
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.models.usage import MCPUsageRecord
@@ -24,6 +26,8 @@ from mcp_server.oauth_provider import (
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
 )
+from mcp_server.surface import META_TOOLS
+from mcp_server.usage_helpers import FILTERED_NAMES_KEY
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -96,6 +100,7 @@ def oauth_protocol_client(user, workspace, monkeypatch):
                 "test-client",
                 "context datasets",
                 expires_in=expires_in,
+                session_hash=principal.get_session_auth_hash(),
             )
         monkeypatch.setattr(mcp_app, "_streamable_app", None)
         monkeypatch.setattr(mcp_app, "_session_manager", None)
@@ -523,25 +528,41 @@ async def test_bearer_transport_fails_closed_when_org_access_is_revoked(
 
 
 async def test_streamable_http_lists_and_executes_generated_tools(
-    protocol_client, user, workspace
+    protocol_client, user, workspace, monkeypatch
 ):
-    async with protocol_client() as client:
+    # A plan with every feature; the listing without one is tested on its own.
+    monkeypatch.setattr(
+        "mcp_server.usage_helpers.check_ee_feature", lambda *_, **__: None
+    )
+    async with protocol_client(with_http=True) as (client, http_client):
         tools = await client.list_tools()
-        expected = await sync_to_async(
-            lambda: {
-                tool.name for tool in mcp_app.registry.list_all() if tool.is_available()
-            }
+        available = await sync_to_async(
+            lambda: [
+                tool
+                for tool in mcp_app.registry.list_all()
+                if tool.is_available() and tool.is_switched_on()
+            ]
         )()
-        assert {tool.name for tool in tools.tools} == expected
-        listed = {tool.name: tool for tool in tools.tools}
+        assert {tool.name for tool in tools.tools} == META_TOOLS | {
+            tool.name for tool in available if tool.tier == "core"
+        }
+        # Every other tool is one URL away, except the ones hidden with a reason.
+        answer = await http_client.post(
+            "/mcp?toolsets=all",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={"accept": "application/json, text/event-stream"},
+        )
+        listed = {tool["name"]: tool for tool in answer.json()["result"]["tools"]}
+        assert set(listed) == {tool.name for tool in available if tool.tier != "hidden"}
         for name in (
             "add_dataset_prompt",
             "update_dataset_prompt",
             "create_environment_build",
         ):
-            assert listed[name].annotations.openWorldHint is True
+            assert listed[name]["annotations"]["openWorldHint"] is True
         assert (
-            listed["list_agents"].inputSchema["properties"]["limit"]["maximum"] == 100
+            listed["list_agents"]["inputSchema"]["properties"]["limit"]["maximum"]
+            == 100
         )
         result = await client.call_tool("whoami", {})
         assert result.isError is False
@@ -632,6 +653,170 @@ async def test_streamable_http_keeps_env_values_out_of_usage_records(
         assert database_url not in stored
         assert '"x"' not in stored
     assert database_url not in connected.content[0].text
+
+
+async def test_streamable_http_keeps_a_search_phrase_out_of_usage_records(
+    protocol_client, user
+):
+    phrase = "synthetic-protocol-search-phrase"
+    async with protocol_client() as client:
+        await client.call_tool(
+            "list_skills", {"content_search": phrase, "page_size": 5}
+        )
+
+    records = await sync_to_async(
+        lambda: list(MCPUsageRecord.objects.filter(session__user=user))
+    )()
+    (record,) = [row for row in records if row.tool_name == "list_skills"]
+    assert record.request_params == {
+        "content_search": "[Filtered]",
+        "page_size": 5,
+    }
+    assert phrase not in record.error_message
+
+
+async def test_streamable_http_keeps_skill_text_out_of_usage_records(
+    protocol_client, user
+):
+    marker = "Quote the customer request back before answering."
+    text = (
+        "---\nname: transport-skill\n"
+        "description: Use when a workspace needs reusable instructions for reviewing a request.\n"
+        f"---\n\n{marker}\n"
+    )
+    files = [{"path": "SKILL.md", "content": text}]
+    async with protocol_client() as client:
+        preview = await client.call_tool(
+            "publish_skill", {"files": files, "dry_run": True}
+        )
+        published = await client.call_tool("publish_skill", {"files": files})
+
+    assert not preview.isError, preview
+    assert preview.structuredContent["action"] == "create"
+    assert not published.isError, published
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="publish_skill"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    for record in records:
+        assert record.request_params["files"] == [
+            {
+                "path": "SKILL.md",
+                "size_bytes": len(text.encode()),
+                "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }
+        ]
+        assert marker not in json.dumps(record.request_params) + record.error_message
+    assert records[0].request_params["dry_run"] is True
+
+
+async def test_streamable_http_redacts_unknown_keys_of_publish_calls(
+    protocol_client, user
+):
+    marker = "Quote the customer request back before answering."
+    document = [{"path": "SKILL.md", "content": marker}]
+    async with protocol_client() as client:
+        # The SDK does not validate these, so the executor sees them first.
+        with_files = await client.call_tool(
+            "publish_skill",
+            {"files": document, "documents": document, "dry_run": True},
+        )
+        without_files = await client.call_tool(
+            "publish_skill", {"bundle": {"SKILL.md": marker}, "note": "n"}
+        )
+
+    assert without_files.isError is True
+    assert with_files.isError is True
+    records = await sync_to_async(
+        lambda: list(
+            MCPUsageRecord.objects.filter(
+                session__user=user, tool_name="publish_skill"
+            ).order_by("called_at")
+        )
+    )()
+    assert len(records) == 2
+    assert "documents" not in records[0].request_params
+    assert records[0].request_params[FILTERED_NAMES_KEY] == 1
+    assert records[0].request_params["dry_run"] is True
+    assert records[1].request_params == {FILTERED_NAMES_KEY: 1, "note": "n"}
+    for record in records:
+        assert marker not in json.dumps(record.request_params) + record.error_message
+
+
+async def test_streamable_http_stores_and_logs_no_unknown_publish_argument_name(
+    protocol_client, user
+):
+    # A 32-hex key, as an organization API key is, starting with a letter: no
+    # secret pattern knows its shape.
+    key_like = "f" + uuid4().hex[1:]
+    with capture_logs() as logs:
+        async with protocol_client() as client:
+            result = await client.call_tool(
+                "publish_skill",
+                {"files": [{"path": "SKILL.md", "content": "x"}], key_like: 1},
+            )
+
+    assert result.isError is True
+    record = await sync_to_async(
+        lambda: MCPUsageRecord.objects.get(
+            session__user=user, tool_name="publish_skill"
+        )
+    )()
+    assert record.request_params[FILTERED_NAMES_KEY] == 1
+    assert key_like not in json.dumps(record.request_params) + record.error_message
+    assert key_like not in repr(logs)
+
+
+async def test_streamable_http_stores_generic_text_for_server_errors(
+    protocol_client, user
+):
+    detail = "database exploded: PRIVATE-DETAIL"
+    with patch.object(mcp_app.executor, "execute", side_effect=RuntimeError(detail)):
+        async with protocol_client() as client:
+            result = await client.call_tool("whoami", {})
+
+    assert result.isError is True
+    record = await sync_to_async(MCPUsageRecord.objects.get)(
+        session__user=user, tool_name="whoami"
+    )
+    assert record.error_message == "Tool execution failed"
+    assert "PRIVATE-DETAIL" not in record.error_message
+
+
+async def test_whoami_names_the_workspace_the_credential_publishes_to(
+    protocol_client, oauth_protocol_client, user, workspace
+):
+    """The first-skill playbook compares whoami with the ids it was copied with.
+
+    A key or token bound to a non-default workspace must report that workspace,
+    not the user's default, or the comparison could pass for the wrong one.
+    """
+    from accounts.models.workspace import Workspace
+
+    elsewhere = await sync_to_async(Workspace.objects.create)(
+        name="Playbook workspace",
+        organization=user.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    assert elsewhere.id != workspace.id
+    for connect, bound in (
+        (protocol_client, {"key_workspace": elsewhere}),
+        (oauth_protocol_client, {"token_workspace": elsewhere}),
+    ):
+        async with connect(**bound) as client:
+            result = await client.call_tool("whoami", {})
+        assert not result.isError, result
+        assert result.structuredContent["organization"]["id"] == str(
+            user.organization.id
+        )
+        assert result.structuredContent["default_workspace_id"] == str(elsewhere.id)
+        assert result.structuredContent["default_workspace_id"] != str(workspace.id)
 
 
 async def test_streamable_http_hands_the_api_key_to_the_executor(
@@ -857,23 +1042,41 @@ async def test_protocol_builds_and_reads_a_dashboard(protocol_client, user, work
 async def test_protocol_daily_limit_uses_enterprise_plan(
     protocol_client, subscription_plan, seed_call_counts, user
 ):
-    _, day = seed_call_counts(5000)
-    async with protocol_client() as client:
-        result = await client.call_tool("whoami", {})
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        if subscription_plan == "enterprise":
+            _, day = seed_call_counts(99_999)
+            async with protocol_client() as client:
+                admitted = await client.call_tool("whoami", {})
+                assert not admitted.isError, admitted
+                assert admitted.structuredContent["id"] == str(user.id)
+                assert cache.get(day) == 100_000
 
-    if subscription_plan == "enterprise":
-        assert not result.isError, result
-        assert result.structuredContent["id"] == str(user.id)
-        assert cache.get(day) == 5001
-    else:
-        assert result.isError
-        assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
-        assert cache.get(day) == 5000
+                limited = await client.call_tool("whoami", {})
+                assert limited.isError
+                assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+                assert (
+                    "100000 calls/day" in limited.structuredContent["error"]["message"]
+                )
+                assert cache.get(day) == 100_000
+        else:
+            _, day = seed_call_counts(5000)
+            async with protocol_client() as client:
+                result = await client.call_tool("whoami", {})
+
+            assert result.isError
+            assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
+            assert cache.get(day) == 5000
 
 
 async def test_protocol_applies_tool_group_changes(
-    protocol_client, user, workspace, other_workspace_member, seed_call_counts
+    protocol_client,
+    user,
+    workspace,
+    other_workspace_member,
+    seed_call_counts,
+    monkeypatch,
 ):
+    monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
     async with protocol_client() as client:
         first = await client.call_tool("list_datasets", {})
         assert not first.isError, first
@@ -1025,6 +1228,7 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
     row_b = await sync_to_async(Row.objects.create)(dataset=dataset, order=1)
     async with protocol_client() as client:
         config = {
+            "model": "gpt-4o-mini",
             "messages": [
                 {"role": "user", "content": [{"type": "text", "text": "Say hello"}]}
             ],
@@ -1056,9 +1260,14 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
                     "column_id": str(column.id),
                     "name": "response",
                     "config": config,
+                    "scope": "all",
                 },
             )
         assert not updated.isError, updated
+        # The run that the update started is over.
+        await sync_to_async(RunPrompter.objects.filter(id=prompt.id).update)(
+            status="Completed"
+        )
         with patch(
             "model_hub.views.run_prompt.run_all_prompts_task.apply_async"
         ) as submit:
@@ -1072,8 +1281,8 @@ async def test_protocol_dataset_prompt_setup_and_row_selection(
             )
         assert not selected.isError, selected
         assert submit.call_count == 1
-        selected_ids = submit.call_args.kwargs["args"][1]
-        assert {str(value) for value in selected_ids} == {str(row_b.id)}
+        await sync_to_async(prompt.refresh_from_db)()
+        assert [str(value) for value in prompt.queued_row_ids] == [str(row_b.id)]
         stats = await client.call_tool(
             "get_dataset_prompt_stats", {"dataset_id": str(dataset.id)}
         )
@@ -1240,3 +1449,39 @@ async def test_protocol_online_eval_pause_edit_resume(protocol_client, user, wor
             resumed = await client.call_tool("resume_eval_task", args)
         assert not resumed.isError, resumed
         resume.assert_called_once()
+
+
+async def test_streamable_http_deactivated_connection_blocks_and_restores(
+    protocol_client, user, workspace
+):
+    async with protocol_client() as client:
+        listed = await client.list_tools()
+        assert "list_datasets" in {tool.name for tool in listed.tools}
+
+        active_result = await client.call_tool("list_datasets", {})
+        assert not active_result.isError, active_result
+
+        connection = await sync_to_async(MCPConnection.no_workspace_objects.get)(
+            user=user, workspace=workspace, deleted=False
+        )
+        connection.is_active = False
+        await sync_to_async(connection.save)(update_fields=["is_active"])
+
+        inactive_listed = await client.list_tools()
+        assert inactive_listed.tools == []
+
+        with patch("mcp_server.mcp_app.executor.execute") as execute_mock:
+            inactive_result = await client.call_tool("list_datasets", {})
+
+        assert inactive_result.isError is True
+        assert inactive_result.structuredContent["error"]["code"] == "FORBIDDEN"
+        execute_mock.assert_not_called()
+
+        connection.is_active = True
+        await sync_to_async(connection.save)(update_fields=["is_active"])
+
+        restored_listed = await client.list_tools()
+        assert "list_datasets" in {tool.name for tool in restored_listed.tools}
+
+        restored_result = await client.call_tool("list_datasets", {})
+        assert not restored_result.isError, restored_result

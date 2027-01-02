@@ -30,6 +30,7 @@ import RegistryEntryDialog from "./RegistryEntryDialog";
 import RegistryTable from "./RegistryTable";
 import {
   EMPTY_FILTERS,
+  MIRROR_READ_ONLY,
   REVIEW_STATUSES,
   SOURCES,
   filterEntries,
@@ -43,12 +44,14 @@ import {
   useRemoveRegistryEntry,
 } from "./useMCPRegistry";
 
-// The org's MCP server registry: the servers its teams may use. An Owner or
-// Admin adds, edits and removes the org's own entries; every member reads the
+// The org's MCP server registry: servers it recommends to its teams. An Owner
+// or Admin adds, edits and removes the org's own entries; every member reads the
 // approved ones, and entries mirrored from the official registry are
 // read-only for everyone. The list comes a page at a time; search and the
-// filters narrow the page on screen. The registry is a catalog: "Use this
-// server" takes an approved entry to the Servers tab's add form, filled in.
+// filters narrow the page on screen. The registry is a catalog and no access
+// rule: "Use this server" takes an approved entry to the Servers tab's add form,
+// filled in, and a rejected one only loses that. The official registry is named
+// where the page has an entry of it, as an install can have none.
 // Why a member cannot change anything is the page frame's notice, said once
 // above every tab, so the tab repeats no reason line of its own.
 export default function RegistryTab() {
@@ -81,6 +84,7 @@ export default function RegistryTab() {
   }, [pageGone]);
 
   const rows = useMemo(() => data?.rows || [], [data]);
+  const mirrored = rows.some((entry) => entry.mirror);
   const shown = useMemo(() => filterEntries(rows, filters), [rows, filters]);
   const filtered = Boolean(filters.search || filters.status || filters.source);
   const setFilter = (key) => (value) =>
@@ -107,6 +111,8 @@ export default function RegistryTab() {
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
+            next.delete("hub");
+            next.delete("sub");
             next.set("tab", "servers");
             next.set("add", "1");
             return next;
@@ -160,8 +166,8 @@ export default function RegistryTab() {
         title="No registry entries yet"
         description={
           canEdit
-            ? "Add the MCP servers your organization lets its teams use."
-            : "The MCP servers your organization lets its teams use show here once they are added."
+            ? "Add the MCP servers your organization recommends to its teams."
+            : "The MCP servers your organization recommends to its teams show here once they are added."
         }
         action={
           canEdit ? (
@@ -194,10 +200,11 @@ export default function RegistryTab() {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      <Typography typography="s1" color="text.secondary">
+      <Typography typography="s2" color="text.secondary">
         {canEdit
-          ? "MCP servers your teams may use. Entries from the official registry are read-only."
-          : "MCP servers your teams may use."}
+          ? "MCP servers you recommend to your teams. This list blocks nothing: to block a server, use Gateway settings > Deny rules."
+          : "MCP servers your organization recommends."}
+        {canEdit && mirrored && ` ${MIRROR_READ_ONLY}`}
       </Typography>
 
       {/* The empty state carries the one Add entry of a first run. */}
@@ -211,7 +218,7 @@ export default function RegistryTab() {
               <Button
                 variant="contained"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 onClick={openAdd}
                 disabled={!canEdit}
               >
@@ -227,13 +234,15 @@ export default function RegistryTab() {
             options={REVIEW_STATUSES}
             allLabel="All statuses"
           />
-          <FilterSelect
-            label="Source"
-            value={filters.source}
-            onChange={setFilter("source")}
-            options={SOURCES}
-            allLabel="All sources"
-          />
+          {(mirrored || filters.source) && (
+            <FilterSelect
+              label="Source"
+              value={filters.source}
+              onChange={setFilter("source")}
+              options={SOURCES}
+              allLabel="All sources"
+            />
+          )}
         </GatewayFilterBar>
       )}
 
@@ -281,6 +290,7 @@ export default function RegistryTab() {
             : ""
         }
         confirmLabel="Remove entry"
+        confirmColor="error"
         isLoading={remove.isPending}
       />
     </Box>

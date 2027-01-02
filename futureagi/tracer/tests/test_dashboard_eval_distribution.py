@@ -202,6 +202,44 @@ class TestDistributionQueryParity:
     def test_count_series_has_no_distribution_wrapper(self):
         assert "dist_score" not in _build()[0]
 
+    def test_distribution_filtered_by_another_eval_shares_companion_population(
+        self, monkeypatch
+    ):
+        companion_id = str(uuid.uuid4())
+        monkeypatch.setattr(
+            DashboardQueryBuilderV2,
+            "_resolve_eval_template_identity",
+            lambda self, metric, fallback: fallback,
+        )
+        companion_filter = {
+            "metric_type": "eval_metric",
+            "metric_name": companion_id,
+            "operator": "equal_to",
+            "value": "Passed",
+            "output_type": "PASS_FAIL",
+        }
+        series_cfg = {**_config(), "filters": [companion_filter]}
+        dist_cfg = {**_config("distribution"), "filters": [companion_filter]}
+
+        series_builder = DashboardQueryBuilderV2(series_cfg)
+        series_builder._latest_state_spans_required = True
+        series_sql, series_params = series_builder.build_metric_query(
+            series_builder.metrics[0]
+        )
+
+        dist_builder = DashboardQueryBuilderV2(dist_cfg)
+        dist_builder._latest_state_spans_required = True
+        dist_sql, dist_params = dist_builder.build_metric_query(dist_builder.metrics[0])
+
+        assert dist_sql.startswith("WITH (")
+        assert "AS companion_target_rows" in dist_sql
+        assert "ev_f0" in dist_sql
+        assert dist_params == series_params
+        population = series_sql[
+            series_sql.index("\nFROM ") : series_sql.rindex("\nGROUP BY ")
+        ]
+        assert population in dist_sql
+
     @pytest.mark.parametrize(
         "metric_overrides",
         [
@@ -505,3 +543,179 @@ class TestDistributionScopeOnRealClickHouse:
         assert by_bucket == {-1: 1, 0: 2, 5: 1, 9: 3}
         assert sum(by_bucket.values()) == len(a_scores) + 1
         assert {(low, high) for _bucket, low, high, _value in rows} == {(0.0, 1.0)}
+
+    @pytest.mark.integration
+    def test_distribution_filtered_by_another_eval_on_real_clickhouse(
+        self, monkeypatch
+    ):
+        """A score distribution filtered by another eval keeps only matching traces.
+
+        Runs the full ``WITH (...) AS companion_target_rows`` + cross-eval join
+        distribution query against real ClickHouse. Excluded traces (failing
+        companion eval, missing companion eval, stale-version companion eval,
+        and another project in the same workspace) carry out-of-range scores so
+        any leaked row moves the bucket counts, total, or reported min/max.
+        """
+        monkeypatch.setattr(
+            DashboardQueryBuilderV2,
+            "_resolve_eval_template_identity",
+            lambda self, metric, fallback: fallback,
+        )
+        org = str(uuid.uuid4())
+        workspace = str(uuid.uuid4())
+        project_a, project_b = str(uuid.uuid4()), str(uuid.uuid4())
+        primary_template = str(uuid.uuid4())
+        companion_template = str(uuid.uuid4())
+        at = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
+
+        # (trace_id, project_id, primary_output, companion_versions)
+        # where companion_versions is a list of (version, output_value).
+        trace_specs = [
+            # Three scored traces + one unscored trace in project A whose
+            # companion eval passed: these 4 form the expected distribution.
+            (str(uuid.uuid4()), project_a, {"output": 0.0}, [(1, "Passed")]),
+            (str(uuid.uuid4()), project_a, {"output": 0.5}, [(1, "Passed")]),
+            (str(uuid.uuid4()), project_a, {"output": 1.0}, [(1, "Passed")]),
+            (str(uuid.uuid4()), project_a, {}, [(1, "Passed")]),
+            # Companion eval failed: out-of-range score 5.0 must be excluded.
+            (str(uuid.uuid4()), project_a, {"output": 5.0}, [(1, "Failed")]),
+            # No companion eval row: out-of-range score -4.0 must be excluded.
+            (str(uuid.uuid4()), project_a, {"output": -4.0}, []),
+            # Companion eval updated from Passed (v1) to Failed (v2): latest
+            # version must win and exclude out-of-range score 8.0.
+            (
+                str(uuid.uuid4()),
+                project_a,
+                {"output": 8.0},
+                [(1, "Passed"), (2, "Failed")],
+            ),
+            # Other project in the same workspace with a passing companion:
+            # out-of-range score 9.0 must be excluded by project scope.
+            (str(uuid.uuid4()), project_b, {"output": 9.0}, [(1, "Passed")]),
+        ]
+
+        with (
+            _ch_test_owned_database("test_dashboard_dist_eval_filter_") as db,
+            _ch_test_native_client(database=db) as client,
+        ):
+            client.execute(
+                f"CREATE TABLE spans ({_SPANS_DDL}) ENGINE=ReplacingMergeTree"
+                "(_version, is_deleted) ORDER BY (project_id, observation_type, "
+                "service_name, toStartOfHour(start_time), trace_id, id)"
+            )
+            client.execute(_TRACES_DDL)
+            client.execute(_to_single_node_engine(CDC_USAGE_APICALLLOG))
+
+            insert = (
+                "INSERT INTO usage_apicalllog (id, source_id, organization_id, "
+                "workspace_id, status, created_at, config, _peerdb_version) VALUES"
+            )
+            next_row_id = 1
+            for trace_id, project_id, primary_output, companion_versions in trace_specs:
+                client.execute(
+                    "INSERT INTO traces (id, project_id, _version) VALUES",
+                    [(trace_id, project_id, 1)],
+                )
+                primary_payload = {
+                    "trace_id": trace_id,
+                    "project_id": project_id,
+                    "output": primary_output,
+                }
+                client.execute(
+                    insert,
+                    [
+                        (
+                            next_row_id,
+                            primary_template,
+                            org,
+                            workspace,
+                            "success",
+                            at,
+                            json.dumps(json.dumps(primary_payload)),
+                            1,
+                        )
+                    ],
+                )
+                next_row_id += 1
+
+                if companion_versions:
+                    comp_row_id = next_row_id
+                    next_row_id += 1
+                    for version, comp_value in companion_versions:
+                        comp_payload = {
+                            "trace_id": trace_id,
+                            "project_id": project_id,
+                            "output": {"output": comp_value},
+                        }
+                        client.execute(
+                            insert,
+                            [
+                                (
+                                    comp_row_id,
+                                    companion_template,
+                                    org,
+                                    workspace,
+                                    "success",
+                                    at + timedelta(seconds=30),
+                                    json.dumps(json.dumps(comp_payload)),
+                                    version,
+                                )
+                            ],
+                        )
+
+            base_config = {
+                "project_ids": [project_a],
+                "organization_id": org,
+                "workspace_id": workspace,
+                "granularity": "day",
+                "time_range": {
+                    "custom_start": (at - timedelta(hours=1)).isoformat(),
+                    "custom_end": (at + timedelta(hours=1)).isoformat(),
+                },
+                "metrics": [
+                    {
+                        "id": "quality",
+                        "name": "quality",
+                        "type": "eval_metric",
+                        "config_id": primary_template,
+                        "output_type": "SCORE",
+                        "aggregation": "count",
+                    }
+                ],
+                "filters": [
+                    {
+                        "metric_type": "eval_metric",
+                        "metric_name": companion_template,
+                        "operator": "equal_to",
+                        "value": "Passed",
+                        "output_type": "PASS_FAIL",
+                    }
+                ],
+            }
+
+            dist_builder = DashboardQueryBuilderV2(
+                _normalize_dashboard_query_filters(
+                    {**base_config, "query_mode": "distribution"}
+                )
+            )
+            dist_sql, dist_params = dist_builder._build_metric_query_for_snapshot_mode(
+                dist_builder.metrics[0], latest_state=True
+            )
+            dist_rows = client.execute(dist_sql, dist_params)
+
+            series_builder = DashboardQueryBuilderV2(
+                _normalize_dashboard_query_filters(base_config)
+            )
+            series_sql, series_params = (
+                series_builder._build_metric_query_for_snapshot_mode(
+                    series_builder.metrics[0], latest_state=True
+                )
+            )
+            series_rows = client.execute(series_sql, series_params)
+
+        by_bucket = {bucket: value for bucket, _low, _high, value in dist_rows}
+        series_total = sum(value for _bucket, value in series_rows)
+
+        assert by_bucket == {-1: 1, 0: 1, 5: 1, 9: 1}
+        assert {(low, high) for _b, low, high, _v in dist_rows} == {(0.0, 1.0)}
+        assert sum(by_bucket.values()) == series_total == 4

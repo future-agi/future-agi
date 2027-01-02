@@ -23,7 +23,7 @@ from .models import (
 if TYPE_CHECKING:
     from django.db.models import Q
 
-_SYSTEM_PROPERTY_SPECS = (
+_SYSTEM_PROPERTY_SPECS: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("traces", "project", "Project", "string", "", ""),
     ("traces", "latency", "Latency", "number", "ms", ""),
     ("traces", "error_rate", "Error Rate", "number", "%", ""),
@@ -41,6 +41,8 @@ _SYSTEM_PROPERTY_SPECS = (
     ("traces", "service_name", "Service Name", "string", "", ""),
     ("traces", "span_kind", "Span Kind", "string", "", ""),
     ("traces", "provider", "Provider", "string", "", ""),
+    ("traces", "environment", "Environment", "string", "", ""),
+    ("traces", "release", "Release", "string", "", ""),
     ("traces", "session", "Session", "string", "", ""),
     ("traces", "user", "User", "string", "", ""),
     ("traces", "user_id_type", "User ID Type", "string", "", ""),
@@ -237,6 +239,8 @@ _SYSTEM_PROPERTY_SPECS += (
         "",
     ),
     ("spans", "provider", "Provider", "string", "", "dimension"),
+    ("spans", "environment", "Environment", "string", "", "dimension"),
+    ("spans", "release", "Release", "string", "", "dimension"),
     ("spans", "user_id", "User Id", "string", "", "dimension"),
     ("spans", "user_id_type", "User Id Type", "string", "", "dimension"),
     ("spans", "user_id_hash", "User Id Hash", "string", "", "dimension"),
@@ -892,6 +896,11 @@ def source_matches(source, primary_source, tokens):
     return source in {"spans", "voice_calls", "prompts"} and primary_source == "traces"
 
 
+def source_allowed(sources, primary_source):
+    """An empty allowlist admits every source; else the primary must be listed."""
+    return not sources or primary_source in sources
+
+
 def definition_matches(definition, query):
     return (
         (
@@ -907,6 +916,7 @@ def definition_matches(definition, query):
         and source_matches(
             query.get("source", ""), definition.primary_source, definition.source_tokens
         )
+        and source_allowed(query.get("sources", ()), definition.primary_source)
         and (
             not query.get("search")
             or query["search"]
@@ -1377,6 +1387,7 @@ class CurrentDefinitionSource:
                     kind != "metric_field"
                     and not source_matches(query.get("source", ""), primary, ())
                 )
+                or not source_allowed(query.get("sources", ()), primary)
             ):
                 continue
             role = query.get("role")

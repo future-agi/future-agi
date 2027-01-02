@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useRef } from "react";
 import { causesText } from "src/sections/common/Runs/errorCause";
 import {
   ledgerNounOf,
@@ -29,10 +29,11 @@ import {
   getRunStatus,
   runProgressOf,
 } from "src/sections/common/Runs/runStatus";
-import { runKindOf } from "src/sections/common/Runs/runKind";
+import { canRerunHere, runKindOf } from "src/sections/common/Runs/runKind";
 import { settingsText } from "src/sections/common/Runs/provenanceModel";
 import ExperimentSchedule from "src/sections/common/RunSettings/Schedule/ExperimentSchedule";
 import RunSourceBlock, { useRunWithConfig } from "./RunSourceBlock";
+import { missingScoresOf, withEvalFailures } from "./evalFailureShare";
 import { promptDoorState } from "src/sections/workbench/createPrompt/workbenchPrefill";
 import { compareUrl } from "src/sections/develop-detail/ExperimentTab/leaderboardModel";
 import { amendmentLines } from "./drawer/cellHistoryModel";
@@ -42,15 +43,12 @@ import { voiceSourceLine } from "./runSourceLines";
 import {
   agentLinkOf,
   promptLinkOf,
+  withRecordedTarget,
 } from "src/sections/common/RunSettings/targetLinks";
 
 const Section = ({ title, children }) => (
   <Stack spacing={0.75}>
-    <Typography
-      typography="s3"
-      color="text.disabled"
-      
-    >
+    <Typography typography="s3" color="text.disabled">
       {title}
     </Typography>
     {children}
@@ -88,13 +86,59 @@ const paramsText = (params) =>
     .map(([k, v]) => `${k} ${v}`)
     .join(" · ");
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// `v3` · `pass ≥ 0.7` of one eval in one run. A pin saved without a version
+// number is only an id, which says nothing here.
+const evalText = (metric, runId) => {
+  const version = metric.version_labels?.[runId] ?? metric.version;
+  return [
+    UUID.test(version) ? null : version,
+    // Without a declared direction a score neither passes nor fails.
+    metric.pass_threshold != null && metric.higher_is_better != null
+      ? `pass ${metric.higher_is_better ? "≥" : "≤"} ${metric.pass_threshold}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+// The server starts saved schedules every minute (the schedule
+// dispatch-experiment-schedules). Only a run it can start itself offers one:
+// it can't run the customer's own code again.
+const EXPERIMENT_SCHEDULE_OFFERED = true;
+
+// A Popover measures itself when it opens, not when its content grows later
+// (the schedule form, a run's config that arrives): place it again then, so
+// its end never stays below the window.
+const usePlaceAgain = () => {
+  const action = useRef(null);
+  const watcher = useRef(null);
+  const content = useCallback((node) => {
+    watcher.current?.disconnect();
+    watcher.current = node
+      ? new ResizeObserver(() => action.current?.updatePosition())
+      : null;
+    watcher.current?.observe(node);
+  }, []);
+  return { action, content };
+};
+
 /**
  * Run details (PRODUCT-SPEC §3.10.11, 360 px, from a run chip's menu):
  * Dataset · Target · Evals · Run params · Metadata · ID.
  */
-const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
+const RunDetailsPopover = ({
+  anchorEl,
+  onClose,
+  run: shownRun,
+  color,
+  metrics = [],
+}) => {
   const navigate = useNavigate();
+  const run = withRecordedTarget(shownRun);
   const { full } = useRunWithConfig(run);
+  const { action, content } = usePlaceAgain();
   if (!run) return null;
   // R2 kinds (My code, Traces, Harness) are described by Source alone.
   const r2Kind = ["code", "traces", "harness"].includes(runKindOf(full));
@@ -114,6 +158,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
   return (
     <>
       <Popover
+        action={action}
         open={!!anchorEl}
         anchorEl={anchorEl}
         onClose={onClose}
@@ -121,12 +166,12 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         slotProps={{ paper: { sx: { width: 360, mt: 0.5, borderRadius: 1 } } }}
       >
-        <Stack spacing={1.5} sx={{ p: 2 }}>
+        <Stack ref={content} spacing={1.5} sx={{ p: 2 }}>
           <Stack direction="row" alignItems="center" gap={1}>
             <RunChip run={run} color={color} size="medium" />
           </Stack>
           <Typography typography="s2" color="text.secondary">
-            {`${run.experiment_name ?? ""} · ${status.label}${run.created_by?.name ? ` · ${run.created_by.name}` : ""}${run.created_at ? ` · ${fToNowStrict(run.created_at)}` : ""}`}
+            {`${run.experiment_name ?? ""} · ${withEvalFailures(status.label, missingScoresOf([full ?? run]))}${run.created_by?.name ? ` · ${run.created_by.name}` : ""}${run.created_at ? ` · ${fToNowStrict(run.created_at)}` : ""}`}
           </Typography>
           <Divider />
 
@@ -135,47 +180,55 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
           </Section>
 
           <Section title="Dataset">
-            <Line label="Version">
-              <Stack
-                direction="row"
-                gap={0.75}
-                alignItems="center"
-                flexWrap="wrap"
-              >
-                <VersionNumber number={run.dataset_version?.number} />
-                {run.dataset_version?.tag && (
-                  <Typography typography="s2" color="text.secondary">
-                    {run.dataset_version.tag}
-                  </Typography>
+            {/* A run's dataset version has no number yet, and its splits are
+                not sent: each line shows only when the read says it. */}
+            {run.dataset_version?.number != null && (
+              <Line label="Version">
+                <Stack
+                  direction="row"
+                  gap={0.75}
+                  alignItems="center"
+                  flexWrap="wrap"
+                >
+                  <VersionNumber number={run.dataset_version.number} />
+                  {run.dataset_version.tag && (
+                    <Typography typography="s2" color="text.secondary">
+                      {run.dataset_version.tag}
+                    </Typography>
+                  )}
+                  {run.dataset_version.is_latest === false && (
+                    <Typography typography="s2" color="warning.dark">
+                      not latest
+                    </Typography>
+                  )}
+                </Stack>
+              </Line>
+            )}
+            {Array.isArray(run.splits) && (
+              <Line label="Splits">
+                {run.splits.length ? (
+                  <SplitChips splits={run.splits} max={3} />
+                ) : (
+                  "All rows"
                 )}
-                {run.dataset_version && !run.dataset_version.is_latest && (
-                  <Typography typography="s2" color="warning.dark">
-                    not latest
-                  </Typography>
-                )}
-              </Stack>
-            </Line>
-            <Line label="Splits">
-              {run.splits?.length ? (
-                <SplitChips splits={run.splits} max={3} />
-              ) : (
-                "All rows"
-              )}
-            </Line>
+              </Line>
+            )}
             <Line label="Rows">{`${Number(p.total || 0).toLocaleString("en-US")} rows${run.trials > 1 ? ` × ${run.trials} tries` : ""}`}</Line>
             {run.started_at && (
               <Line label="Snapshot">{fDateTime(run.started_at)}</Line>
             )}
           </Section>
 
-          {!r2Kind && (
+          {!r2Kind && run.target_type && (
             <Section title="Target">
               {run.target_type === "prompt" && (
                 <>
-                  <Line label="Prompt">
-                    {`${t.prompt_name ?? ""} ${t.prompt_version_name ?? ""}`.trim()}
-                  </Line>
-                  <Line label="Model">{t.model}</Line>
+                  {t.prompt_name && (
+                    <Line label="Prompt">
+                      {`${t.prompt_name} ${t.prompt_version_name ?? ""}`.trim()}
+                    </Line>
+                  )}
+                  {t.model && <Line label="Model">{t.model}</Line>}
                   {paramsText(t.model_params) && (
                     <Line label="Params">{paramsText(t.model_params)}</Line>
                   )}
@@ -184,7 +237,10 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="mdi:arrow-top-right" width={14} />
+                        <Iconify
+                          icon="solar:arrow-right-up-linear"
+                          width={13}
+                        />
                       }
                       onClick={() =>
                         navigate(promptLinkOf(t, { config: full?.config }), {
@@ -206,7 +262,10 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                       size="small"
                       variant="outlined"
                       endIcon={
-                        <Iconify icon="mdi:arrow-top-right" width={14} />
+                        <Iconify
+                          icon="solar:arrow-right-up-linear"
+                          width={13}
+                        />
                       }
                       onClick={() =>
                         navigate(agentLinkOf(t, { config: full?.config }))
@@ -265,14 +324,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                     size={12}
                   />
                   <Typography typography="s3" color="text.secondary">
-                    {[
-                      m.versions?.[run.run_id] ?? m.version,
-                      m.pass_threshold != null
-                        ? `pass ≥ ${m.pass_threshold}`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {evalText(m, run.run_id)}
                   </Typography>
                 </Stack>
               ))}
@@ -318,13 +370,19 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
             </Section>
           ) : null}
 
-          <Section title="Origin">
-            <Typography typography="s2" data-testid="run-origin">
-              {originLine(run)}
-            </Typography>
-          </Section>
+          {/* A run uploaded by the customer's code was not made in the app; the
+              read names a source only for an endpoint run made here. */}
+          {(run.task_kind !== "external" || run.source === "http") && (
+            <Section title="Origin">
+              <Typography typography="s2" data-testid="run-origin">
+                {originLine(run)}
+              </Typography>
+            </Section>
+          )}
 
-          {run.experiment_id ? (
+          {EXPERIMENT_SCHEDULE_OFFERED &&
+          run.experiment_id &&
+          canRerunHere(full ?? run) ? (
             <ExperimentSchedule experimentId={run.experiment_id} />
           ) : null}
 
@@ -384,7 +442,7 @@ const RunDetailsPopover = ({ anchorEl, onClose, run, color, metrics = [] }) => {
                 enqueueSnackbar("Run ID copied", { variant: "success" });
               }}
             >
-              <Iconify icon="basil:copy-outline" width={16} />
+              <Iconify icon="solar:copy-linear" width={14} />
             </IconButton>
           </Stack>
         </Stack>

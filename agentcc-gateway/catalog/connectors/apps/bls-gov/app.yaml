@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bls-gov"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bureau of Labor Statistics"
 description: "Retrieve official US CPI/PPI inflation, unemployment, payrolls, and wage series from BLS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.bls.gov/developers/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.bls.gov/developers/"

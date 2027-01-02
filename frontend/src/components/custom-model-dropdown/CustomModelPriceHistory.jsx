@@ -26,13 +26,14 @@ const RATE_FIELDS = [
   ["reasoning_token_cost", "Reasoning per 1M tokens", false],
 ];
 
-// Blank detail rates are priced at the input (cache) or output (reasoning) rate.
+// Detail rates (cache read/write, reasoning) are stored on price entries but
+// not yet applied to trace span costs.
 const COLUMNS = [
   ["input_token_cost", "Input"],
   ["output_token_cost", "Output"],
-  ["cache_read_token_cost", "Cache read", "Uses input rate"],
-  ["cache_write_token_cost", "Cache write", "Uses input rate"],
-  ["reasoning_token_cost", "Reasoning", "Uses output rate"],
+  ["cache_read_token_cost", "Cache read", "Not set"],
+  ["cache_write_token_cost", "Cache write", "Not set"],
+  ["reasoning_token_cost", "Reasoning", "Not set"],
 ];
 
 const EMPTY_FORM = {
@@ -54,13 +55,19 @@ const currentPriceIndex = (rows, now = Date.now()) => {
   return index;
 };
 
+// The server takes a start up to five minutes old (PRICE_BACKDATE_SKEW in
+// custom_model_prices.py), so the current minute is always accepted.
+const START_TOLERANCE_MS = 5 * 60 * 1000;
+const START_IN_PAST =
+  "Choose the current time or a later one. A price can't start in the past, because costs already stored don't change.";
+
 const validate = (form) => {
   const errors = {};
-  if (
-    !form.effective_from ||
-    Number.isNaN(new Date(form.effective_from).getTime())
-  ) {
+  const start = new Date(form.effective_from).getTime();
+  if (!form.effective_from || Number.isNaN(start)) {
     errors.effective_from = "Effective date is required";
+  } else if (start < Date.now() - START_TOLERANCE_MS) {
+    errors.effective_from = START_IN_PAST;
   }
   RATE_FIELDS.forEach(([field, , required]) => {
     const value = form[field].trim();
@@ -90,10 +97,13 @@ const serverMessage = (error) => {
       }
     });
   }
-  return (
-    candidates.find((value) => typeof value === "string" && value) ??
-    "Could not add the price. Please try again."
+  const message = candidates.find(
+    (value) => typeof value === "string" && value,
   );
+  // The server's sentence for a past start tells API users which field to
+  // send. The form has no such choice; a slow clock here can still get it.
+  if (message?.includes("late_spans_only")) return START_IN_PAST;
+  return message ?? "Could not add the price. Please try again.";
 };
 
 const CustomModelPriceHistory = ({ modelId }) => {
@@ -283,9 +293,7 @@ const CustomModelPriceHistory = ({ modelId }) => {
                 errors[field] ??
                 (required
                   ? undefined
-                  : field === "reasoning_token_cost"
-                    ? "Blank uses output rate"
-                    : "Blank uses input rate")
+                  : "Optional · stored only, not applied to span costs yet")
               }
             />
           ))}

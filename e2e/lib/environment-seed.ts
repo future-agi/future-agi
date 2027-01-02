@@ -1,9 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { resolveBackendContainer } from './simulate-seed';
+import { resolveBackendContainer, runEnvironmentScript, seedSuffix } from './simulate-seed';
 
 /**
  * Seeds a built, versioned Simulate environment in the caller's org and workspace.
@@ -88,13 +83,13 @@ def key(name):
     return name.replace("_", "-")
 
 
-def payload():
-    # The v1 job request. A seeded environment never builds, but a run of it launched by a
-    # stack's simulation runner acquires this source (simulate/services/hosted_harness_gateway.py
-    # acquire_source_archive). With SEED_REFUSE_SOURCE_AT_LAUNCH=1 the ref holds "..", which
-    # that acquisition refuses (github_ref_invalid) before any fetch: such a run fails at once,
-    # with no network. The ref still matches the job serializer's pattern.
-    ref = "e2e..invalid" if os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1" else "main"
+def payload(organization, workspace, suffix):
+    from fixture_github_source import fixture_github_source
+
+    source = fixture_github_source(
+        organization, workspace, suffix,
+        refuse_at_launch=os.environ.get("SEED_REFUSE_SOURCE_AT_LAUNCH") == "1",
+    )
     refs = {
         name: {"key": f"harness-{name.lower()}", "manager": "platform-vault",
                "purpose": "target_provider", "version": "1"}
@@ -102,7 +97,7 @@ def payload():
     }
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {"kind": "github", "repository": "acme/agent", "ref": ref, "visibility": "public"},
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": refs},
         "scenario_count": len(SCENARIOS),
         "seed": 42,
@@ -189,15 +184,30 @@ def main():
     suffix = os.environ["SEED_SUFFIX"]
     name = os.environ["SEED_NAME"]
 
-    environment, _ = create_hosted_job(
-        organization, payload(), idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace
-    )
-    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(name=name)
+    stopped = os.environ.get("SEED_STOPPED_BUILD_ID")
+    if stopped:
+        # A build a person asked for, which stopped because the stack starts no sandbox. Queued
+        # again as Retry leaves it (services/harness_build_retry.py _queue_and_start), without
+        # the workflow: one that still runs could change what is written here.
+        queued = HostedHarnessJob.no_workspace_objects.filter(
+            id=stopped, organization=organization, workspace=workspace, state=HostedHarnessJob.State.FAILED,
+        ).update(state=HostedHarnessJob.State.QUEUED, current_stage="queued", failure=None, terminal_at=None)
+        if not queued:
+            raise SystemExit(f"environment seed: {stopped} is no stopped build of this workspace")
+        environment = HostedHarnessJob.no_workspace_objects.get(id=stopped)
+        name = environment.name
+    else:
+        environment, _ = create_hosted_job(
+            organization, payload(organization, workspace, suffix),
+            idempotency_key=f"e2e-environment-seed-{suffix}", workspace=workspace,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(name=name)
     attempt = register_attempt(environment.id, endpoint_base_url="https://e2e-seed.invalid").attempt
     provision_scenarios(attempt, {
         "operation": "provision",
         "name": "Suite",
-        "modality": "voice",
+        "agent_name": os.environ.get("SEED_AGENT_NAME"),
+        "modality": os.environ["SEED_MODALITY"],
         "personas": [
             {"scenario_key": key(n), "name": n, "role": "customer", "situation": "s", "outcome": "o",
              "persona": {"name": n}}
@@ -287,6 +297,7 @@ export function seedEnvironment(opts: {
   organizationId: string;
   workspaceId: string;
   name: string;
+  agentName?: string;
   /** How many environment versions; each after the first adds the rule "rule added in v<n>". */
   environmentVersions?: number;
   /**
@@ -299,32 +310,45 @@ export function seedEnvironment(opts: {
   /**
    * Seed a source ref the run launch refuses (github_ref_invalid, stage acquiring_source)
    * before any fetch, so a run a simulation runner launches fails at once and with no
-   * network. Off: the ref is "main", which a launch fetches from github.com.
+   * network. Otherwise the launch reads the pinned commit from workspace storage.
    */
   refuseSourceAtLaunch?: boolean;
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
-  const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-  const dir = mkdtempSync(join(tmpdir(), 'e2e-env-seed-'));
-  const scriptPath = join(dir, `seed-${suffix}.py`);
-  writeFileSync(scriptPath, SEED_SCRIPT);
-  try {
-    execFileSync('docker', ['cp', scriptPath, `${container}:/tmp/env-seed-${suffix}.py`]);
-    const stdout = execFileSync('docker', ['exec',
-      '-e', `SEED_ORG_ID=${opts.organizationId}`,
-      '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
-      '-e', `SEED_SUFFIX=${suffix}`,
-      '-e', `SEED_NAME=${opts.name}`,
-      '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
-      '-e', `SEED_OWNER_PROJECT_ID=${opts.owner?.projectId ?? ''}`,
-      '-e', `SEED_AGENT_VERSION=${opts.agentVersion ? 1 : 0}`,
-      '-e', `SEED_REFUSE_SOURCE_AT_LAUNCH=${opts.refuseSourceAtLaunch ? 1 : 0}`,
-      container, 'sh', '-c',
-      `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
-    ], { encoding: 'utf-8' });
-    const lastLine = stdout.trim().split('\n').pop() ?? '';
-    return JSON.parse(lastLine) as EnvironmentSeed;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const suffix = seedSuffix();
+  return runEnvironmentScript(container, SEED_SCRIPT, `env-seed-${suffix}.pyz`, {
+    SEED_ORG_ID: opts.organizationId,
+    SEED_WORKSPACE_ID: opts.workspaceId,
+    SEED_SUFFIX: suffix,
+    SEED_NAME: opts.name,
+    SEED_AGENT_NAME: opts.agentName ?? '',
+    SEED_ENVIRONMENT_VERSIONS: String(opts.environmentVersions ?? 1),
+    SEED_OWNER_PROJECT_ID: opts.owner?.projectId ?? '',
+    SEED_AGENT_VERSION: opts.agentVersion ? '1' : '0',
+    SEED_REFUSE_SOURCE_AT_LAUNCH: opts.refuseSourceAtLaunch ? '1' : '0',
+    SEED_MODALITY: 'voice',
+  }) as EnvironmentSeed;
+}
+
+/**
+ * Stands in for the builder of a build the page asked for: what `seedEnvironment` leaves of a finished
+ * build, on that job, so its agent, its name and what it was asked to test are the person's own. The
+ * stack starts no sandbox, so a real build stops at once (`sandbox_launch_failed`); only one that has
+ * stopped is taken, as its launch could change it until then.
+ */
+export function finishStoppedBuild(opts: {
+  organizationId: string;
+  workspaceId: string;
+  environmentId: string;
+}): EnvironmentSeed {
+  const suffix = seedSuffix();
+  return runEnvironmentScript(resolveBackendContainer(), SEED_SCRIPT, `env-build-${suffix}.pyz`, {
+    SEED_ORG_ID: opts.organizationId,
+    SEED_WORKSPACE_ID: opts.workspaceId,
+    SEED_SUFFIX: suffix,
+    SEED_NAME: '',
+    SEED_ENVIRONMENT_VERSIONS: '1',
+    SEED_MODALITY: 'chat',
+    SEED_STOPPED_BUILD_ID: opts.environmentId,
+  }) as EnvironmentSeed;
 }

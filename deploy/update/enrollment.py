@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import ssl
 import stat
@@ -30,11 +31,12 @@ from .contracts import AUTOMATIC_POLICY_BOUNDS, QUALIFICATION_POLICY, ReasonCode
 from .discovery import ReleaseDiscovery
 from .envfile import render_changes
 from . import envcommit
-from .host_facts import HostInstallation, installation_binding, safe_path, valid_docker_context
+from .host_facts import (DOCKER_CONTEXT_INVALID, HostInstallation, installation_binding, safe_path,
+                         valid_docker_context)
 from .httpcache import HttpCache
 from .install import COMPONENT_VARIABLES, ComposeCommand, resolve_compose_command
 from .manifest import canonical_json, is_version, parse_image_ref
-from .orchestrator import check_binding, check_deployment, require, registered_installation
+from .orchestrator import NotCovered, PrerequisiteRefused, check_binding, check_deployment, require, registered_installation
 from .processes import ProcessSupervisor
 from .receipt import StateDir
 from .runner_state import LauncherConfig, Registration, StoreError, StaleGeneration, _wire
@@ -66,6 +68,8 @@ AUTOMATIC_UPDATE_DISCLOSURE = (
 SETUP_POLICY_OPTIONS = tuple(AUTOMATIC_POLICY_BOUNDS) + (
     'backup_timeout_seconds', 'wait_timeout_seconds', 'pull_timeout_seconds', 'tick_timeout_seconds',
 )
+# The recorded choices that a refusal may name. The backup folder and the Docker context stay out.
+PUBLIC_CHOICES = ('mode', 'policy', 'channel', 'window', 'timezone', 'check_interval', 'scheduler')
 
 
 def qualify_restart_policies(installation):
@@ -82,6 +86,10 @@ def qualify_restart_policies(installation):
         supported = layout['services']
         model = installation.config()['services']
         require(bool(model) and set(model) <= set(supported), ReasonCode.UNSUPPORTED_INSTALLATION)
+        # Services the layout names as not covered by automatic updates yet refuse at setup.
+        not_covered = set(layout['automatic_unsupported']['services']) & set(model)
+        if not_covered:
+            raise NotCovered(not_covered)
         require(all(row['restart'] in ('unless-stopped', 'no') for row in supported.values()),
                 ReasonCode.UNSUPPORTED_INSTALLATION)
         require(all(row.get('restart', 'no') in ('unless-stopped', 'no') for row in model.values()),
@@ -107,6 +115,22 @@ def qualify_restart_policies(installation):
 
 def now():
     return datetime.now(timezone.utc)
+
+
+# Fixed text setup prints after an ownership refusal. Never paths, env values or tool output.
+DOCKER_CONFIG_SET = 'DOCKER_CONFIG is set. Setup registers the default Docker configuration only: unset it and retry'
+DOCKER_HOST_SET = ('DOCKER_HOST is set. Setup will not replace it with a Docker context: unset it, or pass '
+                   '--docker-context NAME')
+DOCKER_MISSING = 'the docker command was not found on PATH'
+DOCKER_CONTEXT_UNREADABLE = '`docker context show` failed. Check the Docker CLI configuration, or pass --docker-context NAME'
+NO_SIGNED_MANIFEST = ('the running release has no signed update manifest, so setup cannot verify the current '
+                      'installation. Automatic updates need a release that publishes one; until then update by hand '
+                      '(git pull, then ./bin/install)')
+
+
+def _need_prerequisite(condition, prerequisite, reason=ReasonCode.OWNERSHIP_UNCONFIRMED):
+    if not condition:
+        raise PrerequisiteRefused(reason, prerequisite)
 
 
 def _need(condition):
@@ -428,8 +452,18 @@ def configuration(store, options, context):
     return config, key, ca
 
 
+def _other_choices(recorded):
+    """Fixed words and the recorded choices that are not private, as the command that repeats them."""
+    flags = ' '.join('--' + name.replace('_', '-') + ' ' + shlex.quote(str(recorded[name]))
+                     for name in PUBLIC_CHOICES if recorded.get(name))
+    return ('an earlier setup of this checkout, also one that was refused, recorded other choices, and they cannot be '
+            'changed yet. To go on with those: `./bin/update setup ' + flags + '`')
+
+
 def check_options(config, options):
     """Repeated setup cannot change source/policy/ownership or silently ignore flags."""
+    def same(condition):
+        _need_prerequisite(condition, _other_choices(expected), ReasonCode.CONFIGURATION_CHANGED)
     expected = {'mode': config.policy.mode, 'policy': config.policy.version_policy, 'channel': config.policy.channel,
         'timezone': config.policy.timezone, 'check_interval': config.policy.check_interval_seconds,
         'window': config.as_settings().get('FUTURE_AGI_UPDATE_MAINTENANCE_WINDOW'),
@@ -438,13 +472,13 @@ def check_options(config, options):
     expected.update({name: getattr(config.policy, name) for name in SETUP_POLICY_OPTIONS})
     for key, value in expected.items():
         if hasattr(options, key):
-            require(getattr(options, key) == value, ReasonCode.CONFIGURATION_CHANGED)
+            same(getattr(options, key) == value)
     if hasattr(options, 'release_source'):
-        require(_source(options.release_source) == (config.repository, config.api_origin, config.asset_origin,
-                                                    config.source_identity), ReasonCode.CONFIGURATION_CHANGED)
+        same(_source(options.release_source) == (config.repository, config.api_origin, config.asset_origin,
+                                                 config.source_identity))
     for option, digest in (('public_key', config.public_key_sha256), ('ca_file', config.ca_sha256)):
         if hasattr(options, option):
-            require(sha(_anchor(getattr(options, option))) == digest, ReasonCode.CONFIGURATION_CHANGED)
+            same(sha(_anchor(getattr(options, option))) == digest)
 
 
 def backup_destination(path, installation, policy):
@@ -498,8 +532,12 @@ def current_release(installation, discovery, channel):
         hints.add(hint)
     require(len(hints) == 1, ReasonCode.RUNNING_VERSIONS_UNKNOWN)
     result = discovery.refresh(next(iter(hints)), channel=channel)
-    require(result.complete and result.candidate is not None,
-            result.reason_codes[0] if result.reason_codes else ReasonCode.MANIFEST_UNAVAILABLE)
+    if not (result.complete and result.candidate is not None):
+        reason = result.reason_codes[0] if result.reason_codes else ReasonCode.MANIFEST_UNAVAILABLE
+        # The exact running version is looked up, so a missing pair means that release has none.
+        _need_prerequisite(reason not in (ReasonCode.MANIFEST_UNAVAILABLE, ReasonCode.RELEASE_INCOMPLETE),
+                           NO_SIGNED_MANIFEST, reason)
+        require(False, reason)
     release = result.candidate
     require(release.verification.verified and release.version in hints, ReasonCode.SIGNATURE_REJECTED)
     match_images(installation, release)
@@ -585,16 +623,16 @@ class SetupHost:
     def context(self, options):
         # The registered launcher intentionally has no alternate Docker config
         # field. Refuse rather than enroll a different daemon/auth namespace.
-        require(not os.environ.get('DOCKER_CONFIG'), ReasonCode.OWNERSHIP_UNCONFIRMED)
+        _need_prerequisite(not os.environ.get('DOCKER_CONFIG'), DOCKER_CONFIG_SET)
         selected = getattr(options, 'docker_context', None) or os.environ.get('DOCKER_CONTEXT')
         if selected:
-            require(valid_docker_context(selected), ReasonCode.OWNERSHIP_UNCONFIRMED)
+            _need_prerequisite(valid_docker_context(selected), DOCKER_CONTEXT_INVALID)
             return selected
         # Do not silently replace a DOCKER_HOST-selected daemon with a context.
-        require(not os.environ.get('DOCKER_HOST'), ReasonCode.OWNERSHIP_UNCONFIRMED)
+        _need_prerequisite(not os.environ.get('DOCKER_HOST'), DOCKER_HOST_SET)
         path = os.environ.get('PATH', os.defpath)
         docker = shutil.which('docker', path=path)
-        require(docker is not None, ReasonCode.OWNERSHIP_UNCONFIRMED)
+        _need_prerequisite(docker is not None, DOCKER_MISSING)
         # No forced DOCKER_CONTEXT here: that would make context show always say
         # default rather than read the user's actual configured current context.
         # This fixed local command is bounded and never contacts the daemon.
@@ -602,9 +640,10 @@ class SetupHost:
             result = subprocess.run([docker, 'context', 'show'], capture_output=True, text=True, timeout=15,
                 env={'HOME': str(Path.home()), 'PATH': path}, check=False)
         except (subprocess.SubprocessError, OSError, UnicodeError):
-            require(False, ReasonCode.OWNERSHIP_UNCONFIRMED)
+            _need_prerequisite(False, DOCKER_CONTEXT_UNREADABLE)
         selected = result.stdout.strip()
-        require(result.returncode == 0 and valid_docker_context(selected), ReasonCode.OWNERSHIP_UNCONFIRMED)
+        _need_prerequisite(result.returncode == 0, DOCKER_CONTEXT_UNREADABLE)
+        _need_prerequisite(valid_docker_context(selected), DOCKER_CONTEXT_INVALID)
         return selected
 
     def open(self, store, config, registration=None):
@@ -625,7 +664,7 @@ class SetupHost:
             def which(name):
                 return shutil.which(name, path=launcher.path)
             docker = which('docker')
-            require(docker is not None, ReasonCode.OWNERSHIP_UNCONFIRMED)
+            _need_prerequisite(docker is not None, DOCKER_MISSING)
             compose = resolve_compose_command(supervisor, which=which)
             if os.path.basename(compose[0]) == 'docker':
                 compose = ComposeCommand([docker, '--context', config.docker_context, *compose[1:]], compose.version)

@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection, transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -82,8 +84,8 @@ class CreditCheckUnavailable(Exception):
     503 rather than letting it start, and bill, unchecked."""
 
 
-def credits_per_answer() -> float | None:
-    """What Jev charges for one answer, in credits, or None where Instant
+def credits_per_answer(org=None) -> float | None:
+    """What one answer costs ``org``'s plan, in credits, or None where Instant
     eval isn't billed (off Cloud, or without ee). Every credit figure and
     credit check follows from it. A request reads it once and hands it on.
     On Cloud a billing config that fails to load raises
@@ -91,10 +93,24 @@ def credits_per_answer() -> float | None:
     from tracer.ee_boundary import jev_credits_per_answer
 
     try:
-        return jev_credits_per_answer()
+        try:
+            return jev_credits_per_answer(org)
+        except TypeError:
+            # Older test/OSS adapters may still replace this boundary with a
+            # zero-argument callable.
+            return jev_credits_per_answer()
     except Exception as exc:
         logger.warning("instant_eval_billing_unavailable", exc_info=True)
         raise CreditCheckUnavailable() from exc
+
+
+def credits_per_answer_for_org(org) -> float | None:
+    """Read the organization-aware quote, retaining compatibility with old
+    zero-argument test and OSS integrations that replace the helper."""
+    try:
+        return credits_per_answer(org)
+    except TypeError:
+        return credits_per_answer()
 
 
 def _credits(rows: int, questions: int, rate: float | None) -> float | None:
@@ -164,7 +180,7 @@ def with_primary_evals(tasks):
 def _run_of(task):
     return (
         InstantEvalRun.objects.filter(eval_task=task)
-        .select_related("created_by")
+        .select_related("created_by", "organization")
         .first()
     )
 
@@ -192,6 +208,10 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
     ]
     questions = [_question(c) for c in ordered]
     unit = _unit_of(task, run, params)
+    status = _status(task, run)
+    live = status in ACTIVE or (
+        status in (EvalTaskStatus.PAUSED, "cancelled") and _has_in_flight(task)
+    )
     view = summary_service.RunView(
         task_id=str(task.id),
         row_type=rows_service.ROW_TYPE.get(unit, "traces"),
@@ -206,7 +226,9 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         # told complete from the users it asked for.
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
-        live=_status(task, run) in ACTIVE,
+        run_created=run_stamp(run) if run else "",
+        live=live,
+        project_id=str(task.project_id),
     )
     return view, questions
 
@@ -264,7 +286,10 @@ def _workflow_gone(task) -> bool:
 
 def _run_time(run, progress: dict, running: bool) -> dict:
     """Active time (a minute per minute in which answers landed) and idle
-    time (the rest of the wall time since the run started)."""
+    time (the rest of the wall time since the run started). ``running`` is
+    whether the run still has answers to give: one whose every row is
+    answered counts to its last answer, as it will once the server has
+    closed it, not to now."""
     if not progress.get("active_minutes") or not run.created_at:
         return {"active_s": None, "idle_s": None}
     end_ms = time.time() * 1000 if running else (progress["last_ms"] or 0)
@@ -279,6 +304,18 @@ _ROW_COLUMN = {
     "spans": "observation_span_id",
     "sessions": "trace_session_id",
 }
+
+
+def _has_in_flight(task) -> bool:
+    """Whether any eval entry for ``task`` is still in flight."""
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.RUNNING,
+        deleted=False,
+        updated_at__gte=timezone.now() - timedelta(seconds=IN_FLIGHT_S),
+    ).exists()
 
 
 def _in_flight(task, row_type: str | None = None) -> int:
@@ -383,12 +420,24 @@ def _stalled(task, status: str, data: dict, progress: dict) -> bool:
     return now_ms - quiet_since > STALL_AFTER_S * 1000 and _workflow_gone(task)
 
 
+def run_stamp(run) -> str:
+    """When ``run`` was created, to the microsecond. What is counted and kept
+    for a run (its summary, its splits, its rows' span and users) is kept
+    under its task, its answers version and this. A run deleted and asked
+    again under the same task id (the demo seed writes the same ids on every
+    reseed) starts its answers version over, and would otherwise be read
+    with the counts kept for the run before it, whatever its own rows give."""
+    created = run.created_at
+    return created.isoformat() if created else ""
+
+
 def _summary_key(task, run, status: str, view) -> str:
     raw = (
-        f"{task.id}:{status}:{run.answers_version}:{view.unit}:"
+        f"{task.id}:{status}:{run.answers_version}:{run_stamp(run)}:{view.unit}:"
         f"{','.join(view.config_ids)}:{view.tz.key}"
     )
-    return "ie-summary:v10:" + hashlib.sha1(raw.encode()).hexdigest()
+    # v12: kept under the run's creation as well.
+    return "ie-summary:v12:" + hashlib.sha1(raw.encode()).hexdigest()
 
 
 def _summary_payload(task, run, view, questions, price: float | None) -> dict:
@@ -439,6 +488,12 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
         rate = progress["settled_entries"] / ncfg / minutes
     pending = data["pending"]
     eta = int(pending / rate * 60) if running and rate and pending else None
+    # Every row answered while the task still closes (seconds, or a minute
+    # on a busy server): the time it took is final, rather than climbing with
+    # the clock until the close and falling back to the last answer.
+    answering = running and bool(
+        pending or data["preparing"] or not progress["last_ms"]
+    )
     finished = (
         _iso(datetime.fromtimestamp(progress["last_ms"] / 1000, tz=UTC))
         if not running and progress["last_ms"]
@@ -454,13 +509,30 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     next_size = (
         min(remaining, run.sample_size or DEFAULT_SAMPLE, under_cap) if is_sample else 0
     )
+    # A topic's run asked about the topic, not its ids: the reference is
+    # echoed instead of up to a run's rows of ids on every read.
+    topic = (task.filters or {}).get("instant_topic")
+    if not isinstance(topic, dict):
+        topic = None
+    # Where the question came from (its way back, its split by version and
+    # what it checks), as the start kept it.
+    origin = (task.filters or {}).get("instant_origin")
+    if not isinstance(origin, dict):
+        origin = None
+    asked_ids: list[str] | None = None
+    if topic is None:
+        asked_ids = (
+            (task.filters or {}).get("instant_ids")
+            or _task_ids(task, view.unit)
+            or None
+        )
     return {
         "status": status,
         "unit": view.unit,
         **data,
         "started_at": _iso(run.created_at),
         "finished_at": finished,
-        **_run_time(run, progress, running),
+        **_run_time(run, progress, answering),
         "rate_per_min": round(rate, 1) if rate else None,
         "eta_s": eta,
         "created_by": _person(run.created_by),
@@ -505,9 +577,9 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "label": run.label,
             "search": run.search or None,
             "sample_size": run.sample_size,
-            "ids": (task.filters or {}).get("instant_ids")
-            or _task_ids(task, view.unit)
-            or None,
+            "ids": asked_ids,
+            "topic": topic,
+            "origin": origin,
         },
         "questions": questions,
     }
@@ -517,29 +589,78 @@ def _checked_key(run) -> str:
     return f"ie-answers-checked:{run.eval_task_id}:{run.answers_version}"
 
 
-def compute_summary(task, run, view, questions, price: float | None) -> dict:
-    """Count a run, copying its answers over first if they weren't recorded
-    as they landed (or, once it has finished, if any were missed), and keep
-    the result: for a day once the run has finished."""
+def _sync_before_count(task, run) -> None:
+    """Copy a run's answers over first if they weren't recorded as they
+    landed (or, once it has finished, if any were missed)."""
     from tracer.services.instant_eval_answers import ensure_synced
 
     status = _status(task, run)
     # Comparing a finished run's answers with the eval logger counts every
     # entry, so it is done once per answers version, not once per time zone.
-    check = status in TERMINAL and not cache.get(_checked_key(run))
+    check = (
+        status in TERMINAL or (status == "cancelled" and not _has_in_flight(task))
+    ) and not cache.get(_checked_key(run))
     ensure_synced(run, check=check)
     if check:
         cache.set(_checked_key(run), 1, ANSWERS_CHECKED_TTL)
-    payload = _summary_payload(task, run, view, questions, price)
-    finished = payload["status"] not in (*ACTIVE, STALLED, PAUSING)
+
+
+def summary_finished(status: str) -> bool:
+    """Whether a summary counted in ``status`` stays right until the run's
+    answers version moves: not while answers may still land."""
+    return status not in (*ACTIVE, STALLED, PAUSING)
+
+
+def _keep_summary(task, run, view, payload) -> float:
+    """Keep a counted summary; returns when it was counted."""
+    at = time.time()
+    finished = summary_finished(payload["status"]) and not getattr(view, "live", False)
     cache.set(
         _summary_key(task, run, payload["status"], view),
-        {"payload": payload, "at": time.time()},
+        {"payload": payload, "at": at},
         # A finished run never changes until something bumps its answers
-        # version; a live or stalled one is counted again shortly.
+        # version; a live, stalled or draining run is counted again shortly.
         FINISHED_SUMMARY_TTL if finished else 60,
     )
+    return at
+
+
+def compute_summary(task, run, view, questions, price: float | None) -> dict:
+    """Count a run, copying its answers over first if they weren't recorded
+    as they landed (or, once it has finished, if any were missed), and keep
+    the result: for a day once the run has finished."""
+    _sync_before_count(task, run)
+    payload = _summary_payload(task, run, view, questions, price)
+    _keep_summary(task, run, view, payload)
     return payload
+
+
+@contextmanager
+def _one_snapshot():
+    """Every read inside sees the same rows and answers: one transaction at
+    REPEATABLE READ, or the caller's own transaction."""
+    if connection.in_atomic_block:
+        # Its isolation can't change after its first statement.
+        yield
+        return
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield
+
+
+def compute_split(
+    task, run, view, questions, price: float | None, split, *, versions: bool
+) -> tuple[dict, dict, float]:
+    """``compute_summary`` and the run's answers split by ``split``, both
+    counted from one snapshot of its rows and answers: ``(summary, split,
+    when the summary was counted)``. The summary is kept as
+    ``compute_summary`` keeps it."""
+    _sync_before_count(task, run)
+    with _one_snapshot():
+        payload = _summary_payload(task, run, view, questions, price)
+        found = summary_service.split_summary(view, split, versions=versions)
+    return payload, found, _keep_summary(task, run, view, payload)
 
 
 def prewarm_summary(task_id) -> None:
@@ -550,4 +671,10 @@ def prewarm_summary(task_id) -> None:
     if run is None:
         return
     view, questions = _view(task, run, {"tz": run.last_tz or "UTC"})
-    compute_summary(task, run, view, questions, credits_per_answer())
+    compute_summary(
+        task,
+        run,
+        view,
+        questions,
+        credits_per_answer_for_org(run.organization),
+    )

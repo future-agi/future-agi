@@ -8,6 +8,8 @@ import path from "node:path";
 import {
   consolePolicies,
   CSP_REPORT_PATH,
+  LEGACY_CSP_REPORT_PATH,
+  previewDocumentPolicy,
   resolveStaticFile,
 } from "../src/console-origin.mjs";
 import { loadConfig } from "../src/policy.mjs";
@@ -95,7 +97,7 @@ async function consoleGateway(t, gatewayOptions = {}) {
     config,
     log: (line) => lines.push(line),
   });
-  return { ...started, lines };
+  return { ...started, lines, staticDir: config.consoleOrigin.staticDir };
 }
 
 test("Console documents carry the strict CSP framed only by Future AGI, and the security headers", async (t) => {
@@ -114,11 +116,12 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
     const csp = response.headers.get("content-security-policy");
     for (const directive of [
       "default-src 'self'",
-      "script-src 'self'",
+      "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
       "object-src 'none'",
       "base-uri 'none'",
       `frame-ancestors ${FA}`,
-      "connect-src 'self'",
+      "connect-src 'self' https://api.stripe.com",
       `report-uri ${CSP_REPORT_PATH}`,
     ]) {
       assert.ok(
@@ -126,7 +129,14 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
         `${route}: ${directive} missing from ${csp}`,
       );
     }
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|\*/);
+    assert.doesNotMatch(
+      csp.replaceAll("https://*.js.stripe.com", ""),
+      /unsafe-inline|unsafe-eval|\*/,
+    );
+    assert.equal(
+      response.headers.get("permissions-policy"),
+      'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()',
+    );
     assert.equal(
       response.headers.get("content-security-policy-report-only"),
       `require-trusted-types-for 'script'; report-uri ${CSP_REPORT_PATH}`,
@@ -152,6 +162,94 @@ test("Console documents carry the strict CSP framed only by Future AGI, and the 
   assert.equal(
     (await fetch(`${consoleBase}/omega/console/assets/missing.js`)).status,
     404,
+  );
+});
+
+test("only the preview document of the build has the rules of a page an agent made, and the Console may frame it", async (t) => {
+  const { consoleBase, staticDir } = await consoleGateway(t);
+  const ask = (route, method = "GET") =>
+    fetch(`${consoleBase}${route}`, { method, headers: { accept: "text/html" } });
+  const rules = (response) =>
+    response.headers.get("content-security-policy").split("; ");
+  const address = "/omega/console/sealed-page.html";
+
+  // A build without the file is answered with the Console, which keeps the Console's rules.
+  const without = await ask(address);
+  assert.match(await without.text(), /<title>Console<\/title>/);
+  assert.ok(rules(without).includes("style-src 'self'"));
+  assert.ok(rules(without).includes(`frame-ancestors ${FA}`));
+
+  fs.writeFileSync(
+    path.join(staticDir, "omega", "console", "sealed-page.html"),
+    "<!doctype html><title>Preview</title>",
+  );
+  for (const method of ["GET", "HEAD"]) {
+    const response = await ask(address, method);
+    assert.equal(response.status, 200, method);
+    assert.equal(
+      response.headers.get("content-type"),
+      "text/html; charset=utf-8",
+    );
+    assert.equal(
+      response.headers.get("content-security-policy-report-only"),
+      null,
+    );
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    const policy = new Map(
+      rules(response).map((rule) => {
+        const [name, ...values] = rule.split(" ");
+        return [name, values.join(" ")];
+      }),
+    );
+    assert.equal(policy.get("frame-ancestors"), `'self' ${FA}`);
+    assert.equal(
+      policy.get("sandbox"),
+      "allow-scripts allow-forms allow-modals",
+    );
+    // What a page brings with it may show; nothing in it names an address, and no request reports.
+    for (const [name, value] of policy) {
+      if (name === "frame-ancestors" || name === "sandbox") continue;
+      for (const source of value.split(" "))
+        assert.ok(
+          ["'none'", "'unsafe-inline'", "data:", "blob:"].includes(source),
+          `${name} ${source}`,
+        );
+    }
+    for (const name of [
+      "default-src",
+      "connect-src",
+      "frame-src",
+      "child-src",
+      "worker-src",
+      "object-src",
+      "base-uri",
+      "form-action",
+    ])
+      assert.equal(policy.get(name), "'none'", name);
+  }
+  // Every other document of the build is as strict as before.
+  for (const route of [
+    "/omega/console/",
+    "/omega/console/console.html",
+    "/omega/console/chat/sealed-page.html",
+    "/omega/console/sealed-page",
+  ]) {
+    const response = await ask(route);
+    assert.match(await response.text(), /<title>Console<\/title>/, route);
+    assert.ok(
+      rules(response).includes(
+        "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
+      ),
+      route,
+    );
+    assert.ok(rules(response).includes("style-src 'self'"), route);
+    assert.ok(rules(response).includes(`frame-ancestors ${FA}`), route);
+  }
+  assert.doesNotMatch(
+    previewDocumentPolicy({ frameAncestors: [FA] }),
+    /allow-same-origin|allow-top-navigation|allow-popups|allow-downloads|report-uri/,
   );
 });
 
@@ -425,6 +523,32 @@ test("Trusted Types move into the enforced policy when asked", () => {
   assert.equal(policies.reportOnly, null);
 });
 
+test("Console CSP and Permissions-Policy allow only pinned Stripe Elements origins", () => {
+  const policies = consolePolicies({ frameAncestors: [FA] });
+  const directives = new Map(
+    policies.enforced.split("; ").map((entry) => {
+      const [name, ...rest] = entry.split(" ");
+      return [name, rest];
+    }),
+  );
+  assert.deepEqual(directives.get("script-src"), [
+    "'self'",
+    "https://js.stripe.com",
+    "https://*.js.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("frame-src"), [
+    "'self'",
+    "https://js.stripe.com",
+    "https://hooks.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("connect-src"), [
+    "'self'",
+    "https://api.stripe.com",
+  ]);
+  assert.deepEqual(directives.get("object-src"), ["'none'"]);
+  assert.deepEqual(directives.get("form-action"), ["'none'"]);
+});
+
 test("static paths cannot leave the build: traversal, encoded dots and symlinks are refused", async (t) => {
   const { consoleBase } = await consoleGateway(t);
   for (const route of [
@@ -568,6 +692,63 @@ test("CSP reports are accepted, reduced to directive and blocked origin, and log
     body: "x".repeat(20_000),
   });
   assert.equal(oversized.status, 204);
+});
+
+test("CSP report sink is routed under /omega/console and keeps the legacy root path working", async (t) => {
+  assert.equal(CSP_REPORT_PATH, "/omega/console/__omega/csp-report");
+  assert.equal(LEGACY_CSP_REPORT_PATH, "/__omega/csp-report");
+  const { base, consoleBase, lines } = await consoleGateway(t);
+
+  const doc = await fetch(`${consoleBase}/omega/console/`, {
+    headers: { accept: "text/html" },
+  });
+  assert.equal(doc.status, 200);
+  assert.ok(
+    doc.headers
+      .get("content-security-policy")
+      ?.split("; ")
+      .includes("report-uri /omega/console/__omega/csp-report"),
+  );
+  assert.equal(
+    doc.headers.get("content-security-policy-report-only"),
+    "require-trusted-types-for 'script'; report-uri /omega/console/__omega/csp-report",
+  );
+
+  for (const [index, reportPath] of [
+    CSP_REPORT_PATH,
+    LEGACY_CSP_REPORT_PATH,
+  ].entries()) {
+    const response = await fetch(`${consoleBase}${reportPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/csp-report" },
+      body: JSON.stringify({
+        "csp-report": {
+          "violated-directive": `script-src-${index}`,
+          "blocked-uri": `https://blocked-${index}.example/app.js?secret=1`,
+        },
+      }),
+    });
+    assert.equal(response.status, 204, reportPath);
+    // Non-POST requests to the report sink must never fall back to the SPA document.
+    for (const method of ["GET", "HEAD"]) {
+      const nonPost = await rawRequest(consoleBase, method, reportPath, "text/html");
+      assert.equal(nonPost.status, 404, `${method} ${reportPath}`);
+    }
+    // App listener never exposes the Console CSP report sink.
+    const onApp = await fetch(`${base}${reportPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/csp-report" },
+      body: "{}",
+    });
+    assert.equal(onApp.status, 404, `app POST ${reportPath}`);
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const reasons = lines
+    .filter((record) => record.route === CSP_REPORT_PATH)
+    .map((record) => record.reason);
+  assert.ok(reasons.includes("csp:script-src-0:https://blocked-0.example:enforce"));
+  assert.ok(reasons.includes("csp:script-src-1:https://blocked-1.example:enforce"));
 });
 
 test("flat dist-embed build serves /omega/console/ via console.html and resolves /omega/console/assets/*", async (t) => {

@@ -1,3 +1,4 @@
+import { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { isGatewayControlHidden } from "src/sections/gateway/shell/page-status";
@@ -82,9 +83,13 @@ function isLedgerUnavailable(error) {
 export function useCentralBilling({ enabled = true } = {}) {
   const { isCloud, isLoading: modeLoading } = useDeploymentMode();
   const { user } = useAuthContext();
+  const hasManagedCreditsEndpoint = Boolean(
+    endpoints?.gateway?.managedCredits,
+  );
   const askLedger =
     enabled &&
     !CREDITS_HIDDEN &&
+    hasManagedCreditsEndpoint &&
     ["Owner", "Admin"].includes(user?.organization_role);
   const credits = useGatewayCreditSummary({ enabled: askLedger });
   const ledgerUnavailable =
@@ -104,6 +109,9 @@ export function useCentralBilling({ enabled = true } = {}) {
     credits: creditsAvailable ? credits.data : null,
     creditsAvailable,
     platformWalletAvailable,
+    // The summary of any wallet Billing shows, also before the organization
+    // opts in to managed models (`credits` is null until then).
+    wallet: platformWalletAvailable ? credits.data : null,
     creditsError,
     retryCredits: credits.refetch,
     creditsRetrying: credits.isFetching,

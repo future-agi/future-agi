@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "workiva"
-version: "1.0.0"
+version: "1.0.1"
 name: "Workiva"
 description: "Connected cloud platform for SEC 10-K/Q XBRL reporting, CSRD ESG disclosures, and SOX controls."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.workiva.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.workiva.com/"

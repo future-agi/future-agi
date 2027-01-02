@@ -531,7 +531,12 @@ it("L147 a failed replacement send supplies no answer or diagnostics", async () 
   );
   const previous = await rejection(api.list());
   const replacement = await rejection(api.list());
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(
+    fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+  ).toHaveLength(2);
+  for (const [url, init] of fetchImpl.mock.calls) {
+    if (url === "/omega/api/healthz") expect(init?.redirect).toBe("manual");
+  }
   expect(replacement.sandboxesFacts).toStrictEqual(
     facts("list", null, {
       origin: "transport",
@@ -552,6 +557,7 @@ const mintError = (code, status, state = "unavailable", extra = {}) =>
 
 it.each([
   ["signed-out", mintError("session_ended", 401, "signed-out"), null],
+  ["session-refused", mintError("support_session", 403, "refused"), null],
   ["session-unavailable", mintError("session_exchange_unavailable", 503), null],
   ["network", mintError("session_exchange_unavailable", null), null],
   [
@@ -571,7 +577,12 @@ it.each([
       mintAssertion: vi.fn().mockRejectedValue(mintFailure),
     });
     const error = await rejection(api.settings());
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(
+      fetchImpl.mock.calls.filter(([url]) => url !== "/omega/api/healthz"),
+    ).toEqual([]);
+    for (const [, init] of fetchImpl.mock.calls) {
+      expect(init?.redirect).toBe("manual");
+    }
     expect(error).toMatchObject({
       status: mintFailure.status,
       code: mintFailure.code,
@@ -599,6 +610,31 @@ it.each([
     );
   },
 );
+
+it("BS-RESOLVER-FROZEN discards an earlier real 503 when the next key needs a recent sign-in check", async () => {
+  const { api, fetchImpl } = setup(
+    async () =>
+      json(
+        503,
+        { code: "verification_unavailable", message: UPGRADE_ALIAS },
+        { "retry-after": "0" },
+      ),
+    {
+      mintAssertion: vi
+        .fn()
+        .mockImplementationOnce(mint)
+        .mockRejectedValueOnce(mintError("session_ended", 401, "signed-out")),
+    },
+  );
+  const error = await rejection(api.list());
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(error.sandboxesFacts).toStrictEqual(
+    facts("list", null, {
+      origin: "session",
+      failure: failure("signed-out"),
+    }),
+  );
+});
 
 it("BS-RESOLVER-FROZEN discards an earlier real 503 when remint fails with the same status", async () => {
   const mintAssertion = vi

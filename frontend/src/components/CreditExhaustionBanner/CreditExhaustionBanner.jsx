@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Alert, AlertTitle, Button, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useCanManageBilling } from "src/hooks/use-can-manage-billing";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
 /**
@@ -26,17 +27,22 @@ export const CreditExhaustionBanner = ({
   sx = {},
 }) => {
   const { isCloud } = useDeploymentMode();
+  const canManageBilling = useCanManageBilling();
   if (!error || !isCloud) return null;
 
-  const ctaText = error.upgradeCta?.text || "Upgrade your plan";
-  const title =
-    error.errorCode === "BUDGET_PAUSED"
-      ? "Usage paused by budget"
-      : error.errorCode === "PAYMENT_REQUIRED"
-        ? "Payment required"
-        : error.dimension === "ai_credits"
-          ? "Credits exhausted"
-          : "Usage limit reached";
+  // A higher plan does not lift a budget. The message says who can raise it, so
+  // whoever may not open Billing gets no button that ends there.
+  const isBudget = error.errorCode === "BUDGET_PAUSED";
+  const ctaText = isBudget
+    ? "Manage budgets"
+    : error.upgradeCta?.text || "Upgrade your plan";
+  const title = isBudget
+    ? "Usage paused by budget"
+    : error.errorCode === "PAYMENT_REQUIRED"
+      ? "Payment required"
+      : error.dimension === "ai_credits"
+        ? "Credits exhausted"
+        : "Usage limit reached";
 
   return (
     <Alert
@@ -44,20 +50,22 @@ export const CreditExhaustionBanner = ({
       icon={
         <Iconify
           icon="solar:wallet-money-bold"
-          sx={{ width: 20, height: 20 }}
+          sx={{ width: 18, height: 18 }}
         />
       }
       onClose={onDismiss}
       action={
-        <Button
-          size="small"
-          variant="outlined"
-          color="warning"
-          onClick={onUpgrade}
-          sx={{ whiteSpace: "nowrap" }}
-        >
-          {ctaText}
-        </Button>
+        (!isBudget || canManageBilling) && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="warning"
+            onClick={onUpgrade}
+            sx={{ whiteSpace: "nowrap" }}
+          >
+            {ctaText}
+          </Button>
+        )
       }
       sx={{
         "& .MuiAlert-action": {

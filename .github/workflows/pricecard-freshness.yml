@@ -1,0 +1,40 @@
+# Daily: does every bundled gateway price card still have at least 60 days
+# before the 90-day stale cutoff (sources.StaleAfter)? A card that goes stale
+# drops its models from managed routing, and the PR gate in
+# agentcc-gateway-ci.yml only runs when someone opens a pull request. This
+# job runs the same rolling 60-day gate on a clock, so an aging card fails CI
+# even when no pull request touches the gateway.
+#
+# To fix a failure: re-verify the card's prices against its source_url, then
+# update its as_of (and each row's price_certification) in
+# agentcc-gateway/internal/catalog/pricecards/.
+name: Gateway price card freshness
+
+on:
+  schedule:
+    - cron: "23 5 * * *" # Daily 05:23 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/pricecard-freshness.yml"
+      - "agentcc-gateway/internal/catalog/pricecards/**"
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    name: Rolling 60-day price card gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Run the rolling 60-day freshness gate
+        working-directory: agentcc-gateway
+        run: go test ./internal/catalog/sources/ -run '^TestBundledAnthropicDirectCardRolling60DayCIGate$' -count=1 -v

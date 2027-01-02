@@ -68,6 +68,11 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
         /Embeddings \(\/v1\/embeddings\), images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Limits set in the configuration's JSON for a team, key, user, model or provider also count embeddings, and with a limit of users every route reads the user from the header/,
+      ),
+    ).toBeInTheDocument();
     // The old copy claimed every request of the organization.
     expect(
       screen.queryByText(/All of this organization's requests/),
@@ -118,14 +123,11 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
         /Each end user's requests from every key of the organization, counted separately/,
       ),
     ).toBeInTheDocument();
+    // The header names the user on chat completions only
+    // (r7_limits_routes_test.go TestR7RoutesPerUserRPM).
     expect(
       screen.getByText(
-        /On chat completions the user is x-agentcc-user-id \(or metadata\.agent\.user_id\), else the body's user field/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /on completions and Responses it is the body's user field/,
+        /On chat completions the user is x-agentcc-user-id \(or metadata\.agent\.user_id\), else the body's user field; on completions and Responses it is the body's user field/,
       ),
     ).toBeInTheDocument();
     expect(
@@ -142,9 +144,28 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
   it("says how tokens are counted and how a refusal reads", () => {
     render(<RateLimitingConfigTab rateLimiting={enabled} onChange={vi.fn()} />);
 
+    // Token limits act on what was used (TestATokenLimitActsOnWhatWasUsed).
     expect(
       screen.getByText(
-        /A request is let through while this minute's tokens are under the limit/,
+        /A request is let through while this minute's tokens are under the limit, whatever its size, and the tokens it used are counted when it finishes/,
+      ),
+    ).toBeInTheDocument();
+    // The estimate must fit before the request runs only when that is chosen.
+    expect(
+      screen.getByText(
+        /When output tokens assumed per request is set, a request is let through only when its estimate fits in what is left of this minute's token limit/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Empty or 0 = none: token limits count what requests used, and refuse none for its size/,
+      ),
+    ).toBeInTheDocument();
+    // A request whose estimate alone is over a token limit is refused for
+    // good, with no Retry-After (multiscope strict TPM tests).
+    expect(
+      screen.getByText(
+        /A request whose estimate alone is larger than a token limit can never fit: it is refused at once, with no Retry-After, and retrying it does not help/,
       ),
     ).toBeInTheDocument();
     // The refusal's shape depends on the route's API
@@ -216,24 +237,33 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
       <RateLimitingConfigTab rateLimiting={enabled} onChange={onChange} />,
     );
 
-    fireEvent.change(screen.getByLabelText("Tokens per Minute (TPM)"), {
+    fireEvent.change(screen.getByLabelText("Tokens per minute (TPM)"), {
       target: { value: "5000" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, global_tpm: 5000 });
 
-    fireEvent.change(screen.getByLabelText("RPM per User"), {
+    fireEvent.change(screen.getByLabelText("RPM per user"), {
       target: { value: "3" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_user_rpm: 3 });
 
-    fireEvent.change(screen.getByLabelText("TPM per Key"), {
+    fireEvent.change(screen.getByLabelText("TPM per key"), {
       target: { value: "700" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_key_tpm: 700 });
 
-    fireEvent.change(screen.getByLabelText("RPM per Model"), {
+    fireEvent.change(screen.getByLabelText("RPM per model"), {
       target: { value: "9" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_model_rpm: 9 });
+
+    fireEvent.change(
+      screen.getByLabelText("Output tokens assumed per request"),
+      { target: { value: "512" } },
+    );
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...enabled,
+      default_output_tokens: 512,
+    });
   });
 });

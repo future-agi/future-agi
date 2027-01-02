@@ -172,7 +172,7 @@ const FeatureGateOverlay = ({
                   px: 1,
                   py: 0.25,
                   borderRadius: "4px",
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   letterSpacing: 0,
                   textTransform: "none",
@@ -223,7 +223,7 @@ const FeatureGateOverlay = ({
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "primary.main",
                         bgcolor: alpha(theme.palette.primary.main, 0.1),
@@ -288,7 +288,7 @@ const FeatureGateOverlay = ({
               >
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled", flexShrink: 0, mt: "2px" }}
                 />
                 <Typography variant="caption" color="text.disabled">

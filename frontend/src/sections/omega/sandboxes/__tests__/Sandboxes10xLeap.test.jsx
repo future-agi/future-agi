@@ -39,10 +39,11 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
   ...(await importOriginal()),
   useOmegaSession: () => session,
 }));
+const deployment = vi.hoisted(() => ({ display_mode: "oss", features: {} }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useCapabilities: () => ({
-    data: { display_mode: "oss", features: {} },
+    data: deployment,
     isLoading: false,
     isError: false,
   }),
@@ -54,6 +55,7 @@ const { default: SandboxesListPage } = await import("../SandboxesListPage");
 const ID = "sbx_0123456789abcdef01234567";
 
 beforeEach(() => {
+  deployment.display_mode = "oss";
   Object.assign(session, {
     state: "ready",
     code: null,
@@ -65,16 +67,22 @@ beforeEach(() => {
 
 describe("Transparent sandbox pricing & competitor savings", () => {
   it("matches sealed omega-ee rates and calculates exact savings vs Modal & E2B/Daytona", () => {
-    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
-    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
-    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.156, 6);
+    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.0014);
+    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.0011);
+    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.0072, 6);
+
+    expect(hourlyComputeUsd(4, 8192)).toBeCloseTo(0.0144, 6);
+    expect(hourlyComputeUsd(4, 8192, "performance")).toBeCloseTo(0.034, 6);
+    const perf = compareSandboxRates(2, 4096, "performance");
+    expect(perf.omegaHourly).toBeCloseTo(0.017, 6);
+    expect(perf.savingsVsModalPct).toBe(92.9);
 
     const cmp = compareSandboxRates(2, 4096);
-    expect(cmp.omegaHourly).toBeCloseTo(0.156, 6);
+    expect(cmp.omegaHourly).toBeCloseTo(0.0072, 6);
     expect(cmp.modalHourly).toBeCloseTo(0.238, 6);
     expect(cmp.e2bDaytonaHourly).toBeCloseTo(0.1656, 6);
-    expect(cmp.savingsVsModalPct).toBeCloseTo(34.5, 1);
-    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(5.8, 1);
+    expect(cmp.savingsVsModalPct).toBeCloseTo(97, 1);
+    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(95.7, 1);
     expect(formatUsd(0)).toBe("$0.00");
     expect(formatUsd(0.0004)).toBe("$0.0004");
   });
@@ -97,7 +105,7 @@ describe("Transparent sandbox pricing & competitor savings", () => {
       Date.now(),
     );
     expect(active.accruing).toBe(true);
-    expect(active.accruedUsd).toBeGreaterThanOrEqual(0.155);
+    expect(active.accruedUsd).toBeCloseTo(0.0072, 6);
   });
 });
 
@@ -240,11 +248,12 @@ describe("omega.channel.v1 binary PTY protocol client", () => {
 describe("Sandboxes 10x Leap UI integration", () => {
 
   it("shows live pricing badge & persistent volume toggle in CreateSandboxDrawer", async () => {
+    deployment.display_mode = "cloud";
     const api = fakeApi();
     renderSandboxes(
       <CreateSandboxDrawer
         open
-        caps={CAPS}
+        caps={{ ...CAPS, volumes: true }}
         onClose={vi.fn()}
         onCreated={vi.fn()}
       />,
@@ -292,7 +301,7 @@ describe("Sandboxes 10x Leap UI integration", () => {
     );
   });
 
-  it("renders isolation posture, live metrics, accrued cost, preview ports, and one-click Fork", async () => {
+  it("renders isolation posture, live metrics, preview ports, and one-click Fork", async () => {
     const api = fakeApi({
       list: vi.fn(async () => ({
         sandboxes: [sandboxView()],
@@ -329,11 +338,16 @@ describe("Sandboxes 10x Leap UI integration", () => {
       await screen.findByTestId("overview-isolation-posture"),
     ).toBeInTheDocument();
     expect(await screen.findByTestId("metrics-cpu")).toHaveTextContent("18.5%");
-    expect(screen.getByTestId("sandbox-accrued-cost")).toBeInTheDocument();
 
     const mintBtn = await screen.findByTestId("mint-preview-web");
     fireEvent.click(mintBtn);
     expect(await screen.findByText("Open preview")).toBeInTheDocument();
+    // Session replay keeps only an empty box for the preview link.
+    expect(
+      screen
+        .getByText("Open preview")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("sandbox-fork"));
     await waitFor(() =>

@@ -10,7 +10,13 @@ import { apiFilterHasValue } from "src/sections/annotations/queues/utils/filter-
 
 // Helper function to format y-axis values with proper precision
 const formatYAxisValue = (value, money = false) => {
-  if (money) return formatExactMoney(value, { prefix: "" });
+  if (money)
+    return formatExactMoney(
+      typeof value === "number" && Number.isFinite(value)
+        ? Number(value.toPrecision(12))
+        : value,
+      { prefix: "" },
+    );
   if (value == null) return "0.00";
 
   const absValue = Math.abs(value);
@@ -109,6 +115,8 @@ export const normalizeAlertDetail = (detail = {}) => ({
     detail?.webhookConfigured ?? detail?.webhook_configured ?? false,
   pagerdutyConfigured:
     detail?.pagerdutyConfigured ?? detail?.pagerduty_configured ?? false,
+  dynatraceConfigured:
+    detail?.dynatraceConfigured ?? detail?.dynatrace_configured ?? false,
   slackNotes: detail?.slackNotes ?? detail?.slack_notes,
   isMute: detail?.isMute ?? detail?.is_mute ?? false,
   filters: normalizeAlertFilters(detail?.filters),
@@ -122,26 +130,60 @@ const sameAddresses = (a = [], b = []) => {
   return _.isEqual(norm(a), norm(b));
 };
 
-// The notification fields of an alert save. An edit sends the email
-// recipients only when the editor changed them: an alert email's Unsubscribe
-// link removes that address on the server, and resending the list the form
-// loaded would quietly add it back.
+// The fields that hold each destination the form can show.
+const CHANNEL_FIELDS = {
+  slack: ["slack_webhook_url", "slack_notes"],
+  webhook: ["webhook_url"],
+  pagerduty: ["pagerduty_routing_key"],
+  dynatrace: ["dynatrace_environment_url", "dynatrace_api_token"],
+};
+
+// The notification fields of an alert save: the chosen channel's, and an empty
+// value for every other one, so an alert sends to one place only. An alert made
+// through the API can send to several, of which the form shows one: an edit
+// that keeps that one sends nothing about the others, which stay as they are.
+// An edit sends the email recipients only when the editor changed them: an
+// alert email's Unsubscribe link removes that address on the server, and
+// resending the list the form loaded would quietly add it back.
+//
+// A saved PagerDuty key or Dynatrace token is never loaded into the form. Its
+// field left empty is left out here, and the server keeps the saved one (or
+// copies it, for a duplicate).
 export const notificationPayload = (notification, loaded, isUpdate) => {
-  const isSlack = notification?.method === "slack";
-  const isWebhook = notification?.method === "webhook";
+  const { method, slack, webhook, pagerduty, dynatrace } = notification ?? {};
+  const isEmail = !CHANNEL_FIELDS[method];
   const payload = {
-    notification_emails:
-      !isSlack && !isWebhook ? notification?.emails ?? [] : [],
-    slack_webhook_url: isSlack ? notification?.slack?.webhookUrl ?? "" : "",
-    slack_notes: isSlack ? notification?.slack?.notes ?? "" : "",
-    webhook_url: isWebhook ? notification?.webhook?.url ?? "" : "",
+    notification_emails: isEmail ? notification?.emails ?? [] : [],
+    slack_webhook_url: method === "slack" ? slack?.webhookUrl ?? "" : "",
+    slack_notes: method === "slack" ? slack?.notes ?? "" : "",
+    webhook_url: method === "webhook" ? webhook?.url ?? "" : "",
+    pagerduty_routing_key:
+      method === "pagerduty" ? pagerduty?.routingKey?.trim() ?? "" : "",
+    dynatrace_environment_url:
+      method === "dynatrace" ? dynatrace?.environmentUrl?.trim() ?? "" : "",
+    dynatrace_api_token:
+      method === "dynatrace" ? dynatrace?.apiToken?.trim() ?? "" : "",
   };
-  const emailsUnchanged =
-    !isSlack &&
-    !isWebhook &&
-    loaded?.method === notification?.method &&
-    sameAddresses(notification?.emails, loaded?.emails);
-  if (isUpdate && emailsUnchanged) delete payload.notification_emails;
+  if (
+    method === "pagerduty" &&
+    pagerduty?.configured &&
+    !payload.pagerduty_routing_key
+  ) {
+    delete payload.pagerduty_routing_key;
+  }
+  if (
+    method === "dynatrace" &&
+    dynatrace?.configured &&
+    !payload.dynatrace_api_token
+  ) {
+    delete payload.dynatrace_api_token;
+  }
+  if (!isUpdate || loaded?.method !== method) return payload;
+  // The form opens an alert by email only when it has no other destination.
+  if (!isEmail) return _.pick(payload, CHANNEL_FIELDS[method]);
+  if (sameAddresses(notification?.emails, loaded?.emails)) {
+    delete payload.notification_emails;
+  }
   return payload;
 };
 
@@ -219,7 +261,8 @@ export const alertTypes = [
   // },
 ];
 
-// Who gave a feedback score. "all" sends no source filter.
+// Who gave a feedback score, as the server stores it (ScoreSource). "all"
+// sends no source filter.
 export const scoreSourceOptions = [
   { label: "All sources", value: "all" },
   { label: "Human annotators", value: "human" },
@@ -232,6 +275,24 @@ export const scoreSourceOptions = [
 // The source filter a feedback score alert saves, from the form's value.
 export const scoreSourceFilter = (scoreSource) =>
   scoreSource && scoreSource !== "all" ? { score_source: scoreSource } : {};
+
+// What the number of a feedback score alert counts, beside its levels.
+// `labelType` is the output_type of the picked label.
+export const feedbackThresholdHelp = ({
+  metricType,
+  thresholdType,
+  labelType,
+}) => {
+  if (metricType !== "annotation_score" || thresholdType !== "static") {
+    return undefined;
+  }
+  return {
+    thumbs_up_down: "Share of thumbs up, from 0 to 100",
+    categorical: "Share of the scores that picked this choice, from 0 to 100",
+    numeric: "Average score",
+    star: "Average number of stars",
+  }[labelType];
+};
 
 export const intervalOptions = [
   { label: "5 minute interval", value: 5 },
@@ -616,58 +677,9 @@ const PERCENTAGE_CHANGE_DIRECTION = {
   less_than: "lower",
 };
 
-// A percentage alert saved before the update keeps its earlier rule until a
-// threshold changes: it fires past its average plus or minus stddev x
-// (1 + p/100). A server without threshold_rule judges every alert by the
-// current rule.
-export const usesEarlierRule = (alert) =>
-  (alert?.thresholdRule ?? alert?.threshold_rule) === "earlier" &&
-  (alert?.thresholdType ?? alert?.threshold_type) === "percentage_change";
-
-export const EARLIER_RULE_ROW_TEXT = "Uses the rule it was saved with";
-
-const EARLIER_RULE_SIDE = {
+const THRESHOLD_SIDE = {
   greater_than: "above",
   less_than: "below",
-};
-
-// The earlier rule's band in standard deviations: 400 reads 5, 50 reads 1.5.
-const earlierRuleDeviations = (percent) =>
-  Number(((100 + Number(percent)) / 100).toFixed(6));
-
-// History window in minutes, as the create form offers it: 60 reads "hour",
-// 10080 reads "7 days".
-const formatHistoryWindow = (minutes) => {
-  const value = Number(minutes);
-  if (!Number.isFinite(value) || value <= 0) return "";
-  const [count, unit] =
-    value % (24 * 60) === 0
-      ? [value / (24 * 60), "day"]
-      : value % 60 === 0
-        ? [value / 60, "hour"]
-        : [value, "minute"];
-  return count === 1 ? unit : `${count} ${unit}s`;
-};
-
-// One calm line for an alert that keeps its earlier rule: why, and what the
-// current rule would be for its critical percentage.
-export const earlierRuleNote = (alert) => {
-  if (!usesEarlierRule(alert)) return "";
-  const reason =
-    "Saved before the update, so this alert keeps its earlier rule. Change a threshold and save to switch to the current rule";
-  const critical =
-    alert?.criticalThresholdValue ?? alert?.critical_threshold_value;
-  const criticalLabel =
-    alert?.criticalThresholdLabel ?? alert?.critical_threshold_label;
-  // A critical level saved as infinity or not-a-number has words, not a
-  // percentage to quote.
-  if (critical == null && criticalLabel) return `${reason}.`;
-  const percent =
-    critical ?? alert?.warningThresholdValue ?? alert?.warning_threshold_value;
-  const operator = alert?.thresholdOperator ?? alert?.threshold_operator;
-  const direction = PERCENTAGE_CHANGE_DIRECTION[operator];
-  if (percent == null || !direction) return `${reason}.`;
-  return `${reason}: more than ${percent}% ${direction} than the previous period.`;
 };
 
 // The name of an alert chart's line. For service provider error rate it says
@@ -689,8 +701,8 @@ export const providerThresholdHelp = ({
   earlier,
 }) => {
   if (metricType !== "service_provider_error_rates") return undefined;
-  // A saved percentage row on the earlier rule scales a band of standard
-  // deviations (the note above the fields says so); name only the share.
+  // A saved row on the earlier rule is on the share with no errors; name only
+  // the share.
   if (earlier) {
     return thresholdType === "percentage_change"
       ? "Share of providers with no errors"
@@ -720,21 +732,55 @@ export const shareThresholdHelp = ({ metricType, thresholdType, earlier }) =>
       ? SHARE_THRESHOLD_HELP[metricType]
       : undefined;
 
+// Alerts set on a topic page (Insights > Topics) and only listed here: their
+// numbers come from the Topics store, so this page draws no chart for them,
+// and their rule is changed on the topic page.
+const TOPIC_METRIC_TYPES = ["topic_measure", "topic_volume", "topic_new"];
+
+export const isTopicAlert = (alert) =>
+  TOPIC_METRIC_TYPES.includes(alert?.metricType ?? alert?.metric_type);
+
+// A topic alert's condition is its kind: the same operator stands for a level,
+// a drop in points and a growth, and a measure's level is a share (0.85).
+const TOPIC_CONDITION_TEXT = {
+  measure_below: (measure, value) => `If ${measure} drops below ${value}%`,
+  measure_above: (measure, value) => `If ${measure} goes back above ${value}%`,
+  measure_drop_points: (measure, value) =>
+    `If ${measure} drops ${value} points or more`,
+  volume_jump: (measure, value) =>
+    `If volume grows more than ${value}% in a day`,
+  new_topic: () => "If a new topic appears",
+};
+
+const topicConditionText = ({ kind, measure, value }) => {
+  const words = _.capitalize(
+    (measure || "resolution_rate").replace(/^[^:]*:/, "").replace(/_/g, " "),
+  );
+  const shown =
+    kind === "volume_jump" ? value : Number((value * 100).toFixed(1));
+  return TOPIC_CONDITION_TEXT[kind]?.(words, shown);
+};
+
 export const formatConditionText = (condition) => {
   if (!condition) return "";
+
+  const topicText =
+    condition.topicRule &&
+    topicConditionText({ ...condition.topicRule, value: condition.value });
+  if (topicText) return topicText;
 
   const metric = _.capitalize(condition.metric);
   const operator = condition.operator ?? "";
   const value = condition.value ?? "";
 
   // A level saved as infinity or not-a-number shows its words where the number
-  // would be. No percentage or standard deviations can be worked out from
-  // words, so every rule and threshold type reads this plain form.
+  // would be. No percentage can be worked out from words, so every rule and
+  // threshold type reads this plain form.
   if (condition.valueLabel) {
     return `If ${metric} ${operator} ${condition.valueLabel}`;
   }
 
-  const side = EARLIER_RULE_SIDE[condition.thresholdOperator];
+  const side = THRESHOLD_SIDE[condition.thresholdOperator];
   // Service provider error rate now measures the share of providers that had
   // an error; say so beside the number. A row still on the earlier rule reads
   // its own metric name, the share with no errors.
@@ -749,13 +795,9 @@ export const formatConditionText = (condition) => {
       ? `If the share of providers with errors is more than ${value}% ${providerDirection} compared to previous period`
       : `If the share of providers with errors is ${side} ${value}`;
   }
-  if (usesEarlierRule(condition) && side) {
-    const deviations = earlierRuleDeviations(value);
-    const unit =
-      deviations === 1 ? "standard deviation" : "standard deviations";
-    const history = formatHistoryWindow(condition.autoThresholdTimeWindow);
-    const over = history ? ` over the last ${history}` : "";
-    return `If ${metric} is more than ${deviations} ${unit} ${side} its average${over}`;
+
+  if (condition.thresholdType === "anomaly_detection") {
+    return `If ${metric} goes ${side ?? "outside"} the range it usually keeps`;
   }
 
   const direction = PERCENTAGE_CHANGE_DIRECTION[condition.thresholdOperator];
@@ -870,6 +912,41 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Every place a saved alert sends to, by its channel in the form.
+export const alertDestinations = (alert) =>
+  [
+    ["slack", "Slack", alert?.slackConfigured],
+    ["webhook", "the webhook", alert?.webhookConfigured],
+    ["email", "these emails", alert?.notificationEmails?.length > 0],
+    ["pagerduty", "PagerDuty", alert?.pagerdutyConfigured],
+    ["dynatrace", "Dynatrace", alert?.dynatraceConfigured],
+  ]
+    .filter(([, , used]) => used)
+    .map(([method, label]) => ({ method, label }));
+
+// "Slack, the webhook and PagerDuty": en-GB puts no comma before the "and".
+const listNames = (names) => new Intl.ListFormat("en-GB").format(names);
+
+// The destinations of a saved alert that the form does not show while it shows
+// `method`, in words; "" when that is the only one.
+export const otherDestinations = (alert, method) =>
+  listNames(
+    alertDestinations(alert)
+      .filter((destination) => destination.method !== method)
+      .flatMap((destination) =>
+        destination.method === "email"
+          ? alert.notificationEmails
+          : destination.label,
+      ),
+  );
+
+// Where an alert's notifications go, from the details response's flags.
+export function alertNotificationAction(alertObj) {
+  const destinations = alertDestinations(alertObj).map(({ label }) => label);
+  if (!destinations.length) return "No notification channel is set";
+  return `Then send a notification to ${listNames(destinations)}`;
+}
+
 export function transformAlertToConditions(alertObj) {
   if (!alertObj || typeof alertObj !== "object") return [];
 
@@ -887,6 +964,7 @@ export function transformAlertToConditions(alertObj) {
     "=";
 
   const conditions = [];
+  const action = alertNotificationAction(alertObj);
   const rule = {
     metric: metricName,
     operator,
@@ -895,7 +973,22 @@ export function transformAlertToConditions(alertObj) {
     thresholdRule: alertObj?.thresholdRule,
     autoThresholdTimeWindow: alertObj?.autoThresholdTimeWindow,
     metricType: alertObj?.metricType,
+    ...(isTopicAlert(alertObj) && {
+      topicRule: _.pick(alertObj.filters, ["kind", "measure"]),
+    }),
   };
+
+  // An anomaly alert has no levels: it says what it watches for.
+  if (alertObj?.thresholdType === "anomaly_detection") {
+    return [
+      {
+        id: 1,
+        condition: rule,
+        description: "A critical issue is created",
+        action,
+      },
+    ];
+  }
 
   const critical = conditionValue(
     alertObj?.criticalThresholdValue,
@@ -906,7 +999,7 @@ export function transformAlertToConditions(alertObj) {
       id: 1,
       condition: { ...rule, ...critical },
       description: "A critical issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -919,7 +1012,7 @@ export function transformAlertToConditions(alertObj) {
       id: 2,
       condition: { ...rule, ...warning },
       description: "A warning issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -1159,6 +1252,38 @@ export function transformSimpleLineChart(apiData) {
   };
 }
 
+const finiteThresholdNumbers = (thresholds) => {
+  if (!Array.isArray(thresholds)) return [];
+  const numbers = [];
+  for (const item of thresholds) {
+    const candidates =
+      item && typeof item === "object" ? [item.value, item.y2] : [item];
+    for (const candidate of candidates) {
+      if (candidate === null || candidate === undefined || candidate === "") {
+        continue;
+      }
+      const parsed = Number(candidate);
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+  }
+  return numbers;
+};
+
+export function computeStaticChartBounds(values, thresholdValues = []) {
+  const finiteData = (values || [])
+    .filter((v) => v !== null && v !== undefined && v !== "")
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v));
+  const finiteThresholds = finiteThresholdNumbers(thresholdValues);
+  const all = [...finiteData, ...finiteThresholds];
+  const rawMax = all.length ? Math.max(...all, 100) : 100;
+  const rawMin = all.length ? Math.min(...all) : 0;
+  return {
+    min: Math.max(0, Math.floor(rawMin * 0.9)),
+    max: Math.ceil(rawMax * 1.1),
+  };
+}
+
 export function getSimpleLineChartConfig(
   apiData,
   customOptions = {},
@@ -1169,16 +1294,26 @@ export function getSimpleLineChartConfig(
   const lineColor = theme ? seriesColor(theme, 0) : undefined;
   const { lineData, metadata } = transformed;
 
-  // Determine Y-axis range based on data: the top padded by 10% and rounded
-  // up, the bottom never negative. A share is drawn on its whole 0 to 1 scale
-  // instead: rounding up would run its ticks to 2 above about 0.91, under a
-  // title that says 0 to 1, and would put the top at 0 for a share that stays
-  // at 0. A threshold band reaching past 1 is cut off at the top of the plot.
+  // Determine Y-axis range from data and any static threshold annotations so
+  // Critical/Warning levels above or below the data remain visible. A share is
+  // drawn on its whole 0 to 1 scale instead: rounding up would run its ticks
+  // to 2 above about 0.91, under a title that says 0 to 1, and would put the
+  // top at 0 for a share that stays at 0. A threshold band reaching past 1 is
+  // cut off at the top of the plot.
   const isShare = alertChartUnit(customOptions) === SHARE_AXIS_TITLE;
-  const yAxisMax = isShare ? 1 : Math.ceil(metadata.maxValue * 1.1);
+  const thresholdBounds = finiteThresholdNumbers(customOptions?.thresholds);
+  const dataMax = Math.ceil(metadata.maxValue * 1.1);
+  const dataMin = Math.max(0, Math.floor(metadata.minValue * 0.9));
+  const yAxisMax = isShare
+    ? 1
+    : thresholdBounds.length
+      ? Math.max(dataMax, ...thresholdBounds)
+      : dataMax;
   const yAxisMin = isShare
     ? 0
-    : Math.max(0, Math.floor(metadata.minValue * 0.9));
+    : thresholdBounds.length
+      ? Math.max(0, Math.min(dataMin, ...thresholdBounds))
+      : dataMin;
 
   const series = [
     {
@@ -1211,14 +1346,14 @@ export function getSimpleLineChartConfig(
       type: "datetime",
       convertedCatToNumeric: false, // include this explicitly
       labels: {
-        style: { fontSize: "12px", colors: axisLabelColor },
+        style: { fontSize: "11px", colors: axisLabelColor },
       },
     },
     yaxis: {
       min: yAxisMin,
       max: yAxisMax,
       labels: {
-        style: { fontSize: "12px", colors: axisLabelColor },
+        style: { fontSize: "11px", colors: axisLabelColor },
         formatter: (value) =>
           formatYAxisValue(value, alertChartUnit(customOptions) === "$"),
       },
@@ -1288,9 +1423,15 @@ export function getSimpleLineChartConfig(
   return { series, options, metadata };
 }
 
+const SPACE_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/;
+
 const toEpochMs = (value) => {
   if (value == null || value === "") return null;
-  const ms = new Date(value).getTime();
+  const normalized =
+    typeof value === "string"
+      ? value.trim().replace(SPACE_DATE_TIME, "$1T$2")
+      : value;
+  const ms = new Date(normalized).getTime();
   return Number.isFinite(ms) ? ms : null;
 };
 
@@ -1321,9 +1462,9 @@ const MINUTE_MS = 60 * 1000;
 // inside the selected range.
 //
 // Every value is the instant the server means, the clock the chart's points
-// are drawn on. A point without an offset is UTC. A preset range sends
-// offset-less local text, which the server reads as UTC, and a custom range
-// sends instants with a Z. Rounding the read time up to the whole minute
+// are drawn on. A point without an offset is UTC. A preset range is
+// offset-less local text and a custom range is an instant with a Z; both are
+// read as the instants the request sends. Rounding the read time up to the whole minute
 // keeps the axis end, and so the chart options, the same across polls that
 // bring no new data.
 export function getAlertChartXAxisRange(
@@ -1341,8 +1482,8 @@ export function getAlertChartXAxisRange(
   }
   if (lastPoint === null) return {};
 
-  const rangeStart = toUtcEpochMs(dateRange?.[0]);
-  const rangeEnd = toUtcEpochMs(dateRange?.[1]);
+  const rangeStart = toEpochMs(dateRange?.[0]);
+  const rangeEnd = toEpochMs(dateRange?.[1]);
   let end = lastPoint;
 
   const read = toEpochMs(readAt);

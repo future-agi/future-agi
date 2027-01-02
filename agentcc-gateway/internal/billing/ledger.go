@@ -13,6 +13,8 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -26,7 +28,20 @@ const (
 	// ReserveAdd adds to the hold id's hold: a managed fallback hop takes its
 	// own hold on top of the request's (decision 7).
 	ReserveAdd ReserveMode = "add"
+	// ReserveNewUncovered and ReserveAddUncovered are the same for an uncovered
+	// hold, one that is below the most its call can cost. An org has one uncovered
+	// call at a time: together, many could cost far more than its balance.
+	ReserveNewUncovered = ReserveNew + uncovered
+	ReserveAddUncovered = ReserveAdd + uncovered
+
+	uncovered = "_uncovered"
 )
+
+// Split returns m as new or add, and whether its hold is uncovered.
+func (m ReserveMode) Split() (mode ReserveMode, isUncovered bool) {
+	plain, isUncovered := strings.CutSuffix(string(m), uncovered)
+	return ReserveMode(plain), isUncovered
+}
 
 // ReserveStatus is what RESERVE decided (plan section 6.5).
 type ReserveStatus string
@@ -43,6 +58,9 @@ const (
 	// ReserveInFlight: the hold would fit if requests in flight released
 	// theirs; the caller may retry shortly.
 	ReserveInFlight ReserveStatus = "in_flight"
+	// ReserveOneAtATime: the uncovered hold would fit, but another uncovered call
+	// of the org runs; the caller may retry shortly.
+	ReserveOneAtATime ReserveStatus = "one_at_a_time"
 	// ReserveNoAccount: the org has no account hash. After a Redis loss the
 	// drain re-pushes it (mc:needs_push); never a 402 (BPC#13).
 	ReserveNoAccount ReserveStatus = "no_account"
@@ -52,9 +70,17 @@ const (
 // store. Managed billing fails closed on it (decision 6).
 var ErrUnavailable = errors.New("billing: managed credit store unavailable")
 
+// ErrNotSent is the ErrUnavailable of an operation that was never sent to the
+// store, so the store did not run it. Any other ErrUnavailable leaves that open.
+var ErrNotSent = fmt.Errorf("%w: not sent", ErrUnavailable)
+
 // SettledMarkerTTL is how long SETTLE and VOID remember a hold id, so a second
 // settlement of the same hold is a no-op.
 const SettledMarkerTTL = 7 * 24 * time.Hour
+
+// LateBookingWindow is how long after a late settlement the budgets may still be told of
+// it. They remember for a little longer whom they have counted.
+const LateBookingWindow = time.Hour
 
 // SweepLimit is how many expired holds one RESERVE releases.
 const SweepLimit = 50
@@ -94,10 +120,15 @@ type ReserveResult struct {
 type SettleResult struct {
 	Applied        bool
 	AccountMissing bool
+	// Late: not applied, because another settlement with a Settlement.LateID had ended the hold.
+	Late bool
+	// LateAge is how long ago that was.
+	LateAge time.Duration
 	// Clamped: the ledger cut a managed tool spend to the account's room; the
 	// cut is on the record's platform_loss_micros.
-	Clamped bool
-	Account Account
+	Clamped            bool
+	PlatformLossMicros int64
+	Account            Account
 }
 
 // GrantPush is credits-granted-push-v1's request.
@@ -131,6 +162,12 @@ type Ledger interface {
 	// Void releases holdID's hold and appends rec as a void record (zero
 	// amounts), at most once per hold id.
 	Void(ctx context.Context, org, holdID string, rec Settlement) (SettleResult, error)
+	// KeepWaiting lets the hold of a call that has ended, and waits for its cost, live
+	// for ttl from now, when that is longer than it would. If the call has the org's
+	// place for an uncovered call, it gives the place back, unless another call that
+	// gave it back still waits. It then gives the place back when that one is settled or
+	// voided. held is false when holdID holds nothing any more.
+	KeepWaiting(ctx context.Context, org, holdID string, ttl time.Duration) (held bool, err error)
 	// Grant applies a granted push: granted only when push.Version is newer
 	// than the stored version, and spent = max(spent, floor) always. It
 	// creates a missing account.

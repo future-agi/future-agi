@@ -1,0 +1,302 @@
+# Config-Driven OSS Model Bundle Gateway Example
+#
+# Dual-Mode OSS Routing Lifecycle:
+#   Phase 1 (Launch): routing.oss_bundle.mode = "serverless" (DEFAULT)
+#     - Zero dedicated GPU traffic while demand ramps.
+#     - 100% ZDR-verified wholesale serverless OSS pool:
+#       Parasail, Nebius, Fireworks, Together, DeepInfra.
+#     - Demand telemetry tracks rolling 24h spend, tokens/day, and prompt-cache
+#       hit ratio via GET /-/oss-routing/status against operator-configured
+#       flash_flip_monthly_usd / flagship_flip_monthly_usd thresholds.
+#
+#   Phase 2 (Scaled): Zero-Downtime Live Flip to "hybrid"
+#     - Once flash_ready / flagship_ready turns true, provision dedicated SGLang
+#       GPU clusters and flip with zero restart/redeploy:
+#         curl -X POST http://127.0.0.1:8080/-/oss-routing/mode \
+#           -H "Authorization: Bearer ${AGENTCC_ADMIN_TOKEN}" \
+#           -d '{"mode":"hybrid","reason":"demand_ready"}'
+#     - Priority 1: Dedicated SGLang up to max_concurrent * saturation_ratio,
+#       plus off-peak eval-flex batch filling.
+#     - Priority 2: Automatic peak spillover & fault failover to ZDR serverless
+#       pool (NEVER fails over to proprietary providers).
+#
+# Fail-Closed Quota Invariant:
+#   - Bundle endpoints and admission are OFF by default on self-hosted installs
+#     unless routing.oss_bundle.enabled: true (or hosted deployment profile).
+#   - Redis MUST be durable/non-evicting (require_durable: true). If Redis is
+#     unreachable, bundle admission and usage endpoints return HTTP 503.
+#   - All tier limits and campaign caps must be explicitly configured by the
+#     deployment (unset limits fail closed).
+#   - Emergency kill-switch & revocation: POST /-/bundle/freeze ({bundle_global}:freeze)
+#     and POST /-/bundle/revoke ({bundle_global}:revoked).
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  default_request_timeout: 90s
+  max_request_timeout: 300s
+  shutdown_timeout: 30s
+
+auth:
+  enabled: true
+
+admin:
+  token: ${AGENTCC_ADMIN_TOKEN}
+
+redis:
+  enabled: true
+  address: ${AGENTCC_REDIS_ADDRESS}
+  password: ${AGENTCC_REDIS_PASSWORD}
+  timeout: 1s
+  db: 4
+  require_durable: true
+
+providers:
+  # --- Phase 1 & Spillover: ZDR Serverless Wholesale OSS Pool ---
+  parasail:
+    type: parasail
+    api_key: ${PARASAIL_API_KEY}
+    max_concurrent: 256
+    models:
+      - glm-5.3
+      - glm-5.3-flash
+      - kimi-k3.1-pro
+      - deepseek-v4.1-flash
+      - glm-5.4
+
+  nebius:
+    type: nebius
+    api_key: ${NEBIUS_API_KEY}
+    max_concurrent: 256
+    models:
+      - glm-5.3
+      - glm-5.3-flash
+      - deepseek-v4.1-flash
+      - glm-5.4
+
+  fireworks:
+    type: fireworks
+    api_key: ${FIREWORKS_API_KEY}
+    max_concurrent: 256
+    models:
+      - glm-5.3
+      - kimi-k3.1-pro
+      - deepseek-v4.1-flash
+
+  together:
+    type: together
+    api_key: ${TOGETHER_API_KEY}
+    max_concurrent: 256
+    models:
+      - glm-5.3-flash
+      - deepseek-v4.1-flash
+      - kimi-k3.1-pro
+
+  deepinfra:
+    type: deepinfra
+    api_key: ${DEEPINFRA_API_KEY}
+    max_concurrent: 256
+    models:
+      - glm-5.3
+      - glm-5.3-flash
+      - deepseek-v4.1-flash
+
+  # --- Phase 2: Dedicated SGLang GPU Clusters ---
+  # Declared upfront with explicit base_url; receives ZERO traffic while
+  # routing.oss_bundle.mode is "serverless".
+  sglang_flash:
+    type: sglang_dedicated
+    base_url: ${SGLANG_FLASH_BASE_URL:-http://sglang-flash.internal:30000/v1}
+    api_key: ${SGLANG_FLASH_API_KEY}
+    max_concurrent: 96
+    models:
+      - glm-5.3-flash
+      - deepseek-v4.1-flash
+
+  sglang_flagship:
+    type: sglang_dedicated
+    base_url: ${SGLANG_FLAGSHIP_BASE_URL:-http://sglang-flagship.internal:30000/v1}
+    api_key: ${SGLANG_FLAGSHIP_API_KEY}
+    max_concurrent: 64
+    models:
+      - glm-5.3
+
+routing:
+  default_strategy: weighted
+  failover:
+    enabled: true
+    max_attempts: 3
+    on_status_codes: [404, 429, 500, 502, 503, 504]
+    on_timeout: true
+  circuit_breaker:
+    enabled: true
+    failure_threshold: 5
+    success_threshold: 2
+    cooldown: 30s
+  oss_bundle:
+    enabled: true
+    # Phase 1: "serverless". Phase 2: flip live to "hybrid" via POST /-/oss-routing/mode.
+    # Mode is persisted in Redis ({bundle_global}:oss_routing_mode) so flips update all replicas.
+    mode: serverless
+    off_peak_start_hour_utc: 0
+    off_peak_end_hour_utc: 8
+    # Illustrative example thresholds & caps; tune per deployment environment.
+    flash_flip_monthly_usd: 4500
+    flagship_flip_monthly_usd: 12000
+    promo_campaign_cap_usd: 10000
+    taste_campaign_cap_usd: 1000
+    taste_daily_cap_usd: 100
+    promo_expires_at: "2030-06-15T00:00:00Z"
+    # Required to enable runtime promo_expires_at overrides via POST /-/bundle/campaign-limits
+    # and to pin extended promotional seats to the final tranche bucket.
+    promo_tranches:
+      - id: tranche-1
+        start: "2030-06-01T00:00:00Z"
+        end: "2030-06-08T00:00:00Z"
+      - id: tranche-2
+        start: "2030-06-08T00:00:00Z"
+        end: "2030-06-15T00:00:00Z"
+
+    # Operator-defined tier policies (commercial pricing and per-model allowances
+    # live exclusively in deployment configuration, never hardcoded in gateway OSS).
+    # All OSS models draw from ONE normalized shared weighted pool per seat (100% = 1e9 units).
+    tiers:
+      tier_a:
+        display_name: "Tier A"
+        price_usd: 10
+        allow_static_api_key: true
+        allow_slow_lane: true
+        slow_lane_weekly_cap_usd: 5
+        max_context_tokens: 128000
+        max_output_tokens: 16384
+        slow_fallback_max_output: 2048
+        window_5h_bps: 2500
+        window_weekly_bps: 5000
+        weekly_cogs_cap_usd: 15
+        concurrency: 2
+        allowed_classes: [oss_flash, oss_flagship, oss_premium]
+        model_monthly_caps_usd:
+          glm-5.3: 50
+          glm-5.3-flash: 25
+
+    # Dedicated SGLang GPU clusters (active only when mode = hybrid / dedicated_primary).
+    dedicated_targets:
+      glm-5.3-flash:
+        - provider: sglang_flash
+          priority: 1
+          weight: 100
+          max_concurrent: 96
+          saturation_ratio: 0.85
+          zdr_verified: true
+          eval_batch_fill: true
+      deepseek-v4.1-flash:
+        - provider: sglang_flash
+          priority: 1
+          weight: 100
+          max_concurrent: 96
+          saturation_ratio: 0.85
+          zdr_verified: true
+          eval_batch_fill: true
+      glm-5.3:
+        - provider: sglang_flagship
+          priority: 1
+          weight: 100
+          max_concurrent: 64
+          saturation_ratio: 0.85
+          zdr_verified: true
+          eval_batch_fill: true
+
+    # ZDR-verified wholesale serverless OSS pool (active in serverless + hybrid spillover).
+    # Equal-priority targets are distributed proportionally by weight, with explicit
+    # per-provider upstream model_override IDs so canonical bundle IDs never 404 upstream.
+    serverless_targets:
+      glm-5.3-flash:
+        - provider: parasail
+          model_override: zai-org/GLM-5.3-Flash
+          priority: 2
+          weight: 40
+          zdr_verified: true
+        - provider: nebius
+          model_override: zai-org/GLM-5.3-Flash
+          priority: 2
+          weight: 30
+          zdr_verified: true
+        - provider: together
+          model_override: zai-org/GLM-5.3-Flash
+          priority: 3
+          weight: 20
+          zdr_verified: true
+        - provider: deepinfra
+          model_override: zai-org/GLM-5.3-Flash
+          priority: 3
+          weight: 10
+          zdr_verified: true
+      deepseek-v4.1-flash:
+        - provider: parasail
+          model_override: deepseek-ai/DeepSeek-V4.1-Flash
+          priority: 2
+          weight: 40
+          zdr_verified: true
+        - provider: nebius
+          model_override: deepseek-ai/DeepSeek-V4.1-Flash
+          priority: 2
+          weight: 30
+          zdr_verified: true
+        - provider: fireworks
+          model_override: accounts/fireworks/models/deepseek-v4-1-flash
+          priority: 3
+          weight: 20
+          zdr_verified: true
+        - provider: deepinfra
+          model_override: deepseek-ai/DeepSeek-V4.1-Flash
+          priority: 3
+          weight: 10
+          zdr_verified: true
+      glm-5.3:
+        - provider: parasail
+          model_override: zai-org/GLM-5.3
+          priority: 2
+          weight: 45
+          zdr_verified: true
+        - provider: nebius
+          model_override: zai-org/GLM-5.3
+          priority: 2
+          weight: 35
+          zdr_verified: true
+        - provider: fireworks
+          model_override: accounts/fireworks/models/glm-5-3
+          priority: 3
+          weight: 10
+          zdr_verified: true
+        - provider: deepinfra
+          model_override: zai-org/GLM-5.3
+          priority: 3
+          weight: 10
+          zdr_verified: true
+      kimi-k3.1-pro:
+        - provider: fireworks
+          model_override: accounts/fireworks/models/kimi-k3-1-pro
+          priority: 2
+          weight: 45
+          zdr_verified: true
+        - provider: parasail
+          model_override: moonshotai/Kimi-K3.1-Pro
+          priority: 2
+          weight: 35
+          zdr_verified: true
+        - provider: together
+          model_override: moonshotai/Kimi-K3.1-Pro
+          priority: 3
+          weight: 20
+          zdr_verified: true
+      glm-5.4:
+        - provider: parasail
+          model_override: zai-org/GLM-5.4
+          priority: 2
+          weight: 55
+          zdr_verified: true
+        - provider: nebius
+          model_override: zai-org/GLM-5.4
+          priority: 2
+          weight: 45
+          zdr_verified: true

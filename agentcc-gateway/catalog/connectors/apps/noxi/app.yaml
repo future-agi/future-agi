@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: noxi
+version: 1.0.0
+name: NOXI
+description: 'Free AI presentation maker: create and edit decks, export PowerPoint and PDF, Arabic right-to-left'
+vendor:
+  name: NOXI
+  domains:
+  - noxi.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://noxi.ai/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://noxi.ai/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

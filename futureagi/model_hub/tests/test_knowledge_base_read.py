@@ -16,6 +16,7 @@ from rest_framework import status
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.services.knowledge_base_scope import knowledge_base_has_indexed_content
 
 MODULE = "model_hub.views.develop_dataset"
 REMOVE_KB_FILES = f"{MODULE}.remove_kb_files.delay"
@@ -106,6 +107,40 @@ class TestKnowledgeBaseTableView:
         rows = {row["name"]: row for row in response.json()["result"]["table_data"]}
         assert rows["completed-kb"]["error"] is None
         assert rows["failed-kb"]["error"] == "ingestion exploded"
+
+    def test_an_old_empty_kb_is_no_longer_shown_as_processing(
+        self, auth_client, organization, workspace
+    ):
+        """v1.68.0 stored one created without files as Processing, for good."""
+        processing = StatusType.PROCESSING.value
+        busy = _file("busy.txt", status_value=processing)
+        kbs = {
+            kb.name: kb
+            for kb in (
+                _kb(organization, workspace, "old-empty", status=processing, size=0),
+                # Being filled from a dataset: no files, but the size of its cells.
+                _kb(organization, workspace, "dataset", status=processing, size=34),
+                _kb(organization, workspace, "files", files=[busy], status=processing),
+            )
+        }
+        expected = {
+            "old-empty": "NotStarted",
+            "dataset": "Processing",
+            "files": "Processing",
+        }
+
+        rows = auth_client.get(TABLE_URL).json()["result"]["table_data"]
+        assert {row["name"]: row["status"] for row in rows} == expected
+        for name, kb in kbs.items():
+            opened = auth_client.post(FILES_URL, {"kb_id": str(kb.id)}, format="json")
+            assert opened.json()["result"]["status"] == expected[name]
+
+        renamed = auth_client.patch(
+            "/model-hub/knowledge-base/",
+            {"kb_id": str(kbs["old-empty"].id), "name": "renamed"},
+            format="json",
+        )
+        assert renamed.json()["result"]["status"] == "NotStarted"
 
     def test_org_without_any_kb_returns_empty_result(self, auth_client):
         response = auth_client.get(TABLE_URL)
@@ -267,6 +302,60 @@ class TestKnowledgeBaseDropdownList:
 
         names = [row["name"] for row in response.json()["result"]["table_data"]]
         assert names == ["ready-kb"]
+
+    def test_indexed_status_lists_what_synthetic_data_accepts(
+        self, auth_client, organization, workspace
+    ):
+        completed = StatusType.COMPLETED.value
+        partial = StatusType.PARTIAL_COMPLETED.value
+        processing = StatusType.PROCESSING.value
+        failed = StatusType.FAILED.value
+        removed_file = _file("removed.txt", completed)
+        removed_file.deleted = True
+        removed_file.save()
+        cases = {
+            "completed-kb": (completed, [completed]),
+            "one-failed-file-kb": (partial, [completed, failed]),
+            "adding-files-kb": (processing, [completed, processing]),
+            "from-dataset-kb": (completed, []),
+            "all-failed-kb": (partial, [failed, failed]),
+            "first-upload-kb": (processing, [processing]),
+            "failed-kb": (failed, []),
+        }
+        kbs = [
+            _kb(
+                organization,
+                workspace,
+                name,
+                files=[_file(f"{name}-{i}", s) for i, s in enumerate(file_statuses)],
+                status=kb_status,
+            )
+            for name, (kb_status, file_statuses) in cases.items()
+        ]
+        kbs.append(
+            _kb(
+                organization,
+                workspace,
+                "indexed-file-removed-kb",
+                files=[removed_file, _file("left.txt", failed)],
+                status=partial,
+            )
+        )
+
+        response = auth_client.get(LIST_URL, {"status": "indexed"})
+
+        assert response.status_code == status.HTTP_200_OK
+        names = [row["name"] for row in response.json()["result"]["table_data"]]
+        assert sorted(names) == [
+            "adding-files-kb",
+            "completed-kb",
+            "from-dataset-kb",
+            "one-failed-file-kb",
+        ]
+        # The rule the create and add-rows routes apply to one knowledge base.
+        assert sorted(names) == sorted(
+            kb.name for kb in kbs if knowledge_base_has_indexed_content(kb)
+        )
 
     def test_soft_deleted_kbs_are_excluded(self, auth_client, organization, workspace):
         kb = _kb(organization, workspace, "archived-kb")

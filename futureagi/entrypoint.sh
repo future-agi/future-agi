@@ -98,7 +98,9 @@ GRANIAN_THREADS=${GRANIAN_THREADS:-2}
 # Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
 # preserving live reload by default in local development.
 GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
-TEMPORAL_WORKER_RELOAD=${TEMPORAL_WORKER_RELOAD:-true}
+# Default off so crashed/OOM-killed worker processes exit PID 1 cleanly and let
+# Docker restart the container; opt in with TEMPORAL_WORKER_RELOAD=true for dev.
+TEMPORAL_WORKER_RELOAD=${TEMPORAL_WORKER_RELOAD:-false}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -269,7 +271,11 @@ wait_for_db() {
 # Function to run migrations with error handling
 run_migrations() {
     echo "Running database migrations..."
-    if ! python manage.py migrate --noinput; then
+    local migrate_db_args=()
+    if [ -n "${PG_DIRECT_HOST:-}" ]; then
+        migrate_db_args=(--database=default_direct)
+    fi
+    if ! python manage.py migrate --noinput "${migrate_db_args[@]}"; then
         echo "ERROR: Database migrations failed"
         exit 1
     fi
@@ -375,9 +381,11 @@ if [ "$FAST_STARTUP" != "true" ]; then
         echo "NO_STARTUP_DB_MUTATIONS=true: skipping cache-table, migration, and seed writes"
         if [ "$SERVICE_TYPE" = "backend" ]; then
             collect_static
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                validate_django
-            fi
+            case "$ENV_TYPE" in
+                "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                    validate_django
+                    ;;
+            esac
         fi
     else
         if [ "$SERVICE_TYPE" = "bootstrap" ]; then
@@ -392,9 +400,11 @@ if [ "$FAST_STARTUP" != "true" ]; then
                     bootstrap_registered_schedules=true
                     ;;
             esac
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                bootstrap_args+=(--validate-deploy)
-            fi
+            case "$ENV_TYPE" in
+                "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                    bootstrap_args+=(--validate-deploy)
+                    ;;
+            esac
             python manage.py bootstrap_postgres "${bootstrap_args[@]}"
         else
             case "$SERVICE_TYPE" in
@@ -406,9 +416,11 @@ if [ "$FAST_STARTUP" != "true" ]; then
             if [ "$SERVICE_TYPE" = "backend" ]; then
                 run_migrations
                 collect_static
-                if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                    validate_django
-                fi
+                case "$ENV_TYPE" in
+                    "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                        validate_django
+                        ;;
+                esac
             fi
         fi
     fi
@@ -521,11 +533,14 @@ case "$SERVICE_TYPE" in
         # Start gRPC server in background if enabled
         if [ "$ENABLE_GRPC" = "true" ]; then
             echo "Starting gRPC server in background..."
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                python manage.py grpcrunaioserver &
-            else
-                python manage.py grpcrunaioserver --dev &
-            fi
+            case "$ENV_TYPE" in
+                "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                    python manage.py grpcrunaioserver &
+                    ;;
+                *)
+                    python manage.py grpcrunaioserver --dev &
+                    ;;
+            esac
 
             # Store gRPC PID for cleanup
             GRPC_PID=$!
@@ -536,7 +551,13 @@ case "$SERVICE_TYPE" in
 
         # Start HTTP server with Granian
         if [ "$ENABLE_HTTP" = "true" ]; then
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
+            use_prod_granian=false
+            case "$ENV_TYPE" in
+                "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                    use_prod_granian=true
+                    ;;
+            esac
+            if [ "$use_prod_granian" = "true" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
                 echo "Starting backend with Granian (workers=$GRANIAN_WORKERS, threads=$GRANIAN_THREADS, reload=false)..."
                 granian --interface asgi tfc.asgi:application \
                     --workers $GRANIAN_WORKERS \
@@ -622,30 +643,33 @@ case "$SERVICE_TYPE" in
 
             echo "Starting worker for queue: $queue (concurrency=$final_concurrency, max_tasks=$final_max_tasks)"
 
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                celery -A tfc worker \
-                    -Ofair \
-                    -n worker-${queue}@%h \
-                    --without-gossip \
-                    --without-mingle \
-                    --without-heartbeat \
-                    --loglevel=info \
-                    --concurrency=$final_concurrency \
-                    --max-memory-per-child=512000 \
-                    -Q "$queue" \
-                    --max-tasks-per-child=$final_max_tasks \
-                    -P prefork \
-                    --without-heartbeat \
-                    --without-mingle \
-                    --without-gossip \
-                    -Ofair \
-                    --logfile=logs/celery-worker-${queue}.log &
-            else
-                # Development: use watchfiles (Rust-based, works better in Docker)
-                watchfiles --filter python \
-                    "celery -A tfc worker -Ofair -n worker-${queue}@%h --without-gossip --without-mingle --without-heartbeat --loglevel=INFO --concurrency=$final_concurrency -P prefork --max-memory-per-child=2048000 -Q $queue --max-tasks-per-child=$final_max_tasks" \
-                    ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground &
-            fi
+            case "$ENV_TYPE" in
+                "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                    celery -A tfc worker \
+                        -Ofair \
+                        -n worker-${queue}@%h \
+                        --without-gossip \
+                        --without-mingle \
+                        --without-heartbeat \
+                        --loglevel=info \
+                        --concurrency=$final_concurrency \
+                        --max-memory-per-child=512000 \
+                        -Q "$queue" \
+                        --max-tasks-per-child=$final_max_tasks \
+                        -P prefork \
+                        --without-heartbeat \
+                        --without-mingle \
+                        --without-gossip \
+                        -Ofair \
+                        --logfile=logs/celery-worker-${queue}.log &
+                    ;;
+                *)
+                    # Development: use watchfiles (Rust-based, works better in Docker)
+                    watchfiles --filter python \
+                        "celery -A tfc worker -Ofair -n worker-${queue}@%h --without-gossip --without-mingle --without-heartbeat --loglevel=INFO --concurrency=$final_concurrency -P prefork --max-memory-per-child=2048000 -Q $queue --max-tasks-per-child=$final_max_tasks" \
+                        ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground &
+                    ;;
+            esac
 
             WORKER_PIDS+=($!)
             echo "Worker started for queue $queue with PID: ${WORKER_PIDS[-1]}"
@@ -661,50 +685,59 @@ case "$SERVICE_TYPE" in
 
     "beat")
         echo "Starting Celery beat scheduler..."
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-            echo "Starting production Celery beat scheduler..."
-            celery -A tfc beat \
-                --loglevel=info \
-                --pidfile=logs/celerybeat.pid \
-                --schedule=logs/celerybeat-schedule
-        else
-            echo "Starting development Celery beat scheduler..."
-            # Development: use watchfiles (Rust-based, works better in Docker)
-            watchfiles --filter python \
-                "celery -A tfc beat --loglevel=INFO" \
-                ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
-        fi
+        case "$ENV_TYPE" in
+            "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                echo "Starting production Celery beat scheduler..."
+                celery -A tfc beat \
+                    --loglevel=info \
+                    --pidfile=logs/celerybeat.pid \
+                    --schedule=logs/celerybeat-schedule
+                ;;
+            *)
+                echo "Starting development Celery beat scheduler..."
+                # Development: use watchfiles (Rust-based, works better in Docker)
+                watchfiles --filter python \
+                    "celery -A tfc beat --loglevel=INFO --schedule=logs/celerybeat-schedule" \
+                    ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
+                ;;
+        esac
         ;;
 
     "flower")
         echo "Starting Flower monitoring interface..."
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-            echo "Starting production Flower monitoring interface..."
-            celery -A tfc flower \
-                --port=5555 \
-                --address=0.0.0.0 \
-                --loglevel=info \
-                --persistent=true \
-                --db=logs/flower.db \
-                --max_tasks=10000
-        else
-            echo "Starting development Flower monitoring interface..."
-            # Development: use watchfiles (Rust-based, works better in Docker)
-            watchfiles --filter python \
-                "celery -A tfc flower --loglevel=INFO" \
-                ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
-        fi
+        case "$ENV_TYPE" in
+            "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                echo "Starting production Flower monitoring interface..."
+                celery -A tfc flower \
+                    --port=5555 \
+                    --address=0.0.0.0 \
+                    --loglevel=info \
+                    --persistent=true \
+                    --db=logs/flower.db \
+                    --max_tasks=10000
+                ;;
+            *)
+                echo "Starting development Flower monitoring interface..."
+                # Development: use watchfiles (Rust-based, works better in Docker)
+                watchfiles --filter python \
+                    "celery -A tfc flower --loglevel=INFO" \
+                    ./tfc ./accounts ./analytics ./model_hub ./sockets ./tracer ./usage ./utils ./simulate ./agent_playground
+                ;;
+        esac
         ;;
 
     "grpc")
         echo "Starting standalone gRPC server..."
         echo "NOTE: gRPC is now integrated into the 'backend' service by default."
         echo "Use this standalone mode only if you need gRPC without the HTTP server."
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-            python manage.py grpcrunaioserver
-        else
-            python manage.py grpcrunaioserver --dev
-        fi
+        case "$ENV_TYPE" in
+            "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                python manage.py grpcrunaioserver
+                ;;
+            *)
+                python manage.py grpcrunaioserver --dev
+                ;;
+        esac
         ;;
 
     "temporal-worker")
@@ -738,9 +771,19 @@ case "$SERVICE_TYPE" in
             echo "Resource-based tuning: DISABLED (using fixed concurrency)"
         fi
 
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$TEMPORAL_WORKER_RELOAD" = "false" ]; then
-            # Production or reload-disabled runs (e.g. E2E): run worker directly
-            # with graceful shutdown handling instead of under watchfiles.
+        use_worker_reload=false
+        case "$TEMPORAL_WORKER_RELOAD" in
+            "true"|"TRUE"|"1") use_worker_reload=true ;;
+        esac
+        case "$ENV_TYPE" in
+            "prod"|"production"|"staging"|"PROD"|"PRODUCTION"|"STAGING")
+                use_worker_reload=false
+                ;;
+        esac
+        if [ "$use_worker_reload" != "true" ]; then
+            # Default, production, and reload-disabled runs: run the worker
+            # wrapper directly as PID 1 so graceful shutdown works and a crash
+            # or OOM kill exits non-zero for supervisor restart.
             exec ./bin/temporal-worker --task-queue "$TEMPORAL_TASK_QUEUE" $ALL_QUEUES_ARG $RESOURCE_TUNING_ARGS
         else
             # Build list of watch paths, skipping any that don't exist.

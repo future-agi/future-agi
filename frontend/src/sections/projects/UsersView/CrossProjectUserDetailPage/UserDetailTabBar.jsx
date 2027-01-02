@@ -16,6 +16,8 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetWorkspaceSavedViews,
@@ -25,7 +27,9 @@ import {
   SAVED_VIEWS_KEY,
 } from "src/api/project/saved-views";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { useSearchParams } from "react-router-dom";
+import { carryUserDetailDateWindow } from "./userDetailDateWindow";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 
@@ -50,6 +54,7 @@ const FIXED_TABS = [
 //   subTab + filter/display state so clicking one jumps to that subTab and
 //   restores its config via the parent's imperative api refs.
 const UserDetailTabBar = ({ activeTab, onTabChange }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const { data: savedViewsData } =
     useGetWorkspaceSavedViews(USER_DETAIL_TAB_TYPE);
   const customViews = useMemo(
@@ -112,6 +117,10 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
   const { mutate: deleteSavedView } =
     useDeleteWorkspaceSavedView(USER_DETAIL_TAB_TYPE);
 
+  // A Viewer sees the save control switched off, with the reason. While the
+  // role here is not known, no write control is shown at all.
+  const hasWriteRole = useCanStartRuns();
+  const readOnly = !canEdit && !hasWriteRole;
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
   const [isSavingView, setIsSavingView] = useState(false);
   const [renamingId, setRenamingId] = useState(null);
@@ -237,6 +246,11 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
             onTabChange?.("sessions", "sessions");
           }
         },
+        onError: (err) =>
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to delete view"),
+            { variant: "error" },
+          ),
       });
     },
     [
@@ -305,19 +319,14 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               // display state back into the URL before the apply useEffect
               // gets a chance to clear it.
               setActiveViewConfig(null);
-              const next = new URLSearchParams({ userTab: key });
               // Keep the date window when moving between Sessions and Trace,
               // so a range the user widened (or one carried over from the
               // Users list) does not snap back to Today. A saved view's
               // window stays with that view.
-              if (FIXED_TABS.some((t) => t.key === activeTab)) {
-                ["sessionDateFilter", "primaryTraceDateFilter"].forEach(
-                  (param) => {
-                    const value = searchParams.get(param);
-                    if (value) next.set(param, value);
-                  },
-                );
-              }
+              const next = carryUserDetailDateWindow(
+                new URLSearchParams({ userTab: key }),
+                searchParams,
+              );
               setSearchParams(next, { replace: true });
               onTabChange?.(key, key);
             }}
@@ -370,55 +379,69 @@ const UserDetailTabBar = ({ activeTab, onTabChange }) => {
               seedUrlForView(subTab, view.config);
               onTabChange?.(key, subTab);
             }}
-            onClose={handleClose}
-            onContextMenu={(x, y, id) => setRenamingId(id)}
+            onClose={canEdit ? handleClose : undefined}
+            onContextMenu={
+              canEdit ? (x, y, id) => setRenamingId(id) : undefined
+            }
             onRenameSubmit={handleRenameSubmit}
             onRenameCancel={() => setRenamingId(null)}
+            canManage={canEdit}
           />
         ))}
       </Box>
 
-      <CustomTooltip
-        show
-        title="Save current view"
-        placement="bottom"
-        arrow
-        size="small"
-        type="black"
-      >
-        <ButtonBase
-          data-create-view-btn
-          onClick={(e) => setSaveViewAnchor(e.currentTarget)}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: 26,
-            width: 26,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "4px",
-            bgcolor: "background.paper",
-            flexShrink: 0,
-            "&:hover": { bgcolor: "background.neutral" },
-          }}
+      {(canEdit || readOnly) && (
+        <CustomTooltip
+          show
+          title={
+            readOnly ? viewerCant("save or share views") : "Save current view"
+          }
+          placement="bottom"
+          arrow
+          size="small"
+          type="black"
         >
-          <Iconify
-            icon="solar:add-linear"
-            width={16}
-            sx={{ color: "text.primary" }}
-          />
-        </ButtonBase>
-      </CustomTooltip>
+          <ButtonBase
+            data-create-view-btn
+            aria-disabled={readOnly || undefined}
+            disableRipple={readOnly}
+            onClick={(e) => {
+              if (!readOnly) setSaveViewAnchor(e.currentTarget);
+            }}
+            sx={{
+              ...(readOnly && { opacity: 0.5, cursor: "not-allowed" }),
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              height: 26,
+              width: 26,
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "4px",
+              bgcolor: "background.paper",
+              flexShrink: 0,
+              "&:hover": { bgcolor: "background.neutral" },
+            }}
+          >
+            <Iconify
+              icon="solar:add-linear"
+              width={14}
+              sx={{ color: "text.primary" }}
+            />
+          </ButtonBase>
+        </CustomTooltip>
+      )}
 
-      <SaveViewPopover
-        anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
-        onClose={() => setSaveViewAnchor(null)}
-        onSave={handleSaveViewConfirm}
-        isLoading={isSavingView}
-        existingNames={customViews.map((v) => v.name)}
-      />
+      {canEdit && (
+        <SaveViewPopover
+          anchorEl={saveViewAnchor}
+          open={Boolean(saveViewAnchor)}
+          onClose={() => setSaveViewAnchor(null)}
+          onSave={handleSaveViewConfirm}
+          isLoading={isSavingView}
+          existingNames={customViews.map((v) => v.name)}
+        />
+      )}
     </Box>
   );
 };

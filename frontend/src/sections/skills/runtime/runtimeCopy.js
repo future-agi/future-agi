@@ -186,6 +186,24 @@ export const CHOOSE_PROJECT = (what) => `Choose a project for ${what}`;
 export const VIEWING_ROW = "Viewing";
 export const PRODUCTION_ROW = "production now";
 
+// Files read: per-file load evidence for one version. File names come from the
+// published version only; anything else the app reported is shown as a count.
+export const FILES_READ = "Files read";
+export const FILES_READ_COPY = Object.freeze({
+  file: "File",
+  loads: "Loads",
+  lead: (version) => `Files of ${versionName(version)} read by agents, by published file name.`,
+  // A read of a file that is not part of the published version has no name.
+  unmanaged: (count) => `${plural(count, "read")} of unmanaged files (outside the published version)`,
+  // An app lists a capped number of files per load and only counts the rest.
+  dropped: (count) => `${plural(count, "read")} counted but not listed by the app`,
+  unmatched: (count) => `${plural(count, "read")} didn't match the published files`,
+  malformed: (count) => `${plural(count, "load")} reported files in a form that couldn't be read`,
+  more: "Showing the files read in the most traces.",
+  loading: "Loading files read",
+  error: "Couldn't load the files read.",
+});
+
 // About this data (§7.3 item 7).
 export const ABOUT_THIS_DATA = "About this data";
 export const ABOUT_LINES = Object.freeze([
@@ -193,6 +211,7 @@ export const ABOUT_LINES = Object.freeze([
   "Comparisons show what happened after a change, not what caused it.",
   "A load is recorded on the first read of any file of a skill version inside a trace.",
   "A failed request is a trace whose root span ended with an error.",
+  "“Only this skill” counts traces where no other skill load was recorded in the trace.",
 ]);
 
 // Move state (§7.3 header, UX-01).
@@ -283,6 +302,65 @@ export const BEFORE = "Before";
 export const AFTER = "After";
 export const reviewFailed = (count) => `Review ${plural(count, "failed request")}`;
 export const rollBackTo = (version) => `Roll back to v${version}`;
+const labelTitle = (label) => {
+  const text = String(label || "production");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+};
+export const requestRollbackTo = (version) => `Request rollback to v${version}`;
+export const ROLLBACK_TITLE = "Roll back this move";
+export const ROLLBACK_LOADING = "Loading the rollback";
+export const ROLLBACK_PREVIEW_ERROR = "Couldn't load this rollback.";
+export const ROLLBACK_STALE = "This label changed since you opened this. Reload to review where it points now.";
+export const ROLLBACK_RELOAD = "Reload";
+export const ROLLBACK_NOW = "Now";
+export const ROLLBACK_AFTER = "After rollback";
+export const ROLLBACK_NOTE_LABEL = "Note (optional)";
+export const ROLLBACK_REVIEWER_LABEL = "Reviewer";
+export const ROLLBACK_OPEN_REQUEST = "Open request";
+export const ROLLBACK_CHANGED = "This rollback changed since you reviewed it. Review the new version before sending it.";
+export const ROLLBACK_CHANGED_CHECK_FIRST = "This rollback changed since you reviewed it. Check the status of your last send first.";
+export const ROLLBACK_REVIEW_AGAIN = "Review changes";
+export const ROLLBACK_NOT_APPLIED = "The label didn't move. You can roll it back again.";
+export const ROLLBACK_AGAIN = "Roll back again";
+export const ROLLBACK_REQUEST_NOT_FOUND =
+  "No request for this rollback was found. Sending it again can't create a second request.";
+export const ROLLBACK_SEND_AGAIN = "Send again";
+export const ROLLBACK_CHECK_FAILED = "Couldn't check the status. Nothing was sent again.";
+export const ROLLBACK_CHECK_STATUS = "Check status";
+export const rollbackSummary = ({ label, fromVersion, toVersion }) =>
+  `${labelTitle(label)} points to v${fromVersion}. Rolling back points it to v${toVersion} again.`;
+export const rollbackProtectedNote = (label) =>
+  `${labelTitle(label)} is protected. This sends a rollback request: ${label} moves only after another reviewer approves it and an admin releases it.`;
+export const rolledBack = ({ label, version }) => `${labelTitle(label)} now points to v${version}.`;
+export const rollbackRequested = (reviewer) =>
+  `Rollback requested${reviewer ? ` from ${reviewer}` : ""}. Nothing moves until it is approved and released.`;
+export const ROLLBACK_REASON = Object.freeze({
+  permission_denied: "You can't move this label with your current access.",
+  principal_not_supported: "A rollback request needs a person or a user key, not a system key.",
+  access_revoked: "You can't move this label with your current access.",
+});
+export const rollbackReason = (reason) =>
+  ROLLBACK_REASON[reason] || "This version can't be released right now.";
+// The outcome the scheduled check recorded for a move, beside the live verdict.
+export const CONSEQUENCE_TEXT = Object.freeze({
+  regressed: "Recorded: worse after the move",
+  held: "Recorded: held after the move",
+  insufficient_evidence: "Recorded: not enough traces to judge the move",
+});
+export const consequenceText = (consequence) => {
+  const text = consequence ? CONSEQUENCE_TEXT[consequence.outcome] : null;
+  if (!text) return null;
+  return consequence.outcome === "regressed" && consequence.windowComplete === false
+    ? `${text}, before its window closed`
+    : text;
+};
+// A live comparison reads a capped number of projects. A verdict other than
+// worse then speaks for the projects read, never for the whole workspace. A
+// recorded held or not-enough-traces outcome read every project first.
+export const partialVerdict = (text) => `${text} in the projects read`;
+export const PARTIAL_SCOPE =
+  "This live view read only some of this workspace's projects. Choose projects to read the rest.";
+export const recordedForAllProjects = (text) => `${text} (all projects)`;
 export const VERDICT_TEXT = Object.freeze({
   watching: "Watching",
   worse_so_far: "Worse so far after the move",
@@ -328,6 +406,29 @@ export const CHANGED_SKILLS = "Skills that changed in this release";
 export const SERIES_TITLE = (metric) => `${metricPhrase(metric).replace(/^./, (c) => c.toUpperCase())} by version`;
 export const MOVE_MARKER = "Move";
 
+// Other skills in the same-agent traces of a skill move. Context beside the
+// verdict, never a reason for it: every line says what was loaded alongside.
+export const ATTRIBUTION_TITLE = "Other skills in these traces";
+export const ATTRIBUTION_UNAVAILABLE = "Other skills in these traces can't be shown for this move right now.";
+const attributionSide = (side) =>
+  `${formatCount(side?.multiSkillTraces ?? 0)} of ${plural(side?.traces ?? 0, "trace")}`;
+export const attributionCounts = ({ before, after }) =>
+  `Also loaded another skill: ${attributionSide(before)} before, ${attributionSide(after)} after`;
+export const attributionUnrecognized = ({ before, after }) =>
+  `Traces with a skill that can't be named here: ${formatCount(before ?? 0)} before, ${formatCount(after ?? 0)} after`;
+export const CO_LOADED = "Skills also loaded in these traces";
+export const CO_LOADED_CHANGED = "Version changed";
+const coLoadedVersions = (versions) => (versions?.length ? versions.map(versionName).join(", ") : "none");
+export const coLoadedLine = ({ beforeVersions, afterVersions, beforeTraces, afterTraces }) =>
+  `${coLoadedVersions(beforeVersions)} before, ${coLoadedVersions(afterVersions)} after · ${plural(beforeTraces ?? 0, "trace")} before, ${plural(afterTraces ?? 0, "trace")} after`;
+export const ONLY_THIS_SKILL = "Only this skill";
+// The table pools every such trace from the same agents; the agent count is
+// only those with such traces on both sides, so it is its own sentence.
+export const ONLY_THIS_SKILL_LEAD = "Traces from the same agents with no other skill load recorded.";
+export const onlyThisSkillAgents = (agents) =>
+  `${plural(agents, "agent")} ${agents === 1 ? "has" : "have"} such traces on both sides.`;
+export const ONLY_THIS_SKILL_EMPTY = "No agent has traces with no other skill load on both sides of this move.";
+
 // Receipt (§7.3 "Links into the card").
 export const receiptLoads = ({ agents, verdictText }) =>
   `Loaded by ${plural(agents, "agent")} since the move${verdictText ? ` · ${verdictText}` : ""}`;
@@ -358,7 +459,9 @@ export const DIAGNOSIS = Object.freeze({
   lowSample: "Rows with fewer than 30 traces show their counts in grey, with no change.",
   noEvals: "No evals ran on these traces.",
   rootMissing: (count) => `${plural(count, "trace")} ${count === 1 ? "has" : "have"} no root span yet and ${count === 1 ? "isn't" : "aren't"} counted.`,
-  projectCap: ({ shown, total }) => `Showing ${formatCount(shown)} of ${formatCount(total)} projects.`,
+  projectCap: ({ shown, total }) => total
+    ? `Showing ${formatCount(shown)} of ${formatCount(total)} projects.`
+    : `Showing the first ${formatCount(shown)} projects. Choose projects above to see the others.`,
   unreadable: (count) => `${plural(count, "project")} you can't open ${count === 1 ? "isn't" : "aren't"} included.`,
   readBudget: "This took too long. Try a shorter window.",
 });

@@ -42,6 +42,7 @@ export const bedrockBaseUrl = (region) =>
 //   list.
 
 export const REGISTRY_HOSTS = Object.freeze([
+  // Anyscale Endpoints was sunset; kept with endpoints: [] so no org key is routed there.
   {
     id: "anyscale",
     displayName: "Anyscale",
@@ -87,6 +88,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     status: "preset",
   },
   {
+    id: "deepseek",
+    displayName: "DeepSeek",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.deepseek.com",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat"],
+    docsUrl: "https://api-docs.deepseek.com/api/create-chat-completion",
+    status: "preset",
+  },
+  {
     id: "deepinfra",
     displayName: "DeepInfra",
     apiFormat: "openai",
@@ -106,6 +118,20 @@ export const REGISTRY_HOSTS = Object.freeze([
     apiPathPrefix: "/v1",
     endpoints: ["chat"],
     docsUrl: "https://docs.fireworks.ai/api-reference/post-chatcompletions",
+    status: "preset",
+  },
+  // GreenPT's default host serves EU inference; its US host
+  // (https://api.us.greenpt.ai) takes the same /v1 prefix and is entered as a
+  // custom base URL.
+  {
+    id: "greenpt",
+    displayName: "GreenPT",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.greenpt.ai",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat", "embeddings"],
+    docsUrl: "https://docs.greenpt.ai/get-started",
     status: "preset",
   },
   {
@@ -153,16 +179,17 @@ export const REGISTRY_HOSTS = Object.freeze([
     docsUrl: "https://openrouter.ai/docs/quickstart",
     status: "preset",
   },
+  // Perplexity Sonar chat completions serve /chat/completions with no /v1 prefix
+  // (see agentcc-gateway/internal/config/config.go APIPathPrefix doc).
   {
     id: "perplexity",
     displayName: "Perplexity",
     apiFormat: "openai",
     extraFormats: [],
     baseUrl: "https://api.perplexity.ai",
-    apiPathPrefix: "/v1",
-    endpoints: [],
-    docsUrl:
-      "https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar/how-to",
+    apiPathPrefix: "",
+    endpoints: ["chat"],
+    docsUrl: "https://docs.perplexity.ai/api-reference/chat-completions-post",
     status: "preset",
   },
   {
@@ -200,6 +227,7 @@ export const REGISTRY_HOSTS = Object.freeze([
     status: "preset",
   },
   {
+    // The gateway's own name for this host is "vercel" (PRESET_ID_ALIASES).
     id: "vercel-ai-gateway",
     displayName: "Vercel AI Gateway",
     apiFormat: "openai",
@@ -236,10 +264,13 @@ export function claimsEndpoints(host) {
 // Key hints the vendors print on their own keys. Anything else gets a plain
 // "Enter your <vendor> API key".
 const KEY_PLACEHOLDERS = {
+  deepseek: "sk-...",
   groq: "gsk_...",
   openrouter: "sk-or-...",
+  perplexity: "pplx-...",
   xai: "xai-...",
   huggingface: "hf_...",
+  "vercel-ai-gateway": "vck_...",
   azure: "Enter your Azure API key",
 };
 
@@ -322,7 +353,7 @@ const NATIVE_PRESETS = {
   },
   cohere: {
     label: "Cohere",
-    baseUrl: "https://api.cohere.ai/compatibility/v1",
+    baseUrl: "https://api.cohere.com/compatibility/v1",
     apiFormat: "openai",
     keyPlaceholder: "Enter your Cohere API key",
     supportedFormats: ["openai"],
@@ -392,6 +423,17 @@ export const PROVIDER_PRESETS = Object.freeze({
   custom: CUSTOM_PRESET,
 });
 
+// Other names a card or link may use for a preset. The gateway calls Vercel AI
+// Gateway "vercel"; saved providers use the preset's own id.
+export const PRESET_ID_ALIASES = Object.freeze({ vercel: "vercel-ai-gateway" });
+
+export const resolvePresetId = (id) =>
+  PRESET_ID_ALIASES[
+    String(id || "")
+      .trim()
+      .toLowerCase()
+  ] || id;
+
 // The picker's groups, in the order they are listed. Every preset is in one.
 export const PROVIDER_GROUPS = Object.freeze([
   {
@@ -404,10 +446,13 @@ export const PROVIDER_GROUPS = Object.freeze([
       "cerebras",
       "cohere",
       "deepinfra",
+      "deepseek",
       "fireworks",
+      "greenpt",
       "groq",
       "huggingface",
       "mistral",
+      "perplexity",
       "telnyx",
       "together",
       "xai",

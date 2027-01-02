@@ -55,6 +55,7 @@ export default function MultiFilePreview({ thumbnail, files, onRemove, sx }) {
               {onRemove && (
                 <IconButton
                   size="small"
+                  aria-label={`Remove ${name || "file"}`}
                   onClick={() => onRemove(file)}
                   sx={{
                     top: 4,
@@ -68,7 +69,7 @@ export default function MultiFilePreview({ thumbnail, files, onRemove, sx }) {
                     },
                   }}
                 >
-                  <Iconify icon="solar:close-linear" width={14} />
+                  <Iconify icon="solar:close-linear" width={13} />
                 </IconButton>
               )}
             </Stack>
@@ -100,21 +101,25 @@ export default function MultiFilePreview({ thumbnail, files, onRemove, sx }) {
               primary={isNotFormatFile ? file : name}
               secondary={isNotFormatFile ? "" : fData(size)}
               primaryTypographyProps={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 500,
                 noWrap: true,
               }}
               secondaryTypographyProps={{
                 component: "span",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.tertiary",
               }}
               sx={{ my: 0 }}
             />
 
             {onRemove && (
-              <IconButton size="small" onClick={() => onRemove(file)}>
-                <Iconify icon="solar:close-linear" width={16} />
+              <IconButton
+                size="small"
+                aria-label={`Remove ${name || "file"}`}
+                onClick={() => onRemove(file)}
+              >
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             )}
           </Stack>

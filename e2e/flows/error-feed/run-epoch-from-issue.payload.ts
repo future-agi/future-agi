@@ -43,6 +43,13 @@ export const pick = (
   started_at: "2026-11-18T10:00:00Z",
 });
 
+// What the user said in the traces pick(1), pick(2) and pick(3) name, in order.
+export const PICK_MESSAGES = [
+  "Can I still get a refund after 45 days?",
+  "Refund the order I got in September.",
+  "I want my money back for order 6012.",
+];
+
 // AgentFixIssueDefaultsSerializer at the platform's values.
 export const DEFAULTS = {
   surfaces: [
@@ -55,8 +62,8 @@ export const DEFAULTS = {
       reason: "Only a GitHub agent can change its code.",
     },
   ],
-  budget_credits: 1500,
-  budget_credits_max: 50000,
+  budget_credits: 15,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
@@ -283,13 +290,13 @@ export function readyEpoch(ids: Ids): Json {
       failing_sub_goals: ["confirmed"],
       surfaces: ["prompt"],
       locked_paths: [],
-      budget_credits: 1500,
+      budget_credits: 15,
       max_minutes: 150,
       // The serializer sends null on an Epoch no coding agent submitted.
       outside_candidate: null,
     },
-    spent_credits: 640,
-    committed_credits: 640,
+    spent_credits: 6.4,
+    committed_credits: 6.4,
     report: {
       ending: "ready",
       summary: "Ready for review.",
@@ -299,8 +306,8 @@ export function readyEpoch(ids: Ids): Json {
     retried_from_id: null,
     retryable: false,
     continuable: false,
-    lineage_spent_credits: 640,
-    lineage_budget_credits: 1500,
+    lineage_spent_credits: 6.4,
+    lineage_budget_credits: 15,
     estimated_seconds_remaining: null,
     notify_me: false,
     agent_moved_on: false,
@@ -401,7 +408,7 @@ export const RUN_BODY: Json = {
   case_ids: [CASE_KEPT],
   surfaces: ["prompt", "tools"],
   locked_paths: [],
-  budget_credits: 1500,
+  budget_credits: 15,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
   notify_me: true,

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "liveagent"
-version: "1.0.0"
+version: "1.0.1"
 name: "LiveAgent"
 description: "Omnichannel helpdesk combining ticketing, live chat, built-in call center, and SLA rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.liveagent.com/061754-Complete-API-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.liveagent.com/061754-Complete-API-reference"

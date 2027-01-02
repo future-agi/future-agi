@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
 import structlog
 
 from simulate.models import HostedHarnessJob
+from simulate.models.harness_versioning import HashKind
 from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_actor_rules import (
@@ -96,14 +97,9 @@ def _reaches_someone_elses_api(
     return engine in _API_ENGINES and not host and not reached.get("port")
 
 
-def production_only(contract: Any) -> list[str]:
-    """The contract tools that reach an API someone else runs, other than the agent's own tools service. A test never
-    calls those; they read Unsupported for this controlled test. None while actors are off: no run, plan or Contract
-    tab says a tool reaches production."""
-    from simulate.services.harness_versioning.versions import actors_enabled
-
-    if not actors_enabled():
-        return []
+def _api_reaching_tools(contract: Any) -> list[str]:
+    """The contract tools that reach an API someone else runs, other than the agent's own tools service, whatever
+    the actors flag says."""
     contract = contract if isinstance(contract, dict) else {}
     served = {
         str(entry.get("service"))
@@ -129,6 +125,17 @@ def production_only(contract: Any) -> list[str]:
             if str(tool) not in served_tools
         }
     )
+
+
+def production_only(contract: Any) -> list[str]:
+    """The contract tools that reach an API someone else runs, other than the agent's own tools service. A test never
+    calls those; they read Unsupported for this controlled test. None while actors are off: no run, plan or Contract
+    tab says a tool reaches production."""
+    from simulate.services.harness_versioning.versions import actors_enabled
+
+    if not actors_enabled():
+        return []
+    return _api_reaching_tools(contract)
 
 
 PRODUCTION_ONLY_FIX = "serve it from the agent's tools service or remove it"
@@ -178,9 +185,14 @@ class PinnedEnvironment(Protocol):
 def _version_documents(
     environment: HostedHarnessJob, pins: PinnedEnvironment | None
 ) -> dict[str, Any]:
-    """The documents of the suite version the run is pinned to, where its scenarios are; else the default's."""
+    """The documents of the suite version the run is pinned to, where its scenarios are; else the default's.
+
+    A release-backed version's are not read: its run plays the sealed release, so its scenarios are the
+    environment's own, as they were before the version kept the ones History shows."""
     version = pins.suite_version if pins is not None else environment.suite_version
-    return (version.documents if version is not None else None) or {}
+    if version is None or getattr(version, "hash_kind", None) == HashKind.RELEASE:
+        return {}
+    return version.documents or {}
 
 
 def _version_scenarios(
@@ -519,14 +531,18 @@ def _bound(bound: object, side: str) -> float | None:
     return limit
 
 
-def tool_status(contract: object) -> list[ToolStatus]:
+def tool_status(contract: object, *, released: bool = False) -> list[ToolStatus]:
     """Each contract tool as the Tools card shows it: its arguments, what it returns, when it refuses, where it runs
-    in a test, whether the world resets it between trials and what it changes."""
+    in a test, whether the world resets it between trials and what it changes. `released` is an environment that runs
+    a ready release: its contract names no entrypoints, because the tools are the release's and its world answers them.
+    """
     from simulate.services.browser_sites import needs_browser, needs_computer
 
     contract = contract if isinstance(contract, dict) else {}
     reach = door_reach(contract)
     unsupported = set(production_only(contract))
+    # With actors off nothing is blocked, but a call to someone else's API still is not simulated or reset.
+    outside = set(_api_reaching_tools(contract)) - unsupported
     entries = {str(entry["tool"]): entry for entry in _entrypoints(contract)}
     is_surface_contract = needs_browser(contract) or needs_computer(contract)
     statuses: list[ToolStatus] = []
@@ -538,13 +554,15 @@ def tool_status(contract: object) -> list[ToolStatus]:
         if name in unsupported:
             status = "unsupported"
         elif known and reach[name]:
-            status = "simulated"
+            status = "in_process" if name in outside else "simulated"
         elif entry_mode in ("surface", "browser", "desktop") or (
             is_surface_contract and not (known and reach[name])
         ):
             status = "surface"
         elif known:
             status = "in_process"
+        elif released and not entries:
+            status = "simulated"
         else:
             status = "unknown"
         statuses.append(
@@ -556,7 +574,9 @@ def tool_status(contract: object) -> list[ToolStatus]:
                 if status == "unsupported"
                 else None,
                 "reset_between_trials": (
-                    True if status == "surface" else (reach[name] if known else None)
+                    True
+                    if status == "surface"
+                    else (reach[name] and name not in outside if known else None)
                 ),
                 "runs_at": _runs_at(entry),
                 "writes": _writes(entry),

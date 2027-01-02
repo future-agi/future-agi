@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import BaseModel as PydanticBaseModel
 
+from accounts.permissions import RefusesSupportSession
 from ai_tools import error_codes
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
@@ -103,11 +104,18 @@ class GeneratedAPITool(BaseTool):
         return self._invoke(dict(params or {}), context)
 
     def _invoke(self, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+        if context.support_session and not self.is_read_only:
+            return ToolResult.error(
+                RefusesSupportSession.message,
+                data={"code": "support_session"},
+                error_code=error_codes.PERMISSION_DENIED,
+            )
         _ensure_urlconf_loaded_once()
         request_context = MCPRequestContext(
             user=context.user,
             organization=context.organization,
             workspace=context.workspace,
+            support_session=bool(context.support_session),
         )
         try:
             result = self._executor.execute_sync(
@@ -121,12 +129,13 @@ class GeneratedAPITool(BaseTool):
                 error_code=_error_code(exc.status_code, data),
             )
         except Exception as exc:
-            from ai_tools.error_codes import code_from_exception
+            from ai_tools.error_codes import public_tool_error
 
             logger.exception("Generated tool %s failed: %s", self.name, exc)
+            safe_msg, error_code = public_tool_error(exc)
             return ToolResult.error(
-                f"Tool execution failed: {exc}",
-                error_code=code_from_exception(exc),
+                safe_msg,
+                error_code=error_code,
             )
         return ToolResult(
             content=render_result(result),

@@ -172,7 +172,7 @@ export default function ModelHoverState({ modelName }) {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -208,7 +208,7 @@ export default function ModelHoverState({ modelName }) {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -291,7 +291,7 @@ export default function ModelHoverState({ modelName }) {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -332,7 +332,7 @@ export default function ModelHoverState({ modelName }) {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",

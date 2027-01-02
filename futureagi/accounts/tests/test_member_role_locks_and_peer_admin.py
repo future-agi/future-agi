@@ -14,7 +14,10 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.member_role_service import update_member_role
+from accounts.services.member_role_service import (
+    MemberRoleUpdateError,
+    update_member_role,
+)
 from ai_tools.base import ToolContext
 from ai_tools.tools.users.add_workspace_member import AddWorkspaceMemberTool
 from ai_tools.tools.users.invite_users import InviteUsersTool
@@ -514,4 +517,256 @@ def test_promotion_locks_workspace_seats_through_join():
     assert (
         WorkspaceMembership.no_workspace_objects.get(workspace=ws2, user=member).level
         == Level.WORKSPACE_ADMIN
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_snippet"),
+    [
+        ("actor_deactivated", "Only Owner or Admin roles can remove users"),
+        ("target_promoted_to_admin", "Only Owners can remove another Admin"),
+        ("target_promoted_to_owner", "Only Owners can remove another Owner"),
+    ],
+)
+def test_remove_user_tool_rereads_actor_and_target_ranks_under_lock(
+    mutation, expected_snippet
+):
+    org, ws1, _ = _make_org_and_workspaces()
+    admin_actor = _make_member(
+        org,
+        ws1,
+        org_role=OrganizationRoles.ADMIN,
+        org_level=Level.ADMIN,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+    )
+    target = _make_member(
+        org,
+        ws1,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+    )
+
+    locked_ready = threading.Event()
+    worker_result = {}
+
+    def _run_concurrent_remove():
+        close_old_connections()
+        try:
+            locked_ready.wait(timeout=5)
+            worker_result["res"] = _run_tool(
+                "remove_user",
+                {"user_id": str(target.id)},
+                user=admin_actor,
+                org=org,
+                ws=ws1,
+            )
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=_run_concurrent_remove)
+    thread.start()
+
+    # Hold both account row locks in pk order so the worker passes unlocked
+    # pre-checks and blocks on lock_member_role_rows without deadlocking,
+    # then mutate membership state and commit.
+    with transaction.atomic():
+        list(
+            User.objects.select_for_update()
+            .filter(pk__in=[admin_actor.pk, target.pk])
+            .order_by("pk")
+        )
+        locked_ready.set()
+        threading.Event().wait(0.25)
+        if mutation == "actor_deactivated":
+            OrganizationMembership.no_workspace_objects.filter(
+                user=admin_actor, organization=org
+            ).update(is_active=False)
+        elif mutation == "target_promoted_to_admin":
+            OrganizationMembership.no_workspace_objects.filter(
+                user=target, organization=org
+            ).update(role=OrganizationRoles.ADMIN, level=Level.ADMIN)
+            User.objects.filter(pk=target.pk).update(
+                organization_role=OrganizationRoles.ADMIN
+            )
+        else:
+            OrganizationMembership.no_workspace_objects.filter(
+                user=target, organization=org
+            ).update(role=OrganizationRoles.OWNER, level=Level.OWNER)
+            User.objects.filter(pk=target.pk).update(
+                organization_role=OrganizationRoles.OWNER
+            )
+
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    res = worker_result["res"]
+    assert res.is_error
+    assert res.error_code == "PERMISSION_DENIED"
+    assert expected_snippet in res.content
+    assert OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=org
+    ).is_active
+
+
+def test_update_member_role_rechecks_org_outrank_when_target_promoted_under_lock():
+    org, ws1, _ = _make_org_and_workspaces()
+    admin_actor = _make_member(
+        org,
+        ws1,
+        org_role=OrganizationRoles.ADMIN,
+        org_level=Level.ADMIN,
+        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+        ws_level=Level.WORKSPACE_ADMIN,
+    )
+    target = _make_member(
+        org,
+        ws1,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+    )
+
+    locked_ready = threading.Event()
+    worker_error: dict = {}
+
+    def _run_update():
+        close_old_connections()
+        try:
+            locked_ready.wait(timeout=5)
+            update_member_role(
+                organization=org,
+                actor=admin_actor,
+                target_user_id=target.id,
+                org_level=Level.VIEWER,
+            )
+        except MemberRoleUpdateError as exc:
+            worker_error["exc"] = exc
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=_run_update)
+    thread.start()
+
+    with transaction.atomic():
+        list(
+            User.objects.select_for_update()
+            .filter(pk__in=[admin_actor.pk, target.pk])
+            .order_by("pk")
+        )
+        locked_ready.set()
+        threading.Event().wait(0.25)
+        OrganizationMembership.no_workspace_objects.filter(
+            user=target, organization=org
+        ).update(role=OrganizationRoles.ADMIN, level=Level.ADMIN)
+        User.objects.filter(pk=target.pk).update(
+            organization_role=OrganizationRoles.ADMIN
+        )
+
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    exc = worker_error["exc"]
+    assert exc.code == "ROLE_ASSIGN_FORBIDDEN"
+    assert exc.status_code == 403
+    assert (
+        OrganizationMembership.no_workspace_objects.get(
+            user=target, organization=org
+        ).level
+        == Level.ADMIN
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "requested_ws_level", "expected_code"),
+    [
+        ("ws_admin_demoted", Level.WORKSPACE_VIEWER, "WS_ADMIN_REQUIRED"),
+        ("org_admin_demoted", Level.WORKSPACE_ADMIN, "WS_ROLE_ASSIGN_FORBIDDEN"),
+    ],
+)
+def test_update_member_role_rechecks_workspace_write_permission_under_lock(
+    mutation, requested_ws_level, expected_code
+):
+    org, ws1, _ = _make_org_and_workspaces()
+    if mutation == "ws_admin_demoted":
+        actor = _make_member(
+            org,
+            ws1,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=Level.MEMBER,
+            ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+            ws_level=Level.WORKSPACE_ADMIN,
+        )
+    else:
+        actor = _make_member(
+            org,
+            ws1,
+            org_role=OrganizationRoles.ADMIN,
+            org_level=Level.ADMIN,
+            ws_role=OrganizationRoles.WORKSPACE_ADMIN,
+            ws_level=Level.WORKSPACE_ADMIN,
+        )
+    target = _make_member(
+        org,
+        ws1,
+        org_role=OrganizationRoles.MEMBER,
+        org_level=Level.MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+    )
+
+    locked_ready = threading.Event()
+    worker_error: dict = {}
+
+    def _run_update():
+        close_old_connections()
+        try:
+            locked_ready.wait(timeout=5)
+            update_member_role(
+                organization=org,
+                actor=actor,
+                target_user_id=target.id,
+                ws_level=requested_ws_level,
+                workspace_id=ws1.id,
+            )
+        except MemberRoleUpdateError as exc:
+            worker_error["exc"] = exc
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=_run_update)
+    thread.start()
+
+    with transaction.atomic():
+        list(
+            User.objects.select_for_update()
+            .filter(pk__in=[actor.pk, target.pk])
+            .order_by("pk")
+        )
+        locked_ready.set()
+        threading.Event().wait(0.25)
+        if mutation == "ws_admin_demoted":
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=actor, workspace=ws1
+            ).update(
+                role=OrganizationRoles.WORKSPACE_MEMBER,
+                level=Level.WORKSPACE_MEMBER,
+            )
+        else:
+            OrganizationMembership.no_workspace_objects.filter(
+                user=actor, organization=org
+            ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
+            User.objects.filter(pk=actor.pk).update(
+                organization_role=OrganizationRoles.MEMBER
+            )
+
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+    exc = worker_error["exc"]
+    assert exc.code == expected_code
+    assert exc.status_code == 403
+    assert (
+        WorkspaceMembership.no_workspace_objects.get(user=target, workspace=ws1).level
+        == Level.WORKSPACE_MEMBER
     )

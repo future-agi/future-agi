@@ -237,11 +237,9 @@ def citation_judge(citation_template, monkeypatch):
     return judge
 
 
-@pytest.mark.parametrize(
-    "score, status", [(0.0, "failed"), (5 / 11, "failed"), (0.5, "completed")]
-)
+@pytest.mark.parametrize("score", [0.0, 5 / 11, 0.5])
 def test_standalone_saves_citation_score_status(
-    citation_template, citation_judge, user, monkeypatch, score, status
+    citation_template, citation_judge, user, monkeypatch, score
 ):
     from sdk.utils.evaluations import _create_evaluation
 
@@ -260,7 +258,8 @@ def test_standalone_saves_citation_score_status(
         citation_template, inputs, user, {}, result, False, False, None, None
     )
     saved.refresh_from_db()
-    assert saved.status == status
+    # A passing or failing score is a completed run; the verdict is in the data.
+    assert saved.status == "completed"
     assert saved.data["result"] == score
 
 
@@ -282,6 +281,7 @@ def test_fractional_judge_prompt_allows_non_tenths(citation_judge, monkeypatch):
         )
     for system, user in prompts:
         assert "increments of 0.1" not in system["content"]
+        assert "increments of 0.1" not in user["content"]
         assert "0.0 0.1 0.2" not in user["content"]
 
 
@@ -306,7 +306,7 @@ def test_existing_numeric_judge_control(citation_judge, monkeypatch):
         assert result["failure"] is False
     assert len(prompts) == 2
     assert all("increments of 0.1" in system["content"] for system, _ in prompts)
-    assert "0.0 0.1 0.2" in prompts[1][1]["content"]
+    assert all("increments of 0.1" in user["content"] for _, user in prompts)
 
 
 @pytest.mark.live_llm

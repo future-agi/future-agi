@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "netdata-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Netdata Cloud"
 description: "Query Netdata Cloud per-second infrastructure metrics, War Rooms, nodes, and health alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://learn.netdata.cloud/docs/netdata-cloud/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.netdata.cloud/docs/netdata-cloud/api/"

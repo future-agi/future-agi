@@ -52,6 +52,12 @@ const READ_ONLY_HINT =
   "Read-only — set when the scenario was written. Ask the builder to change it.";
 const REPROOF_HINT = "Editing this re-proves the scenario.";
 
+const passesWhenHelperText = (editable, invalid) => {
+  if (!editable) return READ_ONLY_HINT;
+  if (invalid) return EDITOR_COPY.passesWhenRequired;
+  return EDITOR_COPY.passesWhenHint;
+};
+
 const PERSONA_FIELD_SPECS = [
   ["Accent", "accent", "accent"],
   ["Communication style", "communicationStyle", "communication_style"],
@@ -61,11 +67,75 @@ const PERSONA_FIELD_SPECS = [
   ["Languages", "languages", "languages"],
 ];
 
-export default function ScenarioEditor({
+const NO_PROBLEMS = { message: "", faults: [] };
+
+// What a save's answer leaves to correct, or null when it was saved.
+const problemsOf = (answer, sentFaults) => {
+  if (answer.failed) return { message: answer.error || "", faults: [] };
+  if (!answer.refused.length) return null;
+  const faults = answer.refused.find((one) => one.field === "faults");
+  return {
+    message: answer.refused
+      .filter((one) => !(one === faults && one.problems?.length))
+      .map((one) => one.why)
+      .filter(Boolean)
+      .join(" "),
+    // Each names the fault (`index`) and its field.
+    faults: (faults?.problems ?? []).map((one) => ({
+      ...one,
+      fault: sentFaults[one.index],
+    })),
+  };
+};
+
+// Each scenario gets its own form, so one never shows what was typed in another. The save is kept
+// here: a scenario closed and opened again while it saves can't be saved from its old text.
+export default function ScenarioEditor({ row, onClose, onSave, ...props }) {
+  const [saving, setSaving] = useState(false);
+  const [problems, setProblems] = useState(NO_PROBLEMS);
+  const openId = useRef(null);
+  useEffect(() => {
+    openId.current = row?.id ?? null;
+    return () => {
+      openId.current = null;
+      setProblems(NO_PROBLEMS);
+    };
+  }, [row?.id]);
+
+  if (!row) return null;
+
+  const save = async ({ changes, rework, faults }) => {
+    setProblems(NO_PROBLEMS);
+    setSaving(true);
+    const answer = await onSave({ changes, rework });
+    setSaving(false);
+    if (openId.current !== row.id) return;
+    const left = problemsOf(answer, faults);
+    // A refusal or failed save keeps the editor open with the edits in it.
+    if (left) setProblems(left);
+    else onClose();
+  };
+
+  return (
+    <ScenarioEditorForm
+      key={row.id}
+      row={row}
+      onClose={onClose}
+      onSave={save}
+      saving={saving}
+      problems={problems}
+      {...props}
+    />
+  );
+}
+
+function ScenarioEditorForm({
   open,
   onClose,
   row,
   onSave,
+  saving,
+  problems,
   scenarioEditing,
   noiseOptions = [],
   levelLabels = {},
@@ -73,10 +143,6 @@ export default function ScenarioEditor({
   privateFields = [],
 }) {
   const isPrivate = (field) => privateFields.includes(field);
-  const [saveError, setSaveError] = useState("");
-  // The server's problems with the test conditions, each naming the fault (`index`) and its field.
-  const [faultProblems, setFaultProblems] = useState([]);
-  const [saving, setSaving] = useState(false);
   const editableFields = useMemo(
     () => scenarioEditing?.editable_fields ?? [],
     [scenarioEditing],
@@ -84,9 +150,9 @@ export default function ScenarioEditor({
   // Background-noise choices come from the editing contract, always including the current value.
   const noiseChoices = useMemo(() => {
     const base = noiseOptions;
-    const current = noiseKey(row?.backgroundNoise);
+    const current = noiseKey(row.backgroundNoise);
     return current && !base.includes(current) ? [...base, current] : base;
-  }, [noiseOptions, row?.backgroundNoise]);
+  }, [noiseOptions, row.backgroundNoise]);
   const personaFields = useMemo(
     () => scenarioEditing?.persona_fields ?? [],
     [scenarioEditing],
@@ -109,7 +175,6 @@ export default function ScenarioEditor({
   // `_raw.persona`, since the mapped shape drops keywords/languages). `dirty`
   // and the emitted ops compare against this.
   const base = useMemo(() => {
-    if (!row) return null;
     const p = row._raw?.persona || {};
     const asList = (v) => (Array.isArray(v) ? v.join(", ") : v ?? "");
     return {
@@ -139,18 +204,12 @@ export default function ScenarioEditor({
     };
   }, [row]);
 
-  const [draft, setDraft] = useState(base || {});
-  useEffect(() => {
-    if (base) setDraft(base);
-    setSaveError("");
-    setFaultProblems([]);
-  }, [base]);
+  const [draft, setDraft] = useState(base);
 
   // The amend ops for the fields that actually changed AND are writable, plus
   // whether any of them forces a re-proof. Drives both the Save-enabled state and
   // the emitted body.
   const { changes, rework } = useMemo(() => {
-    if (!base) return { changes: [], rework: false };
     const ops = [];
     const changedFields = [];
 
@@ -264,8 +323,6 @@ export default function ScenarioEditor({
     if (open) discarded.current = false;
   }, [open]);
 
-  if (!row) return null;
-
   const set = (key) => (value) =>
     setDraft((previous) => ({ ...previous, [key]: value }));
   const setPersona = (key) => (value) =>
@@ -274,36 +331,22 @@ export default function ScenarioEditor({
       persona: { ...(previous.persona || {}), [key]: value },
     }));
 
-  const save = async () => {
-    if (!changes.length || saving) return;
-    setSaveError("");
-    setFaultProblems([]);
-    setSaving(true);
-    // A refusal or failed save keeps the editor open with the edits in it.
-    const sent = draft.faults || [];
-    const answer = await onSave({ changes, rework });
-    setSaving(false);
-    if (answer.failed) {
-      if (answer.error) setSaveError(answer.error);
-      return;
-    }
-    if (answer.refused.length) {
-      const faults = answer.refused.find((one) => one.field === "faults");
-      if (faults?.problems?.length)
-        setFaultProblems(
-          faults.problems.map((one) => ({ ...one, fault: sent[one.index] })),
-        );
-      const said = answer.refused
-        .filter((one) => !(one === faults && one.problems?.length))
-        .map((one) => one.why)
-        .filter(Boolean);
-      if (said.length) setSaveError(said.join(" "));
-      return;
-    }
-    onClose();
+  const testsEditable = canEdit("tests");
+  const testsInvalid =
+    testsEditable &&
+    draft.tests !== base.tests &&
+    !String(draft.tests || "").trim();
+  const negativeControlsInvalid =
+    changes.some((change) => change.field === "negative_controls") &&
+    hasInvalidNegativeControls(draft.negativeControls || []);
+  const saveDisabled =
+    !changes.length || saving || testsInvalid || negativeControlsInvalid;
+
+  const save = () => {
+    if (saveDisabled) return;
+    onSave({ changes, rework, faults: draft.faults || [] });
   };
 
-  const testsEditable = canEdit("tests");
   const keywordsEditable = canEdit("keywords");
   const visiblePersonaSpecs = PERSONA_FIELD_SPECS.filter(
     ([, draftKey, serverKey]) =>
@@ -377,7 +420,7 @@ export default function ScenarioEditor({
             onClick={onClose}
             sx={{ color: "text.tertiary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={20} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
 
@@ -443,17 +486,17 @@ export default function ScenarioEditor({
             label="Passes when"
             multiline
             minRows={2}
+            error={testsInvalid}
             value={testsEditable ? draft.tests || "" : draft.tests || "—"}
-            InputLabelProps={testsEditable ? { shrink: true } : readOnlyLabelProps}
+            inputProps={testsEditable ? { required: true } : undefined}
+            InputLabelProps={
+              testsEditable ? { shrink: true } : readOnlyLabelProps
+            }
             InputProps={testsEditable ? undefined : readOnlyInputProps}
             onChange={(event) => {
               if (testsEditable) set("tests")(event.target.value);
             }}
-            helperText={
-              testsEditable
-                ? "What a pass looks like. Evals grade against this."
-                : READ_ONLY_HINT
-            }
+            helperText={passesWhenHelperText(testsEditable, testsInvalid)}
           />
 
           {(canEdit("negative_controls") ||
@@ -478,7 +521,9 @@ export default function ScenarioEditor({
                   .map((item) => item.label)
                   .filter(Boolean)}
                 disabled={!canEdit("negative_controls")}
-                onChange={(nextControls) => set("negativeControls")(nextControls)}
+                onChange={(nextControls) =>
+                  set("negativeControls")(nextControls)
+                }
               />
             </>
           )}
@@ -507,10 +552,12 @@ export default function ScenarioEditor({
                 >
                   <Iconify
                     icon="solar:user-rounded-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.tertiary", flexShrink: 0 }}
                   />
-                  <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  <Typography
+                    sx={{ typography: "s1", color: "text.secondary" }}
+                  >
                     <Box
                       component="span"
                       sx={{
@@ -594,7 +641,7 @@ export default function ScenarioEditor({
                 onChange={(next) => set("faults")(next)}
                 env={env}
                 disabled={!canEdit("faults")}
-                problems={faultProblems}
+                problems={problems.faults}
               />
             </>
           )}
@@ -677,7 +724,7 @@ export default function ScenarioEditor({
           )}
 
           <BuilderEditCommands
-            scenarioName={base?.name || row.name || ""}
+            scenarioName={base.name}
             values={{
               caller_goal: draft.instruction || "",
               setup: [
@@ -692,9 +739,9 @@ export default function ScenarioEditor({
           />
         </Stack>
 
-        {saveError && (
+        {problems.message && (
           <Box sx={{ px: 3, pb: 1.5, flexShrink: 0 }}>
-            <Alert severity="error">{saveError}</Alert>
+            <Alert severity="error">{problems.message}</Alert>
           </Box>
         )}
 
@@ -723,12 +770,7 @@ export default function ScenarioEditor({
             variant="contained"
             color="primary"
             size="small"
-            disabled={
-              !changes.length ||
-              saving ||
-              (changes.some((change) => change.field === "negative_controls") &&
-                hasInvalidNegativeControls(draft.negativeControls || []))
-            }
+            disabled={saveDisabled}
             onClick={save}
           >
             {EDITOR_COPY.save}
@@ -763,13 +805,25 @@ export default function ScenarioEditor({
 }
 
 ScenarioEditor.propTypes = {
+  row: SCENARIO_SHAPE,
+  onClose: PropTypes.func,
+  // ({ changes, rework }) => Promise<{ refused, failed }>
+  onSave: PropTypes.func,
+};
+
+ScenarioEditorForm.propTypes = {
   // The scenario fields only the grader reads (the list's `private_fields`).
   privateFields: PropTypes.arrayOf(PropTypes.string),
   open: PropTypes.bool,
   onClose: PropTypes.func,
-  row: SCENARIO_SHAPE,
-  // ({ changes, rework }) => Promise<{ refused, failed }>
+  row: SCENARIO_SHAPE.isRequired,
+  // ({ changes, rework, faults }): `faults` as drafted, to place the server's problems with them.
   onSave: PropTypes.func,
+  saving: PropTypes.bool,
+  problems: PropTypes.shape({
+    message: PropTypes.string,
+    faults: PropTypes.array,
+  }),
   // The server's editability block; gates which fields are writable.
   scenarioEditing: PropTypes.shape({
     editable_fields: PropTypes.arrayOf(PropTypes.string),
@@ -898,7 +952,7 @@ function SectionHeader({ title, hint, tag, tagHint, tagIcon }) {
                 flexShrink: 0,
               }}
             >
-              {tagIcon && <Iconify icon={tagIcon} width={12} />}
+              {tagIcon && <Iconify icon={tagIcon} width={11} />}
               {tag}
             </Box>
           </Tooltip>

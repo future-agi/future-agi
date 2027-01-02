@@ -2,7 +2,9 @@
 // Markdown. react-markdown + remark-gfm + rehype-sanitize (all already
 // dependencies):
 // - raw HTML never renders: every HTML node becomes plain text, so a
-//   `<script>` in a reason is shown as the characters `<script>`;
+//   `<script>` in a reason is shown as the characters `<script>`; only a whole
+//   message (`size="reading"`) keeps the line breaks, bold words, lists and
+//   tables a model writes as HTML, which go through the same sanitizer;
 // - links open in a new tab with rel="noopener noreferrer nofollow"; unsafe
 //   protocols are dropped by react-markdown's URL transform;
 // - remote images are never loaded: an image shows as its alt text;
@@ -11,9 +13,15 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { Box, ToggleButton, Typography } from "@mui/material";
-import { remarkHtmlAsText } from "./markdownModel";
+import {
+  hasSimpleHtml,
+  remarkHtmlAsText,
+  remarkSimpleHtml,
+} from "./markdownModel";
+import ReadingBody from "./reading";
 
 const components = {
   a: ({ node: _n, href, children }) => (
@@ -39,15 +47,45 @@ components.a.propTypes = {
 components.img.propTypes = { node: PropTypes.any, alt: PropTypes.string };
 
 const REMARK = [remarkGfm, remarkHtmlAsText];
+const REMARK_READING = [remarkGfm, remarkSimpleHtml];
 const REHYPE = [rehypeSanitize];
+// The sanitizer runs last, so nothing that is read as HTML gets past it.
+const REHYPE_HTML = [rehypeRaw, rehypeSanitize];
+const NONE = [];
 
-/** The Markdown body only (no toggle). */
-export function MarkdownBody({ text }) {
+/**
+ * The Markdown body only (no toggle). `size="reading"` sets a whole message
+ * to be read (reading.jsx) where the default suits a comment. There,
+ * `plugins` are rehype plugins that run on the sanitized tree, and
+ * `extra` components for the elements they add; keep both the same between
+ * renders.
+ */
+export function MarkdownBody({
+  text,
+  size = "note",
+  lang,
+  plugins = NONE,
+  extra,
+}) {
+  if (size === "reading") {
+    const words = String(text ?? "");
+    return (
+      <ReadingBody
+        text={words}
+        lang={lang}
+        remark={REMARK_READING}
+        rehype={hasSimpleHtml(words) ? REHYPE_HTML : REHYPE}
+        components={components}
+        plugins={plugins}
+        extra={extra}
+      />
+    );
+  }
   return (
     <Box
       data-testid="safe-markdown"
       sx={{
-        fontSize: 13,
+        fontSize: 12,
         lineHeight: 1.55,
         wordBreak: "break-word",
         "& p": { m: 0, mb: 0.75 },
@@ -55,7 +93,7 @@ export function MarkdownBody({ text }) {
         "& ul, & ol": { my: 0.5, pl: 2.5 },
         "& code": {
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           bgcolor: "action.hover",
           px: 0.5,
           borderRadius: 0.5,
@@ -87,7 +125,14 @@ export function MarkdownBody({ text }) {
   );
 }
 
-MarkdownBody.propTypes = { text: PropTypes.string };
+MarkdownBody.propTypes = {
+  text: PropTypes.string,
+  size: PropTypes.oneOf(["note", "reading"]),
+  // The text's language, where it is known.
+  lang: PropTypes.string,
+  plugins: PropTypes.array,
+  extra: PropTypes.object,
+};
 
 /** Markdown with a `Raw` toggle. */
 export default function SafeMarkdown({
@@ -109,7 +154,7 @@ export default function SafeMarkdown({
           sx={{
             float: "right",
             ml: 1,
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           Raw
@@ -122,7 +167,7 @@ export default function SafeMarkdown({
           sx={{
             m: 0,
             fontFamily: "inherit",
-            fontSize: 13,
+            fontSize: 12,
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
           }}

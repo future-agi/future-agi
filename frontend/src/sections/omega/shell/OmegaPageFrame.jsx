@@ -48,8 +48,8 @@ export default function OmegaPageFrame({
           <Box sx={{ minWidth: 0 }}>
             <Typography
               component="h1"
-              fontSize={16}
-              lineHeight="24px"
+              fontSize={14}
+              lineHeight="22px"
               fontWeight={600}
               color="text.primary"
               sx={{ overflowWrap: "anywhere" }}
@@ -58,8 +58,8 @@ export default function OmegaPageFrame({
             </Typography>
             {description && (
               <Typography
-                fontSize={13}
-                lineHeight="20px"
+                fontSize={12}
+                lineHeight="18px"
                 fontWeight={400}
                 color="text.secondary"
               >

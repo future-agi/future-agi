@@ -10,6 +10,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import ModuleType
 from urllib.parse import urlsplit
 
 import pytest
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from minio import Minio
 from minio.error import S3Error
+from structlog.testing import capture_logs
 
 PROXY_ENV_KEYS = tuple(
     name
@@ -30,6 +32,7 @@ PROXY_ENV_KEYS = tuple(
 STORAGE_ENV_KEYS = (
     "STORAGE_BACKEND",
     "STORAGE_BUNDLED",
+    "STORAGE_BUNDLED_SERVER",
     "S3_ENDPOINT",
     "S3_ENDPOINT_URL",
     "S3_SECURE",
@@ -125,6 +128,92 @@ def test_gcs_object_url_ignores_s3_and_minio_urls(monkeypatch):
         storage_client.get_object_url("futureagi", "tempcust/image.png")
         == "https://storage.googleapis.com/futureagi/tempcust/image.png"
     )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "s3", "AWS_DEFAULT_REGION": "us-east-1"},
+        {"STORAGE_BACKEND": "s3"},
+        {"STORAGE_BACKEND": "gcs"},
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "http://localhost:29005"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "localhost:29005\n"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "https://files.example.test/minio"},
+        {"STORAGE_BACKEND": "minio", "MINIO_URL": "https://münchen.example:9443"},
+    ],
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "tempcust/image.png",
+        "tempcust/33333333-3333-4333-8333-333333333333/0b6f.png",
+        "datasets/org-1/run-1/notes 2026 #1.csv",
+    ],
+)
+def test_the_key_of_each_generated_object_url_is_read_back(monkeypatch, env, key):
+    storage_client: ModuleType = reload_storage_client(monkeypatch, **env)
+    url: str = storage_client.get_object_url("futureagi", key)
+
+    assert storage_client.extract_object_key(url, "futureagi") == key
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # Hosts that only look like ours.
+        "https://futureagi.s3.us-east-1.amazonaws.com.example.net/tempcust/a.png",
+        "https://futureagi.s3.other-amazonaws.com/tempcust/a.png",
+        "https://futureagi.example.net/tempcust/a.png",
+        "https://other.s3.us-east-1.amazonaws.com/futureagi/tempcust/a.png",
+        "https://storage.googleapis.com.example.net/futureagi/tempcust/a.png",
+        "http://minio.example.net:9000/futureagi/tempcust/a.png",
+        "https://example.net/futureagi/tempcust/a.png",
+        # A user name or password.
+        "https://user@futureagi.s3.us-east-1.amazonaws.com/tempcust/a.png",
+        "https://user:pw@storage.googleapis.com/futureagi/tempcust/a.png",
+        "http://user@localhost:9005/futureagi/tempcust/a.png",
+        # A port the shape does not carry, or another than the configured one.
+        "https://futureagi.s3.us-east-1.amazonaws.com:8443/tempcust/a.png",
+        "https://storage.googleapis.com:8443/futureagi/tempcust/a.png",
+        "http://localhost:9006/futureagi/tempcust/a.png",
+        "http://localhost/futureagi/tempcust/a.png",
+        "http://minio:9001/futureagi/tempcust/a.png",
+        # Encoded slashes and dots, dot segments, backslashes, empty segments.
+        "https://storage.googleapis.com/futureagi/tempcust%2Fa.png",
+        "https://storage.googleapis.com/futureagi%2Ftempcust/a.png",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/..%2fdatasets/a.csv",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/%2e%2e/datasets/a.csv",
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/../datasets/a.csv",
+        "http://localhost:9005/futureagi/tempcust/./a.png",
+        "http://localhost:9005/futureagi/tempcust%5ca.png",
+        "http://localhost:9005/futureagi/tempcust\\a.png",
+        "http://localhost:9005/futureagi/tempcust//a.png",
+        "http://minio:9000/futureagi//tempcust/a.png",
+        # The bucket name later in the path, not its first segment.
+        "https://storage.googleapis.com/other/futureagi/tempcust/a.png",
+        "http://localhost:9005/other/futureagi/tempcust/a.png",
+        "http://minio:9000/files/futureagi/tempcust/a.png",
+        "http://localhost:9005/futureagi-other/tempcust/a.png",
+        # A query string, no key, another scheme, no URL at all.
+        "https://futureagi.s3.us-east-1.amazonaws.com/tempcust/a.png?versionId=1",
+        "https://futureagi.s3.us-east-1.amazonaws.com/",
+        "https://storage.googleapis.com/futureagi/",
+        "ftp://storage.googleapis.com/futureagi/tempcust/a.png",
+        "http://[::1/futureagi/tempcust/a.png",
+        "tempcust/a.png",
+        "",
+    ],
+)
+def test_a_url_outside_our_storage_gives_no_key(monkeypatch, url):
+    storage_client: ModuleType = reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        MINIO_URL="http://localhost:9005",
+        S3_ENDPOINT_URL="http://minio:9000",
+    )
+
+    assert storage_client.extract_object_key(url, "futureagi") is None
 
 
 def test_gcs_client_uses_minio_region(monkeypatch):
@@ -517,8 +606,10 @@ class FakeBucketClient:
         self.set_error = set_error
         self.set_calls = []
         self.get_calls = 0
+        self.exists_calls = 0
 
     def bucket_exists(self, bucket_name):
+        self.exists_calls += 1
         return self.exists
 
     def make_bucket(self, bucket_name):
@@ -564,8 +655,10 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-bundles/",
     "harness-bundle-uploads/",
     "harness-releases/",
+    "harness-customizations/",
     "harness-suites/",
     "harness-diagnostics/",
+    "harness-build-checkpoints/",
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",
@@ -574,8 +667,8 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-contracts/",
     # Knowledge base files, read through short-lived signed URLs.
     "knowledge-base/",
-    "rl-logs/",
-    "environment-contracts/",
+    # Compare datasets JSON payloads, read only by backend callers.
+    "compare/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
@@ -919,8 +1012,32 @@ def test_existing_bucket_policy_is_checked_once_per_process(monkeypatch):
     storage_client.ensure_bucket(client, "futureagi")
     storage_client.ensure_bucket(client, "futureagi")
 
+    assert client.exists_calls == 1
     assert client.get_calls == 1
     assert len(client.set_calls) == 1
+
+
+def test_existing_s3_bucket_existence_is_verified_once_per_process(monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, STORAGE_BACKEND="s3")
+    client = FakeBucketClient(exists=True)
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.exists_calls == 1
+
+
+def test_reset_storage_client_clears_bucket_verification_cache(monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, STORAGE_BACKEND="minio")
+    client_one = FakeBucketClient(exists=True)
+    client_two = FakeBucketClient(exists=True)
+
+    storage_client.ensure_bucket(client_one, "futureagi")
+    storage_client.reset_storage_client()
+    storage_client.ensure_bucket(client_two, "futureagi")
+
+    assert client_one.exists_calls == 1
+    assert client_two.exists_calls == 1
 
 
 class FlakyBucketClient(FakeBucketClient):
@@ -1077,3 +1194,272 @@ def test_presigned_url_rejects_out_of_range_expiry(monkeypatch):
         storage_client.get_presigned_object_url(
             "futureagi", "harness-trial-media/org/job/abc", expires=timedelta(days=8)
         )
+
+
+# The Standalone image bundles VersityGW (STORAGE_BUNDLED_SERVER=versitygw in
+# deploy/standalone/Dockerfile). It refuses a bucket policy that names
+# aws:principaltype and applies a bucket policy to unsigned requests only, so
+# its denial of agent source carries no condition. Every other store keeps the
+# exact policy it had.
+
+
+def _whole_policy(storage_client, bucket="futureagi"):
+    """The policy a new S3 or MinIO bucket gets, key for key and in order."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": [f"arn:aws:s3:::{bucket}/*"],
+            },
+            {
+                "Sid": "PrivateObjectsNotAnonymous",
+                "Effect": "Deny",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": [
+                    f"arn:aws:s3:::{bucket}/{prefix}*"
+                    for prefix in storage_client.PRIVATE_PREFIXES
+                ],
+                "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}},
+            },
+        ],
+    }
+
+
+def _whole_versitygw_policy(storage_client, bucket="futureagi"):
+    """The same policy, its denial unconditional."""
+    policy = _whole_policy(storage_client, bucket)
+    del policy["Statement"][1]["Condition"]
+    return policy
+
+
+# Where the Standalone app reaches the store in its own container, and an
+# operator's own MinIO, as a compose override would name it.
+BUNDLED_STORE = "http://127.0.0.1:9005"
+OPERATORS_MINIO = "http://minio.example.internal:9000"
+
+
+def _bundled_versitygw(monkeypatch):
+    return reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        STORAGE_BUNDLED="true",
+        STORAGE_BUNDLED_SERVER="versitygw",
+        S3_ENDPOINT_URL=BUNDLED_STORE,
+    )
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "s3"},
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED_SERVER": "versitygw"},
+        {
+            "STORAGE_BACKEND": "s3",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": BUNDLED_STORE,
+        },
+        {
+            "STORAGE_BACKEND": "minio",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": OPERATORS_MINIO,
+        },
+    ],
+    ids=[
+        "s3",
+        "operators-minio",
+        "bundled-minio",
+        "standalone-image-on-operators-minio",
+        "standalone-image-on-s3",
+        "standalone-compose-on-operators-minio",
+    ],
+)
+def test_s3_and_minio_new_bucket_policy_keeps_its_conditional_denial(env, monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, **env)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.policy == json.dumps(_whole_policy(storage_client))
+    _assert_agent_source_is_private(json.loads(client.policy))
+
+
+@pytest.mark.parametrize(
+    ("endpoint_env", "bundled"),
+    [
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9005"}, True),
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9007/"}, True),
+        ({"S3_ENDPOINT_URL": "localhost:9005"}, True),
+        ({"S3_ENDPOINT_URL": "http://[::1]:9005"}, True),
+        (
+            {"S3_ENDPOINT": OPERATORS_MINIO, "S3_ENDPOINT_URL": BUNDLED_STORE},
+            False,
+        ),
+        ({"S3_ENDPOINT_URL": OPERATORS_MINIO}, False),
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9000"}, False),
+        ({"S3_ENDPOINT_URL": "http://app:9005"}, False),
+        ({}, False),
+    ],
+    ids=[
+        "compose-endpoint",
+        "versitygw-port",
+        "localhost-without-scheme",
+        "ipv6-loopback",
+        "s3-endpoint-wins",
+        "operators-minio",
+        "other-loopback-port",
+        "container-name",
+        "unset",
+    ],
+)
+def test_versitygw_form_only_for_the_store_in_the_standalone_container(
+    endpoint_env, bundled, monkeypatch
+):
+    storage_client = reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        STORAGE_BUNDLED="true",
+        STORAGE_BUNDLED_SERVER="versitygw",
+        **endpoint_env,
+    )
+
+    assert storage_client.BUNDLED_VERSITYGW is bundled
+
+
+def test_versitygw_new_bucket_denies_agent_source_without_a_condition(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=False)
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+    assert _anonymous_statements(policy) == _read_only_policy()["Statement"]
+    (denial,) = _ours(policy)
+    assert "Condition" not in denial
+    assert set(denial["Resource"]) == PRIVATE_RESOURCES
+
+
+def test_versitygw_bucket_left_without_a_policy_gets_it_on_the_next_upload(
+    monkeypatch,
+):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=False, set_error=_s3_error("MalformedPolicy"))
+    storage_client.ensure_bucket(client, "futureagi")
+    client.set_error = None
+    client.policy_error = _s3_error("NoSuchBucketPolicy")
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+
+
+def test_existing_versitygw_bucket_without_a_policy_gets_the_whole_policy(
+    monkeypatch,
+):
+    # A bucket migrated from the MinIO of earlier releases, whose policy
+    # VersityGW refused, has none.
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("NoSuchBucketPolicy"))
+
+    with capture_logs() as records:
+        storage_client.ensure_bucket(client, "futureagi")
+        storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.get_calls == 1
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+    assert [r["event"] for r in records] == ["storage_bucket_policy_written"]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"STORAGE_BACKEND": "minio"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
+        {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED_SERVER": "versitygw"},
+        {
+            "STORAGE_BACKEND": "minio",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": OPERATORS_MINIO,
+        },
+    ],
+    ids=[
+        "operators-minio",
+        "bundled-minio",
+        "standalone-image-on-operators-minio",
+        "standalone-compose-on-operators-minio",
+    ],
+)
+def test_other_minio_bucket_without_a_policy_is_left_private(env, monkeypatch):
+    storage_client = reload_storage_client(monkeypatch, **env)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("NoSuchBucketPolicy"))
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []
+    assert client.get_calls == 1
+
+
+def test_versitygw_bucket_whose_policy_is_unreadable_is_not_written(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(exists=True, policy_error=_s3_error("AccessDenied"))
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []
+    assert client.get_calls == 1
+
+
+def test_a_failed_versitygw_policy_write_is_tried_again(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FlakyBucketClient(
+        exists=True, policy_error=_s3_error("NoSuchBucketPolicy")
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.get_calls == 2
+    (policy,) = client.set_calls
+    assert policy == _whole_versitygw_policy(storage_client)
+
+
+def test_versitygw_bucket_with_a_conditional_denial_gets_the_unconditional_one(
+    monkeypatch,
+):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(
+        exists=True, policy=json.dumps(_current_policy_as_minio_stores_it())
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    (policy,) = client.set_calls
+    assert _anonymous_statements(policy) == _read_only_policy()["Statement"]
+    (denial,) = _ours(policy)
+    assert "Condition" not in denial
+    assert set(denial["Resource"]) == PRIVATE_RESOURCES
+
+
+def test_versitygw_bucket_with_the_current_policy_is_left_alone(monkeypatch):
+    storage_client = _bundled_versitygw(monkeypatch)
+    client = FakeBucketClient(
+        exists=True, policy=json.dumps(_whole_versitygw_policy(storage_client))
+    )
+
+    storage_client.ensure_bucket(client, "futureagi")
+
+    assert client.set_calls == []

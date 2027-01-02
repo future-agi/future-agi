@@ -1,16 +1,27 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen } from "src/utils/test-utils";
 import VoiceRightPanel from "../VoiceRightPanel";
+
+const perms = vi.hoisted(() => ({ canEdit: true }));
+
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: perms.canEdit, canDelete: false }),
+}));
 
 vi.mock("src/sections/falcon-ai/helpers/openFixWithFalcon", () => ({
   openFixWithFalcon: vi.fn(),
 }));
 
 vi.mock("src/components/ScoresListSection/ScoresListSection", () => ({
-  default: () => <div>Annotations</div>,
+  default: ({ renderActions }) => (
+    <div>
+      Annotations
+      {renderActions}
+    </div>
+  ),
 }));
 
 const renderWithQueryClient = (ui) => {
@@ -24,6 +35,52 @@ const renderWithQueryClient = (ui) => {
 };
 
 describe("VoiceRightPanel", () => {
+  beforeEach(() => {
+    perms.canEdit = true;
+  });
+
+  it("shows the analytics when the next call has no such tab, and comes back to it", async () => {
+    const call = (id, extra) => ({
+      id,
+      module: "simulate",
+      status: "completed",
+      provider: "vapi",
+      transcript: [],
+      ...extra,
+    });
+    const withScenario = call("call-1", {
+      scenario_columns: {
+        situation: {
+          value: "Late pickup",
+          visible: true,
+          column_name: "situation",
+          data_type: "text",
+        },
+      },
+    });
+    const client = new QueryClient();
+    const panel = (data) => (
+      <QueryClientProvider client={client}>
+        <VoiceRightPanel data={data} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel(withScenario));
+    await userEvent.click(screen.getByRole("tab", { name: "Scenario" }));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
+
+    rerender(panel(call("call-2")));
+    expect(screen.getByRole("tab", { name: "Call Analytics" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByText("No call analytics data available"),
+    ).toBeInTheDocument();
+
+    rerender(panel(withScenario));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
+  });
+
   it("falls back to simulation attributes when the linked span has empty attributes", async () => {
     renderWithQueryClient(
       <VoiceRightPanel
@@ -179,6 +236,57 @@ describe("VoiceRightPanel", () => {
     expect(screen.getByText("never")).toBeInTheDocument();
     expect(screen.getByText(/2\/3 passed/)).toBeInTheDocument();
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
+  });
+
+  it("marks required and optional evals and shows the score each one needs", async () => {
+    renderWithQueryClient(
+      <VoiceRightPanel
+        data={{
+          id: "call-1",
+          module: "simulate",
+          status: "completed",
+          provider: "livekit",
+          transcript: [],
+          eval_metrics: {
+            "eval-task": {
+              id: "eval-task",
+              name: "task_completion",
+              value: 0.65,
+              type: "score",
+            },
+            "eval-tone": {
+              id: "eval-tone",
+              name: "tone",
+              value: "Passed",
+              type: "Pass/Fail",
+            },
+          },
+          evaluations: [
+            {
+              id: "eval-task",
+              passed: false,
+              required: true,
+              optional: false,
+              pass_threshold: 0.7,
+            },
+            {
+              id: "eval-tone",
+              passed: true,
+              required: false,
+              optional: true,
+              pass_threshold: null,
+            },
+          ],
+        }}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Evals" }));
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByText(/^pass ≥/)).toHaveLength(1);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
   });
 
   it("marks a removed eval and leaves it out of the pass count", async () => {
@@ -357,6 +465,44 @@ describe("VoiceRightPanel", () => {
     expect(screen.queryByText("Add Label")).toBeNull();
   });
 
+  it("hides Add Label on the Annotations tab for viewers", async () => {
+    const call = {
+      id: "call-1",
+      module: "project",
+      status: "completed",
+      transcript: [],
+    };
+    perms.canEdit = false;
+    const { unmount } = renderWithQueryClient(
+      <VoiceRightPanel data={call} onAction={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Annotations" }));
+    expect(screen.queryByText("Add Label")).toBeNull();
+    unmount();
+
+    perms.canEdit = true;
+    renderWithQueryClient(<VoiceRightPanel data={call} onAction={vi.fn()} />);
+    await userEvent.click(screen.getByRole("tab", { name: "Annotations" }));
+    expect(screen.getByText("Add Label")).toBeInTheDocument();
+  });
+
+  it("drops the lifecycle Status chip when the host hides it", () => {
+    const call = {
+      id: "call-1",
+      module: "simulate",
+      call_type: "voice",
+      status: "completed",
+      transcript: [],
+    };
+    const { unmount } = renderWithQueryClient(<VoiceRightPanel data={call} />);
+    expect(screen.getByText("Status : completed")).toBeInTheDocument();
+    unmount();
+
+    renderWithQueryClient(<VoiceRightPanel data={call} hideStatusChip />);
+    expect(screen.queryByText(/^Status :/)).toBeNull();
+    expect(screen.getByText("Type : voice")).toBeInTheDocument();
+  });
+
   it("shows the Scenario tab for a call with a persona but no scenario columns", () => {
     renderWithQueryClient(
       <VoiceRightPanel
@@ -433,5 +579,49 @@ describe("VoiceRightPanel", () => {
     expect(
       screen.queryByRole("tab", { name: "Scenario" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("VoiceRightPanel Observe pre-scaled percentage evals", () => {
+  it("preserves <= 1% Observe eval_outputs without multiplying by 100 and counts them as failed", async () => {
+    renderWithQueryClient(
+      <VoiceRightPanel
+        data={{
+          id: "observe-call-1",
+          module: "observe",
+          status: "completed",
+          transcript: [],
+          eval_outputs: {
+            "cfg-half": {
+              id: "cfg-half",
+              name: "Half percent eval",
+              output: 0.5,
+              output_type: "score",
+            },
+            "cfg-one": {
+              id: "cfg-one",
+              name: "One percent eval",
+              output: 1,
+              output_type: "score",
+            },
+            "cfg-pass": {
+              id: "cfg-pass",
+              name: "Passing eval",
+              output: 85,
+              output_type: "score",
+            },
+          },
+        }}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Evals" }));
+
+    expect(screen.getByText("0.5%")).toBeInTheDocument();
+    expect(screen.getByText("1%")).toBeInTheDocument();
+    expect(screen.getByText("85%")).toBeInTheDocument();
+    expect(screen.queryByText("50%")).toBeNull();
+    expect(screen.queryByText("100%")).toBeNull();
+    expect(screen.getByText(/1\/3 passed/)).toBeInTheDocument();
   });
 });

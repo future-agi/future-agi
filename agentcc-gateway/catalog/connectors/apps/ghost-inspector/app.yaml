@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ghost-inspector"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ghost Inspector"
 description: "Execute Ghost Inspector automated browser suites, visual diff checks, and scheduled test runs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://ghostinspector.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://ghostinspector.com/docs/api/"

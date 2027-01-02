@@ -11,6 +11,7 @@ from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.workspace import Workspace
+from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from tracer.models.project import Project
 from tracer.services import trace_skills
 from tracer.tests._ch_seed import seed_ch_spans
@@ -178,6 +179,71 @@ def test_page_detail_authoritative_identity_and_whole_trace_coverage(http, seede
     assert detail["coverage"]["rate"] == 0.25
 
 
+@pytest.mark.usefixtures("http")
+def test_a_signed_in_viewer_reads_the_skills_of_a_trace(
+    organization, workspace, project, seeded
+):
+    viewer = _viewer_client(organization, workspace)
+    scope = {"project_id": str(project.pk)}
+
+    page = viewer.post(
+        URL, {**scope, "projection": "page", "trace_ids": [seeded.trace]}, format="json"
+    )
+    detail = viewer.post(
+        URL, {**scope, "projection": "detail", "trace_id": seeded.trace}, format="json"
+    )
+    cohort = viewer.post(
+        URL,
+        {
+            **scope,
+            "projection": "cohort",
+            "filters": [skill("version_id", str(seeded.version.pk))],
+            "from": START.isoformat(),
+            "to": (START + timedelta(hours=1)).isoformat(),
+        },
+        format="json",
+    )
+
+    assert page.status_code == 200, page.content
+    [row] = page.json()["result"]["traces"][seeded.trace]["skills"]
+    assert row["name"] == seeded.skill.name
+    assert detail.status_code == 200, detail.content
+    assert detail.json()["result"]["skills"] == [row]
+    assert cohort.status_code == 200, cohort.content
+    assert cohort.json()["result"]["summary"]["traces"] == 1
+
+    refused = viewer.post("/model-hub/skills/", {"name": "mine"}, format="json")
+    assert refused.status_code == 403
+    assert "Write access denied to this workspace" in refused.content.decode()
+
+
+@pytest.mark.usefixtures("http")
+def test_a_member_of_another_workspace_reads_no_skills_of_the_trace(
+    organization, workspace, project, seeded, user
+):
+    other = Workspace.objects.create(
+        name="Second team", organization=organization, is_active=True, created_by=user
+    )
+    outsider = _member_client(organization, other)
+    body = {
+        "project_id": str(project.pk),
+        "projection": "detail",
+        "trace_id": seeded.trace,
+    }
+
+    own = outsider.post(URL, body, format="json")
+    # The same person names the workspace they have no seat in.
+    outsider.defaults["HTTP_X_WORKSPACE_ID"] = str(workspace.pk)
+    outsider._credentials.pop("HTTP_X_WORKSPACE_ID")
+    foreign = outsider.post(URL, body, format="json")
+
+    assert own.status_code == 403, own.content
+    assert own.json()["code"] == "project_not_readable"
+    assert foreign.status_code == 403, foreign.content
+    assert foreign.json()["code"] != "project_not_readable"
+    assert seeded.skill.name not in own.content.decode() + foreign.content.decode()
+
+
 def test_cohort_uses_canonical_root_and_whole_trace_cost(http, seeded):
     response = http(
         projection="cohort",
@@ -343,21 +409,59 @@ def test_cursor_is_query_bound_and_pages_detail(http, seeded, ch):
             seeded.span(
                 "load2",
                 name="skill.load",
-                span_attributes={**seeded.attrs, "gen_ai.agent.name": "second"},
-            )
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "second",
+                    "fi.skill.load.evidence": "agent_read",
+                },
+            ),
+            seeded.span(
+                "load3",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "gen_ai.agent.name": "another",
+                    "fi.skill.load.root_file": True,
+                    "fi.skill.files_read.ordinal": [0],
+                },
+            ),
+            seeded.span(
+                "count-only",
+                name="skill.load",
+                span_attributes={
+                    **seeded.attrs,
+                    "fi.skill.files_read.unmanaged_count": 1,
+                    "fi.skill.load.evidence": "declared",
+                },
+            ),
         ],
         client=ch,
         version_from_created_at=True,
     )
-    first = http(projection="detail", trace_id=seeded.trace, limit=1).data["result"]
-    assert len(first["skills"]) == 1 and first["next_cursor"]
+    first = http(projection="detail", trace_id=seeded.trace, limit=2).data["result"]
+    assert len(first["skills"]) == 2 and first["next_cursor"]
     second = http(
-        projection="detail", trace_id=seeded.trace, limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=seeded.trace, limit=2, cursor=first["next_cursor"]
     ).data["result"]
     assert len(second["skills"]) == 1 and second["next_cursor"] is None
     assert second["skills"][0]["agent"] != first["skills"][0]["agent"]
+    page = http(projection="page", trace_ids=[seeded.trace]).data["result"]
+    rows = page["traces"][seeded.trace]["skills"]
+    assert rows == first["skills"] + second["skills"]
+    # Two agents loading the same version with the same evidence keep one row
+    # each, with their own agent link and load count.
+    assert [row["agent"] for row in rows] == ["worker", "second", "another"]
+    assert [
+        (row["evidence"], row["span_ids"], row["root_file"], row["loads"])
+        for row in rows
+    ] == [
+        ("delivered", ["load"], False, 1),
+        ("agent_read", ["load2"], False, 1),
+        ("delivered", ["load3"], True, 1),
+    ]
+    assert rows[0]["agent_key"] != rows[2]["agent_key"]
     changed = http(
-        projection="detail", trace_id=str(uuid4()), limit=1, cursor=first["next_cursor"]
+        projection="detail", trace_id=str(uuid4()), limit=2, cursor=first["next_cursor"]
     )
     assert (
         changed.status_code == 400 and changed.data["code"] == "invalid_runtime_query"
@@ -396,6 +500,27 @@ def test_foreign_project_denied_before_read(
     )
     result = http(projection="page", trace_ids=[str(uuid4())])
     assert result.status_code == 403 and result.data["code"] == "project_not_readable"
+
+
+def test_workspace_viewer_reads_the_projection_through_real_auth(
+    http, seeded, project, organization, workspace, user
+):
+    # The JWT client runs the authentication class's workspace write check,
+    # which forced auth skips.
+    body = {"project_id": str(project.pk), "projection": "page"}
+    viewer = _viewer_client(organization, workspace)
+    response = viewer.post(URL, {**body, "trace_ids": [seeded.trace]}, format="json")
+    assert response.status_code == 200, response.content
+    row = response.json()["result"]["traces"][seeded.trace]["skills"][0]
+    assert row["version_id"] == str(seeded.version.pk)
+
+    other = Workspace.objects.create(
+        organization=organization, name="Other", created_by=user
+    )
+    outsider = _viewer_client(organization, other)
+    denied = outsider.post(URL, {**body, "trace_ids": [seeded.trace]}, format="json")
+    assert denied.status_code == 403, denied.content
+    assert denied.json()["code"] == "project_not_readable"
 
 
 def graph_body(seeded, metric="cost"):
@@ -779,19 +904,273 @@ def test_archived_skill_load_keeps_its_name_and_digest_status(
     assert {row["span_ids"][0]: row for row in page_skills} == by_span
 
 
-def test_cohort_catalogue_stays_live_only_for_archived_skills(http, seeded):
-    # Deliberately unchanged: cohort aggregates count live versions only, so an
-    # archived load is not a verified witness even though the trace view names it.
-    from model_hub.models.skills_hub import HubSkill
+def cohort(http, *filters):
+    response = http(
+        projection="cohort",
+        filters=list(filters),
+        **{"from": START.isoformat(), "to": (START + timedelta(hours=1)).isoformat()},
+    )
+    assert response.status_code == 200, response.data
+    return response.data["result"]["summary"]
 
-    HubSkill._base_manager.filter(pk=seeded.skill.pk).update(deleted=True)
+
+def test_cohort_counts_loads_of_archived_skills(http, seeded, hub_actor):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    by_version = skill("version_id", str(seeded.version.pk))
+    live = cohort(http, by_version)
+    assert live["traces"] == 1
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert cohort(http, by_version) == live
+    assert cohort(http, skill("id", str(seeded.skill.pk)))["traces"] == 1
+
+
+def test_cohort_exclusion_on_archived_skill_excludes_its_traces(
+    http, seeded, ch, hub_actor
+):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    unloaded = str(uuid4())
+    seed_ch_spans(
+        [seeded.span("unloaded-root", trace_id=unloaded, parent_span_id="", cost=5)],
+        client=ch,
+        version_from_created_at=True,
+    )
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    summary = cohort(http, skill("id", str(seeded.skill.pk), "not_equals"))
+    assert summary["traces"] == 1 and summary["cost"]["per_trace_mean"] == 5
+
+
+def test_cohort_cap_counts_archived_versions(http, seeded, hub_actor):
+    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    HubSkillVersion.objects.bulk_create(
+        HubSkillVersion(
+            skill=seeded.skill,
+            number=seeded.version.number + i,
+            digest=f"sha256:{i:064x}",
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+        for i in range(1, 10001)
+    )
+    archive_skill(skill=seeded.skill, actor=hub_actor)
     response = http(
         projection="cohort",
         filters=[skill("version_id", str(seeded.version.pk))],
         **{"from": START.isoformat(), "to": (START + timedelta(hours=1)).isoformat()},
     )
-    assert response.status_code == 200, response.data
-    assert response.data["result"]["summary"]["traces"] == 0
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "runtime_read_too_large"
+
+
+def test_cohort_strip_and_skill_graph_agree_for_archived_skill(http, seeded, hub_actor):
+    from model_hub.services.skills_hub.versions import archive_skill
+
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    strip = cohort(http, skill("version_id", str(seeded.version.pk)))
+    body = graph_body(seeded, "traffic")
+    graph = http(_url="/tracer/trace/get_graph_methods/", **body)
+    assert graph.status_code == 200, graph.data
+    [series] = graph.data["result"]["series"]
+    assert series["version_id"] == str(seeded.version.pk)
+    assert strip["traces"] == series["data"][0]["value"] == 1
+
+
+def test_cohort_strip_and_trace_list_agree_for_archived_skill(
+    http,
+    seeded,
+    ch,
+    user,
+    organization,
+    workspace,
+    project,
+    hub_actor,
+    settings,
+    monkeypatch,
+):
+    import json
+
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.v2 import query_service
+    from tracer.views import trace as trace_view
+
+    # The trace list reads through the real V2 service on this isolated database.
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    settings.CLICKHOUSE_V2 = {**settings.CLICKHOUSE_V2, "CH25_DATABASE": ch.database}
+    monkeypatch.setattr(query_service, "_client", None)
+    monkeypatch.setattr(
+        trace_view, "V2AnalyticsQueryService", query_service.V2AnalyticsQueryService
+    )
+    seed_ch_spans(
+        [
+            seeded.span(
+                "unloaded-root", trace_id=str(uuid4()), parent_span_id="", cost=5
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    window = [START - timedelta(hours=1), START + timedelta(hours=1)]
+
+    def strip(item):
+        response = http(
+            projection="cohort",
+            filters=[item],
+            **{"from": window[0].isoformat(), "to": window[1].isoformat()},
+        )
+        assert response.status_code == 200, response.data
+        return response.data["result"]["summary"]["traces"]
+
+    def listed(item):
+        url = "/tracer/trace/list_traces_of_session/"
+        created = {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [bound.isoformat() for bound in window],
+            },
+        }
+        request = APIRequestFactory().get(
+            url,
+            {
+                "project_id": str(project.pk),
+                "filters": json.dumps([item, created]),
+                "page_number": 0,
+                "page_size": 10,
+            },
+        )
+        force_authenticate(request, user=user)
+        request.organization, request.workspace = organization, workspace
+        response = resolve(url).func(request)
+        assert response.status_code == 200, response.data
+        result = response.data["result"]
+        assert result["metadata"]["total_rows"] == len(result["table"])
+        return result["metadata"]["total_rows"]
+
+    items = [
+        skill("version_id", str(seeded.version.pk)),
+        skill("id", str(seeded.skill.pk)),
+        skill("id", str(seeded.skill.pk), "not_equals"),
+    ]
+    live = [(strip(item), listed(item)) for item in items]
+    assert live == [(1, 1)] * len(items)
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert [(strip(item), listed(item)) for item in items] == live
+
+
+def test_skill_file_cohort_and_labels_keep_archived_skill(
+    http, seeded, ch, project, hub_actor
+):
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_file_cohort_labels,
+    )
+
+    seed_ch_spans(
+        [
+            seeded.span(
+                "file-load",
+                name="skill.load",
+                span_attributes={**seeded.attrs, "fi.skill.files_read.ordinal": [0]},
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    key = f"{seeded.version.pk}:0"
+    by_file = skill("file", key)
+    live = cohort(http, by_file)
+    assert live["traces"] == 1
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert cohort(http, by_file) == live
+    assert skill_file_cohort_labels([str(project.pk)], {key}) == {
+        key: f"{seeded.skill.name} v{seeded.version.number} / SKILL.md"
+    }
+
+
+def test_cohort_catalog_cap_counts_archived_versions(
+    project, hub_skill, publish_skill, hub_actor
+):
+    from model_hub.models.skills_hub import HubSkillVersion
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        resolve_skill_cohort_catalog,
+    )
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+
+    first = publish_skill(hub_skill).version
+
+    def version(i):
+        return HubSkillVersion(
+            skill=hub_skill,
+            number=first.number + i,
+            digest=f"sha256:{i:064x}",
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+
+    HubSkillVersion.objects.bulk_create(version(i) for i in range(1, 10000))
+    archive_skill(skill=hub_skill, actor=hub_actor)
+    catalog = resolve_skill_cohort_catalog([str(project.pk)])
+    assert len(catalog["skill_version"]) == 10000
+    version(10000).save()
+    with pytest.raises(UnsupportedFilterShapeError, match="too large"):
+        resolve_skill_cohort_catalog([str(project.pk)])
+
+
+def test_cohort_catalog_includes_archived_skills_of_own_workspace_only(
+    seeded, project, organization, user, hub_actor, publish_skill
+):
+    from model_hub.models.skills_hub import HubSkill
+    from model_hub.services.skills_hub.versions import archive_skill, create_skill
+    from tracer.services.clickhouse.query_builders.filters import (
+        resolve_skill_cohort_catalog,
+    )
+
+    def make(name):
+        made = create_skill(
+            organization=organization,
+            workspace=project.workspace,
+            actor=hub_actor,
+            name=name,
+            description="Cohort catalogue fixture",
+            tags=[],
+        )
+        return made, publish_skill(made).version
+
+    context, context_version = make("context-test")
+    HubSkill._base_manager.filter(pk=context.pk).update(kind="agent_context")
+    foreign, foreign_version = make("foreign-skill")
+    other = Workspace.objects.create(
+        organization=organization, name="Other", created_by=user
+    )
+    HubSkill._base_manager.filter(pk=foreign.pk).update(workspace=other, deleted=True)
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+
+    catalog = resolve_skill_cohort_catalog([str(project.pk)])
+    assert catalog["identities"] == (
+        (
+            str(project.pk),
+            str(seeded.skill.pk),
+            str(seeded.version.pk),
+            seeded.version.digest,
+        ),
+    )
+    assert catalog["skill"] == {str(seeded.skill.pk): seeded.skill.name}
+    assert catalog["skill_version"] == {
+        str(seeded.version.pk): f"{seeded.skill.name} v{seeded.version.number}"
+    }
+    assert str(context_version.pk) not in catalog["skill_version"]
+    assert str(foreign_version.pk) not in catalog["skill_version"]
 
 
 def test_other_workspace_skill_stays_unknown_even_when_archived(

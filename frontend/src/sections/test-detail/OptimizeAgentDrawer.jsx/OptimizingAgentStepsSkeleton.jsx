@@ -7,6 +7,7 @@ import {
   Stepper,
   Skeleton,
 } from "@mui/material";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const OptimizingAgentStepsSkeleton = () => {
   const skeletonSteps = Array.from({ length: 4 });
@@ -109,4 +110,5 @@ const OptimizingAgentStepsSkeleton = () => {
   );
 };
 
-export default OptimizingAgentStepsSkeleton;
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(OptimizingAgentStepsSkeleton);

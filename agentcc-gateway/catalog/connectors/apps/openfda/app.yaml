@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "openfda"
-version: "1.0.0"
+version: "1.0.1"
 name: "openFDA"
 description: "Query FDA FAERS adverse events, drug labels, device 510(k) clearances, and recalls via openFDA."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://open.fda.gov/apis/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://open.fda.gov/apis/"

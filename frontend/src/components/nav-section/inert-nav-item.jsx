@@ -49,8 +49,8 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
-            width: 20,
-            height: 20,
+            width: 18,
+            height: 18,
           }}
         >
           {icon}
@@ -80,16 +80,16 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
             // clipping or ellipsis, so there the title may wrap.
             ...(mini
               ? {
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 500,
-                  lineHeight: "16px",
+                  lineHeight: "14px",
                   overflowWrap: "anywhere",
                 }
               : {
                   // One line, like every other sidebar row.
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 400,
-                  lineHeight: "20px",
+                  lineHeight: "18px",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -105,7 +105,7 @@ export default function InertNavItem({ title, icon, info, mini = false }) {
             sx={{
               display: "block",
               maxWidth: "100%",
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: 400,
               lineHeight: mini ? "14px" : "16px",
               textAlign: mini ? "center" : "left",

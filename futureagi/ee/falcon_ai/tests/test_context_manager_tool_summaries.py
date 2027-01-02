@@ -89,3 +89,27 @@ class TestToolCallSummaries:
         assert len(line) <= ContextManager.MAX_TOOL_SUMMARY_CHARS + 3
         assert "  " not in line
         assert empty == ""
+
+
+def test_arguments_nested_too_deeply_end_no_turn():
+    from ee.falcon_ai.context_manager import _call_arguments
+
+    deep = '{"rows": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    assert _call_arguments({"function": {"arguments": deep}}) == {}
+    assert _call_arguments({"function": {"arguments": '{"exact": true}'}}) == {
+        "exact": True
+    }
+
+
+def test_a_call_nested_too_deeply_is_sent_to_the_model_without_arguments():
+    from ee.falcon_ai.llm_client import FalconLLMClient
+
+    deep = '{"rows": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    call = {"id": "call_1", "function": {"name": "tally_rows", "arguments": deep}}
+    _, sent = FalconLLMClient()._convert_messages_to_anthropic(
+        [
+            {"role": "assistant", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "Invalid arguments"},
+        ]
+    )
+    assert sent[0]["content"][0]["input"] == {}

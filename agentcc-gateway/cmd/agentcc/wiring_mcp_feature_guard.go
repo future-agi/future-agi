@@ -5,6 +5,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credentials"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/vendors"
 )
 
 // Refuse K2 before the credential resolver can read a cached token. This is
@@ -18,14 +19,13 @@ func k2CallHidden(cc *mcp.CallContext) bool {
 		return false
 	}
 	app, provider, _ := strings.Cut(server.CatalogRef, "/")
-	providerID, _, _ := strings.Cut(provider, "@")
-	if providerID == "futureagi-rest" {
+	if vendors.K2Reference(server.CatalogRef) {
 		return true // all catalog K2 providers, including unavailable/unknown ones
 	}
 	// Preserve the existing legacy visibility guard for non-REST entries;
 	// this list only hides entries and is never an admission authority.
 	switch app {
-	case "gmail", "google-calendar", "google-bigquery", "microsoft-outlook", "microsoft-teams", "arcade":
+	case "gmail", "google-calendar", "google-analytics", "google-bigquery", "microsoft-outlook", "microsoft-teams", "arcade":
 		return true
 	}
 	return strings.HasPrefix(provider, "arcade@")

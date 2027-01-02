@@ -250,7 +250,7 @@ const RunInsidePage = () => {
         >
           <Iconify
             icon="solar:alt-arrow-right-linear"
-            width={12}
+            width={11}
             color="text.disabled"
             sx={{ transform: isCollapsed ? "rotate(180deg)" : "" }}
           />

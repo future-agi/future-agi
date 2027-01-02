@@ -28,7 +28,8 @@ import {
   traceDropdown,
 } from "./constant";
 import SvgColor from "src/components/svg-color";
-import { HubspotMeetingModalWrapper } from "./HubspotMeetingModalWrapper";
+import { ENTERPRISE_SALES_URL } from "src/sections/settings/PricingV3/salesPlan";
+
 const enterPriseFeatures = [
   "Unlimited everything",
   "Dedicated support engineer",
@@ -39,7 +40,7 @@ const enterPriseFeatures = [
   "SLA guarantees (private slack channel)",
 ];
 
-const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
+const CalculatePricing = ({ redirect }) => {
   const theme = useTheme();
   const { data } = useQuery({
     queryKey: ["get-latest-prices"],
@@ -222,19 +223,19 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                 my: "auto",
               }}
             >
-              <Typography sx={{ fontWeight: 600, fontSize: "16px" }}>
+              <Typography sx={{ fontWeight: 600, fontSize: "14px" }}>
                 Enterprise Plan
               </Typography>
               <Typography
-                sx={{ fontWeight: 400, fontSize: "12px", maxWidth: "401px" }}
+                sx={{ fontWeight: 400, fontSize: "11px", maxWidth: "401px" }}
               >
                 Work with our sales team to design the perfect plan for your
                 business. Ready to begin? Click on{" "}
                 <ButtonBase
-                  component="span"
-                  onClick={() => {
-                    setMeetModalOpen(true);
-                  }}
+                  component="a"
+                  href={ENTERPRISE_SALES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   sx={{
                     color: "primary.main",
                     font: "inherit",
@@ -522,11 +523,11 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
               }}
             >
               <Box>
-                <Typography sx={{ fontWeight: 600, fontSize: "16px", mb: 1 }}>
+                <Typography sx={{ fontWeight: 600, fontSize: "14px", mb: 1 }}>
                   Enterprise Plan
                 </Typography>
                 <Typography
-                  sx={{ fontWeight: 400, fontSize: "12px", maxWidth: "337px" }}
+                  sx={{ fontWeight: 400, fontSize: "11px", maxWidth: "337px" }}
                 >
                   Flexible, custom solutions for complex teams with the
                   security, performance, and support enterprises expect
@@ -541,7 +542,7 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                   pl: 2,
                   m: 0,
                   fontWeight: 400,
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {enterPriseFeatures.map((item, index) => (
@@ -549,7 +550,7 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                     key={item || index}
                     component="li"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       py: 0.25,
                       display: "list-item",
                       pl: 0,
@@ -566,12 +567,13 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                   sx={{
                     width: "100%",
                   }}
-                  onClick={() => {
-                    setMeetModalOpen(true);
-                  }}
+                  component="a"
+                  href={ENTERPRISE_SALES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   startIcon={
                     <SvgColor
-                      width={20}
+                      width={18}
                       src={"/assets/icons/ic_phone_call.svg"}
                       color="primary.contrastText"
                     />
@@ -596,12 +598,12 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
                   <SvgColor
                     src={"/assets/icons/ic_info.svg"}
                     sx={{
-                      height: 20,
-                      width: 20,
+                      height: 18,
+                      width: 18,
                       color: "status.info.fg",
                     }}
                   />
-                  <Typography sx={{ fontWeight: 400, fontSize: "12px" }}>
+                  <Typography sx={{ fontWeight: 400, fontSize: "11px" }}>
                     Typical Response Time :{" "}
                     <span style={{ fontWeight: 500 }}>2 hours</span>
                   </Typography>
@@ -772,12 +774,6 @@ const CalculatePricing = ({ redirect, setMeetModalOpen, meetModalOpen }) => {
           )}
         </Box>
       </Box>
-      <HubspotMeetingModalWrapper
-        onClose={() => {
-          setMeetModalOpen(false);
-        }}
-        open={meetModalOpen}
-      />
     </Box>
   );
 };
@@ -786,6 +782,4 @@ export default CalculatePricing;
 
 CalculatePricing.propTypes = {
   redirect: PropTypes.func,
-  setMeetModalOpen: PropTypes.func,
-  meetModalOpen: PropTypes.bool,
 };

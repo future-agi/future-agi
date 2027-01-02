@@ -272,9 +272,8 @@ def test_evaluations_usage_page_counts_only_successful_runs(
 # ── Constant success-only fields ────────────────────────────────────────────
 #
 # Usage counts only successful runs, so ``success_count`` equals
-# ``runs_period``, ``error_count`` is 0 and ``pass_rate`` is 100 whenever there
-# are runs. The response keeps the fields; these pin their values and prove the
-# read no longer asks the database for them.
+# ``runs_period`` and ``error_count`` is 0. ``pass_rate`` is derived from the
+# pass/fail verdicts among those successful runs.
 
 
 def _usage_stats(auth_client, template):
@@ -322,7 +321,7 @@ def test_usage_stats_publish_success_only_constants(
         "runs_period": 3,
         "success_count": 3,
         "error_count": 0,
-        "pass_rate": 100.0,
+        "pass_rate": 50.0,
     }
     assert result["logs"]["total"] == 3
     assert sum(point["calls"] for point in result["chart"]) == 3
@@ -505,7 +504,7 @@ def test_clickhouse_usage_stats_publish_success_only_constants(
         "runs_period": 3,
         "success_count": 3,
         "error_count": 0,
-        "pass_rate": 100.0,
+        "pass_rate": 50.0,
     }
     assert busy["logs"]["total"] == 3
     assert sum(point["pass_count"] for point in busy["chart"]) == 1
@@ -517,3 +516,225 @@ def test_clickhouse_usage_stats_publish_success_only_constants(
         "error_count": 0,
         "pass_rate": 0.0,
     }
+
+
+# ── Score evaluators ────────────────────────────────────────────────────────
+#
+# A score evaluator returns a number and no verdict, so its runs are passes or
+# fails by its pass threshold. ``pass_rate`` read 0 for them: "all failed".
+
+SCORE_OUTPUTS = [
+    0.9,
+    0.7,  # at the threshold: a pass
+    {"score": 0.8, "choice": "good"},
+    0.2,
+    # Not a score: neither a pass nor a fail.
+    "not sure",
+    {"score": None, "choice": "good"},
+]
+
+
+def _score_template(organization, workspace, **fields):
+    template = _template(organization, workspace)
+    template.config = {"output": "score", "eval_type_id": "AgentEvaluator"}
+    template.output_type_normalized = "percentage"
+    template.pass_threshold = 0.7
+    for name, value in fields.items():
+        setattr(template, name, value)
+    template.save()
+    return template
+
+
+def _verdicts(result):
+    return (
+        result["stats"]["pass_rate"],
+        sum(point["pass_count"] for point in result["chart"]),
+        sum(point["fail_count"] for point in result["chart"]),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, (75.0, 3, 1)),
+        # A score evaluator saved before output types were normalized.
+        ({"output_type_normalized": None}, (75.0, 3, 1)),
+        # No threshold of its own: the 0.5 default.
+        ({"pass_threshold": None}, (75.0, 3, 1)),
+        ({"pass_threshold": 0.85}, (25.0, 1, 3)),
+        # Not a score evaluator: a bare number stays outside the pass rate.
+        ({"output_type_normalized": "pass_fail"}, (0.0, 0, 0)),
+        # A composite's verdict is its aggregate_pass, absent here.
+        ({"template_type": "composite"}, (0.0, 0, 0)),
+    ],
+)
+def test_usage_pass_rate_of_a_score_evaluator_uses_its_threshold(
+    auth_client, organization, workspace, fields, expected
+):
+    template = _score_template(organization, workspace, **fields)
+    for output in SCORE_OUTPUTS:
+        _ledger_row(
+            template,
+            organization,
+            workspace,
+            status=APICallStatusChoices.SUCCESS.value,
+            source="tracer",
+            config={"output": {"output": output}},
+        )
+
+    result = _usage_stats(auth_client, template)
+
+    assert result["stats"]["runs_period"] == len(SCORE_OUTPUTS)
+    assert _verdicts(result) == expected
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("double_encoded", [False, True])
+def test_clickhouse_pass_rate_of_a_score_evaluator_uses_its_threshold(
+    organization, workspace, clickhouse_usage_table, double_encoded
+):
+    scored = _score_template(organization, workspace)
+    verdicts = _score_template(
+        organization, workspace, output_type_normalized="pass_fail"
+    )
+    noon = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    rows: list[tuple] = []
+    for template in (scored, verdicts):
+        # A verdict that a run did return is counted once, as itself.
+        for output in [*SCORE_OUTPUTS, "Passed"]:
+            config = json.dumps({"output": {"output": output}})
+            row_id = len(rows) + 1
+            rows.append(
+                (
+                    row_id,
+                    uuid.uuid4(),
+                    organization.id,
+                    workspace.id,
+                    str(template.id),
+                    "success",
+                    json.dumps(config) if double_encoded else config,
+                    "",
+                    0,
+                    noon - timedelta(minutes=row_id),
+                    0,
+                    1,
+                )
+            )
+    clickhouse_usage_table(rows)
+
+    result = _clickhouse_usage_result(scored, organization, workspace)
+    assert _verdicts(result) == (80.0, 4, 1)
+    # Fractional scores reach the average too: 0.9, 0.7, 0.8, 0.2 and the pass.
+    (charted,) = [point for point in result["chart"] if point["calls"]]
+    assert charted["avg_score"] == pytest.approx(3.6 / 5)
+    assert _verdicts(_clickhouse_usage_result(verdicts, organization, workspace)) == (
+        100.0,
+        1,
+        0,
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("double_encoded", [False, True])
+def test_clickhouse_composite_null_aggregate_pass_not_counted_as_fail(
+    organization, workspace, clickhouse_usage_table, double_encoded
+):
+    mixed = _score_template(
+        organization, workspace, template_type="composite", pass_threshold=0.5
+    )
+    unaggregated = _score_template(
+        organization, workspace, template_type="composite", pass_threshold=0.5
+    )
+    noon = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    rows: list[tuple] = []
+
+    def add_row(template, agg_pass, score_val):
+        row_id = len(rows) + 1
+        config = json.dumps(
+            {
+                "composite": True,
+                "output": {"aggregate_pass": agg_pass, "output": score_val},
+            }
+        )
+        rows.append(
+            (
+                row_id,
+                uuid.uuid4(),
+                organization.id,
+                workspace.id,
+                str(template.id),
+                "success",
+                json.dumps(config) if double_encoded else config,
+                "",
+                0,
+                noon - timedelta(minutes=row_id),
+                0,
+                1,
+            )
+        )
+
+    # True -> pass, False -> fail, None (aggregation disabled) -> neither.
+    for agg_pass, score_val in [
+        (True, 0.9),
+        (True, 0.8),
+        (True, 0.7),
+        (False, 0.2),
+        (None, None),
+        (None, 0.9),
+    ]:
+        add_row(mixed, agg_pass, score_val)
+    for score_val in (None, 0.8):
+        add_row(unaggregated, None, score_val)
+
+    clickhouse_usage_table(rows)
+
+    mixed_result = _clickhouse_usage_result(mixed, organization, workspace)
+    assert mixed_result["stats"]["runs_period"] == 6
+    assert _verdicts(mixed_result) == (75.0, 3, 1)
+
+    unagg_result = _clickhouse_usage_result(unaggregated, organization, workspace)
+    assert unagg_result["stats"]["runs_period"] == 2
+    assert _verdicts(unagg_result) == (0.0, 0, 0)
+
+
+@pytest.mark.django_db
+def test_usage_snapshot_of_another_threshold_is_not_served(
+    auth_client, organization, workspace, settings, monkeypatch
+):
+    template = _score_template(organization, workspace)
+    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
+    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
+    asked = []
+    cache_only = exact_aggregation_cache.read_or_schedule_exact_snapshot
+
+    def read(namespace, identity, **kwargs):
+        asked.append(identity)
+        return cache_only(namespace, identity, **{**kwargs, "schedule_on_miss": False})
+
+    monkeypatch.setattr(separate_evals, "read_or_schedule_exact_snapshot", read)
+    assert _usage_stats(auth_client, template)["query_status"] == "pending"
+    publish_exact_snapshot(
+        "eval-usage",
+        asked[-1],
+        {
+            "template_id": str(template.id),
+            "stats": {"runs_period": 1, "pass_rate": 100.0},
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+            "trace_logs_by": separate_evals.EVAL_USAGE_TRACE_LOGS_BY,
+            "range_end": separate_evals.EVAL_USAGE_RANGE_END,
+        },
+    )
+    assert _usage_stats(auth_client, template)["query_status"] == "complete"
+
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(pass_threshold=0.95)
+
+    assert _usage_stats(auth_client, template)["query_status"] == "pending"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "breakcold"
-version: "1.0.0"
+version: "1.0.1"
 name: "Breakcold"
 description: "Social selling CRM aggregating LinkedIn and X engagement into sales lead feeds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.breakcold.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.breakcold.com/"

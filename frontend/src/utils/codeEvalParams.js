@@ -65,6 +65,143 @@ export const extractCodeEvaluateParams = (code, language) => {
   return names;
 };
 
+export const STANDARD_MAPPING_VARS = new Set(["input", "output", "expected"]);
+
+const NO_DEFAULT = Symbol("no-default");
+const ESCAPES = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
+
+// Only int, float, bool and str literals make a parameter static. Anything
+// else (no default, None/null, a list, an expression) stays a row variable.
+const parseStaticDefault = (raw, isPython) => {
+  const text = (raw || "").trim();
+  if (text === (isPython ? "True" : "true")) return true;
+  if (text === (isPython ? "False" : "false")) return false;
+  if (
+    text.length >= 2 &&
+    text[0] === text[text.length - 1] &&
+    (text[0] === '"' || text[0] === "'")
+  ) {
+    // The value, not its source text: "\n" is one line break.
+    return text
+      .slice(1, -1)
+      .replace(/\\(u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\\'"nrtbfv])/g, (_, c) =>
+        c.length > 1
+          ? String.fromCharCode(Number.parseInt(c.slice(1), 16))
+          : ESCAPES[c] ?? c,
+      );
+  }
+  if (/^-?\d+$/.test(text)) return { int: Number.parseInt(text, 10) };
+  if (/^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(text)) {
+    const n = Number.parseFloat(text);
+    return Number.isFinite(n) ? { float: n } : NO_DEFAULT;
+  }
+  return NO_DEFAULT;
+};
+
+const schemaEntryFor = (parsed) => {
+  if (typeof parsed === "boolean") return { type: "boolean", default: parsed };
+  if (typeof parsed === "string") return { type: "string", default: parsed };
+  if ("int" in parsed) return { type: "integer", default: parsed.int };
+  return { type: "number", default: parsed.float };
+};
+
+const EMPTY_SPLIT = Object.freeze({
+  parsed: false,
+  mappingVars: [],
+  configParams: [],
+  functionParamsSchema: {},
+  acceptsExtra: false,
+});
+
+// Split an `evaluate(...)` signature into row variables (mapped to columns)
+// and static parameters. A parameter is static only when it is not
+// input/output/expected and has an int, float, bool or str literal default,
+// e.g. `max_words_length=100`. Mirrors the backend's code_eval_signature.py.
+export const splitCodeEvaluateParams = (code, language) => {
+  if (!code) return { ...EMPTY_SPLIT };
+
+  let raw;
+  const isPython = !language || language === "python";
+  if (isPython) {
+    const m = code.match(/def\s+evaluate\s*\(([\s\S]*?)\)\s*(->[^:]*)?:/);
+    if (!m) return { ...EMPTY_SPLIT };
+    raw = m[1].replace(/#[^\n]*/g, "");
+  } else if (language === "javascript") {
+    const m = code.match(/function\s+evaluate\s*\(\s*\{([\s\S]*?)\}\s*\)/);
+    if (!m) return { ...EMPTY_SPLIT };
+    raw = m[1].replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  } else {
+    return { ...EMPTY_SPLIT };
+  }
+
+  const mappingVars = [];
+  const configParams = [];
+  const functionParamsSchema = {};
+  const seen = new Set();
+  let acceptsExtra = false;
+
+  for (const part of splitTopLevelCommas(raw)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("**") || trimmed.startsWith("...")) {
+      acceptsExtra = true;
+      continue;
+    }
+    if (trimmed.startsWith("*") || trimmed === "/") continue;
+    const eqIdx = trimmed.indexOf("=");
+    const left = eqIdx >= 0 ? trimmed.slice(0, eqIdx) : trimmed;
+    const right = eqIdx >= 0 ? trimmed.slice(eqIdx + 1) : "";
+    const name = left.split(":")[0].trim();
+    if (!name || RESERVED_CODE_PARAMS.has(name) || seen.has(name)) continue;
+    seen.add(name);
+    const parsed =
+      eqIdx >= 0 && !STANDARD_MAPPING_VARS.has(name)
+        ? parseStaticDefault(right, isPython)
+        : NO_DEFAULT;
+    if (parsed === NO_DEFAULT) {
+      mappingVars.push(name);
+      continue;
+    }
+    configParams.push(name);
+    functionParamsSchema[name] = schemaEntryFor(parsed);
+  }
+
+  return {
+    parsed: true,
+    mappingVars,
+    configParams,
+    functionParamsSchema,
+    acceptsExtra,
+  };
+};
+
+// The schema a code eval stores, given the live signature and what is saved.
+// Mirrors derive_function_params_schema in code_eval_signature.py: returns the
+// stored schema unchanged when the code can't be parsed; otherwise the live
+// static params (keeping stored metadata such as a description) plus stored
+// entries the code can still accept: a still-declared name, or any name when
+// the signature takes **kwargs / ...rest.
+export const mergeCodeFunctionParamsSchema = (split, storedSchema) => {
+  const stored =
+    storedSchema && typeof storedSchema === "object" ? storedSchema : {};
+  if (!split?.parsed) return stored;
+  const declared = new Set([...split.mappingVars, ...split.configParams]);
+  const result = {};
+  for (const [name, entry] of Object.entries(stored)) {
+    if (name in split.functionParamsSchema) continue;
+    if (declared.has(name) || split.acceptsExtra) result[name] = entry;
+  }
+  for (const [name, entry] of Object.entries(split.functionParamsSchema)) {
+    const previous = stored[name];
+    const merged =
+      previous && typeof previous === "object" ? { ...previous } : {};
+    delete merged.required;
+    delete merged.nullable;
+    result[name] = { ...merged, ...entry };
+  }
+  return result;
+};
+
 // Task bindings must distinguish a verified empty entry point from code we
 // can't describe. Mask comments and string contents before reading syntax;
 // neither a docstring nor a commented example is an executable definition.

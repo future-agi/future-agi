@@ -70,8 +70,8 @@ function Chip({ item, icon }) {
         >
           <Box component="span" sx={{ display: "inline-flex" }}>
             <Iconify
-              icon="mdi:flash-alert-outline"
-              width={14}
+              icon="solar:danger-triangle-linear"
+              width={13}
               sx={{ color: "warning.dark" }}
               aria-label="side effect"
             />

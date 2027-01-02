@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,5 +105,64 @@ func TestRequestContextElapsed(t *testing.T) {
 
 	if elapsed < 5*time.Millisecond {
 		t.Errorf("Elapsed = %v, want >= 5ms", elapsed)
+	}
+}
+
+func TestContextLogSecretsAndRedactForContext(t *testing.T) {
+	rcSecret := "org-rc-unshaped-secret-" + strings.Repeat("a", 16)
+	bagSecret := "org-bag-unshaped-secret-" + strings.Repeat("b", 16)
+	extraSecret := "org-extra-unshaped-secret-" + strings.Repeat("c", 16)
+
+	rc := AcquireRequestContext()
+	defer rc.Release()
+	rc.AddLogSecrets(rcSecret)
+
+	ctx := WithLogSecretBag(WithRequestContext(context.Background(), rc))
+	AddContextLogSecrets(ctx, bagSecret)
+
+	msg := "failed with " + rcSecret + " and " + bagSecret + " and " + extraSecret
+	got := RedactForContext(ctx, msg, extraSecret)
+	for name, secret := range map[string]string{
+		"rc":    rcSecret,
+		"bag":   bagSecret,
+		"extra": extraSecret,
+	} {
+		if strings.Contains(got, secret) {
+			t.Errorf("RedactForContext kept %s secret: %q", name, got)
+		}
+	}
+	if !strings.Contains(got, "failed with") {
+		t.Errorf("RedactForContext lost diagnosis: %q", got)
+	}
+
+	// Child WithLogSecrets must not mutate parent bag.
+	parent := WithLogSecretBag(context.Background())
+	child := WithLogSecrets(parent, bagSecret)
+	if len(LogSecretsFromContext(parent)) != 0 {
+		t.Error("child WithLogSecrets mutated parent bag")
+	}
+	if gotChild := RedactForContext(child, "err "+bagSecret); strings.Contains(gotChild, bagSecret) {
+		t.Error("child WithLogSecrets did not redact secret")
+	}
+}
+
+func TestRequestContextCloneCopiesLogSecrets(t *testing.T) {
+	orgSecret := "org-clone-unshaped-secret-" + strings.Repeat("d", 16)
+	rc := AcquireRequestContext()
+	rc.AddLogSecrets(orgSecret)
+
+	clone := rc.CloneRequest()
+	rc.Release()
+
+	if got := clone.RedactForLog("upstream rejected " + orgSecret); strings.Contains(got, orgSecret) {
+		clone.Release()
+		t.Fatalf("CloneRequest did not preserve log secrets across source Release(): %q", got)
+	}
+	clone.Release()
+
+	reused := AcquireRequestContext()
+	defer reused.Release()
+	if len(reused.LogSecrets()) != 0 {
+		t.Fatalf("Release did not clear cloned log secrets: %v", reused.LogSecrets())
 	}
 }

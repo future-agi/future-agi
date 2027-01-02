@@ -122,7 +122,7 @@ const AddToolChild = ({ editTool, onClose }) => {
             alignItems: "center",
           }}
         >
-          <Typography fontWeight={600} fontSize="16px">
+          <Typography fontWeight={600} fontSize="14px">
             {isEditMode ? "Edit tool" : "Configure a tool"}
           </Typography>
         </Box>

@@ -226,6 +226,7 @@ class Operation:
             'AddField': ('model_name', 'name', 'field'),
             'AlterField': ('model_name', 'name', 'field'),
             'RemoveField': ('model_name', 'name'),
+            'DeleteModel': ('name',),
             'AddConstraint': ('model_name', 'constraint'),
             'RemoveConstraint': ('model_name', 'name'),
             'SeparateDatabaseAndState': ('database_operations', 'state_operations'),
@@ -256,6 +257,7 @@ class Operation:
         if kind=='CreateModel': state.models[(app,self.name.lower())]=model(self.node)
         elif kind in ('AddField','AlterField'): state.models[(app,self.model_name)].fields[self.name]=self.field
         elif kind=='RemoveField': state.models[(app,self.model_name)].fields.pop(self.name,None)
+        elif kind=='DeleteModel': state.models.pop((app,self.name.lower()),None)
         elif kind=='RenameField':
             fields=state.models[(app,self.model_name)].fields
             fields[self.new_name]=fields.pop(self.old_name)
@@ -265,13 +267,14 @@ class Operation:
         else:
             # All remaining operations in these COMPLETE plans affect catalog
             # indexes/constraints or carry declarations; no state table rename.
-            assert kind in ('RunPython','RunSQL','AddIndex','AddIndexConcurrently','RemoveIndex','AddConstraint',
-                'RemoveConstraint')
+            assert kind in ('AlterModelOptions','AlterModelManagers','RunPython','RunSQL','AddIndex',
+                'AddIndexConcurrently','RemoveIndex','AddConstraint','RemoveConstraint')
 
 
 def operation_types():
-    kinds=('CreateModel','AddField','AlterField','RemoveField','RenameField','AddIndex',
-        'RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL','SeparateDatabaseAndState')
+    kinds=('CreateModel','DeleteModel','AlterModelOptions','AlterModelManagers','AddField','AlterField','RemoveField',
+        'RenameField','AddIndex','RemoveIndex','AddConstraint','RemoveConstraint','RunPython','RunSQL',
+        'SeparateDatabaseAndState')
     result={kind:type(kind,(Operation,),{'__module__':'django.db.migrations.operations.fixtures'}) for kind in kinds}
     result['AddIndexConcurrently']=type('AddIndexConcurrently',(result['AddIndex'],),
         {'__module__':'django.contrib.postgres.operations'})
@@ -284,6 +287,9 @@ def scope_environment(state):
         if remote=='self': return app,model_name.lower()
         if '.' in remote:
             app,remote=remote.split('.',1)
+        # Identities are migration directories; agentcc/ runs as app "prism".
+        if app == 'prism':
+            app = 'agentcc'
         return app,remote.lower()
     env=dict(ast=ast,re=re,migrations=operation_types(),models=SimpleNamespace(CharField=CharField),
         schemas={'postgres':'public','clickhouse':'default'},
@@ -620,8 +626,10 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 selected=p.select_reference_registry(registry,scopes,plan=plan)
                 self.assertEqual({row['table'] for row in selected},expected)
                 self.assertTrue(all(row['database']=='postgres' for row in selected))
-                self.assertFalse(any(row.get('app_label')=='prism' or row.get('model') in ('UsageEventLog','UsageSummary')
-                    for row in selected))
+                # prism 0060 adds columns to the request log, the only gateway table selected.
+                self.assertEqual({row['table'] for row in selected if row.get('app_label')=='prism'},
+                    {'agentcc_request_log'})
+                self.assertFalse(any(row.get('model') in ('UsageEventLog','UsageSummary') for row in selected))
                 usage=next(row for row in scopes if (row['app_label'],row['name'])==('usage','0030_add_jev_evaluator_call_type'))
                 self.assertEqual({row['table'] for row in usage['tables']},
                     {'public.usage_apicalltype','public.usage_apicalllog','public.usage_pricing','public.usage_ratelimit'})

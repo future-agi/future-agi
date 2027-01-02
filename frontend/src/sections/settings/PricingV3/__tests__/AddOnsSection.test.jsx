@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import AddOnsSection, { AddOnDialog } from "../AddOnsSection";
+import { resolveCatalogAddons, SECURITY_PACK_ADDON } from "../hostedSandboxPricing";
 
 describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => {
   it("renders honest Dedicated Warm Pool copy with zero legacy '+50 concurrent sandboxes' concurrency-tax text", () => {
@@ -20,7 +21,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Dedicated Warm Pool");
     expect(card).toHaveTextContent(
-      "Reserves 50 warm-pool microVMs per pack · elastic burst concurrency is included on your plan ($0 slot fee)",
+      "Reserves 50 warm-pool isolated containers per pack · elastic burst concurrency is included on your plan ($0 slot fee)",
     );
     expect(card).toHaveTextContent("+$200/mo");
     expect(card.textContent).not.toMatch(/\+50 concurrent sandboxes/i);
@@ -35,7 +36,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     });
   });
 
-  it("displays active warm-pool microVM totals from warmPools / burstPacks without concurrency-tax wording", () => {
+  it("displays active warm-pool isolated container totals from warmPools / burstPacks without concurrency-tax wording", () => {
     const onRequest = vi.fn();
     render(
       <AddOnsSection
@@ -48,7 +49,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Active × 2");
-    expect(card).toHaveTextContent("2 pools · 100 warm-pool microVMs · $400/mo");
+    expect(card).toHaveTextContent("2 pools · 100 warm-pool isolated containers · $400/mo");
     expect(card.textContent).not.toMatch(/concurrent sandboxes/i);
 
     fireEvent.click(
@@ -85,7 +86,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
 
     const card = screen.getByTestId("burst-pack-card");
     expect(card).toHaveTextContent("Dedicated Warm Pool");
-    expect(card).toHaveTextContent("Reserves 75 warm-pool microVMs per pack");
+    expect(card).toHaveTextContent("Reserves 75 warm-pool isolated containers per pack");
     expect(card).toHaveTextContent("+$250/mo");
     expect(card).toHaveTextContent("stackable up to 10 packs");
     expect(card.textContent).not.toMatch(/concurrent sandboxes/i);
@@ -107,7 +108,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(screen.getByText("Add Dedicated Warm Pool ($200/mo)")).toBeInTheDocument();
     const addDialog = screen.getByTestId("addon-dialog");
     expect(addDialog).toHaveTextContent(
-      "Reserves 50 warm-pool microVMs on your Team plan (elastic burst concurrency is already included at $0 slot fee).",
+      "Reserves 50 warm-pool isolated containers on your Team plan (elastic burst concurrency is already included at $0 slot fee).",
     );
     expect(addDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(addDialog.textContent).not.toMatch(/concurrency limit/i);
@@ -126,11 +127,133 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(screen.getByText("Remove Dedicated Warm Pool?")).toBeInTheDocument();
     const removeDialog = screen.getByTestId("addon-dialog");
     expect(removeDialog).toHaveTextContent(
-      "Your dedicated warm pool drops by 50 microVMs now (elastic burst concurrency remains included at $0 slot fee).",
+      "Your dedicated warm pool drops by 50 isolated containers now (elastic burst concurrency remains included at $0 slot fee).",
     );
-    expect(removeDialog).toHaveTextContent("1 pool (50 warm-pool microVMs, $200.00/mo)");
+    expect(removeDialog).toHaveTextContent("1 pool (50 warm-pool isolated containers, $200.00/mo)");
     expect(removeDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(removeDialog.textContent).not.toMatch(/concurrency limit/i);
+  });
+
+  it("omits unshipped SCIM from Security Pack card/dialogs and explains immediate removal with proration", () => {
+    const onRequest = vi.fn();
+    render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive
+        warmPools={0}
+        onRequest={onRequest}
+      />,
+    );
+
+    const card = screen.getByTestId("security-pack-card");
+    expect(card).toHaveTextContent("SAML SSO");
+    expect(card.textContent).not.toMatch(/\bSCIM\b/i);
+
+    const { rerender } = render(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const addDialog = screen.getByTestId("addon-dialog");
+    expect(addDialog.textContent).not.toMatch(/\bSCIM\b/i);
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "remove" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const removeDialog = screen.getByTestId("addon-dialog");
+    expect(removeDialog).toHaveTextContent(/turn off immediately/i);
+    expect(removeDialog).toHaveTextContent(/prorated on your next invoice/i);
+    expect(removeDialog.textContent).not.toMatch(/\bSCIM\b/i);
+    expect(removeDialog.textContent).not.toMatch(/end of.*billing period/i);
+  });
+
+  it("does not advertise IP allow-listing, which no Security Pack entitlement enforces", () => {
+    render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive
+        warmPools={0}
+        onRequest={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("security-pack-card").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+    expect(SECURITY_PACK_ADDON.bullets.join(" ")).not.toMatch(/allow-?list/i);
+
+    const { rerender } = render(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "Adds SAML single sign-on, a HIPAA BAA, custom roles, PII masking and audit-log export to your Business plan.",
+    );
+    expect(screen.getByTestId("addon-dialog").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "remove" }}
+        plan="business"
+        warmPools={0}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "SAML SSO, the HIPAA BAA, custom roles, PII masking, and audit-log export turn off immediately.",
+    );
+    expect(screen.getByTestId("addon-dialog").textContent).not.toMatch(
+      /allow-?list/i,
+    );
+
+    const entitledPricingV2 = {
+      addons: [
+        {
+          key: "security_pack",
+          monthly_usd: 250,
+          features: ["saml_sso", "ip_allowlist"],
+        },
+      ],
+    };
+    expect(
+      resolveCatalogAddons(entitledPricingV2).securityPack.bullets.join(" "),
+    ).toMatch(/IP allow-list/);
+
+    rerender(
+      <AddOnDialog
+        request={{ addon: "security_pack", action: "add" }}
+        plan="business"
+        warmPools={0}
+        pricingV2={entitledPricingV2}
+        loading={false}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("addon-dialog")).toHaveTextContent(
+      "IP allow-listing",
+    );
   });
 });
 

@@ -13,6 +13,7 @@ Flow:
 """
 
 import json
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -31,11 +32,64 @@ logger = structlog.get_logger(__name__)
 TOOL_RESULT_BLOCK_LABEL = "tool_result"
 REPLAYED_ASSISTANT_BLOCK_LABEL = "replayed_assistant"
 CONVERSATION_SUMMARY_BLOCK_LABEL = "conversation_summary"
+SUMMARY_HAS_STORED_CONTENT_KEY = "summary_has_stored_content"
+
+
+def is_whole_read(tool_name: str, args: Any) -> bool:
+    """Whether the model needs the whole answer: a text cut in the middle cannot be
+    edited and saved again."""
+    if tool_name == "read_trace_span":
+        return bool((args or {}).get("exact"))
+    return tool_name in ("get_prompt_template", "get_prompt_run")
+
+
+def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
+    arguments = (call.get("function") or {}).get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except (ValueError, RecursionError):
+            arguments = None
+    return arguments if isinstance(arguments, dict) else {}
 
 
 def frame_tool_result(text: str) -> str:
     """Wrap a current-turn tool result in a neutralised recorded-data block."""
     return data_block(TOOL_RESULT_BLOCK_LABEL, neutralize(text))
+
+
+def span_has_stored_content(messages) -> bool:
+    """Return True when any message in `messages` carries tool outputs or stored records."""
+    if not messages:
+        return False
+    tool_open = block_open(TOOL_RESULT_BLOCK_LABEL)
+    replay_open = block_open(REPLAYED_ASSISTANT_BLOCK_LABEL)
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("stored_content") is True:
+            return True
+        if msg.get("tool_calls"):
+            return True
+        content = msg.get("content")
+        if isinstance(content, str) and (
+            content.startswith("[Used: ")
+            or tool_open in content
+            or replay_open in content
+        ):
+            return True
+    return False
+
+
+def summary_has_stored_content(conversation) -> bool:
+    """Return True when `conversation.context_summary` was compacted from stored content."""
+    if conversation is None or not getattr(conversation, "context_summary", ""):
+        return False
+    metadata = getattr(conversation, "metadata", None)
+    return (
+        isinstance(metadata, dict)
+        and metadata.get(SUMMARY_HAS_STORED_CONTENT_KEY) is True
+    )
 
 
 class PromptBudgetExceededError(ValueError):
@@ -226,6 +280,9 @@ class ContextManager:
         old_messages = history_messages[: -self.KEEP_RECENT_MESSAGES]
         recent_messages = history_messages[-self.KEEP_RECENT_MESSAGES :]
         conversation_text = self._build_compaction_text(conversation, old_messages)
+        sources_stored = span_has_stored_content(
+            old_messages
+        ) or summary_has_stored_content(conversation)
 
         try:
             summary = await llm_client.generate_summary(
@@ -236,6 +293,16 @@ class ContextManager:
 
             # Update conversation in memory
             conversation.context_summary = summary
+            existing_meta = getattr(conversation, "metadata", None)
+            updated_meta = (
+                dict(existing_meta) if isinstance(existing_meta, dict) else {}
+            )
+            if sources_stored:
+                updated_meta[SUMMARY_HAS_STORED_CONTENT_KEY] = True
+            else:
+                updated_meta.pop(SUMMARY_HAS_STORED_CONTENT_KEY, None)
+            conversation.metadata = updated_meta
+
             recent_tokens = self.estimate_messages_tokens(recent_messages)
             summary_tokens = self._estimate_tokens(summary)
             new_total = recent_tokens + summary_tokens
@@ -243,11 +310,15 @@ class ContextManager:
 
             if pending_updates is None:
                 await database_sync_to_async(self._save_compaction)(
-                    conversation.id, summary, new_total
+                    conversation.id, summary, new_total, updated_meta
                 )
             else:
                 # The socket commits these together with the checked answer.
-                pending_updates.update(context_summary=summary, total_tokens=new_total)
+                pending_updates.update(
+                    context_summary=summary,
+                    total_tokens=new_total,
+                    metadata=updated_meta,
+                )
 
             logger.info(
                 "context_compaction_complete",
@@ -268,14 +339,17 @@ class ContextManager:
         return conversation, history_messages
 
     @staticmethod
-    def _save_compaction(conversation_id, summary, total_tokens):
+    def _save_compaction(conversation_id, summary, total_tokens, metadata=None):
         """Sync DB update — called via database_sync_to_async."""
         from ee.falcon_ai.models import Conversation
 
-        Conversation.objects.filter(id=conversation_id).update(
-            context_summary=summary,
-            total_tokens=total_tokens,
-        )
+        fields = {
+            "context_summary": summary,
+            "total_tokens": total_tokens,
+        }
+        if isinstance(metadata, dict):
+            fields["metadata"] = metadata
+        Conversation.objects.filter(id=conversation_id).update(**fields)
 
     def estimate_tools_tokens(self, openai_tools: list[dict] | None) -> int:
         """Estimate token usage for serialized tool definitions sent to the model."""
@@ -484,18 +558,38 @@ class ContextManager:
         return [msg for msg, _ in self._enrich_history_with_flags(history)]
 
     def truncate_messages(self, messages):
-        """Truncate large tool results in the agent loop's message list."""
+        """Truncate large tool results in the agent loop's message list.
+
+        A whole read keeps the wider budget that it got when it was added.
+        """
+        whole_reads = {
+            call.get("id")
+            for msg in messages
+            if msg.get("role") == "assistant"
+            for call in msg.get("tool_calls") or []
+            if is_whole_read(
+                (call.get("function") or {}).get("name") or "",
+                _call_arguments(call),
+            )
+        }
         open_prefix = f"{block_open(TOOL_RESULT_BLOCK_LABEL)}\n"
         close_suffix = f"\n{block_close(TOOL_RESULT_BLOCK_LABEL)}"
         for msg in messages:
-            if (
-                msg.get("role") == "tool"
-                and len(msg.get("content", "")) > self.MAX_RESULT_CHARS
-            ):
-                content = msg["content"]
-                if content.startswith(open_prefix) and content.endswith(close_suffix):
-                    inner = content[len(open_prefix) : -len(close_suffix)]
-                    msg["content"] = frame_tool_result(self.truncate_result(inner))
-                else:
-                    msg["content"] = self.truncate_result(content)
+            if msg.get("role") != "tool":
+                continue
+            limit = (
+                self.MAX_EXACT_RESULT_CHARS
+                if msg.get("tool_call_id") in whole_reads
+                else self.MAX_RESULT_CHARS
+            )
+            content = msg.get("content", "")
+            if len(content) <= limit:
+                continue
+            if content.startswith(open_prefix) and content.endswith(close_suffix):
+                inner = content[len(open_prefix) : -len(close_suffix)]
+                msg["content"] = frame_tool_result(
+                    self.truncate_result(inner, max_chars=limit)
+                )
+            else:
+                msg["content"] = self.truncate_result(content, max_chars=limit)
         return messages

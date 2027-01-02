@@ -23,6 +23,7 @@ from model_hub.utils.dataset_optimization import (
     build_trial_table_data,
 )
 from model_hub.utils.llm_providers import get_provider_logo_url, is_model_in_catalog
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 COMMON_OPTIONAL_CONFIG_KEYS = {"task_description"}
 
@@ -41,6 +42,14 @@ OPTIMIZER_REQUIRED_CONFIG_KEYS = {
     "metaprompt": ["task_description", "num_rounds"],
     "promptwizard": ["mutate_rounds", "refine_iterations", "beam_size"],
 }
+
+
+def _validate_optimizer_limits(optimizer_algorithm, config):
+    """Refuse numeric settings, or a run, outside the shared optimiser limits."""
+    try:
+        count_optimiser_trials(optimizer_algorithm or "", config)
+    except OptimiserSettingsError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
 
 
 def _request_org_workspace(serializer):
@@ -196,6 +205,8 @@ class DatasetOptimizationCreateSerializer(serializers.ModelSerializer):
                     f"{', '.join(extra_keys)}"
                 )
 
+            _validate_optimizer_limits(optimizer_algorithm, value)
+
         return value
 
     def create(self, validated_data):
@@ -298,6 +309,21 @@ class DatasetOptimizationSerializer(serializers.ModelSerializer):
         if not self._scoped_ai_model_queryset().filter(id=value.id).exists():
             raise serializers.ValidationError("Optimizer model is not accessible.")
         return value
+
+    def validate(self, attrs):
+        algorithm = attrs.get(
+            "optimizer_algorithm", getattr(self.instance, "optimizer_algorithm", None)
+        )
+        config = attrs.get(
+            "optimizer_config", getattr(self.instance, "optimizer_config", None)
+        )
+        # Checked on every update, so stored settings outside the limits are refused
+        # even when the request leaves them as they are.
+        try:
+            _validate_optimizer_limits(algorithm, {} if config is None else config)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"optimizer_config": exc.detail}) from exc
+        return attrs
 
     class Meta:
         model = OptimizeDataset
@@ -674,3 +700,14 @@ class DatasetOptimizationDetailApiResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField()
     result = DatasetOptimizationDetailSerializer()
+
+
+class DatasetOptimizationStopResultSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
+    id = serializers.UUIDField()
+
+
+class DatasetOptimizationStopApiResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetOptimizationStopResultSerializer()

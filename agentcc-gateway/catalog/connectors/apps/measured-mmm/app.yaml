@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "measured-mmm"
-version: "1.0.0"
+version: "1.0.1"
 name: "Measured"
 description: "Incrementality geo-experiments and cross-channel media mix modeling analytics MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.measured.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.measured.com"

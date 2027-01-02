@@ -56,6 +56,7 @@ def principal_for_actor(*, skill: HubSkill, actor: Actor) -> SkillPrincipal:
         user_id=user_id,
         api_key_id=key.pk if key else None,
         kind=kind,
+        agent=actor.agent,
     )
 
 
@@ -175,6 +176,20 @@ def authorize_label_change_locked(
                 **({"release_revision": skill.release_revision} if protected else {}),
             },
         )
+
+
+def authorize_label_set_locked(
+    *,
+    principal: SkillPrincipal,
+    skill: HubSkill,
+    expected_release_revision: object = MISSING,
+) -> None:
+    """Replacing a version's label set needs a writer and a fresh revision on every call.
+
+    Protected labels are refused by the caller, so no admin check applies here.
+    """
+    _require_locked_scope(principal=principal, skill=skill)
+    _check_revision(skill=skill, expected=expected_release_revision, required=True)
 
 
 def authorize_archive_locked(

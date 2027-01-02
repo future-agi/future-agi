@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 )
 
@@ -147,7 +149,7 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 
 	var tokenResp crowdstrikeTokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &tokenResp); err != nil {
 		return "", fmt.Errorf("failed to decode token response: %w", err)
 	}
 	if tokenResp.AccessToken == "" {
@@ -198,16 +200,20 @@ func (a *crowdstrikeAdapter) parseResponse(body []byte) *guardrails.CheckResult 
 	for name := range resp.Result.Detectors {
 		detectors = append(detectors, name)
 	}
+	sort.Strings(detectors)
+
+	summary := boundExternalDetail(resp.Summary, maxExternalDetailBytes)
+	msg := boundExternalDetail(fmt.Sprintf("crowdstrike blocked: %s — %s", strings.Join(detectors, ", "), summary), maxExternalDetailBytes)
 
 	return &guardrails.CheckResult{
 		Pass:    false,
 		Score:   1.0,
-		Message: fmt.Sprintf("crowdstrike blocked: %s — %s", strings.Join(detectors, ", "), resp.Summary),
+		Message: msg,
 		Details: map[string]interface{}{
 			"blocked":     resp.Result.Blocked,
 			"transformed": resp.Result.Transformed,
 			"detectors":   detectors,
-			"summary":     resp.Summary,
+			"summary":     summary,
 		},
 	}
 }

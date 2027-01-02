@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -14,20 +15,27 @@ import (
 // as the first target was held to its own: the global tracker's levels and
 // the org's hierarchical levels with a per-model limit for model. The hop's
 // spend is booked under that model, so a model whose budget is spent is
-// never reached by moving to it. It is read-only: it takes no cap, slot or
-// hold. A level past its per-model limit refuses the hop when it blocks; a
-// throttle level already throttled the request, and a warn level only warns.
-// The refusal names the requested model, not the hop's.
+// never reached by moving to it. It takes no cap or slot. At the global
+// tracker's levels it holds the hop's estimate against the per-model limit,
+// less what the request holds of that model already, until the request ends. When
+// less than that is left and no other call holds any of the limit, the hop is sent
+// and holds what is left.
+// Before ProcessRequest, after ProcessResponse (a mirror's target) and in a
+// dry run it only reads what is spent and held, whatever the hop costs. A
+// level past its per-model limit refuses the hop when it blocks; a throttle
+// level already throttled the request, and a warn level only warns. The
+// refusal names the requested model, not the hop's.
 //
 // Until the spend seed succeeds (or while the org is a held late org), the
-// hop is held to every blocking org, team, user, key and tag level of the
-// seeded period exactly as the first attempt is (unseededBudget, OME-1159):
+// hop is held to every blocking org, team, user, key and tag level of a
+// period not read yet exactly as the first attempt is (unseededBudget):
 // that level's counter starts from zero, so an exhausted budget would admit
 // the hop's call.
-func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string, model string) *models.APIError {
-	if model == "" || models.PlatformFunded(rc) || rc.Flags.NoSpend {
+func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, providerID string, model string) *models.APIError {
+	if model == "" || models.PlatformFunded(rc) || models.BundleFunded(rc) || rc.Flags.NoSpend {
 		return nil
 	}
+	sent := model
 	model = budgetpkg.CanonicalModel(model)
 	id := extractIdentity(rc)
 	if p.enabled && p.tracker != nil {
@@ -38,9 +46,44 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 		if err := p.nodeSeedHold(rc, hopID); err != nil {
 			return err
 		}
-		if result := p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, model, id.tags); !result.Allowed {
-			return trackerBudgetBlock(fmt.Sprintf("a fallback model of '%s'", rc.Model), fmt.Sprintf("budget exceeded: the per-model budget of a model the request for model '%s' would fall back to is spent", rc.Model),
-				result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+		var est float64
+		longPrompt := false
+		if p.estimate != nil && isChat(rc) && rc.Request != nil {
+			// A provider can have a price for the name that is sent, and none for
+			// the one without its first part: openai/gpt-4o at a router. The first
+			// name with a price counts, also when it is 0: the model is free there.
+			names := []string{sent}
+			if model != sent {
+				names = append(names, model)
+			}
+			if trimmed := strings.TrimPrefix(sent, providerID+"/"); providerID != "" && trimmed != sent && trimmed != model {
+				names = append(names, trimmed)
+			}
+			for _, name := range names {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name}); e.State == Estimated {
+					est, longPrompt = e.USD, e.LongPrompt
+					break
+				}
+			}
+		}
+		var result budgetpkg.CheckResult
+		var hold *budgetpkg.Reservation
+		own, started := p.trackerHoldsOf(rc)
+		if !started {
+			result = p.tracker.CheckBudgetUsers(id.team, id.users, id.keyName, model, id.tags)
+		} else {
+			result, hold = p.tracker.ReserveModelHoldUsers(id.team, id.users, id.keyName, model, id.tags, est, own)
+		}
+		if !result.Allowed {
+			scope := fmt.Sprintf("a fallback model of '%s'", rc.Model)
+			msg := fmt.Sprintf("budget exceeded: the per-model budget of a model the request for model '%s' would fall back to is spent", rc.Model)
+			if result.OnEstimate {
+				return trackerEstimateBlock(scope, msg, est, result.Left, longPrompt, result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+			}
+			return trackerBudgetBlock(scope, msg, result.BlockedPeriod, result.BlockedPeriodStart, p.clock())
+		}
+		if hold != nil {
+			p.addTrackerHold(rc, hold)
 		}
 	}
 	if p.tenantStore == nil {
@@ -50,11 +93,12 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 	if orgID == "" {
 		return nil
 	}
-	orgCfg := p.tenantStore.Get(orgID)
+	orgCfg, isProvider, _ := p.tenantStore.GetWithProviderIndex(orgID)
 	if orgCfg == nil || orgCfg.Budgets == nil || !orgCfg.Budgets.Enabled {
 		return nil
 	}
 	budgets := orgCfg.Budgets
+	orgModel := budgetpkg.CanonicalModelWithProviders(sent, isProvider)
 	defaultPeriod := budgets.DefaultPeriod
 	if defaultPeriod == "" {
 		defaultPeriod = "monthly"
@@ -66,18 +110,20 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 	}
 	hc := p.getOrgHierarchy(orgID)
 	now := p.clock()
-	level := func(name, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
-		if lc == nil || lc.Limit <= 0 {
+	level := func(name, counted, key string, lc *tenant.BudgetLevelConfig) *models.APIError {
+		if !enforcedLevel(lc) {
 			return nil
 		}
 		period := lc.Period
 		if period == "" {
 			period = defaultPeriod
 		}
-		if err := p.unseededBudget(orgLevelCheck{orgID: orgID, level: name, key: key, period: period, action: lc.LevelAction()}); err != nil {
-			return err
+		if lc.Limit > 0 {
+			if err := p.unseededBudget(orgLevelCheck{orgID: orgID, level: name, key: key, period: period, action: lc.LevelAction()}); err != nil {
+				return err
+			}
 		}
-		limit, ok := perModelLimit(lc.PerModel, model)
+		limit, ok := perModelLimit(lc.PerModel, orgModel, isProvider)
 		if !ok || limit <= 0 {
 			return nil
 		}
@@ -87,8 +133,8 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 		if lc.LevelAction() != tenant.BudgetActionBlock {
 			return nil
 		}
-		_, modelSpend := p.getCounterSpendWithRedis(hc.getOrCreateCounter(name, key), orgID, name, key, period, now)
-		if modelSpend[model] < limit {
+		_, modelSpend := p.getCounterSpendWithRedis(hc.getOrCreateCounter(counted, key), orgID, counted, key, period, now)
+		if canonicalModelSpend(modelSpend, orgModel, isProvider) < limit {
 			return nil
 		}
 		detail := fmt.Sprintf("%s '%s' per-model budget exceeded for model '%s' as routed", name, key, rc.Model)
@@ -96,28 +142,35 @@ func (p *Plugin) CheckHop(_ context.Context, rc *models.RequestContext, _ string
 		return orgBudgetBlock(orgScope(name, key), detail, effectivePeriod, budgetpkg.PeriodStart(effectivePeriod, now), now)
 	}
 	if id.team != "" && budgets.Teams != nil {
-		if err := level("team", id.team, budgets.Teams[id.team]); err != nil {
+		if err := level("team", "team", id.team, budgets.Teams[id.team]); err != nil {
 			return err
 		}
 	}
 	if budgets.Users != nil {
 		for _, user := range id.users {
-			if err := level("user", user, budgets.Users[user]); err != nil {
+			if err := level("user", "user", user, budgets.Users[user]); err != nil {
 				return err
 			}
 		}
 	}
 	if budgets.Keys != nil {
 		for _, keyKey := range id.keyKeys() {
-			if err := level("key", keyKey, budgets.Keys[keyKey]); err != nil {
+			if err := level("key", "key", keyKey, budgets.Keys[keyKey]); err != nil {
 				return err
 			}
 		}
 	}
 	if budgets.Tags != nil {
 		for _, tagKey := range id.tagKeys() {
-			if err := level("tag", tagKey, budgets.Tags[tagKey]); err != nil {
+			if err := level(levelTag, levelTag, tagKey, budgets.Tags[tagKey]); err != nil {
 				return err
+			}
+		}
+		for _, tagKey := range RequestTagKeys(rc) {
+			if lc := budgets.Tags[tagKey]; lc.HoldsRequestTags() {
+				if err := level(levelTag, LevelRequestTag, tagKey, lc); err != nil {
+					return err
+				}
 			}
 		}
 	}

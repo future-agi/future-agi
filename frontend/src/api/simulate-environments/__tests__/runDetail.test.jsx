@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import {
@@ -10,6 +10,7 @@ import {
   enrichTurns,
   computeCallMetrics,
 } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
+import * as epoch from "src/hooks/useEpochSocket";
 
 // Mock only the axios default instance; keep the real `endpoints` so the URL
 // assertions below are genuine, not a tautology against our own mock.
@@ -743,6 +744,42 @@ describe("callTranscript", () => {
     ]);
   });
 
+  it("orders rows whose shown start was kept inside the call by when they were observed", () => {
+    const placed = (id, start, observed, rest) => ({
+      id,
+      start_time_ms: start,
+      ...(observed != null ? { observed_start_time_ms: observed } : {}),
+      ...rest,
+    });
+    const user = { speaker_role: "user" };
+    const agent = { speaker_role: "assistant" };
+    const raw = {
+      transcript: [
+        placed("early-turn", 0, -3000, user),
+        placed("question", 9000, null, user),
+        placed("planning", 10000, 10200, agent),
+        placed("reply", 10000, 11000, agent),
+      ],
+      function_calls: [
+        placed("after", 10000, 12000, { kind: "world_actor_action" }),
+        placed("lookup", 10000, 10500),
+        placed("early-tool", 0, -2000),
+      ],
+    };
+
+    expect(
+      callTranscript(raw).map((row) => [row.id, row.start_time_seconds]),
+    ).toEqual([
+      ["early-turn", 0],
+      ["early-tool", 0],
+      ["question", 9],
+      ["planning", 10],
+      ["lookup", 10],
+      ["reply", 10],
+      ["after", 10],
+    ]);
+  });
+
   it("does not invent times for invalid offsets or absolute timestamps without an anchor", () => {
     expect(
       callTranscript({
@@ -864,6 +901,7 @@ describe("useCallDetail", () => {
     expect(result.current.callDetail.type).toBe("voice");
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.callDetail("call-1"),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -905,7 +943,7 @@ describe("useCallDetail", () => {
     );
     const query = queryClient.getQueryCache().find({ queryKey });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(queryKey, {
       ...callDetailPayload(),
       eval_metrics: {
@@ -940,7 +978,7 @@ describe("useCallDetail", () => {
     );
     const query = queryClient.getQueryCache().find({ queryKey });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(queryKey, withEval("timed_out"));
     expect(query.options.refetchInterval(query)).toBe(false);
     for (const live of [
@@ -950,7 +988,7 @@ describe("useCallDetail", () => {
       { csat_status: "pending" },
     ]) {
       queryClient.setQueryData(queryKey, { ...withEval("succeeded"), ...live });
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(5000);
     }
     unmount();
   });
@@ -1046,7 +1084,7 @@ describe("useRunDetail", () => {
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
-      { params: { page: 1, page_size: 1 } },
+      { params: { page: 1, page_size: 1 }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1080,6 +1118,38 @@ describe("useRunDetail", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.identity.runState).toBe("timed_out");
     expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
+  it("maps execution.evals_updated_at onto identity.evalsUpdatedAt for stale-diagnosis detection", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-evals",
+          ordinal: 3,
+          status: "completed",
+          started_at: "2026-01-14T09:12:00.000Z",
+          completed_at: "2026-01-14T09:22:00.000Z",
+          evals_updated_at: "2026-01-14T10:30:00.000Z",
+          summary: {
+            total: 15,
+            measured: 15,
+            pass_rate: 80,
+            outcomes: { passed: 12, failed: 3, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-evals", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.evalsUpdatedAt).toBe(
+      "2026-01-14T10:30:00.000Z",
+    );
   });
 
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
@@ -1365,7 +1435,7 @@ describe("useRunDetail", () => {
       queryKey: ["simulation-run-results-v3", "ex-new", "summary"],
     });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, {
       execution: {
         id: "ex-new",
@@ -1408,7 +1478,7 @@ describe("useRunDetail while calls are scoring", () => {
         await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
 
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(3000);
+          await vi.advanceTimersByTimeAsync(5000);
         });
 
         expect(axios.get).toHaveBeenCalledTimes(reads);
@@ -1764,7 +1834,10 @@ describe("useRunDetail fed by the calls table", () => {
     expect(callsRequests()).toEqual([
       [
         endpoints.runResultsV3.calls("ex-new"),
-        { params: { page: 1, page_size: 1 } },
+        {
+          params: { page: 1, page_size: 1 },
+          signal: expect.any(AbortSignal),
+        },
       ],
     ]);
   });
@@ -1821,7 +1894,7 @@ describe("useRunDetail fed by the calls table", () => {
 
     await waitFor(
       () => expect(result.current.header.identity.status).toBe("passed"),
-      { timeout: 5000 },
+      { timeout: 8000 },
     );
     expect(result.current.header.stats.passed).toBe(9);
     expect(callsRequests().every(([, c]) => c.params.page_size === 100)).toBe(
@@ -1937,7 +2010,7 @@ describe("useRunDetail fed by the calls table", () => {
     const query = queryClient
       .getQueryCache()
       .find({ queryKey: runSummaryKey("ex-new") });
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
   });
 
   it("orders a header response landing before the table's write", async () => {
@@ -2057,7 +2130,7 @@ describe("useRunDetail fed by the calls table", () => {
     expect(result.current.header.identity.scoringPending).toBe(true);
     // The header reads the run itself while it grades …
     const query = headerQuery(queryClient);
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
 
     // … and sees grading finish over the whole run.
     runPending = 0;
@@ -2132,7 +2205,7 @@ describe("useRunDetail fed by the calls table", () => {
     // The header's own count, never the filtered page's.
     expect(headerPending(queryClient)).toBe(5);
     const query = headerQuery(queryClient);
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
   });
 
   it("reads the run again when a filtered page sees calls still scoring", async () => {
@@ -2230,7 +2303,10 @@ describe("useCallTraces", () => {
     );
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-1" } },
+      {
+        params: { call_execution_id: "call-1" },
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(result.current.traces).toEqual([
       {
@@ -2291,7 +2367,10 @@ describe("useCallTraces", () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(axios.get).toHaveBeenLastCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-b" } },
+      {
+        params: { call_execution_id: "call-b" },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 
@@ -2309,7 +2388,10 @@ describe("useCallTraces", () => {
     it("reads the same call again from refetch after a failed read, and shows its rows", async () => {
       const request = [
         endpoints.runResultsV3.traces("exec-1"),
-        { params: { call_execution_id: "call-1" } },
+        {
+          params: { call_execution_id: "call-1" },
+          signal: expect.any(AbortSignal),
+        },
       ];
       let answerRetry;
       axios.get.mockRejectedValueOnce(unavailable).mockReturnValueOnce(
@@ -2823,7 +2905,7 @@ describe("useCallWorkers", () => {
       expect(axios.get).toHaveBeenCalledTimes(3);
       expect(axios.get).toHaveBeenCalledWith(
         "/simulate/v3/call-executions/call-2/workers/",
-        undefined,
+        { signal: expect.any(AbortSignal) },
       );
     } finally {
       vi.useRealTimers();
@@ -2854,7 +2936,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=refund-inside-window&tool_calls=true",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -2894,7 +2976,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -2906,6 +2988,33 @@ describe("useTrialRoutes", () => {
     });
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("marks cancelling executions with cleanup_failed stop as non-live cancelled while keeping cleanup_failed runState", async () => {
+    axios.get.mockReset().mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-cleanup-failed",
+          ordinal: 1,
+          status: "cancelling",
+          stop: {
+            status: "cleanup_failed",
+            kind: "sandbox",
+            requested_at: "2026-12-05T02:02:00Z",
+            confirmed_at: "2026-12-05T02:12:00Z",
+            confirmed_by: "cleanup_failed",
+            cleanup_grace_minutes: 10,
+          },
+        },
+      },
+    });
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-cleanup-failed"),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.status).toBe("cancelled");
+    expect(result.current.identity.runState).toBe("cleanup_failed");
   });
 });
 
@@ -3105,5 +3214,321 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(assistantRow.tool_calls).toEqual([{ name: "lookup_order", arguments: { id: "A-1" } }]);
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
+  });
+
+  it("keeps whether an eval is required or optional, and its pass threshold, on call eval results", () => {
+    const mapped = mapCallDetail({
+      id: "call-req-1",
+      simulation_call_type: "text",
+      transcript: [],
+      recordings: {},
+      evaluations: [
+        {
+          id: "eval-req",
+          name: "task_completion",
+          score: 0.65,
+          passed: false,
+          required: true,
+          optional: false,
+          pass_threshold: 0.7,
+          status: "completed",
+          reason: "Below threshold",
+        },
+        {
+          id: "eval-opt",
+          name: "tone_quality",
+          score: 0.4,
+          passed: false,
+          required: false,
+          optional: true,
+          pass_threshold: null,
+          status: "completed",
+          reason: "Curt reply",
+        },
+        {
+          id: "eval-pending",
+          name: "policy_check",
+          score: null,
+          passed: null,
+          required: true,
+          status: "pending",
+          reason: "",
+        },
+      ],
+      eval_metrics: {
+        "eval-req": {
+          id: "eval-req",
+          name: "task_completion",
+          value: 0.65,
+          type: "Score",
+          reason: "Below threshold",
+        },
+        "eval-opt": {
+          id: "eval-opt",
+          name: "tone_quality",
+          value: 0.4,
+          type: "Score",
+          reason: "Curt reply",
+        },
+        "eval-removed": {
+          id: "eval-removed",
+          name: "old_eval",
+          value: "Failed",
+          type: "Pass/Fail",
+          removed: true,
+        },
+      },
+    });
+
+    const req = mapped.evalResults.find((entry) => entry.id === "eval-req");
+    const opt = mapped.evalResults.find((entry) => entry.id === "eval-opt");
+    const pending = mapped.evalResults.find(
+      (entry) => entry.id === "eval-pending",
+    );
+    const removed = mapped.evalResults.find(
+      (entry) => entry.id === "eval-removed",
+    );
+
+    expect(req).toMatchObject({
+      required: true,
+      optional: false,
+      passThreshold: 0.7,
+      passed: false,
+    });
+    expect(opt).toMatchObject({
+      required: false,
+      optional: true,
+      passThreshold: null,
+      passed: false,
+    });
+    expect(pending).toMatchObject({
+      required: true,
+      status: "pending",
+      passed: null,
+    });
+    expect(removed.required).toBeUndefined();
+    expect(removed.optional).toBeUndefined();
+    expect(removed.removed).toBe(true);
+  });
+});
+
+// The server sends no update for the changes below, so none arrives here
+// although the live socket is connected.
+describe("a run's reads while the live socket is connected", () => {
+  const RUN = "0d4c7a9e-1b2f-4c3d-8e5f-6a7b8c9d0e1f";
+  const metric = {
+    average: null,
+    p50: null,
+    p75: null,
+    p90: null,
+    p95: null,
+    p99: null,
+    measured: 0,
+    total: 0,
+  };
+  const outcomes = {
+    queued: 0,
+    in_progress: 0,
+    passed: 0,
+    failed: 0,
+    error: 0,
+    cancelled: 0,
+    inconclusive: 0,
+    no_score: 0,
+  };
+  const summary = {
+    total: 0,
+    outcomes,
+    measured: 0,
+    pass_rate: null,
+    duration: metric,
+    latency: metric,
+    tokens: { ...metric, total_value: null },
+    cost_cents: { ...metric, total_value: null },
+  };
+  // An Epoch's check run as GET /simulate/v3/test-executions/{id}/calls/ answers
+  // it (simulate/views/run_results_v3.py RunCallsV3ResponseSerializer).
+  const checkRun = (status) => ({
+    execution: {
+      id: RUN,
+      run_test_id: "1e5d8b0f-2c3a-4d4e-9f60-7b8c9d0e1f20",
+      name: "Support",
+      status,
+      started_at: "2026-12-20T10:00:00Z",
+      completed_at: status === "failed" ? "2026-12-20T10:05:00Z" : null,
+      ordinal: null,
+      agent_version: "v3",
+      environment_version: null,
+      suite_version: null,
+      pinned_agent_version: null,
+      agent_differs: false,
+      capability_snapshot: null,
+      readiness_selection: null,
+      split: null,
+      locked_version: null,
+      agent_type: "text",
+      selected_scenario_keys: [],
+      trials: 1,
+      connected_calls: 0,
+      seed: "42",
+      resume: {
+        resumable: false,
+        finished: null,
+        unfinished: null,
+        history: [],
+      },
+      summary,
+      fix_run: {
+        id: "2f6e9c1a-3d4b-4e5f-8a71-8c9d0e1f2a3b",
+        label: "c2-target",
+        source_execution_id: "3a7f0d2b-4e5c-4f60-9b82-9d0e1f2a3b4c",
+      },
+      must_pass_failed: [],
+      stop: null,
+      status_reason: status === "failed" ? "platform_error" : null,
+      build_notice: null,
+      regrade_available: null,
+      cost: null,
+      capacity_queue: null,
+      scenarios_total: 0,
+      scenarios_passed: 0,
+      scenarios_flaky: 0,
+      scenarios_failed: 0,
+      scenarios_running: 0,
+      scenarios_not_scored: 0,
+      scenario_pass_rate: null,
+    },
+    summary: {
+      ...summary,
+      scoring: {
+        not_applicable: 0,
+        pending: 0,
+        succeeded: 0,
+        failed: 0,
+        timed_out: 0,
+      },
+      live_web_metrics: null,
+      has_step_trajectories: false,
+    },
+    rows: "calls",
+    count: 0,
+    page: 1,
+    page_size: 100,
+    total_pages: 1,
+    results: [],
+    groups: [],
+    facets: {
+      goal: [],
+      sub_goal: [],
+      actor: [],
+      status: [],
+      persona: [],
+      age: [],
+      attack: [],
+      task: [],
+    },
+    level_labels: {},
+    status_counts: outcomes,
+    evaluation_columns: [],
+  });
+
+  const wait = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+  let client;
+  let socket;
+  const wrapper = ({ children }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  wrapper.propTypes = { children: PropTypes.node };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    axios.get.mockReset();
+    socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+  });
+  afterEach(() => {
+    socket.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["header", () => useRunDetail("rt1", RUN)],
+    ["calls table", () => useRunCalls(RUN)],
+  ])("shows in the %s that an Epoch's check run failed", async (_, read) => {
+    axios.get
+      .mockResolvedValueOnce({ data: checkRun("running") })
+      .mockResolvedValue({ data: checkRun("failed") });
+    const { unmount } = renderHook(read, { wrapper });
+    const statuses = () =>
+      client
+        .getQueriesData({ queryKey: ["simulation-run-results-v3", RUN] })
+        .map(([, data]) => data?.execution?.status);
+    await wait(100);
+    expect(statuses()).toContain("running");
+
+    await wait(5000);
+    expect([...new Set(statuses())]).toEqual(["failed"]);
+    await wait(30_000);
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it("reads an open call again while it runs or is scored", async () => {
+    axios.get.mockResolvedValue({
+      data: { ...callDetailPayload(), status: "ongoing" },
+    });
+    const { unmount } = renderHook(() => useCallExecutionV3Detail("call-1"), {
+      wrapper,
+    });
+    await wait(100);
+    const queryKey = ["simulation-call-detail-v3", "call-1"];
+    const query = client.getQueryCache().find({ queryKey });
+    expect(query.options.refetchInterval(query)).toBe(5000);
+
+    client.setQueryData(queryKey, {
+      ...callDetailPayload(),
+      status: "completed",
+      csat_status: "pending",
+    });
+    expect(query.options.refetchInterval(query)).toBe(5000);
+
+    client.setQueryData(queryKey, {
+      ...callDetailPayload(),
+      status: "completed",
+      csat_status: "failed",
+      scoring_status: "succeeded",
+    });
+    expect(query.options.refetchInterval(query)).toBe(false);
+    unmount();
+  });
+
+  it("stops saying workers are being collected once a late read finds none", async () => {
+    const { COLLECTING_WORKERS, useCallWorkers } = await import("../runDetail");
+    // CallWorkersPendingSerializer, then an empty 204.
+    axios.get
+      .mockResolvedValueOnce({
+        status: 202,
+        data: {
+          pending: true,
+          next_read_at: new Date(Date.now() + 30_000).toISOString(),
+          participants_declared: true,
+        },
+      })
+      .mockResolvedValue({ status: 204, data: "" });
+    const { result, unmount } = renderHook(() => useCallWorkers("call-1"), {
+      wrapper,
+    });
+    await wait(100);
+    expect(result.current.data).toBe(COLLECTING_WORKERS);
+
+    await wait(30_000);
+    expect(result.current.data).toBeNull();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    unmount();
   });
 });

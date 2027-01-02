@@ -46,7 +46,8 @@ describe("taskFromCallDetail", () => {
       simulationCallType: "text",
       status: "failed",
       executionStatus: "completed",
-      scenario: "refund-late · Trial 2",
+      scenario: "Refund request · Trial 2",
+      sourceScenarioKey: "refund-late",
       persona: "Impatient Ian",
       goal: "Get a refund",
       subGoalResults: [{ name: "Verify order", passed: true }],
@@ -56,6 +57,15 @@ describe("taskFromCallDetail", () => {
       tokens: 1200,
       latencyMs: 850,
       csat: 3.5,
+    });
+  });
+
+  it("falls back to the scenario key when the call has no scenario name", () => {
+    const task = taskFromCallDetail({ ...CHAT_DETAIL, scenario: "" });
+
+    expect(task).toMatchObject({
+      scenario: "refund-late · Trial 2",
+      sourceScenarioKey: "refund-late",
     });
   });
 

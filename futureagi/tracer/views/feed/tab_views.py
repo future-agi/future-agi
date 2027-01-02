@@ -7,6 +7,7 @@ Per-tab endpoints for the Error Feed detail view.
 - GET  /tracer/feed/issues/{cluster_id}/sidebar/       → FeedSidebarView
 - GET  /tracer/feed/issues/{cluster_id}/root-cause/    → FeedRootCauseView
 - POST /tracer/feed/issues/{cluster_id}/deep-analysis/ → FeedDeepAnalysisView
+- GET  /tracer/feed/issues/{cluster_id}/rca-trace/     → FeedRcaTraceView
 """
 
 import structlog
@@ -14,6 +15,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -30,6 +32,8 @@ from tracer.serializers.feed import (
     OverviewApiResponseSerializer,
     OverviewQuerySerializer,
     OverviewResponseSerializer,
+    RcaTraceApiResponseSerializer,
+    RcaTraceResponseSerializer,
     TracesTabApiResponseSerializer,
     TracesTabQuerySerializer,
     TracesTabResponseSerializer,
@@ -146,6 +150,7 @@ class FeedTracesView(ErrorFeedLicenseRequired, APIView):
                 limit=params.get("limit", 50),
                 offset=params.get("offset", 0),
                 organization=request_organization(request),
+                search=params.get("search", ""),
             )
         except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)
@@ -171,12 +176,15 @@ class FeedTrendsView(ErrorFeedLicenseRequired, APIView):
     )
     def get(self, request, cluster_id: str):
         days = request.validated_query_data.get("days", 14)
+        tz = request.validated_query_data.get("tz")
         project_ids, response = _accessible_project_ids_or_response(request, self._gm)
         if response is not None:
             return response
 
         try:
-            result = feed_service.get_trends_tab(cluster_id, project_ids, days=days)
+            result = feed_service.get_trends_tab(
+                cluster_id, project_ids, days=days, tz=tz
+            )
         except Exception:
             logger.exception("feed_trends_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to fetch trends")
@@ -315,6 +323,7 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
         responses={200: DeepAnalysisDispatchApiResponseSerializer, **ERROR_RESPONSES},
     )
     def post(self, request, cluster_id: str):
+        refuse_support_session(request)
         trace_id = request.validated_data["trace_id"]
         force = request.validated_data.get("force", False)
         project_ids, response = _accessible_project_ids_or_response(request, self._gm)
@@ -340,4 +349,32 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
 
         return self._gm.success_response(
             DeepAnalysisDispatchResponseSerializer(result).data
+        )
+
+
+class FeedRcaTraceView(ErrorFeedLicenseRequired, APIView):
+    """GET /tracer/feed/issues/{cluster_id}/rca-trace/"""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        responses={200: RcaTraceApiResponseSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request, cluster_id: str):
+        project_ids, response = _accessible_project_ids_or_response(request, self._gm)
+        if response is not None:
+            return response
+
+        try:
+            trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        except Exception:
+            logger.exception("feed_rca_trace_failed", cluster_id=cluster_id)
+            return self._gm.bad_request("Failed to fetch RCA trace")
+
+        if trace is None:
+            return self._gm.not_found(f"Cluster {cluster_id} not found")
+
+        return self._gm.success_response(
+            RcaTraceResponseSerializer({"trace": trace}).data
         )

@@ -259,6 +259,13 @@ export const REFUSAL_COPY = Object.freeze({
     title: "Omega isn't available to you here",
     message: `Future AGI couldn't confirm your access to this workspace. Reload the page. ${ACCESS}`,
   },
+  // Support started this session for the person. Their own sign-in opens Omega.
+  support_session: {
+    state: OMEGA_STATE.REFUSED,
+    title: "A support session can't use Omega",
+    message:
+      "Future AGI support started this session. Omega opens only for a person who signed in themselves.",
+  },
   // Live streams (omegaStream.js).
   stream_interrupted: {
     state: OMEGA_STATE.UNAVAILABLE,
@@ -293,7 +300,7 @@ export const REFUSAL_COPY = Object.freeze({
     state: OMEGA_STATE.ERROR,
     title: "A secret this deployment needs isn't ready",
     message:
-      "A secret this deployment references isn't available in this workspace's vault. Check it under Credentials, then deploy again.",
+      "A secret this deployment references isn't available in this workspace. Check it under Secrets on the Deployments page, then deploy again.",
     keepsNames: true,
   },
   // EE `project-deployments`: the bundle's package.json depends on a package

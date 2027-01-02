@@ -40,7 +40,7 @@ export const FaceItem = styled(Box)(({ theme }) => ({
 export const FaceInfo = styled(Typography)(({ theme }) => ({
   display: "flex",
   alignItems: "center",
-  fontSize: "12px",
+  fontSize: "11px",
   gap: "5px",
   fontWeight: theme.typography.fontWeightRegular,
   // Counts are content, so the secondary text colour (not the disabled grey).
@@ -48,7 +48,7 @@ export const FaceInfo = styled(Typography)(({ theme }) => ({
 }));
 export const DatasetInfo = styled(Typography)(({ theme }) => ({
   borderRadius: "8px",
-  fontSize: "12px",
+  fontSize: "11px",
   padding: "9px 0",
   border: `1px solid ${theme.palette.divider}`,
   marginBottom: "39px",

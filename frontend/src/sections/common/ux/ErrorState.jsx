@@ -97,10 +97,10 @@ export default function ErrorState({
           mb: 0.5,
         }}
       >
-        <Iconify icon="solar:danger-circle-linear" width={20} />
+        <Iconify icon="solar:danger-circle-linear" width={18} />
       </Box>
       <Typography
-        sx={{ fontSize: 13, lineHeight: "20px", fontWeight: 600 }}
+        sx={{ fontSize: 12, lineHeight: "18px", fontWeight: 600 }}
         color="text.primary"
       >
         {title ?? `Couldn't load ${thing}.`}
@@ -108,7 +108,7 @@ export default function ErrorState({
       {reason && (
         <Typography
           color="text.secondary"
-          sx={{ fontSize: 12, lineHeight: "18px", wordBreak: "break-word" }}
+          sx={{ fontSize: 11, lineHeight: "16px", wordBreak: "break-word" }}
         >
           {reason}
         </Typography>
@@ -120,7 +120,7 @@ export default function ErrorState({
             variant="outlined"
             color="inherit"
             onClick={onRetry}
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             endIcon={
               retryLabel === "Retry" ? (
                 <KeyCap sx={{ height: 18, minWidth: 18, typography: "s3" }}>

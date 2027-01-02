@@ -1,9 +1,10 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import EmptyContent from "src/components/empty-content";
 import { Box, Button, Typography } from "@mui/material";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, { useMemo, useRef, useState, useCallback } from "react";
 import axios, { endpoints } from "src/utils/axios";
@@ -24,6 +25,8 @@ import EmptyLayout from "../../../components/EmptyLayout/EmptyLayout";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import ContentSkeleton from "src/components/content-skeleton";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 
 const NoRowsOverlay = ({ title }) => <EmptyContent title={title} />;
 
@@ -37,7 +40,16 @@ const DatasetOptimizationRunList = ({
   onCreateClick,
   onSelectOptimization,
 }) => {
+  const runAccess = useOptimizationAccess();
   const { role } = useAuthContext();
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const canStartOptimization =
+    !runAccess.blocked &&
+    Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]) &&
+    (!datasetId || access?.can?.run !== false);
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const [page, setPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
@@ -258,15 +270,15 @@ const DatasetOptimizationRunList = ({
               color="primary"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   sx={{ bgcolor: "primary.contrastText" }}
                   src="/assets/icons/navbar/ic_optimize.svg"
                 />
               }
               onClick={onCreateClick}
-              disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
+              disabled={!canStartOptimization}
             >
-              Run Optimization
+              {runAccess.label("Run Optimization")}
             </Button>
           ) : null
         }
@@ -300,16 +312,16 @@ const DatasetOptimizationRunList = ({
             color="primary"
             variant="contained"
             startIcon={
-              <SvgColor src="/assets/icons/navbar/ic_optimize.svg" width={16} />
+              <SvgColor src="/assets/icons/navbar/ic_optimize.svg" width={14} />
             }
             onClick={onCreateClick}
-            disabled={!RolePermission.DATASETS[PERMISSIONS.UPDATE][role]}
+            disabled={!canStartOptimization}
             sx={{
               py: 0.5,
               px: 1.5,
             }}
           >
-            Optimize Prompts
+            {runAccess.label("Optimize Prompts")}
           </Button>
         ) : null}
       </Box>

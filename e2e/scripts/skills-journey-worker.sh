@@ -39,7 +39,7 @@ wheels=$(python3 -I e2e/stack/verify-skill-packages.py "$HOME/pair" "$pair_diges
 sdk_wheel="$HOME/pair/${wheels%%$'\n'*}"
 # Match the ordinary E2E job's Node and lockfile rather than Debian's Node 18.
 op=node-install
-node_container=$(docker create node:22.18.0-bookworm-slim)
+node_container=$(docker create mirror.gcr.io/library/node:22.18.0-bookworm-slim)
 docker cp "$node_container:/usr/local/bin/node" "$private/bin/node"
 docker cp "$node_container:/usr/local/lib/node_modules/npm" "$private/npm"
 docker rm "$node_container" >/dev/null
@@ -98,17 +98,20 @@ case "$SKILLS_JOURNEY_CASE" in
   *) exit 2 ;;
 esac
 stage build
+# A cold build loads its base images and packages; one download that breaks off
+# must not fail the journey. A build that is really broken fails twice.
+twice() { "$@" || { sleep 30; "$@"; }; }
 if [[ $E2E_STACK == standalone ]]; then
   op=build-standalone
-  bin/e2e build standalone
+  twice bin/e2e build standalone
   E2E_GOOGLE_IMAGE_TAG=$(sed -n 's/^FUTURE_AGI_VERSION=//p' e2e/stack/standalone-e2e.env)
   export E2E_GOOGLE_IMAGE_TAG
   service=app
 else
   op=build-distributed
-  bin/e2e build all
+  twice bin/e2e build all
   op=build-gateway
-  docker build -t futureagi/agentcc-gateway:e2e-local agentcc-gateway
+  twice docker build -t futureagi/agentcc-gateway:e2e-local agentcc-gateway
   export FUTURE_AGI_VERSION=e2e-local FRONTEND_VERSION=e2e-local AGENTCC_GATEWAY_VERSION=e2e-local
   export CODE_EXECUTOR_VERSION=e2e-local E2E_FI_COLLECTOR_VERSION=e2e-local E2E_GOOGLE_IMAGE_TAG=e2e-local
   service=backend

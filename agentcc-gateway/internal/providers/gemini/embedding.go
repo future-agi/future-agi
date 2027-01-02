@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -59,7 +60,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	model := resolveModelName(req.Model)
 
@@ -69,7 +70,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		return nil, models.ErrBadRequest("invalid_input", fmt.Sprintf("gemini: invalid embedding input: %v", err))
 	}
 
-	if len(texts) == 0 {
+	if len(texts) == 0 || slices.Contains(texts, "") {
 		return nil, models.ErrBadRequest("empty_input", "gemini: embedding input must not be empty")
 	}
 
@@ -149,7 +150,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading embed response")
 	}
@@ -162,7 +163,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 	}
 
 	var gemResp geminiEmbedResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing embed response: %v", err))
 	}
 
@@ -212,7 +213,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading batch embed response")
 	}
@@ -225,7 +226,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 	}
 
 	var gemResp geminiBatchEmbedResponse
-	if err := json.Unmarshal(respBody, &gemResp); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gemResp); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing batch embed response: %v", err))
 	}
 
@@ -247,6 +248,9 @@ func (p *Provider) setAuthHeaders(req *http.Request) string {
 	req.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(req)
 	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	return sentToken(req)

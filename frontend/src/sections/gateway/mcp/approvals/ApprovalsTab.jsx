@@ -19,6 +19,7 @@ import {
   DialogTitle,
   IconButton,
   Link,
+  Skeleton,
   Stack,
   Tooltip,
   Typography,
@@ -26,6 +27,8 @@ import {
 import { ClosableDialog } from "src/components/custom-dialog";
 import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { buildMcpCallLogsHref } from "../calls/mcpAnalyticsData";
+import { virtualServerNames } from "../calls/toolCalls";
 import { FAB_GUTTER_VAR } from "src/sections/common/ux/useFabGutter";
 import { GatewayStatusChip } from "../../components/frame";
 import EventTime from "../../components/EventTime";
@@ -43,6 +46,8 @@ import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { toolCallFeatures } from "../hooks/useMCPToolCallFeatures";
 import ActionPreview, { ExactApprovalArguments } from "./ActionPreview.jsx";
+import { ApprovalStoreLink } from "./ApprovalStoreNotice";
+import { NO_STORE_UNAVAILABLE } from "./approvalStore";
 import { hasPrivateArgument } from "./actionPreview";
 import {
   approvalRoutesReady,
@@ -68,6 +73,10 @@ const UNAVAILABLE = {
   503: "Approvals need Redis, and this deployment's gateway has no working Redis connection. If you run this deployment, give the gateway process its Redis connection (AGENTCC_REDIS_ADDRESS, and AGENTCC_REDIS_PASSWORD if your Redis needs one), then restart the gateway. Approval state could not be refreshed. Decisions are disabled until Refresh succeeds.",
 };
 const unavailableText = (error) => {
+  // The gateway was started without any Redis, so a working connection is not
+  // what it lacks.
+  if (error?.statusCode === 503 && error?.message === NO_STORE_UNAVAILABLE)
+    return NO_STORE_UNAVAILABLE;
   const copy = UNAVAILABLE[error?.statusCode];
   return typeof copy === "string" && error?.message === copy ? copy : null;
 };
@@ -95,6 +104,10 @@ const sentenceCase = (text) =>
 // principal. The card says so; the hashes and IDs stay behind Copy reference.
 const NO_ARGUMENTS =
   "The gateway keeps a fingerprint of this call's arguments, not the arguments themselves.";
+// The server leaves out the arguments of other people's calls for anyone but
+// an Owner or Admin (agentcc/views/mcp_approvals.py).
+const NOT_YOURS =
+  "Only an organization Owner or Admin sees the arguments of other people's calls.";
 // Why the call's arguments are not listed (agentcc/services/
 // mcp_approval_summary.py): plain strings, rendered as text only.
 const NOT_RECORDED =
@@ -197,19 +210,11 @@ function requesterLabel(row, keyNames) {
 
 function VirtualServerLabel({ id, config }) {
   if (!id) return "Virtual server not identified";
-  const servers = config?.mcp?.virtual_servers || {};
-  // A keyed server wins over another server's stored ID. Like Tool calls,
-  // fall back to the configured slug when the matching entry has no title.
-  const match = Object.hasOwn(servers, id)
-    ? [id, servers[id]]
-    : Object.entries(servers).find(([, entry]) => entry?.id === id);
-  if (match) {
-    const [slug, entry] = match;
-    if ((entry?.title == null || entry.title === "") && slug !== id)
-      return `Virtual server: ${slug}`;
-    const title = typeof entry?.title === "string" ? entry.title.trim() : "";
-    if (title && title !== id) return `Virtual server: ${title}`;
-  }
+  // The same lookup as Tool calls: a stored id first, then the server's name,
+  // and its title when it has one, else its name.
+  const name = virtualServerNames(config?.mcp)[id];
+  const match = name !== undefined;
+  if (match) return `Virtual server: ${name}`;
   return (
     <Tooltip describeChild title="This server was removed or you can't see it.">
       <Box
@@ -253,7 +258,12 @@ function CallSummary({
   pending = false,
   willSend = false,
 }) {
+  const { canEdit } = useGatewayAdmin();
   const call = row?.call;
+  // A summary (requested_by) without its call was withheld from this member. An
+  // Owner or Admin may still approve it, so the text doesn't say otherwise.
+  if (!call && !canEdit && row?.requested_by)
+    return <NotShown text={NOT_YOURS} />;
   if (!call) return <NotShown text={NO_ARGUMENTS} pending={pending} />;
   if (!call.recorded)
     return (
@@ -264,8 +274,9 @@ function CallSummary({
   const link = toolCalls && call.call_id != null && (
     <Link
       component={RouterLink}
-      sx={{ color: "var(--ds-fg-link)" }}
-      to={`${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(call.call_id)}`}
+      color="text.link"
+      underline="hover"
+      to={buildMcpCallLogsHref({ callId: call.call_id })}
     >
       See the full arguments in Tool calls
     </Link>
@@ -287,9 +298,9 @@ function CallSummary({
       data-testid="approval-call-summary"
       sx={{
         my: 1,
-        p: 1.5,
-        borderRadius: 1,
-        bgcolor: "background.neutral",
+        pt: 1.5,
+        borderTop: 1,
+        borderColor: "divider",
         overflowWrap: "anywhere",
       }}
     >
@@ -324,7 +335,7 @@ CallSummary.propTypes = {
 // that enables the Tool calls tab), as the card's full-arguments link does.
 function UsedCall({ used, toolCalls = false }) {
   if (!used) return null;
-  const href = `${paths.dashboard.gateway.mcp}?tab=calls&call=${encodeURIComponent(used.call_id)}`;
+  const href = buildMcpCallLogsHref({ callId: used.call_id });
   let detail = "Its result was not recorded.";
   if (used.recorded)
     detail = [
@@ -341,7 +352,12 @@ function UsedCall({ used, toolCalls = false }) {
         : "the tool answered with an error"}
       ). {detail && `${detail} `}
       {toolCalls && used.call_id != null && (
-        <Link component={RouterLink} to={href}>
+        <Link
+          color="text.link"
+          underline="hover"
+          component={RouterLink}
+          to={href}
+        >
           Open in Tool calls
         </Link>
       )}
@@ -486,7 +502,7 @@ export default function ApprovalsTab({ gatewayId }) {
   }, [keyLookupEnabled, keyLookupFailed, keys]);
   const { mutateAsync } = useApprovalDecision(gatewayId);
   const { pending: saving, timedOut, run, reset } = usePendingSave();
-  const { canEdit, disabledReason } = useGatewayAdmin();
+  const { canEdit } = useGatewayAdmin();
   const canConfirm =
     enabled && routesReady && Boolean(canEdit) && showApprovals;
   const [selection, setSelection] = useState(null);
@@ -671,6 +687,24 @@ export default function ApprovalsTab({ gatewayId }) {
   // their own group, greyed and without decision buttons.
   const active = rows.filter((row) => !isExpired(row));
   const expiredRows = rows.filter(isExpired);
+  const refreshApprovals = async () => {
+    const result = await query.refetch();
+    if (result?.isSuccess) {
+      setError(null);
+      setStaleNotice("");
+    }
+  };
+  const tryAgain = (
+    <Button
+      variant="outlined"
+      size="small"
+      color="inherit"
+      onClick={refreshApprovals}
+      disabled={query.isFetching}
+    >
+      Try again
+    </Button>
+  );
   const renderCard = (row) => {
     const hasConflict = row === conflictRow;
     const linked = Boolean(
@@ -792,7 +826,9 @@ export default function ApprovalsTab({ gatewayId }) {
             {endUser}
           </Typography>
         )}
-        {!reviewable(row) && (
+        {/* Another person's request comes without its fingerprint to a person
+            who cannot decide it, so only an Owner or Admin is told. */}
+        {canEdit && !reviewable(row) && (
           <Alert severity="warning">
             Request identity is incomplete. Refresh before deciding.
           </Alert>
@@ -835,8 +871,7 @@ export default function ApprovalsTab({ gatewayId }) {
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
             {argumentsShown(row) && (
               <Button
-                variant="contained"
-                color="primary"
+                variant="outlined"
                 disabled={disabled}
                 onClick={select("approve")}
               >
@@ -845,7 +880,6 @@ export default function ApprovalsTab({ gatewayId }) {
             )}
             <Button
               variant="outlined"
-              color="error"
               disabled={disabled}
               onClick={select("deny")}
             >
@@ -875,20 +909,14 @@ export default function ApprovalsTab({ gatewayId }) {
       >
         <Typography
           component="h2"
-          variant="subtitle1"
-          fontWeight="fontWeightBold"
+          typography="s1"
+          fontWeight="fontWeightMedium"
         >
           Tool approvals
         </Typography>
         <Button
           variant="outlined"
-          onClick={async () => {
-            const result = await query.refetch();
-            if (result?.isSuccess) {
-              setError(null);
-              setStaleNotice("");
-            }
-          }}
+          onClick={refreshApprovals}
           disabled={query.isFetching}
         >
           Refresh
@@ -898,9 +926,8 @@ export default function ApprovalsTab({ gatewayId }) {
         <>
           <Typography typography="s2" color="text.secondary">
             Decisions apply only to the original tool, arguments, requester, and
-            run. Approval does not run the tool; the agent must call it again.
+            run; the agent must call the tool again after approval.
           </Typography>
-          {!canEdit && <Alert severity="info">{disabledReason}</Alert>}
           {staleNotice && (
             <Alert ref={noticeRef} role="status" severity="info" tabIndex={-1}>
               {staleNotice}
@@ -920,9 +947,17 @@ export default function ApprovalsTab({ gatewayId }) {
       )}
       {query.isError &&
         (unavailable ? (
-          <Alert severity="error">{unavailable}</Alert>
+          <Alert severity="error" action={tryAgain}>
+            {unavailable}
+            {unavailable === NO_STORE_UNAVAILABLE && (
+              <>
+                {" "}
+                <ApprovalStoreLink />
+              </>
+            )}
+          </Alert>
         ) : (
-          <Alert severity="error">
+          <Alert severity="error" action={tryAgain}>
             Approval state could not be refreshed. Decisions are disabled until
             Refresh succeeds.
           </Alert>
@@ -933,7 +968,10 @@ export default function ApprovalsTab({ gatewayId }) {
         </Typography>
       )}
       {showApprovals && query.isLoading && (
-        <Typography role="status">Loading approvals</Typography>
+        <Stack role="status" aria-label="Loading approvals" spacing={2}>
+          <Skeleton variant="rounded" height={140} />
+          <Skeleton variant="rounded" height={140} />
+        </Stack>
       )}
       {showApprovals &&
         !query.isLoading &&
@@ -948,6 +986,7 @@ export default function ApprovalsTab({ gatewayId }) {
                 <Link
                   component={RouterLink}
                   color="text.link"
+                  underline="hover"
                   to={`${paths.dashboard.gateway.mcp}?tab=virtual`}
                 >
                   Virtual servers
@@ -967,8 +1006,8 @@ export default function ApprovalsTab({ gatewayId }) {
           <Typography
             id={expiredHeadingId}
             component="h3"
-            variant="subtitle1"
-            fontWeight="fontWeightBold"
+            typography="s1"
+            fontWeight="fontWeightMedium"
           >
             {EXPIRED_HEADING}
           </Typography>

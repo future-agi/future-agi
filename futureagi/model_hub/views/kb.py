@@ -1,7 +1,6 @@
 from typing import Any
 
 import structlog
-from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -13,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesMcpKey
 from model_hub.models.kb import KnowledgeBase
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -24,6 +24,9 @@ from model_hub.serializers.kb import (
     KnowledgeBaseCreateSerializer,
     KnowledgeBaseDownloadQuerySerializer,
     KnowledgeBaseSerializer,
+)
+from model_hub.services.knowledge_base_scope import (
+    filter_and_rank_knowledge_base_search,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -39,7 +42,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
     ViewSet for handling KnowledgeBase operations.
     """
 
-    queryset = KnowledgeBase.objects.all()
+    queryset = KnowledgeBase.no_workspace_objects.all()
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
     filter_backends = [filters.SearchFilter]
@@ -53,7 +56,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
         # Apply additional search filtering
         search = self.request.query_params.get("search", None)
         if search:
-            queryset = queryset.filter(Q(name__icontains=search))
+            queryset = filter_and_rank_knowledge_base_search(queryset, search)
         return queryset
 
     def get_serializer_class(self):
@@ -187,7 +190,7 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
             instance = self.get_object()
             instance.deleted = True
             instance.deleted_at = timezone.now()
-            instance.save()
+            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             return self._gm.success_response(
                 "Knowledge base soft deleted successfully", status=204
             )
@@ -239,7 +242,13 @@ class KnowledgeBaseViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewS
             **MODEL_HUB_ERROR_RESPONSES,
         },
     )
-    @action(detail=True, methods=["get"], url_path="download-file")
+    # Streams a stored file; a collection can be a scenario source document.
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="download-file",
+        permission_classes=[IsAuthenticated, RefusesMcpKey],
+    )
     def download_file(self, request: Request, pk: str | None = None):
         from model_hub.utils.kb_download import download_knowledge_base_file
 

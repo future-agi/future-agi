@@ -1,16 +1,15 @@
 import {
   Box,
   Button,
-  Checkbox,
+  ButtonBase,
+  CircularProgress,
   Divider,
   Grid,
-  MenuItem,
   Popover,
   Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
-import _ from "lodash";
 import PropTypes from "prop-types";
 import React, {
   forwardRef,
@@ -20,22 +19,34 @@ import React, {
   useRef,
   useState,
 } from "react";
-import Image from "src/components/image";
-import ScrollingWrapper from "./ScrollingWrapper";
-import FormSearchField from "../FormSearchField/FormSearchField";
 import { getRandomId } from "src/utils/utils";
 import Iconify from "../iconify";
 import { ShowComponent } from "../show";
-import CustomModalAvatar from "./CustomModalAvatar";
 import EachCustomVoiceModel from "./EachCustomVoiceModel";
 import { MODEL_TYPES } from "src/sections/develop-detail/RunPrompt/common";
 import ChipSelector from "../chip-selector";
-import { LOGO_WITH_BLACK_BACKGROUND } from "./common";
 import {
   MODEL_DROPDOWN_STEPS,
   MODEL_DROPDOWN_MESSAGES,
   MODEL_DROPDOWN_MODES,
 } from "./constants";
+import { pickerEligibility } from "./common";
+import {
+  ALL_PROVIDER_CHIP,
+  PickerGroupHeader,
+  PickerSearchBar,
+  ProviderChipsBar,
+  UnifiedModelRow,
+  buildProviderChips,
+  filterModelsByQueryAndProvider,
+  getOptionModelName,
+  getOptionProviderRaw,
+  getOptionProviderSlug,
+  getProviderChipLabel,
+  handleUnifiedMenuKeyDown,
+  resolveOptionBadge,
+} from "src/components/model-picker";
+import { providerDisplayName } from "src/utils/providerDisplayName";
 
 const MODEL_TYPE_OPTIONS = [
   { label: "All", value: "all" },
@@ -52,16 +63,19 @@ const ShowModelDropdown = forwardRef(
       id,
       searchDropdown,
       setIsFocus,
-      searchQuery,
+      searchQuery = "",
+      searchedValue,
+      debouncedSearch,
       setSearchQuery,
       onChange,
-      options,
+      options = [],
       value,
       isLoadingModelList,
+      isFetchingModelList = false,
+      hasNextPage = false,
       fetchNextPage,
       isFetchingNextPage,
       onConfigOpen,
-      setSelectedModels,
       onCustomModelClick,
       multiple,
       disableClickOutside,
@@ -78,16 +92,38 @@ const ShowModelDropdown = forwardRef(
   ) => {
     const popperRef = useRef(null);
     const [mode, setMode] = useState(MODEL_DROPDOWN_MODES.BOTTOM);
-    // Local state for temporary selections when showButtons is true
     const [localValue, setLocalValue] = useState(value);
     const [currentStep, setCurrentStep] = useState(MODEL_DROPDOWN_STEPS.MODELS);
     const [customAudioDialogOpen, setCustomAudioDialogOpen] = useState(false);
     const [validationError, setValidationError] = useState("");
+    const [activeProvider, setActiveProvider] = useState(ALL_PROVIDER_CHIP);
     const voicesRef = useRef([]);
-    // Sync localValue with value when dropdown opens or value changes externally
+    const listScrollRef = useRef(null);
+    const autoFillCountRef = useRef(0);
+    const validationTimerRef = useRef(null);
+
+    const effectiveSearch = searchedValue ?? searchQuery ?? "";
+    const isSearchPending =
+      Boolean(isFetchingModelList) ||
+      (debouncedSearch !== undefined &&
+        String(effectiveSearch).trim() !== String(debouncedSearch).trim());
+
+    useEffect(
+      () => () => {
+        if (validationTimerRef.current) {
+          clearTimeout(validationTimerRef.current);
+        }
+      },
+      [],
+    );
+
     useEffect(() => {
       if (showButtons && open) {
         setLocalValue(value);
+      }
+      if (!open) {
+        setActiveProvider(ALL_PROVIDER_CHIP);
+        setValidationError("");
       }
     }, [open, value, showButtons]);
 
@@ -102,17 +138,13 @@ const ShowModelDropdown = forwardRef(
       );
     }, [open, ref, options.length]);
 
-    const position = {
-      width: 400,
-      height: 250,
-    };
-
-    const fieldWidth = useMemo(() => {
-      return ref?.current?.offsetWidth
-        ? ref?.current?.offsetWidth
-        : position?.width;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, ref, position]);
+    const triggerWidth = open ? ref?.current?.offsetWidth || 360 : 360;
+    const popoverWidth = useMemo(() => {
+      if (currentStep === MODEL_DROPDOWN_STEPS.VOICES) {
+        return Math.max(480, triggerWidth);
+      }
+      return Math.min(420, Math.max(320, triggerWidth));
+    }, [triggerWidth, currentStep]);
 
     useEffect(() => {
       function handleClickOutside(event) {
@@ -120,8 +152,7 @@ const ShowModelDropdown = forwardRef(
           onClose();
         }
       }
-      // Disable click-outside detection when custom audio dialog is open or when disableClickOutside is true
-      if (!disableClickOutside && !customAudioDialogOpen) {
+      if (!disableClickOutside && !customAudioDialogOpen && open) {
         document.addEventListener("mousedown", handleClickOutside);
       }
       return () => {
@@ -129,120 +160,254 @@ const ShowModelDropdown = forwardRef(
       };
     }, [popperRef, open, disableClickOutside, onClose, customAudioDialogOpen]);
 
+    const realOptions = useMemo(
+      () => (Array.isArray(options) ? options.filter((o) => o && o.value !== "no") : []),
+      [options],
+    );
+
+    const providerChips = useMemo(
+      () => buildProviderChips(realOptions),
+      [realOptions],
+    );
+
+    const effectiveProvider = useMemo(() => {
+      if (activeProvider === ALL_PROVIDER_CHIP) return ALL_PROVIDER_CHIP;
+      return providerChips.some((c) => c.id === activeProvider)
+        ? activeProvider
+        : ALL_PROVIDER_CHIP;
+    }, [activeProvider, providerChips]);
+
+    const visibleOptions = useMemo(
+      () =>
+        filterModelsByQueryAndProvider(realOptions, {
+          search: isSearchPending ? effectiveSearch : "",
+          activeProvider: effectiveProvider,
+        }),
+      [realOptions, isSearchPending, effectiveSearch, effectiveProvider],
+    );
+
+    const groupedRows = useMemo(() => {
+      if (!requireUserApiKey) {
+        return visibleOptions.map((option) => ({
+          kind: "row",
+          key: `all-${getOptionModelName(option)}-${getOptionProviderRaw(option)}`,
+          option,
+          needsKey: false,
+          disabled: false,
+        }));
+      }
+
+      const ready = [];
+      const refused = [];
+      const needsByProvider = new Map();
+
+      visibleOptions.forEach((option) => {
+        const { selectable, needsProviderSetup } = pickerEligibility(option);
+        if (selectable) {
+          ready.push(option);
+        } else if (needsProviderSetup) {
+          const slug = getOptionProviderSlug(option);
+          const raw = getOptionProviderRaw(option);
+          if (!needsByProvider.has(slug)) {
+            needsByProvider.set(slug, { raw, items: [] });
+          }
+          needsByProvider.get(slug).items.push(option);
+        } else {
+          refused.push(option);
+        }
+      });
+
+      const items = [];
+      const hasMissing = needsByProvider.size > 0;
+      if (ready.length > 0) {
+        if (hasMissing && effectiveProvider === ALL_PROVIDER_CHIP) {
+          items.push({
+            kind: "header",
+            key: "hdr-ready",
+            label: "Ready to run",
+            count: ready.length,
+          });
+        }
+        ready.forEach((option) =>
+          items.push({
+            kind: "row",
+            key: `r-${getOptionModelName(option)}-${getOptionProviderRaw(option)}`,
+            option,
+            needsKey: false,
+            disabled: false,
+          }),
+        );
+      }
+
+      needsByProvider.forEach(({ raw, items: provItems }, slug) => {
+        const name = providerDisplayName(raw) || getProviderChipLabel(slug, raw);
+        items.push({
+          kind: "header",
+          key: `hdr-needs-${slug}`,
+          label:
+            slug === "custom"
+              ? "Custom model setup required"
+              : `Needs ${name} key`,
+          count: provItems.length,
+          actionLabel: onConfigOpen ? "Add key →" : undefined,
+          onAction: onConfigOpen ? () => onConfigOpen(provItems[0]) : undefined,
+        });
+        provItems.forEach((option) =>
+          items.push({
+            kind: "row",
+            key: `u-${getOptionModelName(option)}-${getOptionProviderRaw(option)}`,
+            option,
+            needsKey: true,
+            disabled: false,
+          }),
+        );
+      });
+
+      if (refused.length > 0) {
+        items.push({
+          kind: "header",
+          key: "hdr-unavailable",
+          label: "Unavailable",
+          count: refused.length,
+        });
+        refused.forEach((option) =>
+          items.push({
+            kind: "row",
+            key: `x-${getOptionModelName(option)}-${getOptionProviderRaw(option)}`,
+            option,
+            needsKey: false,
+            disabled: true,
+          }),
+        );
+      }
+
+      return items;
+    }, [visibleOptions, requireUserApiKey, effectiveProvider, onConfigOpen]);
+
     const handleOnClick = useCallback(
-      (e, option) => {
-        if (!option.isAvailable && requireUserApiKey) {
-          onConfigOpen?.(option);
-          if (multiple) {
-            onClose();
+      (e, option, { needsKey, disabled: rowDisabled } = {}) => {
+        if (rowDisabled) return;
+        const { selectable, needsProviderSetup } = pickerEligibility(option);
+        if (requireUserApiKey && !selectable) {
+          if (needsKey || needsProviderSetup) {
+            onConfigOpen?.(option);
+            if (multiple) onClose();
           }
           return;
         }
 
         if (multiple && requireUserApiKey) {
           inputRef?.current?.focus();
-
-          // Use localValue if showButtons is true, otherwise use value
           const currentValue = showButtons ? localValue : value;
-          const newValue = new Set(currentValue?.map((v) => v?.value));
+          const newValue = new Set(
+            (Array.isArray(currentValue) ? currentValue : []).map(
+              (v) => v?.value,
+            ),
+          );
+          const optName = option.model_name || option.modelName;
 
-          if (newValue.has(option.model_name)) {
-            newValue.delete(option.model_name);
+          if (newValue.has(optName)) {
+            newValue.delete(optName);
           } else {
-            newValue.add(option.model_name);
+            newValue.add(optName);
           }
 
-          // Build final list with correct logoUrl
           const finalValues = Array.from(newValue).map((modelName) => {
-            const matched = options?.find(
-              (opt) => opt?.model_name === modelName,
+            const matched = realOptions.find(
+              (o) => (o.model_name || o.modelName) === modelName,
             );
-            const existingItem = currentValue?.find(
-              (item) => item?.value === modelName,
-            );
-
+            const existing = (
+              Array.isArray(currentValue) ? currentValue : []
+            ).find((v) => v?.value === modelName);
             return {
-              id: existingItem?.id ?? getRandomId(),
+              id: existing?.id ?? getRandomId(),
               value: modelName,
-              logoUrl: existingItem?.logoUrl ?? matched?.logoUrl ?? "",
-              providers: existingItem?.providers ?? matched?.providers ?? "",
+              logoUrl: existing?.logoUrl ?? matched?.logoUrl ?? "",
+              providers: existing?.providers ?? matched?.providers ?? "",
               ...(allowSelectingVoices && {
-                voices: existingItem?.voices ?? matched?.voices ?? [],
+                voices: existing?.voices ?? matched?.voices ?? [],
               }),
             };
           });
 
+          setValidationError("");
           if (showButtons) {
-            // Only update local state when showButtons is true
             setLocalValue(finalValues);
           } else {
-            // Immediately call onChange when showButtons is false
-            const event = {
-              ...e,
-              target: {
-                ...e.target,
-                value: finalValues,
-              },
-            };
             if (
               allowSelectingVoices &&
               currentStep === MODEL_DROPDOWN_STEPS.MODELS
             ) {
+              setLocalValue(finalValues);
               setCurrentStep(MODEL_DROPDOWN_STEPS.VOICES);
               return;
             }
-            onChange?.(event);
+            onChange({ ...e, target: { ...e?.target, value: finalValues } });
           }
           return;
+        }
+
+        const singleOption = {
+          ...option,
+          modelName: option.modelName || option.model_name,
+          model_name: option.model_name || option.modelName,
+        };
+        const event = { target: { option: singleOption } };
+
+        if (showButtons) {
+          setLocalValue(singleOption);
         } else {
-          const event = {
-            ...e,
-            target: { ...e.target, value: option.model_name, option },
-          };
-          onChange?.(event);
+          onChange(event);
+          onClose();
           setIsFocus?.(false);
           setSearchQuery?.("");
-          onClose();
+          inputRef?.current?.blur();
         }
       },
       [
-        onChange,
+        requireUserApiKey,
+        multiple,
         showButtons,
         localValue,
         value,
-        options,
-        multiple,
-        inputRef,
+        realOptions,
+        allowSelectingVoices,
+        currentStep,
         onConfigOpen,
+        onChange,
         onClose,
         setIsFocus,
         setSearchQuery,
-        allowSelectingVoices,
-        currentStep,
-        requireUserApiKey,
+        inputRef,
       ],
     );
 
     const handleAdd = () => {
-      if (multiple && showButtons) {
-        const event = {
-          target: {
-            value: localValue,
-          },
-        };
-        if (allowSelectingVoices) {
-          if (localValue?.length === 0) {
-            setValidationError(
-              MODEL_DROPDOWN_MESSAGES.MIN_MODEL_SELECTION_ERROR,
-            );
-            setTimeout(() => setValidationError(""), 4000);
-            return;
+      if (allowSelectingVoices) {
+        if (!Array.isArray(localValue) || localValue.length === 0) {
+          setValidationError(MODEL_DROPDOWN_MESSAGES.MIN_MODEL_SELECTION_ERROR);
+          if (validationTimerRef.current) {
+            clearTimeout(validationTimerRef.current);
           }
-          setValidationError("");
-          setCurrentStep(MODEL_DROPDOWN_STEPS.VOICES);
+          validationTimerRef.current = setTimeout(() => {
+            validationTimerRef.current = null;
+            setValidationError("");
+          }, 4000);
           return;
         }
-        onChange?.(event);
+        setValidationError("");
+        setCurrentStep(MODEL_DROPDOWN_STEPS.VOICES);
+        return;
+      }
+      if (multiple) {
+        onChange?.({ target: { value: localValue } });
+      } else if (localValue && typeof localValue === "object") {
+        const hasModel = Boolean(localValue.modelName || localValue.model_name);
+        if (hasModel) {
+          onChange?.({ target: { option: localValue } });
+        } else {
+          onChange?.({ target: { value: localValue } }, true);
+        }
       }
       onClose();
       setIsFocus?.(false);
@@ -252,7 +417,6 @@ const ShowModelDropdown = forwardRef(
 
     const handleClear = () => {
       if (showButtons) {
-        // Clear local selection only
         if (multiple) {
           setLocalValue([]);
         } else {
@@ -263,12 +427,11 @@ const ShowModelDropdown = forwardRef(
             logoUrl: "",
           });
         }
+      } else if (multiple) {
+        onChange?.({ target: { value: [] } }, true);
       } else {
-        // Immediately clear via onChange when showButtons is false
-        if (multiple) {
-          onChange({ target: { value: [] } });
-        } else {
-          onChange({
+        onChange?.(
+          {
             target: {
               value: {
                 modelName: "",
@@ -277,29 +440,27 @@ const ShowModelDropdown = forwardRef(
                 logoUrl: "",
               },
             },
-          });
-        }
+          },
+          true,
+        );
       }
       setCurrentStep(MODEL_DROPDOWN_STEPS.MODELS);
     };
 
-    // Determine which value to display in checkboxes
-    const displayValue = showButtons && multiple ? localValue : value;
     const handleAddClick = () => {
       if (currentStep === MODEL_DROPDOWN_STEPS.VOICES) {
         const updated = Array.isArray(localValue)
           ? localValue.map((model, idx) => {
-              const ref = voicesRef.current[idx];
+              const voiceRef = voicesRef.current[idx];
               const voices =
-                ref && ref.getSelectedVoices
-                  ? ref.getSelectedVoices()
+                voiceRef && voiceRef.getSelectedVoices
+                  ? voiceRef.getSelectedVoices()
                   : model.voices || [];
               return { ...model, voices };
             })
           : localValue;
         setLocalValue(updated);
-        const event = { target: { value: updated } };
-        onChange?.(event);
+        onChange?.({ target: { value: updated } });
         onClose();
         setCurrentStep(MODEL_DROPDOWN_STEPS.MODELS);
         setIsFocus?.(false);
@@ -309,28 +470,98 @@ const ShowModelDropdown = forwardRef(
         handleAdd();
       }
     };
+
     const handleClearClick = () => {
       if (currentStep === MODEL_DROPDOWN_STEPS.VOICES) {
         setCurrentStep(MODEL_DROPDOWN_STEPS.MODELS);
-        return;
       } else {
         handleClear();
       }
     };
+
+    const displayValue = showButtons && multiple ? localValue : value;
     const selectedValues = useMemo(
       () =>
-        Array.isArray(displayValue) ? displayValue.map((v) => v?.value) : [],
+        Array.isArray(displayValue)
+          ? displayValue.map((v) => (typeof v === "string" ? v : v?.value))
+          : [],
       [displayValue],
     );
+
+    useEffect(() => {
+      autoFillCountRef.current = 0;
+    }, [open, debouncedSearch, effectiveProvider]);
+
+    useEffect(() => {
+      if (
+        !open ||
+        currentStep !== MODEL_DROPDOWN_STEPS.MODELS ||
+        isSearchPending ||
+        !hasNextPage ||
+        !fetchNextPage ||
+        isFetchingNextPage ||
+        isLoadingModelList ||
+        autoFillCountRef.current >= 5
+      ) {
+        return undefined;
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        const el = listScrollRef.current;
+        if (
+          el &&
+          el.clientHeight > 0 &&
+          el.scrollHeight <= el.clientHeight + 16 &&
+          autoFillCountRef.current < 5
+        ) {
+          autoFillCountRef.current += 1;
+          fetchNextPage();
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }, [
+      open,
+      currentStep,
+      isSearchPending,
+      hasNextPage,
+      fetchNextPage,
+      isFetchingNextPage,
+      isLoadingModelList,
+      groupedRows.length,
+      debouncedSearch,
+      effectiveProvider,
+    ]);
+
+    const handleEnterFirst = useCallback(() => {
+      if (isSearchPending) return;
+      const firstRow = groupedRows.find(
+        (item) => item.kind === "row" && !item.disabled,
+      );
+      if (firstRow) {
+        handleOnClick(null, firstRow.option, firstRow);
+      }
+    }, [isSearchPending, groupedRows, handleOnClick]);
+
+    const handleScroll = (e) => {
+      if (!hasNextPage || !fetchNextPage || isFetchingNextPage) return;
+      const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+      if (scrollHeight - scrollTop - clientHeight < 60) {
+        fetchNextPage();
+      }
+    };
+
+    const emptyMessage = useMemo(() => {
+      const fallback = options?.find((o) => o?.value === "no");
+      return fallback?.label || "No models found";
+    }, [options]);
 
     return (
       <Popover
         id={id}
         anchorEl={ref?.current}
-        open={open}
+        open={Boolean(open)}
         ref={popperRef}
         onClose={() => {
-          !(disableClickOutside || customAudioDialogOpen) && onClose();
+          if (!(disableClickOutside || customAudioDialogOpen)) onClose();
           setCurrentStep(MODEL_DROPDOWN_STEPS.MODELS);
           setIsFocus?.(false);
         }}
@@ -339,350 +570,304 @@ const ShowModelDropdown = forwardRef(
           vertical: searchDropdown && rest?.error ? 40 : "bottom",
           horizontal: "left",
         }}
+        transformOrigin={{
+          vertical: mode === "bottom" ? "top" : "bottom",
+          horizontal: "left",
+        }}
         disableRestoreFocus
         disableEnforceFocus
         disableAutoFocus
         sx={{
           ...(openKeyConfig && { zIndex: 1000 }),
           mt: mode === "top" ? "-40px" : 0,
-          "& .MuiPaper-root": {
-            bgcolor: "background.paper",
-            p: "12px",
-            marginTop: "-2px",
-            borderRadius: "0px 0px 4px 4px !important",
+        }}
+        slotProps={{
+          paper: {
+            "data-testid": "show-model-dropdown-popover",
+            onKeyDown: (e) =>
+              handleUnifiedMenuKeyDown(e, () => {
+                if (!(disableClickOutside || customAudioDialogOpen)) onClose();
+              }),
+            sx: {
+              width: popoverWidth,
+              maxWidth: "calc(100vw - 24px)",
+              maxHeight: "min(460px, calc(100vh - 32px))",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+              p: 0,
+            },
           },
         }}
-        transformOrigin={{
-          vertical: mode === "bottom" ? "top" : "bottom",
-          horizontal: "left",
-        }}
       >
-        <ShowComponent condition={onModelTypeChange}>
-          <ChipSelector
-            options={MODEL_TYPE_OPTIONS}
-            value={modelType}
-            onChange={onModelTypeChange}
-            sx={{ mb: 1.5 }}
-          />
-        </ShowComponent>
-        <Box
-          sx={{
-            width: fieldWidth - 26,
-            minHeight: 300,
-            display: "flex",
-            flexDirection: "column",
-          }}
-        >
-          <ShowComponent
-            condition={currentStep === MODEL_DROPDOWN_STEPS.MODELS}
-          >
-            {!searchDropdown && (
-              <FormSearchField
-                {...rest}
-                autoComplete="off"
-                autoFocus
-                placeholder={MODEL_DROPDOWN_MESSAGES.SEARCH_PLACEHOLDER}
-                type="text"
-                size="small"
-                hiddenLabel
-                fullWidth
-                onChange={(e) => setSearchQuery(e.target.value)}
-                searchQuery={searchQuery}
-                aria-describedby={id}
-                sx={{
-                  input: { color: "text.secondary" },
-                  position: "sticky",
-                  marginBottom: 1,
-                  top: 0,
-                  zIndex: 10,
-                  backgroundColor: "background.paper",
-                  "& .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline":
-                    {
-                      borderColor: "action.hover",
-                    },
-                  "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline":
-                    {
-                      borderColor: "action.hover",
-                      borderWidth: "2px",
-                    },
-                }}
-              />
-            )}
-            {!rest?.hideCreateLabel && (
-              <MenuItem
-                onClick={() => {
-                  onClose();
-                  onCustomModelClick?.();
-                }}
-                sx={{
-                  px: "6px",
-                  py: "6px",
-                  borderRadius: "6px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1,
-                  minWidth: "350px",
-                }}
-              >
-                <Iconify icon="solar:add-linear" width={16} />
-                <Typography
-                  variant="s1"
-                  fontWeight="fontWeightMedium"
-                  color="primary.main"
-                >
-                  Add custom model
-                </Typography>
-              </MenuItem>
-            )}
-            <ScrollingWrapper
-              position={position}
-              width={fieldWidth - 26}
-              scrollFunction={() => {
-                if (isFetchingNextPage || isLoadingModelList) return;
-                fetchNextPage();
-              }}
-              dependancies={[isFetchingNextPage, isLoadingModelList]}
-              sx={{ flex: 1 }}
-            >
-              <>
-                {isLoadingModelList && (
-                  <Box>
-                    <Skeleton variant="text" height={34} width={360} />
-                    <Skeleton variant="text" height={34} width={360} />
-                    <Skeleton variant="text" height={34} width={360} />
-                  </Box>
-                )}
-                {!isLoadingModelList &&
-                  options?.map((option, index) => {
-                    const {
-                      modelName,
-                      providers,
-                      isAvailable,
-                      logoUrl,
-                      disabled,
-                      type,
-                      ...restOption
-                    } = option;
+        <ShowComponent condition={currentStep === MODEL_DROPDOWN_STEPS.MODELS}>
+          {!searchDropdown && (
+            <PickerSearchBar
+              value={effectiveSearch}
+              onChange={(val) => setSearchQuery?.(val)}
+              placeholder={MODEL_DROPDOWN_MESSAGES.SEARCH_PLACEHOLDER}
+              onEnterFirst={handleEnterFirst}
+            />
+          )}
 
-                    if (option?.value === "no") {
-                      return (
-                        <MenuItem
-                          key={index}
-                          disabled={disabled}
-                          {...restOption}
-                          sx={{ minWidth: "350px" }}
-                        >
-                          <Typography
-                            variant="s1"
-                            fontWeight={"fontWeightRegular"}
-                            color={"text.disabled"}
-                            noWrap
-                          >
-                            {option.label}
-                          </Typography>
-                        </MenuItem>
-                      );
-                    }
-
-                    return (
-                      <MenuItem
-                        key={modelName + index}
-                        value={modelName}
-                        selected={modelName === value}
-                        disabled={disabled}
-                        onClick={(e) => {
-                          if (!disabled) {
-                            handleOnClick(e, option);
-                          }
-                        }}
-                        {...restOption}
-                        sx={{
-                          padding: "4px 6px",
-                          minWidth: "350px",
-                          width: "100%",
-                          pointerEvents: "all",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1.25,
-                          "&.Mui-disabled": {
-                            pointerEvents: "auto",
-                            cursor: "pointer",
-                            opacity: 1,
-                            // eslint-disable-next-line no-restricted-syntax -- ds: error state
-                            color: "status.danger.fg",
-                          },
-                        }}
-                      >
-                        {multiple && (
-                          <Checkbox
-                            size="small"
-                            checked={selectedValues.includes(modelName)}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              handleOnClick(e, option);
-                            }}
-                            sx={{
-                              p: 0,
-                              alignSelf: "center",
-                              color: "text.disabled",
-                            }}
-                          />
-                        )}
-                        <ShowComponent condition={logoUrl}>
-                          <Image
-                            src={logoUrl}
-                            alt=""
-                            width="16px"
-                            disableThemeFilter={
-                              !LOGO_WITH_BLACK_BACKGROUND.includes(
-                                providers?.toLowerCase(),
-                              )
-                            }
-                            sx={{ verticalAlign: "middle" }}
-                            flexShrink={0}
-                          />
-                        </ShowComponent>
-                        <ShowComponent condition={!logoUrl}>
-                          <CustomModalAvatar
-                            text={modelName}
-                            width={16}
-                            height={16}
-                            fontSize={12}
-                          />
-                        </ShowComponent>
-                        <Box
-                          sx={{
-                            display: "flex",
-                            alignItems: "center",
-                            flexWrap: "wrap",
-                            gap: 0.5,
-                          }}
-                        >
-                          <Typography
-                            variant="s1"
-                            fontWeight={"fontWeightRegular"}
-                            color="text.primary"
-                            sx={{
-                              whiteSpace: "normal",
-                            }}
-                          >
-                            {modelName}
-                          </Typography>
-                          {requireUserApiKey && !isAvailable && (
-                            <Typography
-                              sx={{
-                                lineHeight: "14px",
-                                fontSize: "12px",
-                                color: "status.danger.fg",
-                                fontWeight: 400,
-                              }}
-                            >
-                              (Configure an api key for {providers} ai)
-                            </Typography>
-                          )}
-                        </Box>
-                      </MenuItem>
-                    );
-                  })}
-                {isFetchingNextPage && (
-                  <Box>
-                    <Skeleton variant="text" height={34} width={360} />
-                    <Skeleton variant="text" height={34} width={360} />
-                    <Skeleton variant="text" height={34} width={360} />
-                  </Box>
-                )}
-              </>
-            </ScrollingWrapper>
-          </ShowComponent>
-
-          <ShowComponent
-            condition={
-              currentStep === MODEL_DROPDOWN_STEPS.VOICES &&
-              Array.isArray(localValue) &&
-              localValue?.length > 0
-            }
-          >
+          <ShowComponent condition={Boolean(onModelTypeChange)}>
             <Box
-              sx={{ width: "100%", maxHeight: 350, overflowY: "auto", flex: 1 }}
+              sx={{
+                px: 1.25,
+                py: 0.75,
+                flexShrink: 0,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+              }}
             >
-              <Grid
-                container
-                spacing={2}
-                columns={3}
-                sx={{ width: "100%", flex: 1 }}
-              >
-                {Array.isArray(localValue) &&
-                  localValue.map((model, index) => (
-                    <Grid item xs={1} key={model.value}>
-                      <EachCustomVoiceModel
-                        ref={(el) => (voicesRef.current[index] = el)}
-                        selectedModel={model}
-                        modelType={MODEL_TYPES.TTS}
-                        onCustomAudioDialogOpen={(isOpen) =>
-                          setCustomAudioDialogOpen(isOpen)
-                        }
-                      />
-                    </Grid>
-                  ))}
-              </Grid>
+              <ChipSelector
+                options={MODEL_TYPE_OPTIONS}
+                value={modelType}
+                onChange={onModelTypeChange}
+              />
             </Box>
           </ShowComponent>
-          {validationError && (
-            <Typography sx={{ color: "error.main", mt: 1 }} variant="s2">
-              {validationError}
-            </Typography>
-          )}
-          {showButtons && (
-            <Stack marginY={"auto"}>
-              <Divider sx={{ my: 0 }} />
-              <Stack
-                direction="row"
-                spacing={1}
+
+          <ProviderChipsBar
+            chips={providerChips}
+            activeId={effectiveProvider}
+            onChange={setActiveProvider}
+          />
+
+          {/* Single scroll container — compact 32px rows */}
+          <Box
+            ref={listScrollRef}
+            role="menu"
+            aria-label="Models"
+            data-testid="show-model-dropdown-list"
+            onScroll={handleScroll}
+            sx={{
+              flex: 1,
+              minHeight: 160,
+              overflowY: "auto",
+              py: 0.5,
+              scrollbarGutter: "stable",
+            }}
+          >
+            {isLoadingModelList && groupedRows.length === 0 ? (
+              <Box
                 sx={{
-                  paddingX: 1.5,
-                  paddingTop: 1.5,
-                  bgcolor: "background.paper",
-                  position: "sticky",
-                  bottom: 0,
-                  zIndex: 10,
-                  justifyContent: "flex-end",
+                  px: 1.5,
+                  py: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 0.75,
                 }}
               >
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={handleClearClick}
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <Skeleton key={i} variant="rounded" height={28} />
+                ))}
+              </Box>
+            ) : groupedRows.length === 0 ? (
+              <Typography
+                sx={{
+                  py: 3,
+                  px: 2,
+                  textAlign: "center",
+                  fontSize: 12,
+                  color: "text.tertiary",
+                }}
+              >
+                {emptyMessage}
+              </Typography>
+            ) : (
+              groupedRows.map((item) => {
+                if (item.kind === "header") {
+                  return (
+                    <PickerGroupHeader
+                      key={item.key}
+                      label={item.label}
+                      count={item.count}
+                      actionLabel={item.actionLabel}
+                      onAction={item.onAction}
+                    />
+                  );
+                }
+                const modelName = getOptionModelName(item.option);
+                const isSelected = multiple
+                  ? selectedValues.includes(modelName)
+                  : modelName ===
+                    (showButtons && localValue?.modelName
+                      ? localValue.modelName
+                      : value);
+                const badge = resolveOptionBadge(item.option);
+                const showProviderSub =
+                  effectiveProvider === ALL_PROVIDER_CHIP &&
+                  !badge &&
+                  getOptionProviderRaw(item.option);
+
+                return (
+                  <UnifiedModelRow
+                    key={item.key}
+                    option={item.option}
+                    label={modelName}
+                    subtitle={
+                      showProviderSub
+                        ? getProviderChipLabel(
+                            getOptionProviderSlug(item.option),
+                            getOptionProviderRaw(item.option),
+                          )
+                        : undefined
+                    }
+                    selected={isSelected}
+                    multiple={Boolean(multiple)}
+                    disabled={item.disabled}
+                    needsKey={item.needsKey}
+                    badge={badge}
+                    onClick={(e) => handleOnClick(e, item.option, item)}
+                  />
+                );
+              })
+            )}
+
+            {isFetchingNextPage ? (
+              <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+                <CircularProgress size={16} />
+              </Box>
+            ) : hasNextPage && fetchNextPage ? (
+              <Box sx={{ display: "flex", justifyContent: "center", py: 0.75 }}>
+                <ButtonBase
+                  data-testid="show-model-dropdown-load-more"
+                  onClick={() => fetchNextPage()}
+                  sx={{
+                    px: 1.5,
+                    py: 0.5,
+                    borderRadius: "6px",
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "primary.main",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
                 >
+                  Load more models
+                </ButtonBase>
+              </Box>
+            ) : null}
+          </Box>
+        </ShowComponent>
+
+        <ShowComponent
+          condition={
+            currentStep === MODEL_DROPDOWN_STEPS.VOICES &&
+            Array.isArray(localValue) &&
+            localValue?.length > 0
+          }
+        >
+          <Box
+            sx={{
+              width: "100%",
+              maxHeight: 350,
+              overflowY: "auto",
+              flex: 1,
+              p: 1.5,
+            }}
+          >
+            <Grid container spacing={2} columns={3} sx={{ width: "100%" }}>
+              {Array.isArray(localValue) &&
+                localValue.map((model, index) => (
+                  <Grid item xs={1} key={model.value}>
+                    <EachCustomVoiceModel
+                      ref={(el) => {
+                        voicesRef.current[index] = el;
+                      }}
+                      selectedModel={model}
+                      modelType={MODEL_TYPES.TTS}
+                      onCustomAudioDialogOpen={(isOpen) =>
+                        setCustomAudioDialogOpen(isOpen)
+                      }
+                    />
+                  </Grid>
+                ))}
+            </Grid>
+          </Box>
+        </ShowComponent>
+
+        {validationError && (
+          <Typography
+            sx={{ color: "error.main", px: 1.5, py: 0.5, fontSize: 11 }}
+          >
+            {validationError}
+          </Typography>
+        )}
+
+        {(!rest?.hideCreateLabel && onCustomModelClick) || showButtons ? (
+          <Box sx={{ flexShrink: 0 }}>
+            <Divider />
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
+              sx={{ px: 1.25, py: 0.75, bgcolor: "background.paper" }}
+            >
+              {!rest?.hideCreateLabel && onCustomModelClick ? (
+                <ButtonBase
+                  data-testid="show-model-dropdown-manage-keys"
+                  onClick={() => onCustomModelClick()}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.75,
+                    px: 0.75,
+                    py: 0.4,
+                    borderRadius: "6px",
+                    color: "text.secondary",
+                    "&:hover": {
+                      bgcolor: "action.hover",
+                      color: "text.primary",
+                    },
+                  }}
+                >
+                  <Iconify icon="solar:key-linear" width={13} />
                   <Typography
-                    variant="s2"
-                    fontWeight="fontWeightMedium"
-                    color="text.primary"
+                    component="span"
+                    sx={{
+                      fontSize: 11,
+                      lineHeight: "14px",
+                      fontWeight: 500,
+                      color: "inherit",
+                    }}
+                  >
+                    Manage keys / custom models
+                  </Typography>
+                </ButtonBase>
+              ) : (
+                <Box />
+              )}
+
+              {showButtons && (
+                <Stack direction="row" spacing={1}>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    color="inherit"
+                    onClick={handleClearClick}
                   >
                     {currentStep === MODEL_DROPDOWN_STEPS.VOICES
                       ? "Back"
                       : "Clear"}
-                  </Typography>
-                </Button>
-                <Button
-                  variant="contained"
-                  size="small"
-                  color="primary"
-                  onClick={handleAddClick}
-                >
-                  <Typography variant="s2" fontWeight="fontWeightMedium">
+                  </Button>
+                  <Button
+                    variant="contained"
+                    size="small"
+                    color="primary"
+                    onClick={handleAddClick}
+                  >
                     {allowSelectingVoices &&
                     currentStep === MODEL_DROPDOWN_STEPS.MODELS
                       ? "Next"
                       : "Add"}
-                  </Typography>
-                </Button>
-              </Stack>
+                  </Button>
+                </Stack>
+              )}
             </Stack>
-          )}
-        </Box>
+          </Box>
+        ) : null}
       </Popover>
     );
   },
@@ -699,11 +884,15 @@ ShowModelDropdown.propTypes = {
   searchDropdown: PropTypes.bool,
   setIsFocus: PropTypes.func,
   searchQuery: PropTypes.string,
+  searchedValue: PropTypes.string,
   setSearchQuery: PropTypes.func,
   onChange: PropTypes.func,
   options: PropTypes.array,
-  value: PropTypes.string,
+  value: PropTypes.oneOfType([PropTypes.string, PropTypes.array]),
+  debouncedSearch: PropTypes.string,
   isLoadingModelList: PropTypes.bool,
+  isFetchingModelList: PropTypes.bool,
+  hasNextPage: PropTypes.bool,
   fetchNextPage: PropTypes.func,
   isFetchingNextPage: PropTypes.bool,
   onConfigOpen: PropTypes.func,

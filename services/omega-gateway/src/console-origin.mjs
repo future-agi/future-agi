@@ -4,6 +4,8 @@
 // script running in the Console cannot read Future AGI's storage. This listener serves:
 //   - the Console's static build (OMEGA_CONSOLE_STATIC_DIR), with a strict CSP whose
 //     `frame-ancestors` names only the Future AGI origin, and the other security headers;
+//   - one file of that build under rules of its own: the empty document in which the Console
+//     shows a page an agent made (PREVIEW_DOCUMENT);
 //   - the gateway API under the same base path, which here accepts pre-minted assertions
 //     only: a Future AGI browser token is refused, so that token never has a reason to be
 //     present on this origin (server.mjs enforces it per listener);
@@ -16,6 +18,9 @@ import path from "node:path";
 
 // Matches the hosted build's OMEGA_CONSOLE_BASE and edge-console.Dockerfile mount.
 const CONSOLE_BASE_PATH = "/omega/console";
+// The Console frames this file of its build to show a page an agent made. A frame without an
+// address of its own would take over the Console's policy, which refuses the page's own style.
+const PREVIEW_DOCUMENT = "sealed-page.html";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -34,7 +39,14 @@ const TYPES = {
   ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json",
 };
-export const CSP_REPORT_PATH = "/__omega/csp-report";
+// Routed under CONSOLE_BASE_PATH so reverse proxies forwarding /omega/console/ reach the sink.
+export const CSP_REPORT_PATH = `${CONSOLE_BASE_PATH}/__omega/csp-report`;
+export const LEGACY_CSP_REPORT_PATH = "/__omega/csp-report";
+
+/** True when `urlPath` targets the Console CSP report sink (prefixed or legacy root path). */
+export function isCspReportPath(urlPath) {
+  return urlPath === CSP_REPORT_PATH || urlPath === LEGACY_CSP_REPORT_PATH;
+}
 const MAX_REPORT_BYTES = 16_384;
 
 /** The enforced and the report-only policy for Console documents. */
@@ -44,11 +56,12 @@ export function consolePolicies(
 ) {
   const base = [
     "default-src 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://js.stripe.com https://*.js.stripe.com",
     "style-src 'self'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self'",
+    "connect-src 'self' https://api.stripe.com",
+    "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -64,6 +77,34 @@ export function consolePolicies(
       };
 }
 
+/**
+ * The policy of the preview document. Styles, pictures and script inside the page apply; nothing
+ * is loaded from or sent to any address, this origin included. Whether the page's script runs is
+ * the Console's decision, by the sandbox and the policy of the page itself. The sandbox here takes
+ * this origin away from the document, however it is opened. Only the Console, inside Future AGI,
+ * may frame it. No report-uri: a report would be a request a page can cause.
+ */
+export function previewDocumentPolicy(consoleConfig) {
+  return [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "frame-src 'none'",
+    "child-src 'none'",
+    "worker-src 'none'",
+    "manifest-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "sandbox allow-scripts allow-forms allow-modals",
+    `frame-ancestors 'self' ${consoleConfig.frameAncestors.join(" ")}`,
+  ].join("; ");
+}
+
 /** Headers on every Console-origin response (API answers included). */
 export function securityHeaders(mode) {
   const headers = {
@@ -71,7 +112,7 @@ export function securityHeaders(mode) {
     "referrer-policy": "no-referrer",
     "cross-origin-resource-policy": "same-site",
     "permissions-policy":
-      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+      'camera=(), microphone=(), geolocation=(), payment=(self "https://js.stripe.com"), usb=(), interest-cohort=()',
   };
   if (mode === "cloud")
     headers["strict-transport-security"] =
@@ -133,6 +174,7 @@ function isConsoleStaticPath(urlPath) {
   // ambiguous structure: encoded separators, nested escapes, controls and dot segments.
   if (/%(?:2f|5c)/i.test(urlPath) || /%[0-9a-f]{2}/i.test(decoded))
     return false;
+  if (isCspReportPath(decoded)) return false;
   // No segment starting with "." (dotfiles, dot directories, dot
   // segments) is ever static, so it is neither served nor answered with the document.
   return (
@@ -221,7 +263,11 @@ export function serveStatic(
     "content-length": String(found.size),
     "cache-control": cacheControlFor(found.file),
   };
-  if (type.startsWith("text/html")) {
+  // Judged by the file that was found, never by the address: a build without it is answered with
+  // the Console's own document here, which keeps the Console's policy.
+  if (path.basename(found.file) === PREVIEW_DOCUMENT) {
+    headers["content-security-policy"] = previewDocumentPolicy(consoleConfig);
+  } else if (type.startsWith("text/html")) {
     const policies = consolePolicies(consoleConfig, {
       trustedTypes: consoleConfig.trustedTypes,
     });

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mercado-pago"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mercado Pago"
 description: "Leading Latin American payment platform supporting Pix, Boleto, installments, and QR checkout."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.mercadopago.com/developers/en/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.mercadopago.com/developers/en/reference"

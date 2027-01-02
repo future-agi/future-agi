@@ -24,9 +24,11 @@ from simulate.services.run_results_v3_scoring import (
     judge_stored_eval,
     resolve_eval_scoring_spec,
 )
+from simulate.services.scoring_status import CallScoring, EvalScoring
 
 # A finished two-call Run, for the runs list counts.
 from simulate.tests.test_rerun_calls_in_run import calls, finished_run  # noqa: F401
+from simulate.views.run_results_v3 import EvaluationResultSerializer
 
 
 def _config(output_type: str, *, required: bool = False):
@@ -644,6 +646,31 @@ def test_the_runs_list_counts_a_trial_failed_only_by_unverified_checks_as_no_sco
     assert (outcome["outcome_status"], outcome["scored"]) == ("failed", 1)
 
 
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_passed_receipt_whose_call_has_no_score_as_no_score(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.services.harness_environment import receipt_outcome_counts
+    from simulate.tests.test_run_resume import _result
+
+    for call in calls:
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "no_score",
+        }
+        call.save(update_fields=["status", "call_metadata"])
+        _result(finished_run, call, status="passed")
+
+    from simulate.services.run_outcome import receipt_counts
+
+    tally = receipt_outcome_counts([finished_run.id])[finished_run.id]
+    assert tally["by_status"] == {"no_score": 2}
+    counts = receipt_counts(tally)
+    assert (counts["passed"], counts["no_score"]) == (0, 2)
+
+
 def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
     task, own = sub_goal_entries(
         [
@@ -663,6 +690,125 @@ def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
         {"order_lookup": "Order-lookup worker"},
     )
     assert named[0]["display_name"] == "read_only (Order-lookup worker)"
+
+
+def test_eval_rows_falls_back_to_names_map_when_eval_output_omits_name():
+    eval_id = str(uuid.uuid4())
+    fallback_id = str(uuid.uuid4())
+    call = SimpleNamespace(
+        eval_outputs={
+            eval_id: {
+                "source": "harness",
+                "output": 0.92,
+                "output_type": "numeric",
+                "status": "completed",
+                "reason": "Followed policy",
+            },
+            fallback_id: {
+                "source": "harness",
+                "output": 0.5,
+                "output_type": "numeric",
+                "status": "completed",
+                "reason": "",
+            },
+        }
+    )
+
+    rows = eval_rows(call, {}, names={eval_id: "Policy adherence"})
+    by_id = {row["id"]: row for row in rows}
+
+    assert by_id[eval_id]["name"] == "Policy adherence"
+    assert by_id[fallback_id]["name"] == fallback_id
+
+
+@pytest.mark.parametrize(
+    ("output_type", "runtime", "choices", "expected"),
+    [
+        ("percentage", {"run_config": {"pass_threshold": 0.8}}, None, 0.8),
+        ("percentage", {}, None, 0.5),
+        ("percentage", {"pass_threshold": 0}, None, 0.0),
+        ("percentage", {"pass_threshold": 70}, None, None),
+        ("deterministic", {"pass_threshold": 0.8}, {"good": 1, "bad": 0}, 0.8),
+        ("deterministic", {"pass_threshold": 0.8}, None, None),
+        ("pass_fail", {"pass_threshold": 0.8}, None, None),
+        ("percentage", {"pass_threshold": 0.8, "reverse_output": True}, None, None),
+    ],
+)
+def test_eval_row_carries_the_threshold_its_score_was_judged_by(
+    output_type, runtime, choices, expected
+):
+    config = _config(output_type)
+    config.config = runtime
+    config.eval_template.choice_scores = choices
+    stored = {"name": "Tone", "status": "completed", "output": 0.7}
+    call = SimpleNamespace(eval_outputs={"eval-1": stored})
+    scoring = CallScoring(
+        status="pending",
+        evals={"eval-1": EvalScoring("pending", None)},
+        missing=("eval-1",),
+        csat_status="not_applicable",
+        csat_reason=None,
+    )
+
+    [row] = eval_rows(call, {"eval-1": config})
+    [pending] = eval_rows(
+        SimpleNamespace(eval_outputs={}), {"eval-1": config}, scoring=scoring
+    )
+
+    assert row["pass_threshold"] == expected
+    assert pending["pass_threshold"] == expected
+    assert set(row) <= set(EvaluationResultSerializer().fields)
+
+
+@pytest.mark.parametrize(
+    ("required_rule", "tone_required", "expected"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_an_eval_is_optional_only_while_its_failure_cannot_fail_the_call(
+    settings, required_rule, tone_required, expected
+):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+    failed = {"status": "completed", "output_type": "Pass/Fail", "output": "Failed"}
+    call = SimpleNamespace(
+        call_metadata={"harness_outcome_status": "passed"},
+        status=CallExecution.CallStatus.COMPLETED,
+        eval_outputs={
+            "tone": {**failed, "output": "Passed"},
+            "brevity": failed,
+        },
+    )
+    configs = {
+        "tone": _config("pass_fail", required=tone_required),
+        "brevity": _config("pass_fail"),
+    }
+
+    rows = {row["id"]: row for row in eval_rows(call, configs)}
+
+    assert rows["brevity"]["optional"] is expected
+    assert rows["tone"]["optional"] is False
+    assert (call_outcome(call, configs) == "passed") is expected
+
+
+def test_a_harness_check_is_never_optional(settings):
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    check = {
+        "source": "harness",
+        "status": "completed",
+        "output_type": "Pass/Fail",
+        "output": "Failed",
+    }
+    call = SimpleNamespace(eval_outputs={"managed": check, "native": check})
+    configs = {
+        "tone": _config("pass_fail", required=True),
+        "managed": _config("pass_fail"),
+    }
+
+    rows = eval_rows(call, configs)
+
+    assert [(row["id"], row["optional"]) for row in rows] == [
+        ("managed", False),
+        ("native", False),
+    ]
 
 
 def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():
@@ -796,3 +942,91 @@ def test_eval_rows_include_subject_kind_and_worker_subject():
     assert rows["worker-check"]["subject_kind"] == "worker"
     assert rows["worker-check"]["subject"] == "worker:order_lookup"
     assert rows["worker-check"]["worker_id"] == "order_lookup"
+
+
+def test_reader_failure_reason_uses_fixed_copy_for_voice_dispatch_unacknowledged():
+    from simulate.services.run_results_v3 import (
+        _FIXED_FAILURE_REASONS,
+        _reader_failure_reason,
+    )
+
+    assert (
+        _reader_failure_reason(
+            {
+                "failure": {
+                    "code": "voice_dispatch_unacknowledged",
+                    "message": "voice_dispatch_unacknowledged: agent never joined room",
+                }
+            }
+        )
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+    assert (
+        _reader_failure_reason(
+            {"failure": {"code": "unknown_engine_error", "message": "raw error"}}
+        )
+        is None
+    )
+
+
+@pytest.mark.django_db
+def test_build_call_rows_sets_fixed_outcome_reason_for_voice_dispatch_unacknowledged(
+    organization, workspace
+):
+    from simulate.models import RunTest, Scenarios, TestExecution
+    from simulate.services.run_results_v3 import (
+        _FIXED_FAILURE_REASONS,
+        build_call_rows,
+    )
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Voice dispatch run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="Voice dispatch scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    known = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        error_message="voice_dispatch_unacknowledged: dispatch timed out waiting for worker",
+        call_metadata={
+            "harness_scenario_key": "s1",
+            "hosted_harness_receipt": {
+                "failure": {
+                    "code": "voice_dispatch_unacknowledged",
+                    "message": "voice_dispatch_unacknowledged: dispatch timed out waiting for worker",
+                }
+            },
+        },
+    )
+    unknown = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        error_message="something_else: agent raised runtime error",
+        call_metadata={
+            "harness_scenario_key": "s2",
+            "hosted_harness_receipt": {
+                "failure": {
+                    "code": "something_else",
+                    "message": "something_else: agent raised runtime error",
+                }
+            },
+        },
+    )
+
+    rows, _columns = build_call_rows(execution)
+    by_id = {str(row["id"]): row for row in rows}
+    assert (
+        by_id[str(known.id)]["outcome_reason"]
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+    assert by_id[str(unknown.id)]["outcome_reason"] == "Agent raised runtime error"

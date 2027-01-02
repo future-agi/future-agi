@@ -13,7 +13,7 @@ organization-wide settings.
 
 The gateway's own configuration is stricter: the gateway settings writes
 (config, providers, guardrails, budgets, reload and the MCP server and MCP
-guardrail writes), every org-config version change and every provider
+guardrail writes), an MCP tool run, every org-config version change and every provider
 credential change also need an organization Owner or Admin (IsOrgGatewayAdmin
 in agentcc/permissions.py). A Viewer is refused by the role check first, with
 its message; a Member is refused by the Owner/Admin check, with its own.
@@ -150,6 +150,11 @@ GATEWAY_WRITES = [
     ("set-budget", {"level": "org", "config": {"limit": 50}}),
     ("remove-budget", {"level": "org"}),
     (
+        "update-alert-channel",
+        {"name": "ops", "channel": {"name": "ops", "type": "log"}},
+    ),
+    ("test-alert-channel", {"name": "ops"}),
+    (
         "update-mcp-server",
         {"server_id": "search", "config": {"url": "https://mcp.example.com/search"}},
     ),
@@ -159,6 +164,7 @@ GATEWAY_WRITES = [
     ("submit-batch", {"requests": [{"model": "gpt-4o", "messages": []}]}),
     ("cancel-batch", {"batch_id": "batch-test-1"}),
     ("test-playground", {"prompt": "Hello", "model": "gpt-4o"}),
+    ("test-playground-stream", {"prompt": "Hello", "model": "gpt-4o"}),
     ("test-mcp-tool", {"name": "search", "arguments": {}}),
     # Sent as POST, the health probe gets the same rule as every change.
     ("health_check", {}),
@@ -278,8 +284,8 @@ WRITES = [
 ]
 
 # The writes that also need an organization Owner or Admin (IsOrgGatewayAdmin):
-# the gateway's own configuration, every org-config version change and every
-# provider credential change. The ids are WRITES ids.
+# the gateway's own configuration, every org-config version change, API key
+# bulk sync, and every provider credential change. The ids are WRITES ids.
 ADMIN_ONLY_WRITE_IDS = frozenset(
     {
         *(
@@ -293,9 +299,13 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "remove-guardrail",
                 "set-budget",
                 "remove-budget",
+                "update-alert-channel",
+                "test-alert-channel",
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",
+                # Runs a tool with the organization's own MCP keys.
+                "test-mcp-tool",
                 "reload",
             )
         ),
@@ -304,6 +314,7 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
         "org-config-activate",
         "org-config-update",
         "org-config-partial-update",
+        "api-key-sync",
         "provider-credential-create",
         "provider-credential-update",
         "provider-credential-partial-update",
@@ -578,7 +589,7 @@ def outbound():
         patch(
             "agentcc.services.config_push.push_org_config", return_value=True
         ) as config_push,
-        patch("agentcc.views.email_alert.send_alert_email") as send_email,
+        patch("agentcc.views.email_alert.send_test_email") as send_email,
     ):
         gateway_client.return_value.health_check.return_value = {"status": "ok"}
         auth_bridge.sync_keys.return_value = 0
@@ -856,9 +867,15 @@ def test_view_permission_alone_lets_an_owner_or_admin_make_an_admin_only_change(
 
 
 def test_view_permission_alone_lets_a_member_retry_a_delivery(
-    client_as, saved_settings, outbound
+    client_as, organization, saved_settings, outbound
 ):
+    # A Member reads the deliveries of the workspace's own keys.
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=organization, gateway_key_id="key-delivery", name="delivery key"
+    )
     event = saved_settings.event
+    event.payload = {"event": event.event_type, "api_key_id": "key-delivery"}
+    event.save(update_fields=["payload"])
 
     response = client_as("member").post(
         f"{WEBHOOK_EVENTS}/{event.id}/retry/", {}, format="json"

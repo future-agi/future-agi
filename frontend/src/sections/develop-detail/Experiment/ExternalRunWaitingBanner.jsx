@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Stack, Typography } from "@mui/material";
@@ -18,12 +20,54 @@ import {
   isExternalWaiting,
   waitNounOf,
   waitNounOfAll,
+  waitingCopiesOf,
   waitingOf,
 } from "./waitingModel";
+import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
+import { notify } from "src/sections/common/ux/toast";
 
-function WaitingRunLine({ run, config }) {
+/** A labelled copy; hovering a command shows it. */
+function CopyAction({ label, text }) {
+  const [copied, flash] = useCopiedFlash();
+  return (
+    <Button
+      size="small"
+      color="inherit"
+      title={text}
+      startIcon={
+        <Iconify
+          icon={copied ? "solar:check-linear" : "solar:copy-linear"}
+          width={14}
+        />
+      }
+      onClick={async () => {
+        if (await copyText(text)) flash();
+        else
+          notify("Couldn't copy. Your browser blocked the clipboard.", {
+            variant: "error",
+            key: "copy-failed",
+          });
+      }}
+      sx={{ typography: "s2", minWidth: 0, px: 0.75, py: 0.25 }}
+    >
+      {label}
+      <Box component="span" aria-live="polite">
+        {copied ? " · Copied" : ""}
+      </Box>
+    </Button>
+  );
+}
+
+CopyAction.propTypes = {
+  label: PropTypes.string.isRequired,
+  text: PropTypes.string.isRequired,
+};
+
+function WaitingRunLine({ run, config, experimentId, datasetId }) {
   const withConfig = { ...run, config: run.config ?? config };
   const wait = waitingOf(withConfig);
+  // The New experiment drawer that printed these is closed by now.
+  const copies = waitingCopiesOf(withConfig, { datasetId, experimentId });
 
   return (
     <Box data-testid="waiting-run">
@@ -57,6 +101,9 @@ function WaitingRunLine({ run, config }) {
             {wait.title}
           </Typography>
         ) : null}
+        {copies.map((c) => (
+          <CopyAction key={c.label} label={c.label} text={c.text} />
+        ))}
       </Stack>
     </Box>
   );
@@ -97,7 +144,12 @@ export function waitingTitle(pending) {
  * [Compare to baseline]` (S2: runs, baseline, cand). Dismissible.
  */
 function ResultsLandedBanner({ run, datasetId, onDismiss }) {
-  const { data: first } = useRunAnalysis(datasetId, { runIds: [run.run_id] });
+  const { data: first } = useRunAnalysis(datasetId, {
+    runIds: [run.run_id],
+    enabled: isDevelopEndpointOffered(
+      endpoints?.develop?.datasetRuns?.analysis,
+    ),
+  });
   const baseId =
     first?.dataset_baseline?.run_id ??
     first?.dataset_baseline?.baseline_run_id ??
@@ -106,7 +158,9 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
   const { data: vs } = useRunAnalysis(datasetId, {
     runIds: pair ? [baseId, run.run_id] : [],
     baselineId: pair ? baseId : undefined,
-    enabled: Boolean(pair),
+    enabled:
+      Boolean(pair) &&
+      isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.analysis),
   });
   // Tasks that got worse (the Matrix rule, R3 P5), from the same analysis.
   const worse =
@@ -139,7 +193,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <Iconify
           icon="solar:check-circle-linear"
-          width={18}
+          width={16}
           sx={{ color: "success.main" }}
         />
         <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -172,7 +226,7 @@ function ResultsLandedBanner({ run, datasetId, onDismiss }) {
             aria-label="Dismiss"
             sx={{ minWidth: 28, px: 0.5, color: "text.secondary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={16} />
+            <Iconify icon="solar:close-circle-linear" width={14} />
           </Button>
         </CustomTooltip>
       </Stack>
@@ -190,8 +244,8 @@ ResultsLandedBanner.propTypes = {
  * ExternalRunWaitingBanner — "waiting for your results" banner above the
  * experiment results grid (R3 P3, CR#39 / CR#1). One line per From code run
  * still waiting: a live strip (waiting → connected · n of N received →
- * stalled after 2 min of silence), the run id to copy, `How to upload` and
- * the stand-in by the run's mode (`Simulate your terminal`, …). Nothing when no run waits.
+ * stalled after 2 min of silence), with the run id and the run's own commands
+ * to copy (waitingCopiesOf). Nothing when no run waits.
  * Registers the waiting runs in the run tray (CR#42).
  *
  * Props (frozen):
@@ -219,9 +273,15 @@ export default function ExternalRunWaitingBanner({ experimentId, runs = [] }) {
   const datasetId = detail?.dataset_id ?? detail?.dataset?.id ?? null;
   const waitingKey = waiting.map((r) => r.run_id).join(",");
   // IT-R1 G1 P4: each waiting run's own command needs its config (R1).
-  const { data: configs } = useRunConfigs(datasetId, {
-    enabled: Boolean(datasetId && waiting.length),
-  });
+  const runCatalogOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
+  const { data: configs } = useRunConfigs(
+    runCatalogOffered ? datasetId : null,
+    {
+      enabled: Boolean(runCatalogOffered && datasetId && waiting.length),
+    },
+  );
   const configOf = (id) =>
     (configs?.results ?? []).find((r) => (r.run_id ?? r.id) === id)?.config ??
     null;
@@ -282,7 +342,11 @@ export default function ExternalRunWaitingBanner({ experimentId, runs = [] }) {
       })}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="solar:programming-linear" width={18} sx={{ color: "info.main" }} />
+        <Iconify
+          icon="solar:programming-linear"
+          width={16}
+          sx={{ color: "info.main" }}
+        />
         <Typography
           typography="s1"
           fontWeight="fontWeightMedium"

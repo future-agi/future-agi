@@ -708,8 +708,13 @@ def reconcile_policy(
         _requeue_and_drop,
         _stamp_reclassified_revision,
         log_continuous_pass,
+        removed_eval_pending,
+        skip_reasons_to_ask_again,
     )
-    from tracer.services.eval_tasks.sampling.pending import revalidate_pending
+    from tracer.services.eval_tasks.sampling.pending import (
+        requeue_unevaluated,
+        revalidate_pending,
+    )
 
     started = time.monotonic()
     now = _await_closed_settle(task)
@@ -802,13 +807,19 @@ def reconcile_policy(
             result.skipped += tally.skipped
             result.created += tally.sampled_created
         result.dropped += _retire_pending_pages(
-            EvalLogger.objects.filter(
-                eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
-            ).exclude(
-                custom_eval_config_id__in=task.evals.values_list("id", flat=True)
-            ),
+            removed_eval_pending(task),
             write=fence.write,
         )
+        if reasons := skip_reasons_to_ask_again(task):
+            result.requeued += requeue_unevaluated(
+                task,
+                policy,
+                version,
+                cohort,
+                sampling_clock(),
+                reasons=reasons,
+                page_write=fence.write,
+            )
         result.dropped += revalidate_pending(
             task, policy, version, cohort, sampling_clock(), page_write=fence.write
         )

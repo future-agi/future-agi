@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: linkassist
+version: 1.0.0
+name: LinkAssist
+description: Write, schedule and publish LinkedIn posts in your own voice from ChatGPT, Claude or Cursor.
+vendor:
+  name: LinkAssist
+  domains:
+  - linkassist.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://linkassist.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://linkassist.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

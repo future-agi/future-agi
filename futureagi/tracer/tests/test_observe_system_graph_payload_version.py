@@ -13,8 +13,12 @@ into the payload it caches. During a rolling deploy an older worker can still
 take a job keyed by the current identity (it ignores ``payload_version``) and
 write no marker (built before the statistic was named). Any snapshot not
 marked ``"mean"`` is a cache miss on every read, never served under the "avg"
-label. Only latency is guarded; every other series (cost and
-durations are means too) is served marked or not.
+label. Only latency needs that marker; every other series (cost and
+durations are means too) is served with it or not.
+
+A worker also writes the version it computes (``GRAPH_PAYLOAD_VERSION_FIELD``).
+A snapshot of any series without the current one is a miss, and the field is
+removed before a hit is served.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import pytest
 from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse import graph_dispatch, session_graph
 from tracer.services.clickhouse.graph_dispatch import (
+    OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
     OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
 )
 
@@ -108,6 +113,37 @@ def test_trace_graph_background_schedule_identity_is_versioned(monkeypatch):
     assert call["identity"]["payload_version"] == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
 
 
+def test_annotation_graph_unaffordable_identity_is_versioned(monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(
+        graph_dispatch,
+        "_affordable_raw_log_membership_read",
+        lambda **_: graph_dispatch._GraphReadUnaffordable(estimated_rows=None),
+    )
+    monkeypatch.setattr(
+        graph_dispatch,
+        "_schedule_unaffordable_graph_read",
+        lambda **call: scheduled.append(call) or call["pending_payload"],
+    )
+    label_id = str(uuid4())
+    graph_dispatch.fetch_annotation_graph_ch(
+        analytics=_Analytics(),
+        project_id=PROJECT,
+        filters=[_MODEL_FILTER],
+        interval="day",
+        req_data_config={"id": label_id, "output_type": "numeric"},
+        observe_type="trace",
+        organization_id=ORG,
+    )
+    (call,) = scheduled
+    assert call["namespace"] == "observe-annotation-graph"
+    assert (
+        call["identity"]["payload_version"] == OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION
+    )
+    # The reader derives output_type from the label, so it is no cache key.
+    assert call["identity"]["req_data_config"] == {"id": label_id}
+
+
 def test_users_graph_identity_is_versioned(monkeypatch):
     calls = []
 
@@ -163,12 +199,16 @@ def test_session_graph_identity_is_versioned(monkeypatch):
 )
 @pytest.mark.parametrize(
     "earlier",
-    [None, 1, 3, 4],
+    [None, 1, 3, 4, 5, 6, 7, 9],
     ids=[
         "unversioned",
         "median-v1",
         "whole-second-bounds-v3",
         "root-only-session-usage-v4",
+        "weekly-month-long-window-v5",
+        "bars-of-spans-v6",
+        "session-message-in-v7",
+        "latency-fallback-ttft-talk-v9",
     ],
 )
 def test_versioned_identity_never_reads_an_earlier_snapshot(namespace, earlier):
@@ -243,8 +283,20 @@ def test_worker_ignores_the_version_key(monkeypatch, namespace, reader, module):
     # The worker writes the statistic into the payload it caches: the marker
     # that tells readers this snapshot holds the latency mean.
     # (``_load_exact_payload`` is what refresh_exact_aggregation_snapshot
-    # publishes.)
-    assert payload == {"ok": True, "metric_statistic": "mean"}
+    # publishes.) It also writes the version it computes, and the exact system
+    # graph that its window bounds were read at microsecond precision.
+    expected = {
+        "ok": True,
+        "metric_statistic": "mean",
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        ),
+    }
+    if namespace == "observe-system-graph":
+        expected[graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD] = (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        )
+    assert payload == expected
     (call,) = received
     assert "payload_version" not in call
     assert call["metric_id"] == "latency"
@@ -277,7 +329,15 @@ _STALE_MARKERS = [
 
 
 def _cached_payload(metric_id, **extra):
+    # A current worker also marks microsecond window bounds and the version it
+    # computes; the statistic guard is what most of these tests exercise.
     return {
+        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        ),
         "metric_name": metric_id,
         "data": [
             {
@@ -498,7 +558,16 @@ def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
     # The eval chart worker caches a list of series. It must pass the read
     # guards and be served from the cache, not counted as a miss.
     series = [
-        _cached_payload("quality", name=choice, id="quality")
+        _cached_payload(
+            "quality",
+            name=choice,
+            id="quality",
+            **{
+                graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
+                    graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
+                )
+            },
+        )
         for choice in ("good", "bad")
     ]
     seeded = _seed_before_first_read(monkeypatch, graph_dispatch, series)
@@ -519,6 +588,9 @@ def test_eval_chart_series_list_snapshot_is_served_without_a_refresh(
     assert [item["name"] for item in served] == ["good", "bad"]
     assert all(item["query_cached"] is True for item in served)
     assert all(item["query_status"] == "complete" for item in served)
+    assert all(
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD not in item for item in served
+    )
 
 
 @pytest.mark.parametrize(
@@ -569,6 +641,112 @@ def test_price_only_cost_snapshot_is_a_miss(monkeypatch, read_graph):
     assert payload.get("query_status") != "complete", payload
     assert _OLD_WORKER_VALUE not in _served_values(payload)
     assert payload.get("query_cached") is not True
+
+
+# ---------------------------------------------------------------------------
+# A worker writes the version it computes into the payload. Every other marker
+# of the snapshots below is the current one, as an older worker writes them.
+# ---------------------------------------------------------------------------
+
+_OLDER_WORKER_VERSIONS = [
+    pytest.param(None, id="no-version"),
+    pytest.param(OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION - 1, id="earlier-version"),
+]
+
+
+@pytest.mark.usefixtures("clean_cache")
+@pytest.mark.parametrize("computed", _OLDER_WORKER_VERSIONS)
+@pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
+def test_snapshot_an_older_worker_computed_is_a_miss(
+    monkeypatch, module, read_graph, computed
+):
+    old = _cached_payload("latency", metric_statistic="mean")
+    if computed is None:
+        del old[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD]
+    else:
+        old[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD] = computed
+    seeded = _seed_cache_on_first_read(monkeypatch, module, old)
+
+    payload = read_graph(monkeypatch, "latency")
+
+    assert seeded, "the reader never consulted the snapshot cache"
+    assert _OLD_WORKER_VALUE not in _served_values(payload), payload
+    assert payload.get("query_status") != "complete", payload
+    assert payload.get("query_cached") is not True, payload
+
+
+@pytest.mark.usefixtures("clean_cache")
+@pytest.mark.parametrize("metric_id", ["latency", "tokens"])
+@pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
+def test_the_computed_version_is_removed_before_a_hit_is_served(
+    monkeypatch, module, read_graph, metric_id
+):
+    current = _cached_payload(metric_id, metric_statistic="mean")
+    _seed_cache_on_first_read(monkeypatch, module, current)
+
+    payload = read_graph(monkeypatch, metric_id)
+
+    assert payload.get("query_status") == "complete", payload
+    assert _served_values(payload) == [_OLD_WORKER_VALUE]
+    assert graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD not in payload
+
+
+@pytest.mark.parametrize(
+    ("namespace", "payload"),
+    [
+        ("observe-system-graph", {"data": []}),
+        ("observe-session-system-graph", {"data": []}),
+        ("observe-user-system-graph", {"data": []}),
+        ("observe-eval-graph", {"data": []}),
+        ("observe-eval-chart-series", [{"name": "good"}, {"name": "bad"}]),
+        ("observe-annotation-graph", {"data": []}),
+    ],
+)
+def test_every_graph_keyed_by_the_version_carries_the_one_computed(namespace, payload):
+    assert not graph_dispatch._snapshot_has_current_version(namespace, payload)
+
+    stamped = graph_dispatch.stamp_graph_payload_version(namespace, payload)
+
+    assert graph_dispatch._snapshot_has_current_version(namespace, stamped)
+    assert graph_dispatch._without_graph_payload_version(stamped) == payload
+
+
+@pytest.mark.parametrize(
+    "computed",
+    [
+        pytest.param(None, id="no-version"),
+        # What a worker before the annotation version stamped.
+        pytest.param(7, id="pre-annotation-version"),
+    ],
+)
+def test_annotation_snapshot_an_older_worker_computed_is_a_miss(computed):
+    old = {"data": []}
+    if computed is not None:
+        old[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD] = computed
+
+    assert not graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", old
+    )
+
+    stamped = graph_dispatch.stamp_graph_payload_version(
+        "observe-annotation-graph", {"data": []}
+    )
+    assert (
+        stamped[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD]
+        == OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION
+    )
+    assert graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", stamped
+    )
+
+
+def test_the_agent_graph_keeps_its_own_version():
+    payload = {"nodes": []}
+
+    stamped = graph_dispatch.stamp_graph_payload_version("observe-agent-graph", payload)
+
+    assert stamped is payload
+    assert graph_dispatch._snapshot_has_current_version("observe-agent-graph", payload)
 
 
 # ---------------------------------------------------------------------------

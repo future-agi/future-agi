@@ -38,6 +38,9 @@ from tracer.services.clickhouse.v2.query_builders.trace_list import (
     _TraceListQueryBuilderV2Core,
     _TraceRootReplayV2,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 
 
 class VoiceCallFilterBuilderV2(ClickHouseFilterBuilderV2):
@@ -71,11 +74,65 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
             ("metadata", "metadata"),
         ]
 
+    def _saved_trace_tags_joined(self) -> bool:
+        """Use saved trace tags only when the feature and table are available."""
+
+        try:
+            return self._saved_trace_tags_join
+        except AttributeError:
+            self._saved_trace_tags_join: bool = saved_tags_joinable()
+            return self._saved_trace_tags_join
+
+    def _trace_tags_select_sql(self) -> str:
+        if not self._saved_trace_tags_joined():
+            return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
+        return (
+            "if(ifNull(saved_trace_tags_id, '') != '', "
+            "ifNull(saved_trace_tags, '[]'), "
+            "ifNull(nullIf(latest_trace_tags, ''), '[]')) AS trace_tags"
+        )
+
+    def _trace_tags_join_sql(self) -> str:
+        ingested_join = f"""
+        LEFT ANY JOIN (
+            SELECT
+                project_id AS trace_tags_project_id,
+                toString(id) AS trace_tags_trace_id,
+                argMax(tags, _version) AS latest_trace_tags,
+                argMax(is_deleted, _version) AS latest_trace_tags_deleted
+            FROM traces
+            PREWHERE {self.project_filter_sql()}
+              AND id IN %(content_trace_ids)s
+            GROUP BY project_id, id
+            HAVING latest_trace_tags_deleted = 0
+        ) AS latest_trace_tags_rows
+          ON latest_physical_roots.project_id = trace_tags_project_id
+         AND latest_physical_roots.trace_id = trace_tags_trace_id
+        """
+        if not self._saved_trace_tags_joined():
+            return ingested_join
+        saved_sql = saved_tags_select_sql(
+            project_predicate=self.project_filter_sql(),
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+            entity_filter=" AND entity_id IN %(content_trace_ids)s",
+        )
+        return f"""{ingested_join}
+        LEFT ANY JOIN (
+            SELECT
+                project_id AS saved_trace_tags_project_id,
+                entity_id AS saved_trace_tags_id,
+                latest_tags AS saved_trace_tags
+            FROM ({saved_sql})
+        ) AS saved_trace_tags_rows
+          ON latest_physical_roots.project_id = saved_trace_tags_project_id
+         AND latest_physical_roots.trace_id = saved_trace_tags_id
+        """
+
     def _root_replay_content_extra_select(self) -> list[str]:
-        return ["root_span_id AS span_id"]
+        return ["root_span_id AS span_id", self._trace_tags_select_sql()]
 
     def _root_replay_content_join_sql(self) -> str:
-        return ""
+        return self._trace_tags_join_sql()
 
 
 class VoiceCallListQueryBuilderV2(V2RewriteMixin, VoiceCallListQueryBuilder):
@@ -364,4 +421,7 @@ class VoiceCallListQueryBuilderV2(V2RewriteMixin, VoiceCallListQueryBuilder):
         )
 
 
-__all__ = ["VoiceCallFilterBuilderV2", "VoiceCallListQueryBuilderV2"]
+__all__ = [
+    "VoiceCallFilterBuilderV2",
+    "VoiceCallListQueryBuilderV2",
+]

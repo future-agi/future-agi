@@ -15,6 +15,7 @@ Two independent passes guard every query:
 
 import re
 from collections import Counter
+from difflib import get_close_matches
 
 import sqlglot
 from sqlglot import exp
@@ -405,7 +406,87 @@ def _check_modifiers(node):
         raise UnsafeQuery(MODIFIER_MESSAGE)
 
 
-def _check_node(node, *, approved_functions=True):
+# SQLGlot normalizes some ClickHouse names (``arrayJoin`` becomes ``EXPLODE``).
+# Match only known spellings when building rejection messages so the caller
+# sees the name they wrote.
+_NORMALIZED_FUNCTION_SPELLINGS = {
+    "explode": ("arrayJoin", "array_join"),
+    "count_distinct": ("countDistinct",),
+}
+# Actionable hints for commonly tried analytical functions outside FUNCTIONS.
+# Every suggested alternative belongs to FUNCTIONS or standard SQL syntax in NODE_NAMES.
+_FUNCTION_HINTS = {
+    "explode": "array expansion is not supported; use has(arr, value), arrayElement(arr, i), mapContains(m, key), or JSONExtract().",
+    "arrayjoin": "array expansion is not supported; use has(arr, value), arrayElement(arr, i), mapContains(m, key), or JSONExtract().",
+    "array_join": "array expansion is not supported; use has(arr, value), arrayElement(arr, i), mapContains(m, key), or JSONExtract().",
+    "countdistinct": "use count(DISTINCT x) or uniqExact(x).",
+    "count_distinct": "use count(DISTINCT x) or uniqExact(x).",
+    "countdistinctif": "use uniqExactIf(x, cond).",
+    "groupuniqarrayarray": "use groupUniqArray(N)(x) with a size bound N <= 1000, or test membership with has(arr, value).",
+    "grouparrayarray": "use groupArray(N)(x) with a size bound N <= 1000.",
+    "arrayexists": "use has(arr, value), or match() / position() on strings.",
+    "arrayfilter": "use has(arr, value), or filter rows in WHERE.",
+    "arraystringconcat": "use concat(), toString(), or JSONExtractString().",
+    "anyif": "use minIf(x, cond), maxIf(x, cond), or filter rows in WHERE with any(x).",
+    "anylastif": "use minIf(x, cond), maxIf(x, cond), or filter rows in WHERE with anyLast(x).",
+    "quantileif": "filter rows in WHERE or a CTE and use quantile(p)(x).",
+    "quantileexactif": "filter rows in WHERE or a CTE and use quantileExact(p)(x).",
+    "quantiletdigestif": "filter rows in WHERE or a CTE and use quantileTDigest(p)(x).",
+    "medianif": "filter rows in WHERE or a CTE and use median(x).",
+    "grouparrayif": "filter rows in WHERE or a CTE and use groupArray(N)(x) with N <= 1000.",
+    "groupuniqarrayif": "filter rows in WHERE or a CTE and use groupUniqArray(N)(x) with N <= 1000.",
+    "mapfilter": "use mapContains(m, key), m[key], mapKeys(m), or mapValues(m).",
+    "uniqexactarray": "array flattening is not supported; use has(arr, value), count(DISTINCT x), or uniqExact(x).",
+    "replaceregexpall": "use replace() or replaceAll(), or match() for regex filtering.",
+    "replaceallregexp": "use replace() or replaceAll(), or match() for regex filtering.",
+}
+
+
+_CANONICAL_AGG_NAMES = {
+    "anylast": "anyLast",
+    "argmin": "argMin",
+    "argmax": "argMax",
+    "uniqexact": "uniqExact",
+    "uniqcombined": "uniqCombined",
+    "quantileexact": "quantileExact",
+    "quantiletdigest": "quantileTDigest",
+    "stddevpop": "stddevPop",
+    "stddevsamp": "stddevSamp",
+    "varpop": "varPop",
+    "varsamp": "varSamp",
+    "avgweighted": "avgWeighted",
+    "grouparray": "groupArray",
+    "groupuniqarray": "groupUniqArray",
+    "topk": "topK",
+}
+
+
+def _display_function_name(name, raw_sql):
+    if raw_sql:
+        for spelling in _NORMALIZED_FUNCTION_SPELLINGS.get(name.lower(), ()):
+            match = re.search(
+                rf"\b({re.escape(spelling)})\s*\(", raw_sql, re.IGNORECASE
+            )
+            if match:
+                return match.group(1)
+    return name
+
+
+def _unapproved_function_message(name, raw_sql):
+    display = _display_function_name(name, raw_sql)
+    lower = name.lower()
+    hint = _FUNCTION_HINTS.get(lower)
+    if hint is None and lower.endswith("if") and lower[:-2] in FUNCTIONS:
+        base_fn = _CANONICAL_AGG_NAMES.get(lower[:-2], name[:-2])
+        hint = (
+            f"filter rows in WHERE or a CTE and use {base_fn}(...); supported -If "
+            "aggregates are countIf, sumIf, avgIf, minIf, maxIf, uniqIf and uniqExactIf."
+        )
+    base = f"Function {display} is not in the approved catalog."
+    return f"{base} Hint: {hint}" if hint else base
+
+
+def _check_node(node, *, approved_functions=True, raw_sql=None):
     """Closed syntax and argument rules shared by validation and verification.
 
     Verification re-parses SQLGlot's own rendering, which may spell an approved
@@ -428,12 +509,11 @@ def _check_node(node, *, approved_functions=True):
         pass
     elif isinstance(node, exp.Func):
         name = _function_name(node)
-        if (
-            name.lower() in TABLE_ARGUMENT_FUNCTIONS
-            or name.lower().startswith(("dict", "joinget"))
-            or (approved_functions and name.lower() not in FUNCTIONS | FUNCTION_ALIASES)
-        ):
+        lower = name.lower()
+        if lower in TABLE_ARGUMENT_FUNCTIONS or lower.startswith(("dict", "joinget")):
             raise UnsafeQuery(f"Function {name} is not in the approved catalog.")
+        if approved_functions and lower not in FUNCTIONS | FUNCTION_ALIASES:
+            raise UnsafeQuery(_unapproved_function_message(name, raw_sql))
     else:
         raise UnsafeQuery(f"SQL construct {type(node).__name__} is not supported.")
     if approved_functions:
@@ -527,7 +607,7 @@ def _analyze(sql: str):
     if len(nodes) > MAX_AST_NODES:
         raise UnsafeQuery("The query is too complex.")
     for node in nodes:
-        _check_node(node)
+        _check_node(node, raw_sql=sql)
     try:
         scopes = list(traverse_scope(tree))
         references = []
@@ -536,7 +616,13 @@ def _analyze(sql: str):
             for _, (node, source) in scope.selected_sources.items():
                 if isinstance(source, exp.Table):
                     if source.name not in COLUMNS:
-                        raise UnsafeQuery(f"Unknown dataset: {source.name}.")
+                        close = get_close_matches(source.name.lower(), COLUMNS)
+                        hint = (
+                            f"Closest valid datasets: {', '.join(close)}."
+                            if close
+                            else f"Valid datasets: {', '.join(COLUMNS)}."
+                        )
+                        raise UnsafeQuery(f"Unknown dataset: {source.name}. {hint}")
                     references.append(source)
                 elif not isinstance(source, QueryScope):
                     raise UnsafeQuery("Unsupported table source.")

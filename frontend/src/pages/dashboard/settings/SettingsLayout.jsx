@@ -16,7 +16,7 @@ import {
 const icon = (name) => (
   <SvgColor
     src={`/assets/icons/settings/${name}.svg`}
-    sx={{ width: "20px", height: "20px" }}
+    sx={{ width: "18px", height: "18px" }}
   />
 );
 

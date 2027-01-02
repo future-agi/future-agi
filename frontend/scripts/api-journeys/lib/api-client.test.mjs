@@ -177,6 +177,62 @@ describe("createApiClient request headers", () => {
     expect(sentValues(init, "Content-Type")).toEqual(["application/json"]);
   });
 
+  it("replaces the context workspace when a request names it in lower case", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.get("/usage/workspace-eval-summary/", {
+      headers: { "x-workspace-id": "ws-lower" },
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-lower"]);
+    expect(sentValues(init, "X-Organization-Id")).toEqual(["org-context"]);
+    expect(sentValues(init, "Authorization")).toEqual([
+      "Bearer synthetic-access",
+    ]);
+  });
+
+  it("replaces context workspace and organization headers regardless of letter case on requests with a body", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.post(
+      "/example/",
+      { name: "example" },
+      {
+        headers: {
+          "x-workspace-id": "ws-lower",
+          "x-organization-id": "org-lower",
+          "content-type": "application/merge-patch+json",
+        },
+      },
+    );
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-lower"]);
+    expect(sentValues(init, "X-Organization-Id")).toEqual(["org-lower"]);
+    expect(sentValues(init, "Content-Type")).toEqual([
+      "application/merge-patch+json",
+    ]);
+    expect(sentValues(init, "Authorization")).toEqual([
+      "Bearer synthetic-access",
+    ]);
+  });
+
+  it("replaces context headers when a request passes mixed-case names", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.get("/usage/workspace-eval-summary/", {
+      headers: {
+        "X-WORKSPACE-ID": "ws-upper",
+        "X-Organization-ID": "org-mixed",
+      },
+    });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-upper"]);
+    expect(sentValues(init, "X-Organization-Id")).toEqual(["org-mixed"]);
+  });
+
   it("sends the context workspace when a request names none of its own", async () => {
     const { client, fetchMock } = contextClient();
 

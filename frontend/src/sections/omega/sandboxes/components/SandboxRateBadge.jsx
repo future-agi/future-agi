@@ -5,7 +5,8 @@ import Typography from "@mui/material/Typography";
 
 import {
   COMPETITOR_SANDBOX_RATES,
-  OMEGA_SANDBOX_RATES,
+  SANDBOX_COMPUTE_TIERS,
+  sandboxRateText,
   compareSandboxRates,
   formatUsd,
   hourlyComputeUsd,
@@ -66,7 +67,11 @@ export default function SandboxRateBadge({
     const fleetHourly = active.reduce(
       (sum, item) =>
         sum +
-        hourlyComputeUsd(item.limits?.cpus ?? 0, item.limits?.memoryMb ?? 0),
+        hourlyComputeUsd(
+          item.limits?.cpus ?? 0,
+          item.limits?.memoryMb ?? 0,
+          item.computeTier,
+        ),
       0,
     );
     const refCompare = compareSandboxRates(2, 4096);
@@ -112,14 +117,17 @@ export default function SandboxRateBadge({
             >
               Transparent per-second compute
             </Typography>
-            <StatusPill tone="neutral">
-              ${OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour}/vCPU-h · $
-              {OMEGA_SANDBOX_RATES.ramUsdPerGibHour}/GiB-h
+            {Object.values(SANDBOX_COMPUTE_TIERS).map((tier) => (
+              <StatusPill key={tier.id} tone="neutral">
+                {tier.label}: {sandboxRateText(tier)}
+              </StatusPill>
+            ))}
+            <StatusPill tone="success">
+              No charge if our system fails
             </StatusPill>
-            <StatusPill tone="success">$0 on failed_infra</StatusPill>
           </Box>
           <Typography typography="s3" color="text.secondary" sx={tabular}>
-            Save {refCompare.savingsVsModalPct}% vs Modal ($
+            Standard (2 vCPU / 4 GiB): Save {refCompare.savingsVsModalPct}% vs Modal ($
             {COMPETITOR_SANDBOX_RATES.modal.cpuUsdPerVcpuHour}/$
             {COMPETITOR_SANDBOX_RATES.modal.ramUsdPerGibHour}) and{" "}
             {refCompare.savingsVsE2bDaytonaPct}% vs E2B &amp; Daytona ($
@@ -147,7 +155,7 @@ export default function SandboxRateBadge({
               data-testid="fleet-hourly-rate"
               sx={tabular}
             >
-              {formatUsd(fleetHourly, { decimals: 3 })}/hr
+              {formatUsd(fleetHourly, { decimals: 4 })}/hr
             </Typography>
           </Box>
           <Box sx={{ textAlign: { xs: "left", sm: "right" } }}>
@@ -217,14 +225,14 @@ export default function SandboxRateBadge({
             data-testid="create-rate-hourly"
             sx={tabular}
           >
-            {formatUsd(cmp.omegaHourly, { decimals: 3 })}/hr
+            Standard: {formatUsd(cmp.omegaHourly, { decimals: 4 })}/hr
           </Typography>
           <Typography typography="s3" color="text.secondary" sx={tabular}>
-            ({cpus} vCPU · {memText} · ${OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour}
-            /vCPU-h, ${OMEGA_SANDBOX_RATES.ramUsdPerGibHour}/GiB-h)
+            {cpus} vCPU · {memText} ·{" "}
+            {sandboxRateText(SANDBOX_COMPUTE_TIERS.standard)}
           </Typography>
         </Box>
-        <StatusPill tone="success">$0 on failed_infra</StatusPill>
+        <StatusPill tone="success">No charge if our system fails</StatusPill>
       </Box>
       <Box
         sx={{
@@ -251,6 +259,13 @@ export default function SandboxRateBadge({
           {formatUsd(cmp.e2bDaytonaHourly, { decimals: 4 })}/hr)
         </Typography>
       </Box>
+      <Typography typography="s3" color="text.secondary" sx={tabular}>
+        Performance:{" "}
+        {formatUsd(hourlyComputeUsd(cpus, memoryMb, "performance"), {
+          decimals: 4,
+        })}
+        /hr · {sandboxRateText(SANDBOX_COMPUTE_TIERS.performance)}
+      </Typography>
     </Box>
   );
 }

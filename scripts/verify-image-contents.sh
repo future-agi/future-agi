@@ -216,7 +216,7 @@ if [[ "$OSS_VARIANT" == standard ]]; then
   check "Has uv (EE and cloud images install on top)" image_test "$OSS_IMAGE" sh -c "command -v uv"
   check "Has git (hosted-harness GitHub sources)" image_test "$OSS_IMAGE" sh -c "git --version"
   check "Has the optional groups of the base dependencies" image_python "$OSS_IMAGE" -c \
-    "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, presidio_analyzer, presidio_anonymizer, en_core_web_sm"
+    "import daytona, e2b, httpx_ws, stripe, flower, vertexai, langchain_community, channels_rabbitmq, claude_agent_sdk, presidio_analyzer, presidio_anonymizer, en_core_web_sm, optuna, gepa"
   check "Has every NLTK package" image_python "$OSS_IMAGE" -c \
     "import nltk; [nltk.data.find(p) for p in ('corpora/omw-1.4/', 'tokenizers/punkt/', 'taggers/averaged_perceptron_tagger/')]"
   check "Keeps every googleapiclient discovery document" image_python "$OSS_IMAGE" -c \
@@ -224,6 +224,18 @@ if [[ "$OSS_VARIANT" == standard ]]; then
 else
   check_absent "No uv in the runtime image" image_test "$OSS_IMAGE" sh -c "command -v uv"
   check_absent "No git in the runtime image" image_test "$OSS_IMAGE" sh -c "command -v git"
+  check "Has prompt optimization packages" image_python "$OSS_IMAGE" -c \
+    "import optuna, gepa"
+  check "Slim runtime refuses git-dependent patching with typed 501 git_unavailable" image_python "$OSS_IMAGE" -c \
+    "import django; django.setup()
+from simulate.services.agent_fix_engine import candidate_patch
+from simulate.services.hosted_harness import HostedHarnessError
+try:
+    candidate_patch({}, {'notes.txt': b'plain text\\n'}, [])
+except HostedHarnessError as exc:
+    assert exc.code == 'git_unavailable' and exc.status_code == 501 and exc.retryable is False, (exc.code, exc.status_code, exc.retryable)
+else:
+    raise AssertionError('expected HostedHarnessError(git_unavailable)')"
 fi
 check "Django boots without cloud-private code" image_python "$OSS_IMAGE" -c "import django; django.setup()"
 check "Django boots as uid 1000 and can write where the app writes" docker run --rm \

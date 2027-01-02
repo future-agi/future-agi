@@ -2,7 +2,6 @@ package contentmod
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -197,8 +196,25 @@ func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64
 func (g *ContentModerationGuardrail) Name() string            { return "content-moderation" }
 func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ContentModerationGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ContentModerationGuardrail) ComputesOnly() bool { return true }
+
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *ContentModerationGuardrail) ChecksMessageTexts() {}
+
 // Check evaluates messages for harmful content.
 func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) *guardrails.CheckResult {
+	if err := ctx.Err(); err != nil {
+		return &guardrails.CheckResult{
+			Pass:    false,
+			Score:   1.0,
+			Message: fmt.Sprintf("content moderation interrupted: %v", err),
+			Err:     err,
+		}
+	}
 	if input == nil {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -224,7 +240,12 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 	for _, cat := range g.categories {
 		select {
 		case <-ctx.Done():
-			return &guardrails.CheckResult{Pass: true}
+			return &guardrails.CheckResult{
+				Pass:    false,
+				Score:   1.0,
+				Message: fmt.Sprintf("content moderation interrupted: %v", ctx.Err()),
+				Err:     ctx.Err(),
+			}
 		default:
 		}
 
@@ -299,38 +320,12 @@ func (g *ContentModerationGuardrail) extractAllText(ctx context.Context, input *
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.ContentText(c.Message.Content); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
 }
 
 // defaultCategories returns keyword/phrase lists for each moderation category.

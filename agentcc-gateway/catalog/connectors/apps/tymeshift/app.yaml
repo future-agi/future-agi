@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tymeshift"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tymeshift"
 description: "Customer service workforce management automating agent forecasting, shift schedules, and adherence."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.tymeshift.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.tymeshift.com/"

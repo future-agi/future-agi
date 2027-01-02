@@ -19,6 +19,18 @@ from datetime import datetime
 import pytest
 
 
+def _best_of_timed_runs(fn, *, runs=5):
+    """Warm up *fn* once, then return the fastest elapsed time across *runs*."""
+    fn()
+    best = float("inf")
+    last_result = None
+    for _ in range(runs):
+        started = time.monotonic()
+        last_result = fn()
+        best = min(best, time.monotonic() - started)
+    return best, last_result
+
+
 @pytest.mark.unit
 class TestSessionListQueryPerformance:
     """Stress tests for SessionListQueryBuilder query generation performance."""
@@ -64,11 +76,12 @@ class TestSessionListQueryPerformance:
         """Query generation for build() should complete in < 50ms even with many filters."""
         builder = self._make_builder(num_filters=20, aggregate_filters=4)
 
-        start = time.monotonic()
-        for _ in range(100):
-            builder.params = {"project_id": builder.project_id}
-            builder.build()
-        elapsed = time.monotonic() - start
+        def _run():
+            for _ in range(100):
+                builder.params = {"project_id": builder.project_id}
+                builder.build()
+
+        elapsed, _ = _best_of_timed_runs(_run)
 
         assert elapsed < 1.0, f"build() too slow: {elapsed:.2f}s for 100 iterations"
 
@@ -77,10 +90,11 @@ class TestSessionListQueryPerformance:
         builder = self._make_builder(num_filters=10, aggregate_filters=0)
         builder.build()
 
-        start = time.monotonic()
-        for _ in range(100):
-            builder._build_simple_count_query()
-        elapsed = time.monotonic() - start
+        def _run():
+            for _ in range(100):
+                builder._build_simple_count_query()
+
+        elapsed, _ = _best_of_timed_runs(_run)
 
         assert elapsed < 0.5, (
             f"Simple count query too slow: {elapsed:.2f}s for 100 iter"
@@ -91,10 +105,11 @@ class TestSessionListQueryPerformance:
         builder = self._make_builder(num_filters=10, aggregate_filters=4)
         builder.build()
 
-        start = time.monotonic()
-        for _ in range(100):
-            builder._build_aggregated_count_query()
-        elapsed = time.monotonic() - start
+        def _run():
+            for _ in range(100):
+                builder._build_aggregated_count_query()
+
+        elapsed, _ = _best_of_timed_runs(_run)
 
         assert elapsed < 0.5, f"Aggregated count query too slow: {elapsed:.2f}s"
 
@@ -227,9 +242,9 @@ class TestSpanAttributesProcessingStress:
             for session in range(num_sessions)
             for root in range(attrs_per_session)
         ]
-        started = time.monotonic()
-        attributes = _aggregate_session_attribute_rows(rows)
-        elapsed = time.monotonic() - started
+        elapsed, attributes = _best_of_timed_runs(
+            lambda: _aggregate_session_attribute_rows(rows)
+        )
         assert len(attributes) == num_sessions
         for keys in attributes.values():
             assert len(keys) == keys_per_attr

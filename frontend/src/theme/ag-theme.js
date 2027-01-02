@@ -1,4 +1,4 @@
-import { themeQuartz, iconSetMaterial } from "ag-grid-enterprise";
+import { themeQuartz, iconSetMaterial } from "ag-grid-community";
 import { dsPalette } from "./ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
 
@@ -21,14 +21,18 @@ function core(mode) {
       browserColorScheme: dark ? "dark" : "light",
       fontFamily: FONT,
       // Design system table: values 12/18, headers 11/500 (label-sm).
-      fontSize: "12px",
+      fontSize: "11px",
+      // Cell padding at 80% of the 8px step.
+      spacing: 6,
+      // Icons and checkboxes at 90%, like the rest of the UI (AG Grid default 16).
+      iconSize: 14,
       foregroundColor: p.text.primary,
       backgroundColor: p.background.paper,
       cellTextColor: p.text.secondary,
       borderColor: p.border.subtle,
       headerBackgroundColor: p.background.paper,
       headerTextColor: p.text.subtitle,
-      headerFontSize: "11px",
+      headerFontSize: "10px",
       headerFontWeight: 500,
       selectedRowBackgroundColor: p.action.selected,
       rowHoverColor: p.action.hover,
@@ -82,11 +86,11 @@ function promptParams(mode) {
     borderColor: p.divider,
     columnBorder: true,
     headerColumnBorder: true,
-    headerFontSize: 11,
+    headerFontSize: 10,
     headerFontWeight: 500,
     wrapperBorderRadius: 0,
     rowHoverColor: "transparent",
-    fontSize: 12,
+    fontSize: 11,
   };
 }
 
@@ -103,7 +107,7 @@ export const AG_THEME_OVERRIDES = {
     wrapperBorderRadius: 0,
   },
   withColumnBorder: { columnBorder: true, headerColumnBorder: true },
-  dataGrid: { columnBorder: true, headerColumnBorder: true, headerHeight: 32 },
+  dataGrid: { columnBorder: true, headerColumnBorder: true, headerHeight: 28 },
   dataGridPadded: {
     columnBorder: true,
     headerColumnBorder: true,

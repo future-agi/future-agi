@@ -1393,6 +1393,10 @@ class CandidateQueries:
         return read.payload
 
     def entity_list(self, reader, case, filters):
+        """Read one list page."""
+        return self._entity_page(reader, case, filters)
+
+    def _entity_page(self, reader, case, filters):
         from django.conf import settings
         from tracer.selectors.trace_filter_reads import read_bounded_filter_page
         from tracer.services.clickhouse.v2.query_builders.trace_list import (

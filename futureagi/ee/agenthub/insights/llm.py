@@ -32,6 +32,10 @@ _DEFAULTS = {
 }
 _SETTINGS = {FAST: "INSIGHTS_FAST_MODEL", THINKING: "INSIGHTS_THINKING_MODEL"}
 _TIMEOUT = 180
+# Room on top of what an answer takes, for a model that thinks before it
+# writes one: its thinking counts against the cap, and a reply cut short is
+# paid for and lost. Room that is not used costs nothing.
+THINKING_TOKENS = 2000
 
 
 # The model gateway or provider refused the call itself (unknown model, refused
@@ -45,6 +49,24 @@ _REFUSED_STATUSES = frozenset({400, 401, 403, 404, 422})
 
 def refused(exc: BaseException | None) -> bool:
     return getattr(exc, "status_code", None) in _REFUSED_STATUSES
+
+
+# Models that answered only once temperature was left out (newer thinking
+# models fix their own sampling). Later calls to them leave it out.
+_NO_TEMPERATURE: set[str] = set()
+_NO_TEMPERATURE_LOCK = threading.Lock()
+# Only these mean the request's parameters were refused. A 401, 403 or 404 is
+# about the credentials, a guardrail or the model, and the call may already
+# have been paid for.
+_PARAMETER_REFUSED_STATUSES = frozenset({400, 422})
+
+
+def refused_temperature(exc: BaseException | None) -> bool:
+    """Whether the provider refused the call because it set temperature."""
+    return (
+        getattr(exc, "status_code", None) in _PARAMETER_REFUSED_STATUSES
+        and "temperature" in str(exc).lower()
+    )
 
 
 # Why no model call can succeed until someone changes the setup, as a run's
@@ -136,10 +158,40 @@ def check_setup() -> None:
     a run asks this before it reads anything, not on every call."""
     if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
         return
-    from ee.licensing.activation_client import get_service_token
+    from ee.licensing.activation_client import ManagedServiceError, get_service_token
 
-    if get_service_token() is None:
+    try:
+        token = get_service_token()
+    except ManagedServiceError as exc:
+        # The service refused this install outright (no Enterprise license,
+        # a license it won't activate): said as such, with its fix and the
+        # LICENSE code, rather than a run failing with no reason given.
+        refused = setup_error(exc, model_for(FAST))
+        if refused is None:
+            raise
+        raise refused from exc
+    if token is None:
         raise InsightModelSetupError(_MANAGED_REFUSALS["ACTIVATION_FAILED"], LICENSE)
+
+
+def setup_refusal() -> InsightModelSetupError | None:
+    """What ``check_setup`` refuses that is known without asking Future AGI's
+    managed service: managed models on an install with no license key, which
+    can never reach them. None when the models are the deployment's own, or
+    a key is set (whether the service accepts it is learnt when a run asks).
+    Cheap and quiet, for a preflight before a run is offered."""
+    if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
+        return None
+    from ee.licensing.activation_client import (
+        ManagedServiceError,
+        require_configured_license_key,
+    )
+
+    try:
+        require_configured_license_key()
+    except ManagedServiceError as exc:
+        return setup_error(exc, model_for(FAST))
+    return None
 
 
 def model_for(tier: str) -> str:
@@ -191,10 +243,10 @@ class Spend:
 def call_cost(
     model: str, gateway_cost: float, prompt_tokens: int, completion_tokens: int
 ) -> float:
-    """What one model call cost: the gateway's figure, else the model's token
-    price. The gateway prices only the models in its catalogue, not the Turing
-    aliases, so a zero falls back to the platform's price list, as Falcon AI's
-    billing does."""
+    """What one model call cost: ``call_llm_raw``'s figure, else the model's
+    token price, both at the prices PLATFORM_AI_PRICES_AT keeps. The gateway
+    prices only the models in its catalogue, not the Turing aliases, so a zero
+    falls back to the platform's price list, as Falcon AI's billing does."""
     if gateway_cost and gateway_cost > 0:
         return float(gateway_cost)
     if not model or not (prompt_tokens or completion_tokens):
@@ -207,8 +259,16 @@ def call_cost(
         priced = calculate_total_cost(
             model,
             {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+            platform=True,
         )
-        return float(priced["total_cost"])
+        raw_total = priced.get("total_cost")
+        if raw_total is None:
+            logger.warning("insight_call_unpriced_ceiling_applied", model=model)
+            return (
+                prompt_tokens * UNPRICED_CEILING[0]
+                + completion_tokens * UNPRICED_CEILING[1]
+            ) / 1_000_000.0
+        return float(raw_total)
     except Exception:
         logger.warning("insight_call_unpriced", model=model, exc_info=True)
         return 0.0
@@ -263,7 +323,12 @@ def usage_cost(
     never priced at $0."""
     known = isinstance(cost_usd, int | float) and not isinstance(cost_usd, bool)
     if known and math.isfinite(cost_usd) and cost_usd > 0:
-        return float(cost_usd), True
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_cost,
+        )
+
+        # The agent passes on what the gateway charged it, at today's price.
+        return platform_model_cost(model, float(cost_usd)), True
     if not (input_tokens or output_tokens or image_parts):
         return 0.0, True
     if _token_price(model) is not None:
@@ -275,20 +340,28 @@ def usage_cost(
 
 
 def parse_json(raw: str):
-    """The first JSON object or array in a model reply, tolerating fences."""
+    """The first JSON object or array in a model reply, tolerating fences and
+    stray closing brackets after it. Anything else after it is refused: the
+    model may have closed the object early and gone on, and what it wrote
+    first would be only part of the answer."""
     text = (raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = text.rstrip("`").strip()
-    starts = [i for i in (text.find("{"), text.find("[")) if i != -1]
-    if not starts:
+    fence = None
+    if not text.startswith(("{", "[")):
+        # A fence around the answer comes before any bracket or starts a line.
+        # One quoted inside a JSON string does neither: its line breaks are
+        # escaped there.
+        fence = re.search(r"\A[^{\[]*?```|^[ \t]*```", text, re.MULTILINE)
+    opening = re.compile(r"[{\[]").search(text, fence.end() if fence else 0)
+    if opening is None:
         raise ValueError("no JSON in reply")
-    start = min(starts)
-    closer = "}" if text[start] == "{" else "]"
-    end = text.rfind(closer)
-    if end <= start:
-        raise ValueError("unterminated JSON in reply")
-    return json.loads(text[start : end + 1])
+    value, stop = json.JSONDecoder().raw_decode(text, opening.start())
+    trailing = text[stop:]
+    if fence:
+        # Prose may follow the closing fence.
+        trailing = trailing.partition("```")[0]
+    if trailing.strip(" \t\r\n]}"):
+        raise ValueError("unexpected trailing output in reply")
+    return value
 
 
 def _managed(model: str) -> bool:
@@ -303,7 +376,7 @@ def _managed(model: str) -> bool:
 
 
 def _complete_managed(
-    messages: list[dict], model: str, max_tokens: int, temperature: float
+    messages: list[dict], model: str, max_tokens: int, temperature: float | None
 ):
     from ee.licensing.managed_ai import (
         chat_completion,
@@ -311,15 +384,10 @@ def _complete_managed(
         response_usage,
     )
 
-    response = chat_completion(
-        {
-            "model": model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        },
-        timeout=_TIMEOUT,
-    )
+    payload = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if temperature is not None:
+        payload["temperature"] = temperature
+    response = chat_completion(payload, timeout=_TIMEOUT)
     if not response.get("choices"):
         # An error body, not a reply: retry it as a provider failure rather
         # than as a reply cut short.
@@ -335,7 +403,11 @@ def _complete_managed(
     return response_content(response), cost, prompt_tokens, completion_tokens
 
 
-def _complete(messages: list[dict], model: str, max_tokens: int, temperature: float):
+def _complete(
+    messages: list[dict], model: str, max_tokens: int, temperature: float | None
+):
+    """One call to ``model``. ``temperature`` None leaves it out of the request
+    to the gateway or the managed service; ``call_llm`` uses its own default."""
     if _managed(model):
         return _complete_managed(messages, model, max_tokens, temperature)
 
@@ -345,13 +417,16 @@ def _complete(messages: list[dict], model: str, max_tokens: int, temperature: fl
         get_gateway_client,
     )
 
+    sampling = {} if temperature is None else {"temperature": temperature}
     client = get_gateway_client()
     if client is None:
+        # call_llm swallows the provider's errors, so no refusal is learned
+        # here and temperature is always set.
         content = call_llm(
             model=model,
             messages=messages,
-            temperature=temperature,
             max_tokens=max_tokens,
+            **sampling,
         )
         if not content:
             raise InsightModelError(
@@ -362,9 +437,9 @@ def _complete(messages: list[dict], model: str, max_tokens: int, temperature: fl
         client,
         model=model,
         messages=messages,
-        temperature=temperature,
         max_tokens=max_tokens,
         timeout=_TIMEOUT,
+        **sampling,
     )
     try:
         content = result.response.choices[0].message.content
@@ -398,10 +473,31 @@ def chat_json(
     last_error: Exception | None = None
     budget = max_tokens
     for attempt in range(attempts):
+        sent = None if model in _NO_TEMPERATURE else temperature
         try:
-            content, cost, prompt_tokens, completion_tokens = _complete(
-                messages, model, budget, temperature
-            )
+            try:
+                content, cost, prompt_tokens, completion_tokens = _complete(
+                    messages, model, budget, sent
+                )
+            except Exception as exc:
+                if sent is None or not refused_temperature(exc):
+                    raise
+                # The model may set its own sampling: ask again without it, once.
+                content, cost, prompt_tokens, completion_tokens = _complete(
+                    messages, model, budget, None
+                )
+                # Only a call that worked without it shows that temperature was
+                # the problem: leave it out of this model's later calls.
+                with _NO_TEMPERATURE_LOCK:
+                    first = model not in _NO_TEMPERATURE
+                    _NO_TEMPERATURE.add(model)
+                if first:
+                    # Once per model and process, with the provider's words.
+                    logger.warning(
+                        "insight_model_refused_temperature",
+                        model=model,
+                        error=str(exc)[:300],
+                    )
             # A reply that isn't JSON was still paid for.
             if spend is not None:
                 spend.add(cost, prompt_tokens, completion_tokens)

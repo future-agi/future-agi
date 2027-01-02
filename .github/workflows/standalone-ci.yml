@@ -52,15 +52,11 @@ on:
     paths:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
-      - "deploy/helm/futureagi/**"
+      - "deploy/**"
       - "scripts/update_rehearsal_milestone.py"
       - "scripts/update_rehearsal_shipping.py"
       - ".github/workflows/update-real-boot-smoke.yml"
-      - "deploy/standalone/**"
-      - "deploy/tests/**"
-      - "bin/install*"
-      - "bin/lib/**"
-      - "bin/dev"
+      - "bin/**"
       - ".env.example"
       - "futureagi/**"
       - "frontend/Dockerfile"
@@ -75,10 +71,16 @@ on:
       - "scripts/test_install_smoke.py"
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
-  # Weekly upgrade check (Monday) + nightly default Standalone compose smoke.
+  # Weekly upgrade check (Mondays 01:53 UTC) + nightly default Standalone
+  # compose smoke (04:23 UTC). The upgrade starts 90 minutes before
+  # update-ci.yml's daily 03:23 nightly (two long rehearsals), not at the same
+  # minute. Only the starts are apart: a run near the job's 120-minute cap can
+  # still overlap e2e-ci.yml's 02:37 nightly and that 03:23 one. The upgrade
+  # and smoke job ifs compare these exact strings: change them together.
   schedule:
-    - cron: "23 3 * * 1"
+    - cron: "53 1 * * 1"
     - cron: "23 4 * * *"
 
 permissions:
@@ -107,6 +109,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       install: ${{ steps.filter.outputs.install || steps.always.outputs.install }}
+      setup: ${{ steps.filter.outputs.setup }}
+      selfhost: ${{ steps.filter.outputs.selfhost || steps.always.outputs.selfhost }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
       distributed_cdc: ${{ steps.filter.outputs.distributed_cdc }}
       arches: ${{ steps.arches.outputs.arches }}
@@ -119,6 +123,10 @@ jobs:
           # Pushes compare with the branch before the push; PRs with their base.
           base: ${{ github.event_name == 'push' && github.ref_name || '' }}
           filters: |
+            setup:
+              - 'deploy/setup.sh'
+              - 'deploy/update/checkout_env.py'
+              - 'deploy/update/envfile.py'
             install:
               - 'docker-compose.yml'
               - 'deploy/standalone/**'
@@ -138,6 +146,31 @@ jobs:
               - 'scripts/test_install_smoke.py'
               - 'scripts/reclaim-runner-disk.sh'
               - '.github/workflows/standalone-ci.yml'
+              - '.github/actions/pull-pinned-buildkit/**'
+            selfhost:
+              - 'deploy/**'
+              - 'bin/**'
+              - 'docker-compose*.yml'
+              - '.env.example'
+              # What else these tests read.
+              - '.github/workflows/*-ci.yml'
+              - '.github/workflows/secret-scan.yml'
+              - '.release-please-manifest.json'
+              - 'Dockerfile*'
+              - 'agentcc-gateway/internal/config/admin_token.go'
+              - 'e2e/stack/backend/**'
+              - 'e2e/stack/docker-compose.e2e.yml'
+              - 'frontend/Dockerfile'
+              - 'frontend/docker-entrypoint.sh'
+              - 'frontend/nginx.conf'
+              - 'futureagi/.env.example'
+              - 'futureagi/agentcc/admin_token.py'
+              - 'futureagi/docker-compose*.yml'
+              - 'futureagi/tracer/sql_workbench/**'
+              - 'release-please-config.json'
+              - 'scripts/deploy-dev-spa-router.py'
+              - 'services/omega-gateway/**'
+              - 'slots/compose/**'
             distributed_cdc:
               - 'docker-compose.distributed.yml'
               - 'bin/install'
@@ -157,6 +190,7 @@ jobs:
               - 'scripts/test-assert-oss-trials.sh'
               - '.github/workflows/standalone-ci.yml'
             telemetry:
+              - 'README.md'
               - 'docker-compose.distributed.yml'
               - 'deploy/helm/futureagi/**'
               - 'scripts/update_rehearsal_milestone.py'
@@ -178,7 +212,7 @@ jobs:
               - '.github/workflows/standalone-ci.yml'
       - id: always
         if: github.event_name == 'workflow_dispatch'
-        run: echo "install=true" >> "$GITHUB_OUTPUT"
+        run: printf '%s\n' install=true selfhost=true >> "$GITHUB_OUTPUT"
       - id: arches
         env:
           ARM64: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.arm64 == 'true' }}
@@ -203,7 +237,7 @@ jobs:
   standalone-unit:
     name: standalone bootstrap unit tests
     needs: changes
-    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true'
+    if: needs.changes.outputs.install == 'true' || needs.changes.outputs.telemetry == 'true' || needs.changes.outputs.setup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -219,13 +253,40 @@ jobs:
           helm: "4"
       - name: Render CI telemetry settings (Compose and Helm, no stack start)
         run: |
-          python -m pip install PyYAML==6.0.3
+          # minio as in futureagi/uv.lock: the object store migration reads its answers.
+          python -m pip install PyYAML==6.0.3 minio==7.2.20
           python -m unittest deploy.tests.test_e2e_telemetry_env -v
+      - name: README telemetry paragraph matches deployment telemetry code
+        run: python -m unittest deploy.tests.test_readme_telemetry -v
       - name: deploy/tests (standalone bootstrap, first run, production setup) and install-smoke.sh
         run: |
           python -m unittest discover -s deploy/tests -p 'test_standalone_*.py' -v
           python -m unittest discover -s deploy/tests -p 'test_production_setup.py' -v
           python -m unittest discover -s scripts -p 'test_install_smoke.py' -v
+
+  # The tests of the installer, the compose files, the chart and the updater
+  # that no other workflow runs (deploy/tests/run_selfhost_tests.py picks
+  # them). They render and call the scripts: no image, no container, no stack.
+  selfhost-tests:
+    name: self-hosted install tests
+    needs: changes
+    if: needs.changes.outputs.selfhost == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-helm-tools
+        with:
+          helm: "4"
+      - name: deploy/tests/run_selfhost_tests.py
+        run: |
+          python -m pip install --quiet -r deploy/tests/selfhost-requirements.txt
+          python deploy/tests/run_selfhost_tests.py
 
   standalone-install:
     name: standalone install (${{ matrix.arch }})
@@ -532,6 +593,18 @@ jobs:
           fi
           pass "every supervised program is running"
 
+          # A restarted gateway answers 503 with Retry-After while it loads
+          # its connector catalog, never a connection reset, and is ready
+          # within the budget (OME-1643). Ready takes the catalog load plus
+          # 5 s of delegated-nonce warm-up: 16-18 s on a loaded 2-4 CPU VM.
+          # The restart is a SIGTERM from uid 10001: docker compose exec runs
+          # as user 0 without CAP_KILL, so uid 10001 signals its own gateway
+          # process (install-smoke.sh).
+          why=$(smoke_restart_gateway 60 2>&1) || fail "$why"
+          pass "$why"
+          why=$(smoke_gateway_startup_budget "http://127.0.0.1:8090" 30 2>&1) || fail "$why"
+          pass "gateway restart: $why"
+
           token=$(smoke_sign_in) || fail "sign-in as $FAGI_ADMIN_EMAIL (POST /accounts/token/)"
           pass "sign-in with the account ./bin/install created"
 
@@ -680,7 +753,7 @@ jobs:
     # The label is read from the event: a re-run keeps the labels of the run
     # it repeats.
     if: >-
-      ((github.event_name == 'schedule' && github.event.schedule == '23 3 * * 1') || github.event_name == 'workflow_dispatch'
+      ((github.event_name == 'schedule' && github.event.schedule == '53 1 * * 1') || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check')))
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
@@ -894,6 +967,11 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
+          # The code executor starts under this profile, which ./bin/install
+          # loads too. Releases up to v1.68 have no such step.
+          if [ -f bin/lib/sandbox-profile.sh ]; then
+            sudo bash bin/lib/sandbox-profile.sh --no-recreate
+          fi
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
           # A fresh install migrates an empty database first; give it the
           # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).

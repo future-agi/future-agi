@@ -73,6 +73,10 @@ type Router struct {
 	// Inspection registrations and optional dispatch wrapper.
 	registrations map[string]RouteInspection
 	dispatch      func(http.ResponseWriter, *http.Request, RouteInspection, http.HandlerFunc)
+
+	// adminTarget, when set during route registration, redirects /-/ admin
+	// routes to the dedicated admin listener's router.
+	adminTarget *Router
 }
 
 // NewRouter creates a new router.
@@ -121,6 +125,10 @@ func (rt *Router) handleEscapedParam(method, pattern, param string, handler http
 func (rt *Router) handleInspected(method, pattern, escapedParam string, handler http.HandlerFunc, registration RouteInspection) {
 	method = strings.ToUpper(method)
 	pattern = httppath.Canonical(pattern)
+	if rt.adminTarget != nil && strings.HasPrefix(pattern, "/-/") {
+		rt.adminTarget.handleInspected(method, pattern, escapedParam, handler, registration)
+		return
+	}
 	registration.Method, registration.Pattern = method, pattern
 	if registration.Contract.Operation == "" {
 		registration.Contract.Operation = method + " " + pattern
@@ -137,6 +145,8 @@ func (rt *Router) handleInspected(method, pattern, escapedParam string, handler 
 	rt.registrations[method+" "+pattern] = registration
 	original := handler
 	wrapped := func(w http.ResponseWriter, r *http.Request) {
+		// Trace spans name the matched route (http.route), never the raw path.
+		r = r.WithContext(models.WithHTTPRoute(r.Context(), method, pattern))
 		if rt.dispatch == nil {
 			original(w, r)
 			return

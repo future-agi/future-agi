@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import * as zod from "zod";
 import type { ZodTypeAny } from "zod";
 
 import {
@@ -58,10 +57,8 @@ const datasetsPage = {
 };
 
 // get-dataset-table, as the e2e stack answers it: each row holds one cell per
-// column id. A plain text column has is_frozen, source_id and average_score
-// null, which the generated schema does not allow yet (on dev already,
-// TH-11440), so only what the panels read is parsed: a column's id, name and
-// data type, the row ids and the page counts.
+// column id, and a plain text column carries null for is_frozen, source_id,
+// and average_score.
 const tablePage = {
   status: true,
   result: {
@@ -125,19 +122,6 @@ const tablePage = {
     synthetic_regenerate: false,
   },
 };
-const tableSchema = ModelHubDevelopsGetDatasetTableListResponse.shape.result;
-// What the dataset panel reads of a table page.
-const TableRead = zod.object({
-  result: tableSchema.pick({ metadata: true, table: true }).extend({
-    column_config: zod.array(
-      tableSchema.shape.column_config.element.pick({
-        id: true,
-        name: true,
-        data_type: true,
-      }),
-    ),
-  }),
-});
 
 const uploadStarted = {
   status: true,
@@ -152,10 +136,8 @@ const uploadStarted = {
   },
 };
 
-// dataset-creation-progress, as the e2e stack answers a finished upload: the
-// times it never reached and the error are null, which the generated schema
-// does not allow yet (TH-11440). The panel reads the three states, and the
-// error once it failed.
+// dataset-creation-progress, as the e2e stack answers a finished upload:
+// unreached lifecycle timestamps and error_message are null.
 const uploadDone = {
   status: true,
   result: {
@@ -187,19 +169,6 @@ const uploadFailed = {
     error_message: "The file has no rows.",
   },
 };
-const progressSchema =
-  ModelHubDevelopsDatasetCreationProgressReadResponse.shape.result;
-const ProgressRead = zod.object({
-  result: progressSchema.pick({
-    dataset_id: true,
-    is_processing: true,
-    is_completed: true,
-    is_failed: true,
-  }),
-});
-const ProgressFailedRead = zod.object({
-  result: progressSchema.pick({ error_message: true }),
-});
 
 const part = (status = "missing") => ({ status, reason: "" });
 
@@ -346,11 +315,14 @@ describe("the dataset panel's reads match the contract", () => {
   });
 
   it("get-dataset-table: the columns, the rows and the counts the picker pages by", () => {
-    const page = parse(TableRead, tablePage);
+    const page = parse(ModelHubDevelopsGetDatasetTableListResponse, tablePage);
     expect(page.result.column_config[0]).toMatchObject({
       id: COLUMN,
       name: "message",
       data_type: "text",
+      is_frozen: null,
+      source_id: null,
+      average_score: null,
     });
     expect(page.result.table[0].row_id).toBe(ROW);
     expect(page.result.metadata).toMatchObject({
@@ -368,16 +340,24 @@ describe("the upload panel's file reads match the contract", () => {
       uploadStarted,
     );
     expect(started.result.dataset_id).toBe(DATASET);
-    expect(parse(ProgressRead, uploadDone).result).toEqual({
+    expect(
+      parse(ModelHubDevelopsDatasetCreationProgressReadResponse, uploadDone)
+        .result,
+    ).toMatchObject({
       dataset_id: DATASET,
       is_processing: false,
       is_completed: true,
       is_failed: false,
+      failed_at: null,
+      error_message: null,
     });
-    expect(parse(ProgressRead, uploadFailed).result.is_failed).toBe(true);
-    expect(parse(ProgressFailedRead, uploadFailed).result.error_message).toBe(
-      "The file has no rows.",
+    const failed = parse(
+      ModelHubDevelopsDatasetCreationProgressReadResponse,
+      uploadFailed,
     );
+    expect(failed.result.is_failed).toBe(true);
+    expect(failed.result.completed_at).toBeNull();
+    expect(failed.result.error_message).toBe("The file has no rows.");
   });
 });
 

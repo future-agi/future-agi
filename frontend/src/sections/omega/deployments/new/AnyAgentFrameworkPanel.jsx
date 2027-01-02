@@ -1,47 +1,92 @@
-import React, { useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
-import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-const FRAMEWORKS = [
-  { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-js", label: "LangGraph (JS/TS)", runtime: "Node 22", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "crewai", label: "CrewAI", runtime: "Python 3.12", badge: "CR", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "openai-agents", label: "OpenAI Agents SDK", runtime: "Python / TS", badge: "OA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "claude-agent-sdk", label: "Anthropic Agent SDK", runtime: "Python / TS", badge: "AN", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mastra", label: "Mastra", runtime: "Node 22", badge: "MS", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "pydantic-ai", label: "PydanticAI", runtime: "Python 3.12", badge: "PA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "google-adk", label: "Google ADK", runtime: "Python 3.12", badge: "AD", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "autogen-agentchat", label: "AutoGen", runtime: "Python 3.12", badge: "AG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "strands-agents", label: "Strands Agents", runtime: "Python 3.12", badge: "ST", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mcp-server", label: "MCP Server", runtime: "Node / Python", badge: "MC", protocols: ["/mcp", "/health"] },
-  { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"] },
+import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+
+import { buildStepsOf } from "../lib/bundle";
+import { TRACES_NOT_SENT } from "../lib/observeState";
+import {
+  pythonIsMissing,
+  startCommandOf,
+  startsWithPython,
+} from "../lib/pythonAgent";
+
+/**
+ * What the engine builds: a project with omega.studio.json, omega.workflow.json
+ * or omega.agent.json, and a langgraph.json whose graphs are JS or TS (EE
+ * pipeline/bundle.ts and pipeline/langgraph-project.ts). It refuses every other
+ * project, so the page offers no other. LangGraph shows only once its part is
+ * released (shell/rollout.js), as in the page's own description.
+ */
+const PROJECTS = [
+  {
+    id: "omega",
+    label: "Omega",
+    article: "an",
+    runtime: "Node 22",
+    badge: "OM",
+    file: "omega.studio.json",
+  },
+  {
+    id: "langgraph-js",
+    label: "LangGraph (JS/TS)",
+    article: "a",
+    runtime: "Node 22",
+    badge: "LG",
+    file: "langgraph.json",
+  },
 ];
 
-export const TIER_ROWS = [
-  { tier: "Developer", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
-  { tier: "Team", runMax: "8 hr", conc: "100", replicas: "0→10", pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" },
-  { tier: "Business", runMax: "24 hr", conc: "500", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
-  { tier: "Enterprise", runMax: "Unlimited", conc: "5,000+", replicas: "2→250+", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
-];
+const TIER_ORDER = ["developer", "team", "business", "enterprise"];
 
-const PLATFORM_CAPABILITIES = [
-  { id: "managedMemory", label: "Managed Memory (OMEGA_MEMORY_URL)", note: "Plan / post-deploy" },
-  { id: "managedPostgres", label: "Managed Postgres + PgBouncer (DATABASE_URL)", note: "Plan / post-deploy" },
-  { id: "managedRedis", label: "Managed Redis / KV (REDIS_URL)", note: "Plan / post-deploy" },
-  { id: "managedObjectStore", label: "Object Storage & Volumes (OMEGA_STORAGE_URL)", note: "Plan / post-deploy" },
-  { id: "evalCanaryGate", label: "Eval-Gated Canary & Auto-Rollback", note: "Post-deploy" },
-  { id: "aiGatewayCap", label: "AI Gateway (0% BYOK) + Budget Cap", note: "Workspace policy" },
-  { id: "virtualMcp", label: "Virtual MCP + Connectors (/mcp & /a2a)", note: "Built-in" },
-  { id: "warmSandboxPool", label: "Attached Warm Sandbox Pool", note: "Plan / post-deploy" },
-];
+function formatTierRunMax(hours) {
+  return hours === "unlimited" ? "Unlimited" : `${hours} hr`;
+}
 
+function formatTierConcurrency(count, tierKey) {
+  const formatted = Number(count).toLocaleString("en-US");
+  return tierKey === "enterprise" ? `${formatted}+` : formatted;
+}
+
+export const TIER_ROWS = Object.freeze(
+  TIER_ORDER.map((key) => {
+    const limits = DEPLOYMENT_TIER_LIMITS[key];
+    return Object.freeze({
+      tier: limits.label,
+      runMax: formatTierRunMax(limits.maxRunDurationHours),
+      conc: formatTierConcurrency(limits.maxConcurrentRuns, key),
+      replicas: `${limits.minReplicas}→${limits.maxReplicas}`,
+    });
+  }),
+);
+
+const parsed = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+const isStudioProject = (text) =>
+  /omega\.(?:studio|workflow|agent)\.json/.test(text) ||
+  parsed(text)?.entries?.[0]?.id !== undefined ||
+  startCommandOf(parsed(text)).length > 0;
+
+const isDockerfile = (text) =>
+  /^(?:(?:#|ARG\s)[^\n]*\n\s*)*FROM\s+\S/i.test(text);
+
+/**
+ * What a pasted text says about the project, or null for no text. Only a
+ * project file settles it: a package that a project depends on does not.
+ */
 export function detectFromInput(text) {
   const trimmed = String(text || "").trim();
   if (!trimmed) return null;
@@ -50,76 +95,112 @@ export function detectFromInput(text) {
     const hasJsEntry = /\.(?:m?js|cjs|m?ts|cts)(?:["':\s,}\]]|$)/.test(lower);
     const hasPyEntry = /\.py(?:["':\s,}\]]|$)/.test(lower);
     if (hasJsEntry && !hasPyEntry) {
-      return { id: "langgraph-js", evidence: "langgraph.json JS/TS graph entry" };
+      return {
+        id: "langgraph-js",
+        evidence: "langgraph.json JS/TS graph entry",
+      };
     }
     if (hasPyEntry && !hasJsEntry) {
-      return { id: "langgraph-py", evidence: "langgraph.json Python graph entry" };
+      return {
+        id: "langgraph-py",
+        evidence: "langgraph.json Python graph entry",
+      };
     }
     return {
       id: null,
       needsMoreInfo: true,
       evidence:
         hasPyEntry && hasJsEntry
-          ? "Mixed Python and JS/TS graph entries in langgraph.json — select the target runtime below"
-          : "Need more info: paste graph entries (.py or .ts/.js) or select a LangGraph runtime below",
+          ? "Mixed Python and JS/TS graphs in langgraph.json: only JavaScript and TypeScript graphs are built."
+          : "Need more info: paste the graph entries too (.py or .ts/.js).",
     };
   }
-  if (lower.includes("crewai")) return { id: "crewai", evidence: "crewai package dependency" };
-  if (lower.includes("openai-agents")) return { id: "openai-agents", evidence: "openai-agents dependency" };
-  if (lower.includes("@mastra/core")) return { id: "mastra", evidence: "@mastra/core dependency" };
-  if (lower.includes("pydantic-ai")) return { id: "pydantic-ai", evidence: "pydantic-ai dependency" };
-  if (lower.includes("google-adk")) return { id: "google-adk", evidence: "google-adk dependency" };
-  if (lower.includes("autogen")) return { id: "autogen-agentchat", evidence: "autogen-agentchat dependency" };
-  if (lower.includes("@modelcontextprotocol/sdk") || lower.includes("fastmcp")) {
-    return { id: "mcp-server", evidence: "MCP server SDK detected" };
+  if (isStudioProject(trimmed)) {
+    const project = parsed(trimmed);
+    return {
+      id: "omega",
+      evidence: "omega.studio.json manifest",
+      // Of the project's other files nothing is known here.
+      ...(startsWithPython(project, () => undefined)
+        ? {
+            python: true,
+            buildSteps: buildStepsOf(() => new TextEncoder().encode(trimmed)),
+          }
+        : {}),
+    };
   }
-  if (lower.includes("from ") && lower.includes("dockerfile")) {
-    return { id: "custom-http", evidence: "Dockerfile container build" };
-  }
-  if (lower.includes("omega.studio.json")) return { id: "omega", evidence: "omega.studio.json manifest" };
-  if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed)) {
+  if (/^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s#?]+/i.test(trimmed))
     return {
       id: null,
       needsMoreInfo: true,
-      evidence:
-        "Need more info: paste manifest contents (langgraph.json, pyproject.toml, package.json, or Dockerfile) or select a framework below",
+      evidence: "Need more info: paste the contents of the project file.",
     };
-  }
-  return null;
+  return {
+    id: null,
+    evidence: isDockerfile(trimmed) ? "A Dockerfile is not used here." : null,
+  };
 }
 
-/**
- * Universal "Deploy ANY AI Agent" Preflight Panel:
- * - Zero-config repo/manifest auto-detection with evidence banner
- * - Equal-weight monochrome 13-framework grid
- * - Full-stack stateful production add-ons (Managed Memory, Postgres/PgBouncer, Redis, Object Storage,
- *   traceAI OTLP, Eval-Gated Canary, AI Gateway 0% BYOK cap, Virtual MCP, Warm Sandbox Pool)
- * - Concrete Production Tier Limits comparison table
- */
+/** The answer to a pasted text, as plain facts: { severity, text }. */
+function answerTo(detected, offered, langgraphReleased, server) {
+  if (pythonIsMissing(detected, server))
+    return {
+      severity: "warning",
+      text: "This project's agent is started with Python, and agents on this server have only Node.js. A deploy of it will be refused, unless the project brings its own Python, for example in .venv.",
+    };
+  const project = offered.find(({ id }) => id === detected.id);
+  if (project)
+    return {
+      severity: "success",
+      text: `This is ${project.article} ${project.label} project file. To deploy the project, choose its folder or a .tar.gz of it.`,
+    };
+  if (detected.id === "langgraph-py")
+    return {
+      severity: "warning",
+      text: langgraphReleased
+        ? "LangGraph (Python): this server builds JavaScript and TypeScript graphs only."
+        : "This server builds Omega projects only.",
+    };
+  if (detected.needsMoreInfo)
+    return { severity: "info", text: detected.evidence };
+  const files = langgraphReleased
+    ? "omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json"
+    : "omega.studio.json, omega.workflow.json or omega.agent.json";
+  const needed = `A project deploys when it has ${files} at its top level.`;
+  const first = detected.id === null ? detected.evidence : null;
+  return { severity: "info", text: first ? `${first} ${needed}` : needed };
+}
+
+/** What can be deployed, and a box that checks a pasted project file. */
 export default function AnyAgentFrameworkPanel({
-  selectedFramework: controlledFramework,
-  onSelectFramework,
   tracingEnabled: controlledTracing,
   onToggleTracing,
+  tracesSent,
+  tracingSavedOn = false,
+  installsPackages,
+  hasPython,
   cliReleased = false,
+  langgraphReleased = false,
 }) {
-  const [internalFramework, setInternalFramework] = useState("omega");
-  const selectedFramework = controlledFramework || internalFramework;
+  const notSentId = useId();
   const [detectInput, setDetectInput] = useState("");
   const [showLimits, setShowLimits] = useState(false);
   const [internalTracing, setInternalTracing] = useState(false);
   const tracingEnabled =
-    typeof controlledTracing === "boolean" ? controlledTracing : internalTracing;
+    typeof controlledTracing === "boolean"
+      ? controlledTracing
+      : internalTracing;
 
   const detected = useMemo(() => detectFromInput(detectInput), [detectInput]);
-  const activeFrameworkId = detected?.id || selectedFramework;
-  const activeFramework =
-    FRAMEWORKS.find((fw) => fw.id === activeFrameworkId) || FRAMEWORKS[0];
-
-  const handleChoose = (id) => {
-    setInternalFramework(id);
-    if (onSelectFramework) onSelectFramework(id);
-  };
+  const offered = PROJECTS.filter(
+    ({ id }) => id !== "langgraph-js" || langgraphReleased,
+  );
+  const answer =
+    detected &&
+    answerTo(detected, offered, langgraphReleased, {
+      hasPython,
+      installsPackages,
+    });
 
   const handleTracingChange = (checked) => {
     setInternalTracing(checked);
@@ -138,7 +219,6 @@ export default function AnyAgentFrameworkPanel({
         overflow: "hidden",
       }}
     >
-      {/* Header + Auto-Detect Bar */}
       <Box
         sx={{
           p: 2,
@@ -160,11 +240,33 @@ export default function AnyAgentFrameworkPanel({
         >
           <Box>
             <Typography typography="h5" fontWeight={600}>
-              Deploy any AI agent
+              What you can deploy
             </Typography>
             <Typography typography="s2" color="text.secondary">
-              Zero-config auto-detection for 13 frameworks with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
+              A project folder with its project file at the top level. Paste a
+              project file to check it first.
             </Typography>
+            {installsPackages === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-packages-note"
+              >
+                This server adds no packages to a project: one whose
+                package.json names some that it needs cannot be deployed here.
+              </Typography>
+            )}
+            {hasPython === false && (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                data-testid="no-python-note"
+              >
+                Agents here run on Node.js: a project whose agent is started
+                with Python cannot be deployed here, unless it brings its own
+                Python.
+              </Typography>
+            )}
           </Box>
           {cliReleased && (
             <Typography
@@ -172,168 +274,110 @@ export default function AnyAgentFrameworkPanel({
               color="text.secondary"
               sx={{ fontFamily: "monospace" }}
             >
-              omega deploy --project .
+              omega deploy --platform
             </Typography>
           )}
         </Box>
 
-        <Box>
-          <TextField
-            fullWidth
-            size="small"
-            placeholder="Paste GitHub URL, langgraph.json, pyproject.toml, package.json, or Dockerfile to auto-detect..."
-            value={detectInput}
-            onChange={(e) => setDetectInput(e.target.value)}
-            inputProps={{ "data-testid": "any-agent-detect-input" }}
-          />
-        </Box>
+        <TextField
+          fullWidth
+          multiline
+          maxRows={6}
+          size="small"
+          placeholder={`Paste ${offered.map(({ file }) => file).join(" or ")}`}
+          value={detectInput}
+          onChange={(e) => setDetectInput(e.target.value)}
+          inputProps={{
+            "aria-label": "Project file to check",
+            "data-testid": "any-agent-detect-input",
+          }}
+        />
 
-        {detected?.needsMoreInfo && (
-          <Box
-            data-testid="any-agent-detect-needs-info"
-            sx={{
-              px: 1.5,
-              py: 0.75,
-              border: "1px solid",
-              borderColor: "warning.main",
-              borderRadius: 1,
-              bgcolor: "background.default",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 1,
-            }}
+        {answer && (
+          <Alert
+            severity={answer.severity}
+            data-testid={
+              answer.severity === "info"
+                ? "any-agent-detect-needs-info"
+                : "any-agent-detect-evidence"
+            }
           >
-            <Typography typography="s2" fontWeight={600} color="warning.main">
-              Need more info to auto-detect runtime
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              {detected.evidence}
-            </Typography>
-          </Box>
-        )}
-
-        {detected?.id && (
-          <Box
-            data-testid="any-agent-detect-evidence"
-            sx={{
-              px: 1.5,
-              py: 0.75,
-              border: "1px solid",
-              borderColor: "success.main",
-              borderRadius: 1,
-              bgcolor: "background.default",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 1,
-            }}
-          >
-            <Typography typography="s2" fontWeight={600} color="success.main">
-              Auto-detected: {activeFramework.label} ({activeFramework.runtime})
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              Evidence: {detected.evidence} · Surfaces: {activeFramework.protocols.join(", ")}
-            </Typography>
-          </Box>
+            {answer.text}
+          </Alert>
         )}
       </Box>
 
-      {/* Equal-weight monochrome 13-framework grid */}
-      <Box sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Typography typography="s2" fontWeight={600} sx={{ mb: 1.25 }}>
-          Supported runtimes & frameworks (13)
-        </Typography>
+      <Box
+        sx={{
+          p: 2,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.25,
+        }}
+      >
         <Box
           sx={{
             display: "grid",
             gridTemplateColumns: {
-              xs: "repeat(2, minmax(0, 1fr))",
-              sm: "repeat(3, minmax(0, 1fr))",
-              md: "repeat(4, minmax(0, 1fr))",
+              xs: "minmax(0, 1fr)",
+              sm: "repeat(2, minmax(0, 1fr))",
             },
             gap: 1,
           }}
         >
-          {FRAMEWORKS.map((fw) => {
-            const isSelected = fw.id === activeFrameworkId;
-            return (
+          {offered.map((fw) => (
+            <Box
+              key={fw.id}
+              data-testid={`framework-tile-${fw.id}`}
+              sx={{
+                p: 1.25,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+                bgcolor: "background.default",
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                minWidth: 0,
+              }}
+            >
               <Box
-                key={fw.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => handleChoose(fw.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleChoose(fw.id);
-                  }
-                }}
-                data-testid={`framework-tile-${fw.id}`}
+                component="span"
+                aria-hidden="true"
                 sx={{
-                  p: 1.25,
-                  cursor: "pointer",
+                  width: 24,
+                  height: 24,
+                  flexShrink: 0,
+                  borderRadius: 0.75,
                   border: "1px solid",
-                  borderColor: isSelected ? "text.primary" : "divider",
-                  borderRadius: 1,
-                  bgcolor: isSelected ? "action.selected" : "background.default",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 0.5,
+                  borderColor: "divider",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontFamily: "monospace",
+                  fontSize: 10,
+                  fontWeight: 600,
+                  color: "text.primary",
+                  bgcolor: "background.paper",
                 }}
               >
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 0.75,
-                  }}
-                >
-                  <Box
-                    component="span"
-                    sx={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 0.75,
-                      border: "1px solid",
-                      borderColor: "divider",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontFamily: "monospace",
-                      fontSize: 11,
-                      fontWeight: 600,
-                      color: "text.primary",
-                      bgcolor: "background.paper",
-                    }}
-                  >
-                    {fw.badge}
-                  </Box>
-                  <Typography typography="s3" color="text.secondary" noWrap>
-                    {fw.runtime}
-                  </Typography>
-                </Box>
-                <Typography typography="s2" fontWeight={isSelected ? 600 : 500} noWrap>
+                {fw.badge}
+              </Box>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography typography="s2" fontWeight={600} noWrap>
                   {fw.label}
                 </Typography>
-                <Typography
-                  typography="s3"
-                  color="text.secondary"
-                  sx={{ fontFamily: "monospace" }}
-                  noWrap
-                >
-                  {fw.protocols.join(" · ")}
+                <Typography typography="s3" color="text.secondary" noWrap>
+                  {fw.runtime} · {fw.file}
                 </Typography>
               </Box>
-            );
-          })}
+            </Box>
+          ))}
         </Box>
       </Box>
 
-      {/* Deployment Draft Option + Informational Platform Capabilities */}
       <Box sx={{ p: 2 }}>
         <Box
           sx={{
@@ -342,17 +386,26 @@ export default function AnyAgentFrameworkPanel({
             justifyContent: "space-between",
             flexWrap: "wrap",
             gap: 1,
-            mb: 1,
           }}
         >
-          <Box>
-            <Typography typography="s2" fontWeight={600}>
-              Observability &amp; platform capabilities
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              Tracing syncs directly with Settings and Review. Managed add-ons below are informational and configured by workspace plan or post-deploy.
-            </Typography>
-          </Box>
+          <FormControlLabel
+            control={
+              <Checkbox
+                size="small"
+                checked={tracingEnabled}
+                disabled={
+                  tracesSent === false && !tracingEnabled && !tracingSavedOn
+                }
+                onChange={(e) => handleTracingChange(e.target.checked)}
+                inputProps={{
+                  "data-testid": "preflight-tracing-checkbox",
+                  "aria-describedby":
+                    tracesSent === false ? notSentId : undefined,
+                }}
+              />
+            }
+            label="Send a trace of every run to Observe"
+          />
           <Button
             size="small"
             variant="text"
@@ -360,60 +413,19 @@ export default function AnyAgentFrameworkPanel({
             onClick={() => setShowLimits((v) => !v)}
             data-testid="toggle-tier-limits"
           >
-            {showLimits ? "Hide tier limits" : "View production tier limits"}
+            {showLimits ? "Hide plan limits" : "View plan limits"}
           </Button>
         </Box>
-
-        <Box sx={{ mb: 1.25 }}>
-          <FormControlLabel
-            control={
-              <Checkbox
-                size="small"
-                checked={tracingEnabled}
-                onChange={(e) => handleTracingChange(e.target.checked)}
-                inputProps={{ "data-testid": "preflight-tracing-checkbox" }}
-              />
-            }
-            label="Automatic traceAI OTLP Tracing (configure project & sampling in Settings)"
-          />
-        </Box>
-
-        <Box
-          data-testid="preflight-capabilities-info"
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))" },
-            gap: 0.75,
-          }}
-        >
-          {PLATFORM_CAPABILITIES.map((cap) => (
-            <Box
-              key={cap.id}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 1,
-                px: 1,
-                py: 0.5,
-                borderRadius: 0.75,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-              }}
-            >
-              <Typography typography="s3" color="text.secondary" noWrap>
-                {cap.label}
-              </Typography>
-              <Chip
-                size="small"
-                variant="outlined"
-                label={cap.note}
-                sx={{ flexShrink: 0 }}
-              />
-            </Box>
-          ))}
-        </Box>
+        {tracesSent === false && (
+          <Typography
+            id={notSentId}
+            typography="s2"
+            color="text.secondary"
+            data-testid="preflight-tracing-not-sent"
+          >
+            {TRACES_NOT_SENT}
+          </Typography>
+        )}
 
         {showLimits && (
           <Box
@@ -429,8 +441,8 @@ export default function AnyAgentFrameworkPanel({
             <Box
               sx={{
                 display: "grid",
-                gridTemplateColumns: "1.1fr 1fr 0.9fr 1fr 0.9fr 0.9fr 1.2fr",
-                minWidth: 580,
+                gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                minWidth: 380,
                 px: 1.5,
                 py: 0.75,
                 bgcolor: "background.default",
@@ -438,35 +450,40 @@ export default function AnyAgentFrameworkPanel({
                 borderColor: "divider",
               }}
             >
-              <Typography typography="s3" fontWeight={600}>Tier</Typography>
-              <Typography typography="s3" fontWeight={600}>Max run</Typography>
-              <Typography typography="s3" fontWeight={600}>Concurrency</Typography>
-              <Typography typography="s3" fontWeight={600}>Replicas</Typography>
-              <Typography typography="s3" fontWeight={600}>Postgres</Typography>
-              <Typography typography="s3" fontWeight={600}>Redis</Typography>
-              <Typography typography="s3" fontWeight={600}>Availability</Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Tier
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Max run
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Concurrency
+              </Typography>
+              <Typography typography="s3" fontWeight={600}>
+                Replicas
+              </Typography>
             </Box>
             {TIER_ROWS.map((row, idx) => (
               <Box
                 key={row.tier}
                 sx={{
                   display: "grid",
-                  gridTemplateColumns: "1.1fr 1fr 0.9fr 1fr 0.9fr 0.9fr 1.2fr",
-                  minWidth: 580,
+                  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                  minWidth: 380,
                   px: 1.5,
                   py: 0.75,
-                  borderBottom: idx < TIER_ROWS.length - 1 ? "1px solid" : "none",
+                  borderBottom:
+                    idx < TIER_ROWS.length - 1 ? "1px solid" : "none",
                   borderColor: "divider",
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                <Typography typography="s3" fontWeight={600}>{row.tier}</Typography>
+                <Typography typography="s3" fontWeight={600}>
+                  {row.tier}
+                </Typography>
                 <Typography typography="s3">{row.runMax}</Typography>
                 <Typography typography="s3">{row.conc}</Typography>
                 <Typography typography="s3">{row.replicas}</Typography>
-                <Typography typography="s3">{row.pg}</Typography>
-                <Typography typography="s3">{row.redis}</Typography>
-                <Typography typography="s3" color="text.secondary">{row.ha}</Typography>
               </Box>
             ))}
           </Box>
@@ -477,9 +494,16 @@ export default function AnyAgentFrameworkPanel({
 }
 
 AnyAgentFrameworkPanel.propTypes = {
-  selectedFramework: PropTypes.string,
-  onSelectFramework: PropTypes.func,
   tracingEnabled: PropTypes.bool,
   onToggleTracing: PropTypes.func,
+  /** Whether traces can reach Observe (lib/observeState.js). */
+  tracesSent: PropTypes.bool,
+  /** The deployment this is a new version of has tracing on. */
+  tracingSavedOn: PropTypes.bool,
+  /** Whether the server installs packages; undefined when it does not say. */
+  installsPackages: PropTypes.bool,
+  hasPython: PropTypes.bool,
   cliReleased: PropTypes.bool,
+  /** LangGraph.js projects deploy here (OMEGA_PART.DEPLOY_LANGGRAPH_JS). */
+  langgraphReleased: PropTypes.bool,
 };

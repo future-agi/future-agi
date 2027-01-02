@@ -176,7 +176,7 @@ const CustomDropDownWithSearch = ({
                 <InputAdornment position="start">
                   <SvgColor
                     src={`/assets/icons/custom/search.svg`}
-                    sx={{ width: 16, height: 16, color: "divider" }}
+                    sx={{ width: 14, height: 14, color: "divider" }}
                   />
                 </InputAdornment>
               ),
@@ -213,7 +213,7 @@ const CustomDropDownWithSearch = ({
             <ListItemText
               primary={option.label}
               primaryTypographyProps={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 400,
                 color: "text.primary",
                 noWrap: true, // this is important for ellipsis

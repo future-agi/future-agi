@@ -84,19 +84,33 @@ class Command(BaseCommand):
             with _quiet_derivation():
                 from django.conf import settings
 
-                from tfc.settings.stripe_billing import stripe_key_mode
+                from tfc.settings.stripe_billing import (
+                    check_stripe_webhook_secret,
+                    stripe_key_mode,
+                )
                 from tfc.views.deployment_mode import get_deployment_mode
 
                 mode = get_deployment_mode()
-                stripe = stripe_key_mode(getattr(settings, "STRIPE_SECRET_KEY", None))
-                if mode not in {"oss", "ee", "cloud"} or stripe not in {
-                    "test",
-                    "live",
-                    "disabled",
-                }:
+                stripe_key = getattr(settings, "STRIPE_SECRET_KEY", None)
+                stripe = stripe_key_mode(stripe_key)
+                webhook_check = check_stripe_webhook_secret(stripe_key, os.environ)
+                webhook_status = webhook_check["status"]
+                if (
+                    mode not in {"oss", "ee", "cloud"}
+                    or stripe not in {"test", "live", "disabled"}
+                    or webhook_status not in {"configured", "missing", "disabled"}
+                ):
                     raise ValueError("deployment-status-failed")
                 if stripe == "disabled":
                     stripe = "absent"
+                stripe_webhook = (
+                    "absent" if webhook_status == "disabled" else str(webhook_status)
+                )
+                missing_webhook_var = (
+                    str(webhook_check["env_var"])
+                    if stripe_webhook == "missing" and webhook_check["env_var"]
+                    else None
+                )
                 try:
                     importlib.import_module("ee.cloud")
                 except ImportError:
@@ -108,4 +122,12 @@ class Command(BaseCommand):
             # exception (even with Django's usual --traceback option).
             self.stderr.write("deployment-status-failed\n")
             raise SystemExit(1) from None
-        return f"mode={mode}\nee-cloud={ee_cloud}\nstripe={stripe}\n"
+        summary = (
+            f"mode={mode}\n"
+            f"ee-cloud={ee_cloud}\n"
+            f"stripe={stripe}\n"
+            f"stripe-webhook={stripe_webhook}\n"
+        )
+        if missing_webhook_var in {"WEBHOOK_SECRET_TEST", "WEBHOOK_SECRET_LIVE"}:
+            summary += f"stripe-webhook-env={missing_webhook_var}\n"
+        return summary

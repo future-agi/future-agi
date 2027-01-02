@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sharepa
+version: 1.0.0
+name: sharepa
+description: Put chat-built pages online with your own address, forms, calendar bookings, password and stats.
+vendor:
+  name: sharepa
+  domains:
+  - sharepa.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://sharepa.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sharepa.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

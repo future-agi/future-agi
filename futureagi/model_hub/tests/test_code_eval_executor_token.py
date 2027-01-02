@@ -11,6 +11,7 @@ urlopen is replaced at the urllib boundary.
 """
 
 import json
+import subprocess
 import urllib.error
 import urllib.request
 from email.message import Message
@@ -49,7 +50,7 @@ def local_run(monkeypatch, settings):
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
     run = mock.Mock(side_effect=AssertionError("the local runner started"))
-    monkeypatch.setattr(sandbox.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     return run
 
 

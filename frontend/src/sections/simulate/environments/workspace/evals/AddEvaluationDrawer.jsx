@@ -8,8 +8,13 @@ import {
   serializeEvalConfig,
 } from "src/sections/common/EvalPicker";
 import {
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
+import {
   chatEvalColumns,
-  voiceEvalColumns,
+  extractMappedRecordingFields,
+  getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 import {
   useAddRunEvaluation,
@@ -43,6 +48,7 @@ const STALE_LIST =
 // render, which would re-run both `useMemo`s below even when the run test's
 // configs have not changed.
 const NO_CONFIGS = [];
+const VOICE_UNSUPPORTED_EVAL_MODELS = ["turing_small", "turing_flash"];
 // The harness can't grade a composite eval on an environment run yet, so the
 // picker neither lists nor creates one here.
 const SINGLE_EVALS_ONLY = { template_type: ["single"] };
@@ -108,10 +114,8 @@ export default function AddEvaluationDrawer({
     harnessEnvironmentQuery(envId, { enabled: open }),
   );
   const runTestId = detailQuery.data?.overview?.run?.run_test_id || "";
-  const sourceColumns =
-    detailQuery.data?.overview?.agent_type === "voice"
-      ? voiceEvalColumns
-      : chatEvalColumns;
+  const overview = detailQuery.data?.overview;
+  const isVoice = overview?.agent_type === "voice";
   const runTestQuery = useEnvironmentRunTest(runTestId, {
     enabled: open && Boolean(runTestId),
   });
@@ -126,6 +130,41 @@ export default function AddEvaluationDrawer({
         : null),
     [editingEval, editingEvalId, configs],
   );
+  const agentRecordingContext = useMemo(
+    () => ({
+      provider:
+        overview?.agent_provider ??
+        overview?.provider ??
+        env?.agent_provider ??
+        env?.provider ??
+        null,
+      inbound: overview?.inbound ?? overview?.agent_inbound ?? env?.inbound,
+      is_outbound: overview?.is_outbound ?? env?.is_outbound,
+      call_direction:
+        overview?.call_direction ??
+        overview?.call_type ??
+        env?.call_direction ??
+        env?.call_type,
+      bridge_type: overview?.bridge_type ?? env?.bridge_type,
+      connection_type: overview?.connection_type ?? env?.connection_type,
+      is_web_bridge: overview?.is_web_bridge ?? env?.is_web_bridge,
+      ...(overview?.contact_number !== undefined
+        ? { contact_number: overview.contact_number }
+        : {}),
+      ...(overview?.assistant_id !== undefined
+        ? { assistant_id: overview.assistant_id }
+        : {}),
+    }),
+    [overview, env],
+  );
+  const sourceColumns = useMemo(() => {
+    if (!isVoice) return chatEvalColumns;
+    return getVoiceEvalColumnsForProvider(agentRecordingContext, {
+      preservedFields: extractMappedRecordingFields(
+        editTarget?.config?.mapping ?? editTarget?.mapping,
+      ),
+    });
+  }, [isVoice, agentRecordingContext, editTarget]);
   const addToRunTest = useAddRunTestEval();
   const gradeRun = useAddRunEvaluation();
   const editEval = useEditAppliedEvaluation();
@@ -213,17 +252,21 @@ export default function AddEvaluationDrawer({
   // is re-thrown. The name is locked while editing, so it is never a change and
   // is left out rather than sent back to the name-uniqueness check. The
   // environment's edit route refuses a template id outright: switching
-  // templates is a remove and an add, not an edit.
+  // templates is a remove and an add, not an edit. `required` is controlled by
+  // the requirement switch rather than the picker, so strip any stale copy from
+  // `config` and let the server keep its saved value.
   const saveEdit = async (config) => {
     const {
       name: _name,
       template_id: _templateId,
       ...sent
-    } = serializeEvalConfig(config);
+    } = serializeEvalEdit(config, editTarget);
+    const { required: _required, ...sentConfig } = sent.config || {};
+    const sentWithoutRequirement = { ...sent, config: sentConfig };
     const body =
       errorLocalizationAvailable && !agentEvalLocked
-        ? sent
-        : withRowErrorLocalizer(sent, editTarget);
+        ? sentWithoutRequirement
+        : withRowErrorLocalizer(sentWithoutRequirement, editTarget);
     if (!Object.keys(body.mapping || {}).length) {
       enqueueSnackbar(NO_INPUTS, { variant: "error" });
       throw new Error(NO_INPUTS);
@@ -244,31 +287,8 @@ export default function AddEvaluationDrawer({
     onEdited?.(updated);
   };
 
-  // `id` stays the template id — the picker loads the template by it — and
-  // `userEvalId` keys the picker per eval, so two evals of one template don't
-  // share a mounted form. An eval the environment was built with keeps its
-  // model and error localizer on the row itself, but the picker only reads
-  // them from `run_config`, so they are seeded there; anything already saved
-  // in `run_config` wins.
   const initialEval = useMemo(
-    () =>
-      editTarget
-        ? {
-            id: editTarget.template_id,
-            userEvalId: editTarget.id,
-            template_id: editTarget.template_id,
-            name: editTarget.name,
-            mapping: editTarget.mapping || {},
-            config: editTarget.config || {},
-            run_config: {
-              ...(editTarget.model && { model: editTarget.model }),
-              ...(typeof editTarget.error_localizer === "boolean" && {
-                error_localizer_enabled: editTarget.error_localizer,
-              }),
-              ...(editTarget.config?.run_config || {}),
-            },
-          }
-        : null,
+    () => initialEvalFromRow(editTarget),
     [editTarget],
   );
 
@@ -307,6 +327,7 @@ export default function AddEvaluationDrawer({
         source="simulation"
         sourceId={runTestId}
         sourceColumns={sourceColumns}
+        excludeModels={isVoice ? VOICE_UNSUPPORTED_EVAL_MODELS : undefined}
         existingEvals={editMode ? NO_CONFIGS : existingEvals}
         addedEvals={editMode ? null : addedEvals}
         initialEval={initialEval}

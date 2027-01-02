@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "benepass"
-version: "1.0.0"
+version: "1.0.1"
 name: "Benepass"
 description: "Administer employee lifestyle stipends (LSA), commuter benefits, and cards in Benepass."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.getbenepass.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.getbenepass.com/"

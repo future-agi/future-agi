@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ee.falcon_ai import prompt_builder as prompt_builder_module
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from mcp_server.generated_registry import GeneratedToolRegistry
 
@@ -182,3 +183,57 @@ def test_a_session_without_a_workspace_builds_the_prompt_with_none():
 
     assert "Current workspace: none\nCurrent user: qa@futureagi.com" in built
     assert "No workspace" not in built
+
+
+_SET_SIZE = re.compile(
+    r"the set is (\d+) evals: (\d+) from the Future AGI built-in suite "
+    r"and (\d+) written for this project"
+)
+
+
+class TestEvalSetShape:
+    """A recommended eval set has a stated size and split. Left open, the same
+    readiness question answered with a different count every run, and nothing
+    stopped an answer being five bespoke evals and no built-in one."""
+
+    def _prompt(self):
+        return PromptBuilder().build(
+            mode=None,
+            skill=None,
+            memories=None,
+            tools=[],
+            context=None,
+            workspace_name="Default Workspace",
+            user_email="someone@example.com",
+        )
+
+    def _counts(self, prompt):
+        match = _SET_SIZE.search(prompt)
+        assert match, "the prompt never states the size of the set"
+        return tuple(int(g) for g in match.groups())
+
+    def test_it_states_the_size_and_the_split(self):
+        total, built_in, custom = self._counts(self._prompt())
+        assert total == built_in + custom
+        assert (total, built_in, custom) == (
+            prompt_builder_module.EVAL_SET_TOTAL_COUNT,
+            prompt_builder_module.EVAL_SET_BUILT_IN_COUNT,
+            prompt_builder_module.EVAL_SET_CUSTOM_COUNT,
+        )
+
+    def test_every_eval_in_the_set_is_agent_as_a_judge(self):
+        prompt = self._prompt()
+        assert "Every eval in the set is agent-as-a-judge" in prompt
+        assert f"eval_type '{prompt_builder_module.EVAL_SET_TYPE}'" in prompt
+
+    def test_the_numbers_follow_the_constants(self, monkeypatch):
+        monkeypatch.setattr(prompt_builder_module, "EVAL_SET_BUILT_IN_COUNT", 7)
+        monkeypatch.setattr(prompt_builder_module, "EVAL_SET_CUSTOM_COUNT", 4)
+        monkeypatch.setattr(prompt_builder_module, "EVAL_SET_TOTAL_COUNT", 11)
+
+        prompt = self._prompt()
+        assert self._counts(prompt) == (11, 7, 4)
+        assert "Find the 7 built-in ones" in prompt
+
+    def test_there_is_one_section_governing_the_set(self):
+        assert self._prompt().count("EVAL SET SHAPE:") == 1

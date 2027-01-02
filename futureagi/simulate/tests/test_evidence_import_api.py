@@ -14,7 +14,8 @@ import json
 import uuid
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import override_settings
@@ -226,6 +227,7 @@ class TestCreate:
                 "name",
                 "status",
                 "reason",
+                "simulated",
                 "source_available",
                 "scenario_key",
                 "scenario_name",
@@ -560,14 +562,15 @@ class TestBudget:
 
 
 def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
-    """Dataset rows added an expected outcome to the evidence. An Observe source,
-    which has none, keeps the fingerprint its import stored before that, so an
-    unchanged session never reads as changed after the upgrade."""
+    """Dataset rows added an expected outcome to the evidence, and call
+    provenance added ``simulated``. An Observe source keeps the fingerprint its
+    import stored before those fields existed, so an unchanged session or call
+    never reads as changed after the upgrade."""
     evidence = _evidence()
     before = {
         field: value
         for field, value in asdict(evidence).items()
-        if field not in ("expected", "expected_truncated")
+        if field not in ("expected", "expected_truncated", "simulated")
     }
     stored = hashlib.sha256(
         json.dumps(before, sort_keys=True, default=str).encode()
@@ -576,6 +579,38 @@ def test_an_observe_sources_fingerprint_is_the_one_it_was_imported_with():
     assert evidence_digest(evidence) == stored
     # An expected outcome is part of what a row holds: changing it is a change.
     assert evidence_digest(replace(evidence, expected="Refuse.")) != stored
+
+
+def test_evidence_digest_matches_literal_pre_14598_fingerprint_across_simulated_values():
+    """Pin the literal pre-#14598 SHA-256 digest so adding provenance metadata
+    (or any future non-content field) cannot silently drift stored fingerprints."""
+    trace = "00000000-0000-4000-8000-000000000002"
+    evidence = SourceEvidence(
+        source_id="00000000-0000-4000-8000-000000000001",
+        trace_ids=(trace,),
+        started_at=T0,
+        ended_at=T0 + timedelta(minutes=2),
+        turns=(
+            Turn(
+                "user", "Refund my order, I'm at jane.doe@example.com", False, trace, T0
+            ),
+            Turn("agent", "I've issued a second refund.", False, trace, T0),
+        ),
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+    pre_14598_digest = (
+        "9b7824309fc610a56f1083addc87c231943a1a0244743a2778b8d1b0f5e9a933"
+    )
+
+    for simulated in (None, False, True):
+        assert evidence_digest(replace(evidence, simulated=simulated)) == (
+            pre_14598_digest
+        )
 
 
 class TestReread:
@@ -720,6 +755,51 @@ class TestRefusals:
         response = _start(member, environment, project, {SESSION: _evidence()})
 
         assert response.status_code == status.HTTP_201_CREATED, response.data
+
+
+def _root_span():
+    """The session's root span as the span reader hands it back."""
+    return SimpleNamespace(
+        trace_id=str(uuid.uuid4()),
+        trace_session_id=SESSION,
+        observation_type="chain",
+        start_time=T0,
+        end_time=T0 + timedelta(seconds=3),
+        input="Where is my refund?",
+        output="Refund issued.",
+        attrs_string={},
+        attrs_number={},
+        attrs_bool={},
+        attributes_extra="",
+    )
+
+
+def _read_by(roots=()):
+    """Observe read for real, through a stand-in span reader that returns
+    ``roots``."""
+    reader = MagicMock()
+    reader.__enter__ = MagicMock(return_value=reader)
+    reader.__exit__ = MagicMock(return_value=False)
+    reader.roots_by_session_ids.return_value = list(roots)
+    reader.activity_by_trace_ids.return_value = []
+    reader.trace_ids_for_span_ids.return_value = {}
+    return patch("tracer.services.clickhouse.v2.get_reader", return_value=reader)
+
+
+class TestInlineRootImport:
+    """Observe is read for real here, with a stand-in span reader under it."""
+
+    def test_the_root_read_in_full_is_imported(self, client, environment, project):
+        with _read_by([_root_span()]):
+            response = _create(client, environment, project, ids=(SESSION,))
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        (case,) = response.json()["cases"]
+        assert case["transcript"]["status"] == "present"
+        assert [t["text"] for t in case["transcript"]["turns"]] == [
+            "Where is my refund?",
+            "Refund issued.",
+        ]
 
 
 def test_an_environment_only_organization_imports_through_its_environment(

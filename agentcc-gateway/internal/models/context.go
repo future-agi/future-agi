@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,8 @@ type GuardrailResult struct {
 	Mode        string  `json:"mode,omitempty"`
 	Outcome     string  `json:"outcome,omitempty"`
 	WouldAction string  `json:"would_action,omitempty"`
+	// LogOnly is a note for the request's log. No header of the answer shows it.
+	LogOnly bool `json:"-"`
 }
 
 // ToolCallGuardResult is what the tool-call guardrail did to a response's tool
@@ -90,25 +93,50 @@ type RequestV2 struct {
 	LogEvidence map[string]json.RawMessage
 }
 
+// EndedModel is what the client is told when Provider answers that the model is
+// gone. It is of the attempt that comes next, or runs: a finished one has it on its
+// error (APIError.ModelEnded).
+type EndedModel struct {
+	Provider, Reason string
+	// At is the model at the address and for the organization of the attempt, for the
+	// memory of answers that it is gone; "" when no vendor has given a day for it.
+	At string
+}
+
+// AutoTries is what an auto request may do beyond its fallback plan.
+type AutoTries struct {
+	// More is tried after the plan.
+	More []string
+	// PassOver reports whether an attempt may leave out a model for its provider's recent
+	// answer that it is gone: the request has others to try, and comes back to it at the
+	// end. nil never allows it.
+	PassOver func(*APIError) bool `json:"-"`
+	// PassedOver is set by an attempt that did, and cleared by the walk of the plan.
+	PassedOver bool
+	// Passed is every EndedModel.At left out once; it is asked the next time.
+	Passed map[string]bool
+}
+
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	CallerMetadata map[string]json.RawMessage
-	RequestID      string
-	TraceID        string
-	StartTime      time.Time
-	Model          string
-	ResolvedModel  string
-	Provider       string
-	Request        *ChatCompletionRequest
-	Response       *ChatCompletionResponse
-	IsStream       bool
-	Metadata       map[string]string
-	SessionID      string
-	UserID         string
-	Flags          RequestFlags
-	Timings        map[string]time.Duration
-	Errors         []error
+	CallerMetadata  map[string]json.RawMessage
+	RequestID       string
+	TraceID         string
+	StartTime       time.Time
+	Model           string
+	ResolvedModel   string
+	Provider        string
+	Request         *ChatCompletionRequest
+	Response        *ChatCompletionResponse
+	IsStream        bool
+	Metadata        map[string]string
+	SessionID       string
+	UserID          string
+	Flags           RequestFlags
+	Timings         map[string]time.Duration
+	Errors          []error
+	UpstreamHeaders http.Header `json:"-"`
 
 	// RoutedModel is the model a routing override sent the request to in
 	// place of Model, the model the caller named: a routing.targets entry's
@@ -126,34 +154,77 @@ type RequestContext struct {
 	// model's upstream name, is never a booking name.
 	RoutedSent string
 
+	// Ended is set while the attempt's model is past the day that its vendor gave
+	// for its end, when the call is sent all the same.
+	Ended EndedModel
+
+	// Auto is an auto request's own.
+	Auto AutoTries
+
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
+
+	// RulesRead is the model under which the checks of the organization and the rules of
+	// the gateway's configuration read the request, "" when there were none.
+	RulesRead string `json:"-"`
+
+	// SecondModelRefusal is the refusal of one of them for a model that the request would
+	// have gone to after another one failed.
+	SecondModelRefusal *APIError `json:"-"`
 
 	// ChatRoute is the serving attempt's translation route. Cache hits use it
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
-
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set.
-	ServedPriceTable *string
 
 	// FallbackModel and fallback admission tracking fields used by pre-plugin
 	// fallback resolution and provider admission.
 	FallbackModel           string
 	FallbackCandidates      []string
 	FallbackRefusal         error
+	BudgetHopRefusal        *APIError // why the org budget had no room for a hop
 	FallbackUnbound         bool
 	RefusedFallbackProvider string
+	// UnbuiltPrimary is the provider the request was routed to, when the
+	// gateway could not set it up and a model fallback took its place.
+	UnbuiltPrimary *UnbuiltProvider
+	// UnbuiltHops are the providers of the fallback models that it could not set
+	// up either, since the last attempt on record.
+	UnbuiltHops []*UnbuiltProvider
 
 	// logSecrets are the provider credentials this request may be served
 	// with, removed from any error text the gateway records for it.
 	logSecrets []string
+	// removedSecretFingerprints holds per-process HMAC-SHA256 digests of the
+	// adapter's own keys removed from a native non-streaming error body,
+	// guarded by mu.
+	removedSecretFingerprints [][32]byte
 
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
 	TranslationDrops []string
+	// Sent is what the latest attempt sent (added_parts.go), nil for an attempt
+	// that sent the request as it stands.
+	Sent *SentForms
+	// FailedForms names each provider and model where, in this request, a call with what
+	// the gateway adds failed. Its other tries there go out as before. After a time-out
+	// that is so for all of them (FormTimedOut): the request has no time for another one.
+	FailedForms  []string
+	FormTimedOut bool
+	// FormAt answers FirstForm, nil for a request to which the gateway adds nothing
+	// before its cost is known. HeldWithout is what it left out because it was refused
+	// lately: no attempt of the request sends that, for it is not in the hold.
+	// The attempts of a request run one after the other, so neither needs a lock.
+	FormAt      func(providerID, model string) *ChatCompletionRequest `json:"-"`
+	HeldWithout map[any]bool                                          `json:"-"`
+	// ToolsAt is a request with its tools as the adapter of providerID sends them, where
+	// that is longer than what the client wrote. nil for a request without an adapter.
+	ToolsAt func(providerID, model string, req *ChatCompletionRequest) *ChatCompletionRequest `json:"-"`
+
+	// MessagesThinkingIntent holds caller thinking/effort intent from a
+	// translated /v1/messages request so each upstream attempt can re-settle
+	// reasoning_effort and the thinking_unsupported drop for its target model.
+	MessagesThinkingIntent MessagesThinkingIntent
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -163,16 +234,18 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// SelectedGuardrailRequest is a complete, inspection-only view for selected
-	// key policies. It must not replace legacy org/static inspection views or the
-	// typed request forwarded to the provider (completions, embeddings, speech).
-	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns, after it has
+	// run selectedGuardrailWork: what makes the view, then what waits for it.
+	selectedGuardrailRequest *ChatCompletionRequest
+	selectedGuardrailWork    []func()
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
 
 	// Inspection is typed, request-local policy evidence, never caller metadata.
 	Inspection *InspectionState `json:"-"`
+	// asked is what the caller sent in fields of Request that the gateway writes.
+	asked askedFields
 
 	// GuardrailInspectionOnly marks a Request projection that is not the body
 	// forwarded by the selected route (native legacy completions). Keeping Request
@@ -181,7 +254,8 @@ type RequestContext struct {
 	// working projection and remediation order.
 	GuardrailInspectionOnly bool
 	// Unsupported reasons describe route capabilities, never client content.
-	// Selected-key checks must not treat token IDs or binary output as empty text.
+	// Selected-key checks must not treat token IDs or binary output as empty text. The
+	// one for the input is known after SelectedGuardrailRequest.
 	GuardrailInputUnsupported  string
 	GuardrailOutputUnsupported string
 
@@ -222,6 +296,12 @@ type RequestContext struct {
 	// tokens, so the request log reads them here. Nil otherwise.
 	WithheldUsage *Usage
 
+	// ProviderUsage holds a typed snapshot of incurred provider usage counters
+	// captured before post-stage plugins run, so billing, rate limits, logs,
+	// metrics, and traces retain incurred counters even if a policy removes the
+	// response payload. Never set on cache hits.
+	ProviderUsage *Usage
+
 	// PassThrough is the request as the guardrail checks read it where
 	// Request is not (see PassThroughRequest): the body of a request the
 	// handler sends to the provider's own API as the client sent it, or a
@@ -236,6 +316,11 @@ type RequestContext struct {
 	// sees the same revision, even if a config reload publishes a newer one
 	// meanwhile.
 	GuardrailSnapshot any `json:"-"`
+
+	// RateLimitState holds the active rate-limit reservations and concurrency
+	// lease handles for this request so ProcessResponse and RunFinalizers can
+	// settle TPM and release leases cleanly on every exit path.
+	RateLimitState any `json:"-"`
 
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
@@ -255,6 +340,12 @@ type RequestContext struct {
 	OCRResponse       *OCRResponse
 	DecisionRequest   *DecisionRequest
 	DecisionResponse  *DecisionResponse
+
+	// ResponsesBodyLen and ResponsesMaxOutputTokens capture native /v1/responses
+	// sizing when rc.Request is nil so managed credit admission computes a
+	// non-zero worst-case hold before upstream dispatch.
+	ResponsesBodyLen         int
+	ResponsesMaxOutputTokens int
 
 	// EmbeddingServedModel is the exact model the embedding adapter sent
 	// upstream, which can differ from EmbeddingRequest.Model (Cohere's drops a
@@ -304,9 +395,14 @@ type RequestContext struct {
 	// is called. Provider names the routing provider either way.
 	CredentialSource string
 
+	// SettledTags are the tags of the request that this one settles
+	// (Flags.SettlesRequest), as budget keys: a tag budget counts its cost.
+	SettledTags []string
+
 	// v2 request state. Each is written by the lane
 	// that owns its domain, deep-copied by Snapshot and cleared by Release.
 	Agent    AgentContext    // the caller's agent identity
+	NamedRun NamedRun        // the caller's run where Agent is left empty
 	Routing  RoutingOptions  // the caller's routing fields
 	Billing  BillingState    // how the request is billed
 	Evidence RoutingEvidence // what routing decided
@@ -356,13 +452,29 @@ type ResponseHeader struct {
 	Value string
 }
 
+// MessagesThinkingIntent captures caller thinking/effort intent from a
+// translated /v1/messages request for per-attempt re-settlement.
+type MessagesThinkingIntent struct {
+	Active               bool
+	AskedLow             bool
+	SentThinking         bool
+	NonGemini3Level      string
+	SentEffort           bool // output_config.effort
+	FirstHadThinkingDrop bool
+	DirectOffModel       string
+}
+
 type RequestFlags struct {
 	// AdmissionDryRun is server-owned and never serialized as request data.
 	AdmissionDryRun *AdmissionDryRun `json:"-"`
 
-	CacheHit           bool
-	GuardrailTriggered bool
-	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// ResponsePayloadObserved marks that a response payload was present before
+	// post-stage policy hooks ran (including cache hits). It is not evidence of
+	// newly executed or billable provider work.
+	ResponsePayloadObserved bool
+	CacheHit                bool
+	GuardrailTriggered      bool
+	GuardrailMonitored      bool // monitor-only matches appear in logs, never in response headers
 	// GuardrailRefused marks a request a guardrail refused: a block, an
 	// unsupported route or stream, or a policy header it could not apply.
 	// Warn and log actions never set it. Tracing drops caller attributes from
@@ -374,9 +486,22 @@ type RequestFlags struct {
 	FallbackUsed           bool
 	Timeout                bool
 	ShortCircuited         bool
+	// NoUsageReported marks an ended stream of /v1/completions whose provider reported no
+	// usage at all, not even of the prompt: what the response has is an estimate.
+	NoUsageReported bool
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// PlaceTaken is set while the request counts against its organization's
+	// request limit and the platform has not counted it yet (quota plugin).
+	PlaceTaken bool
+	// CacheBypass is set by a handler whose wire response cannot be rebuilt
+	// from a cached entry: the cache key does not cover the option that
+	// shapes it (native /v1/completions echo, best_of and a list of prompts).
+	// The response cache
+	// neither looks up nor stores such a request, so it never gets edge cache
+	// headers either.
+	CacheBypass bool
 	// AnswerRefused is set when a guardrail refused an answer it was given:
 	// an output check withheld it, or the streaming checker stopped it. The
 	// refusal's error is on Errors, but whoever answered did not fail, so
@@ -387,6 +512,12 @@ type RequestFlags struct {
 	// Its request-log row records the refusal and carries no request or
 	// response body.
 	RouteRefused bool
+	// KeyAuthenticated is set by the auth plugin once the request's key is
+	// known to be a live key (found, not revoked, not expired, active) and
+	// its identity is written to Metadata, before the key's own policy
+	// checks (allowed_models, allowed_ips, allowed_providers). A refusal
+	// with it set is a policy refusal of a known key, not a failed login.
+	KeyAuthenticated bool
 	// AnswerReaders is which output checks will read the request's answer,
 	// set by the guardrail plugin before the provider call. When it is not
 	// zero, a handler that would otherwise give the post-plugins only the
@@ -415,6 +546,13 @@ type RequestFlags struct {
 	// trigger. The checks on the request run as before, and so does every
 	// other post-plugin.
 	NoAnswerToCheck bool
+	// SettlesRequest is set when rc is not a request of its own: it books the
+	// usage of the request RequestID names, which became known only after that
+	// request was logged. The log entry says so, and the request count stays.
+	SettlesRequest bool
+	// SettlesPending is set with SettlesRequest when the entry of that request said
+	// that its cost was still to come (BillingState.WaitsForCost).
+	SettlesPending bool
 	// ClientIncludeUsage is whether the client itself set
 	// stream_options.include_usage on a streaming chat or completions
 	// request. The gateway asks the upstream for usage on every chat stream,
@@ -476,6 +614,14 @@ type PassThroughRequest interface {
 	ApplyChecks() error
 }
 
+// SentFields is what only a check that rewrites requests reads of a request that
+// is passed through, beside its chat shape: it records what it finds there.
+type SentFields struct {
+	ResponseSchemas []json.RawMessage // each as chat's json_schema: name, description, schema
+	Stop            json.RawMessage   // the stop sequences
+	Others          []json.RawMessage // any JSON
+}
+
 // NoChatAnswer is a PassThroughRequest of an API whose answer is not model
 // text the checks on the answer read (embeddings, images, speech, rerank,
 // search, a transcription, OCR, embedContent, a decision, and the token count
@@ -496,6 +642,65 @@ type NoChatAnswer interface {
 func (rc *RequestContext) MarkAnswerUnavailable(reason string) {
 	rc.Flags.AnswerUnavailable = true
 	rc.Metadata["answer_unavailable"] = reason
+}
+
+// KeyHasNoPolicy reports whether it is certain that no guardrail policy names the
+// request's key, so that nothing reads an inspection receipt and none has to be made.
+// It answers from the snapshot that the request holds and keeps for its whole life
+// (GuardrailSnapshot), and takes none itself. Without a complete one of the
+// organization that the key was authenticated for, it is not certain.
+func (rc *RequestContext) KeyHasNoPolicy() bool {
+	held, ok := rc.GuardrailSnapshot.(interface {
+		HasNoKeyPolicy(orgID, keyID string) bool
+	})
+	orgID, keyID := rc.Inspection.Principal()
+	return ok && held.HasNoKeyPolicy(orgID, keyID)
+}
+
+// SelectedGuardrailRequest is a complete, inspection-only view for selected key
+// policies, or nil. It must not replace the inspection views of an organization's checks
+// and the config file's rules, or the typed request forwarded to the provider
+// (completions, embeddings, speech). The first call makes the view, on a route that
+// leaves that to its first reader (MakeSelectedGuardrailRequest). So that call is on the
+// request's goroutine only.
+func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	if work := rc.selectedGuardrailWork; len(work) > 0 {
+		rc.selectedGuardrailWork = nil // work may read the view too
+		for _, run := range work {
+			run()
+		}
+	}
+	return rc.selectedGuardrailRequest
+}
+
+// SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
+func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
+	rc.selectedGuardrailRequest = req
+}
+
+// MakeSelectedGuardrailRequest leaves the view to its first reader: set runs then, once,
+// and calls SetSelectedGuardrailRequest, or says in GuardrailInputUnsupported why there
+// is no view.
+func (rc *RequestContext) MakeSelectedGuardrailRequest(set func()) {
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, set)
+}
+
+// AfterSelectedGuardrailRequest runs f, which reads or replaces the view: at once, or
+// right after the view is made when that is left to its first reader. f never runs when
+// nothing reads the view.
+func (rc *RequestContext) AfterSelectedGuardrailRequest(f func()) {
+	if len(rc.selectedGuardrailWork) == 0 {
+		f()
+		return
+	}
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, f)
+}
+
+// EndSelectedGuardrailRequest ends the wait for a first reader: the request has passed
+// its checks and goes to the provider. A view that nothing has read is not made any more,
+// and what it would be made from is not kept during the call.
+func (rc *RequestContext) EndSelectedGuardrailRequest() {
+	rc.selectedGuardrailWork = nil
 }
 
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
@@ -559,22 +764,35 @@ func (rc *RequestContext) Release() {
 	rc.ResolvedModel = ""
 	rc.RoutedModel = ""
 	rc.RoutedSent = ""
+	rc.Ended = EndedModel{}
+	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
+	rc.RulesRead = ""
+	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
-	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	clear(rc.logSecrets)
 	rc.logSecrets = rc.logSecrets[:0]
+	clear(rc.removedSecretFingerprints)
+	rc.removedSecretFingerprints = rc.removedSecretFingerprints[:0]
 	rc.TranslationDrops = nil
+	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
+	rc.FormAt, rc.HeldWithout, rc.ToolsAt = nil, nil, nil
+	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
-	rc.SelectedGuardrailRequest = nil
+	rc.selectedGuardrailRequest = nil
+	rc.selectedGuardrailWork = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
+	rc.asked = askedFields{}
 	rc.GuardrailInspectionOnly = false
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""
@@ -607,6 +825,8 @@ func (rc *RequestContext) Release() {
 	rc.OCRResponse = nil
 	rc.DecisionRequest = nil
 	rc.DecisionResponse = nil
+	rc.ResponsesBodyLen = 0
+	rc.ResponsesMaxOutputTokens = 0
 	rc.OrgModelMap = nil
 	rc.OrgModelFallbacks = nil
 	rc.fallbackRoute = FallbackRoute{}
@@ -614,18 +834,24 @@ func (rc *RequestContext) Release() {
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
+	rc.BudgetHopRefusal = nil
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
+	rc.UnbuiltPrimary = nil
+	rc.UnbuiltHops = nil
 	rc.GuardrailResults = rc.GuardrailResults[:0]
 	rc.WithheldUsage = nil
+	rc.ProviderUsage = nil
 	rc.GuardrailSnapshot = nil
+	rc.RateLimitState = nil
 	rc.RequestHeaders = nil
 	rc.InternalService = nil
 	rc.CustomMetadataKeys = rc.CustomMetadataKeys[:0]
 	rc.CallerExtras = nil
 	rc.CallerExtrasDropped = 0
 	rc.CredentialSource = ""
-	rc.Agent = AgentContext{}
+	rc.Agent, rc.NamedRun = AgentContext{}, NamedRun{}
+	rc.SettledTags = nil
 	rc.Routing = RoutingOptions{}
 	rc.Billing = BillingState{}
 	rc.Evidence = RoutingEvidence{}
@@ -658,6 +884,7 @@ func (rc *RequestContext) Release() {
 		delete(rc.Timings, k)
 	}
 	rc.Errors = rc.Errors[:0]
+	rc.UpstreamHeaders = nil
 
 	requestContextPool.Put(rc)
 }
@@ -709,7 +936,7 @@ func (rc *RequestContext) Snapshot() *TraceSnapshot {
 // fields its own way (the request log).
 func (rc *RequestContext) SnapshotV2() RequestV2 {
 	return RequestV2{
-		Agent:              rc.Agent.Clone(),
+		Agent:              rc.loggedAgent(),
 		Routing:            rc.Routing.Clone(),
 		Billing:            rc.Billing.Clone(),
 		Evidence:           rc.Evidence,
@@ -771,6 +998,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.RoutedModel = rc.RoutedModel
 	cp.RoutedSent = rc.RoutedSent
 	cp.Provider = rc.Provider
+	cp.Ended = rc.Ended
+	cp.Auto.More = rc.Auto.More
 	if rc.Request != nil {
 		req := *rc.Request
 		cp.Request = &req
@@ -788,6 +1017,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 		cp.InternalService = &identity
 	}
 	cp.EndpointType = rc.EndpointType
+	cp.MessagesThinkingIntent = rc.MessagesThinkingIntent
 	if rc.OrgModelMap != nil {
 		cp.OrgModelMap = make(map[string]string, len(rc.OrgModelMap))
 		for k, v := range rc.OrgModelMap {
@@ -814,7 +1044,8 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	// The v2 state the handler resolved before admitting the job: the job's
 	// pipeline bills, routes and stores content by it exactly as the request
 	// would have. Attempts, finalizers and response headers are the job's own.
-	cp.Agent = rc.Agent.Clone()
+	cp.Agent, cp.NamedRun = rc.Agent.Clone(), rc.NamedRun
+	cp.SettledTags = slices.Clone(rc.SettledTags)
 	cp.Routing = rc.Routing.Clone()
 	cp.Billing = rc.Billing.Clone()
 	cp.Evidence = rc.Evidence
@@ -827,6 +1058,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.ProviderLocked = rc.ProviderLocked
 	cp.LockedProvider = rc.LockedProvider
 	cp.LogEvidence = rc.logEvidenceCopy()
+	cp.AddLogSecrets(rc.LogSecrets()...)
 	return cp
 }
 
@@ -857,13 +1089,73 @@ func (rc *RequestContext) AddError(err error) {
 // RecordTiming records a named duration. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) RecordTiming(name string, d time.Duration) {
 	rc.mu.Lock()
+	if rc.Timings == nil {
+		rc.Timings = make(map[string]time.Duration)
+	}
 	rc.Timings[name] = d
 	rc.mu.Unlock()
+}
+
+// SetOutputLimits puts the output limits that the gateway sends for the caller
+// into rc.Request. A guardrail policy that has checked the request keeps its
+// decision (InspectionState.Amend).
+func (rc *RequestContext) SetOutputLimits(maxTokens, maxCompletionTokens *int) {
+	same := func(a, b *int) bool { return a == b || a != nil && b != nil && *a == *b }
+	req := rc.Request
+	if req == nil || same(req.MaxTokens, maxTokens) && same(req.MaxCompletionTokens, maxCompletionTokens) {
+		return
+	}
+	if !rc.asked.limits {
+		rc.asked.limits, rc.asked.maxTokens, rc.asked.maxCompletionTokens = true, req.MaxTokens, req.MaxCompletionTokens
+	}
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens = maxTokens, maxCompletionTokens
+	})
+}
+
+// askedFields is what the caller sent in the fields that the gateway writes over.
+type askedFields struct {
+	limits, named                  bool // written over
+	maxTokens, maxCompletionTokens *int
+	user                           string
+}
+
+// SetUpstreamUser puts the account's user name into req, which a call on the gateway's
+// own account carries in place of the caller's.
+func (rc *RequestContext) SetUpstreamUser(req *ChatCompletionRequest, user string) {
+	if !rc.asked.named {
+		rc.asked.named, rc.asked.user = true, req.User
+	}
+	req.User = user
+}
+
+// AsAsked runs check while rc.Request has the caller's own output limits and user, and
+// puts the gateway's back: a check that runs again reads what the caller sent.
+func (rc *RequestContext) AsAsked(check func()) {
+	req := rc.Request
+	if req == nil || !rc.asked.limits && !rc.asked.named {
+		check()
+		return
+	}
+	maxTokens, maxCompletionTokens, user := req.MaxTokens, req.MaxCompletionTokens, req.User
+	if rc.asked.limits {
+		req.MaxTokens, req.MaxCompletionTokens = rc.asked.maxTokens, rc.asked.maxCompletionTokens
+	}
+	if rc.asked.named {
+		req.User = rc.asked.user
+	}
+	check()
+	rc.Inspection.Amend(InspectionInput, func() {
+		req.MaxTokens, req.MaxCompletionTokens, req.User = maxTokens, maxCompletionTokens, user
+	})
 }
 
 // SetMetadata sets a metadata key. Thread-safe for parallel post-plugins.
 func (rc *RequestContext) SetMetadata(key, value string) {
 	rc.mu.Lock()
+	if rc.Metadata == nil {
+		rc.Metadata = make(map[string]string)
+	}
 	rc.Metadata[key] = value
 	rc.mu.Unlock()
 }
@@ -883,6 +1175,7 @@ const (
 	ContextKeyRequestID contextKey = iota
 	ContextKeyTraceID
 	ContextKeyRequestContext
+	ContextKeyLogSecrets
 )
 
 // WithRequestID stores the request ID in context.
@@ -990,6 +1283,15 @@ func (rc *RequestContext) SetResponseHeader(name, value string) {
 	rc.responseHeaders = append(rc.responseHeaders, ResponseHeader{Name: name, Value: value})
 }
 
+// DeleteResponseHeader removes a header set with SetResponseHeader.
+func (rc *RequestContext) DeleteResponseHeader(name string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	rc.responseHeaders = slices.DeleteFunc(rc.responseHeaders, func(h ResponseHeader) bool {
+		return strings.EqualFold(h.Name, name)
+	})
+}
+
 // ResponseHeaders returns a copy of the headers set with SetResponseHeader, in
 // the order they were first set, or nil.
 func (rc *RequestContext) ResponseHeaders() []ResponseHeader {
@@ -1046,6 +1348,57 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
+// ProviderSecrets returns a copy of the provider credentials recorded on this
+// request so closures that outlive the request context (such as background
+// response refreshers) can still redact them from upstream responses.
+func (rc *RequestContext) ProviderSecrets() []string {
+	return rc.secretsForLog()
+}
+
+// CallerSecrets returns a detached copy of this request's provider credentials
+// recorded via AddLogSecrets. Safe on a nil receiver.
+func (rc *RequestContext) CallerSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
+// LogSecrets returns a copy of the request-scoped provider credentials recorded
+// with AddLogSecrets. Safe to call on a nil receiver.
+func (rc *RequestContext) LogSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
+// RedactForCaller applies caller-facing error redaction using both the
+// gateway's configured secrets and this request's provider credentials.
+// Safe on a nil receiver.
+func (rc *RequestContext) RedactForCaller(message string) string {
+	if rc == nil {
+		return RedactForCaller(message)
+	}
+	return RedactForCallerWithSecrets(message, rc.secretsForLog()...)
+}
+
+// RedactAPIErrorForCaller returns a copy of err with its message redacted for
+// the caller using this request's provider credentials and the gateway's
+// configured credentials. Safe on a nil receiver or nil error.
+func (rc *RequestContext) RedactAPIErrorForCaller(err *APIError) *APIError {
+	if err == nil {
+		return nil
+	}
+	redactedMsg := rc.RedactForCaller(err.Message)
+	if redactedMsg == err.Message {
+		return err
+	}
+	cp := *err
+	cp.Message = redactedMsg
+	return &cp
+}
+
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
@@ -1053,4 +1406,187 @@ func (rc *RequestContext) secretsForLog() []string {
 		return nil
 	}
 	return append([]string(nil), rc.logSecrets...)
+}
+
+type logSecretBag struct {
+	mu      sync.Mutex
+	secrets []string
+}
+
+func (b *logSecretBag) add(secrets ...string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, secret := range secrets {
+		if len(secret) < minSecretLen {
+			continue
+		}
+		known := false
+		for _, s := range b.secrets {
+			if s == secret {
+				known = true
+				break
+			}
+		}
+		if !known {
+			b.secrets = append(b.secrets, secret)
+		}
+	}
+}
+
+func (b *logSecretBag) snapshot() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.secrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), b.secrets...)
+}
+
+// WithLogSecretBag returns a child context carrying a mutable secret bag so
+// callees can record request-scoped secrets that remain available to the caller
+// after a RequestContext is released.
+func WithLogSecretBag(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bag := &logSecretBag{}
+	if existing, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && existing != nil {
+		bag.add(existing.snapshot()...)
+	}
+	return context.WithValue(ctx, ContextKeyLogSecrets, bag)
+}
+
+// WithLogSecrets returns a child context carrying extra secrets for
+// RedactForContext without mutating any parent bag.
+func WithLogSecrets(ctx context.Context, secrets ...string) context.Context {
+	ctx = WithLogSecretBag(ctx)
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+	return ctx
+}
+
+// AddContextLogSecrets records request-scoped secrets on any RequestContext or
+// log secret bag attached to ctx.
+func AddContextLogSecrets(ctx context.Context, secrets ...string) {
+	if ctx == nil || len(secrets) == 0 {
+		return
+	}
+	if rc := GetRequestContext(ctx); rc != nil {
+		rc.AddLogSecrets(secrets...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+}
+
+// LogSecretsFromContext returns the request-scoped secrets attached to ctx via
+// either RequestContext or WithLogSecrets/WithLogSecretBag.
+func LogSecretsFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	var out []string
+	if rc := GetRequestContext(ctx); rc != nil {
+		out = append(out, rc.LogSecrets()...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		out = append(out, bag.snapshot()...)
+	}
+	return out
+}
+
+// RedactForContext redacts message using global config secrets, any
+// request-scoped secrets attached to ctx, and any extra secrets supplied by the
+// caller.
+func RedactForContext(ctx context.Context, message string, extra ...string) string {
+	ctxSecrets := LogSecretsFromContext(ctx)
+	if len(ctxSecrets) == 0 {
+		return RedactSecrets(message, extra...)
+	}
+	if len(extra) == 0 {
+		return RedactSecrets(message, ctxSecrets...)
+	}
+	all := make([]string, 0, len(ctxSecrets)+len(extra))
+	all = append(all, ctxSecrets...)
+	all = append(all, extra...)
+	return RedactSecrets(message, all...)
+}
+
+type upstreamHeaderObserverKey struct{}
+
+func CopyRateLimitHeaders(h http.Header) http.Header {
+	if len(h) == 0 {
+		return nil
+	}
+	var out http.Header
+	for k, vals := range h {
+		lk := strings.ToLower(k)
+		if lk != "retry-after" && !strings.HasPrefix(lk, "x-ratelimit-") && !strings.HasPrefix(lk, "anthropic-ratelimit-") && !strings.HasPrefix(lk, "x-codex-") {
+			continue
+		}
+		if len(vals) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(http.Header)
+		}
+		out[http.CanonicalHeaderKey(k)] = append([]string(nil), vals...)
+	}
+	return out
+}
+func WithUpstreamHeaderObserver(ctx context.Context, fn func(http.Header)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, upstreamHeaderObserverKey{}, fn)
+}
+func ObserveUpstreamHeaders(ctx context.Context, h http.Header) {
+	if ctx == nil || len(h) == 0 {
+		return
+	}
+	fn, _ := ctx.Value(upstreamHeaderObserverKey{}).(func(http.Header))
+	if fn == nil {
+		return
+	}
+	if filtered := CopyRateLimitHeaders(h); len(filtered) > 0 {
+		fn(filtered)
+	}
+}
+func (rc *RequestContext) RecordUpstreamHeaders(h http.Header) {
+	if rc == nil {
+		return
+	}
+	filtered := CopyRateLimitHeaders(h)
+	if len(filtered) == 0 {
+		return
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.UpstreamHeaders == nil {
+		rc.UpstreamHeaders = make(http.Header)
+	}
+	for k, vals := range filtered {
+		rc.UpstreamHeaders[k] = append([]string(nil), vals...)
+	}
+}
+func (rc *RequestContext) SnapshotUpstreamHeaders() http.Header {
+	if rc == nil {
+		return nil
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.UpstreamHeaders) == 0 {
+		return nil
+	}
+	return rc.UpstreamHeaders.Clone()
 }

@@ -27,9 +27,13 @@ func TestMapFinishReason(t *testing.T) {
 		{"google", "BLOCKLIST", "content_filter"},
 		{"google", "PROHIBITED_CONTENT", "content_filter"},
 		{"google", "SPII", "content_filter"},
-		{"google", "MALFORMED_FUNCTION_CALL", "stop"},
+		{"google", "IMAGE_SAFETY", "content_filter"},
+		{"google", "IMAGE_PROHIBITED_CONTENT", "content_filter"},
+		{"google", "IMAGE_RECITATION", "content_filter"},
+		{"google", "MALFORMED_FUNCTION_CALL", "length"},
 		{"google", "FINISH_REASON_UNSPECIFIED", "stop"},
-		{"google", "OTHER", "stop"},
+		{"google", "OTHER", "length"},
+		{"google", "LANGUAGE", "content_filter"},
 		{"google", "UNKNOWN_GEMINI_REASON", ""},
 
 		// Cohere mappings (future use).
@@ -37,6 +41,8 @@ func TestMapFinishReason(t *testing.T) {
 		{"cohere", "MAX_TOKENS", "length"},
 		{"cohere", "TOOL_CALL", "tool_calls"},
 		{"cohere", "ERROR", "stop"},
+		{"cohere", "ERROR_TOXIC", "content_filter"},
+		{"cohere", "ERROR_LIMIT", "length"},
 		{"cohere", "UNKNOWN_COHERE_REASON", ""},
 
 		// Unknown format always returns "".

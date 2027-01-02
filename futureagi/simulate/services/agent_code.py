@@ -21,7 +21,7 @@ from urllib3.exceptions import HTTPError
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.services.code_archives import stored_commit_archive
 from simulate.services.hosted_harness import HostedHarnessError
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import get_private_object
 from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -113,7 +113,7 @@ def _unavailable() -> HostedHarnessError:
 def _read_object(key: str) -> bytes | None:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     except (S3Error, HTTPError):
         logger.warning("agent_code_object_unreadable", object_key=key, exc_info=True)
@@ -314,7 +314,26 @@ def tree(version: AgentVersion) -> dict[str, Any]:
     }
 
 
-def read_file(version: AgentVersion, raw_path: str) -> dict[str, Any]:
+# An example of an environment file lists the names of the settings, not their values.
+_TEMPLATE_ENDINGS = (".example", ".sample", ".template", ".dist")
+
+
+def holds_secrets(path: str) -> bool:
+    """Whether a file is one that holds keys, by its name: an agent gets no content."""
+    from simulate.services.harness_source_inspection import _is_alk_sensitive_file
+
+    name = posixpath.basename(path).lower()
+    if name.startswith(".env") and name.endswith(_TEMPLATE_ENDINGS):
+        return False
+    return (
+        name.startswith(".env") or name.endswith(".env") or _is_alk_sensitive_file(name)
+    )
+
+
+def read_file(
+    version: AgentVersion, raw_path: str, *, for_agent: bool = False
+) -> dict[str, Any]:
+    """One stored file; ``for_agent`` leaves out the content of one that holds_secrets."""
     path = safe_path(raw_path)
     code = version_code(version)
     entry = archive_index(code).get(path)
@@ -323,7 +342,7 @@ def read_file(version: AgentVersion, raw_path: str) -> dict[str, Any]:
             "file_not_found", "no such file in this version", status_code=404
         )
     language = _LANGUAGES.get(posixpath.splitext(path)[1].lower(), "plaintext")
-    if entry.kind != KIND_TEXT:
+    if entry.kind != KIND_TEXT or (for_agent and holds_secrets(path)):
         return {
             "path": path,
             "size": entry.size,

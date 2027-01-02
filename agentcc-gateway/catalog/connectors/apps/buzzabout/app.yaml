@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: buzzabout
+version: 1.0.0
+name: buzzabout
+description: 'Social media research for AI agents: analyzed themes, audiences and research answers, not raw posts.'
+vendor:
+  name: buzzabout
+  domains:
+  - buzzabout.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://buzzabout.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://buzzabout.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

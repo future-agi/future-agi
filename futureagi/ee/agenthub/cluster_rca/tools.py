@@ -104,7 +104,10 @@ CLUSTER_RCA_TOOLS = [
             "description": (
                 "Full-text search across entities (kevinified text, span attributes, "
                 "error messages, scanner briefs). Returns "
-                "{items: [{id, snippet, ...}], total_count, has_more}. "
+                "{items: [{id, snippet, ...}], total_count, matched_traces, "
+                "searched_traces, has_more} (matched_traces counts distinct matching "
+                "traces for the entity; sessions counts matching session-member "
+                "traces; count fields are null if only the count read fails). "
                 + FILTER_DSL_NOTE
             ),
             "parameters": {

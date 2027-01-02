@@ -1,0 +1,45 @@
+schema: connector-manifest/v1#provider
+app: ref
+id: managed
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://api.ref.tools/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click Ref connection managed by Future AGI. No API key required.
+  credentialParts:
+  - in: header
+    name: x-ref-api-key
+    secret: true
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://docs.ref.tools/context/install/claude-code.md
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -110,4 +110,58 @@ describe("EvalPickerConfig source mapping", () => {
       }),
     );
   });
+
+  it("preserves a user-cleared variable mapping when sourceColumns refreshes during search", async () => {
+    const user = userEvent.setup();
+    const evalData = {
+      id: "eval-template-clear",
+      name: "Clearable mapping eval",
+      eval_type: "code",
+      required_keys: ["input"],
+    };
+
+    const { rerender } = render(
+      <EvalPickerProvider
+        source="task"
+        sourceColumns={[{ field: "input", headerName: "input" }]}
+        onClose={() => {}}
+      >
+        <EvalPickerConfig
+          evalData={evalData}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+
+    const mappingInput = screen.getByPlaceholderText(
+      "Select or enter column...",
+    );
+    expect(mappingInput).toHaveValue("input");
+
+    await user.clear(mappingInput);
+    expect(mappingInput).toHaveValue("");
+
+    // Simulate background inventory refetch returning a fresh array reference.
+    rerender(
+      <EvalPickerProvider
+        source="task"
+        sourceColumns={[
+          { field: "input", headerName: "input" },
+          { field: "output", headerName: "output" },
+        ]}
+        onClose={() => {}}
+      >
+        <EvalPickerConfig
+          evalData={evalData}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+
+    expect(mappingInput).toHaveValue("");
+  });
 });

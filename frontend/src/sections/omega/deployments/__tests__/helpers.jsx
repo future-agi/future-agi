@@ -29,6 +29,32 @@ export const LAST_RESORT =
 // Shapes follow EE's omega-workspace-deployments/v1 replies
 // (packages/server/src/workspace/project-deployments/views.ts at 2128123a).
 export const ID = "dep-0123456789abcdef";
+
+/**
+ * The moment after which a press in a question is an answer, no longer the
+ * second half of the double click that opened it. Undo: `vi.useRealTimers()`.
+ */
+export const questionIsRead = () => vi.setSystemTime(Date.now() + 1000);
+
+/** Who made an access token: the person and organization it is held for. */
+export const TOKEN_OWNER = Object.freeze({
+  userId: "user-1",
+  organizationId: "org-1",
+});
+
+/** Leaves in the browser what signing in as `owner` leaves there. */
+export function signInAs(owner = TOKEN_OWNER) {
+  localStorage.setItem("accessToken", `session-of-${owner.userId}`);
+  localStorage.setItem("fai_auth_account_id", owner.userId);
+  sessionStorage.setItem("organizationId", owner.organizationId);
+}
+
+export function clearSignIn() {
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("fai_auth_account_id");
+  sessionStorage.removeItem("organizationId");
+}
+
 const at = (minutesAgo) =>
   new Date(Date.now() - minutesAgo * 60_000).toISOString();
 
@@ -149,9 +175,14 @@ export function fakeApi(overrides = {}) {
   const detail = detailView();
   return {
     list: vi.fn(async () => [summaryOf(detail)]),
+    limits: vi.fn(async () => ({})),
     get: vi.fn(async () => detail),
     create: vi.fn(async () => detail),
     rollback: vi.fn(async () => detail),
+    redeploy: vi.fn(async () => detail),
+    revisionsList: vi.fn(async () => detail.revisions),
+    updateScaling: vi.fn(async () => detail),
+    updateTracing: vi.fn(async () => detail),
     rotateToken: vi.fn(async () => detail),
     remove: vi.fn(async () => ({
       id: ID,
@@ -172,11 +203,15 @@ export function fakeApi(overrides = {}) {
  * Omega client (fetch, then the answer's body, then OmegaError) as it does in
  * the browser, so a page shows what a customer reads for that answer.
  * `answer(route, init)` returns `[status, body]`; the body is sent as JSON.
+ * `mintAssertion` is the sign-in step before each request; it can fail.
  */
-export function realApi(answer) {
+export function realApi(
+  answer,
+  { mintAssertion = async () => ({ token: "t" }) } = {},
+) {
   const fetchImpl = vi.fn(async (url, init) => {
     const route = String(url).slice(DEFAULT_OMEGA_API_BASE.length);
-    const [status, body] = answer(route, init);
+    const [status, body] = await answer(route, init);
     return new Response(JSON.stringify(body), {
       status,
       headers: { "content-type": "application/json" },
@@ -185,7 +220,7 @@ export function realApi(answer) {
   const { omegaJson } = createOmegaClient({
     basePath: DEFAULT_OMEGA_API_BASE,
     fetchImpl,
-    mintAssertion: async () => ({ token: "t" }),
+    mintAssertion,
   });
   return { api: createDeploymentsApi({ omegaJson }), fetchImpl };
 }
@@ -218,7 +253,8 @@ export function emptyHosted(overrides = {}) {
  * Render a page under the shell's route shapes with a fake Omega client.
  * `parts` lists the product parts the server says work today
  * (omega_rollout/readiness.py): none by default, as on every deployment until
- * a part ships; every product is admitted.
+ * a part ships; every product is admitted. `displayMode` is the installation's
+ * mode: self-hosted by default, "cloud" where plan limits apply.
  */
 export function renderDeployments(
   element,
@@ -227,6 +263,7 @@ export function renderDeployments(
     route = "/dashboard/deployments",
     parts = [],
     hosted = emptyHosted(),
+    displayMode = "oss",
   } = {},
 ) {
   const queryClient = new QueryClient({
@@ -235,8 +272,12 @@ export function renderDeployments(
       mutations: { retry: false },
     },
   });
+  // An own server has no plans, and then nobody asks for them.
+  queryClient.setQueryData(["deployment-info"], {
+    data: { result: { mode: "cloud" } },
+  });
   queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
-    data: capabilitiesAnswer({ parts }),
+    data: capabilitiesAnswer({ parts, displayMode }),
   });
   function Wrapper({ children }) {
     return (

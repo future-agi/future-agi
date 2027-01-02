@@ -1,3 +1,7 @@
+import {
+  CALL_DETAILS_COL_WIDTH,
+  TRACE_COLUMNS,
+} from "src/api/simulate-environments/traceColumns";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import {
   SCENARIO_RESULT_META,
@@ -10,118 +14,16 @@ import {
 // resolved in the components); this module is pure data + pure functions so the pickers,
 // the table body and the tests read one source of truth.
 
-/*
-  Column picker vocabulary. `defaultOn` is what shows on first load: the run's
-  own outcome (Run details), the differentiating persona and the system metrics
-  read a run at a glance; the restated Scenario column starts hidden. The run's
-  evaluations aren't listed here: they come from the calls API, and the picker
-  offers each one on its own.
-*/
+export { CALL_DETAILS_COL_WIDTH, TRACE_COLUMNS };
+
 export const CHECKBOX_COL_WIDTH = 44;
-export const CALL_DETAILS_COL_WIDTH = 360;
 
-export const TRACE_COLUMNS = [
-  {
-    key: "callDetails",
-    label: "Run details",
-    defaultOn: true,
-    width: CALL_DETAILS_COL_WIDTH,
-    group: "Run details",
-  },
-  {
-    key: "persona",
-    label: "Persona",
-    defaultOn: true,
-    width: 200,
-    group: "Scenario details",
-  },
-  {
-    key: "scenario",
-    label: "Scenario",
-    defaultOn: true,
-    width: 420,
-    group: "Scenario details",
-  },
-  {
-    key: "situation",
-    label: "Situation",
-    defaultOn: false,
-    width: 420,
-    group: "Scenario details",
-  },
-  {
-    key: "subGoals",
-    label: "Sub-goals",
-    defaultOn: false,
-    width: 320,
-    group: "Scenario details",
-  },
-  {
-    key: "idealOutcome",
-    label: "Ideal outcome",
-    defaultOn: false,
-    width: 420,
-    group: "Scenario details",
-  },
-  {
-    key: "conversationBranch",
-    label: "Conversation branch",
-    defaultOn: false,
-    width: 320,
-    group: "Scenario details",
-  },
-  {
-    key: "csat",
-    label: "CSAT",
-    defaultOn: true,
-    width: 84,
-    group: "System metrics",
-  },
-  {
-    key: "turns",
-    label: "Turns",
-    defaultOn: true,
-    width: 92,
-    group: "System metrics",
-  },
-  {
-    key: "latency",
-    label: "Latency",
-    defaultOn: true,
-    width: 96,
-    group: "System metrics",
-  },
-  {
-    key: "stopLatency",
-    label: "Stop latency",
-    defaultOn: true,
-    width: 140,
-    group: "System metrics",
-  },
-  {
-    key: "aiInterruptions",
-    label: "AI interruptions",
-    defaultOn: true,
-    width: 150,
-    group: "System metrics",
-  },
-  {
-    key: "tokens",
-    label: "Tokens",
-    defaultOn: true,
-    width: 96,
-    group: "System metrics",
-  },
-  {
-    key: "subGoalEvals",
-    label: "Sub-goal Results",
-    defaultOn: false,
-    group: "Sub-goal Results",
-  },
-];
-
-// Columns a chat run has no data for: interruptions only happen on a voice call.
-export const VOICE_ONLY_COLUMNS = new Set(["aiInterruptions", "stopLatency"]);
+// Columns a chat run has no data for: interruptions and background noise only happen on a voice call.
+export const VOICE_ONLY_COLUMNS = new Set([
+  "aiInterruptions",
+  "stopLatency",
+  "backgroundNoise",
+]);
 
 // A chat run has no voice metrics. Without the run's agent type, its calls
 // decide.
@@ -227,6 +129,26 @@ export const neutralCheckboxSx = {
   color: "text.disabled",
   "&.Mui-checked": { color: "text.primary" },
   "&.MuiCheckbox-indeterminate": { color: "text.primary" },
+};
+
+const focusLines = (...sides) => ({
+  boxShadow: (theme) =>
+    sides
+      .map((side) => `inset ${side} 0 0 ${theme.palette.border.focus}`)
+      .join(", "),
+});
+
+// A row that takes the focus, so the keyboard can open or fold it. Its ring is
+// drawn by the cells: the pinned ones would cover an outline on the row.
+export const rowFocusSx = {
+  "&:focus-visible": {
+    // Shown where the system drops shadows, as in Windows high contrast.
+    outline: "2px solid transparent",
+    outlineOffset: "-2px",
+    "& > *": focusLines("0 2px", "0 -2px"),
+    "& > :first-of-type": focusLines("0 2px", "0 -2px", "2px 0"),
+    "& > :last-of-type": focusLines("0 2px", "0 -2px", "-2px 0"),
+  },
 };
 
 export const TOOLBAR_COMPACT = "@container (max-width: 1240px)";
@@ -360,10 +282,10 @@ export function callRowOutcome(task) {
 export const REQUIRED_EVAL_COPY = {
   flag: (names) =>
     names.length === 1
-      ? `Required eval failed: ${names[0]}`
-      : `${names.length} required evals failed`,
-  tip: "A failing required eval fails the call, even when its sub-goals pass.",
-  label: "Required eval failed",
+      ? `Required eval didn't pass: ${names[0]}`
+      : `${names.length} required evals didn't pass`,
+  tip: "A required eval that fails also fails the call, even when its sub-goals pass. One that couldn't score leaves a passing call inconclusive.",
+  label: "Required eval didn't pass",
   required: "Required",
 };
 
@@ -430,12 +352,32 @@ export const TRACE_HEAD_WIDTH = {
   subGoals: TEXT_COL_WIDTH.long,
   idealOutcome: TEXT_COL_WIDTH.long,
   conversationBranch: TEXT_COL_WIDTH.short,
+  backgroundNoise: 170,
   csat: 84,
   turns: 92,
   latency: 96,
   stopLatency: 140,
   aiInterruptions: 150,
   tokens: 120,
+};
+
+export const EVAL_COL_MIN_WIDTH = 150;
+
+export const METRIC_COLUMN_KEYS = new Set(
+  TRACE_COLUMNS.filter((c) => c.group === "System metrics").map((c) => c.key),
+);
+
+// Fixed, right-aligned width for numeric metric columns so they cannot expand
+// and squeeze evaluation grader columns out of frame.
+export const metricColWidthSx = (key) => {
+  const width = TRACE_HEAD_WIDTH[key];
+  if (!width || !METRIC_COLUMN_KEYS.has(key)) return null;
+  return {
+    width,
+    minWidth: width,
+    maxWidth: width,
+    textAlign: "right",
+  };
 };
 
 // The fixed columns a call row renders, in column order.
@@ -468,3 +410,45 @@ export const subGoalOutcome = (goal) =>
 
 /** A sub-goal as the server names it, with its worker's name when it is one worker's own check. */
 export const subGoalLabel = (goal) => goal.display_name;
+
+/**
+ * Summarizes a call's background noise setting from the v3 call payload.
+ * Returns null when the call has no background noise metadata (e.g. text calls
+ * or older runs without the field).
+ * @param {?Object} task
+ * @returns {?{ used: boolean, label: string, headline: string }}
+ */
+export const formatBackgroundNoise = (task) => {
+  if (!task) return null;
+  const on = task.backgroundNoiseOn;
+  const label = (
+    task.backgroundNoiseLabel ||
+    task.backgroundNoise ||
+    ""
+  ).trim();
+  if (on === true) {
+    const display = label || "On";
+    return {
+      used: true,
+      label: display,
+      headline: label ? `Background noise: ${label}` : "Background noise: On",
+    };
+  }
+  if (on === false) {
+    const display = label || "Quiet line";
+    return {
+      used: false,
+      label: display,
+      headline: `Background noise: ${display}`,
+    };
+  }
+  if (label) {
+    const isQuiet = label.toLowerCase() === "quiet line";
+    return {
+      used: !isQuiet,
+      label,
+      headline: `Background noise: ${label}`,
+    };
+  }
+  return null;
+};

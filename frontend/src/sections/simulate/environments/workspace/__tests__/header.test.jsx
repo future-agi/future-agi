@@ -8,6 +8,7 @@ import WorkspaceHeader from "../WorkspaceHeader";
 import LivePill from "../LivePill";
 import EnvVersionPin from "../EnvVersionPin";
 import VersionBar from "../VersionBar";
+import { WORKSPACE_COPY } from "../workspace.constants";
 
 // The versions query is stubbed: each test sets the response it wants here,
 // or "loading" / "error" / "disabled" for those states. "disabled" is the
@@ -80,6 +81,10 @@ vi.mock("src/api/simulate-environments/versions", async () => {
     }),
   };
 });
+
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: undefined }),
+}));
 
 const ENV = {
   id: "env-1",
@@ -172,7 +177,11 @@ describe("LivePill", () => {
     [{ buildStatus: "building", status: "expired" }, "Expired"],
     [{ buildStatus: "building", status: "needs_changes" }, "Can't approve"],
     [
-      { buildStatus: "building", status: "cancelled", statusLabel: "Cancelled" },
+      {
+        buildStatus: "building",
+        status: "cancelled",
+        statusLabel: "Cancelled",
+      },
       "Cancelled",
     ],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
@@ -266,6 +275,23 @@ describe("EnvVersionPin", () => {
     ).toBeInTheDocument();
   });
 
+  it("explains the draft row and opens the review from it", async () => {
+    const user = userEvent.setup();
+    const onReview = vi.fn();
+    versionsResponse.current = {
+      ...VERSIONS,
+      environment: [
+        ...VERSIONS.environment,
+        item({ id: "e3", label: null, status: "draft" }),
+      ],
+    };
+    render(<EnvVersionPin env={VERSIONED_ENV} onReview={onReview} />);
+    await user.click(screen.getByRole("button", { name: /env v2/ }));
+    expect(screen.getByText(WORKSPACE_COPY.pin.draftNote)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review and save" }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
   it("opens from the keyboard and returns focus to the pin on close", async () => {
     const user = userEvent.setup();
     versionsResponse.current = VERSIONS;
@@ -325,7 +351,7 @@ describe("EnvVersionPin", () => {
   };
   const confirmButton = () =>
     screen.getByRole("button", {
-      name: /^(Roll back to env v1|Rolling back…)$/,
+      name: /^(Roll back|Rolling back…)$/,
     });
 
   it("checks against the default shown when the roll back was opened", async () => {
@@ -737,6 +763,19 @@ describe("WorkspaceHeader", () => {
     expect(screen.queryByText(/^Repeats:/)).toBeNull();
   });
 
+  it("shows RL training behind the RL gate, yielding to the selection bar", () => {
+    const rlButton = () =>
+      screen.queryByRole("button", { name: "RL training" });
+    const { rerender } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(rlButton()).toBeNull();
+    rerender(withRouter(<WorkspaceHeader {...baseProps} rlTraining />));
+    expect(rlButton()).toBeInTheDocument();
+    rerender(
+      withRouter(<WorkspaceHeader {...baseProps} rlTraining selectionActive />),
+    );
+    expect(rlButton()).toBeNull();
+  });
+
   it("disables Run simulation with a reason tooltip when the env cannot run", async () => {
     const user = userEvent.setup();
     const reason = "Add scenarios on the Scenarios tab";
@@ -754,6 +793,43 @@ describe("WorkspaceHeader", () => {
     expect(btn).toBeDisabled();
     await user.hover(btn.parentElement);
     expect(await screen.findByText(reason)).toBeInTheDocument();
+  });
+
+  it("stacks the header and wraps badges/actions cleanly for narrow viewports", () => {
+    const longName = "qa-compliance-escalation-workflow-environment";
+    const { container } = render(
+      withRouter(
+        <WorkspaceHeader
+          {...baseProps}
+          env={{ ...ENV, name: longName, buildStatus: "building" }}
+          canRun={false}
+          backed
+          allowBuildRename
+        />,
+      ),
+    );
+
+    const headerRoot = container.firstElementChild;
+    const titleEl = screen.getByText(longName);
+    const titleContainer = titleEl.parentElement.parentElement;
+    const actionsEl = screen.getByTestId("workspace-header-actions");
+
+    expect(headerRoot).toHaveStyle({ flexDirection: "column" });
+    expect(getComputedStyle(titleContainer).minWidth).toBe("0");
+    expect(titleEl).toHaveStyle({
+      whiteSpace: "nowrap",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      maxWidth: "100%",
+    });
+    expect(titleEl.parentElement).toHaveStyle({ flexWrap: "wrap" });
+    expect(actionsEl).toHaveStyle({ flexWrap: "wrap" });
+    expect(
+      within(actionsEl).getByRole("button", { name: "Run simulation" }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsEl).getByRole("button", { name: /Cancel build/ }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1042,5 +1118,54 @@ describe("VersionBar", () => {
     );
     expect(screen.queryByText("Test subject")).toBeNull();
     expect(screen.getByText("0 scenarios")).toBeInTheDocument();
+  });
+});
+
+describe("WorkspaceHeader locked delete gating", () => {
+  afterEach(() => {
+    versionsResponse.current = undefined;
+  });
+
+  it("disables Delete in the overflow menu with the unlock prerequisite when a version is locked", async () => {
+    versionsResponse.current = {
+      ...VERSIONS,
+      locked_versions: [
+        {
+          id: "lock-1",
+          label: "2026.11.1",
+          environment_version_id: "e2",
+          environment_label: "v2",
+          suite_version_id: "s3",
+          suite_label: "v3",
+          locked_at: "2026-11-25T08:00:00Z",
+          unlocked_at: null,
+          train: 10,
+          test: 4,
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    render(
+      withRouter(
+        <WorkspaceHeader
+          env={VERSIONED_ENV}
+          envState={{ scenarios: [] }}
+          backed
+          canRun
+        />,
+      ),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: WORKSPACE_COPY.moreActions }),
+    );
+    const deleteItem = screen.getByRole("menuitem", {
+      name: /delete environment/i,
+    });
+    expect(deleteItem).toHaveAttribute("aria-disabled", "true");
+    expect(deleteItem).toHaveTextContent(
+      "Unlock all locked versions before deleting this environment.",
+    );
   });
 });

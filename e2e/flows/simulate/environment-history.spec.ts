@@ -119,7 +119,7 @@ test('SIM-E2E-049: a person reads an environment\'s history, compares two versio
   await test.step('ui: roll back to v1', async () => {
     await page.getByRole('button', { name: 'Version actions, Environment v1' }).click({ timeout: UI_READY });
     await page.getByRole('menuitem', { name: 'Roll back to environment v1' }).click({ timeout: UI_READY });
-    await page.getByRole('dialog').getByRole('button', { name: 'Roll back to env v1' }).click({ timeout: UI_READY });
+    await page.getByRole('dialog').getByRole('button', { name: 'Roll back', exact: true }).click({ timeout: UI_READY });
     await expect(row('environment', v1).getByText(IN_USE, { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(inUse).toHaveCount(1);
     await expectEnvironmentRows();

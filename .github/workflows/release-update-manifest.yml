@@ -722,3 +722,14 @@ jobs:
           gh release upload "$VERSION" "new/$BUNDLE" --repo "$GITHUB_REPOSITORY"
           gh release upload "$VERSION" "new/$MANIFEST" --repo "$GITHUB_REPOSITORY"
           summary
+
+      - name: Verify published release manifest assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/verify_release_update_manifest.py \
+            --version "$VERSION" \
+            --repository "$GITHUB_REPOSITORY" \
+            --expected-sha "$(git rev-parse HEAD)"

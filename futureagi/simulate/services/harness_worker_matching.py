@@ -29,11 +29,9 @@ class MatchRow(TypedDict):
 
 
 def _sig(span: WorkerEvent) -> str | None:
-    return (
-        digest(span.get("input"))
-        if span["type"] == "tool_call"
-        else (span.get("task") or None)
-    )
+    if span["type"] == "tool_call":
+        return digest(span.get("input"))
+    return span.get("task") or None
 
 
 def _fits(row: MatchRow, span: WorkerEvent) -> bool:
@@ -150,7 +148,7 @@ def _same_outcome(
     else:
         status = returned.get("status") if returned is not None else None
         mine = row["result"]
-        theirs = returned.get("result") if returned is not None else None
+        theirs = (returned.get("result") or None) if returned is not None else None
     if row["status"] and status and row["status"] != status:
         return False
     return mine is None or theirs is None or mine == theirs

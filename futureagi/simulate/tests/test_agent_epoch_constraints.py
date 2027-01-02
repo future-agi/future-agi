@@ -77,7 +77,7 @@ from simulate.tests.test_agent_fix_services import (
 from simulate.tests.test_evidence_run_epoch import _reviewed
 from tracer.models.project import Project
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 AGENTS = "/simulate/agent-definitions"
 EPOCHS = "/simulate/api/agent-fix-runs"
@@ -162,7 +162,7 @@ class TestAgentConstraintsApi:
                 "epoch_constraints": {
                     "surfaces": ["prompt", "code"],
                     "locked_paths": ["src/billing.py"],
-                    "budget_credits": 2500,
+                    "budget_credits": 25,
                     "max_minutes": 120,
                 }
             },
@@ -172,7 +172,7 @@ class TestAgentConstraintsApi:
         saved = first.json()["agent"]["epoch_constraints"]
         assert saved["surfaces"] == ["prompt", "code"]
         assert saved["locked_paths"] == ["src/billing.py"]
-        assert saved["budget_credits"] == 2500
+        assert saved["budget_credits"] == 25
         assert saved["max_minutes"] == 120
         assert saved["model"] == {"mode": "locked", "approved": []}
         assert agent.versions.count() == versions_before
@@ -194,7 +194,7 @@ class TestAgentConstraintsApi:
         updated = second.json()["agent"]["epoch_constraints"]
         assert updated["surfaces"] == ["prompt", "code"]
         assert updated["locked_paths"] == ["src/billing.py"]
-        assert updated["budget_credits"] == 2500
+        assert updated["budget_credits"] == 25
         assert updated["max_minutes"] == 120
         assert updated["model"] == {
             "mode": "approved",
@@ -213,7 +213,7 @@ class TestAgentConstraintsApi:
             "surfaces": ["prompt", "tools"],
             "locked_paths": [],
             "model": {"mode": "locked", "approved": []},
-            "budget_credits": 1500,
+            "budget_credits": 15,
             "max_minutes": None,
             "cost_margin_pct": 25,
             "reply_latency_margin_pct": 25,
@@ -237,6 +237,43 @@ class TestAgentConstraintsApi:
             format="json",
         )
         assert bad_path.status_code == 400
+
+    def test_a_budget_from_a_page_that_counts_old_credits_is_converted(
+        self, auth_client, environment
+    ):
+        """A caller that omits X-FI-Credit-Unit (even with Origin) counts in $0.01 credits."""
+        agent = _agent_of(environment)
+        origin_without_unit = {
+            "HTTP_ORIGIN": "https://app.example.com",
+            "HTTP_X_FI_CREDIT_UNIT": "",
+        }
+
+        def save(constraints, **headers):
+            return auth_client.put(
+                f"{AGENTS}/{agent.id}/edit/",
+                {"epoch_constraints": constraints},
+                format="json",
+                **headers,
+            )
+
+        cent_saved = save({"budget_credits": 500}, **origin_without_unit)
+        assert cent_saved.status_code == 200, cent_saved.content
+        assert cent_saved.json()["agent"]["epoch_constraints"]["budget_credits"] == 500
+        agent.refresh_from_db()
+        assert stored_epoch_constraints(agent)["budget_credits"] == 5
+
+        # Another setting, a reset, and the current page's budget still save.
+        assert save({"surfaces": ["prompt"]}, **origin_without_unit).status_code == 200
+        assert save(None, **origin_without_unit).status_code == 200
+        saved = save(
+            {"budget_credits": 25},
+            HTTP_ORIGIN="https://app.example.com",
+            HTTP_X_FI_CREDIT_UNIT="usd_1",
+        )
+        assert saved.status_code == 200, saved.content
+        assert saved.json()["agent"]["epoch_constraints"]["budget_credits"] == 25
+        agent.refresh_from_db()
+        assert stored_epoch_constraints(agent)["budget_credits"] == 25
 
     def test_must_pass_summary_counts_suite_members(self, auth_client, environment):
         agent = _agent_of(environment)
@@ -393,23 +430,23 @@ class TestHardServerSideEnforcement:
         self, auth_client, environment, source_run
     ):
         agent = _agent_of(environment)
-        set_epoch_constraints(agent, {"budget_credits": 1000, "max_minutes": 60})
+        set_epoch_constraints(agent, {"budget_credits": 10, "max_minutes": 60})
 
         opts = auth_client.get(
             f"{EPOCHS}/launch-options/",
             {"source_run_id": str(source_run.test_execution_id)},
         ).json()
-        assert opts["defaults"]["budget_credits"] == 1000
+        assert opts["defaults"]["budget_credits"] == 10
         assert opts["defaults"]["max_minutes"] == 60
 
         # A single Epoch may ask for more budget and time than the agent's defaults.
         response = auth_client.post(
             f"{EPOCHS}/",
-            _launch_body(source_run, budget_credits=5000, max_minutes=240),
+            _launch_body(source_run, budget_credits=50, max_minutes=240),
             format="json",
         )
         assert response.status_code == 201, response.content
-        assert response.json()["request"]["budget_credits"] == 5000
+        assert response.json()["request"]["budget_credits"] == 50
         assert response.json()["request"]["max_minutes"] == 240
 
     def test_issue_job_and_evidence_import_enforce_constraints_synchronously(

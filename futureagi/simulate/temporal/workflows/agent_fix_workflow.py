@@ -52,6 +52,8 @@ _QUEUE_FALLBACK_PAUSE = timedelta(minutes=10)
 _VARIATIONS_PATCH = "agent-fix-variations"
 # Fixes started before admission signaling replay with the legacy 1-minute pause.
 _ADMISSION_SIGNAL_PATCH = "agent-fix-admission-signal"
+# Fixes started before launch-queue separation replay on QUEUE_RUNNER.
+_LAUNCH_QUEUE_PATCH = "agent-fix-launch-queue-v1"
 # Fixes waiting on shared sandbox capacity poll faster than the 10-minute signal fallback.
 _SANDBOX_CAPACITY_PAUSE_PATCH = "agent-fix-sandbox-capacity-pause-v1"
 # Fixes started before ended-signal wake replay with the legacy 120-second watch tick.
@@ -167,10 +169,15 @@ class AgentFixWorkflow:
         """Keep an engine running until the run ends or the user stops it."""
         while not self.cancel_requested:
             try:
+                launch_queue = (
+                    (input.launch_task_queue or QUEUE_RUNNER)
+                    if workflow.patched(_LAUNCH_QUEUE_PATCH)
+                    else QUEUE_RUNNER
+                )
                 launch = await workflow.execute_activity(
                     "launch_agent_fix_sandbox",
                     input,
-                    task_queue=QUEUE_RUNNER,
+                    task_queue=launch_queue,
                     # Creating the sandbox alone can take five minutes.
                     start_to_close_timeout=timedelta(minutes=10),
                     heartbeat_timeout=timedelta(minutes=1),

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "textmagic"
-version: "1.0.0"
+version: "1.0.1"
 name: "TextMagic"
 description: "Business text messaging service for two-way SMS chats, bulk alerts, templates, and contact lists."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.textmagic.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.textmagic.com/"

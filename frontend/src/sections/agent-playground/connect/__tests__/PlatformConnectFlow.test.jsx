@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { handleError } from "src/utils/queryErrorHandler";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import PlatformConnectFlow from "../PlatformConnectFlow";
 
 const mockNavigate = vi.fn();
@@ -35,6 +36,12 @@ const auth = vi.hoisted(() => ({ role: "Member" }));
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
   useAuthContext: () => ({ role: auth.role }),
+}));
+
+const capabilities = vi.hoisted(() => ({ data: undefined }));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: capabilities.data }),
 }));
 
 const renderFlow = (platform) =>
@@ -67,10 +74,47 @@ const fillVapi = () => {
 describe("PlatformConnectFlow", () => {
   beforeEach(() => {
     auth.role = "Member";
+    capabilities.data = { voice_provider_import_enabled: true };
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockNavigate.mockReset();
     mockPost.mockReset();
     enqueueSnackbar.mockReset();
   });
+
+  it.each([
+    ["on where call import can be turned on", true, true],
+    ["off where it can't, which the server would refuse", false, false],
+    ["on while the deployment's answer is unknown", undefined, true],
+  ])(
+    "sends the untouched Vapi form with observability %s",
+    async (_case, importEnabled, sent) => {
+      capabilities.data =
+        importEnabled === undefined
+          ? undefined
+          : { voice_provider_import_enabled: importEnabled };
+      mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });
+      renderFlow("vapi");
+
+      const toggle = screen.getByRole("checkbox", {
+        name: "Enable observability",
+      });
+      expect(toggle.checked).toBe(sent);
+      expect(toggle.disabled).toBe(!sent);
+      expect(
+        screen.queryAllByText(/COLLECTOR_SERVICE_GRANTS_ENABLED=true/),
+      ).toHaveLength(sent ? 0 : 1);
+
+      fillVapi();
+      fireEvent.click(connect());
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      expect(mockPost.mock.calls[0][1].observability_enabled).toBe(sent);
+    },
+  );
 
   it("saves a Vapi assistant to Agents and opens it", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });
@@ -98,6 +142,29 @@ describe("PlatformConnectFlow", () => {
     expect(body.contact_number).toBeUndefined();
     expect(mockNavigate).toHaveBeenCalledWith(
       expect.stringMatching(/agent-7\/overview$/),
+    );
+  });
+
+  it("has every project read its agent again, once one is connected", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });
+    const client = new QueryClient();
+    const kept = [
+      ["project-detail", "project-1"],
+      ["harness-environments-for-project", "project-1"],
+      ["agents", "connected", {}],
+    ];
+    kept.forEach((key) => client.setQueryData(key, { linked_agent: null }));
+    render(
+      <QueryClientProvider client={client}>
+        <PlatformConnectFlow platform="vapi" />
+      </QueryClientProvider>,
+    );
+    fillVapi();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    kept.forEach((key) =>
+      expect(client.getQueryState(key).isInvalidated).toBe(true),
     );
   });
 
@@ -558,8 +625,13 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("won't let a viewer connect", () => {
+  it("won't let a viewer connect", async () => {
     auth.role = "Viewer";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
     renderFlow("retell");
 
     type("Agent name", "Returns line");
@@ -569,6 +641,10 @@ describe("PlatformConnectFlow", () => {
     expect(connect()).toBeDisabled();
     expect(
       screen.getByText("You don't have permission to connect agents"),
+    ).toBeInTheDocument();
+    fireEvent.mouseOver(connect().parentElement);
+    expect(
+      await screen.findByText("You don't have permission to connect agents."),
     ).toBeInTheDocument();
   });
 });

@@ -25,6 +25,7 @@ from django.utils import timezone
 
 from simulate.credential_validation import (
     check_credential_values,
+    is_reserved_environment_name,
     is_sensitive_environment_name,
 )
 from simulate.models import HarnessCredentialFile, HostedHarnessJob
@@ -49,18 +50,9 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-_RESERVED_PREFIXES = ("SIMULATOR_", "ALK_", "FI_", "FUTUREAGI_", "DAYTONA_", "E2B_")
-_RESERVED_EXACT = frozenset(
-    {
-        "PATH",
-        "HOME",
-        "USER",
-        "PWD",
-        "SHELL",
-        "PYTHONPATH",
-        "VIRTUAL_ENV",
-        "NODE_OPTIONS",
-    }
+# Names an answer to a paused build cannot set, beside the reserved ones.
+_UNANSWERABLE_ENVIRONMENT = frozenset(
+    {"NODE_OPTIONS", "PWD", "SHELL", "USER", "VIRTUAL_ENV"}
 )
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
@@ -121,8 +113,10 @@ def _validate_env_name(name: str) -> str | None:
         return (
             "Must be a valid environment variable name (letters, digits, underscores)."
         )
-    upper = cleaned.upper()
-    if upper in _RESERVED_EXACT or any(upper.startswith(p) for p in _RESERVED_PREFIXES):
+    if (
+        is_reserved_environment_name(cleaned)
+        or cleaned.upper() in _UNANSWERABLE_ENVIRONMENT
+    ):
         return f"{cleaned} is reserved for platform-managed runtime settings."
     return None
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kegg-pathway-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "KEGG Pathways MCP"
 description: "Explore metabolic pathways, enzyme reactions, and disease gene networks via KEGG MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.kegg.jp/kegg/rest/keggapi.html"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.kegg.jp/kegg/rest/keggapi.html"

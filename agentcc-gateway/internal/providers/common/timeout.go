@@ -12,6 +12,7 @@ import (
 	"os"
 	"syscall"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -32,7 +33,8 @@ import (
 // duplicate work needs a retry policy that excludes timeouts, which is a
 // separate change.
 func TimedOut(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || timedOut(err)
+	// A caller-cancelled context (context.Canceled) is not a gateway timeout.
+	return errors.Is(ctx.Err(), context.DeadlineExceeded) || timedOut(err)
 }
 
 // ReadTimedOut reports whether an error alone indicates a timeout.
@@ -59,10 +61,12 @@ func timedOut(err error) bool {
 // failure makes it a 502 that an SDK retries — on a request that has already
 // spent its budget.
 func ReadError(err error, status int, label string) *models.APIError {
+	apiErr := models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
 	if timedOut(err) {
-		return models.ErrGatewayTimeout(label + " timed out")
+		apiErr = models.ErrGatewayTimeout(label + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }
 
 // TransportCause maps a provider transport or read error to a fixed failure
@@ -85,6 +89,8 @@ func TransportCause(err error) string {
 		return "request canceled"
 	case timedOut(err):
 		return "upstream request timed out"
+	case errors.Is(err, answer.ErrTooManyEntries), errors.Is(err, answer.ErrTooLarge):
+		return err.Error()
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "upstream connection closed"
 	case errors.Is(err, syscall.ECONNREFUSED):

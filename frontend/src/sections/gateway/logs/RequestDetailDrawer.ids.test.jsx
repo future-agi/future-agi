@@ -261,7 +261,7 @@ describe("Phone request drawer copy feedback", () => {
       const drawer = within(screen.getByRole("dialog"));
       const reference = drawer.getByRole("button", { name: "Copy reference" });
       const link = drawer.getByRole("button", { name: "Copy request link" });
-      const summary = within(drawer.getByRole("list", { name: "Summary" }));
+      const summary = within(drawer.getByRole("group", { name: "Summary" }));
 
       await user.click(reference);
       expect(writeText).toHaveBeenLastCalledWith(LOG.request_id);

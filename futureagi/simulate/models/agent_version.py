@@ -3,6 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models.expressions import CombinedExpression
+from django.utils import timezone
 
 from accounts.models import Organization
 from simulate.pydantic_schemas.agent_version import AgentConfigurationSnapshot
@@ -19,6 +20,10 @@ def merged_snapshot(**fields):
         models.Value(fields, output_field=models.JSONField()),
         output_field=models.JSONField(),
     )
+
+
+class AgentVersionRestoreError(ValueError):
+    """Expected restore refusal with a fixed, client-safe validation message."""
 
 
 class AgentVersion(BaseModel):
@@ -51,6 +56,12 @@ class AgentVersion(BaseModel):
         choices=StatusChoices.choices,
         default=StatusChoices.DRAFT,
         help_text="Current status of this version",
+    )
+
+    activated_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Timestamp when this version was first activated",
     )
 
     # Performance metrics
@@ -148,6 +159,24 @@ class AgentVersion(BaseModel):
                 commit_message=self.commit_message
             )
 
+        update_fields = kwargs.get("update_fields")
+        # Record when a version first enters active status without mutating
+        # unrelated partial saves or deferred instances.
+        if (
+            self.status == self.StatusChoices.ACTIVE
+            and (
+                self._state.adding or update_fields is None or "status" in update_fields
+            )
+            and "activated_at" not in self.get_deferred_fields()
+            and self.activated_at is None
+        ):
+            self.activated_at = timezone.now()
+            if update_fields is not None:
+                fields = list(update_fields)
+                if "activated_at" not in fields:
+                    fields.append("activated_at")
+                    kwargs["update_fields"] = fields
+
         super().save(*args, **kwargs)
 
     @property
@@ -206,10 +235,11 @@ class AgentVersion(BaseModel):
             raise AgentVersion.DoesNotExist
         lock_source(agent, selected)
         versions.exclude(pk=selected.pk).update(status=self.StatusChoices.ARCHIVED)
-        # Save the status alone so the post_save activation receiver still runs
-        # (it gives back harness drafts this activation archived).
+        # Save status and activation time so the post_save activation receiver
+        # still runs (it gives back harness drafts this activation archived).
         self.status = self.StatusChoices.ACTIVE
-        self.save(update_fields=["status", "updated_at"])
+        self.activated_at = selected.activated_at or timezone.now()
+        self.save(update_fields=["status", "activated_at", "updated_at"])
 
     def create_snapshot(self, commit_message):
         """Create a snapshot of the current agent configuration"""
@@ -260,6 +290,7 @@ class AgentVersion(BaseModel):
             observability_enabled=observability_is_on(agent),
             model=agent.model,
             model_details=agent.model_details,
+            websocket_url=agent.websocket_url,
             livekit_url=livekit_url,
             livekit_agent_name=livekit_agent_name,
             livekit_config_json=livekit_config_json or None,
@@ -320,11 +351,12 @@ class AgentVersion(BaseModel):
         lock_source(agent, version)
         snapshot = version.configuration_snapshot
         if not snapshot:
-            raise ValueError("No configuration snapshot available")
+            raise AgentVersionRestoreError("No configuration snapshot available")
         # Import readers still use the definition key. Keep the current key for
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
         assistant = snapshot.get("assistant_id")
+        previous_provider = agent.provider
         current = (logical(agent.provider), agent.assistant_id or "")
         if current != (logical(provider), assistant or ""):
             agent.api_key = ""
@@ -392,7 +424,7 @@ class AgentVersion(BaseModel):
                     HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
                 )
             ):
-                raise ValueError(
+                raise AgentVersionRestoreError(
                     "Only a checked version can be restored while a production version is active."
                 )
             agent.save()
@@ -425,4 +457,26 @@ class AgentVersion(BaseModel):
                 )
                 copy_version_skills(version, restored_version)
                 self._restored_version = restored_version
+        from simulate.services.voice_binding_writer import provider_change_clears
+
+        if provider_change_clears(previous_provider, agent.provider):
+            # A key saved for one provider never reaches another, and a voice
+            # provider's endpoint URL could change freely. Cleared once the
+            # restored version is written, so a key it copied goes too.
+            from simulate.services.agent_definition import clear_moved_endpoint_keys
+
+            clear_moved_endpoint_keys(
+                agent,
+                providers=(previous_provider, agent.provider),
+                keep_definition_key=False,
+            )
+            if not getattr(self, "_restored_version", None):
+                active = agent.active_version or agent.latest_version
+                if active is not None:
+                    active_snapshot = dict(active.configuration_snapshot or {})
+                    active_snapshot["provider"] = agent.provider
+                    active_snapshot["agent_type"] = agent.agent_type
+                    active_snapshot["websocket_url"] = agent.websocket_url or ""
+                    active.configuration_snapshot = active_snapshot
+                    active.save(update_fields=["configuration_snapshot", "updated_at"])
         return agent

@@ -150,7 +150,7 @@ def _sibling_lookup(sibling_rows):
         by_scenario if "scenario_key" in kw else siblings
     )
 
-    def _parse(artifact):
+    def _parse(artifact, *, prefetched_bytes=None):
         rows = sibling_rows[artifact.id]
         if isinstance(rows, Exception):
             raise rows

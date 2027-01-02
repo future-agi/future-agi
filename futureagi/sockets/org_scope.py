@@ -10,7 +10,10 @@ regain the former organization's broadcast or targeted groups through it.
 from urllib.parse import parse_qs
 from uuid import UUID
 
+import structlog
 from channels.db import database_sync_to_async
+
+logger = structlog.get_logger(__name__)
 
 
 async def resolve_socket_organization(scope, user):
@@ -134,3 +137,97 @@ def epoch_updates_group(organization_id) -> str:
     """Return the Channels group name carrying Epoch updates for ``organization_id``."""
 
     return f"epoch_updates_{organization_id}"
+
+
+def environment_updates_group(organization_id, workspace_id=None) -> str:
+    """Return the Channels group name carrying Environment status updates.
+
+    Scoped to ``(organization_id, workspace_id)`` when ``workspace_id`` is set;
+    unscoped rows (``workspace_id is None``) publish to the organization group.
+    """
+
+    if workspace_id is not None:
+        return f"env_updates_{organization_id}_{workspace_id}"
+    return f"env_updates_{organization_id}"
+
+
+def epoch_updates_environment_group(organization_id, environment_id) -> str:
+    """Return the Channels group name carrying Epoch updates for one environment."""
+
+    return f"epoch_updates_{organization_id}_env_{environment_id}"
+
+
+ORG_2FA_CLOSE_CODE = 4003
+ORG_2FA_CLOSE_REASON = "2fa_required"
+
+
+def organization_2fa_allowed(user, organization_id) -> bool:
+    """Return whether a resolved WebSocket organization permits this user."""
+    from django.core.exceptions import ValidationError
+
+    from accounts.middleware.require_2fa import evaluate_org_2fa_policy
+    from accounts.models.organization import Organization
+
+    if user is None or organization_id is None:
+        return False
+    if not hasattr(user, "_meta"):
+        return True
+    try:
+        organization = Organization.objects.filter(pk=organization_id).first()
+    except (TypeError, ValueError, ValidationError):
+        return True
+    if organization is None:
+        return True
+    decision, _grace_end = evaluate_org_2fa_policy(user, organization)
+    return decision in {"allow", "grace"}
+
+
+@database_sync_to_async
+def check_socket_org_2fa(user, organization_id) -> bool:
+    return organization_2fa_allowed(user, organization_id)
+
+
+async def refuse_org_2fa_socket(
+    consumer, organization_id, *, close_code=ORG_2FA_CLOSE_CODE
+) -> bool:
+    """Close a socket refused by its organization's Require-2FA policy."""
+    if organization_id is None:
+        return False
+    try:
+        allowed = bool(
+            await check_socket_org_2fa(consumer.scope.get("user"), organization_id)
+        )
+    except Exception as exc:  # noqa: BLE001 - membership guard retries on delivery
+        logger.error(
+            "socket_org_2fa_check_failed",
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        membership = getattr(consumer, "_membership", None)
+        if membership is not None:
+            membership.closed = True
+        await consumer.accept()
+        await consumer.close(code=1011)
+        return True
+    membership = getattr(consumer, "_membership", None)
+    if membership is not None and hasattr(membership, "cache_org_2fa"):
+        membership.cache_org_2fa(allowed)
+    if allowed:
+        return False
+    logger.info(
+        "websocket_connect_refused",
+        reason=ORG_2FA_CLOSE_REASON,
+        route=consumer.scope.get("path"),
+        organization_id=str(organization_id),
+    )
+    if membership is not None:
+        membership.closed = True
+    await consumer.accept()
+    await consumer.base_send(
+        {
+            "type": "websocket.close",
+            "code": close_code,
+            "reason": ORG_2FA_CLOSE_REASON,
+        }
+    )
+    return True

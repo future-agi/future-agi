@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nintex"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nintex"
 description: "Process automation cloud for business workflows, forms, RPA bots, and DocGen."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.nintex.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.nintex.com"

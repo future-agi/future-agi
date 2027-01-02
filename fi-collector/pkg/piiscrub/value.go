@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -19,6 +20,11 @@ const valueMaxDepth = 200
 // pdata has no key rename; rebuilding a map takes one linear search per Put.
 const valueMaxRenamedMapKeys = 4096
 
+// valueMaxJSONLayers bounds the JSON encodings one string is decoded through,
+// counting a final array or object, as JSON_STRING_MAX_DEPTH does in the
+// backend scrubber. Text that still opens like JSON past it is refused.
+const valueMaxJSONLayers = 4
+
 var (
 	errValueNilCache    = errors.New("piiscrub: nil scan cache")
 	errValueTooDeep     = errors.New("piiscrub: value nested too deeply to scan")
@@ -27,6 +33,12 @@ var (
 
 type valueScanner interface {
 	ScanText(text string, strict bool) (string, error)
+}
+
+// valuePhoneFreeScanner is implemented by scanners that can scan without the
+// phone recognizer (Cache). Other scanners scan identifier text as usual.
+type valuePhoneFreeScanner interface {
+	scanTextWithoutPhones(text string, strict bool) (string, error)
 }
 
 // ScrubValue scrubs one attribute value in place. Text (including UTF-8
@@ -85,8 +97,9 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 	n := 0
 	type leaf struct {
-		v    pcommon.Value
-		mode scanMode
+		v          pcommon.Value
+		mode       scanMode
+		identifier bool
 	}
 	var stack []leaf
 	idMode, idTypeAgrees := userIDMode(m)
@@ -117,48 +130,56 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
 			return true
 		}
+		ident := !event && keyIsIdentifier(k)
 		if v.Type() == pcommon.ValueTypeMap && strings.EqualFold(k, "user.metadata") {
 			v.Map().Range(func(name string, child pcommon.Value) bool {
 				n += d.plain(name, scanMetadataName)
-				stack = append(stack, leaf{child, mode})
+				stack = append(stack, leaf{child, mode, false})
 				return true
 			})
 			return true
 		}
-		stack = append(stack, leaf{v, mode})
+		stack = append(stack, leaf{v, mode, ident})
 		return true
 	})
 	for len(stack) > 0 {
 		item := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		v, mode := item.v, item.mode
+		v, mode, ident := item.v, item.mode, item.identifier
+		identMode := func(text string) scanMode {
+			if ident && mode == scanContent && valueIsIdentifierToken(text) {
+				return scanNoPhones
+			}
+			return mode
+		}
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
-			n += d.leaf(v.Str(), mode)
+			n += d.leaf(v.Str(), identMode(v.Str()))
 		case pcommon.ValueTypeBytes:
 			// The walk scans a bytes leaf as the same text. Invalid UTF-8 is
 			// masked unscanned, so it is not converted.
 			if raw := v.Bytes().AsRaw(); utf8.Valid(raw) {
-				n += d.leaf(string(raw), mode)
+				s := string(raw)
+				n += d.leaf(s, identMode(s))
 			}
 		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 			if mode != scanContent && impreciseCardID(v) {
 				continue
 			}
 			if text, ok := numericLeafText(v, mode != scanContent); ok {
-				n += d.plain(text, mode)
+				n += d.plain(text, identMode(text))
 			}
 		case pcommon.ValueTypeMap:
 			v.Map().Range(func(k string, child pcommon.Value) bool {
 				// Keys are scanned as plain text, without the media rule.
-				n += d.plain(k, mode)
-				stack = append(stack, leaf{child, mode})
+				n += d.plain(k, identMode(k))
+				stack = append(stack, leaf{child, mode, ident})
 				return true
 			})
 		case pcommon.ValueTypeSlice:
 			s := v.Slice()
 			for i := 0; i < s.Len(); i++ {
-				stack = append(stack, leaf{s.At(i), mode})
+				stack = append(stack, leaf{s.At(i), mode, ident})
 			}
 		}
 	}
@@ -167,10 +188,10 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 
 // leaf counts a text leaf as openString handles it: nothing for invalid
 // UTF-8, which is masked unscanned; the header of a media data URI as plain
-// text; a possible JSON array or object in full, once per project, even over
-// ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
-// overcount: the walk scans only its keys and leaves, and masks a refused
-// document without a scan.
+// text; a possible JSON array, object or string in full, once per project,
+// even over ScanTextMaxRunes; otherwise the text as plain text. JSON is an
+// overcount: the walk scans only its keys and decoded leaves, and masks a
+// refused document without a scan.
 func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if !utf8.ValidString(text) {
 		return 0
@@ -178,8 +199,7 @@ func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if header, _, ok := valueSplitMediaDataURI(text); ok {
 		return d.plain(header, mode)
 	}
-	// pyLoads skips the same four whitespace characters.
-	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
+	if valueOpensJSON(strings.TrimSpace(text)) {
 		if !d.first(&d.docs[mode], text) {
 			return 0
 		}
@@ -227,7 +247,11 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 // shortcut. If the traversal itself fails, count the one surviving marker,
 // not the markers in the discarded subtree.
 func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
-	masked, _ := valueScrubResult(v, s, key)
+	return valueScrubSelectedAttr(v, s, key, true)
+}
+
+func valueScrubSelectedAttr(v pcommon.Value, s valueScanner, key string, allowIdentifier bool) int {
+	masked, _ := valueScrubResultAttr(v, s, key, allowIdentifier)
 	return masked
 }
 
@@ -237,6 +261,10 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
 // distinct users would share it. Under a signer, a structured ID with any
 // key or leaf replaced by that marker is dropped the same way.
 func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
+	return valueScrubResultAttr(v, s, key, true)
+}
+
+func valueScrubResultAttr(v pcommon.Value, s valueScanner, key string, allowIdentifier bool) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
 	id, isID := s.(idLeafScanner)
@@ -281,7 +309,11 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 		v.SetStr("<PHONE_NUMBER>")
 		return 0, false
 	}
-	w := valueWalk{scanner: s, metadata: strings.EqualFold(key, "user.metadata")}
+	w := valueWalk{
+		scanner:    s,
+		metadata:   strings.EqualFold(key, "user.metadata"),
+		identifier: allowIdentifier && keyIsIdentifier(key),
+	}
 	if cache, ok := s.(*Cache); ok && w.metadata {
 		// Its top-level names follow the flattened user.metadata.* name rule.
 		w.names = metadataNameScanner{cache}
@@ -294,10 +326,30 @@ func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, 
 }
 
 type valueWalk struct {
-	scanner  valueScanner
-	names    valueScanner // for top-level keys, when set
-	masked   int
-	metadata bool // assign metadata names in lexical order, independent of wire order
+	scanner    valueScanner
+	names      valueScanner // for top-level keys, when set
+	masked     int
+	metadata   bool // assign metadata names in lexical order, independent of wire order
+	identifier bool // model id / provider attributes: single-token text leaves skip phone matcher
+}
+
+// valueIsIdentifierToken reports whether text is one token that contains a
+// letter, such as a dated model id (o1-2024-12-17). The phone shape matcher
+// does not validate numbering plans, so it masks the date digits in such an
+// id, which the backend's validating matcher keeps. Text with whitespace or
+// without a letter, such as a bare phone number or "ring 212-555-0123",
+// still runs every recognizer.
+func valueIsIdentifierToken(text string) bool {
+	letter := false
+	for _, r := range text {
+		if unicode.IsSpace(r) {
+			return false
+		}
+		if unicode.IsLetter(r) {
+			letter = true
+		}
+	}
+	return letter
 }
 
 // scan is called on text leaves (including object keys and media headers),
@@ -311,7 +363,17 @@ func (w *valueWalk) scanWith(s valueScanner, text string) (string, error) {
 		w.masked++
 		return UnscannableValue, nil
 	}
-	out, err := s.ScanText(text, true)
+	var out string
+	var err error
+	if s == w.scanner && w.identifier && valueIsIdentifierToken(text) {
+		if pf, ok := s.(valuePhoneFreeScanner); ok {
+			out, err = pf.scanTextWithoutPhones(text, true)
+		} else {
+			out, err = s.ScanText(text, true)
+		}
+	} else {
+		out, err = s.ScanText(text, true)
+	}
 	if err == nil && out == UnscannableValue && text != out {
 		w.masked++
 	}
@@ -512,41 +574,95 @@ func valueRenameKeys(keys, scanned []string, lexical bool) []string {
 	return names
 }
 
-// openString either yields a container to visit or the finished text. A
-// refused document can't safely be scanned as raw text: its leaves may use
-// JSON escapes. Scalars and syntactically invalid JSON are plain text.
-func (w *valueWalk) openString(text string, depth int) (doc *pyValue, repeated bool, out string, err error) {
+// valueOpensJSON reports whether trimmed text starts like a JSON array, object
+// or string, the values that can hold escaped text.
+func valueOpensJSON(body string) bool {
+	return body != "" && (body[0] == '{' || body[0] == '[' || body[0] == '"')
+}
+
+// valueDumps encodes v through the given number of JSON encodings, at least
+// one: the first writes v and each further one quotes the text before it.
+func valueDumps(v pyValue, layers int) string {
+	out := pyDumps(v)
+	for ; layers > 1; layers-- {
+		out = pyDumps(pyValue{kind: pyStr, s: out})
+	}
+	return out
+}
+
+// openString either yields a container to visit, with the number of JSON
+// encodings around it (its own included), or the finished text. A JSON string
+// is decoded first, up to valueMaxJSONLayers encodings: an escape such as \n
+// puts a letter directly before the next word and hides its boundary. Text
+// that decodes to clean text is returned as it came. A refused document can't
+// safely be scanned as raw text: its leaves may use JSON escapes. Other
+// scalars and syntactically invalid JSON are plain text.
+//
+// Surrounding white space is trimmed as the span converters trim it before
+// they decode, which is more than JSON allows.
+func (w *valueWalk) openString(text string, depth int) (doc *pyValue, layers int, repeated bool, out string, err error) {
 	if !utf8.ValidString(text) {
 		w.masked++
-		return nil, false, UnscannableValue, nil
+		return nil, 0, false, UnscannableValue, nil
 	}
-	if header, payload, ok := valueSplitMediaDataURI(text); ok {
-		scanned, err := w.scan(header)
-		if err != nil || scanned == UnscannableValue {
-			return nil, false, scanned, err
+	inner := text
+	for {
+		body := strings.TrimSpace(inner)
+		if layers > 0 && !valueOpensJSON(body) {
+			break
 		}
-		if scanned == header {
-			return nil, false, text, nil
+		if layers == valueMaxJSONLayers {
+			w.masked++
+			return nil, 0, false, UnscannableValue, nil
 		}
-		return nil, false, scanned + "," + payload, nil
+		v, repeated, err := pyLoads(body, valueMaxDepth-depth)
+		if errors.Is(err, errPyRefused) {
+			w.masked++
+			return nil, 0, false, UnscannableValue, nil
+		}
+		if err != nil || (v.kind != pyStr && v.kind != pyList && v.kind != pyObject) {
+			break
+		}
+		layers++
+		if v.kind != pyStr {
+			return &v, layers, repeated, "", nil
+		}
+		inner = v.s
 	}
-	v, repeated, err := pyLoads(text, valueMaxDepth-depth)
+	out, err = w.scanLeaf(inner)
 	switch {
-	case err == nil && (v.kind == pyList || v.kind == pyObject):
-		return &v, repeated, "", nil
-	case errors.Is(err, errPyRefused):
-		w.masked++
-		return nil, false, UnscannableValue, nil
+	case err != nil:
+		return nil, 0, false, "", err
+	case out == inner:
+		return nil, 0, false, text, nil
+	case layers > 0:
+		out = valueDumps(pyValue{kind: pyStr, s: out}, layers)
 	}
-	out, err = w.scan(text)
-	return nil, false, out, err
+	return nil, 0, false, out, nil
+}
+
+// scanLeaf scans text that is not JSON: only the header of a media data URI,
+// otherwise the whole text.
+func (w *valueWalk) scanLeaf(text string) (string, error) {
+	header, payload, ok := valueSplitMediaDataURI(text)
+	if !ok {
+		return w.scan(text)
+	}
+	scanned, err := w.scan(header)
+	if err != nil || scanned == UnscannableValue {
+		return scanned, err
+	}
+	if scanned == header {
+		return text, nil
+	}
+	return scanned + "," + payload, nil
 }
 
 // Visit parsed containers and strings containing further documents on one
 // explicit stack. A string frame remembers the revision at which its JSON
 // was opened, so only changed documents are encoded on the way back out.
 func (w *valueWalk) scrubString(text string, depth int) (string, error) {
-	root, repeated, out, err := w.openString(text, depth)
+	root, rootLayers, repeated, out, err := w.openString(text, depth)
 	if root == nil || err != nil {
 		return out, err
 	}
@@ -555,6 +671,7 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		depth    int
 		next     int
 		doc      *pyValue // embedded JSON awaiting its final encoding
+		layers   int      // JSON encodings around doc
 		revision int
 	}
 	changes := 0
@@ -567,16 +684,16 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		case pyStr:
 			if f.doc != nil {
 				if changes != f.revision {
-					v.s = pyDumps(*f.doc)
+					v.s = valueDumps(*f.doc, f.layers)
 				}
 				break
 			}
-			doc, duplicates, scanned, err := w.openString(v.s, f.depth)
+			doc, layers, duplicates, scanned, err := w.openString(v.s, f.depth)
 			if err != nil {
 				return "", err
 			}
 			if doc != nil {
-				f.doc, f.revision = doc, changes
+				f.doc, f.layers, f.revision = doc, layers, changes
 				if duplicates {
 					changes++
 				}
@@ -637,7 +754,7 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 	if changes == 0 && !repeated {
 		return text, nil
 	}
-	return pyDumps(*root), nil
+	return valueDumps(*root, rootLayers), nil
 }
 
 // Structured IDs also accept integral doubles, with the same length and

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pardot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Account Engagement (Pardot)"
 description: "B2B marketing automation managing prospects, drip lists, form handlers, and email sends."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.salesforce.com/docs/marketing/pardot/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.salesforce.com/docs/marketing/pardot/overview"

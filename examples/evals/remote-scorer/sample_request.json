@@ -1,0 +1,6 @@
+{
+  "inputs": {
+    "question": "Where is my order A-1234?"
+  },
+  "output": "Your order A-1234 left our warehouse on Monday and arrives Thursday."
+}

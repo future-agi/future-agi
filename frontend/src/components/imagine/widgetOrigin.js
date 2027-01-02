@@ -21,6 +21,116 @@
 // holds display options, nothing written for one trace.
 export const LIVE_TRACE_TYPES = ["timeline", "agent_graph", "span_tree"];
 
+// Allowlisted display-only config keys preserved on bound widgets when showing
+// on another trace and when saving. Excludes trace-derived values (value,
+// series, categories, labels, items, rows, screenshotUrl, clicks) and any
+// unbound trace prose (trend, unbound subtitle, donut centerLabel).
+export const BOUND_DISPLAY_CONFIG_KEYS = {
+  bar_chart: ["colors", "horizontal", "stacked"],
+  line_chart: ["colors", "curve", "showMarkers"],
+  area_chart: ["colors", "stacked"],
+  pie_chart: ["colors"],
+  donut_chart: ["colors"],
+  metric_card: ["icon", "trendDirection"],
+  key_value: [],
+  data_table: ["columns"],
+  screenshot_annotated: ["imageWidth", "imageHeight"],
+};
+
+// Allowlisted display-only config keys read by live-trace widget renderers.
+export const LIVE_TRACE_CONFIG_KEYS = {
+  span_tree: ["showMetrics", "visibleMetrics"],
+  timeline: [],
+  agent_graph: ["direction"],
+};
+
+// Allowlisted dataBinding keys read by resolveBindings per widget type.
+export const BINDING_KEYS = {
+  bar_chart: [
+    "seriesFromSpans",
+    "seriesFrom",
+    "seriesConfig",
+    "categoryPath",
+    "labelFormat",
+    "stacked",
+  ],
+  line_chart: [
+    "seriesFromSpans",
+    "seriesFrom",
+    "seriesConfig",
+    "categoryPath",
+    "labelFormat",
+    "stacked",
+  ],
+  area_chart: [
+    "seriesFromSpans",
+    "seriesFrom",
+    "seriesConfig",
+    "categoryPath",
+    "labelFormat",
+    "stacked",
+  ],
+  pie_chart: ["groupBy", "groupFrom", "aggregate", "centerLabel"],
+  donut_chart: ["groupBy", "groupFrom", "aggregate", "centerLabel"],
+  metric_card: [
+    "compute",
+    "valuePath",
+    "valueFormat",
+    "subtitleCompute",
+    "subtitlePath",
+    "subtitleFormat",
+    "icon",
+    "trendDirection",
+  ],
+  key_value: ["items"],
+  data_table: ["columns", "rowsFromSpans", "rowsFrom"],
+  screenshot_annotated: [
+    "screenshotUrlPath",
+    "clicksFromSpans",
+    "imageWidth",
+    "imageHeight",
+  ],
+};
+
+const pickAllowed = (source, keys) => {
+  if (!source || typeof source !== "object" || !keys?.length) return {};
+  const next = {};
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(source, key)) {
+      next[key] = source[key];
+    }
+  }
+  return next;
+};
+
+export function sanitizeBoundConfig(widget) {
+  return pickAllowed(
+    widget?.config,
+    BOUND_DISPLAY_CONFIG_KEYS[widget?.type] || [],
+  );
+}
+
+export function sanitizeLiveTraceConfig(widget) {
+  return pickAllowed(
+    widget?.config,
+    LIVE_TRACE_CONFIG_KEYS[widget?.type] || [],
+  );
+}
+
+export function sanitizeDataBinding(widget) {
+  const binding = widget?.dataBinding;
+  if (!binding || typeof binding !== "object") return undefined;
+  const allowedKeys = BINDING_KEYS[widget?.type];
+  if (!allowedKeys) return undefined;
+  const next = pickAllowed(binding, allowedKeys);
+  if (widget.type === "key_value" && Array.isArray(next.items)) {
+    next.items = next.items
+      .filter((item) => item && typeof item === "object")
+      .map((item) => pickAllowed(item, ["key", "valuePath", "format", "mono"]));
+  }
+  return next;
+}
+
 // The config keys resolveBindings fills from the trace on screen, by widget
 // type, for a given binding. None when the binding reads nothing from the
 // trace, such as a chart given its series outright: that widget is static.

@@ -37,6 +37,9 @@ func TestOrgClientConfigCarriesEraAndCallSettings(t *testing.T) {
 	}
 	// A server that sets neither gets the org config defaults: era auto, timeout_ms
 	// 30000 (the tenant accessor's), no forwarded header.
+	if got.Call.TimeoutDefault || !cfgOf("plain").Call.TimeoutDefault {
+		t.Fatal("only a server without timeout_ms has the default time, after which a call may go on")
+	}
 	if plain := cfgOf("plain"); plain.Era != "auto" || plain.Call.Timeout != 30*time.Second || len(plain.Call.ForwardHeaders) != 0 {
 		t.Fatalf("plain's ClientConfig era %q, call settings %+v; want auto, 30 s and no header", plain.Era, plain.Call)
 	}

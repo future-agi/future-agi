@@ -9,7 +9,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -77,15 +77,15 @@ const RunAnnotations = ({ traceData }) => {
       .filter(
         (value) =>
           !(
-            Array.isArray(value.annotationValue) &&
-            value.annotationValue.length === 0
+            Array.isArray(value.annotation_value) &&
+            value.annotation_value.length === 0
           ),
       )
       .map((value) => ({
-        id: value.annotationLabelId,
-        annotationName: value.annotationLabelName,
-        type: value.annotationType,
-        value: value.annotationValue,
+        id: value.annotation_label_id,
+        annotationName: value.annotation_label_name,
+        type: value.annotation_type,
+        value: value.annotation_value,
         updatedBy: value.annotator,
         settings: value.settings,
       }));
@@ -98,7 +98,7 @@ const RunAnnotations = ({ traceData }) => {
   const getDefaultValues = () => {
     const obj = {};
     valuesData?.forEach((value) => {
-      obj[value.annotationLabelId] = value.annotationValue || "";
+      obj[value.annotation_label_id] = value.annotation_value || "";
     });
     return obj;
   };
@@ -299,7 +299,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 11, fontWeight: 400 }}>
               Labels have been created but no values added yet. Configure
               annotations or add values.
             </Typography>
@@ -366,7 +366,7 @@ const RunAnnotations = ({ traceData }) => {
               padding: theme.spacing(2),
             }}
           >
-            <Typography sx={{ fontSize: 12, fontWeight: 400 }}>
+            <Typography sx={{ fontSize: 11, fontWeight: 400 }}>
               No Annotations have been added
             </Typography>
 

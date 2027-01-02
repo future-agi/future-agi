@@ -26,6 +26,7 @@ Remaining cells to extend (same pattern, documented for the next pass):
     ``resolve_ch_span_source`` for the project-scope match branch.
 """
 
+import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueLabel,
@@ -769,3 +771,147 @@ class TestForSourceDefaultQueueCHMatch:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         queue_ids = {entry["queue"]["id"] for entry in _result(resp)}
         assert str(default_q.id) in queue_ids
+
+
+SESSION_EXISTS_PATH = (
+    "tracer.services.clickhouse.v2.trace_session_dict_reader.session_exists"
+)
+
+
+@pytest.mark.django_db
+class TestForSourceSessionLabels:
+    """What the session window reads when it opens: the project's labels."""
+
+    def _default_queue(self, organization, workspace, user, project, label_name):
+        label = AnnotationsLabels.objects.create(
+            name=label_name,
+            type="text",
+            organization=organization,
+            workspace=workspace,
+            settings={"placeholder": "", "min_length": 0, "max_length": 500},
+        )
+        queue = AnnotationQueue.objects.create(
+            name=f"Default - {project.name}",
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+            is_default=True,
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            created_by=user,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue, label=label, order=0, required=False
+        )
+        return queue, label
+
+    @pytest.mark.parametrize("make_client", [_viewer_client, _member_client])
+    def test_opening_a_session_reads_its_labels_and_stores_nothing(
+        self, organization, workspace, user, make_client
+    ):
+        client = make_client(organization, workspace)
+        project = _project(organization, workspace)
+        session_id = str(uuid.uuid4())
+        params = {
+            "source_type": "trace_session",
+            "source_id": session_id,
+            "project_id": str(project.id),
+        }
+
+        with mock.patch(SESSION_EXISTS_PATH, return_value=True):
+            before = client.get(_for_source_url(), params)
+        assert before.status_code == status.HTTP_200_OK, before.data
+        assert _result(before) == []
+        assert not AnnotationQueue.all_objects.filter(project=project).exists()
+
+        queue, label = self._default_queue(
+            organization, workspace, user, project, "Session feedback"
+        )
+        self._default_queue(
+            organization,
+            workspace,
+            user,
+            _project(organization, workspace),
+            "Another project's label",
+        )
+        with mock.patch(SESSION_EXISTS_PATH, return_value=True) as exists:
+            resp = client.get(_for_source_url(), params)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        [entry] = _result(resp)
+        assert entry["queue"]["id"] == str(queue.id)
+        assert entry["queue"]["is_default"] is True
+        assert entry["item"] is None
+        assert entry["labels"] == [
+            {
+                "id": str(label.id),
+                "name": "Session feedback",
+                "type": "text",
+                "settings": label.settings,
+                "description": "",
+                "allow_notes": label.allow_notes,
+                "required": False,
+                "order": 0,
+            }
+        ]
+        # One ClickHouse read, for the session's own project.
+        exists.assert_called_once_with(project.id, session_id)
+        assert not queue.items.exists()
+
+    @pytest.mark.parametrize("state", ["paused", "completed"])
+    def test_a_default_queue_that_is_not_active_keeps_its_labels(
+        self, organization, workspace, user, state
+    ):
+        client = _member_client(organization, workspace)
+        project = _project(organization, workspace)
+        queue, label = self._default_queue(
+            organization, workspace, user, project, "Session feedback"
+        )
+        other_queue, _label = self._default_queue(
+            organization, workspace, user, _project(organization, workspace), "Other"
+        )
+        AnnotationQueue.objects.filter(pk__in=[queue.pk, other_queue.pk]).update(
+            status=state
+        )
+        # As the session window sends it.
+        params = {
+            "sources": json.dumps(
+                [{"source_type": "trace_session", "source_id": str(uuid.uuid4())}]
+            )
+        }
+
+        with mock.patch(SESSION_EXISTS_PATH, return_value=True):
+            resp = client.get(
+                _for_source_url(), {**params, "project_id": str(project.id)}
+            )
+            without_project = client.get(_for_source_url(), params)
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        [entry] = _result(resp)
+        assert entry["queue"]["id"] == str(queue.id)
+        assert [item["id"] for item in entry["labels"]] == [str(label.id)]
+        # Every other reader keeps getting the active default queues only.
+        assert without_project.status_code == status.HTTP_200_OK, without_project.data
+        assert _result(without_project) == []
+
+    def test_without_a_project_every_default_queue_is_still_checked(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        queue, _label = self._default_queue(
+            organization, workspace, user, project, "Session feedback"
+        )
+        self._default_queue(
+            organization, workspace, user, _project(organization, workspace), "Other"
+        )
+
+        with mock.patch(
+            SESSION_EXISTS_PATH, side_effect=lambda pid, _sid: pid == project.id
+        ) as exists:
+            resp = auth_client.get(
+                _for_source_url(),
+                {"source_type": "trace_session", "source_id": str(uuid.uuid4())},
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert [e["queue"]["id"] for e in _result(resp)] == [str(queue.id)]
+        assert exists.call_count == 2

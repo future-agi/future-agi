@@ -208,15 +208,29 @@ def test_sync_run_reads_ground_truth_from_the_request_organization(
     assert run.call_args.args[0].inputs["ground_truth_blocks"] == blocks
 
 
-def test_standalone_eval_emits_count_units_not_credits(
+@pytest.mark.parametrize(
+    "cost,price",
+    [
+        ({"total_cost": 0.05}, None),
+        # An evaluator that reports no cost is charged like any other run.
+        (None, None),
+        # A model without a known price is flagged: old plans pay nothing for it.
+        ({"total_cost": None, "pricing_source": "unknown"}, "unknown"),
+    ],
+)
+def test_standalone_eval_is_billed_as_one_run_whatever_it_cost(
     user,
     request_org,
     eval_template,
     standalone_eval_result,
     metered,
     monkeypatch,
+    cost,
+    price,
 ):
     from sdk.utils import evaluations
+
+    standalone_eval_result.cost = cost
 
     class HighCreditBillingConfig:
         @classmethod
@@ -255,10 +269,10 @@ def test_standalone_eval_emits_count_units_not_credits(
     assert standalone_event.amount == 1
     assert standalone_event.properties["unit"] == "run"
     assert standalone_event.properties["count_is_runs"] is True
-    assert standalone_event.properties["legacy_credits"] == "50.0"
+    assert standalone_event.properties.get("pricing_source") == price
 
 
-def test_protect_eval_emits_count_units_not_credits(
+def test_protect_eval_is_billed_as_one_check_whatever_it_cost(
     user,
     request_org,
     eval_template,
@@ -312,3 +326,70 @@ def test_protect_eval_emits_count_units_not_credits(
     assert protect_event.properties["unit"] == "check"
     assert protect_event.properties["count_is_runs"] is True
     assert protect_event.properties["legacy_credits"] == "50.0"
+
+
+def test_protect_eval_waiver_idempotency_key_unique_per_invocation(
+    user,
+    request_org,
+    eval_template,
+    standalone_eval_result,
+    metered,
+    monkeypatch,
+):
+    from sdk.utils import evaluations
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    class FeeBillingConfig:
+        @classmethod
+        def get(cls) -> "FeeBillingConfig":
+            return cls()
+
+        def get_eval_per_run_fee(self) -> float:
+            return 0.0005
+
+        def calculate_ai_credits(self, cost_usd: float) -> float:
+            return cost_usd * 1000.0
+
+    seen_keys: list[str] = []
+
+    def _fake_resolve(org_id, base_fee, *, idempotency_key="", **_kw):
+        seen_keys.append(idempotency_key)
+        if len(seen_keys) == 1:
+            return 0.0, True
+        return float(base_fee), False
+
+    monkeypatch.setattr("ee.usage.services.config.BillingConfig", FeeBillingConfig)
+    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "ee.usage.services.scoped_credits.resolve_eval_per_run_fee_for_org",
+        _fake_resolve,
+    )
+    assert not hasattr(standalone_eval_result, "id")
+
+    with (
+        restored_workspace_context(
+            workspace=request_org.workspace,
+            organization=request_org.organization,
+            user=user,
+        ),
+        patch("evaluations.engine.run_eval", return_value=standalone_eval_result),
+    ):
+        for i in range(2):
+            metered.log_row.status = APICallStatusChoices.PROCESSING.value
+            metered.log_row.log_id = None
+            evaluations._run_protect(
+                dict(INPUTS),
+                {},
+                True,
+                eval_template.eval_id,
+                user,
+                f"sdk-protect-idem-{i}",
+                workspace=request_org.workspace,
+            )
+
+    assert len(seen_keys) == 2
+    assert seen_keys[0] != seen_keys[1]
+    assert all(
+        k.startswith(f"sdk_protect:{eval_template.id}:") and not k.endswith(":")
+        for k in seen_keys
+    )

@@ -7,9 +7,9 @@ export const slides = [
     darkImageUrl: "/assets/img_observe_auth_dark.png",
   },
   {
-    title: "Agent Simulation",
+    title: "Agent Environments",
     description:
-      "Add agents, design real-world scenarios, and run simulations to test performance, reliability, and conversational behaviour under different conditions",
+      "Build a simulated world for your agent, run callers against it, and read the failures to test performance, reliability, and conversational behaviour under different conditions",
     imageUrl: "/assets/img_agent_def_auth.svg",
     darkImageUrl: "/assets/img_agent_def_auth_dark.png",
   },

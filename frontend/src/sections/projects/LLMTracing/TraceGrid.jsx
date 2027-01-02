@@ -4,14 +4,13 @@ import {
   Button,
   ButtonBase,
   Checkbox,
-  IconButton,
   Tooltip,
   Typography,
   useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { formatDistanceToNow, parseISO } from "date-fns";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import PropTypes from "prop-types";
@@ -60,10 +59,18 @@ import {
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "./listCursorPagination";
+} from "src/utils/listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
+import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
+import { trackEvent } from "src/utils/Mixpanel";
+import { isServiceUnavailableError } from "./listAutoRefreshBackoff";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
-import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
+} from "./traceAttributeRequest";
 import {
   parseAxiosResult,
   parseTraceObserveListResponse,
@@ -90,7 +97,10 @@ import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
 import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
+  canRunPassiveListRefresh,
   dispatchObservePageChanged,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
@@ -101,14 +111,31 @@ import {
 import { formatLatency } from "./formatters";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { scoredLabelId, withScoredColumnsInView } from "./scoreFilter";
+import { TraceTemplateCell } from "./TraceCustomDisplaySection";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
+import {
+  setTopicFilterMeta,
+  topicParamOf,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
 import {
   skillsColumnDef,
   SkillAgentCell,
   TracePageSkillsProbe,
 } from "./Renderers/SkillsCell";
+import {
+  TRACE_BOOKMARK_COLUMN,
+  TRACE_BOOKMARK_COLUMN_ID,
+} from "./Renderers/bookmarkColumn";
+import TraceBookmarkButton from "src/components/traceDetail/TraceBookmarkButton";
 
-const AgentPanel = React.lazy(() => import("src/sections/skills/runtime/AgentPanel"));
+const AgentPanel = React.lazy(
+  () => import("src/sections/skills/runtime/AgentPanel"),
+);
 
 export const TRACE_CARD_ROW_HEIGHT = 108;
 
@@ -146,9 +173,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
   openTrace,
   onSelectionChanged,
 }) {
-  const [selected, setSelected] = useState(() =>
-    Boolean(node?.isSelected?.()),
-  );
+  const [selected, setSelected] = useState(() => Boolean(node?.isSelected?.()));
 
   useEffect(() => {
     setSelected(Boolean(node?.isSelected?.()));
@@ -240,7 +265,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           <Box
             component="span"
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 500,
               lineHeight: 1.35,
               color: "text.primary",
@@ -263,7 +288,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             gap: 0.5,
             flexShrink: 0,
             whiteSpace: "nowrap",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: statusColor,
           }}
@@ -281,21 +306,21 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           />
           {statusLabel}
         </Box>
-        <IconButton
-          size="small"
-          aria-label="Bookmark trace"
+        <TraceBookmarkButton
+          traceId={data.trace_id}
+          projectId={data.project_id || context?.projectId || undefined}
+          bookmarked={data.bookmarked === true}
           disabled={!canBookmark}
-          onClick={(event) => event.stopPropagation()}
+          onChange={(bookmarked) => {
+            const row = node?.data || data;
+            if (!row || typeof node?.setData !== "function") return;
+            // The row itself, not a copy: the kept page holds this object.
+            row.bookmarked = bookmarked;
+            node.setData(row);
+          }}
+          iconSize={14}
           sx={{ p: 0.25, flexShrink: 0 }}
-        >
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={{ fontSize: 14, lineHeight: 1 }}
-          >
-            ☆
-          </Box>
-        </IconButton>
+        />
       </Box>
       <Box
         sx={{
@@ -315,22 +340,34 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             minWidth: 0,
             overflow: "hidden",
             color: "text.secondary",
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
           }}
         >
           {data.latency != null && (
-            <Typography component="span" variant="caption" color="text.secondary">
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+            >
               {formatLatency(data.latency)}
             </Typography>
           )}
           {data.total_tokens != null && (
-            <Typography component="span" variant="caption" color="text.secondary">
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+            >
               {`${data.total_tokens} total`}
             </Typography>
           )}
           {data.cost != null && (
-            <Typography component="span" variant="caption" color="text.secondary">
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+            >
               {`$${data.cost}`}
             </Typography>
           )}
@@ -375,13 +412,28 @@ const EMPTY_EXTRA_FILTERS = [];
 const DATA_SOURCE_SEQUENCE = new WeakMap();
 let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
+const readTracePage = (params, signal) =>
+  readQuery(endpoints.project.getTracesForObserveProject(), { params, signal });
+const TRACE_PAGE_REPEAT_AFTER_MS = 500;
 const loadTraceObservePage = (params, signal) =>
-  readQuery(endpoints.project.getTracesForObserveProject(), {
-    params,
-    signal,
-  }).then((response) =>
-    parseAxiosResult(response, parseTraceObserveListResponse),
-  );
+  readTracePage(params, signal)
+    .catch(async (error) => {
+      // A busy server refuses a page (503) that it gives a moment later: ask
+      // once more before the list says that it could not be read.
+      if (!isServiceUnavailableError(error)) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, TRACE_PAGE_REPEAT_AFTER_MS);
+      });
+      if (signal?.aborted) throw error;
+      return readTracePage(params, signal);
+    })
+    .then((response) => {
+      // A list narrowed to a topic: the server names the topic back beside
+      // the typed page, for the bar above the list.
+      if (params.topic)
+        setTopicFilterMeta("traces", response?.data?.result?.metadata);
+      return parseAxiosResult(response, parseTraceObserveListResponse);
+    });
 
 const TraceGrid = React.forwardRef(
   (
@@ -409,6 +461,8 @@ const TraceGrid = React.forwardRef(
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
       showErrors = false,
+      bookmarkedOnly = false,
+      displayTemplate = null,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
@@ -416,10 +470,49 @@ const TraceGrid = React.forwardRef(
       // (SKILL-TRACES §7.1: the Skills column is shown by default only when
       // the project has loads in the window).
       onSkillLinksExist,
+      // useObserveTopicColumn's answer: whether and how to show the Topic
+      // column (Insights › Topics).
+      topicColumn = null,
+      onEditCustomColumns,
     },
     gridRef,
   ) => {
     const theme = useTheme();
+    // The Topic column, after the server's columns where Topics is live; a
+    // page's rows are looked up together, through a ref so the datasource
+    // is not rebuilt when it turns on.
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = projectId ? topicColumn : null;
+    }, [topicColumn, projectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId, list: "traces" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        projectId,
+      ],
+    );
     const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
     const [phoneCardsEnabled, setPhoneCardsEnabled] = useState(true);
     const [loadedRowCount, setLoadedRowCount] = useState(0);
@@ -499,12 +592,14 @@ const TraceGrid = React.forwardRef(
       skillLinksExist !== false &&
       (columns || []).some(
         (column) =>
-          [SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID].includes(column?.id) && column?.isVisible !== false,
+          [SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID].includes(column?.id) &&
+          column?.isVisible !== false,
       );
     const [traceSkillsState, setTraceSkillsState] = useState(null);
-    const traceSkills = needsSkillHydration && traceSkillsState
-      ? traceSkillsState
-      : IDLE_TRACE_SKILLS;
+    const traceSkills =
+      needsSkillHydration && traceSkillsState
+        ? traceSkillsState
+        : IDLE_TRACE_SKILLS;
     const syncShownTraceIdsRef = useRef(null);
     const onSkillLinksExistRef = useRef(onSkillLinksExist);
     onSkillLinksExistRef.current = onSkillLinksExist;
@@ -516,7 +611,11 @@ const TraceGrid = React.forwardRef(
         if (!needsSkillHydration || !isGridApiLive(api)) return;
         const first = api.getFirstDisplayedRowIndex?.();
         const last = api.getLastDisplayedRowIndex?.();
-        if (!Number.isInteger(first) || !Number.isInteger(last) || last < first) {
+        if (
+          !Number.isInteger(first) ||
+          !Number.isInteger(last) ||
+          last < first
+        ) {
           return;
         }
         const ids = [];
@@ -537,8 +636,19 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
+    const hasCostFilter = listScope.backendFilters.some((item) => {
+      const config = item.filter_config || item.filterConfig || {};
+      return (
+        (item.column_id || item.columnId) === "cost" &&
+        ["NORMAL", "SYSTEM_METRIC"].includes(
+          config.col_type || config.colType || "NORMAL",
+        )
+      );
+    });
     const canUsageSort = supportsUsageSort(projectId, listScope.backendFilters);
-    const listSortKey = JSON.stringify(runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : []);
+    const listSortKey = JSON.stringify(
+      runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : [],
+    );
     useEffect(() => {
       if (!canUsageSort && usageSort.length) {
         setUsageSort([]);
@@ -548,10 +658,17 @@ const TraceGrid = React.forwardRef(
       }
     }, [canUsageSort, usageSort, gridRef]);
     const [readMessage, setReadMessage] = useState(null);
+    const [readErrorIsBudget, setReadErrorIsBudget] = useState(false);
     const readMessageRef = useRef(null);
     const [continuationNotice, setContinuationNotice] = useState(null);
     const [gridLoading, setGridLoading] = useState(enabled);
+    const [emptySourceId, setEmptySourceId] = useState(null);
     const firstPageRequestRef = useRef(0);
+    const datasourceBuildCountRef = useRef(0);
+    const firstPageTelemetryRef = useRef(null);
+    if (!firstPageTelemetryRef.current) {
+      firstPageTelemetryRef.current = createFirstPageTelemetryReporter(trackEvent);
+    }
     const loadingRequestRef = useRef(0);
     const preserveRowsDuringNextRefreshRef = useRef(false);
     const gridElementRef = useRef(null);
@@ -610,7 +727,10 @@ const TraceGrid = React.forwardRef(
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
         resetPagination();
         preserveRowsDuringNextRefreshRef.current = !purge;
-        if (purge) setGridLoading(enabled);
+        if (purge) {
+          setEmptySourceId(null);
+          setGridLoading(enabled);
+        }
         withLiveGridApi(gridRef?.current?.api, (api) =>
           api.refreshServerSide({ purge }),
         );
@@ -623,6 +743,15 @@ const TraceGrid = React.forwardRef(
         setContinuationNotice(null);
       }
     }, [continuationNotice, gridRef]);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's traces and names it back. Read from the
+    // address on each render (the grid re-renders through its URL state).
+    const topicParam = projectId
+      ? topicParamOf(globalThis.location?.search)
+      : null;
+    useEffect(() => {
+      setTopicFilterMeta("traces", null);
+    }, [topicParam]);
     const selectionQueryKey = useMemo(
       () =>
         JSON.stringify({
@@ -634,8 +763,10 @@ const TraceGrid = React.forwardRef(
           projectId,
           enabled,
           showErrors,
+          bookmarkedOnly,
           compareType,
           listSortKey,
+          topic: topicParam,
         }),
       [
         filters,
@@ -646,8 +777,10 @@ const TraceGrid = React.forwardRef(
         projectId,
         enabled,
         showErrors,
+        bookmarkedOnly,
         compareType,
         listSortKey,
+        topicParam,
       ],
     );
     const filterRequestKey = useMemo(
@@ -696,26 +829,77 @@ const TraceGrid = React.forwardRef(
       // datasource so rows from a different query are never presented as
       // current.
       const manualRefresh = () => refreshGrid(false);
-      const autoRefresh = () => {
+      const autoRefresh = (event) => {
         if (!enabled) return;
+        const isPassive = Boolean(event?.detail?.passive);
+        if (isPassive && !sourceConfirmed) return;
+        // A cost search can walk many cursors. Even a tick just after it
+        // settles would discard that work and start again at the newest row.
+        // Keep focus refreshes, explicit polling and Reload available.
+        if (isPassive && event.detail.reason === "interval" && hasCostFilter) {
+          return;
+        }
+        if (
+          isPassive &&
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
         if (page > 1) {
-          dispatchObservePageChanged(page);
+          if (!isPassive) {
+            dispatchObservePageChanged(page);
+          }
           return;
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
+        // A paused search keeps its checkpoint until the person continues it
+        // or reloads: a refresh would start it again from the newest trace.
+        if (isPassive && continuationNotice) return;
+        refreshGrid(false);
+      };
+      // Independent freshness fallback when polling is off or TraceGrid is
+      // mounted without ObserveHeader: refresh page 1 when the tab returns.
+      const handleVisibilityRefresh = () => {
+        if (
+          !enabled ||
+          !sourceConfirmed ||
+          page > 1 ||
+          continuationNotice ||
+          document.visibilityState !== "visible" ||
+          inFlightPageLoads.current.size > 0 ||
+          hasHeldRequests() ||
+          !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+        ) {
+          return;
+        }
+        markPassiveListRefresh();
         refreshGrid(false);
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+      document.addEventListener("visibilitychange", handleVisibilityRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
         window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityRefresh,
+        );
       };
-    }, [enabled, hasHeldRequests, page, refreshGrid]);
+    }, [
+      continuationNotice,
+      enabled,
+      hasCostFilter,
+      hasHeldRequests,
+      page,
+      refreshGrid,
+      sourceConfirmed,
+    ]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -757,10 +941,11 @@ const TraceGrid = React.forwardRef(
     );
 
     const { role } = useAuthContext();
-    // Viewers can browse traces but not edit tags — gate the cell affordance.
+    // Viewers can browse traces but not edit tags or bookmarks — gate cell affordances.
     const canEditTags = Boolean(
       RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT]?.[role],
     );
+    const canBookmark = canEditTags;
     // Tells cell renderers (e.g. TagsCell) they are on the trace grid (so tag
     // edits target the trace, not its root span) and whether the role may edit.
     const addSkillFilters = useCallback(
@@ -778,20 +963,27 @@ const TraceGrid = React.forwardRef(
     const gridContext = useMemo(
       () => ({
         entityType: "trace",
+        projectId,
+        canBookmark,
         canEditTags,
         traceSkills,
         onAddSkillFilters: addSkillFilters,
-        onOpenAgent: ({ agent_key: [projectId, service, agentName], agent: name }) =>
-          setOpenAgent({ projectId, service, agentName, name }),
+        onOpenAgent: ({
+          agent_key: [projectId, service, agentName],
+          agent: name,
+        }) => setOpenAgent({ projectId, service, agentName, name }),
       }),
-      [canEditTags, traceSkills, addSkillFilters],
+      [projectId, canBookmark, canEditTags, traceSkills, addSkillFilters],
     );
     // Cell renderers read the page's skills from the grid context; redraw the
     // Skills cells when that hydration settles.
     useEffect(() => {
       if (!needsSkillHydration) return;
       withLiveGridApi(gridRef?.current?.api, (api) =>
-        api.refreshCells?.({ columns: [SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID], force: true }),
+        api.refreshCells?.({
+          columns: [SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID],
+          force: true,
+        }),
       );
     }, [gridRef, needsSkillHydration, traceSkills.status, traceSkills.byTrace]);
 
@@ -806,8 +998,13 @@ const TraceGrid = React.forwardRef(
     const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
+        const datasourceRestarts = Math.max(
+          0,
+          datasourceBuildCountRef.current++,
+        );
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        preserveRowsDuringNextRefreshRef.current = false;
         // Reads held for the previous datasource are stale: drop them.
         releaseHeldRequests();
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
@@ -827,8 +1024,7 @@ const TraceGrid = React.forwardRef(
                 window.setTimeout(() => {
                   withLiveGridApi(api, (liveApi) => {
                     if (
-                      liveApi.getGridOption?.("serverSideDatasource") !==
-                      source
+                      liveApi.getGridOption?.("serverSideDatasource") !== source
                     ) {
                       return;
                     }
@@ -862,6 +1058,9 @@ const TraceGrid = React.forwardRef(
             let pageLoadSucceeded = false;
             let pageLoadRowCount = 0;
             let requestGeneration = null;
+            let requestPageSize = pageSize;
+            let firstPageStartedAt = null;
+            let waitedForProjectDetail = false;
             let continuationPending = false;
             try {
               if (!isGridApiLive(params.api)) return;
@@ -870,10 +1069,11 @@ const TraceGrid = React.forwardRef(
               const { request } = params;
               requestGeneration = cursorPagination.current.generation();
 
-              const requestPageSize = request.endRow - request.startRow;
+              requestPageSize = request.endRow - request.startRow;
               pageNumber = Math.floor(request.startRow / requestPageSize);
               pageLoadRequestId = beginPageLoad(pageNumber);
               if (pageNumber === 0) {
+                firstPageStartedAt = Date.now();
                 handoffToFirstPageRequest(filterRequestKey);
                 firstPageRequestId = ++firstPageRequestRef.current;
                 const preserveExistingRows =
@@ -882,6 +1082,7 @@ const TraceGrid = React.forwardRef(
                 if (!preserveExistingRows) setGridLoading(true);
                 readMessageRef.current = null;
                 setReadMessage(null);
+                setReadErrorIsBudget(false);
                 setContinuationNotice(null);
               }
 
@@ -891,21 +1092,21 @@ const TraceGrid = React.forwardRef(
                   // project_id as org-scoped (used by the cross-project user
                   // detail page).
                   ...(projectId ? { project_id: projectId } : {}),
+                  ...(bookmarkedOnly ? { bookmarked: true } : {}),
                   page_size: requestPageSize,
-                  ...(listSortKey !== "[]"
-                    ? { sort_params: listSortKey }
-                    : {}),
+                  ...(listSortKey !== "[]" ? { sort_params: listSortKey } : {}),
                   // JSON preserves attribute paths containing commas. The API
                   // rejects oversized requests; neither side truncates.
-                  ...(requestedAttributeKeysKey === "[]"
-                    ? {}
-                    : { attribute_keys: requestedAttributeKeysKey }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                   // `filters`, plus `include_skill_links` on a project list
                   // while skill traces are on. Throws a cancellation, before
                   // any request, when the list has a skill filter and skill
                   // traces turned off since this datasource was built.
                   ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -925,14 +1126,18 @@ const TraceGrid = React.forwardRef(
                     rowIdentity: traceRowIdentity,
                     isCurrent: () =>
                       cursorPagination.current.isCurrent(requestGeneration),
-                    nextResponse: (_cursor, signal) =>
-                      loadTraceObservePage(buildParams(pageNumber), signal),
+                    nextResponse: (_cursor, signal) => {
+                      const nextParams = buildParams(pageNumber);
+                      delete nextParams.include_skill_links;
+                      return loadTraceObservePage(nextParams, signal);
+                    },
                   }),
               });
               // A read started from a remembered source changes nothing
               // (rows, columns, stores, Skills offer) until project detail
               // confirms that source. A released hold drops the response.
               const sourceHold = waitForSourceConfirmation();
+              waitedForProjectDetail = Boolean(sourceHold);
               if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
@@ -975,6 +1180,7 @@ const TraceGrid = React.forwardRef(
                 });
                 readMessageRef.current = nextReadMessage;
                 setReadMessage(nextReadMessage);
+                setReadErrorIsBudget(false);
               }
               const newCols = normalizeConfigKeys(res?.config);
 
@@ -1041,10 +1247,23 @@ const TraceGrid = React.forwardRef(
                 metadata,
               });
 
+              if (pageNumber === 0) {
+                setEmptySourceId(
+                  discoveredRowCount === 0 && nextReadState === "complete"
+                    ? sequence
+                    : null,
+                );
+              }
               finishRequest({
                 rowData: rows,
                 rowCount: discoveredRowCount,
               });
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId, list: "traces" },
+                rows,
+              );
               if (pageNumber === 0 && metadata) {
                 // Older servers omit the project/window probe.
                 const probe =
@@ -1056,6 +1275,20 @@ const TraceGrid = React.forwardRef(
               }
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                const elapsedMs = Date.now() - firstPageStartedAt;
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs,
+                  firstRowsMs: rows.length > 0 ? elapsedMs : null,
+                  transportCalls: exactPage.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail,
+                  outcome: rows.length > 0 ? "rows" : "empty",
+                  rowCount: rows.length,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
+              }
               setLoadedRowCount(rows.length);
               setContinuationNotice(null);
 
@@ -1088,10 +1321,24 @@ const TraceGrid = React.forwardRef(
               ) {
                 return;
               }
+              if (pageNumber === 0) setEmptySourceId(null);
               if (isListCursorContinuationLimitError(error)) {
                 // Keep the signed checkpoint and any existing rows. This is a
                 // bounded exact read awaiting an explicit retry, not an empty
                 // result or a user-visible query failure.
+                if (pageNumber === 0 && firstPageStartedAt !== null) {
+                  firstPageTelemetryRef.current(requestGeneration, {
+                    elapsedMs: Date.now() - firstPageStartedAt,
+                    firstRowsMs: null,
+                    transportCalls: error?.transportCalls ?? 1,
+                    datasourceRestarts,
+                    waitedForProjectDetail: Boolean(sourceHold),
+                    outcome: "continuation_limit",
+                    rowCount: 0,
+                    pageSize: requestPageSize,
+                    grid: "trace",
+                  });
+                }
                 setContinuationNotice(true);
                 finishRequest();
                 return;
@@ -1108,8 +1355,22 @@ const TraceGrid = React.forwardRef(
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
               }
+              if (pageNumber === 0 && firstPageStartedAt !== null) {
+                firstPageTelemetryRef.current(requestGeneration, {
+                  elapsedMs: Date.now() - firstPageStartedAt,
+                  firstRowsMs: null,
+                  transportCalls: error?.transportCalls ?? 1,
+                  datasourceRestarts,
+                  waitedForProjectDetail: Boolean(sourceHold),
+                  outcome: "error",
+                  rowCount: 0,
+                  pageSize: requestPageSize,
+                  grid: "trace",
+                });
+              }
               readMessageRef.current = QUERY_FAILED_RETRY_MESSAGE;
               setReadMessage(QUERY_FAILED_RETRY_MESSAGE);
+              setReadErrorIsBudget(isAttributeKeyBudgetError(error));
               failServerSideGridRead({ ...params, fail: finishRequest });
             } finally {
               // Completion releases AG Grid's slot even for an obsolete cache.
@@ -1183,6 +1444,10 @@ const TraceGrid = React.forwardRef(
       liveDataSourceRef.current = dataSource;
     }, [dataSource]);
 
+    const scoredId = scoredLabelId(extraFilters);
+    const scoredType = extraFilters?.find?.(
+      (filter) => filter?.column_id === scoredId,
+    )?.output_type;
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
         // If none of the priority fields are enabled, keep the first saved
@@ -1205,10 +1470,55 @@ const TraceGrid = React.forwardRef(
           sortable: canUsageSort && USAGE_SORT_COLUMNS.includes(col.field),
         }));
       };
+      const withDisplayTemplateColumn = (defs) => {
+        if (!displayTemplate || displayTemplate.enabled === false) return defs;
+        return [
+          {
+            colId: "__saved_view_display_template__",
+            headerName: "Custom Display",
+            field: "__saved_view_display_template__",
+            minWidth: 260,
+            flex: 1.5,
+            sortable: false,
+            filter: false,
+            resizable: true,
+            cellRenderer: TraceTemplateCell,
+            cellRendererParams: { displayTemplate },
+          },
+          ...defs,
+        ];
+      };
+
+      const withLeadingColumns = (defs) => [
+        ...(isPhone ? [] : [TRACE_BOOKMARK_COLUMN]),
+        ...withDisplayTemplateColumn(defs),
+      ];
+
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
+        // The score the list is narrowed to stands among them, so that its
+        // column does not come in later.
+        const scored = scoredId
+          ? generateAnnotationColumnsForTracing([
+              {
+                id: scoredId,
+                groupBy: "Annotation Metrics",
+                annotationLabelType: scoredType,
+              },
+            ]).map((definition) => ({
+              ...definition,
+              headerComponent: TRACE_DEFAULT_COLUMNS[0]?.headerComponent,
+            }))
+          : [];
         return {
-          columnDefs: displayColumns(TRACE_DEFAULT_COLUMNS),
+          columnDefs: withLeadingColumns(
+            displayColumns(
+              withScoredColumnsInView(
+                [...TRACE_DEFAULT_COLUMNS, ...scored],
+                scoredId,
+              ),
+            ),
+          ),
           bottomRow: [],
         };
       }
@@ -1233,8 +1543,13 @@ const TraceGrid = React.forwardRef(
         }
         if (c?.groupBy === "Custom Columns") {
           const colDef = getTraceListColumnDefs(c);
-          columnDefsResult.push({ ...colDef, minWidth: 200, flex: 1,
-            ...(skillTracesEnabled && c.id === SKILL_AGENT_COLUMN_ID ? { cellRendererSelector: () => ({ component: SkillAgentCell }) } : {}),
+          columnDefsResult.push({
+            ...colDef,
+            minWidth: 200,
+            flex: 1,
+            ...(skillTracesEnabled && c.id === SKILL_AGENT_COLUMN_ID
+              ? { cellRendererSelector: () => ({ component: SkillAgentCell }) }
+              : {}),
           });
           continue;
         }
@@ -1256,15 +1571,31 @@ const TraceGrid = React.forwardRef(
           }
         }
       }
+      if (topicDef) columnDefsResult.push(topicDef);
       return {
-        columnDefs: displayColumns(columnDefsResult),
+        columnDefs: withLeadingColumns(
+          displayColumns(
+            withScoredColumnsInView(columnDefsResult, scoredId),
+          ),
+        ),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, canUsageSort, skillTracesEnabled, skillLinksExist, isPhone]);
+    }, [
+      columns,
+      showMetricsIds,
+      canUsageSort,
+      skillTracesEnabled,
+      skillLinksExist,
+      isPhone,
+      displayTemplate,
+      topicDef,
+      scoredId,
+      scoredType,
+    ]);
 
     useEffect(() => {
       return () => resetMetricIds();
@@ -1279,7 +1610,11 @@ const TraceGrid = React.forwardRef(
         const newOrder = params.api
           .getColumnState()
           .map((s) => s.colId)
-          .filter((id) => id !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN);
+          .filter(
+            (id) =>
+              id !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN &&
+              id !== TRACE_BOOKMARK_COLUMN_ID,
+          );
 
         const byId = new Map(columns.map((c) => [c.id, c]));
         const reordered = newOrder.map((id) => byId.get(id)).filter(Boolean);
@@ -1294,27 +1629,72 @@ const TraceGrid = React.forwardRef(
       },
       [columns, setColumns],
     );
-    const onSelectionChanged = useCallback((params) => {
-      if (!isGridApiLive(params.api)) return;
-      // In server-side row model, ssState.toggledNodes is authoritative —
-      // an empty array is a valid, meaningful state (e.g. when selectAll is
-      // true, [] means "no deselections, everything is selected"). Only
-      // fall back to getSelectedNodes() in client-side mode.
-      const isServerSide =
-        typeof params.api.getServerSideSelectionState === "function";
-      const ssState = isServerSide
-        ? params.api.getServerSideSelectionState() || {}
-        : {};
-      const selectedNodes = params.api.getSelectedNodes?.() || [];
-      const idsFromNodes = selectedNodes
-        .map((n) => n.data?.trace_id)
-        .filter(Boolean);
-      const toggled = isServerSide ? ssState.toggledNodes || [] : idsFromNodes;
-      useTraceGridStore.setState({
-        toggledNodes: toggled,
-        selectAll: !!ssState.selectAll,
+    const getLoadedRowIds = useCallback((api) => {
+      const ids = [];
+      api?.forEachNode?.((node) => {
+        if (node?.id && node.data?.trace_id) {
+          ids.push(node.id);
+        }
       });
+      return ids;
     }, []);
+
+    const syncExplicitBookmarkedSelection = useCallback(
+      (api, excludedIds = []) => {
+        const excluded = new Set(excludedIds || []);
+        const loadedIds = getLoadedRowIds(api).filter(
+          (id) => !excluded.has(id),
+        );
+        api?.setServerSideSelectionState?.({
+          selectAll: false,
+          toggledNodes: loadedIds,
+        });
+        setSelectedAll(loadedIds.length > 0);
+        useTraceGridStore.setState({
+          toggledNodes: loadedIds,
+          selectAll: false,
+        });
+      },
+      [getLoadedRowIds],
+    );
+
+    const onSelectionChanged = useCallback(
+      (params) => {
+        if (!isGridApiLive(params.api)) return;
+        // In server-side row model, ssState.toggledNodes is authoritative —
+        // an empty array is a valid, meaningful state (e.g. when selectAll is
+        // true, [] means "no deselections, everything is selected"). Only
+        // fall back to getSelectedNodes() in client-side mode.
+        const isServerSide =
+          typeof params.api.getServerSideSelectionState === "function";
+        const ssState = isServerSide
+          ? params.api.getServerSideSelectionState() || {}
+          : {};
+        // Filter-mode bulk endpoints (annotation queue & add-to-dataset) do not
+        // yet accept a `bookmarked` scope flag. While `bookmarkedOnly` is active,
+        // keep selection explicit to loaded bookmarked row IDs instead of
+        // inverted server-side select-all so non-bookmarked rows are never sent.
+        if (bookmarkedOnly && isServerSide && ssState.selectAll) {
+          syncExplicitBookmarkedSelection(params.api, ssState.toggledNodes);
+          return;
+        }
+        const selectedNodes = params.api.getSelectedNodes?.() || [];
+        const idsFromNodes = selectedNodes
+          .map((n) => n.data?.trace_id)
+          .filter(Boolean);
+        const toggled = isServerSide
+          ? ssState.toggledNodes || []
+          : idsFromNodes;
+        if (bookmarkedOnly && toggled.length === 0) {
+          setSelectedAll(false);
+        }
+        useTraceGridStore.setState({
+          toggledNodes: toggled,
+          selectAll: bookmarkedOnly ? false : !!ssState.selectAll,
+        });
+      },
+      [bookmarkedOnly, syncExplicitBookmarkedSelection],
+    );
 
     const handleCellClick = useCallback(
       (event) => {
@@ -1326,9 +1706,12 @@ const TraceGrid = React.forwardRef(
         // a previous eval-cell click. Use removeValue rather than serializing
         // a null query value so shared URLs stay clean.
         removeEvalFocus();
+        if (event?.column?.getColId?.() === TRACE_BOOKMARK_COLUMN_ID) return;
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId()))
           return;
         if (event?.event?.target?.closest?.("[data-skill-agent]")) return;
+        // A topic chip opens its topic, not the trace.
+        if (event?.event?.target?.closest?.("[data-topic-chip]")) return;
         // A Skills chip adds a filter or opens its menu. AG Grid's native
         // click listener runs before React's, so the chip's own
         // stopPropagation cannot keep the trace drawer from opening.
@@ -1355,6 +1738,10 @@ const TraceGrid = React.forwardRef(
             const ssState = isServerSide
               ? event.api.getServerSideSelectionState() || {}
               : {};
+            if (bookmarkedOnly && isServerSide && ssState.selectAll) {
+              syncExplicitBookmarkedSelection(event.api, ssState.toggledNodes);
+              return;
+            }
             const nodes = event.api.getSelectedNodes?.() || [];
             const idsFromNodes = nodes
               .map((n) => n.data?.trace_id)
@@ -1364,7 +1751,7 @@ const TraceGrid = React.forwardRef(
               : idsFromNodes;
             useTraceGridStore.setState({
               toggledNodes: toggled,
-              selectAll: !!ssState.selectAll,
+              selectAll: bookmarkedOnly ? false : !!ssState.selectAll,
             });
           }, 0);
           return;
@@ -1390,7 +1777,14 @@ const TraceGrid = React.forwardRef(
 
         // trackEvent(Events.observeTraceidClicked);
       },
-      [filters, removeEvalFocus, setEvalFocus, setTraceDetailDrawerOpen],
+      [
+        bookmarkedOnly,
+        filters,
+        removeEvalFocus,
+        setEvalFocus,
+        setTraceDetailDrawerOpen,
+        syncExplicitBookmarkedSelection,
+      ],
     );
 
     const handleOpenPhoneTrace = useCallback(
@@ -1419,7 +1813,8 @@ const TraceGrid = React.forwardRef(
     );
 
     const isFullWidthRow = useMemo(
-      () => (showPhoneCards ? ({ rowNode }) => Boolean(rowNode?.data) : undefined),
+      () =>
+        showPhoneCards ? ({ rowNode }) => Boolean(rowNode?.data) : undefined,
       [showPhoneCards],
     );
 
@@ -1430,7 +1825,10 @@ const TraceGrid = React.forwardRef(
         validatedSteps[currentStep - 1]
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
-    const isGridReadPending = gridLoading || transitionLoading;
+    // A non-purging refresh of an empty store inserts a loading row. Keep
+    // the confirmed empty overlay until this datasource publishes new results.
+    const showEmpty = emptySourceId === DATA_SOURCE_SEQUENCE.get(dataSource);
+    const isGridReadPending = transitionLoading || (gridLoading && !showEmpty);
     const isQueryError = readMessage === QUERY_FAILED_RETRY_MESSAGE;
 
     // After every hook: the paused list mounts no grid, so nothing reads it.
@@ -1492,13 +1890,13 @@ const TraceGrid = React.forwardRef(
             </Button>
           </Box>
         )}
-                {readMessage && !isQueryError && (
+        {readMessage && !isQueryError && (
           <Box
             role="status"
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",
@@ -1523,124 +1921,185 @@ const TraceGrid = React.forwardRef(
           <ErrorState
             role="alert"
             title="Couldn't load traces"
-            detail={readMessage}
-            onRetry={() => refreshGrid(true)}
+            detail={
+              readErrorIsBudget ? ATTRIBUTE_KEY_BUDGET_MESSAGE : readMessage
+            }
+            onRetry={readErrorIsBudget ? undefined : () => refreshGrid(true)}
+            action={
+              readErrorIsBudget && onEditCustomColumns ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onEditCustomColumns}
+                >
+                  Edit custom columns
+                </Button>
+              ) : undefined
+            }
             sx={{ flex: 1 }}
           />
         )}
         <Box
           sx={{
             display: isQueryError ? "none" : "flex",
+            ...(showEmpty && {
+              "& .ag-row-loading, & .ag-skeleton-container": {
+                visibility: "hidden",
+              },
+            }),
             flex: 1,
             minHeight: 0,
             flexDirection: "column",
           }}
         >
-        <AgGridReact
-          key={`trace-grid-${pageSize}`}
-          style={{ flex: 1, minHeight: 0 }}
-          containerStyle={
-            showPhoneCards && loadedRowCount > 0
-              ? { height: loadedRowCount * TRACE_CARD_ROW_HEIGHT + 33 }
-              : undefined
-          }
-          className={`clean-data-table ${continuationNotice ? "ag-grid-cursor-paused" : ""} ${shouldDisable ? "ag-grid-disabled" : ""}`}
-          theme={agTheme}
-          animateRows={false}
-          headerHeight={showPhoneCards ? 0 : 32}
-          ref={gridRef}
-          rowHeight={
-            showPhoneCards
-              ? TRACE_CARD_ROW_HEIGHT
-              : (userTraceRowHeightMapping[cellHeight]?.height ?? 40)
-          }
-          suppressHorizontalScroll={showPhoneCards || undefined}
-          isFullWidthRow={isFullWidthRow}
-          fullWidthCellRenderer={showPhoneCards ? TracePhoneCard : undefined}
-          fullWidthCellRendererParams={fullWidthCellRendererParams}
-          columnDefs={columnDefs}
-          defaultColDef={defaultColDef}
-          context={gridContext}
-          tooltipShowDelay={0}
-          tooltipHideDelay={2000}
-          tooltipInteraction={true}
-          rowSelection={{ mode: "multiRow", enableClickSelection: false }}
-          pagination={true}
-          paginationPageSize={pageSize}
-          paginationPageSizeSelector={false}
-          suppressPaginationPanel={true}
-          cacheBlockSize={pageSize}
-          maxBlocksInCache={OBSERVE_GRID_MAX_BLOCKS_IN_CACHE}
-          maxConcurrentDatasourceRequests={OBSERVE_GRID_MAX_CONCURRENT_REQUESTS}
-          rowBuffer={5}
-          suppressServerSideFullWidthLoadingRow={true}
-          rowModelType="serverSide"
-          serverSideDatasource={dataSource}
-          // Keep page-transition feedback in CursorGridPagination. Feeding the
-          // same flag back into AG Grid suppresses the target rows whose paint
-          // is used to finish that transition.
-          loading={isGridReadPending}
-          noRowsOverlayComponent={() =>
-            isGridReadPending || continuationNotice
-              ? null
-              : NoRowsOverlay(
-                  readMessageRef.current ||
-                    (showErrors ? "No error found" : "No traces found"),
-                )
-          }
-          onSortChanged={({ api }) => {
-            const next = api
-              .getColumnState()
-              .filter((column) => column.sort)
-              .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))
-              .map((column) => ({
-                column_id: column.colId,
-                direction: column.sort,
-              }));
-            setUsageSort((previous) =>
-              JSON.stringify(previous) === JSON.stringify(next)
-                ? previous
-                : next,
-            );
-          }}
-          onCellClicked={handleCellClick}
-          onViewportChanged={skillTracesEnabled ? ({ api }) => syncShownTraceIds(api) : undefined}
-          onPaginationChanged={skillTracesEnabled ? ({ api }) => syncShownTraceIds(api) : undefined}
-          onSelectionChanged={onSelectionChanged}
-          onColumnMoved={onColumnMoved}
-          onColumnHeaderClicked={(event) => {
-            if (event.column.colId !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN) {
-              return;
+          <AgGridReact
+            key={`trace-grid-${pageSize}`}
+            style={{ flex: 1, minHeight: 0 }}
+            containerStyle={
+              showPhoneCards && loadedRowCount > 0
+                ? { height: loadedRowCount * TRACE_CARD_ROW_HEIGHT + 33 }
+                : undefined
             }
-            if (!isGridApiLive(event.api)) return;
+            className={`clean-data-table ${continuationNotice ? "ag-grid-cursor-paused" : ""} ${shouldDisable ? "ag-grid-disabled" : ""}`}
+            theme={agTheme}
+            animateRows={false}
+            headerHeight={showPhoneCards ? 0 : 32}
+            ref={gridRef}
+            rowHeight={
+              showPhoneCards
+                ? TRACE_CARD_ROW_HEIGHT
+                : userTraceRowHeightMapping[cellHeight]?.height ?? 40
+            }
+            suppressHorizontalScroll={showPhoneCards || undefined}
+            isFullWidthRow={isFullWidthRow}
+            fullWidthCellRenderer={showPhoneCards ? TracePhoneCard : undefined}
+            fullWidthCellRendererParams={fullWidthCellRendererParams}
+            columnDefs={columnDefs}
+            defaultColDef={defaultColDef}
+            context={gridContext}
+            tooltipShowDelay={0}
+            tooltipHideDelay={2000}
+            tooltipInteraction={true}
+            rowSelection={{ mode: "multiRow", enableClickSelection: false }}
+            pagination={true}
+            paginationPageSize={pageSize}
+            paginationPageSizeSelector={false}
+            suppressPaginationPanel={true}
+            cacheBlockSize={pageSize}
+            maxBlocksInCache={OBSERVE_GRID_MAX_BLOCKS_IN_CACHE}
+            maxConcurrentDatasourceRequests={
+              OBSERVE_GRID_MAX_CONCURRENT_REQUESTS
+            }
+            rowBuffer={5}
+            suppressServerSideFullWidthLoadingRow={true}
+            rowModelType="serverSide"
+            serverSideDatasource={dataSource}
+            // Keep page-transition feedback in CursorGridPagination. Feeding the
+            // same flag back into AG Grid suppresses the target rows whose paint
+            // is used to finish that transition.
+            loading={isGridReadPending}
+            activeOverlay={showEmpty ? "agNoRowsOverlay" : undefined}
+            noRowsOverlayComponent={() =>
+              isGridReadPending || continuationNotice
+                ? null
+                : NoRowsOverlay(
+                    readMessageRef.current ||
+                      (showErrors ? "No error found" : "No traces found"),
+                  )
+            }
+            onSortChanged={({ api }) => {
+              const next = api
+                .getColumnState()
+                .filter((column) => column.sort)
+                .sort((a, b) => (a.sortIndex ?? 0) - (b.sortIndex ?? 0))
+                .map((column) => ({
+                  column_id: column.colId,
+                  direction: column.sort,
+                }));
+              setUsageSort((previous) =>
+                JSON.stringify(previous) === JSON.stringify(next)
+                  ? previous
+                  : next,
+              );
+            }}
+            onCellClicked={handleCellClick}
+            onViewportChanged={
+              skillTracesEnabled
+                ? ({ api }) => syncShownTraceIds(api)
+                : undefined
+            }
+            onPaginationChanged={
+              skillTracesEnabled
+                ? ({ api }) => syncShownTraceIds(api)
+                : undefined
+            }
+            onSelectionChanged={onSelectionChanged}
+            onColumnMoved={onColumnMoved}
+            onColumnHeaderClicked={(event) => {
+              if (
+                event.column.colId !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN
+              ) {
+                return;
+              }
+              if (!isGridApiLive(event.api)) return;
 
-            if (selectedAll) {
-              event.api.deselectAll();
-              setSelectedAll(false);
-            } else {
-              event.api.selectAll();
-              setSelectedAll(true);
+              if (bookmarkedOnly) {
+                const currentState =
+                  typeof event.api.getServerSideSelectionState === "function"
+                    ? event.api.getServerSideSelectionState() || {}
+                    : {};
+                const loadedIds = getLoadedRowIds(event.api);
+                const currentSelected = new Set(
+                  currentState.toggledNodes || [],
+                );
+                const allLoadedSelected =
+                  loadedIds.length > 0 &&
+                  loadedIds.every((id) => currentSelected.has(id));
+                if (selectedAll || allLoadedSelected) {
+                  event.api.deselectAll();
+                  event.api.setServerSideSelectionState?.({
+                    selectAll: false,
+                    toggledNodes: [],
+                  });
+                  setSelectedAll(false);
+                  useTraceGridStore.setState({
+                    selectAll: false,
+                    toggledNodes: [],
+                  });
+                } else {
+                  syncExplicitBookmarkedSelection(event.api);
+                }
+                return;
+              }
+
+              if (selectedAll) {
+                event.api.deselectAll();
+                setSelectedAll(false);
+              } else {
+                event.api.selectAll();
+                setSelectedAll(true);
+              }
+            }}
+            statusBar={statusBar}
+            blockLoadDebounceMillis={300}
+            // Without a route project (the user page) rows span projects and
+            // one trace id can be listed once per project.
+            getRowId={(d) =>
+              getTraceGridRowId(d?.data, { crossProject: !projectId })
             }
-          }}
-          statusBar={statusBar}
-          blockLoadDebounceMillis={300}
-          // Without a route project (the user page) rows span projects and
-          // one trace id can be listed once per project.
-          getRowId={(d) =>
-            getTraceGridRowId(d?.data, { crossProject: !projectId })
-          }
-          getRowStyle={(params) => {
-            if (
-              params.data?.trace_id &&
-              params.data.trace_id === activeTraceId &&
-              (!activeTraceProjectId ||
-                params.data.project_id === activeTraceProjectId)
-            ) {
-              return { backgroundColor: theme.palette.action.selected };
-            }
-            return null;
-          }}
-        />
+            getRowStyle={(params) => {
+              if (
+                params.data?.trace_id &&
+                params.data.trace_id === activeTraceId &&
+                (!activeTraceProjectId ||
+                  params.data.project_id === activeTraceProjectId)
+              ) {
+                return { backgroundColor: theme.palette.action.selected };
+              }
+              return null;
+            }}
+          />
         </Box>
         <CursorGridPagination
           disabled={
@@ -1661,12 +2120,19 @@ const TraceGrid = React.forwardRef(
         />
         {shownAgent && (
           <React.Suspense fallback={null}>
-            <AgentPanel open agent={shownAgent} onClose={() => setOpenAgent(null)} />
+            <AgentPanel
+              open
+              agent={shownAgent}
+              onClose={() => setOpenAgent(null)}
+            />
           </React.Suspense>
         )}
         {!hideDetailDrawer && detailDrawerMounted && (
           <React.Suspense fallback={null}>
-            <LazyTraceDetailDrawer refreshGrid={refreshGrid} />
+            <LazyTraceDetailDrawer
+              refreshGrid={refreshGrid}
+              displayTemplate={displayTemplate}
+            />
           </React.Suspense>
         )}
         <NumberQuickFilterPopover
@@ -1700,6 +2166,9 @@ TraceGrid.propTypes = {
   enabled: PropTypes.bool,
   sourceConfirmed: PropTypes.bool,
   showErrors: PropTypes.bool,
+  topicColumn: PropTypes.object,
+  bookmarkedOnly: PropTypes.bool,
+  onEditCustomColumns: PropTypes.func,
 };
 
 export default TraceGrid;

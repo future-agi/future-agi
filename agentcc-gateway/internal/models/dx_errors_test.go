@@ -53,6 +53,36 @@ func TestDescribeJSONErrorNamesNoGoTypes(t *testing.T) {
 	}
 }
 
+// A number that does not fit its field is told apart from a value of another
+// kind, and a logit_bias entry is named by its token.
+func TestDescribeJSONErrorOfANumberThatDoesNotFit(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"temperature":1e999}`:                  `"temperature" is out of range.`,
+		`{"temperature":"hot"}`:                  `"temperature" must be a number, not a string.`,
+		`{"max_tokens":40.0}`:                    `"max_tokens" must be a whole number without a decimal point or exponent.`,
+		`{"max_tokens":4e1}`:                     `"max_tokens" must be a whole number without a decimal point or exponent.`,
+		`{"max_tokens":9223372036854775808}`:     `"max_tokens" is out of range.`,
+		`{"max_tokens":"40"}`:                    `"max_tokens" must be an integer, not a string.`,
+		`{"model":7}`:                            `"model" must be a string, not a number.`,
+		`{"logit_bias":{"4":1,"5":1.5}}`:         `"logit_bias.5" must be a whole number without a decimal point or exponent.`,
+		`{"logit_bias":{"5":"high","6":"high"}}`: `"logit_bias.5" must be an integer, not a string.`,
+		`{"logit_bias":[1]}`:                     `"logit_bias" must be an object, not an array.`,
+	} {
+		var req ChatCompletionRequest
+		err := json.Unmarshal([]byte(body), &req)
+		if err == nil {
+			t.Fatalf("%s decoded", body)
+		}
+		if got := DescribeJSONError(err); got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+	var n int
+	if got := DescribeJSONError(json.Unmarshal([]byte(`1.5`), &n)); got != "the body must be a whole number without a decimal point or exponent." {
+		t.Errorf("a bare number: got %q", got)
+	}
+}
+
 func TestCreditRefusalMessages(t *testing.T) {
 	cases := []struct{ got, want string }{
 		{CreditsExhaustedMessage(true, false), "Your organization has no Future AGI credit. Add credit on the Settings Billing page, or use your own provider keys on the Gateway Providers page."},

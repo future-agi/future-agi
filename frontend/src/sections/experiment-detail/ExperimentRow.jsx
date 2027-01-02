@@ -25,12 +25,14 @@ import { create } from "src/utils/zustand";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { runAllowed } from "src/sections/common/Access/accessModel";
 import AuditDrawer from "src/sections/common/Audit/AuditDrawer";
 import { useDatasetRuns, useExperimentDetail } from "src/api/develop/runs";
 import {
   experimentStatusRefreshInterval,
   isExperimentPending,
 } from "src/api/develop/experiment-status-refresh";
+import { useScoringResultsRefresh } from "src/api/develop/experiment-scoring-refresh";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import {
   pollIntervalFor,
@@ -59,6 +61,7 @@ import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 import notify from "src/sections/common/ux/toast";
 import { fmtCount, fmtTimeRelative } from "src/sections/common/format/fmt";
 import { StatusChip } from "src/sections/common/Runs/RunStatusChip";
+import { newestRuns } from "src/sections/common/Runs/rescoreTargets";
 import RunPickerPopover from "src/sections/common/Runs/RunPickerPopover";
 import VersionChip from "src/sections/common/Datasets/VersionChip";
 import SplitChips from "src/sections/common/Datasets/SplitChips";
@@ -74,6 +77,7 @@ import {
 } from "./results/liveCountShare";
 import {
   evalFailuresTip,
+  missingScoresOf,
   useEvalFailures,
   withEvalFailures,
 } from "./results/evalFailureShare";
@@ -118,12 +122,14 @@ import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderb
 import { visibleRuns } from "src/sections/develop-detail/ExperimentTab/attemptsModel";
 import {
   RERUN_TOOLTIP,
+  experimentLabel,
   rerunAllBody,
   rerunChangedBody,
   rerunFailedBody,
   rerunSomeBody,
   startedRunsOf,
   startedToast,
+  waitingRerunText,
 } from "src/sections/common/Runs/rerunCopyModel";
 import { backoffLine } from "src/sections/common/Runs/errorCause";
 
@@ -149,6 +155,10 @@ const finishHttpFailed = (action) => {
 };
 const isHttpFailedTarget = (run) =>
   run.source === "http" || runKindOf(run) === "http";
+
+// How long an experiment may still read Running after its last run ended,
+// with the reads of its status that take place meanwhile.
+const SETTLE_MS = 10_000;
 
 /**
  * What Stop says when what it would stop ended while its confirm was open
@@ -215,17 +225,24 @@ const ExperimentRow = () => {
       ? "matrix"
       : "data";
 
-  const { data: experiment } = useExperimentDetail(experimentId, {
+  const detail = useExperimentDetail(experimentId, {
     refetchInterval: (query) =>
       pollIntervalFor(query.state.data?.data?.result?.runs ?? []) ||
       experimentStatusRefreshInterval(query),
   });
+  const { data: experiment } = detail;
+  // The header is on every tab of the experiment, so an evaluation scored on
+  // finished runs reaches whichever tab is open.
+  useScoringResultsRefresh(experimentId, detail);
   const runs = useMemo(() => experiment?.runs ?? [], [experiment]);
   const runIds = runs.map((r) => r.run_id);
   const datasetId = experiment?.dataset_id;
   // the interface contract §9 (M6): Stop, Resume and Rerun need run access on the dataset.
+  // When the access read is unavailable (no route in this build, or a
+  // failure that is not a refusal) the role decides; the server still
+  // checks every run.
   const access = useDatasetAccess(datasetId);
-  const canEdit = roleEdit && access.can.run;
+  const canEdit = runAllowed(access, roleEdit);
   const { data: datasetRuns } = useDatasetRuns(datasetId);
   const pinnedId = datasetRuns?.pinned_run_id ?? null;
   const pinned = (datasetRuns?.results ?? []).find(
@@ -461,14 +478,44 @@ const ExperimentRow = () => {
   const rerunReasonId = `rerun-paused-${experimentId}`;
   const canResumeLater = runControl === "on";
   // An experiment running with no active run to name (made before runs were
-  // recorded, or running work no run row shows) still spends: while it
-  // runs, Stop cancels it whole with the empty-body stop, as production's
-  // Stop does, whatever the run-control setting. Running and Queued are the
-  // states that stop accepts.
+  // recorded, or running work no run row shows, such as an evaluation of
+  // finished runs) still spends: while it runs, Stop cancels it whole with
+  // the empty-body stop, as production's Stop does, whatever the run-control
+  // setting. Running and Queued are the states that stop accepts.
+  const isGoing = ["Running", "Queued"].includes(
+    getRunStatus(experiment?.status).key,
+  );
+  const hasActiveRun = activeRuns.length > 0;
+  // When its last run finishes, the experiment itself reads finished a few
+  // seconds later: Stop is not offered meanwhile. If it still runs after
+  // that, or runs again, there is something to stop.
+  const [settlingId, setSettlingId] = useState(null);
+  const readId = useRef(null);
+  const isRead = Boolean(experiment);
+  const endedAt = Math.max(...runs.map((r) => Date.parse(r.completed_at)));
+  useEffect(() => {
+    if (!isRead) return undefined;
+    const isFirstRead = readId.current !== experimentId;
+    readId.current = experimentId;
+    if (hasActiveRun || !isGoing) {
+      setSettlingId(hasActiveRun ? experimentId : null);
+      return undefined;
+    }
+    // Opened just after the last run ended. A run without its end, or with
+    // one still to come by this clock, is no reason to hide Stop.
+    const age = Date.now() - endedAt;
+    if (isFirstRead && age >= 0 && age < SETTLE_MS) setSettlingId(experimentId);
+    const timer = setTimeout(() => setSettlingId(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [experimentId, isRead, hasActiveRun, isGoing, endedAt]);
+  const justFinished =
+    settlingId === experimentId &&
+    runs.length > 0 &&
+    runs.every((r) =>
+      ["Completed", "PartialCompleted", "Failed"].includes(getRunStatus(r).key),
+    );
   const wholeStopOnly =
-    activeRuns.length === 0 &&
-    (retryStop ||
-      ["Running", "Queued"].includes(getRunStatus(experiment?.status).key));
+    !hasActiveRun && (retryStop || (isGoing && !justFinished));
   const failedRuns = rerunHere.here.filter(
     (r) => (r.progress?.errors ?? 0) > 0,
   );
@@ -491,9 +538,16 @@ const ExperimentRow = () => {
   // Rule 36 / S3: the pill reads the runs' own progress.
   // Unavailable counts are not zero work: keep the status word, not a stale
   // fraction or a false "Nothing ran yet" hint from the masked progress.
-  const evalFails = useEvalFailures((s) =>
+  const shownEvalFails = useEvalFailures((s) =>
     experimentId ? s.byExperiment[experimentId] ?? null : null,
   );
+  // The newest run of each configuration this page shows, the ones Re-score
+  // takes: a run that was run or scored again since keeps its gaps.
+  const runEvalFails = missingScoresOf(newestRuns(comparableRuns));
+  const evalFails = {
+    ...runEvalFails,
+    reason: runEvalFails.reason ?? shownEvalFails?.reason ?? null,
+  };
   // A finished run whose eval cells failed says so next to its status word.
   const finished = ["Completed", "PartialCompleted"].includes(status?.key);
   const failedTip = finished ? evalFailuresTip(evalFails) : "";
@@ -540,7 +594,9 @@ const ExperimentRow = () => {
     .filter(Boolean)
     .sort()
     .pop();
-  const version = runs[0]?.dataset_version;
+  // A run can carry a version with no number: there is no `v…` to name or open.
+  const version =
+    runs[0]?.dataset_version?.number != null ? runs[0].dataset_version : null;
   const splits = runs[0]?.splits ?? [];
   const openVersion = () =>
     navigate(
@@ -580,7 +636,9 @@ const ExperimentRow = () => {
       // the interface contract kept runs: the new runs the rerun started, with Open.
       const started = startedRunsOf(res);
       if (!started.labels.length)
-        return enqueueSnackbar(done, { variant: "success" });
+        return enqueueSnackbar(waitingRerunText(res) || done, {
+          variant: "success",
+        });
       notify(
         startedToast(
           started.labels,
@@ -627,13 +685,18 @@ const ExperimentRow = () => {
         ? call.mutate({
             url: endpoints.develop.experiment.rerun,
             body: { experiment_ids: [experimentId] },
-            done: `Re-running #${experiment?.ordinal}`,
+            done: `Re-running ${experimentLabel(experiment ?? undefined)}`,
             from: rerunHere.here,
           })
         : call.mutate({
             url: endpoints.develop.experiment.reRunExperimentCell(experimentId),
             body: { source_ids: rerunHere.here.map((r) => r.run_id) },
-            done: `Re-running ${rerunHere.here.map((r) => r.label).join(", ")}`,
+            done: `Re-running ${
+              rerunHere.here
+                .map((r) => r.label ?? r.name)
+                .filter(Boolean)
+                .join(", ") || fmtCount(rerunHere.here.length, "run")
+            }`,
             from: rerunHere.here,
           });
   // IT-R3 G6 P2: `Failed rows only` re-runs the runs with rows that failed a
@@ -1061,7 +1124,11 @@ const ExperimentRow = () => {
             }
           >
             <span>
-              <StatusChip status={status.key} label={statusText ?? undefined} />
+              <StatusChip
+                // Never green while scores are missing.
+                status={failedTip ? "PartialCompleted" : status.key}
+                label={statusText ?? undefined}
+              />
             </span>
           </CustomTooltip>
         )}
@@ -1098,8 +1165,8 @@ const ExperimentRow = () => {
                 variant="outlined"
                 color="inherit"
                 size="medium"
-                startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
-                endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
+                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                 aria-haspopup="menu"
                 aria-expanded={Boolean(compareAnchor) || undefined}
                 onClick={(e) => setCompareAnchor(e.currentTarget)}
@@ -1127,7 +1194,7 @@ const ExperimentRow = () => {
                   data-testid="exp-compare-baseline"
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:pin-outline" width={18} />
+                    <Iconify icon="solar:flag-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`to baseline ${pinned.label}`}
@@ -1145,7 +1212,7 @@ const ExperimentRow = () => {
                 data-testid="exp-compare-with"
               >
                 <ListItemIcon>
-                  <Iconify icon="mdi:plus" width={18} />
+                  <Iconify icon="solar:add-circle-linear" width={16} />
                 </ListItemIcon>
                 <ListItemText
                   primary="with…"
@@ -1202,7 +1269,7 @@ const ExperimentRow = () => {
               width: 38,
             }}
           >
-            <Iconify icon="mdi:history" width={18} />
+            <Iconify icon="solar:history-linear" width={16} />
           </IconButton>
         </CustomTooltip>
         {auditOpen && (
@@ -1256,7 +1323,7 @@ const ExperimentRow = () => {
               variant="outlined"
               color="error"
               size="medium"
-              startIcon={<Iconify icon="mdi:stop-circle-outline" width={18} />}
+              startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
               onClick={() => {
                 // options-truth L7b G4 (action:stop-resume): the confirm
                 // reads the runs' progress now, not the last poll.
@@ -1283,7 +1350,7 @@ const ExperimentRow = () => {
               variant="contained"
               color="primary"
               size="medium"
-              startIcon={<Iconify icon="mdi:play-circle-outline" width={18} />}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={16} />}
               data-testid="exp-resume"
             >
               {`Resume ${stoppedProgress.left} left`}
@@ -1300,7 +1367,7 @@ const ExperimentRow = () => {
                 color="primary"
                 size="medium"
                 startIcon={
-                  <Iconify icon="mdi:play-circle-outline" width={18} />
+                  <Iconify icon="solar:play-circle-linear" width={16} />
                 }
                 onClick={() => resume()}
                 data-testid="exp-resume"
@@ -1346,17 +1413,17 @@ const ExperimentRow = () => {
                       color: "primary.main",
                     }}
                   >
-                    <Iconify icon="mdi:replay" width={18} />
+                    <Iconify icon="solar:restart-linear" width={16} />
                   </IconButton>
                 </span>
               ) : (
                 <span style={{ display: "inline-flex" }}>
                   <Button
-                    variant={fixFirst ? "outlined" : "contained"}
+                    variant="outlined"
                     color="primary"
                     size="medium"
-                    startIcon={<Iconify icon="mdi:replay" width={18} />}
-                    endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+                    startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+                    endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                     onClick={() => !rerunBlocked && setRerunOpen(true)}
                     aria-describedby={rerunBlocked ? rerunReasonId : undefined}
                     disabled={
@@ -1374,7 +1441,8 @@ const ExperimentRow = () => {
             </CustomTooltip>
           </Box>
         )}
-        {narrow && foldedText && (
+        {/* Splits alone have no action here; the name card lists them. */}
+        {narrow && (version || showBaselineChip) && (
           <>
             <CustomTooltip show size="small" arrow title="More actions">
               <IconButton
@@ -1386,7 +1454,7 @@ const ExperimentRow = () => {
                   width: 38,
                 }}
               >
-                <Iconify icon="mdi:dots-horizontal" width={18} />
+                <Iconify icon="solar:menu-dots-linear" width={16} />
               </IconButton>
             </CustomTooltip>
             <Menu
@@ -1405,7 +1473,7 @@ const ExperimentRow = () => {
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:pin-outline" width={18} />
+                    <Iconify icon="solar:flag-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Compare with dataset baseline ${pinned.label}`}
@@ -1421,7 +1489,7 @@ const ExperimentRow = () => {
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:source-branch" width={18} />
+                    <Iconify icon="solar:branching-paths-up-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Open dataset v${version.number}`}
@@ -1471,7 +1539,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-test-fix"
             >
               <ListItemIcon>
-                <Iconify icon="mdi:source-branch" width={18} />
+                <Iconify icon="solar:branching-paths-up-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={
@@ -1496,7 +1564,7 @@ const ExperimentRow = () => {
               disabled={Boolean(rerunBlocked)}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:replay" width={18} />
+                <Iconify icon="solar:restart-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={allLabel}
@@ -1524,7 +1592,7 @@ const ExperimentRow = () => {
               <ListItemIcon
                 sx={{ opacity: failedItem.enabled || heldHttpFailed ? 1 : 0.5 }}
               >
-                <Iconify icon="mdi:alert-circle-outline" width={18} />
+                <Iconify icon="solar:danger-circle-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={
@@ -1567,7 +1635,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-changes"
             >
               <ListItemIcon>
-                <Iconify icon="mdi:restart" width={18} />
+                <Iconify icon="solar:refresh-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary="Rerun with changes…"
@@ -1589,7 +1657,7 @@ const ExperimentRow = () => {
               data-testid="exp-rerun-changed-configs"
             >
               <ListItemIcon sx={{ opacity: changedItem.enabled ? 1 : 0.5 }}>
-                <Iconify icon="mdi:tune-variant" width={18} />
+                <Iconify icon="solar:tuning-2-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary={changedItem.primary}
@@ -1616,7 +1684,7 @@ const ExperimentRow = () => {
         // "Resume later" is promised only once the server said it resumes
         // single runs.
         body={`So far about ${confirmProgress.done} of ${fmtCount(confirmProgress.total, rowNoun)} are done; every ${rowNoun} done when you stop is kept.${canResumeLater ? " You can resume the others later." : ""}`}
-        items={confirmRuns.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={confirmRuns.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Stop run"
         cancelLabel="Keep running"
         danger
@@ -1664,7 +1732,7 @@ const ExperimentRow = () => {
           .filter(Boolean)
           .join(" ")}
         items={shownFailedTargets.map((r) =>
-          `${r.label} ${r.name ?? ""}`.trim(),
+          `${r.label ?? ""} ${r.name ?? ""}`.trim(),
         )}
         confirmLabel={
           httpFailedConfirm?.unconfirmed
@@ -1711,7 +1779,7 @@ const ExperimentRow = () => {
           rowNoun,
           runs: changedItem.runs,
         })}
-        items={changedItem.runs.map((r) => `${r.label} ${r.name ?? ""}`.trim())}
+        items={changedItem.runs.map((r) => `${r.label ?? ""} ${r.name ?? ""}`.trim())}
         confirmLabel="Rerun"
         confirmDisabled={Boolean(rerunBlocked)}
         cancelLabel="Keep results"
@@ -1724,7 +1792,7 @@ const ExperimentRow = () => {
       />
       <ConfirmDialog
         open={confirm?.kind === "rerun"}
-        title={`Re-run experiment #${experiment?.ordinal ?? ""}?`}
+        title={`Re-run ${experimentLabel(experiment ?? undefined)}?`}
         body={
           rerunHere.allHere
             ? rerunAllBody({ rowNoun, allLine, runs: rerunHere.here })

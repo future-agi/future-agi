@@ -7,6 +7,6 @@
 # HTTP(S)_PROXY in the environment.
 set -eu
 if [ "${FRONTEND_HTTP_ENABLED:-true}" = true ]; then
-  exec wget -q -Y off -T 5 -O /dev/null "http://127.0.0.1:${FRONTEND_HTTP_PORT:-80}/"
+  exec wget -q -Y off -T 5 -O /dev/null "http://127.0.0.1:${FRONTEND_HTTP_PORT:-8080}/"
 fi
-exec wget -q -Y off -T 5 --no-check-certificate -O /dev/null "https://127.0.0.1:${FRONTEND_TLS_PORT:-443}/"
+exec wget -q -Y off -T 5 --no-check-certificate -O /dev/null "https://127.0.0.1:${FRONTEND_TLS_PORT:-8443}/"

@@ -64,9 +64,9 @@ func (p *Pricer) TokenCost(
 
 // OpenRouterTokenCost is TokenCost for a span that came through OpenRouter,
 // whose model is an OpenRouter slug ("anthropic/claude-haiku-4.5"). After the
-// org's own price and the exact table key miss, OpenRouter's rate for the
-// slug (the table's "openrouter/<slug>" entry) is tried before direct-provider
-// fallbacks.
+// org's own price misses, OpenRouter's rate for the slug (the table's
+// "openrouter/<slug>" entry) is tried before direct table keys and
+// direct-provider fallbacks.
 func (p *Pricer) OpenRouterTokenCost(
 	ctx context.Context, orgID, model string, promptTokens, completionTokens int32, projectID string,
 ) (float64, bool) {
@@ -80,6 +80,7 @@ func (p *Pricer) tokenCost(
 		return 0, false
 	}
 	table := p.table.Load()
+	at := pricedAt(ctx)
 	alias, fromDotted := claudeAlias(model)
 	if p.custom != nil && orgID != "" {
 		// Read only the authenticated workspace's view of the org's prices;
@@ -97,6 +98,12 @@ func (p *Pricer) tokenCost(
 		if !catalogued && fromDotted {
 			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
 		}
+		if !catalogued {
+			_, catalogued = table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at)
+		}
+		if !catalogued && fromDotted {
+			_, catalogued = table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
+		}
 		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
 		lookupCtx := ctx
 		if pricingname.SavedNamesFrom(ctx).Redacts(projectID) {
@@ -104,36 +111,36 @@ func (p *Pricer) tokenCost(
 			lookupCtx = withHiddenModelName(ctx)
 		}
 		// An org's own price for the exact name beats the prefix fallbacks.
-		if c, ok := p.custom.Cost(lookupCtx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion); ok {
+		if c, ok := p.custom.Cost(lookupCtx, orgID, workspaceID, model, promptTokens, completionTokens, perMillion, at); ok {
 			return c, true
 		}
-	}
-	if c, ok := table.Cost(model, promptTokens, completionTokens); ok {
-		return c, true
 	}
 	if viaOpenRouter {
-		if c, ok := table.OpenRouterCost(model, promptTokens, completionTokens); ok {
+		if c, ok := table.OpenRouterCostAt(model, promptTokens, completionTokens, at); ok {
 			return c, true
 		}
 	}
-	if c, ok := table.ProviderPrefixedCost(model, promptTokens, completionTokens); ok {
+	if c, ok := table.CostAt(model, promptTokens, completionTokens, at); ok {
+		return c, true
+	}
+	if c, ok := table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at); ok {
 		return c, true
 	}
 	if alias == "" {
 		return 0, false
 	}
-	if c, ok := table.Cost(alias, promptTokens, completionTokens); ok {
-		return c, true
-	}
-	// A dotted alias is an exact key only. The dashed spelling of a dotted
-	// name retries the router and provider-checked lookups in the same order.
-	if !fromDotted {
-		return 0, false
-	}
-	if viaOpenRouter {
-		if c, ok := table.OpenRouterCost(alias, promptTokens, completionTokens); ok {
+	if viaOpenRouter && fromDotted {
+		if c, ok := table.OpenRouterCostAt(alias, promptTokens, completionTokens, at); ok {
 			return c, true
 		}
 	}
-	return table.ProviderPrefixedCost(alias, promptTokens, completionTokens)
+	if c, ok := table.CostAt(alias, promptTokens, completionTokens, at); ok {
+		return c, true
+	}
+	// A dotted alias is an exact key only. The dashed spelling of a dotted
+	// name retries the provider-checked lookup.
+	if !fromDotted {
+		return 0, false
+	}
+	return table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
 }

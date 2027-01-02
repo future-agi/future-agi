@@ -24,17 +24,17 @@
     {
       "image": "futureagi/future-agi",
       "tag_suffix": "-slim",
-      "budget_mb": 470,
+      "budget_mb": 495,
       "projected_mb": 421,
-      "measured_mb": 451.8,
-      "note": "IMAGE_VARIANT=slim, the base of futureagi/standalone. PR #3577: 376 + 50 MB for PyArrow 22.0.0 and SQLGlot 28.10.1, kept in core so Parquet export and SQL compilation work in both variants (run 39617644021: amd64 420.7 MB, arm64 410.6 MB). No Arrow shared libraries or runtime features are pruned to meet this budget. Dependency refresh (litellm 1.84.10 -> 1.100.4: +33 MB unpacked, temporalio 1.21.1 -> 1.36.1: +12 MB): local linux/amd64 builds measure 432.7 MB. Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 451.8 MB, arm64 441.0 MB; budget moves 446 -> 470 MB."
+      "measured_mb": 470.0,
+      "note": "IMAGE_VARIANT=slim, the base of futureagi/standalone. PR #3577: 376 + 50 MB for PyArrow 22.0.0 and SQLGlot 28.10.1, kept in core so Parquet export and SQL compilation work in both variants (run 39617644021: amd64 420.7 MB, arm64 410.6 MB). No Arrow shared libraries or runtime features are pruned to meet this budget. Dependency refresh (litellm 1.84.10 -> 1.100.4: +33 MB unpacked, temporalio 1.21.1 -> 1.36.1: +12 MB): local linux/amd64 builds measure 432.7 MB. Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 451.8 MB, arm64 441.0 MB; budget moves 446 -> 470 MB. Current dev linux/amd64 builds (CI run 51139343479) measure 470 MB (470.0 MB); budget moves 470 -> 495 MB."
     },
     {
       "image": "futureagi/standalone",
-      "budget_mb": 630,
+      "budget_mb": 655,
       "projected_mb": 573,
-      "measured_mb": 619.5,
-      "note": "PR #3577: 549 + 50 MB, inherited once from the slim backend's Parquet/SQL dependencies (run 39617644021: amd64 573.0 MB, arm64 554.0 MB). Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 601.9 MB, arm64 582.8 MB, within the 619 MB budget. Current dev linux/amd64 builds measure 619.5 MB; budget moves 619 -> 630 MB."
+      "measured_mb": 629.5,
+      "note": "PR #3577: 549 + 50 MB, inherited once from the slim backend's Parquet/SQL dependencies (run 39617644021: amd64 573.0 MB, arm64 554.0 MB). Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 601.9 MB, arm64 582.8 MB, within the 619 MB budget. Current dev linux/amd64 builds measure 619.5 MB; budget moves 619 -> 630 MB. Current dev linux/amd64 builds (CI run 51139343479) measure 629.5 MB; budget moves 630 -> 655 MB."
     },
     {
       "image": "futureagi/frontend",
@@ -45,27 +45,29 @@
     },
     {
       "image": "futureagi/fi-collector",
-      "budget_mb": 25,
+      "budget_mb": 29,
       "projected_mb": 22.6,
-      "measured_mb": 17.7
+      "measured_mb": 25.9,
+      "note": "Adds the fi-dead-letter-replay command (CI run 49977902645): measured amd64 25.9 MB, arm64 23.5 MB; budget moves 25 -> 29 MB (~10% headroom over amd64)."
     },
     {
       "image": "futureagi/agentcc-gateway",
-      "budget_mb": 28,
+      "budget_mb": 30,
       "projected_mb": 24.8,
-      "measured_mb": 24.8,
-      "note": "TH-10227 (PR #4085): 9 -> 12 MB for TLS healthcheck probe. Release 2026-12-11 (connector catalog, MCP proxy/OAuth, and guardrail/alerting modules, CI run 48958077494): measured amd64 24.8 MB, arm64 23.0 MB; budget moves 12 -> 28 MB (~10% headroom over amd64)."
+      "measured_mb": 27.6,
+      "note": "TH-10227 (PR #4085): 9 -> 12 MB for TLS healthcheck probe. Release 2026-12-11 (connector catalog, MCP proxy/OAuth, and guardrail/alerting modules, CI run 48958077494): measured amd64 24.8 MB, arm64 23.0 MB; budget moves 12 -> 28 MB (~10% headroom over amd64). Release 2026-12-25 (standalone CI job 160109781761): measured amd64 27.6 MB; budget moves 28 -> 30 MB."
     },
     {
       "image": "futureagi/serving",
       "budget_mb": {
-        "amd64": 520,
-        "arm64": 480
+        "amd64": 620,
+        "arm64": 545
       },
       "projected_mb": {
-        "amd64": 450,
-        "arm64": 400
-      }
+        "amd64": 540,
+        "arm64": 475
+      },
+      "note": "amd64 built from this Dockerfile on 2026-12-25 with torch 2.16.0+cpu: 539.6 MB. arm64 projected, not measured: v1.68.2 (398.1 MB) plus the larger CPU torch wheel (2.6.0 -> 2.16.0: 95.7 -> 175.1 MB). Budget: ~15% headroom. Replace it with the size the next release measures."
     },
     {
       "image": "futureagi/serving",
@@ -73,8 +75,9 @@
       "arches": [
         "amd64"
       ],
-      "budget_mb": 3800,
-      "projected_mb": 3340
+      "budget_mb": 4480,
+      "projected_mb": 3900,
+      "note": "Built from this Dockerfile on 2026-12-25 with TORCH_BACKEND=cu126 (torch 2.14.1+cu126): 3976.6 MB; v1.68.2 had 3307.9 MB. Budget: ~13% headroom. Replace it with the size the next release measures."
     },
     {
       "image": "futureagi/code-executor",
@@ -95,12 +98,13 @@
   "standalone_install": {
     "app": "futureagi/standalone",
     "with": [
+      "futureagi/code-executor",
       "postgres:16",
       "clickhouse/clickhouse-server:25.3-alpine"
     ],
-    "budget_mb": 975,
-    "projected_mb": 954.1,
-    "measured_mb": 961.0,
-    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (+20 MB budget with -slim). Release 2026-12-11 (CI run 48958077494): measured amd64 954.1 MB (arm64 929.7 MB) with the refreshed standalone image and connector/gateway additions; budget moves 954 -> 965 MB. Current dev linux/amd64 fresh installs measure 961 MB; budget moves 965 -> 975 MB."
+    "budget_mb": 1200,
+    "projected_mb": 1139.1,
+    "measured_mb": 1141.6,
+    "note": "PR #3577: 884 + 50 MB, the same slim-backend dependency layer counted once in the fresh-install total, not a datastore allowance (run 39617644021: amd64 908.6 MB, arm64 877.9 MB). Dependency refresh: 927.4 MB on linux/amd64 (+20 MB budget with -slim). Release 2026-12-11 (CI run 48958077494): measured amd64 954.1 MB (arm64 929.7 MB) with the refreshed standalone image and connector/gateway additions; budget moves 954 -> 965 MB. Current dev linux/amd64 standalone installs measure 961.0 MB, and removing the sandbox profile adds futureagi/code-executor (180.6 MB compressed on linux/amd64; 961.0 + 180.6 = 1141.6 MB), moving the budget to 1200 MB."
   }
 }

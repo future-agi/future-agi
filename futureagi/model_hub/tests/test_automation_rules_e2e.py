@@ -698,14 +698,11 @@ class TestAutomationRulesE2E:
             f"dry_run must propagate truncated from the resolver; got {result!r}"
         )
 
-    def test_filter_mode_overflow_is_all_or_nothing(
+    def test_filter_mode_incomplete_selection_adds_the_proven_matches(
         self, auth_client, organization, workspace
     ):
-        """A cap+1 match proof must fail before creating any queue item."""
+        """A selection that cannot be read to its end still adds what it proved."""
         from model_hub.services.bulk_selection import ResolveResult
-        from model_hub.utils.annotation_queue_helpers import (
-            AUTOMATION_RULE_MATCH_LIMIT_ERROR,
-        )
 
         project = _create_project(organization, workspace, name="Overflow Project")
         trace = _create_trace(project, name="overflow-trace")
@@ -734,13 +731,12 @@ class TestAutomationRulesE2E:
             result = evaluate_rule(rule, cap=10_000)
 
         assert result == {
-            "matched": 10_001,
-            "added": 0,
+            "matched": 1,
+            "added": 1,
             "duplicates": 0,
             "truncated": True,
-            "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         }
-        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
+        assert QueueItem.objects.get(queue_id=queue_id).trace_id == trace.id
 
     def test_preview_rule_requires_queue_manager(
         self, auth_client, organization, workspace
@@ -2230,6 +2226,8 @@ class TestAutomationRulesE2E:
         )
         Row.objects.create(dataset=ds1, order=1, metadata={})
         Row.objects.create(dataset=ds1, order=2, metadata={})
+        # The grid does not show an archived row, and no annotator gets it.
+        Row.objects.create(dataset=ds1, order=3, metadata={"status": "archived"})
         Row.objects.create(dataset=ds2, order=1, metadata={})
 
         queue_id = _create_queue(auth_client, name="Dataset scope-only Q")
@@ -2374,17 +2372,18 @@ class TestAutomationRulesE2E:
         rule.last_triggered_at = None
         assert is_automation_rule_due(rule, now=now) is True
 
-        rule.last_triggered_at = now - timedelta(minutes=59)
+        rule.last_triggered_at = now - timedelta(minutes=29)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(hours=1, seconds=1)
+        # The hourly check after a run that ended a minute into its own check.
+        rule.last_triggered_at = now - timedelta(minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.DAILY.value
-        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
+        rule.last_triggered_at = now - timedelta(hours=22, minutes=59)
         assert is_automation_rule_due(rule, now=now) is False
 
-        rule.last_triggered_at = now - timedelta(days=1, seconds=1)
+        rule.last_triggered_at = now - timedelta(hours=23, minutes=59)
         assert is_automation_rule_due(rule, now=now) is True
 
         rule.trigger_frequency = AutomationRuleTriggerFrequency.WEEKLY.value
@@ -3227,7 +3226,7 @@ class TestAutomationRuleEvaluateAsyncContract:
         assert resp.data["workflow_id"] == "wf-test-12345"
         assert "email" in resp.data["message"].lower()
         assert "10,000" in resp.data["message"]
-        assert "nothing will be added" in resp.data["message"].lower()
+        assert "next run" in resp.data["message"].lower()
 
         mock_start.assert_called_once()
         call_kwargs = mock_start.call_args.kwargs
@@ -3238,14 +3237,11 @@ class TestAutomationRuleEvaluateAsyncContract:
         # a second click while this run is still open.
         assert call_kwargs["task_id"] == f"automation-rule-eval-{rule_id}"
 
-    def test_async_overflow_email_reports_zero_write_ceiling(
+    def test_async_truncated_run_adds_items_and_emails_the_result(
         self, auth_client, organization, workspace
     ):
         from model_hub.services.bulk_selection import ResolveResult
         from model_hub.tasks.annotation_automation import evaluate_rule_manual_async
-        from model_hub.utils.annotation_queue_helpers import (
-            AUTOMATION_RULE_MATCH_LIMIT_ERROR,
-        )
 
         project = _create_project(organization, workspace, name="Async Overflow")
         trace = _create_trace(project, name="async-overflow-trace")
@@ -3281,12 +3277,12 @@ class TestAutomationRuleEvaluateAsyncContract:
         ):
             result = activity(str(rule_id))
 
-        assert result["added"] == 0
-        assert result["error"] == AUTOMATION_RULE_MATCH_LIMIT_ERROR
-        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
-        assert send_email.call_args.kwargs["error_message"] == (
-            AUTOMATION_RULE_MATCH_LIMIT_ERROR
-        )
+        assert result["added"] == 1
+        assert result["truncated"] is True
+        assert "error" not in result
+        assert QueueItem.objects.filter(queue_id=queue_id).count() == 1
+        assert send_email.call_args.args[1] == result
+        assert send_email.call_args.kwargs["error_message"] is None
 
     def test_evaluate_small_run_returns_200_inline(
         self, auth_client, organization, workspace

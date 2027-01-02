@@ -38,6 +38,25 @@ export function installerPreview({ qualification, profile } = {}) {
   return qualification?.released !== true || profile?.state !== 'verified';
 }
 
+export const DEFAULT_PROFILE_ID = 'claude-code';
+export const DEFAULT_PROJECT = '.';
+
+export function installerOptions(qualification, profileId = DEFAULT_PROFILE_ID, project = DEFAULT_PROJECT) {
+  const profile = qualification?.profiles?.find((item) => item.id === profileId);
+  return {
+    profile: profile || { id: profileId },
+    packageVersion: qualification?.packageVersion,
+    project,
+    preview: installerPreview({ qualification, profile }),
+  };
+}
+
+export function defaultSkillSelector(skill) {
+  return skill.labels.some((item) => item.name === 'production')
+    ? { label: 'production' }
+    : { version: skill.latestVersion };
+}
+
 /** The registry address (origin plus any path prefix) and workspace identity, checked the same way for both kinds. */
 export function registryScope({ origin, organizationId, workspaceId }) {
   let url;
@@ -204,35 +223,4 @@ export function buildMcpSnippet({ names = [], label, version }) {
   const selected = version != null ? { version: Number(version) } : selector({ label, version });
   selector({ label, version });
   return `Use the connected Future AGI MCP server:\n\nget_skill(${JSON.stringify({ name: names[0], ...selected }, null, 2)})\n\nThen call read_skill_file with the returned skill_id, immutable version number,\npath "SKILL.md", offset 0, and max_bytes 24000. Follow next_offset until eof\nis true, concatenate text, and verify its UTF-8 sha256 against the manifest.\nRead supporting files only when needed. A missing label is an error, not a\nfallback to latest.`;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Deprecated. The one-line "Copy install command" actions in the skill page header menu and the
-// library row menu (SkillDetailView.jsx, library/SkillRowMenu.jsx) still call this ZIP command,
-// which needs the full API key pair. Those two callers belong to other lanes; they must stop
-// calling it (for example by opening the Install tab) so this function can be deleted. Nothing
-// on the Install tabs uses it.
-function legacyApiUrl(hostApi, endpoint, params) {
-  // A path-only value (`VITE_HOST_API=/api`) resolves against the page origin, as in origin.js.
-  const base = new URL(hostApi, typeof hostApi === 'string' && hostApi.startsWith('/') && typeof window !== 'undefined' ? window.location.origin : undefined);
-  if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
-    throw new Error('Use an HTTP API base URL without credentials or a query.');
-  }
-  return `${base.href.replace(/\/$/, '')}/model-hub/skills/${endpoint}/?${new URLSearchParams(params)}`;
-}
-const legacyDoubleQuote = (value) => `"${value.replace(/[\\"$`]/g, '\\$&')}"`;
-const legacyShellDir = (dir) => {
-  if (/^(~\/)?[a-zA-Z0-9._/-]+$/.test(dir) && !dir.startsWith('-')) return dir;
-  const quoted = `'${dir.replace(/'/g, "'\\''")}'`;
-  return dir.startsWith('~/') ? `$HOME/${"'"}${dir.slice(2).replace(/'/g, "'\\''")}'` : quoted;
-};
-const legacyHeaders = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
-
-/** @deprecated Needs the full API key pair. Use the Install tab's read-only key flow. */
-export function buildInstallCommand({ hostApi, names = [], tag, label, version, dir = '.claude/skills' }) {
-  if (version != null && (names.length !== 1 || tag)) throw new Error('A pinned version requires exactly one skill.');
-  if (!names.length && !tag) throw new Error('Choose skills or a tag to install.');
-  const url = legacyApiUrl(hostApi, 'download', { ...(names.length ? { names: names.join(',') } : {}), ...(tag ? { tag } : {}), ...selector({ label, version }) });
-  const target = legacyShellDir(dir);
-  return `mkdir -p ${target} && curl -fsSL ${legacyHeaders} ${legacyDoubleQuote(url)} -o /tmp/futureagi-skills.zip && unzip -oq /tmp/futureagi-skills.zip -d ${target} && rm /tmp/futureagi-skills.zip`;
 }

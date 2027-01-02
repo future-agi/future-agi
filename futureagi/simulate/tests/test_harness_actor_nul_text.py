@@ -105,3 +105,59 @@ def test_ordinary_text_is_still_written(user, workspace, storage, auth_client):
 
     assert response.status_code == 200, response.content
     assert [one["id"] for one in _listed(auth_client, environment)[1]] == ["manager"]
+
+
+LONE_SURROGATE = "\ud83d"
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_whole_actor_with_lone_surrogate_is_refused_and_not_saved(
+    method, user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, f"surrogate-actor-{method}")
+    url = _target(auth_client, environment, method)
+    before = _listed(auth_client, environment)
+    bad = {**MANAGER, "goal": f"Approve {LONE_SURROGATE} only"}
+
+    response = _send(auth_client, method, url, {"actor": bad})
+
+    assert response.status_code == 400, response.content
+    assert _listed(auth_client, environment) == before
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("bad_number", [float("nan"), float("inf"), float("-inf")])
+def test_whole_actor_with_non_finite_number_is_refused_and_not_saved(
+    method, bad_number, user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, f"nonfinite-actor-{method}-{bad_number}")
+    url = _target(auth_client, environment, method)
+    before = _listed(auth_client, environment)
+    bad = {**MANAGER, "notes": {"score": bad_number}}
+
+    response = _send(auth_client, method, url, {"actor": bad})
+
+    assert response.status_code == 400, response.content
+    assert _listed(auth_client, environment) == before
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("bad_number", [float("nan"), float("inf"), float("-inf")])
+def test_changes_with_non_finite_number_are_refused_and_not_saved(
+    method, bad_number, user, workspace, storage, auth_client
+):
+    environment = _built(user, workspace, f"nonfinite-changes-{method}-{bad_number}")
+    url = _target(auth_client, environment, method)
+    before = _listed(auth_client, environment)
+    bad_changes = {
+        "trigger": {
+            "kind": "conditional",
+            "collection": "deals",
+            "where": {"amount": bad_number},
+        }
+    }
+
+    response = _send(auth_client, method, url, {"changes": bad_changes})
+
+    assert response.status_code == 400, response.content
+    assert _listed(auth_client, environment) == before

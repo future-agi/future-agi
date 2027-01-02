@@ -161,7 +161,7 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
               size="small"
               onClick={onClose}
               aria-label="Back to evaluations"
-              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
             >
               Back
             </Button>
@@ -184,7 +184,7 @@ const ConfiguredEvaluationType = ({ onClose, onOptionClick, datasetId }) => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
                 </InputAdornment>

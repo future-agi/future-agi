@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kaspr"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kaspr"
 description: "B2B contact data API enriching LinkedIn prospects with verified emails and phone numbers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.kaspr.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.kaspr.io/"

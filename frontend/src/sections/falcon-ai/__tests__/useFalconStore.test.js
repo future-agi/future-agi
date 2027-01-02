@@ -233,6 +233,19 @@ describe("useFalconStore", () => {
     expect(useFalconStore.getState().messages).toHaveLength(0);
   });
 
+  it("should clear streaming state when switching conversations", () => {
+    useFalconStore.getState().setCurrentConversation("c1");
+    useFalconStore.getState().setStreaming(true, "assistant-1");
+    const isCurrent = useFalconStore.getState().setCurrentConversation("c2");
+    expect(useFalconStore.getState()).toMatchObject({
+      currentConversationId: "c2",
+      isStreaming: false,
+      streamingMessageId: null,
+    });
+    // The per-selection check still works.
+    expect(isCurrent()).toBe(true);
+  });
+
   // --- Reset ---
 
   it("should reset chat state", () => {

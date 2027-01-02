@@ -42,11 +42,16 @@ class ListOrganizationsTool(BaseTool):
         if primary_org:
             is_current = str(primary_org.id) == str(context.organization.id)
             current_marker = " (current)" if is_current else ""
+            primary_role = (
+                user.get_organization_role(primary_org)
+                if hasattr(user, "get_organization_role")
+                else user.organization_role
+            )
             rows.append(
                 [
                     format_uuid(primary_org.id),
                     f"{primary_org.display_name or primary_org.name}{current_marker}",
-                    user.organization_role or "—",
+                    primary_role or "—",
                     "Primary",
                     format_datetime(primary_org.created_at),
                 ]
@@ -56,7 +61,7 @@ class ListOrganizationsTool(BaseTool):
                     "id": str(primary_org.id),
                     "name": primary_org.name,
                     "display_name": primary_org.display_name,
-                    "role": user.organization_role,
+                    "role": primary_role,
                     "type": "primary",
                     "is_current": is_current,
                 }
@@ -76,11 +81,16 @@ class ListOrganizationsTool(BaseTool):
                 continue
             is_current = str(org.id) == str(context.organization.id)
             current_marker = " (current)" if is_current else ""
+            invited_role = (
+                user.get_organization_role(org)
+                if hasattr(user, "get_organization_role")
+                else membership.role
+            )
             rows.append(
                 [
                     format_uuid(org.id),
                     f"{org.display_name or org.name}{current_marker}",
-                    membership.role or "—",
+                    invited_role or "—",
                     "Invited",
                     format_datetime(membership.joined_at),
                 ]
@@ -90,7 +100,7 @@ class ListOrganizationsTool(BaseTool):
                     "id": str(org.id),
                     "name": org.name,
                     "display_name": org.display_name,
-                    "role": membership.role,
+                    "role": invited_role,
                     "type": "invited",
                     "is_current": is_current,
                 }

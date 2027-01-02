@@ -3,6 +3,10 @@ import PropTypes from "prop-types";
 import React, { useId } from "react";
 import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
+import { dsSize } from "src/theme/ds-tokens";
+
+// DS icon.lg: the option icons are list-row icons, not hero art.
+const ICON = dsSize.icon.lg;
 
 // Icons that are multi-colored logos and should stay as <img>
 const IMG_ONLY_ICONS = ["hugging_face"];
@@ -61,7 +65,7 @@ const DatasetOptions = ({
       {iconify && !icons && (
         <Iconify
           icon={iconify}
-          width={24}
+          width={ICON}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       )}
@@ -71,13 +75,13 @@ const DatasetOptions = ({
             <img
               src={`/icons/datasets/${icons}.svg`}
               alt=""
-              width={24}
-              height={24}
+              width={ICON}
+              height={ICON}
             />
           ) : (
             <SvgColor
               src={`/icons/datasets/${icons}.svg`}
-              sx={{ width: 24, height: 24, color: "text.secondary" }}
+              sx={{ width: ICON, height: ICON, color: "text.secondary" }}
             />
           )}
         </Box>
@@ -124,15 +128,19 @@ const DatasetOptions = ({
           aria-label={`${docsLabel ?? "Docs"} (opens in a new tab)`}
         >
           {docsLabel ?? "Docs"}
-          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+          <Iconify icon="solar:arrow-right-up-linear" width={11} />
         </Link>
       )}
-      <Iconify
-        className="opt-chevron"
-        icon="solar:alt-arrow-right-linear"
-        width={18}
-        sx={{ color: "text.secondary", flexShrink: 0 }}
-      />
+      {/* A card with a docs link ends on the link; the hover chevron would
+          otherwise hold empty space to its right. */}
+      {!docs && (
+        <Iconify
+          className="opt-chevron"
+          icon="solar:alt-arrow-right-linear"
+          width={16}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+      )}
     </Box>
   );
 };

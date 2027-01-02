@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "amazon-ads"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon Ads"
 description: "Amazon Advertising API for Sponsored Products, Sponsored Brands, targeting, and ACOS reports."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://advertising.amazon.com/API/docs/en-us"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://advertising.amazon.com/API/docs/en-us"

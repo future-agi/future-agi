@@ -2,11 +2,23 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { Box, Chip, Link, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Link,
+  Menu,
+  MenuItem,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { BestMark, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import LeaderboardSortSheet from "./LeaderboardSortSheet";
+import { emptyBoardSentence } from "./emptyReason";
 import { columnStats } from "./boardStats";
 import {
   PHONE_FAB_CLEAR,
@@ -14,7 +26,12 @@ import {
   orderRowsByView,
   orderWords,
 } from "./leaderboardModel";
-import { experimentHref, runLinkClick } from "./runHref";
+import {
+  canCompareRuns,
+  compareRunsHref,
+  experimentHref,
+  runLinkClick,
+} from "./runHref";
 import {
   barFraction,
   bestValue,
@@ -32,8 +49,15 @@ function RunCard({
   sortKey,
   tagsByName,
   muted,
+  selected = false,
+  selectionFull = false,
+  incompatible = false,
+  onToggleSelectRun,
+  otherRuns,
+  compareFrom,
 }) {
   const { model, prompt } = splitRunName(r.name);
+  const [compareAnchor, setCompareAnchor] = useState(null);
   return (
     <Box
       data-testid={muted ? "leaderboard-card-unranked" : "leaderboard-card"}
@@ -47,6 +71,33 @@ function RunCard({
       }}
     >
       <Stack direction="row" gap={1.5} alignItems="flex-start">
+        {!muted && onToggleSelectRun && (
+          <Tooltip
+            title={
+              incompatible
+                ? "Only runs from the same dataset can be compared side-by-side"
+                : ""
+            }
+            disableHoverListener={!incompatible}
+          >
+            <span>
+              <Checkbox
+                size="small"
+                checked={Boolean(selected)}
+                disabled={
+                  !selected && (Boolean(selectionFull) || Boolean(incompatible))
+                }
+                onChange={() => onToggleSelectRun(r.run_id)}
+                inputProps={{
+                  "aria-label": `Select ${model || r.name} for comparison`,
+                }}
+                data-testid={`leaderboard-select-${r.run_id}`}
+                data-incompatible={incompatible ? "true" : undefined}
+                sx={{ p: 0.25, mt: 0.25 }}
+              />
+            </span>
+          </Tooltip>
+        )}
         <Box sx={{ minWidth: 28, pt: 0.25 }}>
           <RankBadge rank={r.rank} hash />
         </Box>
@@ -76,6 +127,42 @@ function RunCard({
             )}
             max={3}
           />
+          {!muted && (otherRuns ?? []).length > 0 && (
+            <Box sx={{ mt: 0.5 }}>
+              <Button
+                size="small"
+                variant="text"
+                data-testid={`leaderboard-compare-row-${r.run_id}`}
+                onClick={(e) => setCompareAnchor(e.currentTarget)}
+                sx={{ minWidth: 0, px: 0, py: 0, typography: "s3" }}
+              >
+                Compare
+              </Button>
+              <Menu
+                anchorEl={compareAnchor}
+                open={Boolean(compareAnchor)}
+                onClose={() => setCompareAnchor(null)}
+              >
+                {otherRuns.map((peer) => {
+                  const href = compareRunsHref(r, peer, {
+                    metric: sortKey,
+                    from: compareFrom,
+                  });
+                  return (
+                    <MenuItem
+                      key={peer.run_id}
+                      component={RouterLink}
+                      to={href || "#"}
+                      onClick={() => setCompareAnchor(null)}
+                      data-testid={`leaderboard-compare-target-${r.run_id}-${peer.run_id}`}
+                    >
+                      {`vs ${peer.name || peer.label}`}
+                    </MenuItem>
+                  );
+                })}
+              </Menu>
+            </Box>
+          )}
         </Box>
       </Stack>
       <Stack gap={1} sx={{ mt: 1.25, pr: PHONE_FAB_CLEAR }}>
@@ -105,6 +192,7 @@ function RunCard({
                 <Typography
                   typography="s3"
                   color={sorted ? "text.primary" : "text.secondary"}
+                  sx={{ overflowWrap: "anywhere" }}
                 >
                   {metricTitle(c)}
                 </Typography>
@@ -146,6 +234,12 @@ RunCard.propTypes = {
   sortKey: PropTypes.string,
   tagsByName: PropTypes.object,
   muted: PropTypes.bool,
+  selected: PropTypes.bool,
+  selectionFull: PropTypes.bool,
+  incompatible: PropTypes.bool,
+  onToggleSelectRun: PropTypes.func,
+  otherRuns: PropTypes.array,
+  compareFrom: PropTypes.string,
 };
 
 export default function LeaderboardCards({
@@ -154,6 +248,9 @@ export default function LeaderboardCards({
   view,
   onView,
   onOpenRun,
+  selectedRunIds = [],
+  onToggleSelectRun,
+  compareFrom,
 }) {
   const { columns = [], rows = [], unranked = [], definition } = board;
   // `view` is the display sort; the ranking metric is the definition's.
@@ -195,7 +292,7 @@ export default function LeaderboardCards({
               onClick={() => setSheet(true)}
               onDelete={() => setSheet(true)}
               deleteIcon={
-                <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
               }
               sx={{ maxWidth: 1 }}
             />
@@ -232,6 +329,19 @@ export default function LeaderboardCards({
           formats={formats}
           sortKey={sort.column}
           tagsByName={tagsByName}
+          selected={selectedRunIds.includes(r.run_id)}
+          selectionFull={selectedRunIds.length >= 2}
+          incompatible={
+            selectedRunIds.length === 1 &&
+            !selectedRunIds.includes(r.run_id) &&
+            !canCompareRuns(
+              shownRows.find((o) => o.run_id === selectedRunIds[0]),
+              r,
+            )
+          }
+          onToggleSelectRun={onToggleSelectRun}
+          otherRuns={shownRows.filter((o) => canCompareRuns(r, o))}
+          compareFrom={compareFrom}
         />
       ))}
       {unranked.length > 0 && (
@@ -264,9 +374,13 @@ export default function LeaderboardCards({
         />
       ))}
       {!rows.length && !unranked.length && (
-        <Typography typography="s1" color="text.secondary" sx={{ py: 2 }}>
-          No finished run on these datasets matches yet. A run that matches
-          shows up here the next time the board is read.
+        <Typography
+          typography="s1"
+          color="text.secondary"
+          sx={{ py: 2 }}
+          data-testid="leaderboard-empty"
+        >
+          {emptyBoardSentence(board.empty_reason)}
         </Typography>
       )}
       <LeaderboardSortSheet
@@ -286,4 +400,7 @@ LeaderboardCards.propTypes = {
   view: PropTypes.object,
   onView: PropTypes.func,
   onOpenRun: PropTypes.func,
+  selectedRunIds: PropTypes.arrayOf(PropTypes.string),
+  onToggleSelectRun: PropTypes.func,
+  compareFrom: PropTypes.string,
 };

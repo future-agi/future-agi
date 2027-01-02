@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pitney-bowes"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pitney Bowes"
 description: "Manage enterprise parcel shipping, returns, address cleansing, and postage via Pitney Bowes."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.shippingapi.pitneybowes.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.shippingapi.pitneybowes.com/"

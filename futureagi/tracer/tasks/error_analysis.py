@@ -7,7 +7,6 @@ Tasks for:
 - Clustering project errors
 """
 
-import gc
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -18,6 +17,14 @@ from django.db import close_old_connections
 from django.db.models import F
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    PRICING_SOURCE_NOT_COLLECTED,
+)
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from tfc.temporal import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorAnalysis
 from tracer.services.falcon_background_analysis import (
@@ -83,7 +90,6 @@ def analyze_single_trace(
 
         if not project_id:
             logger.error("trace_error_analysis_missing_project", trace_id=str(trace_id))
-            deep_analysis_state.set_failed(str(trace_id))
             return {
                 "success": False,
                 "trace_id": trace_id,
@@ -119,7 +125,7 @@ def analyze_single_trace(
             logger.warning(f"Trace {trace_id} not found, skipping analysis.")
             # Release the running claim so the feed reports the failure and a
             # retry can be dispatched right away.
-            deep_analysis_state.set_failed(str(trace_id))
+            deep_analysis_state.set_failed(str(trace_id), project_id=str(project_id))
             return {"success": False, "trace_id": trace_id, "error": "Trace not found"}
         organization = project.organization
 
@@ -136,7 +142,9 @@ def analyze_single_trace(
                 str(organization.id), APICallTypeChoices.TRACE_ERROR_ANALYSIS.value
             )
             if not usage_check.allowed:
-                deep_analysis_state.set_failed(str(trace_id))
+                deep_analysis_state.set_failed(
+                    str(trace_id), project_id=str(project_id)
+                )
                 raise ValueError(usage_check.reason or "Usage limit exceeded")
 
         # Log and deduct cost for the analysis upfront.
@@ -157,7 +165,9 @@ def analyze_single_trace(
             if not api_call_log_row:
                 error_message = "Failed to create API call log for trace analysis."
                 logger.error(error_message)
-                deep_analysis_state.set_failed(str(trace_id))
+                deep_analysis_state.set_failed(
+                    str(trace_id), project_id=str(project_id)
+                )
                 return {"success": False, "trace_id": trace_id, "error": error_message}
 
         agent = TraceErrorAnalysisAgent(
@@ -170,6 +180,11 @@ def analyze_single_trace(
 
         result = agent.summarize()
 
+        # The agent logs a failed save and goes on. Without the stored analysis the
+        # feed has nothing to show, so it is a failed run: refunded and not billed.
+        if result.get("analysis_id", "") is None:
+            raise RuntimeError("The analysis could not be saved")
+
         error_count = len(result.get("errors", []))
         logger.info(
             f"Successfully analyzed trace {trace_id} - found {error_count} errors"
@@ -178,7 +193,7 @@ def analyze_single_trace(
         # Success is recorded by the TraceErrorAnalysis row the agent wrote
         # (save_to_db=True) — the feed derives "done" from it. Just release the
         # transient running marker.
-        deep_analysis_state.clear(str(trace_id))
+        deep_analysis_state.clear(str(trace_id), project_id=str(project_id))
 
         if error_count > 0 and ingest_embeddings:
             error_analysis_db = TraceErrorAnalysisDB()
@@ -214,9 +229,9 @@ def analyze_single_trace(
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(agent, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(agent, "llm"):
-                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost") or 0
 
             credits = 0
             if BillingConfig is not None:
@@ -235,10 +250,22 @@ def analyze_single_trace(
                         properties={
                             "source": "trace_error_analysis",
                             "source_id": str(trace_id),
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "errors_found": error_count,
                             "raw_cost_usd": str(actual_cost),
+                            # The agent's model calls are not read back, so the
+                            # amount above is a cost nobody collected.
+                            "pricing_source": PRICING_SOURCE_NOT_COLLECTED,
                             **llm_usage_properties(agent),
                         },
+                        **usage_event_id_kwargs(
+                            activity_event_id(
+                                scheduled_activity(),
+                                "trace_error_analysis",
+                                project_id,
+                                trace_id,
+                            )
+                        ),
                     )
                 )
         except Exception:
@@ -258,11 +285,11 @@ def analyze_single_trace(
             api_call_log_row.save(update_fields=["status", "updated_at"])
 
         # Mark the run failed (transient marker; TTLs back to idle).
-        deep_analysis_state.set_failed(str(trace_id))
+        if project_id:
+            deep_analysis_state.set_failed(str(trace_id), project_id=str(project_id))
 
         return {"success": False, "trace_id": trace_id, "error": str(e)}
     finally:
-        gc.collect()
         close_old_connections()
 
 
@@ -300,16 +327,13 @@ def run_deep_analysis_on_demand(
 
     ``project_id`` is the feed cluster's project, which the dispatcher
     verified. A job queued without it (before the dispatcher sent it) is
-    marked failed without reading, billing or deleting anything; the user
-    can run it again.
+    refused without writing a marker, reading, billing or deleting anything;
+    the user can run it again.
     """
     close_old_connections()
 
     if not project_id:
-        from tracer.queries import deep_analysis_state
-
         logger.error("deep_analysis_missing_project", trace_id=str(trace_id))
-        deep_analysis_state.set_failed(str(trace_id))
         return {
             "success": False,
             "trace_id": trace_id,

@@ -72,6 +72,21 @@ func ReadVerifiedEvent(w http.ResponseWriter, r *http.Request, v Vendor, key []b
 	if decoder.Decode(&data) != nil || data == nil || decoder.Decode(&trailing) != io.EOF {
 		return empty, &Error{400, "invalid_json"}
 	}
+	if v.Format == "slack-v0" && data["type"] == "url_verification" {
+		// The answer repeats a value of the request: only to a JSON one.
+		contentTypes := r.Header.Values("Content-Type")
+		if len(contentTypes) != 1 {
+			return empty, &Error{415, "content_type_unsupported"}
+		}
+		if media, _, err := mime.ParseMediaType(contentTypes[0]); err != nil || media != "application/json" {
+			return empty, &Error{415, "content_type_unsupported"}
+		}
+		challenge, _ := data["challenge"].(string)
+		if !validID(challenge) {
+			return empty, &Error{400, "event_invalid"}
+		}
+		return VerifiedEvent{Challenge: challenge}, nil
+	}
 	id, _ := pointer(data, v.EventIDPointer).(string)
 	event, _ := pointer(data, v.EventTypePointer).(string)
 	headerIdentity := v.IdentitySource == "github-headers" || v.IdentitySource == "headers"
@@ -109,7 +124,7 @@ func ReadVerifiedEvent(w http.ResponseWriter, r *http.Request, v Vendor, key []b
 		// signature. Replay on what was signed, which every re-split shares.
 		digest = sha256.Sum256(signed)
 	}
-	return VerifiedEvent{ID: id, Digest: hex.EncodeToString(digest[:]), Envelope: envelope, DigestReplay: headerIdentity || signed != nil}, nil
+	return VerifiedEvent{ID: id, Digest: hex.EncodeToString(digest[:]), Envelope: envelope, DigestReplay: headerIdentity || signed != nil, StickyReplay: headerIdentity || signed != nil || v.Format == "raw"}, nil
 }
 
 func validTriggerHeader(header string) bool {

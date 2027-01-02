@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "streak"
-version: "1.0.0"
+version: "1.0.1"
 name: "Streak"
 description: "CRM built inside Gmail organizing deals as boxes across shared sales pipelines."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://streak.readme.io/reference/getting-started"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://streak.readme.io/reference/getting-started"

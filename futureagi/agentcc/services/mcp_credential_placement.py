@@ -521,6 +521,8 @@ _BLOCKED_SELF_HOSTED_HOSTS = frozenset(
         "registry.goharbor.io",
         "try.access.worldpay.com",
         "codeberg.org",
+        "ci.woodpecker-ci.org",
+        "gerrit-review.googlesource.com",
     }
 )
 

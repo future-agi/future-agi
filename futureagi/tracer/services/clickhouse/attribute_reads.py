@@ -51,6 +51,12 @@ from tracer.utils.filter_operators import (
     JSON_ARRAY_FILTER_MAX_STRING_UTF8_BYTES,
     JSON_ARRAY_FILTER_MAX_TOTAL_STRING_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    _text_names_namespace,
+    reserved_value_key,
+    stored_attribute_value,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -408,6 +414,10 @@ class InvalidAttributeKey(ValueError):
     """A requested attribute key is not safe for the public picker API."""
 
 
+class ReservedAttributeKey(InvalidAttributeKey):
+    """A requested key names skill file-read evidence, whose values are never served."""
+
+
 class InvalidAttributeSearch(ValueError):
     """A requested value-search term is not safe for the public picker API."""
 
@@ -597,6 +607,17 @@ def validate_attribute_key(value: Any) -> str:
         raise InvalidAttributeKey(str(exc)) from exc
 
 
+def validate_value_attribute_key(value: Any) -> str:
+    """The key of a value read: names of skill file-read evidence, and the
+    ``fi`` and ``fi.skill`` containers that hold it, are refused.
+
+    Key names stay discoverable; the values stored under them are not served."""
+    key = validate_attribute_key(value)
+    if reserved_value_key(key):
+        raise ReservedAttributeKey(RESERVED_KEY_MESSAGE)
+    return key
+
+
 def validate_attribute_search(value: Any) -> str:
     """Validate a literal UTF-8 contains-search term."""
 
@@ -687,6 +708,10 @@ def _attribute_window_bounds(
 class V2AttributeQueryExecutor:
     """CH25 read executor; direct diagnostic callers stay bounded by default."""
 
+    # ``execute`` accepts ``execution_cap_ms``. The selector sends it only to
+    # executors that declare this, so injected doubles keep their signature.
+    supports_execution_cap = True
+
     def __init__(
         self,
         client: ClickHouseClient | None = None,
@@ -717,18 +742,35 @@ class V2AttributeQueryExecutor:
         timeout_ms: int,
         settings: dict[str, Any],
         retained_until: float | None = None,
+        execution_cap_ms: int | None = None,
     ) -> AttributeQueryPage:
+        """Run one read; ``execution_cap_ms`` is a speculative probe's own cap.
+
+        Application reads send no statement abort cap, except the one a
+        speculative probe asks for: that is sent as the statement's
+        ``max_execution_time`` (``timeout_overflow_mode=throw``), so a probe
+        that cannot finish in it stops and its caller recuts. A bounded read
+        already sends ``timeout_ms`` and ignores the cap.
+        """
+
         application_read = self._application_read and retained_until is None
+        if not application_read:
+            execution_cap_ms = None
         if application_read:
             timeout_ms = None
-            settings = application_read_settings(settings)
+            with application_read_context(execution_cap_ms=execution_cap_ms):
+                settings = application_read_settings(settings)
         try:
             progress_execute = getattr(
                 type(self._client), "execute_read_with_progress", None
             )
             # Explicit False also isolates diagnostics inside an application
             # request; the pooled client must never inherit a caller's mode.
-            with application_read_context(application_read):
+            # The client derives its settings again inside this scope, so the
+            # cap must be carried by the scope, not only by ``settings``.
+            with application_read_context(
+                application_read, execution_cap_ms=execution_cap_ms
+            ):
                 if callable(progress_execute):
                     (
                         rows,
@@ -1129,7 +1171,8 @@ _LATEST_JSON_TARGET_SQL = """
 
 # The latest-state replays that hydrate an attribute's values. A value read
 # (``read_values``, ``read_value_cursor_page``) passes the rows of each through
-# the recording gate before any count or cursor reads them.
+# the file-read evidence check and the recording gate before any count or
+# cursor reads them.
 _VALUE_TARGET_SQLS = (
     _LATEST_TARGET_SQL,
     _LATEST_TYPED_TARGET_SQL,
@@ -1140,6 +1183,51 @@ _TEXT_VALUE_LANES = (
     ("string_present", "string_value"),
     ("legacy_present", "legacy_value_raw"),
 )
+
+
+def _withhold_file_evidence_values(
+    rows: list[dict[str, Any]], attribute_key: str
+) -> None:
+    """Check, in place, each text lane of a replayed row of a value read the
+    way every other read path checks a stored value (``stored_attribute_value``
+    on the value of ``attribute_key``), before any count, cursor or search
+    reads it.
+
+    Text that names the skill file-read namespace, stored under an ordinary key
+    before writers cleaned it, is served cleaned; when it cannot be shown free
+    of evidence it reads as empty, like a withheld recording value: the row is
+    still consumed as holding the key, and no other lane is read in its place.
+    Text that does not name the namespace is left exactly as stored."""
+
+    for row in rows:
+        if int(row.get("is_deleted") or 0):
+            continue
+        if row.get("string_present"):
+            text = row.get("string_value")
+            if isinstance(text, str):
+                cleaned = stored_attribute_value(text, key=attribute_key)
+                if cleaned is not text:
+                    row["string_value"] = cleaned
+        if row.get("legacy_present"):
+            raw = row.get("legacy_value_raw")
+            # The legacy lane holds each value JSON-encoded: check the value it
+            # encodes, not the encoding. Text that does not name the namespace,
+            # with its escapes resolved, cannot hold it, so it is not decoded.
+            if not isinstance(raw, str) or not _text_names_namespace(raw):
+                continue
+            try:
+                value = json.loads(raw)
+            except (TypeError, ValueError, RecursionError):
+                value = raw
+            cleaned = stored_attribute_value(value, key=attribute_key)
+            if cleaned is value:
+                continue
+            if cleaned in ("", None) or cleaned == {} or cleaned == []:
+                row["legacy_present"] = 0
+                row["legacy_value_raw"] = ""
+            else:
+                row["legacy_value_raw"] = json.dumps(cleaned, separators=(",", ":"))
+
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -1283,6 +1371,8 @@ class AttributeReadSelector:
     report a sample. Reusing a
     selector for a second public operation starts a fresh operation budget;
     the wall governs admission between public statements, not statement aborts.
+    The one abort is a key-cursor speculative probe's own short cap, which is
+    sent to ClickHouse because its failure is recut (``_execute``).
     Standalone diagnostics and benchmarks can explicitly opt out of application
     policy; an injected executor retains its own execution policy.
 
@@ -1685,7 +1775,17 @@ class AttributeReadSelector:
         query_settings: dict[str, Any] | None = None,
         query_timeout_ms: int | None = None,
         retained_lookup_deadline: ReadDeadline | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
+        """Run one statement of the operation inside its wall.
+
+        ``speculative`` marks ``query_timeout_ms`` as an optional probe's cap
+        whose failure the caller recuts: it then also reaches ClickHouse as
+        the statement's ``max_execution_time``, which an application read
+        otherwise never sends. Without it, an application read uses the
+        timeout only for admission.
+        """
+
         if self._deadline is None:
             self._begin_operation()
         assert self._deadline is not None
@@ -1729,20 +1829,26 @@ class AttributeReadSelector:
             self._last_query_time_ms = None
             self._last_query_read_rows = None
             self._last_query_read_bytes = None
+            statement_timeout_ms = min(timeout_cap_ms, remaining_ms)
+            execute_options: dict[str, Any] = {}
+            if retained_lookup_deadline is not None:
+                execute_options["retained_until"] = (
+                    retained_lookup_deadline.started
+                    + retained_lookup_deadline.total_ms / 1000
+                )
+            elif (
+                speculative
+                and query_timeout_ms is not None
+                and getattr(self._executor, "supports_execution_cap", False) is True
+            ):
+                # Only an executor that declares the keyword gets it; a double
+                # (or a MagicMock attribute) keeps its two-setting signature.
+                execute_options["execution_cap_ms"] = statement_timeout_ms
             page = self._executor.execute(
                 query,
                 params,
-                timeout_ms=min(timeout_cap_ms, remaining_ms),
-                **(
-                    {
-                        "retained_until": (
-                            retained_lookup_deadline.started
-                            + retained_lookup_deadline.total_ms / 1000
-                        )
-                    }
-                    if retained_lookup_deadline is not None
-                    else {}
-                ),
+                timeout_ms=statement_timeout_ms,
+                **execute_options,
                 settings={
                     **ATTRIBUTE_READ_SETTINGS,
                     **(query_settings or {}),
@@ -1914,6 +2020,7 @@ class AttributeReadSelector:
         before_identity: PhysicalSpanIdentity | None = None,
         candidate_limit: int,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
         candidate_query_settings: dict[str, Any] | None = None,
         include_versions: bool = False,
         predicate_params: dict[str, Any] | None = None,
@@ -2008,6 +2115,7 @@ class AttributeReadSelector:
             max_result_rows=candidate_limit + 1,
             query_settings=query_settings,
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         truncated = len(rows) > candidate_limit
         identities: list[PhysicalSpanIdentity] = []
@@ -2245,6 +2353,7 @@ class AttributeReadSelector:
         candidate_ids: tuple[PhysicalSpanIdentity, ...],
         attribute_key: str | None = None,
         query_timeout_ms: int | None = None,
+        speculative: bool = False,
     ) -> list[dict[str, Any]]:
         if not candidate_ids:
             return []
@@ -2272,6 +2381,7 @@ class AttributeReadSelector:
             params,
             max_result_rows=len(candidate_ids),
             query_timeout_ms=query_timeout_ms,
+            speculative=speculative,
         )
         returned_ids = {self._physical_identity(row) for row in rows}
         if returned_ids != set(candidate_ids):
@@ -2283,7 +2393,13 @@ class AttributeReadSelector:
             and attribute_key is not None
             and sql in _VALUE_TARGET_SQLS
         ):
-            # After the latest-state replay, before any count or cursor.
+            # After the latest-state replay, before any count, cursor or search
+            # of a value read (both value reads set ``_gates_values`` before
+            # any replay): values stored with file-read evidence are served as
+            # every other read path serves them, then values holding a URL of
+            # a withheld trace are left out. A key read serves no value, so
+            # its rows keep each lane as stored and a key keeps its presence.
+            _withhold_file_evidence_values(rows, attribute_key)
             self._withhold_recording_values(rows, attribute_key)
         for row in rows:
             # The flag only starts the evidence read; no row serves it.
@@ -2859,6 +2975,26 @@ class AttributeReadSelector:
         return keys, unsupported_value_seen
 
     @classmethod
+    def _decode_target_key(
+        cls,
+        row: dict[str, Any],
+        exact_key: str,
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> tuple[tuple[AttributeType, Any] | None, bool]:
+        """An exact-key latest-state row's ``(decoded, unsupported)`` for key
+        discovery, where only the decoded type is used."""
+        decoded = cls._decode_target_value(row, json_attribute_mode=json_attribute_mode)
+        unsupported = (
+            json_attribute_mode != "none"
+            and decoded is None
+            and cls._target_value_is_unsupported(
+                row, json_attribute_mode=json_attribute_mode
+            )
+        )
+        return decoded, unsupported
+
+    @classmethod
     def _target_value_is_unsupported(
         cls,
         row: dict[str, Any],
@@ -3022,18 +3158,12 @@ class AttributeReadSelector:
                     latest_keys.pop(identity, None)
                     continue
                 if exact_key is not None:
-                    decoded = self._decode_target_value(
+                    decoded, unsupported = self._decode_target_key(
                         row,
+                        exact_key,
                         json_attribute_mode=json_mode,
                     )
-                    if (
-                        json_mode != "none"
-                        and decoded is None
-                        and self._target_value_is_unsupported(
-                            row,
-                            json_attribute_mode=json_mode,
-                        )
-                    ):
+                    if unsupported:
                         truncated = True
                     if decoded is None:
                         latest_keys.setdefault(identity, {})
@@ -3413,7 +3543,7 @@ class AttributeReadSelector:
     ) -> AttributeValueRead:
         self._begin_value_operation()
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -4334,8 +4464,9 @@ class AttributeReadSelector:
                     "legacy_present",
                 )
             ):
-                decoded = self._decode_target_value(
+                decoded, _unsupported = self._decode_target_key(
                     row,
+                    exact_key,
                     json_attribute_mode=self._json_attribute_mode,
                 )
                 return () if decoded is None else ((exact_key, decoded[0]),)
@@ -4605,6 +4736,12 @@ class AttributeReadSelector:
                             current_segment_end - current_segment_start
                         )
                     ),
+                    # A generic continuation probe or an expanded batch has a
+                    # recut below, so its short cap must stop it in ClickHouse.
+                    speculative=(
+                        exact_key is None
+                        or candidate_limit > ATTRIBUTE_KEY_CURSOR_CANDIDATE_LIMIT
+                    ),
                     candidate_query_settings={"use_skip_indexes": 0},
                 )
             except Exception as exc:
@@ -4780,6 +4917,9 @@ class AttributeReadSelector:
                                     len(replay_candidate_ids),
                                 )
                             ),
+                            # Each cap above has a smaller retry when it is
+                            # exceeded, so ClickHouse must stop at it.
+                            speculative=True,
                         )
                     except Exception as exc:
                         if (
@@ -5105,7 +5245,7 @@ class AttributeReadSelector:
 
         self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
-        key = validate_attribute_key(key)
+        key = validate_value_attribute_key(key)
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")
@@ -6961,6 +7101,7 @@ __all__ = [
     "IncompleteLatestStateReplay",
     "InvalidAttributeKey",
     "InvalidAttributeSearch",
+    "ReservedAttributeKey",
     "V2AttributeQueryExecutor",
     "adaptive_attribute_windows",
     "attribute_key_cursor_digest",
@@ -6969,4 +7110,5 @@ __all__ = [
     "merge_read_metadata",
     "validate_attribute_key",
     "validate_attribute_search",
+    "validate_value_attribute_key",
 ]

@@ -250,8 +250,8 @@ RunsWhere.propTypes = { experimentId: PropTypes.string };
 // Iconify, the rest through the navbar SVGs.
 const TabOptions = [
   { label: "Data", value: "data", icon: "/assets/icons/navbar/ic_llm.svg" },
-  { label: "Matrix", value: "matrix", iconify: "mdi:table-large" },
-  { label: "Paths", value: "paths", iconify: "mdi:source-branch" }, // R4-F frozen line
+  { label: "Matrix", value: "matrix", iconify: "solar:table-linear" },
+  { label: "Paths", value: "paths", iconify: "solar:branching-paths-up-linear" }, // R4-F frozen line
   {
     label: "Summary",
     value: "summary",
@@ -261,7 +261,7 @@ const TabOptions = [
   {
     label: "Traces",
     value: "traces",
-    iconify: "mdi:timeline-text-outline",
+    iconify: "solar:document-text-linear",
     experimentOnly: true,
   },
 ];
@@ -305,13 +305,12 @@ const ExperimentBar = ({ basePath, focusRun }) => {
           // has more, instead of clipping the last of them.
           variant={phone ? "scrollable" : "standard"}
           scrollButtons={false}
-          sx={
-            phone
-              ? {
-                  "& .MuiTab-root": { minWidth: 0, mr: 0 },
-                }
-              : undefined
-          }
+          // The bar's borderBottom is the line; the theme's tab rail on top
+          // of it doubled the stroke under the tabs.
+          sx={{
+            boxShadow: "none",
+            ...(phone && { "& .MuiTab-root": { minWidth: 0, mr: 0 } }),
+          }}
           value={currentTab}
           onChange={(e, value) => {
             const currentParams = new URLSearchParams(location.search);
@@ -330,7 +329,7 @@ const ExperimentBar = ({ basePath, focusRun }) => {
                 tab.iconify ? (
                   <Iconify
                     icon={tab.iconify}
-                    width={20}
+                    width={18}
                     sx={{ mr: 0.5, flexShrink: 0 }}
                   />
                 ) : (

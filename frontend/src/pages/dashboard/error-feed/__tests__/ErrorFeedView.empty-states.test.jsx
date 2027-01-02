@@ -1,7 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
 import { focusManager } from "@tanstack/react-query";
 
@@ -9,10 +9,17 @@ import { focusManager } from "@tanstack/react-query";
 // real hooks; only the transport (axios + the Observe catalog loader) is
 // replaced. The page must tell "no Observe projects" apart from "no errors"
 // and from a failed read.
-const { axiosGet, fetchAllObserveProjects } = vi.hoisted(() => ({
-  axiosGet: vi.fn(),
-  fetchAllObserveProjects: vi.fn(),
-}));
+const { axiosGet, fetchAllObserveProjects, useErrorFeedStats } = vi.hoisted(
+  () => ({
+    axiosGet: vi.fn(),
+    fetchAllObserveProjects: vi.fn(),
+    useErrorFeedStats: vi.fn(() => ({
+      data: null,
+      isError: false,
+      isLoading: false,
+    })),
+  }),
+);
 
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGet },
@@ -56,14 +63,15 @@ vi.mock("src/api/integrations", () => ({
 }));
 vi.mock("src/api/errorFeed/error-feed", async (importOriginal) => ({
   ...(await importOriginal()),
-  useErrorFeedStats: () => ({ data: null, isError: false, isLoading: false }),
+  useErrorFeedStats,
 }));
 
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import ErrorFeedView from "../ErrorFeedView";
 import { useErrorFeedStore } from "../store";
 
 const NO_PROJECTS_TITLE = "No Observe projects in this workspace.";
-const NO_ERRORS_TITLE = "No errors — everything looks good!";
+const NO_ERRORS_TITLE = "No errors found in the last 30 days";
 const NO_MATCH_TITLE = "No errors match your filters";
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 
@@ -89,6 +97,7 @@ const rowPage = {
           users_affected: 1,
           fix_layer: "tools",
           trends: [],
+          events_7d: 0,
           last_seen: new Date().toISOString(),
         },
       ],
@@ -102,16 +111,57 @@ const feedError = () =>
     result: "User not associated with an organization",
   });
 
-const renderPage = () => {
+const renderPage = (role) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ErrorFeedView />
-    </QueryClientProvider>,
+    <AuthContext.Provider
+      value={{ user: {}, authenticated: Boolean(role), role }}
+    >
+      <QueryClientProvider client={queryClient}>
+        <ErrorFeedView />
+      </QueryClientProvider>
+    </AuthContext.Provider>,
   );
 };
+
+// No alert is active here. The server refuses a Viewer's new alert.
+describe("ErrorFeedView alert buttons", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.replaceState({}, "", "/dashboard/error-feed");
+    fetchAllObserveProjects.mockResolvedValue([]);
+    axiosGet.mockResolvedValue(emptyPage);
+  });
+  const setUpBySlackOrEmail = () =>
+    screen.getByRole("button", { name: "Set up Slack / email alert" });
+
+  it("opens the rules, not the form, for a Viewer", async () => {
+    renderPage("workspace_viewer");
+    expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: "Set up alerts" })).toBeNull();
+    expect(setUpBySlackOrEmail()).toBeDisabled();
+    expect(
+      screen.getByLabelText(
+        "Viewers can't create alerts. Ask a workspace admin for Member access.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(window.location.pathname).toBe("/dashboard/error-feed/alerts");
+    expect(window.location.search).toBe("");
+  });
+
+  it("opens the form for a Member", async () => {
+    renderPage("workspace_member");
+    expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
+
+    expect(setUpBySlackOrEmail()).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Set up alerts" }));
+    expect(window.location.search).toBe("?create=1");
+  });
+});
 
 describe("ErrorFeedView empty and failure states", () => {
   beforeEach(() => {
@@ -123,7 +173,7 @@ describe("ErrorFeedView empty and failure states", () => {
       selectedSeverity: "",
       selectedFixLayer: "",
       selectedSource: "",
-      timeRange: "7",
+      timeRange: "30",
       page: 0,
     });
   });
@@ -160,9 +210,12 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
 
-  it.each(["1", "30"])(
-    "says nothing matches instead of all clear when only the time range is set to %s days",
-    async (timeRange) => {
+  it.each([
+    ["1", "last 24 hours"],
+    ["7", "last 7 days"],
+  ])(
+    "keeps the time-range empty state unfiltered for %s days",
+    async (timeRange, windowLabel) => {
       useErrorFeedStore.setState({ timeRange });
       fetchAllObserveProjects.mockResolvedValue([
         { id: "p-1", name: "Checkout bot" },
@@ -171,8 +224,10 @@ describe("ErrorFeedView empty and failure states", () => {
 
       renderPage();
 
-      expect(await screen.findByText(NO_MATCH_TITLE)).toBeInTheDocument();
-      expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+      expect(
+        await screen.findByText(`No errors found in the ${windowLabel}`),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(NO_MATCH_TITLE)).not.toBeInTheDocument();
       expect(axiosGet).toHaveBeenCalledWith(
         "/tracer/feed/issues/",
         expect.objectContaining({
@@ -338,5 +393,84 @@ describe("ErrorFeedView empty and failure states", () => {
     );
     expect(await screen.findByText(NO_PROJECTS_TITLE)).toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("asks the status-tab counts for the same time window as the list", async () => {
+    fetchAllObserveProjects.mockResolvedValue([]);
+    axiosGet.mockResolvedValue(rowPage);
+    const listParams = () => {
+      const calls = axiosGet.mock.calls.filter(
+        ([url]) => url === "/tracer/feed/issues/",
+      );
+      return calls.at(-1)[1].params;
+    };
+    const statsParams = () => useErrorFeedStats.mock.calls.at(-1)[0];
+
+    renderPage();
+    expect(await screen.findByText("Tool call failed")).toBeInTheDocument();
+    expect(statsParams()).toEqual({ time_range_days: 30 });
+    expect(listParams().time_range_days).toBe(30);
+
+    act(() => {
+      useErrorFeedStore.getState().setTimeRange("7");
+    });
+
+    await waitFor(() => expect(listParams().time_range_days).toBe(7));
+    expect(statsParams()).toEqual({ time_range_days: 7 });
+  });
+
+  it("clamps page back to the last page when the list shrinks under the current offset", async () => {
+    useErrorFeedStore.setState({
+      selectedStatus: "for_review",
+      page: 1,
+      pageSize: 10,
+    });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Checkout bot" },
+    ]);
+    const tenRows = Array.from({ length: 10 }, (_, i) => ({
+      cluster_id: `c-${i + 1}`,
+      error: { name: `Issue ${i + 1}`, type: "ToolError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 2,
+      users_affected: 1,
+      fix_layer: "tools",
+      trends: [],
+      events_7d: 0,
+      last_seen: new Date().toISOString(),
+    }));
+    axiosGet.mockImplementation(async (_url, config) => {
+      if (config?.params?.offset === 10) {
+        return {
+          data: {
+            status: true,
+            result: { data: [], total: 10, limit: 10, offset: 10 },
+          },
+        };
+      }
+      return {
+        data: {
+          status: true,
+          result: { data: tenRows, total: 10, limit: 10, offset: 0 },
+        },
+      };
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("Issue 1")).toBeInTheDocument();
+    expect(screen.getByText("Issue 10")).toBeInTheDocument();
+    expect(useErrorFeedStore.getState().page).toBe(0);
+    expect(screen.queryByText(NO_MATCH_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(NO_ERRORS_TITLE)).not.toBeInTheDocument();
+    expect(screen.getByText(/1[–-]10 of 10/)).toBeInTheDocument();
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/tracer/feed/issues/",
+      expect.objectContaining({
+        params: expect.objectContaining({ offset: 0 }),
+      }),
+    );
   });
 });

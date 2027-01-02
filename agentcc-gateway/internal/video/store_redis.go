@@ -267,6 +267,37 @@ func (s *RedisStore) create(ctx context.Context, j *VideoJob, useIdem bool, rese
 		return nil, ErrLeaseHeld
 	}
 }
+func (s *RedisStore) LookupIdempotency(ctx context.Context, org, op, idemKey, fingerprint string) (AcceptResult, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return AcceptResult{}, false, err
+	}
+	if org == "" || op == "" || idemKey == "" {
+		return AcceptResult{}, false, nil
+	}
+	probe := &VideoJob{OrgID: org, IdemOp: op, IdemDigest: digest(idemKey)}
+	var existing string
+	err := s.do(func(rdb redis.UniversalClient) error {
+		v, e := rdb.Get(ctx, s.idemKey(probe)).Result()
+		if errors.Is(e, redis.Nil) {
+			return nil
+		}
+		existing = v
+		return e
+	})
+	if err != nil {
+		return AcceptResult{}, false, err
+	}
+	if existing == "" {
+		return AcceptResult{}, false, nil
+	}
+	var binding idemBinding
+	if err := json.Unmarshal([]byte(existing), &binding); err != nil {
+		return AcceptResult{}, true, ErrStoreUnavailable
+	}
+	res, err := s.replay(ctx, binding, fingerprint)
+	return res, true, err
+}
+
 func (s *RedisStore) Accept(ctx context.Context, req AcceptRequest) (AcceptResult, error) {
 	j, err := prepareAccept(req, s.opts)
 	if err != nil {

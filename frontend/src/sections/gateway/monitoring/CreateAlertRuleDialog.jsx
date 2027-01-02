@@ -12,7 +12,6 @@ import {
   MenuItem,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import { enqueueSnackbar } from "notistack";
 import { useUpdateConfig } from "../providers/hooks/useGatewayConfig";
 import {
   ALERT_METRIC_OPTIONS,
@@ -23,8 +22,12 @@ import {
   DEFAULT_ALERT_WINDOW,
   GATEWAY_EMPTY_ALERT_WINDOW,
   isAlertDuration,
+  isAlertWindowDuration,
 } from "../constants/alerting";
 import { reportAlertingSaved } from "./alertingModel";
+import NotificationFilters from "../notification-filters/NotificationFilters";
+import { cleanFilters, hasFilters } from "../notification-filters/filterModel";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const CONDITIONS = [">", ">=", "<", "<=", "=="];
 const DUPLICATE_NAME_MESSAGE =
@@ -43,6 +46,7 @@ const formValues = (rule) => ({
   cooldown: rule ? rule.cooldown ?? "" : DEFAULT_ALERT_COOLDOWN,
   severity: rule?.severity ?? DEFAULT_ALERT_SEVERITY,
   channels: rule?.channels ?? [],
+  filters: cleanFilters(rule?.filters),
 });
 
 const CreateAlertRuleDialog = ({
@@ -64,6 +68,7 @@ const CreateAlertRuleDialog = ({
   const [cooldown, setCooldown] = useState(initial.cooldown);
   const [severity, setSeverity] = useState(initial.severity);
   const [ruleChannels, setRuleChannels] = useState(initial.channels);
+  const [filters, setFilters] = useState(initial.filters);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const savingRef = useRef(false);
@@ -79,22 +84,31 @@ const CreateAlertRuleDialog = ({
     setCooldown(values.cooldown);
     setSeverity(values.severity);
     setRuleChannels(values.channels);
+    setFilters(values.filters);
     setSaveError(null);
   }, [open, rule]);
 
   const updateConfig = useUpdateConfig();
   const busy = saving || updateConfig.isPending;
-  const windowInvalid = durationInvalid(window);
+  const windowTrimmed = window.trim();
+  const windowTooShort =
+    windowTrimmed !== "" &&
+    isAlertDuration(windowTrimmed) &&
+    !isAlertWindowDuration(windowTrimmed);
+  const windowInvalid =
+    windowTrimmed !== "" && !isAlertWindowDuration(windowTrimmed);
   const cooldownInvalid = durationInvalid(cooldown);
   const thresholdInvalid = threshold.trim() === "" || !Number.isFinite(Number(threshold));
   const nameExists = !rule && existingRules.some((saved) => saved?.name === name.trim());
-  const values = { metric, condition, threshold, window, cooldown, severity, channels: ruleChannels };
+  const values = { metric, condition, threshold, window, cooldown, severity, channels: ruleChannels, filters };
   const changes = Object.fromEntries(
     Object.entries(values)
       .filter(([field, value]) => !isEqual(value, initial[field]))
       .map(([field, value]) => {
         if (field === "threshold") return [field, Number(value)];
         if (field === "window" || field === "cooldown") return [field, value.trim() || undefined];
+        // No filter is no `filters` key: the rule counts every request.
+        if (field === "filters") return [field, hasFilters(value) ? value : undefined];
         return [field, value];
       }),
   );
@@ -109,6 +123,7 @@ const CreateAlertRuleDialog = ({
     setCooldown(DEFAULT_ALERT_COOLDOWN);
     setSeverity(DEFAULT_ALERT_SEVERITY);
     setRuleChannels([]);
+    setFilters({});
   };
 
   const handleClose = () => {
@@ -148,6 +163,7 @@ const CreateAlertRuleDialog = ({
     };
     if (window.trim()) rule.window = window.trim();
     if (cooldown.trim()) rule.cooldown = cooldown.trim();
+    if (hasFilters(filters)) rule.filters = filters;
 
     savingRef.current = true;
     setSaving(true);
@@ -180,11 +196,7 @@ const CreateAlertRuleDialog = ({
             resetForm();
             onClose();
           },
-          onError: () => {
-            enqueueSnackbar("The alert rule could not be created", {
-              variant: "error",
-            });
-          },
+          // useUpdateConfig toasts a failed save with the server's reason.
           onSettled: finishSaving,
         },
       );
@@ -199,7 +211,7 @@ const CreateAlertRuleDialog = ({
       open={open}
       onClose={handleClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>{rule ? "Edit alert rule" : "Create alert rule"}</DialogTitle>
@@ -266,9 +278,11 @@ const CreateAlertRuleDialog = ({
               placeholder="e.g., 5m, 1h"
               error={windowInvalid}
               helperText={
-                windowInvalid
-                  ? "Not a duration: use e.g. 30s, 5m or 1h."
-                  : `The metric is summed (latency averaged) over this window. Empty: ${GATEWAY_EMPTY_ALERT_WINDOW}.`
+                windowTooShort
+                  ? "Window must be at least 1s (e.g. 30s, 5m or 1h)."
+                  : windowInvalid
+                    ? "Not a duration: use at least 1s, e.g. 30s, 5m or 1h."
+                    : `The metric is summed (latency averaged) over this window. Empty: ${GATEWAY_EMPTY_ALERT_WINDOW}.`
               }
             />
             <TextField
@@ -281,7 +295,7 @@ const CreateAlertRuleDialog = ({
               helperText={
                 cooldownInvalid
                   ? "Not a duration: use e.g. 30s, 15m or 1h."
-                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold.`
+                  : `After it fires, the rule waits this long before it can fire again. Empty: ${DEFAULT_ALERT_COOLDOWN}; 0s fires on every request past the threshold. A rule for too little traffic also fires while there is none, at most once per window.`
               }
             />
           </Stack>
@@ -319,6 +333,13 @@ const CreateAlertRuleDialog = ({
               </MenuItem>
             ))}
           </TextField>
+          <NotificationFilters
+            key={`${rule?.name ?? "new"}-${open}`}
+            value={filters}
+            onChange={setFilters}
+            subject="this rule's count"
+            statusNote="The rule counts only requests that failed with a status class you pick."
+          />
           {saveError && <Alert severity="warning">{saveError}</Alert>}
           {updateConfig.isError && (
             <Alert severity="error">

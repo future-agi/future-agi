@@ -8,14 +8,21 @@ import Iconify from "src/components/iconify";
 import PlaygroundInput from "src/components/PlaygroundInput/PlaygroundInput";
 import { ShowComponent } from "src/components/show";
 import EvalsOutput from "src/sections/evals/EvalDetails/EvalsConfig/EvalsOutput";
+import {
+  EvalRunErrorText,
+  getEvalRunErrorMessage,
+  isEvalSetupErrorMessage,
+} from "src/sections/evals/evalRunError";
 import axios, { endpoints } from "src/utils/axios";
 import { RESPONSE_CODES } from "src/utils/constants";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { handleError } from "src/utils/queryErrorHandler";
 import { extractVariables } from "src/utils/utils";
 
 const CustomEvalsPlayground = ({ open, onClose, formData }) => {
   const [value, setValue] = React.useState([]);
   const [results, setResults] = React.useState(null);
+  const [setupError, setSetupError] = React.useState(null);
 
   const extractedKey = useMemo(() => {
     // For Function evals, use requiredKeys from the function template config
@@ -150,14 +157,26 @@ const CustomEvalsPlayground = ({ open, onClose, formData }) => {
   } = useMutation({
     mutationFn: (data) =>
       axios.post(endpoints.develop.eval.testEvaluation, data),
+    onMutate: () => setSetupError(null),
     onSuccess: (data) => {
       const { result } = data?.data || {};
       setResults({ output: result.output, reason: result.reason });
     },
+    // A setup problem (the code sandbox has no API token) is named in the
+    // panel with a link to the setup checks, since a retry cannot fix it.
     // The app-wide handler toasts every other failure but skips 429, so a
     // rate-limit refusal would show nothing. Other statuses stay with it.
+    meta: { errorHandled: true },
     onError: (error) => {
-      if (error?.statusCode !== RESPONSE_CODES.LIMIT_REACHED) return;
+      const message = getEvalRunErrorMessage(error);
+      if (isEvalSetupErrorMessage(message)) {
+        setSetupError(message);
+        return;
+      }
+      if (error?.statusCode !== RESPONSE_CODES.LIMIT_REACHED) {
+        handleError(error);
+        return;
+      }
       enqueueSnackbar(
         getSafeActionErrorMessage(
           error,
@@ -171,6 +190,7 @@ const CustomEvalsPlayground = ({ open, onClose, formData }) => {
   useEffect(() => {
     setValue([]);
     setResults(null);
+    setSetupError(null);
     reset();
   }, [open]);
 
@@ -264,6 +284,21 @@ const CustomEvalsPlayground = ({ open, onClose, formData }) => {
               </LoadingButton>
             </Box>
             <Divider orientation="horizontal" />
+            {setupError && (
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: "6px",
+                  border: "1px solid",
+                  borderColor: "status.danger.border",
+                  backgroundColor: "status.danger.bg",
+                }}
+              >
+                <Typography variant="caption" color="status.danger.fg">
+                  <EvalRunErrorText message={setupError} />
+                </Typography>
+              </Box>
+            )}
             <EvalsOutput results={results} />
           </Box>
           <Divider orientation="vertical" />

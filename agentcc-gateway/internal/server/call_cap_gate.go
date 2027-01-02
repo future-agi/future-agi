@@ -1,13 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/plugins/agentbudget"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -16,7 +16,9 @@ const (
 	capGateCallCode    = "call_cap_unenforceable"
 	capGateRunCode     = "run_budget_unenforceable"
 	capGateCallMessage = "This endpoint can't enforce a per-request cost limit. Remove the limit from this request, or use chat completions or Messages."
-	capGateRunMessage  = "This endpoint can't enforce a run budget. Send this request without a run budget, or use chat completions."
+	// The limit of a scheduled call works in its body.
+	capGateScheduledMessage = "This endpoint can't enforce a per-request cost limit that is sent as a header. Send it inside the scheduled request, in metadata.agent: max_cost_usd, budget_usd or budget_remaining_usd."
+	capGateRunMessage       = "This endpoint can't enforce a run budget. Send this request without a run budget, or use chat completions."
 )
 
 // capGateRoutes are the endpoints that cannot fit a call under a per-request
@@ -61,9 +63,12 @@ func capGateRunRefusal() *models.APIError {
 //     run already holds a limit in the run store. A run id alone, with no
 //     ceiling anywhere, is not refused.
 //
+// A call in a run that was stopped is refused too, as chat refuses it.
+//
 // A request that sends none of these is never parsed here and is served
 // exactly as before. The agent context is read into a private view of rc,
-// never rc itself, so rc.Agent, rate limits and logs are unchanged.
+// never rc itself, so rc.Agent and rate limits are unchanged. The log gets the
+// run (rc.NamedRun).
 func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.RequestContext, body []byte, orgCfg *tenant.OrgConfig) *models.APIError {
 	runCounted, gated := capGateRoutes[rc.EndpointType]
 	if !gated {
@@ -85,9 +90,12 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 		if sendsCall || orgCall || (sendsRun && !runCounted && capGateOrgRunLimit(orgCfg)) {
 			return apiErr // chat's 400: a malformed context never serves a limit
 		}
-		return nil // no limit to apply: the agent context is ignored here, as before
+		// No limit to apply: the agent context is ignored here, as before. The
+		// stop of a run holds whatever else is wrong with it.
+		return h.stopOf(ctx, rc, orgCfg, cmp.Or(runtimeScope(rc), in.sentRun()))
 	}
 	a := &view.Agent
+	rc.NamedRun = namedRunOf(a)
 	scope := a.BudgetScope
 	if scope == "" {
 		scope = a.RunID
@@ -95,7 +103,15 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 	if orgCall || a.MaxCostUSD != nil || a.BudgetRemainingUSD != nil || (a.BudgetUSD != nil && scope == "") {
 		return capGateCallRefusal()
 	}
-	if scope == "" || runCounted {
+	if scope == "" {
+		return nil
+	}
+	if runCounted {
+		// The run budget reads the run of these routes from the headers only.
+		named := messagesRunScope(view)
+		if rc.Agent.RunID == "" && rc.Agent.BudgetScope == "" || named != messagesRunScope(rc) {
+			return h.stopOf(ctx, rc, orgCfg, named)
+		}
 		return nil
 	}
 	if a.BudgetUSD != nil || capGateOrgRunLimit(orgCfg) {
@@ -104,42 +120,14 @@ func (h *Handlers) callCapGate(ctx context.Context, r *http.Request, rc *models.
 	return h.capGateStoredRun(ctx, rc, orgCfg, scope)
 }
 
-// capGateStoredRun refuses a call in a run whose scope already holds a limit
-// in the run store (set by an earlier call's budget). Without a run budget or
-// a store no run can hold one. A store that cannot be read fails as the run
-// budget fails: closed (503 budget_state_unavailable) unless the org sets
-// budgets.fail_mode=open.
+// capGateStoredRun refuses a call in a run that was stopped, or whose scope
+// already holds a limit in the run store (set by an earlier call's budget).
 func (h *Handlers) capGateStoredRun(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, scope string) *models.APIError {
-	rb, ok := runBudgets.Load(h)
-	if !ok {
-		return nil
-	}
-	sp, ok := rb.(interface{ Scopes() *agentbudget.Scopes })
-	if !ok {
-		return nil
-	}
-	scopes := sp.Scopes()
-	if scopes == nil {
-		return nil
-	}
-	org := rc.Metadata["org_id"]
-	if org == "" {
-		org = rc.Metadata["key_org_id"]
-	}
-	if org == "" {
-		org = "_" // agentbudget's scope key for a call with no org
-	}
-	st, err := scopes.Peek(ctx, org, scope)
-	if err != nil {
-		if orgCfg.BudgetsFailMode() == "open" {
-			return nil
-		}
-		return agentbudget.ErrBudgetStateUnavailable(scope)
-	}
-	if st.HasLimit() {
+	st, refusal := h.storedRun(ctx, rc, orgCfg, scope)
+	if refusal == nil && st.HasLimit() {
 		return capGateRunRefusal()
 	}
-	return nil
+	return refusal
 }
 
 func capGateOrgRunLimit(cfg *tenant.OrgConfig) bool {
@@ -160,25 +148,17 @@ func (in *agentInput) capGateSends(slots ...int) bool {
 }
 
 // capGateCarrier is the part of a JSON body parseAgentContext reads: metadata
-// (its agent and omega objects) and session_id. nil for a body that is not a
-// JSON object (a multipart upload).
+// (its agent and omega objects) and session_id. nil for a body that is not
+// JSON (a multipart upload).
 func capGateCarrier(body []byte) *models.ChatCompletionRequest {
-	if len(body) == 0 {
-		return nil
-	}
-	var fields struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		SessionID json.RawMessage `json:"session_id"`
-	}
-	if json.Unmarshal(body, &fields) != nil {
+	if !json.Valid(body) {
 		return nil
 	}
 	extra := map[string]json.RawMessage{}
-	if len(fields.Metadata) > 0 {
-		extra["metadata"] = fields.Metadata
-	}
-	if len(fields.SessionID) > 0 {
-		extra["session_id"] = fields.SessionID
+	for _, field := range [2]string{"metadata", "session_id"} {
+		if value := models.FieldValue(body, field); value != nil {
+			extra[field] = value
+		}
 	}
 	return &models.ChatCompletionRequest{Extra: extra}
 }

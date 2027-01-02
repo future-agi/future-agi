@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Box,
@@ -14,7 +14,10 @@ import { paths } from "src/routes/paths";
 import { useResumeRun } from "src/api/simulate-environments/rerunScenarios";
 import {
   MAX_RUN_CREDITS,
-  formatRunCredits,
+  creditLimitInputValue,
+  formatCreditLimit,
+  parseCreditLimitInput,
+  parseCredits,
 } from "src/api/simulate-environments/runCost";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import type { RunCostSummaryApi } from "src/generated/api-contracts/api.schemas";
@@ -26,8 +29,8 @@ interface RefusalShape {
   error?: string;
   message?: string;
   detail?: string;
-  max_allowed?: number;
-  current_usage?: number;
+  max_allowed?: number | string | null;
+  current_usage?: number | string | null;
 }
 
 function formatResumeRefusal(err: unknown): string {
@@ -36,12 +39,12 @@ function formatResumeRefusal(err: unknown): string {
   if (e.detail) return e.detail;
   switch (e.error) {
     case "run_limit_too_low":
-      return e.current_usage != null
-        ? `Enter a limit above the ${formatRunCredits(e.current_usage)} credits already used.`
+      return parseCredits(e.current_usage) != null
+        ? `Enter a limit above the ${formatCreditLimit(e.current_usage)} credits already used.`
         : "Enter a limit above the credits already used on this run.";
     case "run_limit_over_policy":
-      return e.max_allowed != null
-        ? `Cannot exceed the workspace maximum of ${e.max_allowed.toLocaleString("en-US")} credits per run.`
+      return parseCredits(e.max_allowed) != null
+        ? `Cannot exceed the workspace maximum of ${formatCreditLimit(e.max_allowed)} credits per run.`
         : "Exceeds the workspace maximum credits per run.";
     case "run_limit_reached":
       return "Raise the run limit above current spend to continue.";
@@ -58,14 +61,14 @@ function suggestedNewLimit(
   cost: RunCostSummaryApi,
   policyMax: number | null,
 ): string {
-  const spentFloor = Math.floor(cost.credits ?? 0) + 1;
-  const currentMax = cost.max_credits ?? 0;
+  const spentFloor = Math.floor(parseCredits(cost.credits) ?? 0) + 1;
+  const currentMax = parseCredits(cost.max_credits) ?? 0;
   const doubled = Math.max(spentFloor, currentMax > 0 ? currentMax * 2 : 100);
   if (policyMax != null) {
     if (policyMax < spentFloor) return "";
-    return String(Math.min(doubled, policyMax));
+    return creditLimitInputValue(Math.min(doubled, policyMax));
   }
-  return String(Math.min(doubled, MAX_RUN_CREDITS));
+  return creditLimitInputValue(Math.min(doubled, MAX_RUN_CREDITS));
 }
 
 export interface StoppedAtLimitBannerProps {
@@ -92,19 +95,11 @@ export default function StoppedAtLimitBanner({
 }: StoppedAtLimitBannerProps) {
   const access = useSimulationAccess();
   const [raising, setRaising] = useState(false);
-  const [limitInput, setLimitInput] = useState("");
-  const [limitTouched, setLimitTouched] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  // The typed limit; null until the person types, so the suggested one shows.
+  const [typedLimit, setTypedLimit] = useState<string | null>(null);
 
   const isRunStop = cost?.stopped_by === "run_limit";
   const isOrgStop = cost?.stopped_by === "org_limit";
-
-  useEffect(() => {
-    setRaising(false);
-    setLimitInput("");
-    setLimitTouched(false);
-    setSubmitError(null);
-  }, [executionId]);
 
   const policyQuery = useSimulationRunPolicy({
     enabled: Boolean(
@@ -115,15 +110,11 @@ export default function StoppedAtLimitBanner({
     policyMaxOverride !== undefined
       ? policyMaxOverride
       : policyQuery.data?.billing_active
-        ? policyQuery.data.max_run_credits
+        ? parseCredits(policyQuery.data.max_run_credits)
         : null;
 
-  useEffect(() => {
-    if (!raising || limitTouched || !cost) return;
-    setLimitInput(suggestedNewLimit(cost, policyMax));
-  }, [raising, limitTouched, cost, policyMax]);
-
   const resume = useResumeRun(executionId, { suppressToast: isRunStop });
+  const submitError = resume.error ? formatResumeRefusal(resume.error) : null;
 
   if (!cost || cost.reason === "billing_off" || live) return null;
   if (!isRunStop && !isOrgStop) return null;
@@ -131,62 +122,40 @@ export default function StoppedAtLimitBanner({
   const notStarted = cost.not_started ?? 0;
   const callNoun = notStarted === 1 ? "call" : "calls";
 
-  const spent = cost.credits ?? 0;
+  const spent = parseCredits(cost.credits) ?? 0;
   const spentAtPolicyMax = policyMax != null && spent >= policyMax;
 
+  const limitInput = typedLimit ?? suggestedNewLimit(cost, policyMax);
   let validationError: string | null = null;
   let parsedLimit: number | null = null;
   if (isRunStop && raising) {
-    const trimmed = limitInput.trim();
-    if (!trimmed) {
+    const typed = parseCreditLimitInput(limitInput);
+    const num = typed.value;
+    if (typed.error) {
+      validationError = typed.error;
+    } else if (num == null) {
       validationError = null;
-    } else if (!/^\d+$/.test(trimmed)) {
-      validationError = "Enter a whole number of credits.";
+    } else if (num <= spent) {
+      validationError = `Must be above ${formatCreditLimit(spent)} credits already used.`;
+    } else if (policyMax != null && num > policyMax) {
+      validationError = `Cannot exceed the workspace maximum of ${formatCreditLimit(policyMax)} credits per run.`;
     } else {
-      const num = Number(trimmed);
-      if (!Number.isSafeInteger(num) || num < 1 || num > MAX_RUN_CREDITS) {
-        validationError = "Enter a whole number of credits.";
-      } else if (num <= spent) {
-        validationError = `Must be above ${formatRunCredits(spent)} credits already used.`;
-      } else if (policyMax != null && num > policyMax) {
-        validationError = `Cannot exceed the workspace maximum of ${policyMax.toLocaleString("en-US")} credits per run.`;
-      } else {
-        parsedLimit = num;
-      }
+      parsedLimit = num;
     }
   }
 
   const openRaise = () => {
-    setSubmitError(null);
-    setLimitTouched(false);
-    setLimitInput(suggestedNewLimit(cost, policyMax));
+    resume.reset();
+    setTypedLimit(null);
     setRaising(true);
   };
 
   const handleRaiseSubmit = () => {
     if (parsedLimit == null) return;
-    setSubmitError(null);
     resume.mutate(
       { maxCredits: parsedLimit },
-      {
-        onSuccess: () => {
-          setRaising(false);
-          setSubmitError(null);
-        },
-        onError: (err) => {
-          setSubmitError(formatResumeRefusal(err));
-        },
-      },
+      { onSuccess: () => setRaising(false) },
     );
-  };
-
-  const handleOrgResume = () => {
-    setSubmitError(null);
-    resume.mutate(undefined, {
-      onError: (err) => {
-        setSubmitError(formatResumeRefusal(err));
-      },
-    });
   };
 
   const headline = isRunStop
@@ -219,7 +188,7 @@ export default function StoppedAtLimitBanner({
         <Stack direction="row" alignItems="center" spacing={1.25} minWidth={0}>
           <Iconify
             icon="solar:wallet-money-linear"
-            width={16}
+            width={14}
             sx={{ color: "status.warning.fg", flexShrink: 0 }}
           />
           <Box minWidth={0}>
@@ -242,7 +211,7 @@ export default function StoppedAtLimitBanner({
             )}
             {isRunStop && raising && spentAtPolicyMax && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {`Spend has reached the workspace maximum of ${policyMax.toLocaleString("en-US")} credits per run. Ask an admin to raise it in `}
+                {`Spend has reached the workspace maximum of ${formatCreditLimit(policyMax)} credits per run. Ask an admin to raise it in `}
                 <Link
                   component={RouterLink}
                   to={paths.dashboard.settings.usageSummary}
@@ -289,13 +258,12 @@ export default function StoppedAtLimitBanner({
                 value={limitInput}
                 disabled={resume.isPending || spentAtPolicyMax}
                 onChange={(event) => {
-                  setLimitTouched(true);
-                  setLimitInput(event.target.value);
-                  setSubmitError(null);
+                  setTypedLimit(event.target.value);
+                  resume.reset();
                 }}
                 error={Boolean(validationError || submitError)}
                 inputProps={{
-                  inputMode: "numeric",
+                  inputMode: "decimal",
                   "aria-label": "New credit limit",
                   "data-testid": "raise-limit-input",
                 }}
@@ -348,7 +316,7 @@ export default function StoppedAtLimitBanner({
                 disabled={resume.isPending}
                 onClick={() => {
                   setRaising(false);
-                  setSubmitError(null);
+                  resume.reset();
                 }}
               >
                 Cancel
@@ -367,8 +335,8 @@ export default function StoppedAtLimitBanner({
                 color="primary"
                 data-testid="org-limit-resume-btn"
                 disabled={!access.canRun || resume.isPending}
-                onClick={handleOrgResume}
-                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                onClick={() => resume.mutate(undefined)}
+                startIcon={<Iconify icon="solar:play-linear" width={14} />}
                 sx={{ whiteSpace: "nowrap" }}
               >
                 {resume.isPending ? "Resuming…" : "Resume"}

@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { memo, useState, useCallback } from "react";
+import { memo } from "react";
 
 import Stack from "@mui/material/Stack";
 import ListSubheader from "@mui/material/ListSubheader";
@@ -51,12 +51,6 @@ export default MemoizedNavSectionVertical;
 // ----------------------------------------------------------------------
 
 function Group({ subheader, items, slotProps }) {
-  const [_open, setOpen] = useState(true);
-
-  const handleToggle = useCallback(() => {
-    setOpen((prev) => !prev);
-  }, []);
-
   const renderContent = items.map(
     (list) =>
       (list?.show === true || list?.show === undefined) && (
@@ -74,26 +68,17 @@ function Group({ subheader, items, slotProps }) {
             component="div"
             disableGutters
             disableSticky
-            onClick={handleToggle}
             sx={{
               display: "flex",
               alignItems: "center",
-              height: 20,
+              height: 18,
               px: 1,
               mx: 0.5,
               bgcolor: "transparent",
-              cursor: "pointer",
-              fontSize: 11,
-              lineHeight: "16px",
+              fontSize: 10,
+              lineHeight: "14px",
               fontWeight: 500,
               color: "text.secondary",
-              transition: (theme) =>
-                theme.transitions.create(["color"], {
-                  duration: theme.transitions.duration.shortest,
-                }),
-              "&:hover": {
-                color: "text.primary",
-              },
               ...slotProps?.subheader,
             }}
           >

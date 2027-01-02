@@ -165,7 +165,7 @@ func TestChatStreamQueuedStartupErrorFailsOverBeforeHeaders(t *testing.T) {
 	h, _ := newStreamingFailoverHandler(t, "https://first.invalid", "https://second.invalid")
 	first := &reconciliationProvider{id: "first", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 		chunks, errs := make(chan models.StreamChunk, 1), make(chan error, 1)
-		chunks <- firstTestChunk()
+		chunks <- models.StreamChunk{Acknowledgement: true}
 		errs <- models.ErrTooManyRequests("primary rate limit")
 		close(errs)
 		close(chunks)

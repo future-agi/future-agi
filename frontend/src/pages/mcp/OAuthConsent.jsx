@@ -31,6 +31,8 @@ export default function OAuthConsent() {
   const responseType = searchParams.get("response_type");
   const scope = searchParams.get("scope") || "";
   const state = searchParams.get("state") || "";
+  const codeChallenge = searchParams.get("code_challenge") || "";
+  const codeChallengeMethod = searchParams.get("code_challenge_method") || "";
 
   const isNewFlow = !!requestId;
 
@@ -102,6 +104,12 @@ export default function OAuthConsent() {
           scope,
           state,
         });
+        if (codeChallenge) {
+          params.set("code_challenge", codeChallenge);
+        }
+        if (codeChallengeMethod) {
+          params.set("code_challenge_method", codeChallengeMethod);
+        }
         const response = await axios.get(
           `${endpoints.mcp.oauth.authorize}?${params.toString()}`,
         );
@@ -134,7 +142,17 @@ export default function OAuthConsent() {
     };
 
     fetchConsentData();
-  }, [isNewFlow, requestId, clientId, redirectUri, responseType, scope, state]);
+  }, [
+    isNewFlow,
+    requestId,
+    clientId,
+    redirectUri,
+    responseType,
+    scope,
+    state,
+    codeChallenge,
+    codeChallengeMethod,
+  ]);
 
   // The permission list scrolls inside the card, and many systems hide
   // scrollbars until someone scrolls. While part of the list is still below,
@@ -189,13 +207,20 @@ export default function OAuthConsent() {
         });
       } else {
         // Legacy flow
-        response = await axios.post(endpoints.mcp.oauth.consent, {
+        const consentBody = {
           client_id: clientId,
           redirect_uri: redirectUri,
           state,
           approved,
           selected_groups: groups,
-        });
+        };
+        if (codeChallenge) {
+          consentBody.code_challenge = codeChallenge;
+        }
+        if (codeChallengeMethod) {
+          consentBody.code_challenge_method = codeChallengeMethod;
+        }
+        response = await axios.post(endpoints.mcp.oauth.consent, consentBody);
       }
 
       const redirectUrl = response.data?.result?.redirect_url;
@@ -360,7 +385,7 @@ export default function OAuthConsent() {
                   }}
                 >
                   More permissions below
-                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                 </div>
               </div>
             )}

@@ -2,7 +2,9 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   TextField,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -15,6 +17,7 @@ import axios, { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
 import { ShowComponent } from "../show";
+import SvgColor from "../svg-color";
 import APIKeyReadOnlyView from "./APIKeyReadOnlyView";
 import { Icon } from "@iconify/react";
 import CustomModalAvatar from "./CustomModalAvatar";
@@ -24,7 +27,8 @@ import CustomModelPatternFields, {
   validMatchPriority,
 } from "./CustomModelPatternFields";
 
-// This form receives prices and identity only, never a provider configuration.
+// This form receives prices, matching and identity only, never a provider
+// configuration.
 const EditPricesForm = ({
   id,
   modelName,
@@ -83,9 +87,12 @@ const EditPricesForm = ({
         match_priority: Number(matchPriority),
       }),
     onSuccess: () => {
-      ["model-list", "custom-models", "customModals"].forEach((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      );
+      [
+        "model-list",
+        "custom-models",
+        "customModals",
+        "custom-model-prices",
+      ].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
       enqueueSnackbar("Model prices updated successfully", {
         variant: "success",
       });
@@ -169,6 +176,9 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
   const queryClient = useQueryClient();
   const { role } = useAuthContext();
   const canEditPrices = !!RolePermission.API_KEYS[PERMISSIONS.CREATE][role];
+  // An organization-level model (one saved without a workspace) is read-only
+  // in a workspace: the server refuses every change and leaves out its key.
+  const readOnly = !!data?.read_only;
   const [openPrices, setOpenPrices] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const theme = useTheme();
@@ -290,37 +300,55 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
         {hasConfigJson ? (
           <Icon
             icon="gg-check-o"
-            width={16}
-            height={16}
+            width={14}
+            height={14}
             style={{
               color: theme.palette.green[400],
               marginRight: "2px",
               marginLeft: "0px",
             }}
           />
-        ) : (
-          <Button
-            variant="contained"
-            size="small"
-            color="primary"
-            sx={{
-              minWidth: "90px",
-            }}
-            onClick={() => setOpenModal(true)}
-          >
-            {"Add"}
-          </Button>
+        ) : readOnly ? null : (
+          <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+            <Button
+              variant="contained"
+              size="small"
+              color="primary"
+              sx={{
+                minWidth: "90px",
+              }}
+              onClick={() => setOpenModal(true)}
+            >
+              {"Add"}
+            </Button>
+            {/* The bin of a stored configuration sits in its box below. */}
+            <Tooltip title="Delete">
+              <IconButton size="small" onClick={onDeleteClick}>
+                <SvgColor
+                  src="/assets/icons/ic_delete.svg"
+                  sx={{ color: "text.disabled", width: 20, height: 20 }}
+                />
+              </IconButton>
+            </Tooltip>
+          </Box>
         )}
       </Box>
-      <Button
-        variant="outlined"
-        size="small"
-        sx={{ alignSelf: "flex-start" }}
-        disabled={!canEditPrices}
-        onClick={() => setOpenPrices(true)}
-      >
-        Edit prices
-      </Button>
+      {readOnly ? (
+        <Typography typography="s2" color="text.secondary">
+          Shared by the whole organization. It can&apos;t be changed in a
+          workspace.
+        </Typography>
+      ) : (
+        <Button
+          variant="outlined"
+          size="small"
+          sx={{ alignSelf: "flex-start" }}
+          disabled={!canEditPrices}
+          onClick={() => setOpenPrices(true)}
+        >
+          Edit prices
+        </Button>
+      )}
       {openPrices && canEditPrices && (
         <EditPricesForm
           id={data.id}
@@ -332,10 +360,11 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
           onClose={() => setOpenPrices(false)}
         />
       )}
-      <ShowComponent condition={hasConfigJson}>
+      {/* Without a stored configuration only the editor "Add" opens. */}
+      <ShowComponent condition={hasConfigJson || openModal}>
         <APIKeyReadOnlyView
           isJsonKey={true}
-          showJsonField={true}
+          showJsonField={hasConfigJson}
           openModal={openModal}
           setOpenModal={setOpenModal}
           keyValue={configJson}

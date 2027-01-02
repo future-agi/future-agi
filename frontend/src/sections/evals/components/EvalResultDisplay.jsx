@@ -78,7 +78,7 @@ const EvalResultDisplay = ({ result }) => {
               px: 1,
               py: 0.25,
               borderRadius: "4px",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               backgroundColor: "status.warning.bg",
               color: "status.warning.fg",
@@ -105,7 +105,7 @@ const EvalResultDisplay = ({ result }) => {
                 px: 1.5,
                 py: 0.5,
                 cursor: "pointer",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: viewMode === mode ? 600 : 400,
                 color: viewMode === mode ? "text.primary" : "text.disabled",
                 backgroundColor:
@@ -389,7 +389,7 @@ const FormattedResult = ({ result }) => {
               m: 0,
               p: 1.5,
               fontFamily: "monospace",
-              fontSize: "12px",
+              fontSize: "11px",
               lineHeight: 1.5,
               whiteSpace: "pre-wrap",
               wordBreak: "break-all",
@@ -517,7 +517,7 @@ const ErrorLocalizationSection = ({ result }) => {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", fontSize: "12px" }}
+            sx={{ display: "block", fontSize: "11px" }}
           >
             Pinpointing which parts of the input caused the failure. This
             usually takes 30–90 seconds after the eval finishes.
@@ -562,7 +562,7 @@ const ErrorLocalizationSection = ({ result }) => {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ display: "block", fontSize: "12px", mt: 0.25 }}
+            sx={{ display: "block", fontSize: "11px", mt: 0.25 }}
           >
             {errorLocalizerMessage}
           </Typography>
@@ -705,7 +705,7 @@ const JsonView = ({ data }) => {
         options={{
           readOnly: true,
           minimap: { enabled: false },
-          fontSize: 12,
+          fontSize: 11,
           fontFamily: "'Fira Code', 'JetBrains Mono', Menlo, Monaco, monospace",
           lineNumbers: "on",
           scrollBeyondLastLine: false,
@@ -752,7 +752,7 @@ const GroundTruthExamplesPanel = ({ examples }) => {
         {isEmpty && (
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "status.warning.fg" }}
           />
         )}
@@ -779,7 +779,7 @@ const GroundTruthExamplesPanel = ({ examples }) => {
           {isEmpty ? (
             <Typography
               variant="caption"
-              sx={{ color: "text.secondary", fontSize: "12px" }}
+              sx={{ color: "text.secondary", fontSize: "11px" }}
             >
               None of the rows in your ground truth dataset were similar enough
               to this input to be retrieved. The eval ran without calibration
@@ -812,7 +812,7 @@ const GroundTruthField = ({ label, value, modality }) => {
   if (modality === "image") {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-        <Typography variant="caption" component="div" sx={{ fontSize: "12px" }}>
+        <Typography variant="caption" component="div" sx={{ fontSize: "11px" }}>
           <GroundTruthFieldLabel>{label}</GroundTruthFieldLabel>
         </Typography>
         <Box
@@ -836,7 +836,7 @@ const GroundTruthField = ({ label, value, modality }) => {
   if (modality === "audio") {
     return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-        <Typography variant="caption" component="div" sx={{ fontSize: "12px" }}>
+        <Typography variant="caption" component="div" sx={{ fontSize: "11px" }}>
           <GroundTruthFieldLabel>{label}</GroundTruthFieldLabel>
         </Typography>
         <InlineAudio src={value} />
@@ -847,7 +847,7 @@ const GroundTruthField = ({ label, value, modality }) => {
     <Typography
       variant="caption"
       component="div"
-      sx={{ fontSize: "12px", wordBreak: "break-word", lineHeight: 1.5 }}
+      sx={{ fontSize: "11px", wordBreak: "break-word", lineHeight: 1.5 }}
     >
       <GroundTruthFieldLabel>{label}</GroundTruthFieldLabel>
       {String(value)}
@@ -892,7 +892,7 @@ const GroundTruthExampleCard = ({ index, entry }) => {
         variant="caption"
         sx={{
           fontWeight: 600,
-          fontSize: "12px",
+          fontSize: "11px",
           color: "text.primary",
           mb: 0.25,
         }}

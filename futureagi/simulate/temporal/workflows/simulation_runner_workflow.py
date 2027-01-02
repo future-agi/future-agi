@@ -21,7 +21,12 @@ from simulate.temporal.constants import (
     HOSTED_RUNNER_PARENT_SLACK_SECONDS,
     QUEUE_RUNNER,
 )
-from simulate.temporal.retry_policies import DB_RETRY_POLICY, NO_RETRY_POLICY
+from simulate.temporal.retry_policies import (
+    DB_RETRY_POLICY,
+    FINALIZE_DB_RETRY_POLICY,
+    HOSTED_RUNNER_RETRY_POLICY,
+    NO_RETRY_POLICY,
+)
 from simulate.temporal.types.hosted_runner import (
     AcquireRunnerSlotInput,
     AcquireRunnerSlotOutput,
@@ -34,6 +39,22 @@ from simulate.temporal.types.hosted_runner import (
     SimulationRunnerInput,
     SimulationRunnerOutput,
 )
+
+DURABLE_FINALIZE_PATCH = "simulation-runner-durable-finalize"
+RESUMABLE_RUNNER_PATCH = "simulation-runner-resumable-activity-v1"
+FINALIZE_SCHEDULE_TO_CLOSE_TIMEOUT = timedelta(hours=1)
+
+
+def _finalize_activity_kwargs(*, durable: bool) -> dict:
+    kwargs: dict = {
+        "start_to_close_timeout": timedelta(minutes=2),
+        "retry_policy": FINALIZE_DB_RETRY_POLICY if durable else DB_RETRY_POLICY,
+        "task_queue": QUEUE_RUNNER,
+        "result_type": str,
+    }
+    if durable:
+        kwargs["schedule_to_close_timeout"] = FINALIZE_SCHEDULE_TO_CLOSE_TIMEOUT
+    return kwargs
 
 
 def _failure_reason_from_outcome(outcome: RunHostedJobOutput) -> str | None:
@@ -61,6 +82,8 @@ class SimulationRunnerWorkflow:
     @workflow.run
     async def run(self, input: SimulationRunnerInput) -> SimulationRunnerOutput:
         admitted_job_id: str | None = None
+        completed_outcome: RunHostedJobOutput | None = None
+        use_durable_finalize = False
         try:
             job = await workflow.execute_activity(
                 "build_runner_job",
@@ -107,6 +130,10 @@ class SimulationRunnerWorkflow:
                 sdk_timeout = timedelta(seconds=HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS)
 
             use_slot_admission = workflow.patched("hosted-runner-slot-admission-v1")
+            use_resumable_runner = workflow.patched(RESUMABLE_RUNNER_PATCH)
+            runner_retry_policy = (
+                HOSTED_RUNNER_RETRY_POLICY if use_resumable_runner else NO_RETRY_POLICY
+            )
             if use_slot_admission:
                 while True:
                     wait_seconds = 2
@@ -143,10 +170,11 @@ class SimulationRunnerWorkflow:
                                 run_seconds=job.run_seconds,
                                 org_id=input.org_id,
                                 requeue_on_busy=True,
+                                job_storage_key=job.job_storage_key,
                             ),
                             start_to_close_timeout=sdk_timeout,
                             heartbeat_timeout=timedelta(seconds=60),
-                            retry_policy=NO_RETRY_POLICY,
+                            retry_policy=runner_retry_policy,
                             task_queue=QUEUE_RUNNER,
                             result_type=RunHostedJobOutput,
                         )
@@ -185,10 +213,11 @@ class SimulationRunnerWorkflow:
                         mode=job.mode,
                         job_json=job.job_json,
                         run_seconds=job.run_seconds,
+                        job_storage_key=job.job_storage_key,
                     ),
                     start_to_close_timeout=sdk_timeout,
                     heartbeat_timeout=timedelta(seconds=60),
-                    retry_policy=NO_RETRY_POLICY,
+                    retry_policy=runner_retry_policy,
                     task_queue=QUEUE_RUNNER,
                     result_type=RunHostedJobOutput,
                 )
@@ -200,8 +229,11 @@ class SimulationRunnerWorkflow:
                 outcome.phase == "completed"
                 and outcome.submission_status == "submitted"
             )
+            if completed:
+                completed_outcome = outcome
             finalize_phase = "completed" if completed else "failed"
             status_reason = None if completed else _failure_reason_from_outcome(outcome)
+            use_durable_finalize = workflow.patched(DURABLE_FINALIZE_PATCH)
 
             await workflow.execute_activity(
                 "finalize_hosted_execution",
@@ -210,10 +242,7 @@ class SimulationRunnerWorkflow:
                     job_phase=finalize_phase,
                     status_reason=status_reason,
                 ),
-                start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=DB_RETRY_POLICY,
-                task_queue=QUEUE_RUNNER,
-                result_type=str,
+                **_finalize_activity_kwargs(durable=use_durable_finalize),
             )
 
             return SimulationRunnerOutput(
@@ -240,16 +269,14 @@ class SimulationRunnerWorkflow:
                         "Failed to release hosted runner slot", exc_info=True
                     )
                 admitted_job_id = None
+            use_durable_finalize = workflow.patched(DURABLE_FINALIZE_PATCH)
             await workflow.execute_activity(
                 "finalize_hosted_execution",
                 FinalizeRunnerInput(
                     test_execution_id=input.test_execution_id,
                     job_phase="cancelled",
                 ),
-                start_to_close_timeout=timedelta(minutes=2),
-                retry_policy=DB_RETRY_POLICY,
-                task_queue=QUEUE_RUNNER,
-                result_type=str,
+                **_finalize_activity_kwargs(durable=use_durable_finalize),
             )
             return SimulationRunnerOutput(status="CANCELLED", error="cancelled")
         except Exception as exc:  # noqa: BLE001
@@ -272,6 +299,7 @@ class SimulationRunnerWorkflow:
             # Cancelling a running activity is surfaced by Temporal as an
             # ActivityError whose cause is CancelledError, not always as a
             # bare workflow CancelledError.
+            use_durable_finalize = workflow.patched(DURABLE_FINALIZE_PATCH)
             if isinstance(getattr(exc, "cause", None), CancelledError):
                 await workflow.execute_activity(
                     "finalize_hosted_execution",
@@ -279,12 +307,23 @@ class SimulationRunnerWorkflow:
                         test_execution_id=input.test_execution_id,
                         job_phase="cancelled",
                     ),
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_RUNNER,
-                    result_type=str,
+                    **_finalize_activity_kwargs(durable=use_durable_finalize),
                 )
                 return SimulationRunnerOutput(status="CANCELLED", error="cancelled")
+            if use_durable_finalize and completed_outcome is not None:
+                # The child run already completed and submitted its results;
+                # never downgrade it to failed if only finalize errored.
+                workflow.logger.error(
+                    "SimulationRunnerWorkflow finalize failed after "
+                    f"completed run: {exc}"
+                )
+                return SimulationRunnerOutput(
+                    status="COMPLETED",
+                    job_phase=completed_outcome.phase,
+                    submission_status=completed_outcome.submission_status,
+                    report_hash=completed_outcome.report_hash,
+                    error=str(exc),
+                )
             workflow.logger.error(f"SimulationRunnerWorkflow failed: {exc}")
             try:
                 await workflow.execute_activity(
@@ -294,10 +333,7 @@ class SimulationRunnerWorkflow:
                         job_phase="failed",
                         status_reason=_failure_reason_from_exception(exc),
                     ),
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_RUNNER,
-                    result_type=str,
+                    **_finalize_activity_kwargs(durable=use_durable_finalize),
                 )
             except Exception:  # noqa: BLE001
                 pass

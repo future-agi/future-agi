@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from simulate.constants.hosted_harness import (
+    FAILURE_DOMAIN_BY_CODE,
     SCENARIO_FAILURE_CODES,
     TRIAL_STATE_KEY,
     USER_CANCELED,
@@ -37,7 +38,8 @@ from simulate.types import (
 )
 
 _SCENARIO_DOMAINS = frozenset({"simulator", "environment"})
-_ENDED_FAILURE_CODES = SCENARIO_FAILURE_CODES | frozenset({"check_broken"})
+# Every code the shared map settles a domain for is a scenario's own ending, whatever domain its row stored.
+_ENDED_FAILURE_CODES = SCENARIO_FAILURE_CODES | frozenset(FAILURE_DOMAIN_BY_CODE)
 
 # A worker's end when the trial stopped it before it returned; one that returned or never ran has none.
 CUT_SHORT_STATES: frozenset[WorkerState] = frozenset(

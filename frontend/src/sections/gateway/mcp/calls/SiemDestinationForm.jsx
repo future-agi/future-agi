@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -7,9 +8,10 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { GATEWAY_MONO } from "../../utils/fonts";
+import CopyField from "../components/CopyField";
 import { apiErrorMessage } from "../api";
 import { siemWrites, useSiemWrite } from "../hooks/useSiemExport";
 import { SIEM_KINDS, SIEM_STREAMS } from "./siemOptions";
@@ -136,6 +138,7 @@ export default function SiemDestinationForm({
         </TextField>
       )}
       <TextField
+        {...replayBlockProps()}
         label={
           hec
             ? "HEC URL"
@@ -184,7 +187,7 @@ export default function SiemDestinationForm({
           sx={FIELD_SX}
           helperText={
             editing
-              ? "Leave blank to keep the current token. Enter a token to test a connection or replace it."
+              ? "Leave blank to keep the current token. Enter a token to change the URL, test a connection or replace it."
               : "Write-only. Encrypted at rest and never shown again."
           }
         />
@@ -207,21 +210,23 @@ export default function SiemDestinationForm({
             value={form.authValue}
             onChange={set("authValue")}
             helperText={
-              editing ? "Leave blank to keep the current value." : "Write-only."
+              destination?.has_secret
+                ? "Leave blank to keep the current value. Enter it again to change the URL."
+                : "Write-only."
             }
             sx={{ ...FIELD_SX, flex: "2 1 220px" }}
           />
         </Box>
       )}
       {write.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(write.error, "The destination was not saved.")}
-        </Typography>
+        </Alert>
       )}
       {probe.isError && (
-        <Typography typography="s2" color="error.main" role="alert">
+        <Alert severity="error">
           {apiErrorMessage(probe.error, "The connection test failed.")}
-        </Typography>
+        </Alert>
       )}
       {connection && (
         <Typography typography="s2" role="status">
@@ -270,19 +275,14 @@ export default function SiemDestinationForm({
         isLoading={write.isPending}
       />
       {created?.signing_secret && (
-        <Box
-          sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}
-        >
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
           <Typography
             typography="s2"
             color="text.secondary"
           >{`Signing secret for ${created.name}. Copy it now: it is not shown again.`}</Typography>
-          <Typography
-            typography="s2"
-            sx={{ fontFamily: GATEWAY_MONO, overflowWrap: "anywhere" }}
-          >
-            {created.signing_secret}
-          </Typography>
+          <Box {...replayBlockProps()}>
+            <CopyField value={created.signing_secret} label="signing secret" />
+          </Box>
         </Box>
       )}
     </Box>

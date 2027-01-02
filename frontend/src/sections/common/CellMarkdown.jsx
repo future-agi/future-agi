@@ -195,8 +195,10 @@ const preprocessMarkdown = (text) => {
     .replace(/(?:^|\s)--\s(.+?)(?=(?:\s--|\s-\s|$))/g, "\n  - $1") // Format dashes as bullets
     .replace(/(?:^|\s)-\s(.+?)(?=(?:\s--|\s-\s|$))/g, "\n- $1") // Format hyphens as bullets
     .replace(/^(\d+)\.\s+/gm, "$1. ") // Preserve ordered list numbering (e.g., "1. ", "2. ")
-    .replace(/^[`"'""'']+/, "") // Remove leading quotes
-    .replace(/[`"'""'']+$/, "") // Remove trailing quotes
+    // Only a pair of unescaped double quotes can wrap the entire answer.
+    .replace(/^"((?:[^"\\]|\\.)*)"$/s, "$1")
+    .replace(/^[`']+/, "")
+    .replace(/[`']+$/, "")
     .replace(/^\s+/, "") // Remove leading whitespace
     .replace(/^```[\w]*\n?/, "") // Remove opening code fence
     .replace(/\n?```$/, "") // Remove closing code fence
@@ -207,6 +209,7 @@ const preprocessMarkdown = (text) => {
 
 const CellMarkdown = ({
   text,
+  preserveText = false,
   fontSize = 14,
   spacing = 8,
   headingSizes = {
@@ -219,6 +222,8 @@ const CellMarkdown = ({
     code: 12,
   },
 }) => {
+  const storedText = typeof text === "string" ? text : "";
+  const source = preserveText ? storedText : preprocessMarkdown(text);
   return (
     <MarkdownContainer
       fontSize={fontSize}
@@ -229,7 +234,7 @@ const CellMarkdown = ({
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, customSanitizeSchema]]}
       >
-        {preprocessMarkdown(text)}
+        {source}
       </Markdown>
     </MarkdownContainer>
   );
@@ -237,6 +242,8 @@ const CellMarkdown = ({
 
 CellMarkdown.propTypes = {
   text: PropTypes.string,
+  // Render stored text as written (conversation turns): skip preprocessMarkdown.
+  preserveText: PropTypes.bool,
   fontSize: PropTypes.number,
   spacing: PropTypes.number,
   headingSizes: PropTypes.shape({

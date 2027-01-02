@@ -7,8 +7,15 @@ from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models import Case, F, IntegerField, Max, When
+from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
+from model_hub.utils.prompt_config import (
+    TEMPLATE_FORMAT_JINJA2,
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
 from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
@@ -20,33 +27,45 @@ class ServiceError:
     code: str = "ERROR"
 
 
-def get_next_version_number(template_id, organization_id):
-    """Get the next version number atomically to prevent race conditions.
+def _version_number():
+    """The number of a version named "v" plus a number; NULL for any other name.
 
-    Uses database-level locking to ensure uniqueness.
-    Gets the latest created version and increments its number.
+    At most nine digits, so that the number always fits an integer.
+    """
+    return Case(
+        When(
+            template_version__regex=r"^v[0-9]{1,9}$",
+            then=Cast(Substr("template_version", 2), IntegerField()),
+        ),
+        default=None,
+        output_field=IntegerField(),
+    )
+
+
+def order_by_version_number(versions, *first):
+    """Highest number first, then the versions with other names, newest first.
+
+    ``first`` are orderings that come before the number.
+    """
+    return versions.annotate(version_number=_version_number()).order_by(
+        *first, F("version_number").desc(nulls_last=True), "-created_at"
+    )
+
+
+def get_next_version_number(template_id, organization_id):
+    """One more than the prompt's highest version number.
+
+    Versions with other names do not count. Two callers can get the same
+    number: the unique (prompt, version name) refuses the second insert.
     """
     from model_hub.models.run_prompt import PromptVersion
 
-    with transaction.atomic():
-        latest_version = (
-            PromptVersion.objects.filter(
-                original_template_id=template_id,
-                original_template__organization_id=organization_id,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-
-        if latest_version:
-            try:
-                current_version_num = int(latest_version.template_version.lstrip("v"))
-                return current_version_num + 1
-            except (ValueError, AttributeError):
-                return 1
-        else:
-            return 1
+    highest = PromptVersion.objects.filter(
+        original_template_id=template_id,
+        original_template__organization_id=organization_id,
+        deleted=False,
+    ).aggregate(highest=Max(_version_number()))["highest"]
+    return (highest or 0) + 1
 
 
 def _normalize_message_content(messages):
@@ -127,14 +146,13 @@ def _extract_variables(prompt_config):
     if not prompt_config or not isinstance(prompt_config, list):
         return list(variables)
 
-    # Determine template_format from the first config entry
+    # Determine template_format from the first config entry, preferring the
+    # current run_prompt_config key over the legacy configuration key.
     template_format = None
     if prompt_config:
-        template_format = (
-            prompt_config[0].get("configuration", {}).get("template_format")
-        )
+        template_format = resolve_prompt_template_format(prompt_config[0])
 
-    use_jinja = template_format in ("jinja", "jinja2")
+    use_jinja = canonical_template_format(template_format) == TEMPLATE_FORMAT_JINJA2
 
     for cfg in prompt_config:
         messages = cfg.get("messages", [])
@@ -373,6 +391,34 @@ def create_prompt_version(
         "is_draft": version.is_draft,
         "variable_names": variable_names,
     }
+
+
+def agents_using_prompt(template: Any, workspace: Any = None) -> list[dict[str, str]]:
+    """The Playground agents with a step that uses this prompt, by name.
+
+    Like the agent list, only agents of the prompt's organization and of the
+    given workspace (else the prompt's own) are named.
+    """
+    from agent_playground.models.prompt_template_node import PromptTemplateNode
+
+    workspace_id = getattr(workspace, "pk", None) or template.workspace_id
+    agents = (
+        PromptTemplateNode.no_workspace_objects.filter(
+            prompt_template=template,
+            node__deleted=False,
+            node__graph_version__deleted=False,
+            node__graph_version__graph__deleted=False,
+            node__graph_version__graph__is_template=False,
+            node__graph_version__graph__organization_id=template.organization_id,
+            node__graph_version__graph__workspace_id=workspace_id,
+        )
+        .order_by("node__graph_version__graph__name", "node__graph_version__graph_id")
+        .values_list(
+            "node__graph_version__graph_id", "node__graph_version__graph__name"
+        )
+        .distinct()
+    )
+    return [{"id": str(pk), "name": name} for pk, name in agents]
 
 
 def delete_prompt_template(template: Any, now: datetime | None = None) -> datetime:

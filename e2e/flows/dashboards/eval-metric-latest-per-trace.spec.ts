@@ -192,14 +192,21 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     const bySpanId = byKey<{ id: string }>(row => row.id);
     const expectedSpans = TRACE_KEYS.flatMap(key => [{ id: traces[key].spanIds[0], first: '', second: '' },
       { id: traces[key].spanIds[1], first: FIRST[key], second: SECOND[key] }]).sort(bySpanId);
-    await expect.poll(async () => (await probe.ch<{ id: string; first: string; second: string }>(
-      `SELECT id, attrs_string[{a:String}] AS first, attrs_string[{b:String}] AS second
-         FROM spans FINAL WHERE trace_id IN ({t1:String},{t2:String})`, { ...traceParams, a: MAPPED[0], b: MAPPED[1] }))
-      .sort(bySpanId), POLL.SPAN_VISIBLE).toEqual(expectedSpans);
-    const projects = await probe.ch<{ project_id: string }>(
-      'SELECT DISTINCT toString(project_id) AS project_id FROM spans FINAL WHERE trace_id IN ({t1:String},{t2:String})', traceParams);
-    expect(projects).toHaveLength(1);
-    const projectId = projects[0].project_id;
+    // The collector creates the project row while it handles the send. project_id leads the spans
+    // sorting key: with it the FINAL read covers this project, not every project's spans.
+    let projectId = '';
+    await expect.poll(async () => {
+      if (!projectId) {
+        const projects = await probe.pg<{ id: string }>(
+          'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2', [projectName, actor.organizationId]);
+        if (projects.length !== 1) return [];
+        projectId = projects[0].id;
+      }
+      return (await probe.ch<{ id: string; first: string; second: string }>(
+        `SELECT id, attrs_string[{a:String}] AS first, attrs_string[{b:String}] AS second
+           FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id IN ({t1:String},{t2:String})`,
+        { ...traceParams, p: projectId, a: MAPPED[0], b: MAPPED[1] })).sort(bySpanId);
+    }, POLL.SPAN_VISIBLE).toEqual(expectedSpans);
     // The widget counts a result only for a live curated trace (query_builders/dashboard.py
     // _visible_trace_keys); the collector writes that row after the spans. The UUID column is
     // selected as is: under the server's prefer_column_name_to_alias=0 an alias named `id` would
@@ -345,9 +352,9 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
       const at = Number(BigInt(row.created_us) / 1000n);
       expect(at >= from && at < to, `ledger row at ${iso(at)} inside [${result.time_range.start}, ${result.time_range.end})`).toBe(true);
     }
-    // _generate_time_buckets: from the window start's minute through its end, one per minute.
+    // _generate_time_buckets: from the window start's minute, end exclusive, one per minute.
     const buckets: number[] = [];
-    for (let bucket = Math.floor(from / MINUTE_MS) * MINUTE_MS; bucket <= to; bucket += MINUTE_MS) buckets.push(bucket);
+    for (let bucket = Math.floor(from / MINUTE_MS) * MINUTE_MS; bucket < to; bucket += MINUTE_MS) buckets.push(bucket);
     expect(result.metrics.map(({ id, name, unit, aggregation }) => ({ id, name, unit, aggregation })))
       .toEqual([{ id: s.templateId, name: s.templateName, unit: '', aggregation: 'pass_rate' }]);
     const [metric] = result.metrics;
@@ -429,7 +436,7 @@ test('DASH-E2E-019: an eval pass-rate widget counts each trace once per minute, 
     }, { timeout: UI_READY });
 
     await test.step('add a widget, name it, and choose Table, 30 mins and Minute', async () => {
-      await page.getByRole('button', { name: /^add widget$/i }).first().click();
+      await page.getByTestId('empty-dashboard-custom-chart-card').click();
       await page.getByText('Untitled widget', { exact: true }).click();
       await page.getByPlaceholder('Untitled widget').fill(widgetName);
       await page.getByPlaceholder('Untitled widget').press('Enter');

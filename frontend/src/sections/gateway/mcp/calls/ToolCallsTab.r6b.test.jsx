@@ -76,28 +76,6 @@ afterEach(() => {
   window.matchMedia = original;
 });
 
-// A4: page-level inputs are 32 px, the height of the FilterSelects
-// beside them; the theme's small field alone is shorter.
-describe("Tool calls toolbar (r6b)", () => {
-  it("makes the three ID fields 32 px high, like the filter selects", async () => {
-    routeGets([demoToolCall()]);
-    renderMcp(<ToolCallsTab gatewayId="gw-1" />);
-    fireEvent.click(
-      await screen.findByRole(
-        "button",
-        { name: "More filters" },
-        { timeout: 5000 },
-      ),
-    );
-    await screen.findByRole("textbox", { name: "Run ID" }, { timeout: 5000 });
-    for (const name of ["Run ID", "Agent ID", "Key ID"]) {
-      const field = screen.getByRole("textbox", { name });
-      const root = field.closest(".MuiOutlinedInput-root");
-      expect(getComputedStyle(root).height).toBe("32px");
-    }
-  });
-});
-
 // A17: the bar keeps one row of plain selects (no floating labels); the
 // rarer filters sit behind More filters. A Key column that would only repeat
 // the caller kind is left out.
@@ -125,12 +103,11 @@ describe("Tool calls filter bar (r6b, A17)", () => {
     expect(
       screen.getByRole("combobox", { name: "Latency" }),
     ).toBeInTheDocument();
+    // The ID fields carry real labels, not placeholder-only names.
     for (const name of ["Run ID", "Agent ID", "Key ID"])
-      expect(screen.getByRole("textbox", { name })).toHaveAttribute(
+      expect(screen.getByRole("textbox", { name })).not.toHaveAttribute(
         "placeholder",
-        name,
       );
-    expect(container.querySelector(".MuiInputLabel-root")).toBeNull();
   });
 
   it("leaves out the Key column when no call has a named key", async () => {

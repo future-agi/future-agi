@@ -250,6 +250,13 @@ def main(env=None, github=GitHub, argv=()):
     else:
         title, line = "Queue runner pool", f"pool={pool}"
         print(f"::notice title={title}::{pool}: {reason}")
+        summary = env.get("GITHUB_STEP_SUMMARY")
+        if summary and pool == HOSTED:
+            try:
+                with open(summary, "a", encoding="utf-8") as handle:
+                    handle.write(f"- **{title}:** `{pool}` — {reason}\n")
+            except OSError as exc:
+                print(f"::warning title={title}::could not write the summary ({type(exc).__name__})")
     output = env.get("GITHUB_OUTPUT")
     if output:
         try:

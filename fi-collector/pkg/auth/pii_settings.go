@@ -82,9 +82,11 @@ func (s PIIState) String() string {
 
 // PIIReading carries the last successful setting for Fresh, Stale and
 // RefreshFailed. Age is measured from the start of the successful statement.
-// Deleted is set only after a successful lookup found no live project.
+// Deleted is set only after a successful lookup found no live project. HideIO
+// is set only with Enabled: the project's redaction mode is hide_io.
 type PIIReading struct {
 	Enabled bool
+	HideIO  bool
 	Deleted bool
 	State   PIIState
 	Age     time.Duration
@@ -104,6 +106,7 @@ var _ piiSettingsReader = (*PGResolver)(nil)
 // piiSetting is one project's entry in piiStore.
 type piiSetting struct {
 	enabled     bool
+	hideIO      bool // only with enabled
 	known       bool
 	deleted     bool
 	hidden      bool
@@ -128,6 +131,8 @@ func (s piiSetting) reading(now time.Time, maxAge time.Duration) PIIReading {
 		return PIIReading{State: PIINeverRead}
 	}
 	r := PIIReading{Enabled: s.known && s.enabled, Age: now.Sub(s.readAt)}
+	// The last known mode applies as long as the last known on setting does.
+	r.HideIO = r.Enabled && s.hideIO
 	switch {
 	case !s.known:
 		r.State, r.Deleted = PIINeverRead, s.deleted
@@ -204,6 +209,7 @@ func (s *piiStore) put(id string, read PIIRead, readAt time.Time) bool {
 		e.lastUsed = readAt
 	}
 	e.enabled, e.known, e.readAt = read.Known && read.Enabled, read.Known, readAt
+	e.hideIO = e.enabled && read.HideIO
 	e.deleted = !read.Known && !read.Hidden
 	e.hidden = e.hidden || read.Hidden
 	return true

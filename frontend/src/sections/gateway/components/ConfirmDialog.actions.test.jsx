@@ -26,11 +26,11 @@ describe("ConfirmDialog destructive confirm shape", () => {
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
 
-  it("renders Cancel as a bordered secondary button left of the red action", () => {
-    render(<ConfirmDialog {...props()} />);
+  it("renders Cancel as a ghost button left of the red action", () => {
+    render(<ConfirmDialog {...props()} confirmColor="error" />);
     const cancel = screen.getByRole("button", { name: "Cancel" });
     const confirm = screen.getByRole("button", { name: "Delete webhook" });
-    expect(cancel).toHaveClass("MuiButton-outlined");
+    expect(cancel).toHaveClass("MuiButton-text");
     expect(confirm).toHaveClass("MuiButton-containedError");
     // Cancel comes first in the actions row, so it sits on the left.
     expect(

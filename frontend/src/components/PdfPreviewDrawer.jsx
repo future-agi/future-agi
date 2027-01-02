@@ -1,5 +1,12 @@
 import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
-import { Box, Drawer, Typography, IconButton, Stack } from "@mui/material";
+import {
+  Box,
+  Button,
+  Drawer,
+  Typography,
+  IconButton,
+  Stack,
+} from "@mui/material";
 import Section from "src/components/section";
 import { LoadingScreen } from "src/components/loading-screen";
 import React, { useState, useEffect, useRef } from "react";
@@ -11,12 +18,33 @@ import SvgColor from "./svg-color";
 import logger from "src/utils/logger";
 import { replayBlockProps } from "src/utils/replay-block";
 import { notePreviewedDocument } from "src/utils/replay-link-events";
+import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
 import {
   COVERED_DRAWER_SX,
   useDrawerCovered,
 } from "src/hooks/use-drawer-stack";
 import { getFileIcon } from "src/sections/knowledge-base/sheet-view/icons";
 import { errorMessages } from "./common";
+
+const TEXT_PREVIEW_TYPES = new Set(["txt", "text", "md"]);
+const IMAGE_PREVIEW_TYPES = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "svg",
+  "bmp",
+]);
+
+const saveFile = (href, name) => {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name || "download";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
 
 const PdfPreviewDrawer = () => {
   const [loading, setLoading] = useState(true);
@@ -31,7 +59,8 @@ const PdfPreviewDrawer = () => {
 
   const isOpen = Boolean(openPdfPreviewDrawer);
   const covered = useDrawerCovered(isOpen);
-  const fileUrl = openPdfPreviewDrawer?.url;
+  // Everything below loads, saves or opens this address, never the raw one.
+  const fileUrl = safeDocumentUrl(openPdfPreviewDrawer?.url);
   const name = openPdfPreviewDrawer?.name;
   const type = openPdfPreviewDrawer?.type;
   const isPublic = openPdfPreviewDrawer?.isPublic;
@@ -44,20 +73,22 @@ const PdfPreviewDrawer = () => {
   useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
+    if (!fileUrl) return;
+    // The browser already holds a blob: document, so it is saved directly. It
+    // has the app's origin, so it is never opened as a page.
+    if (fileUrl.startsWith("blob:")) {
+      saveFile(fileUrl, name);
+      return;
+    }
     try {
       const response = await fetch(fileUrl);
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = name || "download";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      saveFile(url, name);
       window.URL.revokeObjectURL(url);
     } catch (error) {
       logger.error("Download failed:", error);
-      window.open(fileUrl, "_blank");
+      window.open(fileUrl, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -76,9 +107,12 @@ const PdfPreviewDrawer = () => {
     setLoading(true);
     setError(null);
 
-    if (type?.toLowerCase() === "txt" || type?.toLowerCase() === "text") {
+    const lowerType = type?.toLowerCase();
+    if (TEXT_PREVIEW_TYPES.has(lowerType)) {
       fetchedUrlsRef.current = fileUrl;
-      fetchTextContent();
+      fetchTextContent(fileUrl);
+    } else if (IMAGE_PREVIEW_TYPES.has(lowerType)) {
+      // Wait for image onLoad / onError to clear loading state.
     } else {
       setLoading(false);
     }
@@ -91,9 +125,9 @@ const PdfPreviewDrawer = () => {
     };
   }, []);
 
-  const fetchTextContent = async () => {
+  const fetchTextContent = async (targetUrl) => {
     try {
-      const response = await fetch(fileUrl);
+      const response = await fetch(targetUrl);
       if (!response.ok) {
         setError(errorMessages.notAccessible);
         setLoading(false);
@@ -132,6 +166,7 @@ const PdfPreviewDrawer = () => {
 
       case "txt":
       case "text":
+      case "md":
         return (
           <Box
             sx={{
@@ -151,7 +186,7 @@ const PdfPreviewDrawer = () => {
                 p: 4,
                 bgcolor: "background.paper",
                 fontFamily: "monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 lineHeight: 1.8,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
@@ -165,9 +200,62 @@ const PdfPreviewDrawer = () => {
 
       case "doc":
       case "docx":
-        if (!isPublic) {
-          setError(errorMessages.notAccessible);
-          return null;
+      case "rtf":
+        if (!isPublic || fileUrl.startsWith("blob:") || lowerType === "rtf") {
+          return (
+            <Box
+              sx={{
+                height: "100%",
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                backgroundColor: "background.neutral",
+                p: 3,
+              }}
+            >
+              <Section
+                variant="panel"
+                sx={{
+                  p: 4,
+                  maxWidth: 480,
+                  width: "100%",
+                  textAlign: "center",
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Box sx={{ mb: 2.5, display: "flex", justifyContent: "center" }}>
+                  <Box
+                    component="img"
+                    src={getFileIcon(lowerType, "docx")}
+                    alt="Document icon"
+                    sx={{ width: 64, height: 64 }}
+                  />
+                </Box>
+                <Typography variant="m3" fontWeight={600} sx={{ mb: 1 }}>
+                  Preview unavailable for this file type
+                </Typography>
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ mb: 3 }}
+                >
+                  Word and rich-text documents (.doc, .docx, .rtf) are kept off
+                  external viewers to protect your files. Download the document
+                  to view it locally.
+                </Typography>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={handleCustomDownload}
+                  startIcon={
+                    <Iconify icon="solar:download-minimalistic-linear" />
+                  }
+                >
+                  Download file
+                </Button>
+              </Section>
+            </Box>
+          );
         }
 
         return (
@@ -193,6 +281,48 @@ const PdfPreviewDrawer = () => {
               }}
             />
           </div>
+        );
+
+      case "png":
+      case "jpg":
+      case "jpeg":
+      case "webp":
+      case "gif":
+      case "svg":
+      case "bmp":
+        return (
+          <Box
+            sx={{
+              height: "100%",
+              width: "100%",
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              backgroundColor: "background.neutral",
+              p: 2,
+              overflow: "auto",
+            }}
+          >
+            <Box
+              component="img"
+              {...replayBlockProps()}
+              src={fileUrl}
+              alt={name || "Image preview"}
+              sx={{
+                maxWidth: "100%",
+                maxHeight: "100%",
+                objectFit: "contain",
+                borderRadius: 1,
+                boxShadow: (theme) =>
+                  theme.customShadows?.z24 || theme.shadows[24],
+              }}
+              onLoad={() => setLoading(false)}
+              onError={() => {
+                setLoading(false);
+                setError("Failed to load image");
+              }}
+            />
+          </Box>
         );
 
       default:
@@ -249,7 +379,7 @@ const PdfPreviewDrawer = () => {
                 width: "20px",
               }}
               alt="document icon"
-              src={getFileIcon(type, "pdf")}
+              src={getFileIcon(type?.toLowerCase())}
             />
             <Typography
               variant="m3"
@@ -267,13 +397,14 @@ const PdfPreviewDrawer = () => {
             <IconButton
               size="small"
               onClick={handleCustomDownload}
+              disabled={!fileUrl}
               title="Download file"
             >
               <SvgColor
                 src="/assets/icons/action_buttons/ic_download.svg"
                 sx={{
-                  width: 20,
-                  height: 20,
+                  width: 18,
+                  height: 18,
                   color: "text.primary",
                 }}
               />

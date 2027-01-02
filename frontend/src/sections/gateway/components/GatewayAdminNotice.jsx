@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import SvgColor from "src/components/svg-color";
@@ -66,11 +67,10 @@ function CopyRequestButton() {
   return (
     <>
       <Button
-        variant="text"
-        color="primary"
+        variant="outlined"
         size="small"
         onClick={copy}
-        sx={{ alignSelf: "flex-start", px: 0.5, minWidth: 0 }}
+        sx={{ alignSelf: "flex-start" }}
       >
         {copied ? "Request copied" : "Copy request for an Owner or Admin"}
       </Button>
@@ -80,27 +80,17 @@ function CopyRequestButton() {
           : ""}
       </Box>
       {manualText && (
-        <Box
-          component="textarea"
-          ref={textRef}
-          readOnly
-          rows={3}
+        <TextField
+          label="Request for an Owner or Admin (copy it by hand)"
           value={manualText}
-          aria-label="Request for an Owner or Admin (copy it by hand)"
-          data-testid="gateway-admin-request-text"
-          sx={{
-            width: "100%",
-            maxWidth: 560,
-            resize: "vertical",
-            p: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: 1,
-            bgcolor: "background.paper",
-            color: "text.primary",
-            typography: "s2",
-            fontFamily: "inherit",
-          }}
+          size="small"
+          fullWidth
+          multiline
+          rows={3}
+          inputRef={textRef}
+          InputProps={{ readOnly: true }}
+          inputProps={{ "data-testid": "gateway-admin-request-text" }}
+          sx={{ maxWidth: 560 }}
         />
       )}
     </>
@@ -119,7 +109,12 @@ function CopyRequestButton() {
 // server's cause and next step instead, whatever role the page had loaded:
 // the role may have changed under the page. Plain text, never markup. The
 // request to copy stays, since asking an Owner or Admin is still the step.
-export default function GatewayAdminNotice({ error = null }) {
+//
+// `text` replaces the sentence on a page where a Member changes some things.
+export default function GatewayAdminNotice({
+  error = null,
+  text = GATEWAY_ADMIN_NOTICE,
+}) {
   const { orgLevel } = useOrganization();
   const refusal = gatewayAdminRefusal(error);
   if (
@@ -138,8 +133,8 @@ export default function GatewayAdminNotice({ error = null }) {
         src="/assets/icons/ic_info.svg"
         aria-hidden
         sx={{
-          width: 16,
-          height: 16,
+          width: 14,
+          height: 14,
           flexShrink: 0,
           mt: "2px",
           color: "text.secondary",
@@ -156,7 +151,7 @@ export default function GatewayAdminNotice({ error = null }) {
         }}
       >
         <Typography component="p" typography="s2" color="text.secondary">
-          {refusal ? refusal.text : GATEWAY_ADMIN_NOTICE}
+          {refusal ? refusal.text : text}
         </Typography>
         <CopyRequestButton />
       </Box>
@@ -166,4 +161,5 @@ export default function GatewayAdminNotice({ error = null }) {
 
 GatewayAdminNotice.propTypes = {
   error: PropTypes.object,
+  text: PropTypes.string,
 };

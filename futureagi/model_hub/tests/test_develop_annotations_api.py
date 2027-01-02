@@ -9,6 +9,7 @@ Tests cover:
 """
 
 import uuid
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,7 +25,8 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models import AIModel, AnnotationTask
 from model_hub.models.choices import (
     AnnotationTypeChoices,
@@ -34,6 +36,8 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     restored_workspace_context,
     set_workspace_context,
@@ -80,7 +84,7 @@ def workspace(db, organization, user):
         user=user,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,
@@ -231,6 +235,56 @@ def annotation(db, organization, workspace, dataset, user, annotation_label):
     annotation.assigned_users.add(user)
     annotation.labels.add(annotation_label)
     return annotation
+
+
+@contextmanager
+def _annotation_delete_client(user, organization, workspace, org_level, ws_level=None):
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        role=Level.LEVEL_TO_ORG_STRING.get(org_level, OrganizationRoles.MEMBER),
+        level=org_level,
+        is_active=True,
+    )
+    if ws_level is not None:
+        WorkspaceMembership.no_workspace_objects.create(
+            user=user,
+            workspace=workspace,
+            role=Level.to_ws_role(ws_level),
+            level=ws_level,
+            is_active=True,
+            organization_membership=org_membership,
+        )
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(workspace)
+    try:
+        yield client
+    finally:
+        client.stop_workspace_injection()
+
+
+def _add_generated_annotation_data(annotation, annotation_label, row):
+    generated_column = Column.objects.create(
+        name="Delete authorization column",
+        dataset=annotation.dataset,
+        data_type=DataTypeChoices.FLOAT.value,
+        source=SourceChoices.ANNOTATION_LABEL.value,
+        source_id=f"{annotation.id}-sourceid-{annotation_label.id}",
+    )
+    annotation.columns.add(generated_column)
+    dataset = annotation.dataset
+    dataset.column_order = [*dataset.column_order, str(generated_column.id)]
+    dataset.column_config[str(generated_column.id)] = {"is_visible": True}
+    dataset.save(update_fields=["column_order", "column_config"])
+    generated_cell = Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=generated_column,
+        value=None,
+        feedback_info={"annotation": {"annotation_id": str(annotation.id)}},
+    )
+    return generated_column, generated_cell
 
 
 # ==================== AnnotationsLabelsViewSet Tests ====================
@@ -695,6 +749,237 @@ class TestAnnotationsViewSet:
         response = auth_client.delete(f"/model-hub/annotations/{annotation.id}/")
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_unrelated_workspace_member_cannot_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.deleted is False
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_workspace_viewer_cannot_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.VIEWER,
+            ws_level=Level.WORKSPACE_VIEWER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.deleted is False
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_assigned_annotator_can_delete_annotation(
+        self, annotation, annotation_label, row, other_user, organization, workspace
+    ):
+        annotation.assigned_users.add(other_user)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
+    def test_workspace_admin_can_delete_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_ADMIN,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
+    def test_org_admin_can_delete_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.ADMIN,
+        ) as client:
+            response = client.delete(f"/model-hub/annotations/{annotation.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.deleted is True
+
+    def test_unassigned_member_cannot_self_assign_to_delete_annotation(
+        self, annotation, user, other_user, organization, workspace
+    ):
+        url = f"/model-hub/annotations/{annotation.id}/"
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            update_response = client.patch(
+                url, {"assigned_users": [str(other_user.id)]}, format="json"
+            )
+            delete_response = client.delete(url)
+
+        assert update_response.status_code == status.HTTP_403_FORBIDDEN
+        assert delete_response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+        assert set(annotation.assigned_users.values_list("id", flat=True)) == {user.id}
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    @pytest.mark.parametrize(
+        ("org_level", "ws_level"),
+        [
+            (Level.MEMBER, Level.WORKSPACE_MEMBER),
+            (Level.VIEWER, Level.WORKSPACE_VIEWER),
+        ],
+    )
+    def test_unassigned_caller_cannot_update_annotation(
+        self,
+        annotation,
+        annotation_label,
+        row,
+        user,
+        other_user,
+        organization,
+        workspace,
+        org_level,
+        ws_level,
+        method,
+    ):
+        column, cell = _add_generated_annotation_data(annotation, annotation_label, row)
+        dataset = annotation.dataset
+        original_order = list(dataset.column_order)
+        original_config = dict(dataset.column_config)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=org_level,
+            ws_level=ws_level,
+        ) as client:
+            response = getattr(client, method)(
+                f"/model-hub/annotations/{annotation.id}/",
+                {
+                    "name": "Refused Annotation Name",
+                    "dataset": str(dataset.id),
+                    "assigned_users": [str(user.id)],
+                    "labels": [],
+                    "responses": 1,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        column.refresh_from_db()
+        cell.refresh_from_db()
+        dataset.refresh_from_db()
+        assert annotation.name == "Test Annotation"
+        assert list(annotation.labels.values_list("id", flat=True)) == [
+            annotation_label.id
+        ]
+        assert column.deleted is False
+        assert cell.deleted is False
+        assert dataset.column_order == original_order
+        assert dataset.column_config == original_config
+
+    def test_assigned_annotator_can_update_annotation(
+        self, annotation, other_user, organization, workspace
+    ):
+        annotation.assigned_users.add(other_user)
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.patch(
+                f"/model-hub/annotations/{annotation.id}/",
+                {"name": "Renamed By Assignee"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        annotation.refresh_from_db()
+        assert annotation.name == "Renamed By Assignee"
+
+    @pytest.mark.parametrize(
+        ("org_level", "ws_level"),
+        [
+            (Level.MEMBER, Level.WORKSPACE_ADMIN),
+            (Level.ADMIN, None),
+        ],
+    )
+    def test_unassigned_admin_can_reassign_annotation(
+        self, annotation, other_user, organization, workspace, org_level, ws_level
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=org_level,
+            ws_level=ws_level,
+        ) as client:
+            response = client.patch(
+                f"/model-hub/annotations/{annotation.id}/",
+                {"assigned_users": [str(other_user.id)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert set(annotation.assigned_users.values_list("id", flat=True)) == {
+            other_user.id
+        }
+
     def test_bulk_destroy_annotations(self, auth_client, annotation):
         """Test bulk deleting annotations."""
         payload = {"annotation_ids": [str(annotation.id)]}
@@ -710,6 +995,65 @@ class TestAnnotationsViewSet:
             "deleted_count"
         )
         assert deleted_count == 1
+
+    def test_bulk_destroy_all_refused(
+        self, annotation, other_user, organization, workspace
+    ):
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.post(
+                "/model-hub/annotations/bulk_destroy/",
+                {"annotation_ids": [str(annotation.id)]},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+
+    def test_bulk_destroy_mixed_authorization(
+        self, annotation, annotation_label, other_user, organization, workspace
+    ):
+        assigned_annotation = Annotations.objects.create(
+            name="Assigned bulk annotation",
+            organization=organization,
+            workspace=workspace,
+            dataset=annotation.dataset,
+            responses=1,
+        )
+        assigned_annotation.assigned_users.add(other_user)
+        assigned_annotation.labels.add(annotation_label)
+
+        with _annotation_delete_client(
+            other_user,
+            organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        ) as client:
+            response = client.post(
+                "/model-hub/annotations/bulk_destroy/",
+                {
+                    "annotation_ids": [
+                        str(annotation.id),
+                        str(assigned_annotation.id),
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_count"] == 1
+        annotation.refresh_from_db()
+        assigned_annotation.refresh_from_db()
+        assert annotation.deleted is False
+        assert assigned_annotation.deleted is True
 
     def test_bulk_destroy_empty_ids(self, auth_client):
         """Test bulk destroy with empty ids list."""
@@ -1038,6 +1382,263 @@ class TestAnnotationsViewSetActions:
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @staticmethod
+    def _second_annotator_client(other_user, organization, workspace):
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        org_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            workspace=workspace,
+            defaults={
+                "role": "workspace_member",
+                "level": Level.MEMBER,
+                "is_active": True,
+                "organization_membership": org_mem,
+            },
+        )
+        client = APIClient()
+        client.force_authenticate(user=other_user)
+        return client
+
+    @staticmethod
+    def _create_multi_response_task(
+        auth_client, dataset, annotation_label, user, other_user
+    ):
+        create_resp = auth_client.post(
+            "/model-hub/annotations/",
+            {
+                "name": "Multi-response task",
+                "dataset": str(dataset.id),
+                "labels": [{"id": str(annotation_label.id), "required": False}],
+                "responses": 2,
+                "assigned_users": [str(user.id), str(other_user.id)],
+                "static_fields": [],
+                "response_fields": [],
+            },
+            format="json",
+        )
+        assert create_resp.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ), create_resp.content
+        task = Annotations.objects.filter(
+            dataset=dataset, name="Multi-response task"
+        ).latest("created_at")
+        source_id = f"{task.id}-sourceid-{annotation_label.id}"
+        cols = list(
+            Column.objects.filter(source_id=source_id, dataset=dataset).order_by(
+                "created_at"
+            )
+        )
+        assert len(cols) == 2
+        return task, cols
+
+    @staticmethod
+    def _label_entry(response):
+        payload = response.json()
+        result = payload.get("result", payload)
+        data = result.get("data", result)
+        return data["label"][0]
+
+    def test_annotate_row_returns_own_column_on_revisit(
+        self, auth_client, dataset, row, annotation_label, user, other_user
+    ):
+        task, (col0, _col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        first = auth_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}"
+        )
+        assert first.status_code == status.HTTP_200_OK
+        first_label = self._label_entry(first)
+        assert str(first_label["column_id"]) == str(col0.id)
+
+        save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 5,
+                        "column_id": str(col0.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert save.status_code == status.HTTP_200_OK, save.content
+
+        revisit = auth_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}"
+        )
+        assert revisit.status_code == status.HTTP_200_OK
+        revisit_label = self._label_entry(revisit)
+        assert str(revisit_label["column_id"]) == str(col0.id)
+        assert float(revisit_label["cell_value"]) == 5.0
+
+    def test_update_cells_redirects_second_response_to_own_column(
+        self, auth_client, dataset, row, annotation_label, user, other_user
+    ):
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        first_save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 5,
+                        "column_id": str(col0.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert first_save.status_code == status.HTTP_200_OK
+
+        # Posting against col1 must redirect into the user's own slot (col0).
+        second_save = auth_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 7,
+                        "column_id": str(col1.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert second_save.status_code == status.HTTP_200_OK
+
+        c0 = Cell.objects.get(dataset=dataset, row=row, column=col0, deleted=False)
+        assert str(c0.value) == "7"
+        assert c0.feedback_info["annotation"]["user_id"] == str(user.id)
+        c1 = Cell.objects.filter(
+            dataset=dataset, row=row, column=col1, deleted=False
+        ).first()
+        assert c1 is None or (
+            not c1.value
+            and not (c1.feedback_info or {}).get("annotation", {}).get("user_id")
+        )
+
+    def test_second_annotator_gets_free_slot_after_first_revisits(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        row,
+        annotation_label,
+        user,
+        other_user,
+    ):
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        for val in (5, 7):
+            resp = auth_client.post(
+                f"/model-hub/annotations/{task.id}/update_cells/",
+                {
+                    "label_values": [
+                        {
+                            "row_id": str(row.id),
+                            "label_id": str(annotation_label.id),
+                            "value": val,
+                            "column_id": str(col0.id),
+                        }
+                    ]
+                },
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK
+
+        other_client = self._second_annotator_client(
+            other_user, organization, workspace
+        )
+        other_get = other_client.get(
+            f"/model-hub/annotations/{task.id}/annotate_row/?row_order={row.order}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert other_get.status_code == status.HTTP_200_OK
+        other_label = self._label_entry(other_get)
+        assert other_label["can_annotate"] is True
+        assert str(other_label["column_id"]) == str(col1.id)
+
+        other_save = other_client.post(
+            f"/model-hub/annotations/{task.id}/update_cells/",
+            {
+                "label_values": [
+                    {
+                        "row_id": str(row.id),
+                        "label_id": str(annotation_label.id),
+                        "value": 9,
+                        "column_id": str(col1.id),
+                    }
+                ]
+            },
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert other_save.status_code == status.HTTP_200_OK
+
+        c0 = Cell.objects.get(dataset=dataset, row=row, column=col0, deleted=False)
+        c1 = Cell.objects.get(dataset=dataset, row=row, column=col1, deleted=False)
+        assert c0.feedback_info["annotation"]["user_id"] == str(user.id)
+        assert c1.feedback_info["annotation"]["user_id"] == str(other_user.id)
+
+    def test_allocation_prefers_earliest_owned_slot(
+        self, auth_client, workspace, dataset, row, annotation_label, user, other_user
+    ):
+        from model_hub.views.develop_annotations import AnnotationsViewSet
+
+        task, (col0, col1) = self._create_multi_response_task(
+            auth_client, dataset, annotation_label, user, other_user
+        )
+        # Insert col1 first, then col0, both owned by user.
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=col1,
+            value="later",
+            feedback_info={"annotation": {"user_id": str(user.id)}},
+        )
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=col0,
+            value="earlier",
+            feedback_info={"annotation": {"user_id": str(user.id)}},
+        )
+        view = AnnotationsViewSet()
+        view.request = SimpleNamespace(
+            user=user,
+            organization=user.organization,
+            workspace=workspace,
+            query_params={},
+        )
+        can_annotate, chosen = view.can_user_annotate(
+            task.id, row.id, annotation_label.id, user.id
+        )
+        assert can_annotate is True
+        assert chosen == col0.id
 
 
 # ==================== UserViewSet Tests ====================
@@ -1926,3 +2527,146 @@ class TestAnnotationsAuthentication:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+
+# ==================== Malformed Id Tests ====================
+
+
+@pytest.mark.django_db
+class TestMalformedIds:
+    """An id that is not a UUID is answered with 404 (path) or 400 (query). A
+    well-formed annotation id that names no reachable annotation is a 404."""
+
+    MALFORMED = "not-a-uuid"
+
+    # Control: read and delete answer a malformed id as not found.
+    @pytest.mark.parametrize("method", ["get", "delete"])
+    def test_annotation_detail_with_malformed_id_is_not_found(
+        self, auth_client, annotation, method
+    ):
+        response = getattr(auth_client, method)(
+            f"/model-hub/annotations/{self.MALFORMED}/"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.deleted is False
+
+    @pytest.mark.parametrize("method", ["put", "patch"])
+    def test_annotation_update_with_malformed_id_is_not_found(
+        self, auth_client, annotation, method
+    ):
+        response = getattr(auth_client, method)(
+            f"/model-hub/annotations/{self.MALFORMED}/",
+            {"name": "Renamed Through A Malformed Id"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.name != "Renamed Through A Malformed Id"
+
+    @pytest.mark.parametrize("action", ["reset_annotations", "update_cells"])
+    def test_annotation_action_with_malformed_id_is_not_found(
+        self, auth_client, action
+    ):
+        response = auth_client.post(
+            f"/model-hub/annotations/{self.MALFORMED}/{action}/",
+            {"row_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotate_row_with_malformed_id_is_not_found(self, auth_client):
+        response = auth_client.get(
+            f"/model-hub/annotations/{self.MALFORMED}/annotate_row/?row_order=0"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotation_update_with_unknown_id_is_not_found(
+        self, auth_client, annotation
+    ):
+        response = auth_client.put(
+            f"/model-hub/annotations/{uuid.uuid4()}/",
+            {"name": "Renamed Through An Unknown Id"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        annotation.refresh_from_db()
+        assert annotation.name != "Renamed Through An Unknown Id"
+
+    def test_update_cells_with_unknown_id_is_not_found(self, auth_client):
+        payload = {
+            "response_field_values": [
+                {
+                    "row_id": str(uuid.uuid4()),
+                    "column_id": str(uuid.uuid4()),
+                    "value": "unused",
+                }
+            ]
+        }
+        response = auth_client.post(
+            f"/model-hub/annotations/{uuid.uuid4()}/update_cells/",
+            payload,
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_reset_annotations_with_unknown_id_is_not_found(self, auth_client):
+        response = auth_client.post(
+            f"/model-hub/annotations/{uuid.uuid4()}/reset_annotations/",
+            {"row_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotate_row_with_unknown_id_is_not_found(self, auth_client):
+        response = auth_client.get(
+            f"/model-hub/annotations/{uuid.uuid4()}/annotate_row/?row_order=0"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_annotation_list_with_malformed_dataset_is_a_bad_request(
+        self, auth_client, annotation
+    ):
+        response = auth_client.get(f"/model-hub/annotations/?dataset={self.MALFORMED}")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_annotation_list_with_well_formed_dataset_still_lists(
+        self, auth_client, annotation, dataset
+    ):
+        response = auth_client.get(f"/model-hub/annotations/?dataset={dataset.id}")
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_users_of_malformed_organization_id_are_not_found(self, auth_client):
+        response = auth_client.get(f"/model-hub/organizations/{self.MALFORMED}/users/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_user_detail_under_malformed_organization_id_is_not_found(
+        self, auth_client, user
+    ):
+        response = auth_client.get(
+            f"/model-hub/organizations/{self.MALFORMED}/users/{user.id}/"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_user_queryset_accepts_a_uuid_organization_id(
+        self, organization, workspace, user
+    ):
+        from model_hub.views.develop_annotations import UserViewSet
+
+        view = UserViewSet()
+        view.kwargs = {"organization_id": organization.id}
+        view.request = SimpleNamespace(query_params={}, workspace=workspace, user=user)
+
+        assert user.id in set(view.get_queryset().values_list("id", flat=True))

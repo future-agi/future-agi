@@ -158,8 +158,8 @@ export const EachSystemEvalsViewChild = ({ evaluation, onClose }) => {
           <Iconify
             icon="solar:close-linear"
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               color: "text.primary",
             }}
           />

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "airwallex"
-version: "1.0.0"
+version: "1.0.1"
 name: "Airwallex"
 description: "Check multi-currency treasury balances, international payouts, beneficiaries, and payment."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://www.airwallex.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.airwallex.com/docs/api"

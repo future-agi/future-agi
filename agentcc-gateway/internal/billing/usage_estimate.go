@@ -39,6 +39,21 @@ func CompleteUsage(reported, estimate *models.Usage) *models.Usage {
 	return &merged
 }
 
+// AddLaterOutput is reported with an estimate of the output that came after its last
+// output count, or of all the output when it has none. It does not estimate the input.
+func AddLaterOutput(reported *models.Usage, outputBytes int) *models.Usage {
+	var u models.Usage
+	if reported != nil {
+		u = *reported
+	}
+	if u.HasCompletionTokens() {
+		u.SetCompletionTokenFloor(u.CompletionTokens)
+	}
+	u.EstimateCompletionTokens((outputBytes + 3) / 4)
+	u.TotalTokens = max(u.TotalTokens, u.PromptTokens+u.CompletionTokens) // a stated total can hold more
+	return &u
+}
+
 // EstimateResponseUsage mirrors the stream estimate for a successful text or
 // tool answer without usage. No estimate replaces an explicit usage report.
 func EstimateResponseUsage(req *models.ChatCompletionRequest, resp *models.ChatCompletionResponse) *models.Usage {
@@ -69,8 +84,8 @@ func EstimateResponseUsage(req *models.ChatCompletionRequest, resp *models.ChatC
 			}
 		}
 		n += len(m.ReasoningContent)
-		for _, tc := range m.ToolCalls {
-			n += len(tc.Function.Name) + len(tc.Function.Arguments)
+		for _, call := range m.FunctionCalls() {
+			n += len(call.Name) + len(call.Arguments)
 		}
 	}
 	return EstimateUsage(req, n)

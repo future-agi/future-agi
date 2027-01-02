@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -12,8 +12,12 @@ import {
 import Iconify from "src/components/iconify";
 import BuildPhaseTable from "../BuildPhaseTable";
 import { phaseOfStep, phaseRows, stepTotal } from "../buildSteps";
-import { waitingCapacityLabel } from "../runs/runs.constants";
-import { BUILD_COPY, elapsedWords } from "./designReview.constants";
+import {
+  waitingCapacityLabel,
+  waitingCapacityTail,
+} from "../runs/runs.constants";
+import BuildElapsed from "./BuildElapsed";
+import { BUILD_COPY } from "./designReview.constants";
 
 export function Spinner() {
   return (
@@ -33,6 +37,25 @@ export function Spinner() {
   );
 }
 
+/**
+ * @typedef {object} BuildStripProps
+ * @property {string} [name]
+ * @property {import("../shell/workspaceShell.types").BuildStep | null} [step]
+ * @property {boolean} [stopping]
+ * @property {string | null} [startedAt]
+ * @property {number} [attempt] The job's attempt; a retry, automatic or Run it again, is attempt 2 and up.
+ * @property {boolean} [readsAgent]
+ * @property {string} [brief] What was asked for, when the build is a design from scratch.
+ * @property {import("src/generated/api-contracts/api.schemas").CapacityQueueApi | null} [capacityQueue]
+ * @property {() => void} [onOpenLogs]
+ * @property {string} [heldFor] The agent version whose check the build waits for; absent when it isn't held.
+ */
+
+/**
+ * The step a running build is on.
+ *
+ * @param {BuildStripProps} props
+ */
 export default function BuildStrip({
   name,
   step,
@@ -47,20 +70,12 @@ export default function BuildStrip({
 }) {
   const waitingForCapacity =
     !stopping && capacityQueue?.state === "waiting_for_capacity";
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (waitingForCapacity) return undefined;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [waitingForCapacity]);
   if (waitingForCapacity) {
     const label = waitingCapacityLabel("waiting_for_capacity", capacityQueue);
     const waitExceeded = capacityQueue?.wait_exceeded === true;
     const tail = waitExceeded
       ? "Waiting longer than expected — still in line, or stop to cancel"
-      : capacityQueue?.reason === "org_capacity"
-        ? "Starts automatically when a slot frees up"
-        : "Starts automatically when a sandbox frees up";
+      : waitingCapacityTail(capacityQueue?.reason);
     return (
       <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
         <Box
@@ -104,6 +119,7 @@ export default function BuildStrip({
             </Typography>
             {onOpenLogs && (
               <Button
+                variant="outlined"
                 size="small"
                 onClick={onOpenLogs}
                 sx={{ color: "text.primary", flexShrink: 0 }}
@@ -119,7 +135,6 @@ export default function BuildStrip({
   const phase = phaseOfStep(step);
   const started = startedAt ? Date.parse(startedAt) : NaN;
   const held = heldFor !== undefined && !stopping;
-  const retry = attempt > 1;
   return (
     <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
       <Box
@@ -173,23 +188,16 @@ export default function BuildStrip({
           <Typography
             sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
           >
-            {stopping
-              ? BUILD_COPY.stoppingAfter
-              : held
-                ? BUILD_COPY.heldAfter
-                : !Number.isFinite(started)
-                  ? retry
-                    ? BUILD_COPY.retrying(attempt)
-                    : BUILD_COPY.afterNoClock
-                  : retry
-                    ? BUILD_COPY.retryAfter(
-                        attempt,
-                        elapsedWords(now - started),
-                      )
-                    : BUILD_COPY.after(elapsedWords(now - started))}
+            <BuildTail
+              stopping={stopping}
+              held={held}
+              started={started}
+              attempt={attempt}
+            />
           </Typography>
           {onOpenLogs && (
             <Button
+              variant="outlined"
               size="small"
               onClick={onOpenLogs}
               sx={{ color: "text.primary", flexShrink: 0 }}
@@ -206,6 +214,20 @@ export default function BuildStrip({
     </Box>
   );
 }
+
+function BuildTail({ stopping, held, started, attempt }) {
+  if (stopping) return BUILD_COPY.stoppingAfter;
+  if (held) return BUILD_COPY.heldAfter;
+  if (Number.isFinite(started))
+    return <BuildElapsed since={started} attempt={attempt} />;
+  return attempt > 1 ? BUILD_COPY.retrying(attempt) : BUILD_COPY.afterNoClock;
+}
+BuildTail.propTypes = {
+  stopping: PropTypes.bool,
+  held: PropTypes.bool,
+  started: PropTypes.number,
+  attempt: PropTypes.number,
+};
 
 // A brief can run to pages, so it shows two lines until opened.
 function Brief({ text }) {
@@ -254,7 +276,7 @@ function Brief({ text }) {
           {opened ? BUILD_COPY.briefLess : BUILD_COPY.briefMore}
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={12}
+            width={11}
             sx={{
               transform: opened ? "rotate(180deg)" : "none",
               transition: (t) => t.transitions.create("transform"),
@@ -278,10 +300,8 @@ BuildStrip.propTypes = {
   }),
   stopping: PropTypes.bool,
   startedAt: PropTypes.string,
-  // The job's attempt; a retry, automatic or Run it again, is attempt 2 and up.
   attempt: PropTypes.number,
   readsAgent: PropTypes.bool,
-  // What was asked for, when the build is a design from scratch.
   brief: PropTypes.string,
   capacityQueue: PropTypes.shape({
     state: PropTypes.string,

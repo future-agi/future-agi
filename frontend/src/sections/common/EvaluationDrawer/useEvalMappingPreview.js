@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export const EVAL_MAPPING_PREVIEW = "/model-hub/eval-mapping-preview/";
@@ -26,7 +26,7 @@ export function useEvalMappingPreview({ evals, datasetId, rowId }) {
         queryKey: ["eval-mapping-preview", JSON.stringify(body)],
         queryFn: () =>
           axios
-            .post(uncontractedApiPath("/model-hub/eval-mapping-preview/"), body)
+            .post(apiPath("/model-hub/eval-mapping-preview/"), body)
             .then((response) => {
             const row = response.data.result.rows.find(
               (item) => item.row_id === rowId,

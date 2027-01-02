@@ -73,7 +73,7 @@ describe("ErrorFeedView scanning status empty states", () => {
       selectedErrorType: "",
       selectedFixLayer: "",
       selectedSource: "",
-      timeRange: "7",
+      timeRange: "30",
       page: 0,
     });
   });
@@ -179,7 +179,37 @@ describe("ErrorFeedView scanning status empty states", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows filtered empty copy instead of scanning status when only the time range is narrowed", async () => {
+  it("keeps scanning off visible for a time-only range", async () => {
+    useErrorFeedStore.setState({ timeRange: "1" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "React agent", last_30_days_vol: 929 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-1", name: "React agent", sampling_rate: 0 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning is turned off (0% sampling)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Turn on scanning" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors match your filters"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("uses window copy for active scanning in a narrowed range", async () => {
     useErrorFeedStore.setState({ timeRange: "1" });
     fetchAllObserveProjects.mockResolvedValue([
       { id: "p-1", name: "React agent", last_30_days_vol: 929 },
@@ -199,18 +229,39 @@ describe("ErrorFeedView scanning status empty states", () => {
     renderPage();
 
     expect(
-      await screen.findByText("No errors match your filters"),
+      await screen.findByText("No errors found in the last 24 hours"),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("Scanning incoming traces"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText("No errors — everything looks good!"),
+      screen.queryByText("No errors match your filters"),
     ).not.toBeInTheDocument();
-    // The scanning status is not read for a narrowed list.
-    expect(axiosGet.mock.calls.map(([url]) => url)).not.toContain(
-      "/tracer/project/p-1/",
-    );
+  });
+
+  it("uses generic copy for All time with active scanning", async () => {
+    useErrorFeedStore.setState({ timeRange: "" });
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "React agent", last_30_days_vol: 929 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: {
+            result: { id: "p-1", name: "React agent", sampling_rate: 0.2 },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("No errors found")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Scanning incoming traces"),
+    ).not.toBeInTheDocument();
   });
 
   it("derives clean state when sampling metadata is unavailable", () => {
@@ -369,5 +420,122 @@ describe("ErrorFeedView scanning status empty states", () => {
     expect(
       await screen.findByText("Scanning is turned off (0% sampling)"),
     ).toBeInTheDocument();
+  });
+
+  it("requests include_has_traces and shows scanning state when last_30_days_vol is 0", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Support bot", last_30_days_vol: 0 },
+    ]);
+    axiosGet.mockImplementation(
+      (url: string, config?: { params?: Record<string, unknown> }) => {
+        if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+        if (url === "/tracer/project/p-1/") {
+          return Promise.resolve({
+            data: {
+              result: {
+                id: "p-1",
+                name: "Support bot",
+                sampling_rate: 0.2,
+                ...(config?.params?.include_has_traces === true
+                  ? { has_traces: true }
+                  : {}),
+              },
+            },
+          });
+        }
+        return Promise.reject(new Error(`Unexpected GET ${url}`));
+      },
+    );
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning incoming traces"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).not.toBeInTheDocument();
+    const detailCall = axiosGet.mock.calls.find(
+      ([url]) => url === "/tracer/project/p-1/",
+    );
+    expect(detailCall?.[1]).toEqual(
+      expect.objectContaining({
+        params: { include_has_traces: true },
+      }),
+    );
+  });
+
+  it("requests include_has_traces and shows scanning state when last_30_days_vol is null", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "Support bot", last_30_days_vol: null },
+    ]);
+    axiosGet.mockImplementation(
+      (url: string, config?: { params?: Record<string, unknown> }) => {
+        if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+        if (url === "/tracer/project/p-1/") {
+          return Promise.resolve({
+            data: {
+              result: {
+                id: "p-1",
+                name: "Support bot",
+                sampling_rate: 0.2,
+                ...(config?.params?.include_has_traces === true
+                  ? { has_traces: true }
+                  : {}),
+              },
+            },
+          });
+        }
+        return Promise.reject(new Error(`Unexpected GET ${url}`));
+      },
+    );
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning incoming traces"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No errors — everything looks good!"),
+    ).not.toBeInTheDocument();
+    const detailCall = axiosGet.mock.calls.find(
+      ([url]) => url === "/tracer/project/p-1/",
+    );
+    expect(detailCall?.[1]).toEqual(
+      expect.objectContaining({
+        params: { include_has_traces: true },
+      }),
+    );
+  });
+
+  it("does not request include_has_traces when last_30_days_vol is already positive", async () => {
+    fetchAllObserveProjects.mockResolvedValue([
+      { id: "p-1", name: "React agent", last_30_days_vol: 929 },
+    ]);
+    axiosGet.mockImplementation((url: string) => {
+      if (url === "/tracer/feed/issues/") return Promise.resolve(emptyFeed);
+      if (url === "/tracer/project/p-1/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              id: "p-1",
+              name: "React agent",
+              sampling_rate: 0.2,
+            },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderPage();
+
+    expect(
+      await screen.findByText("Scanning incoming traces"),
+    ).toBeInTheDocument();
+    const detailCall = axiosGet.mock.calls.find(
+      ([url]) => url === "/tracer/project/p-1/",
+    );
+    expect(detailCall?.[1]?.params).toBeUndefined();
   });
 });

@@ -23,7 +23,7 @@ import {
   usePendingSave,
 } from "../hooks/usePendingSave";
 import { formatCostUpperBound } from "../utils/formatters";
-import { budgetRows, entryAction } from "./budgetLevels";
+import { budgetRows, carriedPeriod, entryAction } from "./budgetLevels";
 import {
   ALERT_PERCENT_ERROR,
   isAlertPercent,
@@ -68,7 +68,9 @@ const EMPTY_DRAFT = {
   level: "",
   limit: "",
   alertThreshold: "80",
-  onExceed: "warn",
+  // A new org budget blocks, as Org Config's Hard limit switch does by
+  // default. A stored budget loads its own action.
+  onExceed: "block",
   throttleRpm: DEFAULT_THROTTLE_RPM,
 };
 
@@ -194,22 +196,31 @@ const SetBudgetDialog = ({
     budgetRows(storedBudgets).find(
       (row) => row.group === "org" && row.inForce && row.level !== level,
     );
-  const allowance = `${formatCostUpperBound(Number(limit))} ${PERIOD_TEXT[period] || PERIOD_TEXT.monthly}`;
+  // Saved here, this budget is the one in force, and no other stored one applies.
+  const hasOtherOrgBudget =
+    level &&
+    budgetRows(storedBudgets).some(
+      (row) => row.group === "org" && row.level !== level,
+    );
+  const savedPeriod = carriedPeriod(storedBudgets, level) || period;
+  const allowance = `${formatCostUpperBound(Number(limit))} ${PERIOD_TEXT[savedPeriod] || PERIOD_TEXT.monthly}`;
   const preview =
     Number(limit) === 0
-      ? "0 means no limit for this entry. Other budgets and admission caps still apply."
+      ? hasOtherOrgBudget
+        ? "0 means that your organization has no limit. Team, user, key and tag budgets and admission caps still apply."
+        : "0 means no limit for this entry. Other budgets and admission caps still apply."
       : onExceed === "block"
         ? `With budget enforcement on, this budget rejects requests past ${allowance} with a 429 error.`
         : throttling
           ? `With budget enforcement on, past ${allowance}, this budget allows ${throttleRpm} requests a minute per gateway replica; the rest get a 429 with Retry-After.`
-          : `With budget enforcement on, this budget allows requests past ${allowance} and logs warnings. It does not block requests; other limits still apply.`;
+          : `With budget enforcement on, this budget allows requests past ${allowance} and logs warnings; other limits still apply.`;
 
   const handleSave = () => {
     if (!canSave || pending) return;
     setSaveNote("");
 
-    // saved_at tells the push which of the Organization and Hard Limit
-    // budgets was saved last: that one is enforced.
+    // saved_at is the page's "Last saved". Which of the Organization and Hard
+    // limit budgets is enforced, the server marks as it saves.
     const config = {
       limit: Number(limit),
       alert_threshold: Number(alertThreshold),
@@ -259,9 +270,7 @@ const SetBudgetDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEditMode ? "Edit budget" : "Set budget"}
-      </DialogTitle>
+      <DialogTitle>{isEditMode ? "Edit budget" : "Set budget"}</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
           <TextField
@@ -317,11 +326,13 @@ const SetBudgetDialog = ({
                 limitError
               ) : (
                 <>
-                  {`${limitHelperText(period)}. Use 0 for no limit.`}
+                  {`${limitHelperText(savedPeriod)}. Use 0 for no limit.`}
                   {budgetEditorHref && (
                     <>
                       {" "}
                       <Link
+                        color="text.link"
+                        underline="hover"
                         component={RouterLink}
                         href={budgetEditorHref}
                         target="_blank"
@@ -350,7 +361,7 @@ const SetBudgetDialog = ({
                 ? ALERT_PERCENT_ERROR
                 : alertPercent < 1
                   ? `Alerts at ${alertPercent}% of the limit, not ${percentFromFraction(alertPercent)}%.`
-                  : "80 means 80% of the limit; 0.8 means 0.8%. From that point each request's log carries a budget warning."
+                  : "80 means 80% of the limit, 0.8 means 0.8%; crossing it triggers budget.warning alerts and webhooks once per period."
             }
             inputProps={{ min: 0, max: 100, step: "any" }}
           />
@@ -396,6 +407,39 @@ const SetBudgetDialog = ({
             <Alert severity="info" aria-label="Budget preview">
               {preview}
             </Alert>
+          )}
+          {onExceed === "block" && !(limitValid && Number(limit) === 0) && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="unpriced-models-budget-note"
+            >
+              Models without a price (such as self-hosted models) count
+              conservatively under a blocking budget: each call counts as the
+              highest prior call, or the full budget limit if no priced call has
+              been recorded yet, so a single unpriced call can exhaust the
+              budget.{" "}
+              {budgetEditorHref ? (
+                <>
+                  {canEdit
+                    ? "Set prices in "
+                    : "Custom model prices are set in "}
+                  <Link
+                    color="text.link"
+                    underline="hover"
+                    component={RouterLink}
+                    href={budgetEditorHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Org config &gt; Budgets &gt; Custom pricing
+                  </Link>
+                  {canEdit ? " to count them at actual cost." : "."}
+                </>
+              ) : (
+                "Set prices in Org config > Budgets > Custom pricing to count them at actual cost."
+              )}
+            </Typography>
           )}
           {replacedBudget && (
             <Alert severity="warning">

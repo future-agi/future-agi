@@ -7,6 +7,8 @@ inside ``EvalTask.filters`` so existing task tables need no schema changes.
 from __future__ import annotations
 
 import copy
+import json
+import sys
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -273,6 +275,136 @@ def resolve_tenant_scoped_dataset(
     return dataset
 
 
+_MISSING = object()
+_MAX_INDEX_DIGITS = 18
+
+
+def _parse_non_negative_index(raw: str) -> int | None:
+    """Parse an ASCII non-negative sequence index without raising on huge integers."""
+    if not raw or not (raw.isascii() and raw.isdigit()):
+        return None
+    if len(raw) > _MAX_INDEX_DIGITS:
+        return None
+    try:
+        idx = int(raw)
+    except (ValueError, OverflowError):
+        return None
+    if idx < 0 or idx > sys.maxsize:
+        return None
+    return idx
+
+
+def _parse_nested_path_tokens(remainder: str) -> list[tuple[str, str | int]] | None:
+    """Parse a nested suffix starting with ``.`` or ``[`` into path tokens."""
+    tokens: list[tuple[str, str | int]] = []
+    pos = 0
+    length = len(remainder)
+
+    while pos < length:
+        ch = remainder[pos]
+        if ch == ".":
+            pos += 1
+            start = pos
+            while pos < length and remainder[pos] not in (".", "["):
+                pos += 1
+            segment = remainder[start:pos]
+            if not segment:
+                return None
+            tokens.append(("key", segment))
+        elif ch == "[":
+            close_idx = remainder.find("]", pos + 1)
+            if close_idx == -1:
+                return None
+            index_str = remainder[pos + 1 : close_idx]
+            idx = _parse_non_negative_index(index_str)
+            if idx is None:
+                return None
+            tokens.append(("index", idx))
+            pos = close_idx + 1
+            if pos < length and remainder[pos] not in (".", "["):
+                return None
+        else:
+            return None
+
+    return tokens if tokens else None
+
+
+def _traverse_nested_tokens(
+    root_value: Any,
+    tokens: Sequence[tuple[str, str | int]],
+) -> Any:
+    """Traverse parsed path tokens inside ``root_value``, decoding JSON strings."""
+    current: Any = root_value
+    for kind, token in tokens:
+        if isinstance(current, str):
+            stripped = current.strip()
+            if not stripped or stripped[0] not in ("{", "["):
+                return _MISSING
+            try:
+                parsed = json.loads(stripped)
+            except (ValueError, TypeError):
+                return _MISSING
+            if not isinstance(parsed, (Mapping, list)):
+                return _MISSING
+            current = parsed
+
+        if kind == "index":
+            if not isinstance(current, (list, tuple)) or not isinstance(token, int):
+                return _MISSING
+            if token < 0 or token >= len(current):
+                return _MISSING
+            current = current[token]
+        else:
+            if not isinstance(token, str):
+                return _MISSING
+            if isinstance(current, Mapping):
+                if token not in current:
+                    return _MISSING
+                current = current[token]
+            elif isinstance(current, (list, tuple)):
+                idx = _parse_non_negative_index(token)
+                if idx is None or idx >= len(current):
+                    return _MISSING
+                current = current[idx]
+            else:
+                return _MISSING
+
+    return current
+
+
+def _resolve_dataset_column_value(
+    source_values: Mapping[str, Any],
+    column_path: str,
+) -> Any:
+    """Resolve a flat column name or nested JSON path against ``source_values``."""
+    if not column_path:
+        return None
+
+    if column_path in source_values:
+        return source_values[column_path]
+
+    candidate_roots = [
+        key
+        for key in source_values
+        if key
+        and len(key) < len(column_path)
+        and column_path.startswith(key)
+        and column_path[len(key)] in (".", "[")
+    ]
+    candidate_roots.sort(key=len, reverse=True)
+
+    for root_key in candidate_roots:
+        remainder = column_path[len(root_key) :]
+        tokens = _parse_nested_path_tokens(remainder)
+        if tokens is None:
+            continue
+        resolved = _traverse_nested_tokens(source_values[root_key], tokens)
+        if resolved is not _MISSING:
+            return resolved
+
+    return None
+
+
 def map_dataset_row_inputs(
     row_values: Mapping[str, Any],
     column_mapping: Mapping[str, str] | None,
@@ -283,8 +415,8 @@ def map_dataset_row_inputs(
         return source_values
 
     mapped: dict[str, Any] = {}
-    for input_key, column_name in column_mapping.items():
-        mapped[input_key] = source_values.get(column_name)
+    for input_key, column_path in column_mapping.items():
+        mapped[input_key] = _resolve_dataset_column_value(source_values, column_path)
     return mapped
 
 
@@ -497,21 +629,18 @@ def dataset_task_progress(
     }
 
 
-def _default_row_scorer(
-    *,
-    task: Any,
-    dataset: Any,
-    row_id: str,
-    inputs: dict[str, Any],
-    raw_row: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Record a queued/dispatched evaluation payload for a dataset row."""
-    return {
-        "status": "scored",
-        "row_id": row_id,
-        "dataset_id": str(getattr(dataset, "id", "")),
-        "mapped_keys": sorted(inputs.keys()),
-    }
+def ensure_dataset_task(task: Any) -> DatasetSourceConfig:
+    """Refuse tasks that dataset scoring must not touch."""
+    from tracer.models.eval_task import RunType
+
+    config = extract_dataset_source(task)
+    if config is None:
+        raise DatasetSourceError("Evaluation task does not have a dataset source.")
+    if getattr(task, "run_type", None) == RunType.CONTINUOUS:
+        raise DatasetSourceError(
+            "A continuous Observe eval task cannot be run on a dataset."
+        )
+    return config
 
 
 def _default_persist_task(task: Any) -> None:
@@ -542,9 +671,7 @@ def score_dataset_for_task(
     - Retries previously failed rows and promotes them to scored on recovery.
     - Persists updated progress inside ``task.filters["dataset_progress"]`` (0 migrations).
     """
-    config = extract_dataset_source(task)
-    if config is None:
-        raise DatasetSourceError("Evaluation task does not have a dataset source.")
+    config = ensure_dataset_task(task)
 
     dataset = resolve_tenant_scoped_dataset(
         config.dataset_id,
@@ -562,6 +689,16 @@ def score_dataset_for_task(
         row_loader=row_loader,
     )
 
+    if scorer is None:
+        # TODO: wire the task's eval configs into a row scorer.
+        return {
+            **dataset_task_progress(task, rows=rows),
+            "newly_scored_rows": 0,
+            "newly_failed_rows": 0,
+            "skipped_existing_rows": 0,
+            "dispatched_rows": 0,
+        }
+
     filters = _filters_of(task)
     ledger = _read_ledger(filters)
     scored_set = set(ledger["scored_row_ids"])
@@ -573,7 +710,7 @@ def score_dataset_for_task(
         scored_set -= target_ids
         failed_set -= target_ids
 
-    active_scorer = scorer if scorer is not None else _default_row_scorer
+    active_scorer = scorer
     newly_scored = 0
     newly_failed = 0
     skipped_existing = 0
@@ -647,3 +784,38 @@ def score_dataset_for_task(
         "skipped_existing_rows": skipped_existing,
         "dispatched_rows": newly_scored + newly_failed,
     }
+
+
+def resolve_dataset_task_project(request: Any, project_id: str | None = None) -> Any:
+    """Resolve the workspace-scoped host Project for a dataset-backed eval task."""
+    from tfc.utils.tenant_scope import caller_organization
+    from tracer.utils.workspace_scope import request_project_queryset
+
+    organization = caller_organization(request)
+    if organization is None:
+        return None
+    qs = request_project_queryset(request, organization=organization)
+    if project_id:
+        return qs.filter(id=project_id).first()
+    return qs.order_by("created_at").first()
+
+
+def unique_eval_config_name(project: Any, name: Any) -> Any:
+    """Return a non-colliding CustomEvalConfig name within ``project``."""
+    if not isinstance(name, str) or not name.strip():
+        return name
+
+    from tracer.models.custom_eval_config import CustomEvalConfig
+
+    base = name[:240]
+    taken = set(
+        CustomEvalConfig.no_workspace_objects.filter(
+            project=project, deleted=False
+        ).values_list("name", flat=True)
+    )
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base} ({suffix})" in taken:
+        suffix += 1
+    return f"{base} ({suffix})"

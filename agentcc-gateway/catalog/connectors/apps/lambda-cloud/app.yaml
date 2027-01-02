@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lambda-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Lambda GPU Cloud"
 description: "Launch on-demand Lambda GPU Cloud H100/A100 instances, persistent filesystems, and SSH keys."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://cloud.lambdalabs.com/api/v1/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.lambdalabs.com/api/v1/docs"

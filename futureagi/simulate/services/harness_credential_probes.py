@@ -23,6 +23,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import idna
 import requests
 import structlog
+from django.conf import settings
 from google.protobuf import json_format
 
 from agentcc.services.url_safety import (
@@ -55,17 +56,155 @@ LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
 LIVEKIT_KEYS_REJECTED_MESSAGE = "LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET"
 TRANSIENT_HTTP_STATUSES = frozenset({408, 425, 429})
 SCOPE_BODY_BYTES = 4096
+_PROBE_USER_AGENT = "futureagi-preflight/1.0"
+_SAFE_ERROR_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 # The variables an SDK reads to reach the provider through a compatible gateway, first wins.
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
 GEMINI_BASE_ALIASES = ("GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL")
+# The Vercel AI SDK's Google provider has its own key and takes its base with the version in it.
+GOOGLE_GENERATIVE_AI_BASE_ALIASES = ("GOOGLE_GENERATIVE_AI_BASE_URL",)
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
-_GEMINI_MODEL_ALIASES = ("GOOGLE_GENAI_MODEL", "GEMINI_MODEL", "MODEL")
+_GEMINI_MODEL_ALIASES = (
+    "GOOGLE_GENAI_MODEL",
+    "GEMINI_MODEL",
+    "GOOGLE_GENERATIVE_AI_MODEL",
+    "GOOGLE_MODEL",
+    "ADK_MODEL",
+    "MODEL_NAME",
+    "LLM_MODEL",
+    "MODEL",
+)
 _GEMINI_MODEL_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+_GEMINI_PROVIDER_PREFIXES = ("vertex_ai/", "google/", "gemini/")
+# Linear-time, ReDoS-free patterns identifying an HTTP 403 refusal caused by a
+# key's model allowlist on a custom Gemini gateway (never provider-wide refusal
+# or generic key disablement). Gated by the live invalid-key control check
+# (HTTP 401 / API_KEY_INVALID) before ever treating a key as valid.
+_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r'\bmodel\s+(?:["\']?[^\s"\']{1,128}["\']?\s+)?'
+        r"(?:is\s+not\s+available\s+for\s+this\s+api\s+key|"
+        r"is\s+routed\s+to\s+a\s+model\s+that\s+is\s+not\s+available\s+for\s+this\s+api\s+key|"
+        r"is\s+not\s+permitted|"
+        r"is\s+not\s+allowed|"
+        r"not\s+allowed\s+for\s+this\s+(?:api\s+)?key)\b"
+    ),
+    re.compile(
+        r"\b(?:does\s+not\s+have\s+access\s+to\s+model|"
+        r"not\s+allowed\s+to\s+(?:access|use)\s+model|"
+        r"model_not_permitted)\b"
+    ),
+)
 AGENTCC_BASE_ALIASES = ("AGENTCC_BASE_URL",)
 AGENTCC_DEFAULT_HOST = "gateway.futureagi.com"
 AGENTCC_DEFAULT_BASE_URL = f"https://{AGENTCC_DEFAULT_HOST}"
+AGENTCC_REGION_BASE_URL_SETTINGS: Mapping[str, str] = {
+    "US": "AGENTCC_DEFAULT_BASE_URL_US",
+    "EU": "AGENTCC_DEFAULT_BASE_URL_EU",
+    "DEV": "AGENTCC_DEFAULT_BASE_URL_DEV",
+}
+AGENTCC_SHARED_BASE_URL_SETTINGS = (
+    "AGENTCC_DEFAULT_BASE_URL",
+    "ALK_HOSTED_AGENTCC_BASE_URL",
+    "AGENTCC_GATEWAY_PUBLIC_URL",
+    "AGENTCC_BASE_URL",
+    "FUTUREAGI_CLOUD_GATEWAY_URL",
+)
+
+
+def _text_setting(name: str) -> str:
+    return str(getattr(settings, name, "") or "").strip()
+
+
+def _normalize_agentcc_default_base_url(raw: str) -> str | None:
+    """Normalize a configured default AgentCC gateway URL or bare hostname to
+    ``scheme://host[:port][path]`` without trailing slash, or None if invalid."""
+    candidate = str(raw or "").strip()
+    if not candidate or any(char.isspace() for char in candidate) or "#" in candidate:
+        return None
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    try:
+        parsed = urlparse(candidate)
+        port = parsed.port  # raises ValueError on malformed ports
+    except ValueError:
+        return None
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if not host:
+        return None
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return urlunparse((parsed.scheme, netloc, parsed.path.rstrip("/"), "", "", ""))
+
+
+def _active_agentcc_region() -> str:
+    """Active deployment/region key (e.g. ``US``, ``EU``, ``DEV``).
+
+    ``CLOUD_DEPLOYMENT`` takes precedence over ``REGION`` so DEV deployments that
+    retain ``REGION=us`` still resolve the DEV gateway configuration.
+    """
+    return (_text_setting("CLOUD_DEPLOYMENT") or _text_setting("REGION")).upper()
+
+
+def default_agentcc_base_url() -> str:
+    """Resolve the default AgentCC gateway base URL for the active deployment/region.
+
+    The region's own setting wins, then ``AGENTCC_SHARED_BASE_URL_SETTINGS`` in order,
+    then the fallback constant. A value that is not an http(s) URL or hostname is skipped.
+    """
+    region_setting = AGENTCC_REGION_BASE_URL_SETTINGS.get(_active_agentcc_region())
+    names = (
+        *((region_setting,) if region_setting else ()),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
+    )
+    for name in names:
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
+        if normalized:
+            return normalized
+    return AGENTCC_DEFAULT_BASE_URL
+
+
+def default_agentcc_host() -> str:
+    """Hostname of the resolved default AgentCC gateway for this deployment/region."""
+    parsed = urlparse(default_agentcc_base_url())
+    return (parsed.hostname or AGENTCC_DEFAULT_HOST).strip().lower().rstrip(".")
+
+
+def agentcc_gateway_hosts() -> frozenset[str]:
+    """All configured regional/deployment AgentCC gateway hosts plus the fallback host."""
+    hosts = {AGENTCC_DEFAULT_HOST}
+    for name in (
+        *AGENTCC_REGION_BASE_URL_SETTINGS.values(),
+        *AGENTCC_SHARED_BASE_URL_SETTINGS,
+    ):
+        normalized = _normalize_agentcc_default_base_url(_text_setting(name))
+        if normalized:
+            hosts.add((urlparse(normalized).hostname or "").strip().lower().rstrip("."))
+    return frozenset(filter(None, hosts))
+
+
+def _probe_host_label(url: str) -> str:
+    """Secret-safe host (with explicit port if present) of a probed URL."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    host_display = f"[{host}]" if ":" in host else host
+    return f"{host_display}:{port}" if port is not None else host_display
 
 
 class BaseUrlRefused(ValueError):
@@ -101,20 +240,58 @@ class ProviderProbe:
     # Asked when the agent's own base answers the first check with a request error rather than a key
     # error: many provider-compatible endpoints (another vendor's OpenAI-compatible API, a gateway) serve
     # the calls the agent makes but not the model list. Only a key rejection on this call fails the key.
-    compatible_fallback: Callable[[Mapping[str, str]], ProbeRequest] | None = None
+    compatible_fallback: Callable[[Mapping[str, str]], ProbeRequest | None] | None = (
+        None
+    )
+    # Optional second fallback request tried when ``compatible_fallback`` answers HTTP 404
+    # (or HTTP 403 when ``fallback_on_forbidden_base`` is True), e.g. a Gemini gateway that
+    # routes by ``provider/model`` instead of a bare model name.
+    compatible_fallback_retry: (
+        Callable[[Mapping[str, str]], ProbeRequest | None] | None
+    ) = None
+    # Whether HTTP 404 on the compatible fallback call should be checked against an invalid
+    # key (Gemini encodes the model name in the URL path, so a gateway that authenticates the
+    # key before model lookup answers 404 for an unmapped model and 401/API_KEY_INVALID for a
+    # bad key, whereas a wrong base URL answers 404 for both).
+    fallback_not_found_control: bool = False
     # Statuses that refuse the key on the compatible fallback call when they differ from the primary
     # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
     # whereas 403 on the fallback chat call itself refuses the key).
     fallback_rejected_statuses: frozenset[int] | None = None
+    # When True and the caller configured a custom base URL, HTTP 403 on the primary
+    # model-list probe (or bare-model fallback) triggers the compatible fallback /
+    # prefixed retry unless ``rejected_reasons`` already identified a bad key. Direct
+    # provider calls (no custom base) still treat 403 as ``auth_rejected``.
+    fallback_on_forbidden_base: bool = False
+    # Statuses that count as an invalid-key refusal on the control request (defaults to
+    # ``_rejected_statuses(spec, fallback=True)`` when None). Narrowing to ``{401}`` prevents
+    # a WAF/ACL 403 on the invalid-key control from producing a false-positive pass.
+    control_rejected_statuses: frozenset[int] | None = None
     # The URL is on the agent's own server (its host checked as the URL is built):
     # the request goes to the address checked as it connects, with no proxy.
     own_server: bool = False
     # Lower-case text in a refusal's body that means the key is valid but lacks a
     # permission or scope this check's endpoint needs, not that the key is wrong.
     scope_limited_markers: tuple[str, ...] = ()
+    # Compiled patterns matched against bounded refusal error text on a custom-base
+    # fallback HTTP 403 (e.g. a model-scoped gateway key refused for the probed model).
+    # Unlike ``scope_limited_markers``, a match NEVER passes on its own: the live
+    # invalid-key control request must also be refused by ``_control_key_refused``.
+    fallback_scope_limited_patterns: tuple[re.Pattern[str], ...] = ()
+    # Non-secret env vars the probe reads as routing/model hints (e.g. Gemini model
+    # aliases) that callers filtering values for a targeted probe should retain without
+    # treating them as credential aliases that trigger probing on their own.
+    context_aliases: tuple[str, ...] = ()
+    # Alternative variable names for a single-key provider; each distinct value supplied
+    # is checked so every name an agent might read is verified.
+    alternate_aliases: tuple[str, ...] = ()
 
     def applies(self, values: Mapping[str, str]) -> bool:
-        return all(str(values.get(alias) or "").strip() for alias in self.aliases)
+        if all(str(values.get(alias) or "").strip() for alias in self.aliases):
+            return True
+        return len(self.aliases) == 1 and any(
+            str(values.get(alias) or "").strip() for alias in self.alternate_aliases
+        )
 
 
 @dataclass(frozen=True)
@@ -168,6 +345,57 @@ def _scope_limited(response: Any, markers: tuple[str, ...]) -> bool:
     return any(marker in text for marker in markers)
 
 
+def _error_body_text(response: Any) -> str:
+    """Extract bounded, lower-cased error text from a JSON or plain-text refusal body.
+
+    Prefers structured JSON error fields (which unescape JSON quotes), falling back
+    to bounded raw ``response.content`` bytes whenever JSON parsing does not yield a
+    dict with non-empty text (covering ``Mock(content=...)``, truncated 4 KiB
+    ``SsrfResponse`` bodies, and plain-text gateway errors).
+    """
+    body = _parse_json_body(response)
+    if isinstance(body, dict):
+        parts: list[str] = []
+        error = body.get("error")
+        if isinstance(error, dict):
+            for field in ("code", "message", "status"):
+                val = error.get(field)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val)
+        elif isinstance(error, str) and error.strip():
+            parts.append(error)
+        detail = body.get("detail")
+        if isinstance(detail, dict):
+            for field in ("code", "message", "status"):
+                val = detail.get(field)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val)
+        elif isinstance(detail, str) and detail.strip():
+            parts.append(detail)
+        message = body.get("message")
+        if isinstance(message, str) and message.strip():
+            parts.append(message)
+        if parts:
+            return "\n".join(parts)[:SCOPE_BODY_BYTES].lower()
+    raw = getattr(response, "content", b"")
+    if isinstance(raw, (bytes, bytearray)) and raw:
+        decoded = raw[:SCOPE_BODY_BYTES].decode("utf-8", "replace")
+        return decoded.replace('\\"', '"').lower()
+    return ""
+
+
+def _fallback_scope_limited(
+    response: Any, patterns: tuple[re.Pattern[str], ...]
+) -> bool:
+    """Whether a custom-base fallback 403 body indicates model-scope restriction."""
+    if not patterns:
+        return False
+    text = _error_body_text(response)
+    if not text:
+        return False
+    return any(pattern.search(text) is not None for pattern in patterns)
+
+
 def configured_base(
     values: Mapping[str, str], names: tuple[str, ...]
 ) -> tuple[str, str]:
@@ -179,7 +407,11 @@ def configured_base(
     return "", ""
 
 
-def _at_base(default_base: str, path: str, base_aliases: tuple[str, ...]):
+def _at_base(
+    default_base: str | Callable[[], str],
+    path: str,
+    base_aliases: tuple[str, ...],
+):
     """The probe URL, under the agent's own base when it sets one.
 
     A configured base often already ends in ``/v1``, so the version is not added twice.
@@ -188,7 +420,20 @@ def _at_base(default_base: str, path: str, base_aliases: tuple[str, ...]):
     def url(values: Mapping[str, str]) -> str:
         name, base = configured_base(values, base_aliases)
         if not name:
-            return default_base + path
+            resolved_default = (
+                default_base() if callable(default_base) else default_base
+            ).rstrip("/")
+            parsed_default = urlparse(resolved_default)
+            base_path = parsed_default.path.rstrip("/")
+            tail, _, query = path.partition("?")
+            if base_path.endswith("/v1") and tail.startswith("/v1/"):
+                tail = tail[len("/v1") :]
+            return urlunparse(
+                parsed_default._replace(
+                    path=base_path + tail,
+                    query="&".join(one for one in (parsed_default.query, query) if one),
+                )
+            )
         try:
             parsed = urlparse(base)
             parsed.port  # noqa: B018 - raises on a malformed port
@@ -246,35 +491,58 @@ def _bearer(url, alias: str, **extra_headers: str):
     return build
 
 
-def _gemini_fallback_model(values: Mapping[str, str]) -> str:
-    """Pick the model for the Gemini compatible-gateway fallback POST: prefer a Gemini
-    model name the agent already configured, else fall back to GEMINI_FALLBACK_MODEL."""
+def _gemini_fallback_models(values: Mapping[str, str]) -> tuple[str, str | None]:
+    """Return ``(bare_model, prefixed_model)`` for Gemini compatible-gateway fallback.
+
+    ``bare_model`` strips provider prefixes (Google's direct API and bare-model gateways
+    expect ``/models/gemini-...``); ``prefixed_model`` keeps a configured
+    ``provider/gemini-...`` name (e.g. ``vertex_ai/gemini-3.7-flash``) for gateways that
+    route by ``provider/model`` and answer the bare name with 404.
+    """
     for alias in _GEMINI_MODEL_ALIASES:
         raw = str(values.get(alias) or "").strip()
         if not raw:
             continue
-        for prefix in ("vertex_ai/", "google/", "gemini/", "models/"):
-            if raw.startswith(prefix):
-                raw = raw[len(prefix) :]
-        if raw.startswith("gemini-") and _GEMINI_MODEL_NAME.fullmatch(raw):
-            return raw
-    return GEMINI_FALLBACK_MODEL
+        candidate = raw[len("models/") :] if raw.startswith("models/") else raw
+        prefix = next(
+            (item for item in _GEMINI_PROVIDER_PREFIXES if candidate.startswith(item)),
+            "",
+        )
+        bare = candidate[len(prefix) :]
+        if bare.startswith("models/"):
+            bare = bare[len("models/") :]
+        if (
+            bare.startswith("gemini-")
+            and ".." not in bare
+            and _GEMINI_MODEL_NAME.fullmatch(bare)
+        ):
+            return bare, (f"{prefix}{bare}" if prefix else None)
+    return GEMINI_FALLBACK_MODEL, None
 
 
-def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
-    model = _gemini_fallback_model(values)
-    return ProbeRequest(
-        "POST",
-        _at_base(
-            GEMINI_DEFAULT_BASE_URL,
-            f"/v1beta/models/{model}:generateContent",
-            GEMINI_BASE_ALIASES,
-        )(values),
-        {
-            "x-goog-api-key": values["GEMINI_API_KEY"].strip(),
-            "Content-Type": "application/json",
-        },
-    )
+def _gemini_fallback_builder(
+    key_alias: str,
+    default_base: str,
+    path: str,
+    base_aliases: tuple[str, ...],
+    *,
+    prefixed: bool = False,
+) -> Callable[[Mapping[str, str]], ProbeRequest | None]:
+    def build(values: Mapping[str, str]) -> ProbeRequest | None:
+        bare, provider_prefixed = _gemini_fallback_models(values)
+        model = provider_prefixed if prefixed else bare
+        if not model:
+            return None
+        return ProbeRequest(
+            "POST",
+            _at_base(default_base, path.format(model=model), base_aliases)(values),
+            {
+                "x-goog-api-key": values[key_alias].strip(),
+                "Content-Type": "application/json",
+            },
+        )
+
+    return build
 
 
 def _header(url, alias: str, header: str, **extra_headers: str):
@@ -482,7 +750,60 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         base_aliases=GEMINI_BASE_ALIASES,
         # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not 401.
         rejected_reasons=frozenset({"API_KEY_INVALID"}),
-        compatible_fallback=_gemini_compatible_fallback,
+        compatible_fallback=_gemini_fallback_builder(
+            "GEMINI_API_KEY",
+            GEMINI_DEFAULT_BASE_URL,
+            "/v1beta/models/{model}:generateContent",
+            GEMINI_BASE_ALIASES,
+        ),
+        compatible_fallback_retry=_gemini_fallback_builder(
+            "GEMINI_API_KEY",
+            GEMINI_DEFAULT_BASE_URL,
+            "/v1beta/models/{model}:generateContent",
+            GEMINI_BASE_ALIASES,
+            prefixed=True,
+        ),
+        fallback_not_found_control=True,
+        fallback_on_forbidden_base=True,
+        control_rejected_statuses=frozenset({401}),
+        # Never set ``scope_limited_markers`` on Gemini rows: that branch runs without
+        # an invalid-key control and would fail open on direct-Google 403 refusals.
+        fallback_scope_limited_patterns=_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS,
+        context_aliases=_GEMINI_MODEL_ALIASES,
+    ),
+    "google_generative_ai": ProviderProbe(
+        "Gemini",
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+        _header(
+            _at_base(
+                f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+                "/models?pageSize=1",
+                GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+            ),
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            "x-goog-api-key",
+        ),
+        base_aliases=GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+        rejected_reasons=frozenset({"API_KEY_INVALID"}),
+        compatible_fallback=_gemini_fallback_builder(
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+            "/models/{model}:generateContent",
+            GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+        ),
+        compatible_fallback_retry=_gemini_fallback_builder(
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+            "/models/{model}:generateContent",
+            GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+            prefixed=True,
+        ),
+        fallback_not_found_control=True,
+        fallback_on_forbidden_base=True,
+        control_rejected_statuses=frozenset({401}),
+        # Never set ``scope_limited_markers`` on Gemini rows (see ``gemini`` above).
+        fallback_scope_limited_patterns=_GEMINI_FALLBACK_MODEL_SCOPE_PATTERNS,
+        context_aliases=_GEMINI_MODEL_ALIASES,
     ),
     "deepgram": ProviderProbe(
         "Deepgram",
@@ -517,13 +838,15 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         rejected_statuses=frozenset({401}),
         # A key limited to some endpoints, without user_read.
         scope_limited_markers=("missing_permissions",),
+        # LiveKit's ElevenLabs plugin reads ELEVEN_API_KEY; check each key supplied.
+        alternate_aliases=("ELEVEN_API_KEY",),
     ),
     "agentcc": ProviderProbe(
         "Agent Command Center",
         ("AGENTCC_API_KEY",),
         _bearer(
             _at_base(
-                AGENTCC_DEFAULT_BASE_URL,
+                default_agentcc_base_url,
                 "/v1/models",
                 AGENTCC_BASE_ALIASES,
             ),
@@ -545,12 +868,17 @@ _PROBE_PURPOSES = {
     "openai": _LLM_KEY,
     "anthropic": _LLM_KEY,
     "gemini": _LLM_KEY,
+    "google_generative_ai": _LLM_KEY,
     "agentcc": _LLM_KEY,
     "deepgram": ("{} key for speech-to-text", _ADD_IT),
     "cartesia": _TTS_KEY,
     "elevenlabs": _TTS_KEY,
 }
-_ALTERNATE_KEY_NAMES = {"ELEVEN_API_KEY": "elevenlabs"}
+_ALTERNATE_KEY_NAMES = {
+    alternate: name
+    for name, spec in PROVIDER_PROBES.items()
+    for alternate in spec.alternate_aliases
+}
 _KEY_PROBES = {
     **{alias: name for name, spec in PROVIDER_PROBES.items() for alias in spec.aliases},
     **_ALTERNATE_KEY_NAMES,
@@ -568,6 +896,12 @@ def probed_names(provider: str) -> tuple[str, ...]:
     )
 
 
+def probe_context_names(provider: str) -> tuple[str, ...]:
+    """Every env name a provider's probe reads when run, including model/routing hints."""
+    spec = PROVIDER_PROBES[provider]
+    return (*probed_names(provider), *spec.context_aliases)
+
+
 def _credential_purpose(name: str) -> tuple[str, str, str]:
     label = PROVIDER_PROBES[name].label
     purpose, missing = _PROBE_PURPOSES[name]
@@ -580,10 +914,25 @@ _EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
         "Azure OpenAI key for the agent's LLM",
         f"Azure OpenAI key for the agent's LLM {_ADD_IT}",
     ),
+    "CEREBRAS_API_KEY": (
+        "Cerebras",
+        "Cerebras key for the agent's LLM",
+        f"Cerebras key for the agent's LLM {_ADD_IT}",
+    ),
     "CO_API_KEY": (
         "Cohere",
         "Cohere key for the agent's LLM",
         f"Cohere key for the agent's LLM {_ADD_IT}",
+    ),
+    "DEEPSEEK_API_KEY": (
+        "DeepSeek",
+        "DeepSeek key for the agent's LLM",
+        f"DeepSeek key for the agent's LLM {_ADD_IT}",
+    ),
+    "FIREWORKS_API_KEY": (
+        "Fireworks",
+        "Fireworks key for the agent's LLM",
+        f"Fireworks key for the agent's LLM {_ADD_IT}",
     ),
     "GOOGLE_API_KEY": (
         "Google",
@@ -599,6 +948,31 @@ _EXTRA_MODEL_PURPOSES: dict[str, tuple[str, str, str]] = {
         "Mistral",
         "Mistral key for the agent's LLM",
         f"Mistral key for the agent's LLM {_ADD_IT}",
+    ),
+    "MOONSHOT_API_KEY": (
+        "Moonshot",
+        "Moonshot key for the agent's LLM",
+        f"Moonshot key for the agent's LLM {_ADD_IT}",
+    ),
+    "OPENROUTER_API_KEY": (
+        "OpenRouter",
+        "OpenRouter key for the agent's LLM",
+        f"OpenRouter key for the agent's LLM {_ADD_IT}",
+    ),
+    "PERPLEXITY_API_KEY": (
+        "Perplexity",
+        "Perplexity key for the agent's LLM",
+        f"Perplexity key for the agent's LLM {_ADD_IT}",
+    ),
+    "TOGETHER_API_KEY": (
+        "Together",
+        "Together key for the agent's LLM",
+        f"Together key for the agent's LLM {_ADD_IT}",
+    ),
+    "XAI_API_KEY": (
+        "xAI",
+        "xAI key for the agent's LLM",
+        f"xAI key for the agent's LLM {_ADD_IT}",
     ),
 }
 
@@ -617,7 +991,7 @@ VALIDATED_API_KEYS = frozenset(
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
     for alias, name in _KEY_PROBES.items()
-    if name in ("openai", "anthropic", "gemini", "agentcc")
+    if name in ("openai", "anthropic", "gemini", "google_generative_ai", "agentcc")
 )
 
 MODEL_PROVIDER_API_KEYS: frozenset[str] = LLM_API_KEYS | frozenset(
@@ -643,6 +1017,8 @@ def _request(
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
         headers = dict(kwargs.get("headers") or {})
+        if not any(str(k).lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = _PROBE_USER_AGENT
         body = None
         if kwargs.get("json") is not None:
             # A JSON body goes through the checked connection as bytes; nothing else is a body here.
@@ -661,6 +1037,7 @@ def _request(
             # The opt-in covers configured provider bases, not the agent's server.
             allow_private=bool(base_name) and private_provider_urls_allowed(),
             body=body,
+            read_error_body_max_bytes=SCOPE_BODY_BYTES,
         )
     except HostNotResolved as exc:
         raise requests.ConnectionError(str(exc)) from None
@@ -679,11 +1056,7 @@ def _request(
 INVALID_PROBE_KEY = "fagi-preflight-invalid-key-0000000000"
 
 
-def _fallback_call(
-    spec: ProviderProbe, values: Mapping[str, str], base_name: str
-) -> Any:
-    assert spec.compatible_fallback is not None
-    fallback = spec.compatible_fallback(values)
+def _send_fallback_request(fallback: ProbeRequest, base_name: str) -> Any:
     return _request(
         fallback.method,
         fallback.url,
@@ -695,6 +1068,38 @@ def _fallback_call(
     )
 
 
+def _fallback_call(
+    spec: ProviderProbe,
+    values: Mapping[str, str],
+    base_name: str,
+    builder: Callable[[Mapping[str, str]], ProbeRequest | None] | None = None,
+) -> Any:
+    build = builder or spec.compatible_fallback
+    assert build is not None
+    fallback = build(values)
+    assert fallback is not None
+    return _send_fallback_request(fallback, base_name)
+
+
+def _invalid_key_control_response(
+    provider: str,
+    spec: ProviderProbe,
+    values: Mapping[str, str],
+    base_name: str,
+    builder: Callable[[Mapping[str, str]], ProbeRequest | None] | None = None,
+) -> Any:
+    invalid = {**values, **dict.fromkeys(spec.aliases, INVALID_PROBE_KEY)}
+    try:
+        return _fallback_call(spec, invalid, base_name, builder=builder)
+    except Exception as exc:  # noqa: BLE001 - an unanswered control is no proof
+        logger.warning(
+            "credential_probe_control_failed",
+            provider=provider,
+            error=type(exc).__name__,
+        )
+        return None
+
+
 def _verdict_against_an_invalid_key(
     provider: str,
     spec: ProviderProbe,
@@ -703,20 +1108,14 @@ def _verdict_against_an_invalid_key(
     named: str,
     at: str,
     status: int,
+    builder: Callable[[Mapping[str, str]], ProbeRequest | None] | None = None,
 ) -> ProbeResult:
     """The real key's chat call was refused as a bad request. Passed only when the same call with a key that
     cannot be valid is refused as a key error; anything else could not tell a good key from a bad one."""
-    invalid = {**values, **dict.fromkeys(spec.aliases, INVALID_PROBE_KEY)}
-    control_resp = None
-    try:
-        control_resp = _fallback_call(spec, invalid, base_name)
-    except Exception as exc:  # noqa: BLE001 - an unanswered control is no proof
-        logger.warning(
-            "credential_probe_control_failed",
-            provider=provider,
-            error=type(exc).__name__,
-        )
-    if control_resp is not None and _key_refused(spec, control_resp, fallback=True):
+    control_resp = _invalid_key_control_response(
+        provider, spec, values, base_name, builder=builder
+    )
+    if control_resp is not None and _control_key_refused(spec, control_resp):
         return ProbeResult(
             provider,
             spec.label,
@@ -739,15 +1138,22 @@ def _verdict_against_an_invalid_key(
     )
 
 
-def _error_reasons(response: Any) -> set[str]:
+def _parse_json_body(response: Any) -> Any:
     try:
         if callable(getattr(response, "json", None)):
-            body = response.json()
-        else:
-            raw = getattr(response, "content", b"") or b""
-            body = json.loads(raw) if raw else None
+            return response.json()
+        raw = getattr(response, "content", b"") or b""
+        return (
+            json.loads(raw)
+            if isinstance(raw, (bytes, bytearray, str)) and raw
+            else None
+        )
     except (ValueError, TypeError):
-        return set()
+        return None
+
+
+def _error_reasons(response: Any) -> set[str]:
+    body = _parse_json_body(response)
     error = body.get("error") if isinstance(body, dict) else None
     details = error.get("details") if isinstance(error, dict) else None
     return {
@@ -755,6 +1161,44 @@ def _error_reasons(response: Any) -> set[str]:
         for item in (details if isinstance(details, list) else [])
         if isinstance(item, dict) and item.get("reason")
     }
+
+
+def _safe_error_diagnostics(
+    response: Any, *, submitted_values: Iterable[str] = ()
+) -> dict[str, str]:
+    """Extract secret-safe MIME type and closed-shape JSON error code/status for logs."""
+    diag: dict[str, str] = {}
+    headers = getattr(response, "headers", None)
+    if isinstance(headers, Mapping):
+        raw_ct = headers.get("content-type") or headers.get("Content-Type") or ""
+        if isinstance(raw_ct, str) and raw_ct.strip():
+            mime = raw_ct.split(";", 1)[0].strip().lower()
+            if (
+                mime
+                and len(mime) <= 64
+                and all(c.isascii() and not c.isspace() for c in mime)
+            ):
+                diag["content_type"] = mime
+    secrets = tuple(
+        s for raw in submitted_values if isinstance(raw, str) and (s := raw.strip())
+    )
+
+    def _safe_id(val: Any) -> str | None:
+        if not isinstance(val, str) or not _SAFE_ERROR_IDENTIFIER.fullmatch(val):
+            return None
+        if any(s in val or val in s for s in secrets if len(s) >= 6):
+            return None
+        return val
+
+    body = _parse_json_body(response)
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        for field in ("code", "status"):
+            if safe := _safe_id(error.get(field)):
+                diag[f"error_{field}"] = safe
+    elif safe := _safe_id(error):
+        diag["error_code"] = safe
+    return diag
 
 
 def _rejected_statuses(
@@ -765,12 +1209,27 @@ def _rejected_statuses(
     return spec.rejected_statuses
 
 
-def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) -> bool:
-    return response.status_code in _rejected_statuses(spec, fallback=fallback) or (
+def _key_refused_by_reason(spec: ProviderProbe, response: Any) -> bool:
+    return (
         response.status_code >= 400
         and bool(spec.rejected_reasons)
         and bool(spec.rejected_reasons.intersection(_error_reasons(response)))
     )
+
+
+def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) -> bool:
+    return response.status_code in _rejected_statuses(
+        spec, fallback=fallback
+    ) or _key_refused_by_reason(spec, response)
+
+
+def _control_key_refused(spec: ProviderProbe, response: Any) -> bool:
+    statuses = (
+        spec.control_rejected_statuses
+        if spec.control_rejected_statuses is not None
+        else _rejected_statuses(spec, fallback=True)
+    )
+    return response.status_code in statuses or _key_refused_by_reason(spec, response)
 
 
 def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) -> bool:
@@ -785,9 +1244,130 @@ def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) 
         return False
 
 
+def _key_groups(
+    spec: ProviderProbe, values: Mapping[str, str]
+) -> list[tuple[tuple[str, ...], str]]:
+    """Group present primary and alternate aliases by stripped key value."""
+    by_value: dict[str, list[str]] = {}
+    for alias in (*spec.aliases, *spec.alternate_aliases):
+        raw = str(values.get(alias) or "").strip()
+        if raw:
+            by_value.setdefault(raw, []).append(alias)
+    return [(tuple(aliases), value) for value, aliases in by_value.items()]
+
+
+def _values_for_primary(
+    spec: ProviderProbe, values: Mapping[str, str], value: str
+) -> dict[str, str]:
+    """Copy ``values`` with one key under ``spec.aliases[0]`` and alternates removed."""
+    scoped = {
+        key: val for key, val in values.items() if key not in spec.alternate_aliases
+    }
+    scoped[spec.aliases[0]] = value
+    return scoped
+
+
+def _relabel_result(
+    result: ProbeResult, spec: ProviderProbe, aliases: tuple[str, ...]
+) -> ProbeResult:
+    if aliases == spec.aliases or len(spec.aliases) != 1:
+        return result
+    primary = spec.aliases[0]
+    if primary not in result.aliases:
+        return result
+    remapped: list[str] = []
+    for alias in result.aliases:
+        if alias == primary:
+            remapped.extend(aliases)
+        else:
+            remapped.append(alias)
+    named = " + ".join(aliases)
+    return replace(
+        result,
+        aliases=tuple(remapped),
+        message=result.message.replace(primary, named),
+    )
+
+
+def _merge_probe_outcomes(
+    provider: str, spec: ProviderProbe, outcomes: Sequence[ProbeResult]
+) -> ProbeResult:
+    if len(outcomes) == 1:
+        return outcomes[0]
+    failed = [result for result in outcomes if not result.ok]
+    if not failed:
+        aliases = tuple(
+            dict.fromkeys(alias for result in outcomes for alias in result.aliases)
+        )
+        if any("lacks permission for this check" in r.message for r in outcomes):
+            message = "; ".join(result.message for result in outcomes)
+        else:
+            message = f"{spec.label} accepted {' and '.join(aliases)}"
+        return ProbeResult(provider, spec.label, aliases, True, message)
+    rejected = any(result.rejected for result in failed)
+    retryable = all(result.retryable for result in failed) and not rejected
+    unverified = all(result.unverified for result in failed) and not rejected
+    source = [result for result in failed if result.rejected] if rejected else failed
+    reason_code = next(
+        (
+            result.reason_code
+            for result in source
+            if not result.retryable and result.reason_code
+        ),
+        next(
+            (
+                result.reason_code
+                for result in failed
+                if not result.retryable and result.reason_code
+            ),
+            next((result.reason_code for result in failed if result.reason_code), ""),
+        ),
+    )
+    aliases = tuple(
+        dict.fromkeys(alias for result in source for alias in result.aliases)
+    )
+    message = "; ".join(dict.fromkeys(result.message for result in failed))
+    return ProbeResult(
+        provider,
+        spec.label,
+        aliases,
+        False,
+        message,
+        retryable=retryable,
+        rejected=rejected,
+        unverified=unverified,
+        reason_code=reason_code,
+    )
+
+
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
-    """Exercise one provider's credentials. Callers pass only providers that ``applies``."""
+    """Exercise one provider's credentials (callers pass providers that ``applies``).
+
+    For a provider with alternate key names, each distinct non-empty value is checked
+    once and the outcomes are combined; a shared value sends one request and names every
+    alias that holds it.
+    """
     spec = PROVIDER_PROBES[provider]
+    if spec.alternate_aliases and len(spec.aliases) == 1:
+        groups = _key_groups(spec, values)
+        if groups:
+            outcomes = [
+                _relabel_result(
+                    _probe_single(
+                        provider, spec, _values_for_primary(spec, values, value)
+                    ),
+                    spec,
+                    aliases,
+                )
+                for aliases, value in groups
+            ]
+            return _merge_probe_outcomes(provider, spec, outcomes)
+    return _probe_single(provider, spec, values)
+
+
+def _probe_single(
+    provider: str, spec: ProviderProbe, values: Mapping[str, str]
+) -> ProbeResult:
     named = " + ".join(spec.aliases)
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
@@ -876,26 +1456,49 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             reason_code="provider_error",
         )
     compatible_checked = False
+    fallback_builder: Callable[[Mapping[str, str]], ProbeRequest | None] | None = (
+        spec.compatible_fallback
+    )
     fallback_failed: str | None = None
     first_status = response.status_code
     if (
         sent_base
         and spec.compatible_fallback is not None
         and response.status_code >= 400
-        and not _key_refused(spec, response)
         and not _is_transient_status(response.status_code)
+        and (
+            not _key_refused(spec, response)
+            or (
+                spec.fallback_on_forbidden_base
+                and response.status_code == 403
+                and not _key_refused_by_reason(spec, response)
+            )
+        )
     ):
         # The base answered the model list with a request error, not a key error. Ask the call the
         # agent itself makes; an empty body is enough to learn whether the key is accepted.
         try:
             response = _fallback_call(spec, values, base_name)
             compatible_checked = True
+            if (
+                spec.compatible_fallback_retry is not None
+                and not _key_refused_by_reason(spec, response)
+                and (
+                    response.status_code == 404
+                    or (spec.fallback_on_forbidden_base and response.status_code == 403)
+                )
+            ):
+                retry_req = spec.compatible_fallback_retry(values)
+                if retry_req is not None:
+                    fallback_builder = spec.compatible_fallback_retry
+                    response = _send_fallback_request(retry_req, base_name)
         except Exception as exc:  # noqa: BLE001 - reported below, never a pass
             logger.warning(
                 "credential_probe_fallback_failed",
                 provider=provider,
                 error=type(exc).__name__,
             )
+            compatible_checked = False
             fallback_failed = type(exc).__name__
     elif response.status_code in {401, 403} and _scope_limited(
         response, spec.scope_limited_markers
@@ -920,15 +1523,73 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f" check {base_name or named}",
             reason_code="provider_error",
         )
+    if (
+        compatible_checked
+        and spec.fallback_on_forbidden_base
+        and response.status_code == 403
+        and not _key_refused_by_reason(spec, response)
+        and _fallback_scope_limited(response, spec.fallback_scope_limited_patterns)
+    ):
+        control_resp = _invalid_key_control_response(
+            provider, spec, values, base_name, builder=fallback_builder
+        )
+        if control_resp is not None and _control_key_refused(spec, control_resp):
+            logger.info(
+                "credential_probe_scope_limited",
+                provider=provider,
+                status=response.status_code,
+                **_safe_error_diagnostics(response, submitted_values=values.values()),
+            )
+            return ProbeResult(
+                provider,
+                spec.label,
+                spec.aliases,
+                True,
+                f"{spec.label}{at} recognised {named}, but the key lacks permission "
+                f"for this check (HTTP {response.status_code}); treated as valid",
+            )
+        if control_resp is None:
+            return failed(
+                base_fault,
+                f"{spec.label}{at} returned HTTP {response.status_code} for {named}, "
+                f"and the verification check could not run; check {base_name}",
+                retryable=True,
+                reason_code="unreachable",
+            )
+        if _is_transient_status(control_resp.status_code):
+            logger.warning(
+                "credential_probe_transient_status",
+                provider=provider,
+                status=control_resp.status_code,
+            )
+            return failed(
+                base_fault,
+                f"{spec.label}{at} returned HTTP {control_resp.status_code}; try again",
+                retryable=True,
+                reason_code="provider_error",
+            )
     if _key_refused(spec, response, fallback=compatible_checked):
         logger.warning(
             "credential_probe_rejected",
             provider=provider,
             status=response.status_code,
+            **_safe_error_diagnostics(response, submitted_values=values.values()),
         )
+        if provider == "agentcc":
+            probed_host = _probe_host_label(request.url)
+            host_note = f" ({probed_host})" if probed_host else ""
+            rejection_message = (
+                f"{spec.label}{at}{host_note} rejected {named} "
+                f"(HTTP {response.status_code}); set AGENTCC_BASE_URL if using a "
+                "different gateway"
+            )
+        else:
+            rejection_message = (
+                f"{spec.label}{at} rejected {named} (HTTP {response.status_code})"
+            )
         return failed(
             spec.aliases,
-            f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
+            rejection_message,
             rejected=True,
             reason_code="auth_rejected",
         )
@@ -957,8 +1618,31 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
         # The same call with a key that cannot be valid tells them apart: only a base that refuses that one
         # as a key error has said the real key was accepted.
         return _verdict_against_an_invalid_key(
-            provider, spec, values, base_name, named, at, response.status_code
+            provider,
+            spec,
+            values,
+            base_name,
+            named,
+            at,
+            response.status_code,
+            builder=fallback_builder,
         )
+    if (
+        compatible_checked
+        and spec.fallback_not_found_control
+        and response.status_code == 404
+    ):
+        control_resp = _invalid_key_control_response(
+            provider, spec, values, base_name, builder=fallback_builder
+        )
+        if control_resp is not None and _control_key_refused(spec, control_resp):
+            return ProbeResult(
+                provider,
+                spec.label,
+                spec.aliases,
+                True,
+                f"{spec.label}{at} accepted {named} (it has no model list; checked with a chat call)",
+            )
     if fallback_failed is not None:
         return failed(
             base_fault,
@@ -983,11 +1667,16 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     )
 
 
-def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
+def _probe_timed_out(
+    provider: str,
+    values: Mapping[str, str],
+    *,
+    aliases: tuple[str, ...] | None = None,
+) -> ProbeResult:
     spec = PROVIDER_PROBES[provider]
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
-    base_fault = (base_name,) if base_name else spec.aliases
+    base_fault = (base_name,) if base_name else (aliases or spec.aliases)
     logger.warning("credential_probe_timed_out", provider=provider)
     if provider == "livekit":
         message = LIVEKIT_CHECK_FAILED_MESSAGE
@@ -998,71 +1687,61 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     return ProbeResult(provider, spec.label, base_fault, False, message, retryable=True)
 
 
-def _under_alternate_names(
+def _probe_tasks(
     values: Mapping[str, str],
-) -> tuple[dict[str, str], dict[str, str]]:
-    """The values with a key given only under its alternate name (ELEVEN_API_KEY) set
-    under the name its probe reads, and which names were moved that way."""
-    moved: dict[str, str] = {}
-    values = dict(values)
-    for alternate, name in _ALTERNATE_KEY_NAMES.items():
-        aliases = PROVIDER_PROBES[name].aliases
-        if len(aliases) != 1 or str(values.get(aliases[0]) or "").strip():
-            continue
-        if str(values.get(alternate) or "").strip():
-            values[aliases[0]] = values[alternate]
-            moved[aliases[0]] = alternate
-    return values, moved
-
-
-def _named_as_given(result: ProbeResult, moved: Mapping[str, str]) -> ProbeResult:
-    if not moved.keys() & set(result.aliases):
-        return result
-    message = result.message
-    for name, alternate in moved.items():
-        message = message.replace(name, alternate)
-    return replace(
-        result,
-        aliases=tuple(moved.get(alias, alias) for alias in result.aliases),
-        message=message,
-    )
+) -> tuple[list[str], list[tuple[str, Mapping[str, str], tuple[str, ...]]]]:
+    providers: list[str] = []
+    tasks: list[tuple[str, Mapping[str, str], tuple[str, ...]]] = []
+    for name, spec in PROVIDER_PROBES.items():
+        if spec.alternate_aliases and len(spec.aliases) == 1:
+            groups = _key_groups(spec, values)
+            if not groups:
+                continue
+            providers.append(name)
+            for aliases, value in groups:
+                tasks.append((name, _values_for_primary(spec, values, value), aliases))
+        elif spec.applies(values):
+            providers.append(name)
+            tasks.append((name, values, spec.aliases))
+    return providers, tasks
 
 
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
-    """Probe every provider whose full alias set is present, concurrently within a
+    """Probe every provider whose credentials are present, concurrently within a
     bounded wall-clock budget. Order follows the registry. A key given under an
-    alternate name is probed as its provider's and reported under the name given."""
-    values, moved = _under_alternate_names(values)
-    return [_named_as_given(result, moved) for result in _probe_all(values)]
+    alternate name is probed as its provider's and reported under the name given;
+    distinct values under multiple aliases for the same provider are each probed."""
+    return _probe_all(values)
 
 
 def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
-    applicable = [
-        name for name, spec in PROVIDER_PROBES.items() if spec.applies(values)
-    ]
-    if not applicable:
+    providers, tasks = _probe_tasks(values)
+    if not tasks:
         return []
     executor = concurrent.futures.ThreadPoolExecutor(
-        max_workers=min(len(applicable), PROBE_ALL_MAX_WORKERS)
+        max_workers=min(len(tasks), PROBE_ALL_MAX_WORKERS)
     )
-    futures = {name: executor.submit(probe, name, values) for name in applicable}
+    submitted = [
+        (name, task_values, aliases, executor.submit(probe, name, task_values))
+        for name, task_values, aliases in tasks
+    ]
     done: set[concurrent.futures.Future[ProbeResult]] = set()
     all_done = False
     try:
         done, not_done = concurrent.futures.wait(
-            futures.values(), timeout=PROBE_ALL_BUDGET_SECONDS
+            [future for _, _, _, future in submitted],
+            timeout=PROBE_ALL_BUDGET_SECONDS,
         )
         all_done = not not_done
     finally:
         executor.shutdown(wait=all_done, cancel_futures=True)
-    results: list[ProbeResult] = []
-    for name in applicable:
-        future = futures[name]
+    by_provider: dict[str, list[ProbeResult]] = {name: [] for name in providers}
+    for name, task_values, aliases, future in submitted:
+        spec = PROVIDER_PROBES[name]
         if future in done:
             try:
-                results.append(future.result())
+                outcome = _relabel_result(future.result(), spec, aliases)
             except Exception as exc:  # noqa: BLE001 - never 500 preflight
-                spec = PROVIDER_PROBES[name]
                 logger.warning(
                     "credential_probe_could_not_run",
                     provider=name,
@@ -1072,14 +1751,16 @@ def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
                 if name != "livekit":
                     message = (
                         f"{spec.label} check could not run ({type(exc).__name__}); "
-                        f"check {' + '.join(spec.aliases)}"
+                        f"check {' + '.join(aliases)}"
                     )
-                results.append(
-                    ProbeResult(name, spec.label, spec.aliases, False, message)
-                )
+                outcome = ProbeResult(name, spec.label, aliases, False, message)
         else:
-            results.append(_probe_timed_out(name, values))
-    return results
+            outcome = _probe_timed_out(name, task_values, aliases=aliases)
+        by_provider[name].append(outcome)
+    return [
+        _merge_probe_outcomes(name, PROVIDER_PROBES[name], by_provider[name])
+        for name in providers
+    ]
 
 
 def _dispatched_identities(livekit_api: Any, listing: dict[str, Any]) -> set[str]:

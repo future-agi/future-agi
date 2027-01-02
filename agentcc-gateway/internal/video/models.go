@@ -21,6 +21,9 @@ type VideoJob struct {
 	RateUSDPerMillion  float64               `json:"-" store:"rate_usd_per_million"`
 	BillingKnown       bool                  `json:"-" store:"billing_known"`
 	BillingMicros      int64                 `json:"-" store:"billing_micros"`
+	ManagedBilling     bool                  `json:"-" store:"managed_billing"`
+	ManagedHoldMicros  int64                 `json:"-" store:"managed_hold_micros"`
+	ManagedMarkupBps   int                   `json:"-" store:"managed_markup_bps"`
 	PostPluginsDone    bool                  `json:"-" store:"post_plugins_done"`
 	CopyAttempts       int                   `json:"-" store:"copy_attempts"`
 	DownloadAttempts   int                   `json:"-" store:"download_attempts"`
@@ -78,6 +81,7 @@ type VideoJob struct {
 	TariffRevision       string              `json:"-" store:"tariff_revision"`
 	SettlementState      string              `json:"-" store:"settlement_state"`
 	Reservations         []BudgetReservation `json:"-" store:"reservations_json"`
+	BudgetModel          string              `json:"-" store:"budget_model"` // BudgetReservation.BookedModel
 	Artifacts            []Artifact          `json:"-" store:"artifacts_json"`
 	DeletedAt            *time.Time          `json:"-" store:"deleted_at"`
 	IdempotencyExpiresAt time.Time           `json:"-" store:"idempotency_expires_at"`

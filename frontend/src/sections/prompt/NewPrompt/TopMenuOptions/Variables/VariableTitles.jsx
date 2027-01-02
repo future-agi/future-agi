@@ -23,7 +23,7 @@ const VariableTitles = ({ item }) => {
         },
       }}
       sx={{
-        fontSize: "16px",
+        fontSize: "14px",
         "& .MuiInputBase-input": {
           padding: 0,
         },

@@ -1,0 +1,111 @@
+{{- /*
+`python manage.py reconcile_oss_upgrade_data --phase post-rollout`: post-upgrade
+data and secret backfill after the new release workloads roll out.
+
+The `bootstrap` Job runs in `pre-upgrade`, where `default_reconcile_phase()`
+selects `expand` so older running pods are undisturbed during rolling deploys.
+Once the updated pods are live, this `post-upgrade` hook (`PostSync` in Argo
+CD, sync wave `1`) runs the `post-rollout` phase so deferred at-rest encryption
+(such as plaintext monitor delivery credentials) executes automatically in
+atomic, lock-safe batches. `--wait` (and Argo CD / Flux health gating before
+`PostSync`) starts this Job after the updated pods are ready; a plain
+`helm upgrade` without `--wait` starts post-upgrade hooks immediately after
+applying manifests.
+
+Either way pods of the earlier release may still serve or finish their work,
+and releases up to v1.68 cannot read encrypted keys. So the Job first waits
+until no pod without this release's label is left (post-upgrade-gate.yaml,
+bootstrap.waitForRollout). When that takes too long it changes nothing and
+still succeeds: a failed hook would mark the release failed, or roll it back.
+*/ -}}
+{{- $bs := .Values.bootstrap -}}
+{{- $b := .Values.backend -}}
+{{- $ctx := dict "root" . "component" "post-upgrade" -}}
+{{- $extraVolumes := $bs.extraVolumes | default $b.extraVolumes -}}
+{{- $extraVolumeMounts := $bs.extraVolumeMounts | default $b.extraVolumeMounts -}}
+{{- $component := mergeOverwrite (include "futureagi.postgres.jobEnv" . | fromYaml | default dict) (dict
+      "SERVICE_TYPE" "bootstrap"
+      "STARTUP_DB_MUTATION_MODE" "operator"
+      "NO_STARTUP_DB_MUTATIONS" "false"
+      "REGISTER_TEMPORAL_SCHEDULES" "false"
+      "FI_UPGRADE_RECONCILE_PHASE" "post-rollout") -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "futureagi.component" $ctx }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: {{ $bs.backoffLimit }}
+  activeDeadlineSeconds: {{ $bs.activeDeadlineSeconds }}
+  {{- /* 0 deletes the job as soon as it finishes; empty (or null) never. */}}
+  {{- $ttl := $bs.ttlSecondsAfterFinished }}
+  {{- if not (or (kindIs "invalid" $ttl) (eq (toString $ttl) "")) }}
+  ttlSecondsAfterFinished: {{ $ttl }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+      {{- with $bs.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "futureagi.bootstrapServiceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      securityContext:
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $b.podSecurityContext) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $b)) "indent" 6) }}
+      containers:
+        - name: post-upgrade
+          image: {{ include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) }}
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              {{- if ne (toString $bs.waitForRollout) "false" }}
+              if ! python -I - {{ max 60 (sub (int $bs.activeDeadlineSeconds) 300) }} {{ include "futureagi.rollout.service" (dict "root" . "component" "") }}
+              {{- range $c := include "futureagi.rollout.components" . | fromJsonArray }} {{ $c }}={{ include "futureagi.rollout.service" (dict "root" $ "component" $c) }}
+              {{- end }} <<'WAIT_FOR_ROLLOUT'
+              {{- .Files.Get "files/post-upgrade/wait_for_rollout.py" | trim | nindent 14 }}
+              WAIT_FOR_ROLLOUT
+              then
+                echo "WARNING: a pod of the earlier release may still run, so nothing was encrypted. API keys and credentials keep working as they are."
+                echo "The next upgrade encrypts them. To do it before, once every pod runs this release: python manage.py reconcile_oss_upgrade_data --phase post-rollout (UPGRADING.md, Post-rollout credential backfill)."
+                exit 0
+              fi
+              {{- end }}
+              python manage.py reconcile_oss_upgrade_data --phase post-rollout
+              python manage.py seal_org_api_keys --status --check
+          env:
+            {{- include "futureagi.env.python" (dict "root" . "component" $component "direct" true) | trim | nindent 12 }}
+          {{- with .Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml $bs.resources | nindent 12 }}
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+            {{- with $extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- include "futureagi.python.volumes" . | trim | nindent 8 }}
+        {{- with $extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

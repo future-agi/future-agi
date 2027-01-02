@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,17 +13,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // maxDecisionBodyBytes caps a decision body below the server-wide limit: a
 // decision is a state and some questions, never megabytes of media.
 const maxDecisionBodyBytes = 32 << 20
+
+// managedDecisionProviderLabel is the external provider label returned in
+// x-agentcc-provider, GET /v1/decisions/models, and managed decision refusal
+// messages so callers do not see the underlying managed gateway vendor.
+const managedDecisionProviderLabel = "decision_model"
 
 // decisionBodyLimit is the most a decision body may be.
 func (h *Handlers) decisionBodyLimit() int64 {
@@ -47,6 +57,10 @@ func (h *Handlers) Decisions(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFormat string) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -57,12 +71,15 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	_, hasProviderKey := r.Header[http.CanonicalHeaderKey(models.ProviderKeyHeader)]
 	providerKey := strings.TrimSpace(r.Header.Get(models.ProviderKeyHeader))
 	r.Header.Del(models.ProviderKeyHeader)
+	if providerKey != "" {
+		rc.AddLogSecrets(providerKey)
+	}
 	rc.RequestHeaders = cloneRequestHeaders(r)
 
 	limit := h.decisionBodyLimit()
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > limit {
@@ -105,7 +122,9 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	defer cancel()
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -123,6 +142,13 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteError(w, apiErr)
+		return
+	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
+	if h.idempotencyBegin(w, r, rc, body) {
 		return
 	}
 	target, err := h.resolveDecision(r.Context(), r.Header, rc, req, providerKey, hasProviderKey, orgID, orgCfg)
@@ -154,16 +180,85 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		if err := checkDecisionProviderACL(rc); err != nil {
 			return err
 		}
+		// The rules of the org of the key that calls. An internal caller's are
+		// its own key's org's: the provider key it brings names no org.
+		if !target.managed {
+			if apiErr := h.orgPolicyRefusal(rc, orgCfg, target.providerID, target.upstreamModel, target.provider); apiErr != nil {
+				return apiErr
+			}
+		}
 		// The decision the vendor gets is the one the checks left.
 		if err := rc.DecisionRequest.SetBody(view.Body()); err != nil {
 			slog.Warn("a check's rewrite of a decision could not be sent", "request_id", rc.RequestID, "error", err)
 			return errDecisionRewriteUnsent()
 		}
+
+		var attemptID string
+		if target.managed {
+			if !rc.CanRecordAttempt() {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			a := rc.AddAttempt(models.Attempt{
+				Kind:           models.AttemptPrimary,
+				Provider:       target.providerID,
+				Model:          rc.DecisionRequest.UpstreamModel,
+				CredentialType: models.CredentialManaged,
+				Outcome:        models.OutcomeError,
+				ErrorClass:     models.ErrClassUnknown,
+				ErrorOrigin:    models.OriginGateway,
+				StartedAt:      time.Now(),
+				EndpointID:     rc.Billing.EndpointID,
+				Pricing:        models.NewAttemptPricing(&rc.Billing),
+				InFlight:       true,
+			})
+			if a.AttemptID == "" {
+				return models.ErrServiceUnavailable("attempt limit reached")
+			}
+			attemptID = a.AttemptID
+			models.MarkDispatched(ctx)
+		}
+
 		resp, err := target.send(ctx, rc.DecisionRequest)
 		if err != nil {
+			if target.managed && attemptID != "" {
+				var apiErr *models.APIError
+				_ = errors.As(err, &apiErr)
+				outcome, class, origin := routing.AttemptResult(ctx, err)
+				rejected := isDecisionProviderRejected(apiErr)
+				rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Outcome = outcome
+					a.ErrorClass = class
+					a.ErrorOrigin = origin
+					if apiErr != nil {
+						a.StatusCode = apiErr.UpstreamStatus
+						if a.StatusCode == 0 {
+							a.StatusCode = apiErr.Status
+						}
+					}
+					a.ProviderRejected = rejected
+					if !rejected {
+						a.Unanswered = true
+						a.DispatchedWithoutUsage = true
+					}
+				})
+				if !rejected {
+					rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
+			}
 			return err
 		}
 		if resp == nil {
+			if target.managed && attemptID != "" {
+				rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Unanswered = true
+					a.DispatchedWithoutUsage = true
+				})
+				rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+			}
 			return models.ErrInternal("no response from provider")
 		}
 		rc.DecisionResponse = resp
@@ -171,13 +266,47 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		if rc.ResolvedModel == "" {
 			rc.ResolvedModel = rc.DecisionRequest.UpstreamModel
 		}
+		usage := resp.TokenUsage()
+		if target.managed {
+			missingUsage := false
+			if !usage.HasPromptTokens() {
+				missingUsage = true
+			} else if !usage.HasCompletionTokens() {
+				if rc.Billing.ReservePrice != nil && rc.Billing.ReservePrice.Completion == 0 {
+					// Input-only managed decision model (e.g. Jev $0 output):
+					// upstream reported input_tokens and omitted output_tokens.
+					in, zero := usage.PromptTokens, 0
+					usage = models.NewUsage(&in, &zero)
+				} else {
+					missingUsage = true
+				}
+			}
+			if attemptID != "" {
+				rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+					a.InFlight = false
+					a.LatencyMs = time.Since(a.StartedAt).Milliseconds()
+					a.Outcome = models.OutcomeSuccess
+					a.StatusCode = http.StatusOK
+					a.ErrorClass = ""
+					a.ErrorOrigin = ""
+					a.Usage = usage
+					if missingUsage {
+						a.Unanswered = true
+						a.DispatchedWithoutUsage = true
+					}
+				})
+			}
+			if missingUsage {
+				rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+			}
+		}
 		// Cost, budget, prometheus and logging read Response.Usage. The
 		// decision itself stays off the chat-shaped response. A count the
 		// vendor did not report is not marked measured (TokenUsage), so a
 		// budget never settles it as a measured zero.
 		rc.Response = &models.ChatCompletionResponse{
 			Model: rc.ResolvedModel,
-			Usage: resp.TokenUsage(),
+			Usage: usage,
 		}
 		return nil
 	}
@@ -191,10 +320,30 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		return
 	}
 
-	h.setAgentccHeaders(w, rc)
+	h.setAgentccHeadersForProvider(w, rc, target.provider)
+	if target.managed {
+		w.Header().Set("x-agentcc-provider", managedDecisionProviderLabel)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(rc.DecisionResponse.Body)
+	sendAnswer(ctx, w, rc.DecisionResponse.Body)
+}
+
+// isDecisionProviderRejected reports whether an upstream error definitively
+// rejected a managed decision before billing it, so its credit hold should be
+// voided rather than charged at hold. Transport errors, timeouts (408/504),
+// and HTTP 200 invalid-response failures return false so chargeAtHold applies.
+func isDecisionProviderRejected(apiErr *models.APIError) bool {
+	if apiErr == nil {
+		return false
+	}
+	if apiErr.ProviderRejected {
+		return true
+	}
+	return apiErr.UpstreamStatus > 0 &&
+		apiErr.UpstreamStatus != http.StatusOK &&
+		apiErr.UpstreamStatus != http.StatusRequestTimeout &&
+		apiErr.UpstreamStatus != http.StatusGatewayTimeout
 }
 
 // errDecisionRewriteUnsent refuses a decision whose rewrite by a check
@@ -211,23 +360,38 @@ func errDecisionRewriteUnsent() *models.APIError {
 // checkDecisionProviderACL enforces a key's allowed providers. The auth plugin
 // records them inside the pipeline, so the check runs in the provider call.
 func checkDecisionProviderACL(rc *models.RequestContext) error {
-	if rc.Metadata["key_type"] == "internal" {
-		return nil
-	}
 	allowed, ok := rc.Metadata["auth_allowed_providers"]
-	if !ok || slices.Contains(splitCSV(allowed), rc.Provider) {
+	if !ok || authpkg.MatchesPatternCSV(allowed, rc.Provider) {
 		return nil
 	}
-	return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
+	displayProvider := rc.Provider
+	if rc.Metadata["billing_mode"] == billingManaged {
+		displayProvider = managedDecisionProviderLabel
+	}
+	return models.ErrForbidden("API key does not have access to provider: " + displayProvider)
 }
 
 // decisionModel is one entry of GET /v1/decisions/models.
 type decisionModel struct {
-	ID       string                `json:"id"`
-	Object   string                `json:"object"`
-	Provider string                `json:"provider"`
-	Format   string                `json:"format"`
-	Pricing  *decisionModelPricing `json:"pricing,omitempty"`
+	ID             string                `json:"id"`
+	Object         string                `json:"object"`
+	Provider       string                `json:"provider"`
+	Format         string                `json:"format"`
+	Pricing        *decisionModelPricing `json:"pricing,omitempty"`
+	CredentialMode string                `json:"credential_mode,omitempty"`
+	Payer          string                `json:"payer,omitempty"`
+
+	// aclProvider holds the real internal provider ID when Provider is
+	// white-labeled (e.g. managedDecisionProviderLabel) so key provider ACL
+	// filtering still evaluates the underlying provider.
+	aclProvider string
+}
+
+func (d decisionModel) aclProviderID() string {
+	if d.aclProvider != "" {
+		return d.aclProvider
+	}
+	return d.Provider
 }
 
 type decisionModelPricing struct {
@@ -254,9 +418,9 @@ func (h *Handlers) DecisionModels(w http.ResponseWriter, r *http.Request) {
 		h.peekKeyOrgID(rc)
 		key := h.lookupRequestKey(rc)
 		if orgID, orgCfg := h.resolveOrgConfig(rc); orgID != "" && orgCfg != nil && key != nil && key.KeyType != "internal" {
-			entries = h.orgDecisionModels(orgCfg)
+			entries = h.orgAndManagedDecisionModels(orgCfg)
 			entries = slices.DeleteFunc(entries, func(entry decisionModel) bool {
-				return !key.CanAccessProvider(entry.Provider) || !key.CanAccessModel(entry.ID)
+				return !key.CanAccessProvider(entry.aclProviderID()) || !key.CanAccessModel(entry.ID)
 			})
 		}
 	}

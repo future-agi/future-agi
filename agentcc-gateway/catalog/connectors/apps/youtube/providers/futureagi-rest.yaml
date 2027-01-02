@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "youtube"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -11,6 +11,7 @@ transport:
   url: "https://{connectorsHost}/youtube/mcp"
   variant: "streamable"
 hosted: true
+hostKind: "vendor_saas"
 trusted: false
 accountModes:
   - "user"
@@ -25,6 +26,19 @@ auth:
     pkce: true
     tokenBody: "form"
     clientAuth: "body"
+    extraAuthorizeParams:
+      access_type: offline
+      prompt: consent
+    refresh: { supported: true, rotates: false }
+    revocation:
+      url: https://oauth2.googleapis.com/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [preregistered]
+    clientGroup: google
+    clientSources: [org, platform]
   verify:
     tool: "search_videos"
 tools:
@@ -35,9 +49,9 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://developers.google.com/youtube/v3/docs"
-    format: "openapi-3"
-    sha256: "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
+    url: "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest"
+    format: "google-discovery"
+    sha256: "1cf22950da058572f783be1b32ccc8e5a95ae6da34d7402b0d1e8ef6d78c40d5"
     licence: "Vendor API specification at googleapis.com"
 quality:
   tier: "listed"
@@ -45,6 +59,9 @@ quality:
 lifecycle:
   status: "active"
 sources:
+  - fact: auth.oauth2.revocation.url
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: 2026-12-31
   - fact: "upstream.spec"
     url: "https://developers.google.com/youtube/v3/docs"
     fetchedAt: "2026-12-03"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "steep-app"
-version: "1.0.0"
+version: "1.0.1"
 name: "Steep"
 description: "Modern metrics-first BI connected directly to dbt and warehouse semantic layers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.steep.app"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.steep.app"

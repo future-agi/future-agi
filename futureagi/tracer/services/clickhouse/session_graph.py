@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from datetime import datetime
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from django.conf import settings
@@ -21,6 +21,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 )
 from tracer.services.clickhouse.exact_graph_reads import (
     ExactGraphReadError,
+    _effective_graph_interval,
     read_exact_session_system_graph,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
@@ -31,7 +32,12 @@ from tracer.services.clickhouse.graph_dispatch import (
     _GRAPH_SEED_PROBE_ERRORS,
     OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     _pending_graph_payload,
+    _refuse_large_topic,
     _require_rollup_result_shape,
+    _snapshot_has_current_version,
+    _snapshot_keeps_coarse_interval,
+    _without_exact_bucket_interval,
+    _without_graph_payload_version,
     degraded_graph_response,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -50,6 +56,7 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.query_builders.session_time_series import (
     SessionRollupTimeSeriesQueryBuilder,
+    rollup_scan_window,
 )
 from tracer.services.clickhouse.query_service import QueryExecutor, QueryResult
 from tracer.services.clickhouse.read_budget import (
@@ -95,8 +102,17 @@ SESSION_SYSTEM_METRICS = frozenset(
         "avg_duration",
         "avg_traces_per_session",
         "total_cost",
+        "total_traces_count",
     }
 )
+# Sessions catalog properties that graph as an existing per-session metric.
+_SESSION_CATALOG_METRIC_IDS = {"duration": "avg_duration"}
+
+
+def session_graph_metric_id(metric_id: str) -> str:
+    return _SESSION_CATALOG_METRIC_IDS.get(metric_id, metric_id)
+
+
 _SESSION_IDENTITY_ONLY_METRICS = frozenset(
     {"traffic", "session_count", "avg_traces_per_session"}
 )
@@ -123,6 +139,8 @@ _SESSION_ROLLUP_METRICS = frozenset(
 # leave the fallback time to answer. Basis: 2 M live roots - the default
 # threshold - take ~4 s on one thread at the largest tenant's measured rate.
 SESSION_GRAPH_INLINE_WALL_MS = 15_000
+SESSION_GRAPH_EXCLUSION_WALL_MS = 3_000
+SESSION_GRAPH_EXCLUSION_MAX_ROWS_TO_READ = 2_000_000
 _SESSION_GRAPH_NAMESPACE = "observe-session-system-graph"
 
 _SESSION_GRAPH_READ_CAPS = {
@@ -169,6 +187,171 @@ def _has_only_positive_window_filters(filters: list[dict[str, Any]]) -> bool:
     )
 
 
+def _tombstoned_session_ids(
+    analytics: Any,
+    project_id: str,
+    scan_start: datetime,
+    scan_end: datetime,
+    limit: int,
+) -> tuple[list[str], int]:
+    """Return sessions with a tombstoned span and no live span in the window.
+
+    Runs two bounded statements: candidate discovery over tombstoned spans,
+    then a liveness check over those candidates using the tombstone writer's
+    canonical ``_LIVE_IDENTITY``. Skips the second statement when no candidates
+    exist.
+    """
+
+    from tracer.services.attachments import session_deletion
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    read_settings = {"max_threads": settings.DASHBOARD_TRACE_READ_MAX_THREADS}
+    row_cap = (
+        {"server_rows_to_read_cap": SESSION_GRAPH_EXCLUSION_MAX_ROWS_TO_READ}
+        if getattr(analytics, "supports_server_rows_to_read_cap", False)
+        else {}
+    )
+    candidate_limit = session_deletion.EXCLUDED_SESSIONS_LIMIT
+    candidate_query = """
+        SELECT DISTINCT trace_session_id AS session_id
+        FROM spans
+        PREWHERE project_id = toUUID(%(project_id)s) AND is_deleted = 1
+          AND start_time >= %(rollup_scan_start)s AND start_time < %(rollup_scan_end)s
+        WHERE trace_session_id IS NOT NULL
+        ORDER BY session_id
+        LIMIT %(candidate_limit)s
+    """
+    candidate_result = analytics.execute_ch_query(
+        candidate_query,
+        {
+            "project_id": str(project_id),
+            "rollup_scan_start": scan_start,
+            "rollup_scan_end": scan_end,
+            "candidate_limit": candidate_limit,
+        },
+        settings=read_settings,
+        **row_cap,
+    )
+    candidates = [
+        str(row["session_id"])
+        for row in (candidate_result.data or [])
+        if row.get("session_id")
+    ]
+    if not candidates:
+        return [], 1
+
+    liveness_query = f"""
+        SELECT session_id
+        FROM (
+            SELECT argMax(tuple(trace_session_id), _version).1 AS session_id,
+                   argMax(is_deleted, _version) AS latest_is_deleted
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(rollup_scan_start)s
+              AND start_time < %(rollup_scan_end)s
+            WHERE trace_session_id IN %(candidate_ids)s
+            GROUP BY {collector_tombstones._LIVE_IDENTITY}
+        )
+        WHERE session_id IS NOT NULL
+        GROUP BY session_id
+        HAVING max(latest_is_deleted = 0) = 0
+        ORDER BY session_id
+        LIMIT %(limit)s
+    """
+    liveness_result = analytics.execute_ch_query(
+        liveness_query,
+        {
+            "project_id": str(project_id),
+            "rollup_scan_start": scan_start,
+            "rollup_scan_end": scan_end,
+            "candidate_ids": tuple(candidates),
+            "limit": int(limit),
+        },
+        settings=read_settings,
+        **row_cap,
+    )
+    dead = [
+        str(row["session_id"])
+        for row in (liveness_result.data or [])
+        if row.get("session_id")
+    ]
+    return dead, 2
+
+
+def _rollup_excluded_session_ids(
+    analytics: Any,
+    project_id: str,
+    filters: list[dict[str, Any]],
+    *,
+    deadline: ReadDeadline | None = None,
+    metric_id: str | None = None,
+) -> tuple[list[str], int]:
+    """Deleted session ids the rollup graph must leave out, plus queries run.
+
+    ``spans_per_session`` is insert-only and never subtracts a tombstoned
+    span, so a deleted session stays in it. Window-scoped tombstoned sessions
+    are placed first, followed by overlay (CH-only) and Postgres deleted
+    markers, de-duplicated and capped at ``EXCLUDED_SESSIONS_LIMIT``. Each
+    lookup fails open on its own and never fails the graph.
+    """
+
+    from tracer.services.attachments import session_deletion
+
+    excluded: list[str] = []
+    exclusion_query_count = 0
+    scan_window = rollup_scan_window(filters)
+    if scan_window is not None:
+        scan_start, scan_end = scan_window
+        exclusion_analytics: Any = analytics
+        run_tombstone_read = True
+        if deadline is not None:
+            sub_ms = min(SESSION_GRAPH_EXCLUSION_WALL_MS, deadline.remaining_ms() // 2)
+            floor_ms = settings.EXACT_GRAPH_MIN_REMAINING_MS
+            if sub_ms < floor_ms:
+                run_tombstone_read = False
+            else:
+                exclusion_analytics = WallCappedAnalytics(
+                    analytics,
+                    ReadDeadline.start(sub_ms),
+                    floor_ms=floor_ms,
+                )
+        if run_tombstone_read:
+            try:
+                tombstoned, exclusion_query_count = _tombstoned_session_ids(
+                    exclusion_analytics,
+                    project_id,
+                    scan_start,
+                    scan_end,
+                    session_deletion.EXCLUDED_SESSIONS_LIMIT,
+                )
+                excluded.extend(tombstoned)
+            except Exception as exc:  # noqa: BLE001 - optional exclusion; fail open
+                window_hours = round((scan_end - scan_start).total_seconds() / 3600, 2)
+                logger.warning(
+                    "session_rollup_tombstone_exclusion_unavailable",
+                    project_id=str(project_id),
+                    metric_id=metric_id,
+                    error_type=type(exc).__name__,
+                    window_hours=window_hours,
+                )
+
+    for recent_deleted in (
+        session_deletion.recent_deleted_overlay_session_ids,
+        session_deletion.recent_deleted_pg_session_ids,
+    ):
+        try:
+            excluded.extend(recent_deleted(project_id))
+        except Exception as exc:  # noqa: BLE001 - optional exclusion; fail open
+            logger.warning(
+                "session_rollup_deleted_sessions_unavailable",
+                project_id=str(project_id),
+                error_type=type(exc).__name__,
+            )
+    # One statement binds at most this many ids; tombstone ids take priority.
+    deduped = list(dict.fromkeys(str(sid) for sid in excluded if sid))
+    return deduped[: session_deletion.EXCLUDED_SESSIONS_LIMIT], exclusion_query_count
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: QueryExecutor,
@@ -177,6 +360,8 @@ def _fetch_rollup_system_metric_graph(
     interval: str,
     metric_id: str,
     started: float,
+    excluded_session_ids: list[str] | None = None,
+    exclusion_query_count: int = 0,
 ) -> dict[str, Any]:
     """Execute one retained-rollup statement inside the interactive deadline."""
 
@@ -185,6 +370,7 @@ def _fetch_rollup_system_metric_graph(
         filters=filters,
         interval=interval,
         metric_id=metric_id,
+        excluded_session_ids=excluded_session_ids,
     )
     query, params = builder.build()
     if (
@@ -194,7 +380,7 @@ def _fetch_rollup_system_metric_graph(
     ):
         rows: list[Any] = []
         columns: list[str] = []
-        query_count = 0
+        query_count = exclusion_query_count
     else:
         result = analytics.execute_ch_query(
             query,
@@ -214,9 +400,9 @@ def _fetch_rollup_system_metric_graph(
             columns,
             expected_columns=builder.result_columns,
         )
-        query_count = 1
+        query_count = exclusion_query_count + 1
     response = format_system_metric_graph(
-        builder.format_result(rows, columns),
+        builder.format_result(rows, columns, gaps=True),
         metric_id,
     )
     response.update(
@@ -557,6 +743,7 @@ def _aggregate_session_candidates(
         if index >= 10_000:
             raise BoundedGraphReadError("sample_limit")
         values = buckets.get(timestamp, [])
+        value: float | None
         if metric_id in {
             "tokens",
             "total_tokens",
@@ -570,11 +757,12 @@ def _aggregate_session_candidates(
         }:
             value = sum(values)
         else:
-            value = sum(values) / max(len(values), 1)
+            # The average of no session is no value.
+            value = sum(values) / len(values) if values else None
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                "value": round(value, 9),
+                "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic.get(timestamp, 0),
             }
         )
@@ -724,7 +912,9 @@ def _session_graph_root_estimate(
             timeout_ms=_GRAPH_SEED_ESTIMATE_QUERY_MS,
             # Index analysis parallelises over parts; the estimate reads no
             # column data (the raw graph's seed estimate uses the same budget).
-            settings={"max_threads": settings.DASHBOARD_TRACE_READ_MAX_THREADS},
+            settings={
+                "max_threads": cast(Any, settings).DASHBOARD_TRACE_READ_MAX_THREADS
+            },
             server_execution_cap_ms=_GRAPH_SEED_ESTIMATE_QUERY_MS,
         )
     except _GRAPH_SEED_PROBE_ERRORS as exc:
@@ -835,7 +1025,7 @@ def _inline_session_latency_graph(
     if _inline_failed_recently(identity):
         logger.info("session_graph_inline_skipped_after_failure")
         return None
-    floor_ms = int(settings.EXACT_GRAPH_MIN_REMAINING_MS)
+    floor_ms = int(cast(Any, settings).EXACT_GRAPH_MIN_REMAINING_MS)
     inline_wall_ms = min(int(wall_deadline_ms) // 2, SESSION_GRAPH_INLINE_WALL_MS)
     if inline_wall_ms < floor_ms:
         return None
@@ -904,7 +1094,12 @@ def _requested_session_system_metric(call: dict[str, Any]) -> str | None:
     config = call.get("req_data_config") or {}
     if str(config.get("type") or "") != "SYSTEM_METRIC":
         return None
-    return str(config.get("id") or "session_count")
+    return session_graph_metric_id(str(config.get("id") or "session_count"))
+
+
+def _windowed_interval(filters: list[dict[str, Any]], interval: str) -> str:
+    window = BaseQueryBuilder.analyze_bounded_datetime_filters(filters, strict=True)
+    return _effective_graph_interval(interval, window.start, window.end)
 
 
 @stamps_metric_statistic("session", _requested_session_system_metric)
@@ -934,6 +1129,7 @@ def fetch_session_graph_ch(
     filters = list(filters or [])
 
     if metric_type == "SYSTEM_METRIC":
+        metric_id = session_graph_metric_id(metric_id)
         if metric_id not in SESSION_SYSTEM_METRICS:
             raise ValueError("Unsupported session system metric")
         # Latency never reads the rollup: ``spans_per_session`` holds only
@@ -961,13 +1157,22 @@ def fetch_session_graph_ch(
                     SESSION_GRAPH_INTERACTIVE_QUERY_TIMEOUT_MS,
                 )
             )
+            excluded_session_ids, exclusion_query_count = _rollup_excluded_session_ids(
+                analytics,
+                str(project_id),
+                filters,
+                deadline=deadline,
+                metric_id=metric_id,
+            )
             return _fetch_rollup_system_metric_graph(
                 analytics=_DeadlineBoundAnalytics(analytics, deadline),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
+                excluded_session_ids=excluded_session_ids,
+                exclusion_query_count=exclusion_query_count,
             )
         if metric_id == "avg_traces_per_session" and _has_only_positive_window_filters(
             filters
@@ -981,7 +1186,7 @@ def fetch_session_graph_ch(
                 ),
                 project_id=str(project_id),
                 filters=filters,
-                interval=interval,
+                interval=_windowed_interval(filters, interval),
                 metric_id=metric_id,
                 started=started,
                 deadline_ms=deadline_ms,
@@ -1008,12 +1213,30 @@ def fetch_session_graph_ch(
         # A refresh is scheduled, and a snapshot read or refreshed, only for a
         # request that carries both its organization and its workspace.
         can_schedule = bool(organization_id and workspace_id)
+        if not can_schedule:
+            _refuse_large_topic(str(project_id), filters)
 
         def accept_snapshot(payload: Any) -> bool:
-            # A latency snapshot not marked as the mean is a miss.
-            return snapshot_names_its_statistic(
-                _SESSION_GRAPH_NAMESPACE, metric_id, payload
+            # A latency snapshot not marked as the mean is a miss, as is one an
+            # older worker computed, and a month/year snapshot must carry the
+            # coarse-interval stamp.
+            return (
+                snapshot_names_its_statistic(
+                    _SESSION_GRAPH_NAMESPACE, metric_id, payload
+                )
+                and _snapshot_keeps_coarse_interval(
+                    _SESSION_GRAPH_NAMESPACE, identity, payload
+                )
+                and _snapshot_has_current_version(_SESSION_GRAPH_NAMESPACE, payload)
             )
+
+        def _strip_markers(payload: Any) -> dict[str, Any]:
+            cleaned = _without_graph_payload_version(
+                _without_exact_bucket_interval(payload)
+            )
+            if isinstance(cleaned, dict):
+                return cleaned
+            return {}
 
         if publishes_latency("session", metric_id) and session_latency_may_inline(
             analytics=analytics, project_id=str(project_id), filters=filters
@@ -1043,9 +1266,9 @@ def fetch_session_graph_ch(
                 and graph_payload_is_publishable(cached, allow_sampled=False)
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
-                return cached
+                return _strip_markers(cached)
             if hit and not refresh and isinstance(cached, dict):
-                return cached
+                return _strip_markers(cached)
             if not hit:
                 inline = _inline_session_latency_graph(
                     analytics=analytics,
@@ -1063,14 +1286,16 @@ def fetch_session_graph_ch(
             # and the statement is not run inline; retrying cannot change the
             # missing workspace.
             raise BoundedGraphReadError("workspace_required", retryable=False)
-        return read_or_schedule_exact_snapshot(
-            _SESSION_GRAPH_NAMESPACE,
-            identity,
-            refresh=bool(refresh),
-            pending_payload=pending_payload,
-            accept_snapshot=accept_snapshot,
-            # A revisit of an open window serves the hit and refreshes it.
-            revalidate_open_window=True,
+        return _strip_markers(
+            read_or_schedule_exact_snapshot(
+                _SESSION_GRAPH_NAMESPACE,
+                identity,
+                refresh=bool(refresh),
+                pending_payload=pending_payload,
+                accept_snapshot=accept_snapshot,
+                # A revisit of an open window serves the hit and refreshes it.
+                revalidate_open_window=True,
+            )
         )
 
     # Eval and annotation graphs, like filtered system graphs, are exact
@@ -1116,4 +1341,5 @@ __all__ = [
     "SESSION_GRAPH_WALL_DEADLINE_MS",
     "SESSION_SYSTEM_METRICS",
     "fetch_session_graph_ch",
+    "session_graph_metric_id",
 ]

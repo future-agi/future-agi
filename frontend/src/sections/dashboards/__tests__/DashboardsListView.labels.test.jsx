@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   deleteDashboard: { mutate: vi.fn(), isPending: false },
   createDashboard: { mutateAsync: vi.fn(), isPending: false },
+  exportDashboard: { mutateAsync: vi.fn(), isPending: false },
+  importDashboard: { mutateAsync: vi.fn(), isPending: false },
   canEdit: {
     canCreate: true,
     canUpdate: true,
@@ -24,6 +26,8 @@ vi.mock("src/hooks/useDashboards", () => ({
   useDashboardList: () => h.list,
   useCreateDashboard: () => h.createDashboard,
   useDeleteDashboard: () => h.deleteDashboard,
+  useExportDashboard: () => h.exportDashboard,
+  useImportDashboard: () => h.importDashboard,
 }));
 
 vi.mock("react-router-dom", async (orig) => ({
@@ -73,13 +77,12 @@ describe("DashboardsListView — hovercard and page labels", () => {
     render(<DashboardsListView />);
 
     const row = screen.getByRole("button", { name: "Open dashboard Alpha" });
-    await user.hover(within(row).getByText("BL"));
+    await user.hover(within(row).getByText("AP"));
 
     const card = await screen.findByRole("tooltip");
-    expect(card).toHaveTextContent("Created and last edited by:");
+    expect(card).toHaveTextContent("Created by Alice Park");
+    expect(card).toHaveTextContent("Last edited by Bob Lee");
     expect(card).not.toHaveTextContent(/viewed/i);
-    expect(within(card).getByText("Bob Lee")).toBeInTheDocument();
-    expect(within(card).getByText("Alice Park")).toBeInTheDocument();
   });
 
   it("titles the page Dashboards, as the sidebar does", () => {

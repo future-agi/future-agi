@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "healthie"
-version: "1.0.0"
+version: "1.0.1"
 name: "Healthie"
 description: "Power virtual care practices, telehealth visits, charting forms, and patient billing in Healthie."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.gethealthie.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.gethealthie.com/"

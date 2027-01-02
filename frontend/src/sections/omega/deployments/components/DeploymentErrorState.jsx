@@ -2,14 +2,19 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
-import { useLocation } from "react-router-dom";
 
-import { OMEGA_STATE, isSignInUnconfirmed } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+  isSignInUnconfirmed,
+} from "src/sections/omega/shared";
 import { defaultMessage } from "src/sections/omega/shared/omegaStates";
-import { paths } from "src/routes/paths";
+import SignInButton from "src/sections/omega/shared/SignInButton";
 
 import { useCanManageDeployments } from "../../code/manageRole";
-import { deploymentsOffHint } from "../lib/engineHint";
+import { DEPLOY_ENGINE_GUIDE, deploymentsOffHint } from "../lib/engineHint";
 import { isRateLimited } from "../lib/rateLimit";
 import StatePanel from "./StatePanel";
 
@@ -82,6 +87,15 @@ export function errorCopy(
   error,
   { notFoundTitle = "Deployment not found", canManage = false } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const code = error?.code;
   const message = error?.message || null;
@@ -103,6 +117,10 @@ export function errorCopy(
   // sessionAssertion.js). Keep this separate from role and route refusals so
   // the page finishes on a sign-in action, back to this page, never a skeleton.
   if (state === OMEGA_STATE.SIGNED_OUT) return SESSION_ENDED;
+  // Neither the role nor the sign-in is at fault, so nothing is offered to press.
+  if (code === "support_session") {
+    return { icon: "lock", title: error.title, description: message };
+  }
   // EE refused the delegated Future AGI session for this route family (its
   // host-assertion route cap): a gap in this Omega deployment, not the role.
   if (
@@ -140,7 +158,7 @@ export function errorCopy(
   if (state === OMEGA_STATE.REFUSED && code === "role_forbidden") {
     return {
       icon: "lock",
-      title: "Only workspace owners and admins can do this",
+      title: "Only owners and admins of the organization can do this",
       description: message,
     };
   }
@@ -166,6 +184,7 @@ export function errorCopy(
       // The set-up step for owners and admins, whom to ask for anyone else
       // (lib/engineHint.jsx).
       hint: deploymentsOffHint(error, { canManage }),
+      setup: canManage,
     };
   }
   if (state === OMEGA_STATE.UNAVAILABLE) {
@@ -195,11 +214,8 @@ export default function DeploymentErrorState({
   action,
   compact,
 }) {
-  const location = useLocation();
   const canManage = useCanManageDeployments();
   const copy = errorCopy(error, { notFoundTitle, canManage });
-  const returnTo = `${location.pathname}${location.search}${location.hash}`;
-  const signInHref = `${paths.auth.jwt.login}?returnTo=${encodeURIComponent(returnTo)}`;
   return (
     <StatePanel
       testId="deployment-error-state"
@@ -211,15 +227,19 @@ export default function DeploymentErrorState({
       action={
         action ||
         (copy.signIn ? (
+          <SignInButton testId="deployment-sign-in" />
+        ) : copy.setup ? (
           <Button
             component="a"
-            href={signInHref}
+            href={DEPLOY_ENGINE_GUIDE}
+            target="_blank"
+            rel="noopener noreferrer"
             size="small"
             variant="contained"
             color="primary"
-            data-testid="deployment-sign-in"
+            data-testid="deploy-engine-setup"
           >
-            Sign in
+            Set up
           </Button>
         ) : copy.reload ? (
           <Button
@@ -228,7 +248,7 @@ export default function DeploymentErrorState({
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button

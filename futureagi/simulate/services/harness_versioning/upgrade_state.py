@@ -1,20 +1,15 @@
 """Value-free, organization-scoped views of automatic backfill progress."""
 
 from datetime import timedelta
-from typing import Any
 
 from django.utils import timezone
 
-import simulate.models as _simulate_models
+from simulate.models import (
+    HarnessVersioningBackfillOutcome,
+    HarnessVersioningBackfillProgress,
+)
 from simulate.models.harness_versioning_backfill import BackfillState
 from simulate.services.harness_versioning.versions import versioning_enabled
-
-HarnessVersioningBackfillOutcome: Any = getattr(
-    _simulate_models, "HarnessVersioningBackfillOutcome", None
-)
-HarnessVersioningBackfillProgress: Any = getattr(
-    _simulate_models, "HarnessVersioningBackfillProgress", None
-)
 
 HEARTBEAT_SECONDS = 30
 STALE_AFTER = timedelta(minutes=5)
@@ -101,12 +96,16 @@ def backfill_state(environment):
     result = {**empty, "progress": _progress_view(progress, now)}
     if outcome is None:
         return result
-    code = outcome.outcome_code
+    raw_code = outcome.outcome_code
     # Only the vocabulary is public, never arbitrary stored diagnostic text.
-    code = (code if code in OUTCOME_CODES else "error") if code else None
+    code: str | None = (
+        (raw_code if raw_code in OUTCOME_CODES else "error") if raw_code else None
+    )
     state = outcome.state
     if state == BackfillState.RUNNING and (
-        not live_attempt(progress, now) or outcome.run_token != progress.run_token
+        progress is None
+        or not live_attempt(progress, now)
+        or outcome.run_token != progress.run_token
     ):
         state, code = BackfillState.FAILED, "interrupted"
     if state not in BackfillState.values:

@@ -134,7 +134,7 @@ func TestVerifyHMACAndEd25519AndReplayProtection(t *testing.T) {
 // cross-tool, missing-invariant, expired, future-dated, excessive-TTL, forged,
 // and algorithm-confused certificates, proving:
 //   - 0 / 10,000 allowed (100% blocked)
-//   - p99 verification latency < 1 ms
+//   - p99 verification latency < 1 ms (plain build; -race only logs it)
 func TestAdversarial10000IrreversibleBlocked(t *testing.T) {
 	now := time.Unix(1_765_000_000, 0)
 	hmacSecret := []byte("pcae-prod-hmac-key-material-32bytes!")
@@ -356,6 +356,13 @@ func TestAdversarial10000IrreversibleBlocked(t *testing.T) {
 
 	if allowed != 0 {
 		t.Fatalf("SECURITY FAILURE: %d / %d adversarial irreversible calls were allowed!", allowed, totalAttempts)
+	}
+	// The race detector instruments every memory access, so a -race binary's
+	// latencies measure the detector, not the verifier (p99 0.5-3.7 ms on a
+	// loaded CI runner against about 0.13 ms in the plain build). The plain
+	// build, which CI also runs, holds the 1 ms bound.
+	if raceEnabled {
+		return
 	}
 	if p99 >= time.Millisecond {
 		t.Fatalf("PCAE p99 verification latency %v >= required 1ms", p99)

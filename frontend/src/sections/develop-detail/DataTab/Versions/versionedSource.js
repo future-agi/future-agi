@@ -7,6 +7,7 @@ import {
   parseVersionParam,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
+import { cachedDatasetColumns, snapshotParams } from "./snapshotFilters";
 
 /**
  * Where the Data grid reads its rows from (PRODUCT-SPEC §3.5; owned by L3).
@@ -23,7 +24,9 @@ import {
  *   `compare:"since", change:"added"` is the latest grid filtered to rows
  *   added after the version (`latestView: true`).
  * `params` are the get-dataset-table query keys (filters, sort, search,
- * page_size, current_page_index, ...); N3 accepts the same keys.
+ * page_size, current_page_index, ...); N3 accepts the same keys, but answers
+ * fewer filters: those it can't are left out (snapshotFilters.js). `columns`,
+ * the dataset's column_config, names the generated columns among them.
  *
  * The grid wiring (DevelopDataV2) uses `versionedQueryOptions` in place of
  * getDatasetQueryOptions, `useAsOfColumns` to drop generated columns and
@@ -36,6 +39,7 @@ export function tableRequestFor({
   compare = null,
   change = null,
   params = {},
+  columns,
 } = {}) {
   if (versionNumber == null || !versionId) {
     return {
@@ -44,13 +48,25 @@ export function tableRequestFor({
       asOf: false,
     };
   }
+  if (!endpoints.develop?.versions?.table) {
+    const narrowing = {
+      ...(compare && compare !== "since" ? { compare } : {}),
+      ...(change ? { compare: compare ?? "since", change } : {}),
+    };
+    return {
+      url: endpoints.develop.getDatasetDetail(datasetId),
+      params: { ...params, ...narrowing },
+      asOf: true,
+      ...(compare !== "in" && change === "added" ? { latestView: true } : {}),
+    };
+  }
   const narrowing = {
     ...(compare && compare !== "since" ? { compare } : {}),
     ...(change ? { compare: compare ?? "since", change } : {}),
   };
   return {
     url: endpoints.develop.versions.table(datasetId, versionId),
-    params: { ...params, ...narrowing },
+    params: { ...snapshotParams(params, columns), ...narrowing },
     asOf: true,
     ...(compare !== "in" && change === "added" ? { latestView: true } : {}),
   };
@@ -115,11 +131,46 @@ export function currentTableView(datasetId, versionNumber = versionParamNow()) {
 }
 
 /**
+ * Whether the grid reads the rows a version saved: `?version=` (its param is
+ * passed in) or "Rows added after v5". They hold data columns only, so that
+ * read refuses filters on results, comments and assignments.
+ */
+export function useSavedRowsShown(datasetId, versionParam) {
+  useAsOfView(datasetId);
+  return currentTableView(datasetId, parseVersionParam(versionParam)) != null;
+}
+
+/**
+ * `{url, params}` of a table read for a view (currentTableView). `versions` is
+ * the N1 list; a version it does not have is refused, never read as latest.
+ */
+export function viewTableRequest(datasetId, view, versions, params, columns) {
+  const version = versionByNumber(versions, view.versionNumber);
+  if (!version?.id) {
+    throw new Error(
+      `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
+    );
+  }
+  const onLatest =
+    version.number === latestOf(versions)?.number && !view.change;
+  return tableRequestFor({
+    datasetId,
+    versionNumber: onLatest ? null : view.versionNumber,
+    versionId: onLatest ? null : version.id,
+    compare: view.compare,
+    change: view.change,
+    params,
+    columns,
+  });
+}
+
+/**
  * Drop-in for getDatasetQueryOptions inside the grid datasource: latest
  * reads stay on get-dataset-table; an as-of view (or the "added since"
  * filter) reads N3. The version id is resolved from N1 inside the query, so
  * a cold `?version=5` load never shows latest rows first. Keys start with
- * "dataset-detail" so refreshGrid invalidates them too.
+ * "dataset-detail" so refreshGrid invalidates them too. `extra.view` is the
+ * view to read (null: latest); without it, the view of this moment.
  */
 export function versionedQueryOptions(
   queryClient,
@@ -128,9 +179,8 @@ export function versionedQueryOptions(
   filters,
   sort,
   search,
-  extra = {},
+  { view = currentTableView(datasetId), ...extra } = {},
 ) {
-  const view = currentTableView(datasetId);
   if (!view)
     return getDatasetQueryOptions(
       datasetId,
@@ -152,6 +202,9 @@ export function versionedQueryOptions(
     page_size: pageSize,
   };
   return {
+    // The page size stays out, as in getDatasetQueryKey: the status bar finds
+    // the grid's first page by this key without knowing its size.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the key lists the parts of view and params
     queryKey: [
       "dataset-detail",
       datasetId,
@@ -168,23 +221,18 @@ export function versionedQueryOptions(
       const res = await queryClient.fetchQuery(
         datasetVersionsQueryOptions(datasetId),
       );
-      const versions = res?.data?.result?.versions ?? [];
-      const latest = latestOf(versions);
-      const version = versionByNumber(versions, view.versionNumber);
-      if (!version?.id) {
-        throw new Error(
-          `Version v${view.versionNumber} is unavailable. Retry or go back to latest.`,
-        );
-      }
-      const onLatest = version.number === latest?.number && !view.change;
-      const req = tableRequestFor({
+      const req = viewTableRequest(
         datasetId,
-        versionNumber: onLatest ? null : view.versionNumber,
-        versionId: onLatest ? null : version.id,
-        compare: view.compare,
-        change: view.change,
+        // Named one by one: each is in the queryKey above.
+        {
+          versionNumber: view.versionNumber,
+          compare: view.compare,
+          change: view.change,
+        },
+        res?.data?.result?.versions ?? [],
         params,
-      });
+        cachedDatasetColumns(queryClient, datasetId),
+      );
       return axios.get(req.url, { params: req.params });
     },
     staleTime: Infinity,

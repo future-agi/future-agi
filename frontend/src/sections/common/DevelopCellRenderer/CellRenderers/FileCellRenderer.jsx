@@ -1,15 +1,40 @@
 import React, { useEffect, useState } from "react";
-import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
+import { Box, IconButton, Typography, useTheme } from "@mui/material";
 import { useDropzone } from "react-dropzone";
 import CustomTooltip from "src/components/tooltip";
+import {
+  formatBytes,
+  useFileSize,
+} from "src/sections/common/Values/MediaViewers";
 import RenderMeta from "../RenderMeta";
 import { commonPropTypes, tooltipSlotProp } from "./cellRendererHelper";
 import DeleteMediaDialog from "src/sections/develop-detail/DataTab/DoubleClickEditCell/ConfirmDelete";
 import { useParams } from "react-router";
 import logger from "src/utils/logger";
+import { safeDocumentUrl } from "src/utils/safeDocumentUrl";
 import { enqueueSnackbar } from "notistack";
 import SvgColor from "src/components/svg-color";
-import { getFileType, getFileTypeFromMime } from "./common";
+import {
+  extractFilenameFromDataURL,
+  getFileType,
+  getFileTypeFromMime,
+} from "./common";
+
+const documentMetaOf = (val) => {
+  if (typeof val !== "string" || !val) return { fileName: "", fileType: "" };
+  if (val.startsWith("data:")) {
+    return {
+      fileName: extractFilenameFromDataURL(val) ?? "",
+      fileType: getFileType(
+        getFileTypeFromMime(val.match(/^data:([^;,]+)/)?.[1] ?? ""),
+      ),
+    };
+  }
+  return {
+    fileName: val.split("/").pop() || val,
+    fileType: getFileType(val.split(".").pop()),
+  };
+};
 import ReplaceMediaDialog from "../../../develop-detail/DataTab/DoubleClickEditCell/ReplaceMediaDialog";
 import { getFileIcon } from "../../../knowledge-base/sheet-view/icons";
 
@@ -54,11 +79,25 @@ const FileCellRenderer = ({
   const { dataset } = useParams();
   const { experimentId } = useParams();
   const [openMediaUpload, setOpenMediaUpload] = useState(false);
+  // The size of a data: file is read from its text; any other is requested.
+  const fileSize = useFileSize(
+    typeof value === "string" && value.startsWith("data:")
+      ? value
+      : safeDocumentUrl(value),
+  );
   useEffect(() => {
     if (value) {
-      if (typeof value === "string") {
-        setFileName(value?.split("/")?.pop() || value);
-        setFileType(getFileType(value?.split(".")?.pop()));
+      if (typeof value === "string" && value.startsWith("data:")) {
+        // An uploaded file (a pending edit carries it as a data: URL): its
+        // `name=` and MIME type, not the base64 payload (documentMetaOf,
+        // the rule EditFile shows too).
+        const meta = documentMetaOf(value);
+        setFileName(meta.fileName);
+        setFileType(meta.fileType);
+      } else if (typeof value === "string") {
+        const meta = documentMetaOf(value);
+        setFileName(meta.fileName);
+        setFileType(meta.fileType);
         if (!value?.startsWith("data:")) {
           if (
             valueInfos?.documentName &&
@@ -79,6 +118,7 @@ const FileCellRenderer = ({
     if (typeof file === "string") {
       onCellValueChanged({
         ...params,
+        oldValue: params.value,
         newValue: file,
         fileName: file,
       });
@@ -96,6 +136,7 @@ const FileCellRenderer = ({
       const base64String = reader.result;
       onCellValueChanged({
         ...params,
+        oldValue: params.value,
         newValue: base64String,
         fileName: file?.name,
       });
@@ -135,7 +176,7 @@ const FileCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged({ ...params, newValue: null });
+      onCellValueChanged({ ...params, oldValue: params.value, newValue: null });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the file:", err);
@@ -155,12 +196,15 @@ const FileCellRenderer = ({
   );
   const onPreviewClick = () => {
     setOpenPreviewPdfDrawer({
-      isPublic: true,
+      isPublic: false,
       name: fileName,
       type: fileType,
       // The dataset and experiment APIs return snake_case document metadata.
       // Keep the older camelCase shape readable, with the cell URL as fallback.
-      url: valueInfos?.document_url || valueInfos?.documentUrl || value,
+      url:
+        safeDocumentUrl(valueInfos?.document_url) ||
+        safeDocumentUrl(valueInfos?.documentUrl) ||
+        safeDocumentUrl(value),
     });
   };
 
@@ -180,7 +224,7 @@ const FileCellRenderer = ({
             display: "flex",
             height: "100%",
             justifyContent: "flex-start",
-            padding: theme.spacing(1.75, 1),
+            padding: theme.spacing(0.5, 1),
             position: "relative",
             "&:hover .icon-actions": {
               opacity: 1,
@@ -195,8 +239,8 @@ const FileCellRenderer = ({
                 display: "flex",
                 alignItems: "center",
                 cursor: "pointer",
-                borderRadius: "8px",
-                padding: theme.spacing(2, 1.5),
+                borderRadius: "6px",
+                padding: theme.spacing(0.25, 1),
                 border: "1px solid",
                 borderColor: theme.palette.divider,
                 backgroundColor: theme.palette.background.paper,
@@ -210,40 +254,44 @@ const FileCellRenderer = ({
                 sx={{
                   display: "flex",
                   alignItems: "center",
-                  gap: 1,
-                  width: "80%",
+                  gap: 0.75,
+                  width: "100%",
+                  minWidth: 0,
                 }}
                 onClick={handleFileClick}
               >
                 <Box
                   component={"img"}
                   sx={{
-                    height: "20px",
-                    width: "20px",
+                    height: "16px",
+                    width: "16px",
                   }}
                   alt="document icon"
                   src={getFileIcon(fileType, "pdf")}
                 />
-                <Stack gap={0.25} sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography
-                    variant="s2"
-                    fontWeight={"fontWeightMedium"}
-                    noWrap
-                    color={"text.primary"}
-                  >
-                    {fileName}
-                  </Typography>
-                  <Typography
-                    variant="s2"
-                    fontWeight={"fontWeightRegular"}
-                    color={"text.primary"}
-                  >
-                    {fileType}
-                  </Typography>
-                </Stack>
+                <Typography
+                  variant="s2"
+                  fontWeight={"fontWeightMedium"}
+                  noWrap
+                  color={"text.primary"}
+                  sx={{ flex: 1, minWidth: 0 }}
+                >
+                  {fileName}
+                  {fileSize ? (
+                    <Typography
+                      component="span"
+                      variant="s2"
+                      color="text.secondary"
+                      fontWeight={"fontWeightRegular"}
+                    >
+                      {` · ${formatBytes(fileSize)}`}
+                    </Typography>
+                  ) : null}
+                </Typography>
               </Box>
               {experimentId && value && (
                 <Box
+                  role="presentation"
                   className="icon-actions"
                   sx={{
                     position: "absolute",
@@ -266,7 +314,7 @@ const FileCellRenderer = ({
                     }}
                   >
                     <SvgColor
-                      sx={{ width: 16, color: "text.primary" }}
+                      sx={{ width: 14, color: "text.primary" }}
                       src="/assets/icons/ic_preveiew.svg"
                     />
                   </IconButton>
@@ -274,6 +322,7 @@ const FileCellRenderer = ({
               )}
               {dataset && value && editable && (
                 <Box
+                  role="presentation"
                   className="icon-actions"
                   sx={{
                     position: "absolute",
@@ -296,7 +345,7 @@ const FileCellRenderer = ({
                     }}
                   >
                     <SvgColor
-                      sx={{ width: 16, color: "text.primary" }}
+                      sx={{ width: 14, color: "text.primary" }}
                       src="/assets/icons/ic_preveiew.svg"
                     />
                   </IconButton>
@@ -317,8 +366,8 @@ const FileCellRenderer = ({
                     <SvgColor
                       src={`/assets/icons/ic_edit.svg`}
                       sx={{
-                        width: 16,
-                        height: 16,
+                        width: 14,
+                        height: 14,
                         color: theme.palette.text.primary,
                         PointerEvents: "none",
                       }}
@@ -338,8 +387,8 @@ const FileCellRenderer = ({
                       <SvgColor
                         src={"/assets/icons/components/ic_delete.svg"}
                         sx={{
-                          width: 16,
-                          height: 16,
+                          width: 14,
+                          height: 14,
                           color: theme.palette.text.primary,
                           PointerEvents: "none",
                         }}
@@ -364,50 +413,34 @@ const FileCellRenderer = ({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    borderRadius: "8px",
+                    borderRadius: "6px",
                     border: "1px dashed",
                     borderColor: theme.palette.divider,
-                    minHeight: "60px",
                     backgroundColor: isDragActive
                       ? theme.palette.background.neutral
                       : "transparent",
-                    position: "relative",
-                    textAlign: "center",
                   }}
                 >
-                  <Typography
-                    variant="s3"
-                    color="text.primary"
-                    textAlign="center"
+                  <CustomTooltip
+                    show
+                    size="small"
+                    placement="top"
+                    title="Or drop a PDF, DOCX, DOC or TXT file here"
                   >
-                    <label
+                    <Typography
+                      variant="s3"
+                      component="label"
                       htmlFor="file-upload"
-                      style={{
-                        color: "var(--primary-main)",
-                        cursor: "pointer",
-                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         window.__fileClick = true;
                         setOpenMediaUpload(true);
                       }}
+                      sx={{ color: "primary.main", cursor: "pointer" }}
                     >
-                      Click here
-                    </label>{" "}
-                    to upload file or <br />
-                    drop a file here
-                    <br />
-                    <Typography
-                      variant="caption"
-                      component="span"
-                      sx={{
-                        color: theme.palette.text.secondary,
-                        fontSize: "0.75rem",
-                      }}
-                    >
-                      (PDF, DOCX, DOC, TXT)
+                      Upload file
                     </Typography>
-                  </Typography>
+                  </CustomTooltip>
                 </Box>
               </Box>
             )

@@ -23,6 +23,7 @@ import Label from "src/components/label";
 import Iconify from "src/components/iconify";
 import Scrollbar from "src/components/scrollbar";
 import SearchNotFound from "src/components/search-not-found";
+import { localiseCap } from "src/utils/keymap";
 
 import ResultItem from "./result-item";
 import { useNavData } from "../../dashboard/config-navigation";
@@ -48,7 +49,7 @@ function Searchbar({ variant }) {
     setSearchQuery("");
   }, [search]);
 
-  // Cmd/Ctrl-K belongs to the app's one command palette, which also lists
+  // Cmd/Ctrl+K belongs to the app's one command palette, which also lists
   // every page this search finds (CommandPalette/AppPageCommands.jsx).
 
   const handleClick = useCallback(
@@ -102,8 +103,8 @@ function Searchbar({ variant }) {
       ));
   };
 
-  // Design system nav search: a 28px field in the sidebar that opens the
-  // same ⌘K dialog.
+  // Design system nav search: a 28px field in the sidebar that opens this
+  // dialog. Its cap names the command palette's key.
   const renderNavButton = (
     <Box
       component="button"
@@ -121,7 +122,7 @@ function Searchbar({ variant }) {
         bgcolor: "background.paper",
         color: "text.tertiary",
         font: "inherit",
-        fontSize: 12,
+        fontSize: 11,
         cursor: "text",
         textAlign: "left",
         "&:hover": { borderColor: (t) => t.palette.border.hover },
@@ -131,7 +132,7 @@ function Searchbar({ variant }) {
         },
       }}
     >
-      <Iconify icon="solar:magnifier-linear" width={14} />
+      <Iconify icon="solar:magnifier-linear" width={13} />
       <Box component="span" sx={{ flex: 1 }}>
         Search
       </Box>
@@ -139,15 +140,15 @@ function Searchbar({ variant }) {
         component="kbd"
         sx={{
           fontFamily: "inherit",
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: 10,
+          lineHeight: "14px",
           px: 0.5,
           borderRadius: "4px",
           border: (t) => `1px solid ${t.palette.border.default}`,
           color: "text.tertiary",
         }}
       >
-        ⌘K
+        {localiseCap("⌘K")}
       </Box>
     </Box>
   );
@@ -162,8 +163,8 @@ function Searchbar({ variant }) {
         </IconButton>
 
         {lgUp && (
-          <Label sx={{ px: 0.75, fontSize: 12, color: "text.secondary" }}>
-            ⌘K
+          <Label sx={{ px: 0.75, fontSize: 11, color: "text.secondary" }}>
+            {localiseCap("⌘K")}
           </Label>
         )}
       </Stack>
@@ -202,7 +203,7 @@ function Searchbar({ variant }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

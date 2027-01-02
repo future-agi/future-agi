@@ -1,6 +1,6 @@
-# TH-8088 test architecture
+# Video generation test architecture
 
-Stage: ARCHITECTURE draft, 2026-10-02. Maps PRD r2 acceptance AT01 to AT32 onto concrete test layers in `agentcc-gateway` at dev `ce6af27`. Nothing here has been run. LIVE cases remain gated behind Nikhil's spend approval.
+Stage: ARCHITECTURE draft, 2026-10-02. Maps PRD r2 acceptance AT01 to AT32 onto concrete test layers in `agentcc-gateway` at dev `ce6af27`. Nothing here has been run. LIVE cases remain gated behind spend approval.
 
 ## 1. Layers available in this repo
 
@@ -74,7 +74,7 @@ Fixtures: `internal/providers/video/<service>/testdata/` holds (a) `capabilities
 
 `lifecycle.Worker` takes `Hooks` with named failpoints; tests wrap the worker in a goroutine, trigger a failpoint that cancels the worker context and discards the instance (simulating process death; leases are not released), then start a second worker over the same Redis with the clock advanced past `lease_ttl`. Assertions read Redis directly. The fake provider counts submits per `safety_identifier`/`external_task_id`/`clientRequestToken` so duplicate detection is exact.
 
-## 5. LIVE-only list (gated behind Nikhil's spend approval)
+## 5. LIVE-only list (gated behind spend approval)
 
 - AT27/AT28 for every family.
 - BytePlus: output URL ACL behaviour (signed vs public), failed-task billing, model-level RPM/concurrency values, list heuristic effectiveness.

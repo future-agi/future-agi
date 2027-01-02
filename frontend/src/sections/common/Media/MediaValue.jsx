@@ -30,7 +30,7 @@ import {
 import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
 import Iconify from "src/components/iconify";
 import { NUM_SX } from "src/sections/common/format/fmt";
-import { useCall } from "src/api/develop/r4";
+import { callReadServed, useCall } from "src/api/develop/r4";
 import { callOf, mediaRefOf } from "./mediaRef";
 import { personaOf, fittedSize } from "./mediaModel";
 import { claimAudio, onAudioChange, releaseAudio } from "./audioBus";
@@ -269,7 +269,9 @@ function AudioBlock({ item }) {
           href={seekable.urls[0] ?? undefined}
           download={item.name ?? "audio.wav"}
           disabled={!seekable.ready}
-          startIcon={<Iconify icon="mdi:download" width={14} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={13} />
+          }
           sx={{ typography: "s3" }}
         >
           Download
@@ -302,7 +304,9 @@ function DocumentBlock({ item, maxHeight }) {
             href={item.url}
             target="_blank"
             rel="noreferrer"
-            startIcon={<Iconify icon="mdi:open-in-new" width={14} />}
+            startIcon={
+              <Iconify icon="solar:square-top-down-linear" width={13} />
+            }
             sx={{ typography: "s3" }}
           >
             Open in new tab
@@ -343,7 +347,11 @@ function CallById({ id, size, compact, onOpen }) {
   if (!data)
     return (
       <Typography typography="s2" color="text.disabled">
-        {isLoading ? "Loading the call…" : "Call not found"}
+        {isLoading
+          ? "Loading the call…"
+          : callReadServed()
+            ? "Call not found"
+            : "Open the row to see this call"}
       </Typography>
     );
   return size === "cell" ? (
@@ -434,7 +442,9 @@ export default function MediaValue({
   if (size === "cell") {
     if (kind === "image") return <ImageStrip items={list} max={maxItems} />;
     if (kind === "audio")
-      return <AudioCellPlayer mediaRef={list[0]} dense={dense} />;
+      return (
+        <AudioCellPlayer key={list[0]?.url} mediaRef={list[0]} dense={dense} />
+      );
     if (kind === "video") return <VideoPoster mediaRef={list[0]} />;
     return (
       <Stack direction="row" gap={0.5} sx={{ minWidth: 0, overflow: "hidden" }}>

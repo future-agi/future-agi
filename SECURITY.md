@@ -114,12 +114,11 @@ We will not pursue legal action against security researchers who:
 
 ## Acknowledgement
 
-We maintain a [Security Researcher Hall of Fame](https://futureagi.com/security/hall-of-fame) and are happy to credit reporters who wish to be named. For qualifying reports, we run a bug bounty via HackerOne — contact security@futureagi.com for details.
+We are happy to credit reporters who wish to be named once a fix is released.
 
-## PGP
+## Encrypted communication
 
-If you prefer encrypted communication, our PGP key is available at:
-<https://futureagi.com/.well-known/pgp-key.txt>
+If you prefer encrypted communication, email **security@futureagi.com** first to request an encrypted channel and verify its key fingerprint before sending sensitive details.
 
 ---
 

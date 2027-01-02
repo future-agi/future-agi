@@ -412,8 +412,8 @@ def test_encoded_responses_refused_before_streaming(guarded_network, content_enc
 @pytest.mark.parametrize(
     ("content_encoding", "compressed"),
     [
-        ("gzip", gzip.compress(b"a" * 4096)),
-        ("gzip, gzip", gzip.compress(gzip.compress(b"a" * 4096))),
+        ("gzip", gzip.compress(b"a" * 4096, mtime=0)),
+        ("gzip, gzip", gzip.compress(gzip.compress(b"a" * 4096, mtime=0), mtime=0)),
     ],
 )
 def test_real_urllib3_gzip_response_refused_without_inflating(

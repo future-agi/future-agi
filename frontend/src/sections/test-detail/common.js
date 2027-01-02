@@ -7,14 +7,12 @@ import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import ScenarioCellRenderer from "./CellRenderers/ScenarioCellRenderer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { canonicalKeys } from "src/utils/utils";
 import { stripUiFilterKeys } from "src/components/ComplexFilter/common";
 import { getAnnotationMetricFilterDefinition } from "src/utils/prototypeObserveUtils";
 import ToolEvaluationCellRenderer from "./CellRenderers/ToolEvaluationCellRenderer";
-import { getLabel } from "./PerformanceMetrics/common";
 import EvalReasonCellRenderer from "./CellRenderers/EvalReasonCellRenderer";
 import ToolReasonCellRenderer from "./CellRenderers/ToolReasonCellRenderer";
-import { debugFailuresBlockedReason } from "./debugFailuresRule";
+import { debugFailuresBlockedReason } from "src/api/simulate-environments/debugFailuresRule";
 import {
   reorderMenuList,
   setMenuIcons,
@@ -26,6 +24,8 @@ import { AGENT_TYPES } from "src/sections/agents/constants";
 import useKpis, { kpisQueryOptions } from "src/hooks/useKpis";
 import { LoadingHeader } from "./CellRenderers/ScenarioCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
+
+export { extractKpis } from "src/api/simulate-environments/runKpis";
 
 const menuOrder = [
   "Pin Column",
@@ -653,137 +653,6 @@ export const TestRunErrorStatus = [
   TestRunExecutionStatus.CANCELLED,
 ];
 
-// Agent-specific metric keys - consistent naming structure
-const AGENT_METRICS = {
-  VOICE: [
-    "avg_score",
-    "avg_agent_latency",
-    "avg_bot_wpm",
-    "avg_stop_time_after_interruption",
-    "avg_turn_count",
-    "agent_talk_percentage",
-    "customer_talk_percentage",
-  ],
-  CHAT: [
-    "avg_total_tokens",
-    "avg_input_tokens",
-    "avg_output_tokens",
-    "avg_chat_latency_ms",
-    "avg_turn_count",
-    "avg_csat_score",
-  ],
-};
-
-const DETAILS_KEYS = {
-  VOICE: ["total_calls", "connected_calls", "calls_connected_percentage"],
-  CHAT: ["total_calls", "connected_calls", "calls_connected_percentage"],
-};
-
-// Keys to exclude from processing
-const IGNORED_KEYS = [
-  "scenario_graphs",
-  "calls_attempted",
-  "failed_calls",
-  // Left out of all three buckets, next to its sibling `failed_calls`. It has
-  // no label, icon or filter mapping, so routing it into `callDetails` would
-  // paint an iconless card on the product's run-detail page that looks
-  // clickable and filters nothing; letting it fall through to `evalMetrics`
-  // would paint a phantom eval. The simulate harness reads
-  // `kpis.completed_calls` directly and never comes through here.
-  "completed_calls",
-  // Debug failures' counts and flag, read by useFixMyAgentBlocked; no card shows them.
-  "debug_failures_connected_calls",
-  "failing_calls",
-  "has_debug_failures_analysis",
-  // Read by the run header's "Scenarios:" count; no card shows it.
-  "scenario_count",
-  // Read by the run header's "Run Start:"; no card shows it.
-  "started_at",
-  "avg_response",
-  "avg_user_interruption_count",
-  "avg_ai_interruption_rate",
-  "avg_user_wpm",
-  "avg_talk_ratio",
-  "avg_user_interruption_rate",
-  "avg_ai_interruption_count",
-  "agent_type",
-  "total_duration",
-  "is_inbound",
-];
-
-function calculatePercentage(value, obj) {
-  const total = Object.entries(obj)
-    .filter(([k]) => k !== "choices")
-    .reduce((sum, [, v]) => sum + (typeof v === "number" ? v : 0), 0);
-
-  return total === 0 ? 0 : Math.round((value / total) * 100);
-}
-
-export const extractKpis = (data, agentType) => {
-  const systemMetrics = {};
-  const evalMetrics = {};
-  const callDetails = {};
-  const deterministicEvals = [];
-
-  const isVoice = agentType === AGENT_TYPES.VOICE;
-
-  const relevantMetrics = isVoice ? AGENT_METRICS.VOICE : AGENT_METRICS.CHAT;
-  // Ignore keys conditionally based on agentType
-  const newIgnored = isVoice
-    ? [...IGNORED_KEYS, ...AGENT_METRICS.CHAT, ...DETAILS_KEYS.CHAT]
-    : [...IGNORED_KEYS, ...AGENT_METRICS.VOICE, ...DETAILS_KEYS.VOICE];
-  const detailsKeys = isVoice ? DETAILS_KEYS.VOICE : DETAILS_KEYS.CHAT;
-
-  // Process data keys. Iterate canonical snake_case keys only so legacy
-  // objects carrying both snake_case and camelCase keys do not double-count
-  // metrics or slip alias keys past the snake_case filter lists.
-  canonicalKeys(data || {}).forEach((key) => {
-    // Categorize by key type
-    if (relevantMetrics.includes(key)) {
-      systemMetrics[key] = data[key];
-    } else if (detailsKeys.includes(key)) {
-      callDetails[key] = data[key];
-    } else if (newIgnored.includes(key)) {
-      return;
-    } else if (data[key] === null || typeof data[key] !== "object") {
-      evalMetrics[key] = data[key];
-    } else {
-      deterministicEvals.push({
-        id: key,
-        title: getLabel(key),
-        data: (data[key]?.choices || [])
-          .map((choice) => {
-            const value = data[key][choice] ?? 0;
-            return value === 0
-              ? null
-              : {
-                  name: choice,
-                  value: calculatePercentage(value, data[key]),
-                };
-          })
-          .filter(Boolean),
-      });
-    }
-  });
-
-  if (
-    systemMetrics?.agent_talk_percentage !== undefined &&
-    systemMetrics?.customer_talk_percentage !== undefined
-  ) {
-    systemMetrics["talk_ratio"] =
-      `${Math.round(systemMetrics?.agent_talk_percentage)}/${Math.round(systemMetrics?.customer_talk_percentage)}`;
-    delete systemMetrics?.agent_talk_percentage;
-    delete systemMetrics?.customer_talk_percentage;
-  }
-
-  return {
-    systemMetrics,
-    evalMetrics,
-    callDetails,
-    deterministicEvals,
-  };
-};
-
 export const RerunTestOptions = {
   EVAL_ONLY: "eval_only",
   CALL_AND_EVAL: "call_and_eval",
@@ -793,6 +662,7 @@ export const ToolEvalStatus = {
   RUNNING: "running",
   FAILED: "failed",
   COMPLETED: "completed",
+  SKIPPED: "skipped",
 };
 
 export function replaceToolOutputIdsWithNames(data) {
@@ -989,7 +859,7 @@ export const readFinalRunKpis = async (queryClient, executionId) => {
   await queryClient.fetchQuery({ ...kpis, staleTime: 0, retry: 1 });
 };
 
-const CHECKING = { disabled: true, reason: "" };
+const CHECKING = { disabled: true, reason: "", checking: true };
 
 export const useFixMyAgentBlocked = (executionId) => {
   const queryClient = useQueryClient();
@@ -1012,6 +882,7 @@ export const useFixMyAgentBlocked = (executionId) => {
       disabled: true,
       reason:
         "The test run is still running. You can debug its failures once it finishes.",
+      checking: false,
     };
   } else if (FINISHED_RUN_STATUSES.includes(status)) {
     // Only a KPI read that landed after the grid saw the run finish holds its
@@ -1027,12 +898,13 @@ export const useFixMyAgentBlocked = (executionId) => {
         ? {
             disabled: true,
             reason: "Couldn't load the call count. Refresh to try again.",
+            checking: false,
           }
         : CHECKING;
     }
     // The rule stops a new analysis, not the one the run already has.
     if (kpis?.has_debug_failures_analysis === true) {
-      return { disabled: false, reason: "" };
+      return { disabled: false, reason: "", checking: false };
     }
     // An older backend sends no count, and a count it did not send blocks nothing.
     const blockedReason = debugFailuresBlockedReason({
@@ -1041,13 +913,14 @@ export const useFixMyAgentBlocked = (executionId) => {
       failingCalls: kpis?.failing_calls,
     });
     if (blockedReason) {
-      return { disabled: true, reason: blockedReason };
+      return { disabled: true, reason: blockedReason, checking: false };
     }
   }
 
   return {
     disabled: false,
     reason: "",
+    checking: false,
   };
 };
 

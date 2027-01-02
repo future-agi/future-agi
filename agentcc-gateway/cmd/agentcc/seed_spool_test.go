@@ -116,7 +116,13 @@ func TestSeedWithoutTheControlPlaneIsTheSpooledSpend(t *testing.T) {
 	cfg := seedConfig(controlPlane(t, false, 0))
 	tenants := tenant.NewStore()
 	plugin, tracker := buildBudgetPlugin(cfg, tenants, nil)
-	seedBudgetSpend(cfg, tenants, plugin, tracker, nil, store, seedSpoolKey)
+	ctx, stop := context.WithCancel(context.Background())
+	seeder := newSpendSeeder(cfg, tenants, plugin, tracker, nil, store, seedSpoolKey).stopOn(ctx)
+	t.Cleanup(func() { // before the Redis client goes: each retry reads the spool
+		stop()
+		seeder.background.Wait()
+	})
+	seeder.run()
 	if got, _ := tracker.GetSpend("org", seedOrg); got != 2.5 {
 		t.Fatalf("seeded org spend = %v, want the spooled 2.5, not zero", got)
 	}

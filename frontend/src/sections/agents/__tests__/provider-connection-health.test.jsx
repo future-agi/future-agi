@@ -46,7 +46,6 @@ vi.mock("src/utils/Mixpanel", async (importOriginal) => {
 const { default: axios, endpoints } = await import("src/utils/axios");
 const { enqueueSnackbar } = await import("notistack");
 const { handleError } = await import("src/utils/queryErrorHandler");
-const { useAgentDetailsStore } = await import("../store/agentDetailsStore");
 const { default: AgentConfigurationView } = await import(
   "../AgentConfiguration/AgentConfigurationView"
 );
@@ -97,11 +96,10 @@ const RETELL_NO_KEY = {
 
 const NEXT_RETRY = "2099-01-01T15:30:00+00:00";
 const MISSING_KEY = {
-  status: "misconfigured",
-  reason_code: "missing_key",
-  first_failed_at: "2026-11-18T14:00:00+00:00",
-  last_failed_at: "2026-11-18T14:30:00+00:00",
-  failure_count: 2,
+  status: "error",
+  last_error_code: "missing_api_key",
+  last_error_at: "2026-11-18T14:30:00+00:00",
+  consecutive_failures: 3,
   next_retry_at: NEXT_RETRY,
 };
 
@@ -118,23 +116,24 @@ function serve({ health, providerId = "prov-1", enabled = true, gone }) {
     }
     if (url === PROVIDER_URL) {
       if (gone) throw { result: "Observability provider not found." };
-      return { data: { id: "prov-1", configuration_health: health } };
+      return { data: { id: "prov-1", sync_health: health } };
+    }
+    if (String(url).includes("/api/capabilities/")) {
+      return { data: { voice_provider_import_enabled: true } };
     }
     return { data: {} };
   });
 }
 
-const mount = () => {
-  useAgentDetailsStore.setState({
-    agentDetails: RETELL_NO_KEY,
-    selectedVersion: "v1",
-  });
-  return render(
+const mount = () =>
+  render(
     <Providers>
-      <AgentConfigurationView />
+      <AgentConfigurationView agentDetails={RETELL_NO_KEY} />
     </Providers>,
   );
-};
+
+const readOf = (url) => [url, { signal: expect.any(AbortSignal) }];
+const urlsRead = () => axios.get.mock.calls.map(([url]) => url);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -148,15 +147,25 @@ describe("provider connection health on the agent page", () => {
     const alert = await screen.findByTestId("provider-health");
     expect(alert).toHaveTextContent("Can't import calls: API key missing.");
     expect(alert).toHaveTextContent("Next try at");
-    expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL);
+    expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL));
   });
 
   it("shows nothing once the connection is healthy again", async () => {
-    serve({ health: null });
+    serve({
+      health: {
+        status: "ok",
+        last_error_code: null,
+        last_error_at: null,
+        consecutive_failures: 0,
+        next_retry_at: null,
+      },
+    });
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL)),
+    );
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 
@@ -166,8 +175,10 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(AGENT_URL));
-    expect(axios.get).not.toHaveBeenCalledWith(PROVIDER_URL);
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(AGENT_URL)),
+    );
+    expect(urlsRead()).not.toContain(PROVIDER_URL);
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 
@@ -176,7 +187,9 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(PROVIDER_URL));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(PROVIDER_URL)),
+    );
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
@@ -186,8 +199,10 @@ describe("provider connection health on the agent page", () => {
     mount();
 
     await screen.findByText("Enable Observability");
-    await waitFor(() => expect(axios.get).toHaveBeenCalledWith(AGENT_URL));
-    expect(axios.get).not.toHaveBeenCalledWith(PROVIDER_URL);
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(...readOf(AGENT_URL)),
+    );
+    expect(urlsRead()).not.toContain(PROVIDER_URL);
     expect(screen.queryByTestId("provider-health")).not.toBeInTheDocument();
   });
 });
@@ -199,15 +214,15 @@ describe("describeConfigurationHealth", () => {
   });
 
   it.each([
-    ["missing_key", "API key missing"],
-    ["missing_assistant_id", "assistant ID missing"],
-    ["missing_agent", "the connection is not linked to this agent"],
-    ["deleted_agent", "the connection is not linked to this agent"],
-    ["credential_unreadable", "the saved API key can't be read"],
-    ["something_new", "the connection is not set up"],
-  ])("explains %s", (reason_code, text) => {
+    ["missing_api_key", "API key missing"],
+    ["provider_mismatch", "the saved API key is for a different provider"],
+    ["auth_failed", "the provider rejected the API key"],
+    ["configuration_error", "the connection is not set up correctly"],
+    ["sync_failed", "the last import failed"],
+    ["something_new", "the last import failed"],
+  ])("explains %s", (last_error_code, text) => {
     expect(
-      describeConfigurationHealth({ ...MISSING_KEY, reason_code }),
+      describeConfigurationHealth({ ...MISSING_KEY, last_error_code }),
     ).toContain(text);
   });
 

@@ -13,7 +13,9 @@ import { useDebounce } from "src/hooks/use-debounce";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "../../../../components/iconify";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
-import { EvalTypes, useCases } from "../validation";
+import { toggleCategory } from "src/sections/evals/components/tagUtils";
+import CategoryButtons from "../CategoryButtons";
+import { EvalTypes } from "../validation";
 import { useEvalStore } from "../../../evals/store/useEvalStore";
 import { useEvaluationContext } from "../context/EvaluationContext";
 import { ShowComponent } from "src/components/show";
@@ -28,27 +30,9 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
     setValue("searchTerm", searchQuery);
   }, [searchQuery, setValue]);
 
-  const buttonStyles = (isSelected) => ({
-    color: isSelected ? "primary.main" : "text.primary",
-    backgroundColor: isSelected ? "action.hover" : "transparent",
-    border: "1px solid",
-    fontSize: "12px",
-    fontWeight: 500,
-    px: 1,
-    borderColor: isSelected ? "primary.lighter" : "divider",
-    borderRadius: "4px",
-    "&:hover": {
-      backgroundColor: isSelected
-        ? "action.selected"
-        : theme.palette.action.hover,
-    },
-  });
-
-  const iconColor = (isSelected) =>
-    isSelected ? "primary.main" : "text.primary";
   return (
     <>
-      <Typography fontWeight="500" fontSize={12}>
+      <Typography fontWeight="500" fontSize={11}>
         Use Cases
       </Typography>
 
@@ -57,35 +41,12 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
         name="selectedUseCases"
         control={control}
         render={({ field }) => (
-          <Box display="flex" flexWrap="wrap" gap={theme.spacing(1)}>
-            {useCases.map((button, index) => {
-              const isSelected = field.value.includes(button.value);
-              return (
-                <Button
-                  key={index}
-                  size="small"
-                  onClick={() => {
-                    const updated = isSelected
-                      ? field.value.filter((v) => v !== button.value)
-                      : [...field.value, button.value];
-                    field.onChange(updated);
-                  }}
-                  startIcon={
-                    <SvgColor
-                      width={16}
-                      src={`/assets/icons/evals_use_case/${button.icon}.svg`}
-                      sx={{
-                        color: iconColor(isSelected),
-                      }}
-                    />
-                  }
-                  sx={buttonStyles(isSelected)}
-                >
-                  {button.title}
-                </Button>
-              );
-            })}
-          </Box>
+          <CategoryButtons
+            tags={field.value}
+            onToggle={(category) =>
+              field.onChange(toggleCategory(field.value, category))
+            }
+          />
         )}
       />
 
@@ -117,7 +78,7 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
               <InputAdornment position="start">
                 <SvgColor
                   src={`/assets/icons/custom/search.svg`}
-                  sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                  sx={{ width: "18px", height: "18px", color: "text.disabled" }}
                 />
               </InputAdornment>
             ),

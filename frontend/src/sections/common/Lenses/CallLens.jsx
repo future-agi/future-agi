@@ -160,10 +160,10 @@ function ScrubStrip({ clock, lanes, marks, onExpand, phone }) {
       </Box>
       <Button
         size="small"
-        variant={phone ? "contained" : "text"}
-        color={phone ? "primary" : "inherit"}
+        variant={phone ? "outlined" : "text"}
+        color="inherit"
         onClick={onExpand}
-        endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         sx={[SCRUB_BUTTON, phone && PHONE_TARGET]}
         data-wave-expand=""
       >
@@ -211,26 +211,47 @@ TransportTime.propTypes = { clock: PropTypes.object.isRequired };
 function PlayAll({ clock, disabled, onToggle, phone, secondary }) {
   useClockTick(clock);
   const playing = clock.isPlaying();
+  const icon = (
+    <Iconify
+      icon={playing ? "solar:pause-linear" : "solar:play-linear"}
+      width={14}
+    />
+  );
+  const label = playing ? "Pause" : "Play all";
+  const buttonSx = [PLAY_BUTTON, phone && PHONE_TARGET];
   return (
     <KeyHintTooltip
       title={playing ? "Pause all lanes" : "Play every lane together"}
       action="lensPlay"
     >
       <span>
-        <Button
-          size="small"
-          variant={secondary ? "outlined" : "contained"}
-          color={secondary ? "inherit" : "primary"}
-          disabled={disabled}
-          onClick={onToggle}
-          data-play-all={playing ? "playing" : "paused"}
-          startIcon={
-            <Iconify icon={playing ? "mdi:pause" : "mdi:play"} width={16} />
-          }
-          sx={[PLAY_BUTTON, phone && PHONE_TARGET]}
-        >
-          {playing ? "Pause" : "Play all"}
-        </Button>
+        {secondary ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={disabled}
+            onClick={onToggle}
+            data-play-all={playing ? "playing" : "paused"}
+            startIcon={icon}
+            sx={buttonSx}
+          >
+            {label}
+          </Button>
+        ) : (
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={disabled}
+            onClick={onToggle}
+            data-play-all={playing ? "playing" : "paused"}
+            startIcon={icon}
+            sx={buttonSx}
+          >
+            {label}
+          </Button>
+        )}
       </span>
     </KeyHintTooltip>
   );
@@ -558,30 +579,37 @@ export default function CallLens({
   // Phone: Play both is primary only once something can play; until then the
   // jump stays the primary action and playback stays disabled.
   const playPrimary = phoneCall && canPlay;
+  const playDifferenceProps = {
+    size: "small",
+    disabled: !canPlay,
+    "data-play-both": "",
+    onClick: () => {
+      focusOn(steps.find((s) => s.n === diff.turn));
+      if (!clock.isPlaying()) toggle();
+    },
+    startIcon: <Iconify icon="solar:play-linear" width={13} />,
+    sx: [
+      PLAY_DIFFERENCE,
+      phoneCall && {
+        ...PHONE_TARGET,
+        height: "auto",
+        alignSelf: "flex-start",
+      },
+    ],
+  };
+  const playDifferenceLabel =
+    lanes.length > 2 ? "Play all lanes" : "Play both";
   const playDifference =
     diff && !isLoading ? (
-      <Button
-        size="small"
-        variant={playPrimary ? "contained" : "outlined"}
-        color={playPrimary ? "primary" : "inherit"}
-        disabled={!canPlay}
-        data-play-both=""
-        onClick={() => {
-          focusOn(steps.find((s) => s.n === diff.turn));
-          if (!clock.isPlaying()) toggle();
-        }}
-        startIcon={<Iconify icon="mdi:play" width={14} />}
-        sx={[
-          PLAY_DIFFERENCE,
-          phoneCall && {
-            ...PHONE_TARGET,
-            height: "auto",
-            alignSelf: "flex-start",
-          },
-        ]}
-      >
-        {lanes.length > 2 ? "Play all lanes" : "Play both"}
-      </Button>
+      playPrimary ? (
+        <Button variant="contained" color="primary" {...playDifferenceProps}>
+          {playDifferenceLabel}
+        </Button>
+      ) : (
+        <Button variant="outlined" color="inherit" {...playDifferenceProps}>
+          {playDifferenceLabel}
+        </Button>
+      )
     ) : null;
 
   return (
@@ -602,7 +630,8 @@ export default function CallLens({
         gap: 0.5,
         outline: "none",
         "&:focus-visible": {
-          boxShadow: (t) => `inset 0 0 0 2px ${t.palette.primary.main}`,
+          outline: (t) => `2px solid ${t.palette.border.focus}`,
+          outlineOffset: -2,
         },
         bgcolor: "background.paper",
       }}
@@ -625,8 +654,8 @@ export default function CallLens({
         }
       >
         <Iconify
-          icon="mdi:target"
-          width={16}
+          icon="solar:target-linear"
+          width={14}
           sx={{ color: diff ? "warning.dark" : "text.disabled", flexShrink: 0 }}
         />
         {isLoading ? (
@@ -704,7 +733,7 @@ export default function CallLens({
               sx={{
                 px: 0.75,
                 height: phoneCall ? "auto" : 20,
-                lineHeight: "20px",
+                lineHeight: "18px",
                 borderRadius: 0.5,
                 typography: "s3",
                 color: "status.error.dark",
@@ -781,7 +810,7 @@ export default function CallLens({
           variant="outlined"
           disabled={!anyAudio}
           onClick={(e) => setSoloAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           sx={{ typography: "s3", borderColor: "divider" }}
           data-solo={solo ?? "all"}
         >
@@ -803,7 +832,7 @@ export default function CallLens({
               disabled={!anyAudio || !focusStep}
               onChange={() => setLoopOn((v) => !v)}
             >
-              <Iconify icon="mdi:repeat" width={14} sx={{ mr: 0.5 }} />
+              <Iconify icon="solar:repeat-linear" width={13} sx={{ mr: 0.5 }} />
               Loop this turn
             </ToggleButton>
           </span>
@@ -814,7 +843,7 @@ export default function CallLens({
           onClick={(e) => setMoreAnchor(e.currentTarget)}
           sx={{ ml: "auto" }}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
         <Menu
           anchorEl={soloAnchor}
@@ -876,7 +905,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -901,7 +930,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -932,7 +961,7 @@ export default function CallLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -1124,8 +1153,12 @@ export default function CallLens({
             }
             endIcon={
               <Iconify
-                icon={chartOn ? "mdi:chevron-up" : "mdi:chevron-down"}
-                width={14}
+                icon={
+                  chartOn
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
+                width={13}
               />
             }
             sx={{ typography: "s3", flexShrink: 0 }}

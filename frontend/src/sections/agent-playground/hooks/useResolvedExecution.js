@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { API_NODE_TYPES, NODE_TYPES } from "../utils/constants";
+import { nodeTypeOfApiNode } from "../nodeKit/constants";
 
 const getNodeExecution = (node) => node?.nodeExecution || node?.node_execution;
 const getSubGraph = (node) => node?.subGraph || node?.sub_graph;
@@ -29,19 +29,24 @@ const getDurationMs = (exec) => {
 const toListRow = (node, id) => ({
   id,
   name: node.name,
-  type:
-    node.type === API_NODE_TYPES.SUBGRAPH
-      ? NODE_TYPES.AGENT
-      : NODE_TYPES.LLM_PROMPT,
+  type: nodeTypeOfApiNode(node),
   duration: getDurationMs(getNodeExecution(node)),
   startedAt: Date.parse(getStart(getNodeExecution(node))) || 0,
 });
 
+// Steps in the order they started (the run's own started_at); a step with no
+// reported start keeps its graph position after the started ones.
+const byStart = (a, b) =>
+  (a.startedAt || Infinity) - (b.startedAt || Infinity) || 0;
+
 const buildNodeOutputRows = (graph, prefix = "") =>
-  (graph?.nodes ?? []).filter(ran).map((node) => ({
-    ...toListRow(node, prefix + node.id),
-    children: buildNodeOutputRows(getSubGraph(node), `${prefix}${node.id}__`),
-  }));
+  (graph?.nodes ?? [])
+    .filter(ran)
+    .map((node) => ({
+      ...toListRow(node, prefix + node.id),
+      children: buildNodeOutputRows(getSubGraph(node), `${prefix}${node.id}__`),
+    }))
+    .sort(byStart);
 
 const flat = (rows) => rows.flatMap((r) => [r, ...flat(r.children ?? [])]);
 // Id of the latest started step at any depth (a tie goes to the later row).

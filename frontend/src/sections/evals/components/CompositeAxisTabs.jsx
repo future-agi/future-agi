@@ -3,6 +3,7 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
+import { OWN_PAGE_EVAL_TYPES } from "src/sections/common/EvalTypes/typedEvalTypes";
 
 export const COMPOSITE_AXIS_OPTIONS = [
   {
@@ -39,13 +40,13 @@ export const axisOptionsFor = (value) =>
 /**
  * Maps a composite_child_axis value to the filters the eval picker
  * should apply so that only children of the matching shape are shown.
- * Every axis, including legacy unset axes, excludes composites and DAGs:
- * ordinary composite execution does not dispatch decision trees.
+ * Every axis, including legacy unset axes, excludes composites, DAGs and remote
+ * scorers: ordinary composite execution does not dispatch them.
  */
 export function axisToLockedFilters(axis) {
   const supportedChildren = {
     template_type: ["single"],
-    eval_type_not: ["dag"],
+    eval_type_not: OWN_PAGE_EVAL_TYPES,
   };
   switch (axis) {
     case "pass_fail":
@@ -94,7 +95,7 @@ const CompositeAxisTabs = ({ value, onChange, disabled = false }) => {
             disabled={disabled}
             label={
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                <Iconify icon={t.icon} width={14} />
+                <Iconify icon={t.icon} width={13} />
                 {t.label}
               </Box>
             }

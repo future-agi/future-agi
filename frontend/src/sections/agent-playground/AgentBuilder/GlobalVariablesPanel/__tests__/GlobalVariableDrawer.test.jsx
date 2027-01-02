@@ -15,11 +15,12 @@ vi.mock("react-router-dom", () => ({
 let mockDatasetData = null;
 let mockIsLoading = false;
 let mockImportedVariableData = {};
+const mockUseGetGraphDataset = vi.fn();
 vi.mock("src/api/agent-playground/agent-playground", () => ({
-  useGetGraphDataset: () => ({
-    data: mockDatasetData,
-    isLoading: mockIsLoading,
-  }),
+  useGetGraphDataset: (...args) => {
+    mockUseGetGraphDataset(...args);
+    return { data: mockDatasetData, isLoading: mockIsLoading };
+  },
   useUpdateDatasetCell: () => ({ mutateAsync: vi.fn() }),
 }));
 
@@ -273,9 +274,7 @@ describe("GlobalVariableDrawer", () => {
 
       await waitFor(() => {
         const form = screen.getByTestId("manual-form");
-        expect(form).toHaveTextContent(
-          '"user__DOT__email":"new@example.com"',
-        );
+        expect(form).toHaveTextContent('"user__DOT__email":"new@example.com"');
         expect(form).toHaveTextContent('"city":"Tokyo"');
       });
     });
@@ -300,6 +299,45 @@ describe("GlobalVariableDrawer", () => {
       expect(screen.getByTestId("manual-form")).toHaveTextContent(
         '"city":"Tokyo"',
       );
+    });
+  });
+
+  describe("target row", () => {
+    const cell = (id, value) => ({ id, column_id: "col-1", value });
+    beforeEach(() => {
+      mockDatasetData = {
+        columns: [{ id: "col-1", name: "city" }],
+        rows: [
+          { id: "r1", cells: [cell("c1", "Tokyo")] },
+          { id: "r2", cells: [cell("c2", "Oslo")] },
+        ],
+      };
+    });
+
+    it("edits the row it was opened on, from the page that holds it", () => {
+      const params = { page_number: 2, page_size: 100 };
+      const { setOpen } = useGlobalVariablesDrawerStore.getState();
+      setOpen(true, { id: "r2", number: 102, params });
+      renderDrawer();
+
+      expect(screen.getByTestId("manual-form")).toHaveTextContent("Oslo");
+      expect(screen.getByText(/in row 102$/)).toBeInTheDocument();
+      expect(mockUseGetGraphDataset).toHaveBeenLastCalledWith(
+        "agent-1",
+        "ver-1",
+        expect.objectContaining({ params }),
+      );
+    });
+
+    it("goes back to the first row when opened without one", () => {
+      const { setOpen } = useGlobalVariablesDrawerStore.getState();
+      setOpen(true, { id: "r2", number: 2, params: { page_number: 1 } });
+      setOpen(false);
+      setOpen(true);
+      renderDrawer();
+
+      expect(screen.getByTestId("manual-form")).toHaveTextContent("Tokyo");
+      expect(screen.queryByText(/in row/)).not.toBeInTheDocument();
     });
   });
 

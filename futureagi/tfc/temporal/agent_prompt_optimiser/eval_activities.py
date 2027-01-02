@@ -15,8 +15,10 @@ from django.db import close_old_connections
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
+from evaluations.usage_step import scheduled_activity
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
@@ -76,6 +78,7 @@ def serialize_evaluator_config(
     organization: Optional[Any] = None,
     workspace: Optional[Any] = None,
     eval_source: str = "fix_your_agent",
+    actor_user_id: str | None = None,
 ) -> Dict[str, Any]:
     """Serialize evaluator configuration for Temporal activities."""
     serialized_configs = [serialize_eval_config(ec) for ec in (eval_configs or [])]
@@ -94,6 +97,7 @@ def serialize_evaluator_config(
         "initial_agent_prompt": initial_agent_prompt,
         "organization_id": str(organization.id) if organization else None,
         "workspace_id": str(workspace.id) if workspace else None,
+        "actor_user_id": str(actor_user_id) if actor_user_id is not None else None,
         "eval_source": eval_source,
     }
 
@@ -197,6 +201,7 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         workspace=workspace,
         eval_source=config.get("eval_source", "fix_your_agent"),
         use_temporal_evaluation=False,  # Prevent recursive Temporal calls
+        actor_user_id=config.get("actor_user_id"),
     )
 
 
@@ -225,6 +230,8 @@ def evaluate_scenario_task(
     try:
         # Reconstruct evaluator
         evaluator = _reconstruct_evaluator(evaluator_config)
+        # Read here: the evals run in threads that do not see the activity.
+        evaluator.usage_scope = scheduled_activity()
 
         # Convert scenario to eval input
         eval_input = scenario
@@ -245,14 +252,30 @@ def evaluate_scenario_task(
                 "reason": "No evaluation results",
                 "transcript": "",
                 "component_evals": {},
+                "measured": False,
+                "not_measured_code": MODEL_CALL_FAILED,
             }
 
         result = results[0]
         if not result.measured:
+            not_measured = result.metadata.get("not_measured") or []
+            if result.metadata.get("not_measured_code") == MODEL_CALL_FAILED:
+                unmeasured = {
+                    "call_execution_id": scenario.get("call_execution_id", ""),
+                    "agent_prompt": agent_prompt,
+                    "score": 0.0,
+                    "reason": result.reason,
+                    "transcript": result.metadata.get("output", ""),
+                    "component_evals": result.metadata.get("component_evals", {}),
+                    "measured": False,
+                    "not_measured_code": MODEL_CALL_FAILED,
+                }
+                if not_measured:
+                    unmeasured["not_measured"] = not_measured
+                return unmeasured
             # Every eval of the scenario was refused before anything was sent:
             # sent back as refused, so the parent keeps it unmeasured rather
             # than reading its placeholder score.
-            not_measured = result.metadata.get("not_measured") or []
             return {
                 "call_execution_id": scenario.get("call_execution_id", ""),
                 "agent_prompt": agent_prompt,
@@ -303,6 +326,8 @@ def evaluate_scenario_task(
             "reason": neutral_provider_error_reason(e, default="evaluation failed"),
             "transcript": "",
             "component_evals": {},
+            "measured": False,
+            "not_measured_code": MODEL_CALL_FAILED,
         }
 
 
@@ -440,6 +465,8 @@ def evaluate_scenarios_parallel(
                         ),
                         "transcript": "",
                         "component_evals": {},
+                        "measured": False,
+                        "not_measured_code": MODEL_CALL_FAILED,
                     }
                 )
     finally:

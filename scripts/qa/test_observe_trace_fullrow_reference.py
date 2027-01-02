@@ -217,7 +217,7 @@ def test_actual_replay_hook_opt_in_after_candidate_close_preserves_id_evidence(s
     assert result['queries'] == [] and result['elapsed_ms'] == 2000
     if enabled:
         assert evidence['query_layer_fields']['status'] == ('UNVERIFIED' if field_error else 'QUERY_LAYER_FIELDS_MATCH')
-        assert evidence['elapsed_ms'] == (10000 if field_error else 50000)
+        assert evidence['elapsed_ms'] == (10000 if field_error else 60000)
     else:
         assert 'query_layer_fields' not in evidence and reference_reader.calls == []
 

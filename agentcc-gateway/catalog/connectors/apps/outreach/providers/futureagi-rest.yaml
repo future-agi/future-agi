@@ -1,72 +1,225 @@
-schema: "connector-manifest/v1#provider"
-app: "outreach"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: outreach
+id: futureagi-rest
+version: 1.1.3
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/outreach/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/outreach/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+- user
 auth:
-  kind: "oauth2"
-  help: "Supply a Outreach OAuth2 access token."
+  kind: oauth2
+  help: Supply a Outreach OAuth2 access token.
   oauth2:
-    authorizeUrl: "https://api.outreach.io/oauth/authorize"
-    tokenUrl: "https://api.outreach.io/oauth/token"
+    authorizeUrl: https://api.outreach.io/oauth/authorize
+    tokenUrl: https://api.outreach.io/oauth/token
     scopes:
-      - "prospects.all"
-      - "sequences.read"
-      - "sequenceStates.all"
+    - prospects.all
+    - sequences.read
+    - sequenceStates.all
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    refresh:
+      supported: true
+      rotates: false
+    revocation:
+      url: https://api.outreach.io/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration:
+    - preregistered
+    clientGroup: outreach
+    clientSources:
+    - org
+    - platform
   verify:
-    tool: "list_prospects"
+    tool: list_prospects
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  items:
+  - name: list_prospects
+    title: List Outreach prospects
+    description: List sales prospects in Outreach with JSON:API filters.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - prospects.all
+    - sequences.read
+    - sequenceStates.all
+    operation:
+      method: GET
+      path: /api/v2/prospects
+    inputSchema:
+      type: object
+      properties:
+        filter[emails]:
+          type: string
+          description: Email filter
+        page[size]:
+          type: integer
+          description: Page size
+          minimum: 1
+          maximum: 100
+      additionalProperties: false
+      x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
+    response:
+      maxBytes: 65536
+  - name: create_prospect
+    title: Create Outreach prospect
+    description: Add a new sales prospect to Outreach.
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - prospects.all
+    - sequences.read
+    - sequenceStates.all
+    operation:
+      method: POST
+      path: /api/v2/prospects
+    inputSchema:
+      type: object
+      properties:
+        data:
+          type: object
+          description: JSON:API prospect resource object
+          additionalProperties: true
+      additionalProperties: false
+      required:
+      - data
+      x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
+    response:
+      maxBytes: 65536
+  - name: list_sequences
+    title: List Outreach sequences
+    description: List outbound sales engagement sequences in Outreach.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - prospects.all
+    - sequences.read
+    - sequenceStates.all
+    operation:
+      method: GET
+      path: /api/v2/sequences
+    inputSchema:
+      type: object
+      properties:
+        page[size]:
+          type: integer
+          description: Page size
+          minimum: 1
+          maximum: 100
+      additionalProperties: false
+      x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
+    response:
+      maxBytes: 65536
+  - name: enroll_prospect_in_sequence
+    title: Enroll prospect in Outreach sequence
+    description: Create a sequenceState enrolling a prospect in an Outreach sequence.
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - prospects.all
+    - sequences.read
+    - sequenceStates.all
+    operation:
+      method: POST
+      path: /api/v2/sequenceStates
+    inputSchema:
+      type: object
+      properties:
+        data:
+          type: object
+          description: JSON:API sequenceState payload with prospect, sequence, and
+            mailbox relationships
+          additionalProperties: true
+      additionalProperties: false
+      required:
+      - data
+      x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
+    response:
+      maxBytes: 65536
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://developers.outreach.io/api/"
-    format: "openapi-3"
-    sha256: "cdd00145828aa0a72c99428d34237ad86e156d94665966a9d44714bf0acce40c"
-    licence: "Vendor API specification at outreach.io"
+    url: https://developers.outreach.io/api/
+    format: openapi-3
+    sha256: cdd00145828aa0a72c99428d34237ad86e156d94665966a9d44714bf0acce40c
+    licence: Vendor API specification at outreach.io
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://developers.outreach.io/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://developers.outreach.io/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://developers.outreach.io/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://developers.outreach.io/api/"
-    fetchedAt: "2026-12-03"
+- fact: upstream.spec
+  url: https://developers.outreach.io/api/
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.authorizeUrl
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.tokenUrl
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.scopes
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.pkce
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.clientAuth
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.refresh
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.revocation.url
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.registration
+  url: https://developers.outreach.io/api/oauth
+  fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

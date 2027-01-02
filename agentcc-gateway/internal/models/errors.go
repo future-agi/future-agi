@@ -48,16 +48,20 @@ type ErrorDetail struct {
 
 // APIError is an error that carries HTTP status and OpenAI error details.
 type APIError struct {
-	Status  int
-	Type    string
-	Code    string
-	Message string
-	Param   *string
+	UpstreamHeaders http.Header `json:"-"`
+	Status          int
+	Type            string
+	Code            string
+	Message         string
+	Param           *string
 	// Metadata is written as error.metadata: the PaymentMeta of a payment
 	// or limit refusal (error-402-v1).
 	Metadata any
 	// RetryAfterSec, when positive, is sent as the Retry-After header.
 	RetryAfterSec int
+	// Headers, when non-empty, are written onto the HTTP error response before
+	// the status code by SetRetryAfter across every API dialect.
+	Headers map[string]string `json:"-"`
 	// UpstreamStatus is the HTTP status the error was made with, when that
 	// is set: the openai and azure adapters put the provider's own status
 	// here when they parse its JSON error (parseProviderError), and
@@ -73,19 +77,38 @@ type APIError struct {
 	// cohere adapters parse from a provider's JSON body and on the speech
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
-	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// from which routing's UpstreamStatus reads a status when this is 0.
 	// Status is what the client gets (an upstream 5xx is a 502); retry,
-	// failover and circuit breaker status lists match either one. Never
-	// written to the client, except as x-agentcc-upstream-status when
-	// UpstreamStatusVisible is set.
+	// circuit breaker and failover status lists match either one, the last
+	// with exceptions (routing.MatchesFailoverStatus). Never written to the
+	// client, except as x-agentcc-upstream-status when UpstreamStatusVisible
+	// is set.
 	UpstreamStatus int
 	// ProviderStatus is the HTTP status of the provider's own error answer
 	// that an adapter parsed into this error (the adapters' parse*Error);
 	// 0 on every other error. It marks the error as the provider's, so the
 	// answer the client gets can say which provider failed (the server's
-	// providerFailure); retry, failover and classification never read it.
-	// Never written to the client.
+	// providerFailure). Failover lists and auto routing read it before
+	// UpstreamStatus; retry and circuit breaker lists never read it. Never
+	// written to the client.
 	ProviderStatus int
+	// ProviderParam is the field of the request that the provider's error names, as an
+	// adapter read it. Never written to the client.
+	ProviderParam string `json:"-"`
+	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
+	// know what to do next: send the whole conversation when a thread is not known.
+	// It is written to a Messages client only.
+	DetailCode string `json:"-"`
+	// ContentModerated is set when the provider's error says, outside its
+	// code and message, that its moderation flagged the input. Failover
+	// reads it. Never written to the client.
+	ContentModerated bool `json:"-"`
+	// FailoverAs502 is set when an adapter read a provider's refusal from another
+	// form than the error object of its API. The client gets the provider's 4xx,
+	// and to failover it is also the 502 of an answer that nobody can read: another
+	// provider or model may take the request. Retry and circuit breaker lists do
+	// not read it. Never written to the client.
+	FailoverAs502 bool `json:"-"`
 	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
 	// provider omitted error.type or error.code in its JSON body.
 	SyntheticType bool `json:"-"`
@@ -94,6 +117,9 @@ type APIError struct {
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
 	Provider string
+	// ModelEnded is what the client is told when this answer of Provider says that the
+	// model is gone, "" when no day of its vendor is past for the model that was called.
+	ModelEnded string `json:"-"`
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
@@ -119,6 +145,19 @@ type APIError struct {
 	// internal.
 	UpstreamStatusVisible bool `json:"-"`
 
+	// NotServed marks the answer that no provider the key may use serves the
+	// model, as opposed to a restriction of the key itself. A connected
+	// account for the model that only rests answers in its place.
+	NotServed bool `json:"-"`
+
+	// NotSent marks an error from before anything was sent to the provider, so it
+	// says nothing about the provider's health. Set only by an adapter.
+	NotSent bool `json:"-"`
+
+	// WaitedForMemory marks the error of an answer that ended after the gateway had let
+	// it wait for memory (answer.HasWaited). Set only by an adapter.
+	WaitedForMemory bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.
@@ -134,9 +173,21 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// lacksTool marks the error of ErrProviderLacksTool.
+	lacksTool bool
+	// streamEnded marks the error of ErrStreamEnded.
+	streamEnded bool
 
 	// Set only by ErrJSONBodyRefusal, never from the wire.
 	jsonBodyRefusal bool
+
+	// Per-process HMAC-SHA256 digests of adapter-removed provider keys.
+	removedSecretFingerprints [][32]byte
+
+	// Set only by MarkLimitRefusal, never from the wire.
+	limitRefusal bool
+	// Set only by InspectionRefusal, never from the wire.
+	inspectionRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -146,6 +197,12 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// LacksTool reports whether e is the error of ErrProviderLacksTool.
+func (e *APIError) LacksTool() bool { return e != nil && e.lacksTool }
+
+// StreamEnded reports whether e is the error of ErrStreamEnded.
+func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
 
 // IsJSONBodyRefusal reports a 400 the gateway raised itself, before reading the
 // request body for anything else, because the body is not one well-formed JSON
@@ -193,6 +250,15 @@ func ErrBadRequest(code, message string) *APIError {
 	return newAPIError(http.StatusBadRequest, ErrTypeInvalidRequest, code, message)
 }
 
+// ErrStreamEnded is the error of a stream that its provider ended by itself, and not
+// with a complete answer. The caller is told so. What the call costs is worked out as for
+// a stream that ended, not as for one that was cut on its way.
+func ErrStreamEnded(message string) *APIError {
+	err := ErrUpstreamProvider(http.StatusBadGateway, message)
+	err.streamEnded = true
+	return err
+}
+
 // ErrToolRefusal is a 400 the gateway raises itself when it cannot carry the
 // request's tool settings faithfully (tool_choice, allowed callers, parallel
 // calls, unsupported tool types). Another target or model would not make the
@@ -201,6 +267,15 @@ func ErrBadRequest(code, message string) *APIError {
 func ErrToolRefusal(code, message string) *APIError {
 	err := ErrBadRequest(code, message)
 	err.toolRefusal = true
+	return err
+}
+
+// ErrProviderLacksTool is ErrToolRefusal for a kind of tool that this one provider does
+// not have. Another one may have it, so the request moves on to the next model or target,
+// and the caller reads this error only when there is none.
+func ErrProviderLacksTool(code, message string) *APIError {
+	err := ErrToolRefusal(code, message)
+	err.lacksTool = true
 	return err
 }
 
@@ -304,14 +379,43 @@ func IsProviderBusy(err error) bool {
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
 }
 
+// NotSent reports whether err is an adapter's error from before it sent anything
+// (APIError.NotSent).
+func NotSent(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.NotSent
+}
+
+// NotTheProviders reports whether err says nothing about the provider: it got nothing
+// (NotSent), or the gateway let its answer wait (WaitedForMemory). A failure that the
+// provider itself answered counts all the same.
+func NotTheProviders(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.NotSent || apiErr.WaitedForMemory && !ProviderFailureAnswer(err))
+}
+
+// IsGatewayRateLimit reports whether err is a local rate-limit refusal raised
+// by the gateway itself (never an upstream provider's 429).
+func IsGatewayRateLimit(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr != nil &&
+		apiErr.Status == http.StatusTooManyRequests &&
+		apiErr.UpstreamStatus == 0 &&
+		apiErr.Headers != nil &&
+		apiErr.Headers["x-agentcc-ratelimit-scope"] != ""
+}
+
 // BearerChallenge is the WWW-Authenticate challenge on every 401 the gateway
 // writes. RFC 7235 requires a challenge on a 401, and MCP clients read it to
 // learn that the endpoint wants a bearer token.
 const BearerChallenge = `Bearer realm="agentcc-gateway"`
 
+// CodeGuardrailUnavailable is the code of ErrGuardrailUnavailable.
+const CodeGuardrailUnavailable = "guardrail_unavailable"
+
 // ErrGuardrailUnavailable distinguishes execution failures from content decisions.
 func ErrGuardrailUnavailable(message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", CodeGuardrailUnavailable, message)
 }
 
 // WriteError writes an OpenAI-compatible error JSON response. A 401 carries
@@ -323,7 +427,10 @@ func ErrGuardrailUnavailable(message string) *APIError {
 // and those never pass through newAPIError. Redacting at the boundary every
 // response leaves through needs no site to remember. The type, the code and
 // the metadata's strings are redacted the same way: a provider's error answer
-// supplies them as well, as provider_type and provider_code too.
+// supplies them as well, as provider_type and provider_code too. The message,
+// the type, the code and a refusal's cause and next step also lose every value
+// registered with AddConfigSecrets (RedactForCaller), so an upstream error
+// that quotes one reaches the caller without it on every route.
 func WriteError(w http.ResponseWriter, err *APIError) {
 	if guarded, ok := w.(interface{ GuardrailError(*APIError) *APIError }); ok {
 		err = guarded.GuardrailError(err)
@@ -338,8 +445,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	resp := ErrorResponse{
 		Error: ErrorDetail{
 			Message:  RedactForCaller(err.Message),
-			Type:     RedactCredentials(err.Type),
-			Code:     RedactCredentials(err.Code),
+			Type:     RedactForCaller(err.Type),
+			Code:     RedactForCaller(err.Code),
 			Param:    RedactParam(err.Param),
 			Metadata: RedactErrorMetadata(err.Metadata),
 		},
@@ -347,8 +454,8 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	if err.Refusal != nil {
 		refusal := *err.Refusal
 		resp.Error.Refusal = &refusal
-		resp.Error.Cause = RedactCredentials(err.Cause)
-		resp.Error.Next = RedactCredentials(err.Next)
+		resp.Error.Cause = RedactForCaller(err.Cause)
+		resp.Error.Next = RedactForCaller(err.Next)
 	}
 	SetRetryAfter(w, err)
 	w.Header().Set("Content-Type", "application/json")
@@ -363,14 +470,14 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 }
 
 // RedactParam is an error's param as a client may see it, with its URL
-// credentials removed: a provider's param is relayed as the provider wrote
-// it, next to its metadata. A param with no credential, or none, is returned
-// itself; the caller's string is never modified.
+// credentials and registered secrets removed: a provider's param is relayed
+// as the provider wrote it, next to its metadata. A param with no credential,
+// or none, is returned itself; the caller's string is never modified.
 func RedactParam(param *string) *string {
 	if param == nil {
 		return nil
 	}
-	if r := RedactCredentials(*param); r != *param {
+	if r := RedactForCaller(*param); r != *param {
 		return &r
 	}
 	return param
@@ -398,10 +505,11 @@ type metadataRef struct {
 
 // RedactErrorMetadata is an error's metadata as a client may see it: every
 // string the client would read in it, however deep, with its URL credentials
-// removed (RedactCredentials). A provider's error type and code reach the
-// metadata (provider_type, provider_code) as the provider wrote them, a
-// provider's error detail can be relayed whole, and a provider can echo the
-// URL it was called with, key and all, in any of it.
+// and every value registered with AddConfigSecrets removed (RedactForCaller).
+// A provider's error type and code reach the metadata (provider_type,
+// provider_code) as the provider wrote them, a provider's error detail can be
+// relayed whole, and a provider can echo the URL it was called with, key and
+// all, or quote a configured credential, in any of it.
 //
 // What a client sees of the metadata is its JSON encoding, so that is what is
 // read. Metadata built of strings, numbers, booleans, map[string]any,
@@ -454,7 +562,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		uint, uint8, uint16, uint32, uint64, float32, float64:
 		return v, false, nil
 	case string:
-		if r := RedactCredentials(val); r != val {
+		if r := RedactForCaller(val); r != val {
 			return r, true, nil
 		}
 		return v, false, nil
@@ -462,7 +570,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// JSON writes a byte slice as base64, which hides a credential from
 		// a walk of the encoding but not from a client that decodes it. Its
 		// text is redacted instead, and it is still written as base64.
-		if r := RedactCredentials(string(val)); r != string(val) {
+		if r := RedactForCaller(string(val)); r != string(val) {
 			return []byte(r), true, nil
 		}
 		return v, false, nil
@@ -471,7 +579,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 		// depth.
 		var out map[string]string
 		for k, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = make(map[string]string, len(val))
 					for k2, v2 := range val {
@@ -488,7 +596,7 @@ func redactMetadataValue(v any, depth int, path map[metadataRef]bool) (any, bool
 	case []string:
 		var out []string
 		for i, s := range val {
-			if r := RedactCredentials(s); r != s {
+			if r := RedactForCaller(s); r != s {
 				if out == nil {
 					out = append([]string(nil), val...)
 				}
@@ -609,7 +717,7 @@ var (
 )
 
 // metadataBytesHoldCredential reports whether a byte slice that encoding/json
-// would write as base64 in rv holds a credential (RedactCredentials changes
+// would write as base64 in rv holds a credential (RedactForCaller changes
 // its text). It goes where encoding/json goes: not into a value that writes
 // its own encoding with MarshalJSON or MarshalText (that encoding is walked
 // afterwards), nor into unexported or "-" struct fields. depth counts the
@@ -654,7 +762,7 @@ func metadataBytesHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 		}
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			text := string(rv.Bytes())
-			return RedactCredentials(text) != text, nil
+			return RedactForCaller(text) != text, nil
 		}
 		ref := metadataRef{ptr: rv.Pointer(), len: rv.Len(), kind: reflect.Slice}
 		if seen[ref] {
@@ -715,8 +823,15 @@ func metadataElemsHoldCredential(rv reflect.Value, depth int, seen map[metadataR
 // of an APIError calls it before writing the status, whatever the dialect of
 // the body.
 func SetRetryAfter(w http.ResponseWriter, err *APIError) {
+	if err == nil {
+		return
+	}
+	for k, v := range err.Headers {
+		if k != "" && v != "" {
+			w.Header().Set(k, v)
+		}
+	}
 	switch {
-	case err == nil:
 	case err.RetryAfterSec > 0:
 		w.Header().Set("Retry-After", strconv.Itoa(err.RetryAfterSec))
 	case err.RetryAfter != "":

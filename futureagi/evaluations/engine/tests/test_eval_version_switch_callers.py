@@ -41,6 +41,7 @@ from sdk.utils import evaluations as sdk_evaluations_module
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import restored_workspace_context
 from tracer.utils import eval as tracer_eval_module
 
 SETTING_NAME = "EVAL_BUILD_FROM_VERSION_ENABLED"
@@ -1823,112 +1824,8 @@ def test_dataset_error_localizer_respects_switch_state(
 
 
 # =============================================================================
-# 5. TraceEvalView and EvalPlayGroundAPIView respect switch state
+# 5. EvalPlayGroundAPIView respects switch state
 # =============================================================================
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("enabled", [0, 1])
-def test_trace_eval_view_respects_switch_state(
-    organization, workspace, user, monkeypatch, enabled
-):
-    from model_hub.models.ai_model import AIModel
-    from tracer.models.project import Project
-    from tracer.models.trace import Trace
-
-    project = Project.objects.create(
-        name="trace-eval-switch-proj",
-        organization=organization,
-        workspace=workspace,
-        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-        trace_type="observe",
-    )
-    trace = Trace.objects.create(
-        project=project,
-        input={"input": "hello from trace", "draft_key": "hello from draft"},
-        output={"output": "world"},
-    )
-    # Draft row has different required_keys, choice_scores, and pass_threshold.
-    template = EvalTemplate.no_workspace_objects.create(
-        name=f"trace-eval-switch-{uuid.uuid4().hex[:8]}",
-        organization=organization,
-        workspace=workspace,
-        owner=OwnerChoices.USER.value,
-        eval_type="llm",
-        config={
-            "eval_type_id": "CustomPromptEvaluator",
-            "output": "choices",
-            "required_keys": ["draft_key"],
-            "rule_prompt": "ROW {{draft_key}}",
-            "model": "turing_large",
-        },
-        criteria="ROW {{draft_key}}",
-        model="turing_large",
-        output_type_normalized="deterministic",
-        choices=["Yes", "No"],
-        choice_scores={"Yes": 0.1, "No": 0.0},
-        pass_threshold=0.95,
-        visible_ui=True,
-    )
-    v1 = EvalTemplateVersion.objects.create_version(
-        eval_template=template,
-        config_snapshot={
-            "eval_type_id": "CustomPromptEvaluator",
-            "output": "choices",
-            "required_keys": ["input"],
-            "rule_prompt": "V1 {{input}}",
-            "model": "turing_large",
-        },
-        criteria="V1 {{input}}",
-        model="turing_large",
-        output_type_normalized="deterministic",
-        choices=["Yes", "No"],
-        choice_scores={"Yes": 0.8, "No": 0.0},
-        pass_threshold=0.5,
-        user=user,
-        organization=organization,
-        workspace=workspace,
-        make_default=True,
-    )
-
-    seen_calls = []
-
-    def fake_run_eval_func(runtime_config, mapping, tpl, org, *args, **kwargs):
-        seen_calls.append(
-            {
-                "mapping": dict(mapping),
-                "template": tpl,
-                "resolved_version": kwargs.get("resolved_version"),
-            }
-        )
-        return {"output": {"output": "Yes", "reason": "ok"}}
-
-    monkeypatch.setattr(evals_module, "run_eval_func", fake_run_eval_func)
-
-    request = SimpleNamespace(
-        data={"trace_id": str(trace.id), "model": "turing_large"},
-        organization=organization,
-        user=user,
-    )
-    with override_settings(**{SETTING_NAME: enabled}):
-        resp = separate_evals_module.TraceEvalView().post(request, template.id)
-
-    assert resp.status_code == 200, resp.data
-    result = resp.data["result"]
-    assert result["status"] == "completed"
-    assert len(seen_calls) == 1
-    if enabled:
-        assert result["score"] == 0.8
-        assert result["passed"] is True
-        assert seen_calls[0]["mapping"] == {"input": "hello from trace"}
-        assert seen_calls[0]["resolved_version"] == v1
-        assert is_template_version_copy(seen_calls[0]["template"])
-    else:
-        assert result["score"] == 0.1
-        assert result["passed"] is False
-        assert seen_calls[0]["mapping"] == {"draft_key": "hello from draft"}
-        assert seen_calls[0]["resolved_version"] is None
-        assert not is_template_version_copy(seen_calls[0]["template"])
 
 
 @pytest.mark.django_db
@@ -2167,6 +2064,7 @@ def test_sdk_run_protect_respects_switch_state(monkeypatch, enabled):
 
     with (
         override_settings(**{SETTING_NAME: enabled}),
+        restored_workspace_context(workspace=workspace, organization=org, user=user),
         patch("evaluations.engine.run_eval", side_effect=fake_run_eval),
     ):
         sdk_evaluations_module._run_protect(
@@ -2547,6 +2445,7 @@ def test_sdk_run_eval_respects_switch_state(monkeypatch, enabled):
             model=None,
             user=user,
             workspace=workspace,
+            organization=org,
         )
 
     assert len(validated_templates) == 1

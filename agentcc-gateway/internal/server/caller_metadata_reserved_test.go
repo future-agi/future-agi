@@ -39,7 +39,6 @@ import (
 var rf14CallerSettable = map[string]string{
 	// Caller requests the gateway reads by design; no plugin writes them.
 	"provider_lock": "the x-agentcc-provider-lock header's metadata form, checked against provider_lock's allow and deny lists like the header",
-	"if_none_match": "the edge cache's conditional request: a 304 only for the caller's own matching ETag",
 	// Ordinary caller dimensions the gateway writes only on one path, after
 	// intake and unconditionally there, so its own value always wins.
 	"customer_id":  "written by the auth plugin (priority 20, after intake) from the license claims under license auth",
@@ -76,7 +75,7 @@ var rf14Reserved = []string{
 	"response_content_type", "response_size_bytes",
 	// Routing evidence (several come back as x-agentcc-* response headers).
 	"routing_strategy", "routing_strategy_applied", "routing_rule",
-	"provider_locked", "provider_lock_target", "race_winner",
+	"provider_locked", "provider_lock_target",
 	"complexity_tier", "complexity_score", "complexity_source", "complexity_provider",
 	"complexity_override", "complexity_original_model",
 	"fallback_model", "fallback_provider", "failover_attempts", "failover_original_provider",
@@ -84,7 +83,7 @@ var rf14Reserved = []string{
 	"model_deprecated", "model_max_output_tokens", "input_token_warning",
 	"route_reason.strategy", "route_reason.conditional_rule", "route_reason.complexity_tier",
 	// Telemetry.
-	"endpoint_type", "endpoint_format", "translation_drops", "privacy_redacted",
+	"endpoint_type", "endpoint_format", "translation_drops", "responses_store", "privacy_redacted",
 	"decision_format", "decision_question_count",
 	"tools_requested", "tools_filtered", "assistants_operation", "vector_stores_operation", "files_operation",
 	"edge_cache", "edge_cache_control", "edge_cache_etag", "edge_cache_vary", "no_perf_disclosure",
@@ -99,6 +98,10 @@ var rf14Ordinary = []string{
 	"routing_team", "audio_language", "image_style", "quality_tier", "privacy",
 	"decision_team", "decision_source",
 	"edge", "complexity", "fallback", "original", "provider", "endpoint",
+	"edge_region", "edge_worker_version", "async_request",
+	// A connector poll target has settings of these names; they are never
+	// read from a request.
+	"userId", "UserID", "userid", "labelId", "labelid",
 }
 
 func TestCallerCannotSetServerOwnedMetadata(t *testing.T) {
@@ -189,9 +192,10 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	{"internal/server/hop_policy.go", "key", "billing"}: "the API key's platform-set billing, mirrored into key_billing while a resolution-time hop is judged",
 	// A config key's own metadata: in control-plane mode a deployment identity
 	// that names a person is refused at load.
-	{"internal/auth/keystore.go", "keyCfg", "user_id"}: "a config key's own user_id, which refuses the key in control-plane mode",
-	{"internal/auth/keystore.go", "key", "user_id"}:    "the API key's reserved user_id, read under the store lock only for trusted issuance, never request metadata",
-	{"internal/auth/keystore.go", "k", "ephemeral"}:    "an admin-created key's own ephemeral flag, which a key sync holds until the key's expiry",
+	{"internal/auth/keystore.go", "keyCfg", "user_id"}:         "a config key's own user_id, which refuses the key in control-plane mode",
+	{"internal/auth/keystore.go", "key", "user_id"}:            "the API key's reserved user_id, read under the store lock only for trusted issuance, never request metadata",
+	{"internal/auth/keystore.go", "k", "ephemeral"}:            "an admin-created key's own ephemeral flag, which a key sync holds until the key's expiry",
+	{"internal/auth/keystore.go", "k", "rate_limits_enforced"}: "the names of a key's own limits that hold, set by the control plane",
 	// The scenario mock's control plane (agentcc-mockup) stands in for the
 	// app: a key registered with it must name its person, as the app lists
 	// only person-owned keys (733). Never request metadata.
@@ -201,6 +205,15 @@ var rf14NotRequestMetadata = map[[3]string]string{
 	{"internal/server/routes_account_pools.go", "key", "user_id"}:          "the API key's user_id for account pool caller identity",
 	{"internal/server/routes_account_pools.go", "key", "role"}:             "the API key's role for account pool admin check",
 	{"internal/server/routes_account_pools.go", "key", "internal_service"}: "the operator-configured API key's internal_service proxy flag",
+	{"internal/server/routes_key.go", "key", "user_id"}:                    "the API key's user_id for canonical limits account pool caller identity",
+	// A connector poll target's own metadata, which only the control plane
+	// fills (HTTPPollControlPlane.PollTargets), never a request.
+	{"internal/connectortriggers/gmail_poller.go", "target", "userId"}:  "the poll target's mailbox user",
+	{"internal/connectortriggers/gmail_poller.go", "target", "labelId"}: "the poll target's mailbox label",
+	// An OAuth credential grant's own metadata returned by Django's token channel
+	// (QuickBooks realmId captured on the Intuit callback), never request metadata.
+	{"internal/mcp/credentials/grant_lifetime.go", "tok", "realmId"}: "the OAuth token grant's QuickBooks realmId, forwarded as an internal routing header",
+	{"internal/mcp/credentials/resolver.go", "tok", "realmId"}:       "the shared OAuth token's QuickBooks realmId, forwarded as an internal routing header",
 }
 
 // TestEveryGatewayMetadataKeyIsReservedOrCallerSettable holds the reserved

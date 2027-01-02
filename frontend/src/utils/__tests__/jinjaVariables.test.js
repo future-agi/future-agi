@@ -110,4 +110,20 @@ describe("extractJinjaVariables", () => {
       ),
     ).toEqual(["document", "payload", "suffix"]);
   });
+
+  it("does not report Jinja2 test names such as defined or none", () => {
+    expect(
+      extractJinjaVariables(
+        "{% if user is defined and notes is not none and items is iterable %}{{ user }}{% endif %}",
+      ),
+    ).toEqual(["items", "notes", "user"]);
+  });
+
+  it("walks arguments to parameterized Jinja2 tests without reporting the test name", () => {
+    expect(
+      extractJinjaVariables(
+        "{% if count is divisibleby(divisor) and value is equalto(expected) %}{{ count }}{% endif %}",
+      ),
+    ).toEqual(["count", "divisor", "expected", "value"]);
+  });
 });

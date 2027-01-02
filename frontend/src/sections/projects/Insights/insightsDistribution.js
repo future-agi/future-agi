@@ -1,26 +1,33 @@
 import { dsPalette } from "src/theme/ds-tokens";
-import { CATEGORY_SLOTS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
+import {
+  EXTENDED_CATEGORY_COLORS,
+  HUB_CATEGORY_COLORS,
+} from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 
 // Category identities keep their slot across sorting, filters and run paging.
-// The four slots are Instant eval's category hues (blue, teal, pink and lime
-// from the data set, each mode with its own step), never a status hue: red
-// would read as the high-severity mark beside it. Hue
-// and identity bounds are independent: the original eight named series remain
-// selectable; slots five through eight use neutral marks. Only the original
+// The eight slots are Instant eval's extended category hues: its four (blue,
+// teal, pink and lime from the data set, each mode with its own step), then a
+// lighter step of each. Never a status hue: red would read as the
+// high-severity mark beside it. Each of the eight named series has a hue of
+// its own; a category past the eighth slot takes the neutral mark. Only the
 // identity overflow and unmatched items fold into labelled Other; the trend
-// names its own eight (see trendIdentities), so a category in slots five
-// through eight can fold there too.
-const categorySteps = (mode) =>
-  CATEGORY_SLOTS.map((i) => dsPalette(mode).data[i]);
-export const CATEGORY_PALETTE = {
-  light: categorySteps("light"),
-  dark: categorySteps("dark"),
-};
+// names its own eight (see trendIdentities). With `foldBySize` (the Insights
+// hub) a bar names its largest categories instead, folds the smaller ones
+// into "N more", and keeps Other for unmatched items alone; `foldRest` does
+// the same for the trend. A category the hub bar names can sit past the
+// eighth slot (a report saved with more than eight), so the hub has twelve
+// slots (HUB_CATEGORY_PALETTE): the same eight, then a darker step of the
+// four. Grey is left to "N more" and Other.
+export const CATEGORY_PALETTE = EXTENDED_CATEGORY_COLORS;
+export const HUB_CATEGORY_PALETTE = HUB_CATEGORY_COLORS;
 export const OTHER_COLOR = {
   light: dsPalette("light").text.disabled,
   dark: dsPalette("dark").text.disabled,
 };
 export const OTHER_ID = "__other__";
+// The categories a size-folded bar does not name, drawn as one "N more"; in
+// the trend, the ones it does not name with `foldRest`.
+export const REST_ID = "__rest__";
 const IDENTITY_SLOT_LIMIT = 8;
 const hasIdentitySlot = (id, order) => {
   const slot = order.indexOf(id);
@@ -125,35 +132,111 @@ export function reportColorOrder(config, { extra = [] } = {}) {
  * completed. A list item carries no other run, so while the latest is
  * pending, running or failed there is nothing to draw. Equal counts keep
  * slot order, so the topics the card shows before Other are the ones the
- * report colours first.
+ * report colours first. `foldBySize` is passed on to buildSegments.
  */
-export function railSegments(config, { mode = "light", max } = {}) {
+export function railSegments(
+  config,
+  { mode = "light", max, foldBySize = false } = {},
+) {
   const run = config?.latest_run;
   if (run?.status !== "completed") return [];
   return buildSegments(runTops(run), {
     order: reportColorOrder(config),
     mode,
     max,
+    foldBySize,
   });
 }
 
-export function colorFor(id, order, mode = "light") {
-  const palette = CATEGORY_PALETTE[mode] || CATEGORY_PALETTE.light;
+/**
+ * The hue of a category's slot, or null past the last hue. `hub` reads the
+ * hub's twelve (see HUB_CATEGORY_PALETTE); its first eight are the same.
+ */
+export function colorFor(id, order, mode = "light", { hub = false } = {}) {
+  const palettes = hub ? HUB_CATEGORY_PALETTE : CATEGORY_PALETTE;
+  const palette = palettes[mode] || palettes.light;
   const slot = order.indexOf(id);
   if (slot < 0 || slot >= palette.length) return null;
   return palette[slot];
 }
 
 /**
+ * Size-folded segments: the largest categories by name, whatever their slot
+ * (eight, or fewer so the bar keeps to `max` segments), largest first and
+ * equal counts in slot order; the smaller ones as one grey "N more"; then
+ * what matched no category as Other, so Other means only that. A category
+ * keeps its slot's colour from the hub's twelve, so one past the eighth slot
+ * still has a hue of its own; only past the twelfth does it take the neutral
+ * mark. A remainder of one is drawn as that category, never as "1 more".
+ */
+function sizeFoldedSegments(items, { order, mode, max }) {
+  const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
+  const grey = OTHER_COLOR[mode] || OTHER_COLOR.light;
+  const slotOf = (id) => {
+    const slot = order.indexOf(id);
+    return slot < 0 ? order.length : slot;
+  };
+  const sorted = [...items].sort(
+    (a, b) => byCountDesc(a, b) || slotOf(a.id) - slotOf(b.id),
+  );
+  const named = sorted.filter((item) => !isMutedCategory(item));
+  const unmatched = sorted.filter((item) => isMutedCategory(item));
+  const countOf = (list) =>
+    list.reduce((sum, item) => sum + (item.count || 0), 0);
+  const otherCount = countOf(unmatched);
+  let keep = Math.min(named.length, IDENTITY_SLOT_LIMIT);
+  if (max) {
+    // Room for the categories once Other has its segment; when they don't
+    // all fit, one of those goes to "N more".
+    const room = Math.max(0, max - (otherCount > 0 ? 1 : 0));
+    if (named.length > room) keep = Math.min(keep, Math.max(0, room - 1));
+  }
+  if (named.length - keep === 1) keep += 1;
+  const segments = named.slice(0, keep).map((item) => ({
+    ...item,
+    color: colorFor(item.id, order, mode, { hub: true }) || grey,
+  }));
+  const rest = named.slice(keep);
+  const restCount = countOf(rest);
+  if (restCount > 0)
+    segments.push({
+      id: REST_ID,
+      name: `${rest.length} more`,
+      count: restCount,
+      members: rest,
+      color: grey,
+      muted: true,
+    });
+  if (otherCount > 0) {
+    // A lone unmatched category keeps its own id and name.
+    const single = unmatched.length === 1 ? unmatched[0] : null;
+    segments.push({
+      id: single?.id || OTHER_ID,
+      name: single?.name || "Other",
+      count: otherCount,
+      members: unmatched,
+      color: grey,
+      muted: true,
+    });
+  }
+  return segments.map((segment) => ({
+    ...segment,
+    share: total ? segment.count / total : 0,
+  }));
+}
+
+/**
  * Stacked-bar segments, largest first, with the grey "Other" last. Equal
  * counts go in slot order, so a capped legend keeps the first slots. `max`
  * caps the coloured segments (the rest fold into Other) — a card legend
- * shows four or five, the report shows every coloured slot.
+ * shows four or five, the report shows every coloured slot. `foldBySize`
+ * names the largest categories instead (see sizeFoldedSegments).
  */
 export function buildSegments(
   items = [],
-  { order = [], mode = "light", max } = {},
+  { order = [], mode = "light", max, foldBySize = false } = {},
 ) {
+  if (foldBySize) return sizeFoldedSegments(items, { order, mode, max });
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
   const colored = [];
   const other = { id: OTHER_ID, name: "Other", count: 0, members: [] };
@@ -363,11 +446,17 @@ function trendIdentities(completed, { order, taxonomy, mode }) {
   return named;
 }
 
+// The trend's series for the categories it does not name, with `foldRest`.
+export const TREND_REST_NAME = "More categories";
+
 /**
  * Series for the trend chart: the share of each top-level category in every
  * completed run, oldest first. A category keeps its slot colour on every
  * run; one the trend does not name (see trendIdentities), or an unmatched
- * one, folds into Other. `taxonomy` is the report's saved categories.
+ * one, folds into Other. With `foldRest` (the Insights hub) a category the
+ * trend does not name goes to a grey "More categories" series instead, so
+ * Other is only what matched no category. `taxonomy` is the report's saved
+ * categories.
  *   {series: [{id, name, color}],
  *    rows: [{runId, time, n, shares, counts, fresh}]}
  * `shares` and `counts` are keyed by series id; shares of a run sum to 1.
@@ -376,7 +465,7 @@ function trendIdentities(completed, { order, taxonomy, mode }) {
  */
 export function buildAreaSeries(
   runs = [],
-  { order = [], mode = "light", taxonomy } = {},
+  { order = [], mode = "light", taxonomy, foldRest = false } = {},
 ) {
   const completed = [...runs]
     .filter(hasResults)
@@ -385,18 +474,22 @@ export function buildAreaSeries(
   const names = new Map();
   const used = new Set();
   let otherUsed = false;
+  let restUsed = false;
   const rows = completed.map((run) => {
     const tops = runTops(run);
     const total = tops.reduce((sum, item) => sum + item.count, 0);
     const shares = {};
     const counts = {};
     tops.forEach((item) => {
-      const identified = !isMutedCategory(item) && named.has(item.id);
-      const key = identified ? item.id : OTHER_ID;
+      const muted = isMutedCategory(item);
+      const identified = !muted && named.has(item.id);
+      const rest = !identified && !muted && foldRest;
+      const key = identified ? item.id : rest ? REST_ID : OTHER_ID;
       if (identified) {
         names.set(item.id, item.name);
         used.add(item.id);
-      } else otherUsed = true;
+      } else if (rest) restUsed = true;
+      else otherUsed = true;
       counts[key] = (counts[key] || 0) + item.count;
     });
     Object.keys(counts).forEach((key) => {
@@ -411,14 +504,25 @@ export function buildAreaSeries(
       fresh: run.taxonomy_mode === "discover",
     };
   });
+  // The hub's twelve with `foldRest`, so a series has the colour the hub's
+  // bar and table give its category.
   const series = order
     .filter((id) => used.has(id))
     .map((id) => ({
       id,
       name: names.get(id),
       color:
-        colorFor(id, order, mode) || OTHER_COLOR[mode] || OTHER_COLOR.light,
+        colorFor(id, order, mode, { hub: foldRest }) ||
+        OTHER_COLOR[mode] ||
+        OTHER_COLOR.light,
     }));
+  if (restUsed)
+    series.push({
+      id: REST_ID,
+      name: TREND_REST_NAME,
+      color: OTHER_COLOR[mode] || OTHER_COLOR.light,
+      muted: true,
+    });
   if (otherUsed)
     series.push({
       id: OTHER_ID,

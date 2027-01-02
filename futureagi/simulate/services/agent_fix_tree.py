@@ -173,13 +173,19 @@ def _access_blocker(tree: PinnedTree) -> HostedHarnessError | None:
 
 @contextmanager
 def _listing_credential(tree: PinnedTree) -> Iterator[ReadCredential]:
+    org_key = str(tree.organization_id) if tree.organization_id else None
     if not tree.private:
         # Match the gateway's public checkout; never lend an installation to it.
-        yield ReadCredential(anonymous_public=True)
+        yield ReadCredential(anonymous_public=True, organization_id=org_key)
         return
     provider = GitHubAppTokenProvider.from_settings()
     with provider.credential(tree.installation_id) as token:
-        yield ReadCredential(token, tree.installation_id, workspace_owned=True)
+        yield ReadCredential(
+            token,
+            tree.installation_id,
+            workspace_owned=True,
+            organization_id=org_key,
+        )
 
 
 def listed_tree_size(tree: PinnedTree) -> TreeSize | None:
@@ -194,7 +200,7 @@ def listed_tree_size(tree: PinnedTree) -> TreeSize | None:
     if (kept := kept_size(key)) is not None:
         return kept
     try:
-        take_workspace_read(tree.workspace_id)
+        take_workspace_read(tree.workspace_id, organization_id=tree.organization_id)
         with _listing_credential(tree) as credential:
             response = github_get(
                 f"/repos/{tree.repository}/git/trees/{tree.commit}?recursive=1",

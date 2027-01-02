@@ -155,8 +155,8 @@ func IsContentKey(key string) bool {
 // keyWholeValueExact holds the attributes conversion stores as a span's or an
 // end user's metadata, and those it reads a span's model, provider, operation
 // name, request parameters and tags columns from, including the copies some
-// adapters keep of the provider and the request parameters. They are compared
-// with the lower-cased key, so any letter case matches.
+// adapters keep of the provider, the request parameters and the tags. They are
+// compared with the lower-cased key, so any letter case matches.
 var keyWholeValueExact = []string{
 	"metadata",
 	"user.metadata",
@@ -173,6 +173,7 @@ var keyWholeValueExact = []string{
 	"gen_ai.request.parameters",
 	"llm.invocation_parameters",
 	"tag.tags",
+	"langfuse.trace.tags",
 }
 
 // keyWholeValuePrefixes name the attributes an adapter reads a span's model
@@ -201,6 +202,31 @@ func IsWholeValueKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// keyIdentifierExact holds the whole-value keys that carry a model id or a
+// provider name. They are compared with the lower-cased key.
+var keyIdentifierExact = map[string]struct{}{
+	"llm.model_name":                  {},
+	"gen_ai.request.model":            {},
+	"gen_ai.response.model":           {},
+	"llm.request.model":               {},
+	"langfuse.observation.model.name": {},
+	"gen_ai.provider.name":            {},
+	"llm.system":                      {},
+	"gen_ai.system":                   {},
+	"llm.vendor":                      {},
+	"llm.provider":                    {},
+}
+
+// keyIsIdentifier reports whether the attribute named key holds a model id
+// or a provider name. Its single-token text leaves skip the phone shape
+// matcher (see valueIsIdentifierToken), so the date in a dated model id such
+// as o1-2024-12-17 is kept, as the backend keeps it. The key is matched in
+// any letter case.
+func keyIsIdentifier(key string) bool {
+	_, ok := keyIdentifierExact[keyLower(key)]
+	return ok
 }
 
 // isScrubbedAttributeKey selects the span and resource attributes whose

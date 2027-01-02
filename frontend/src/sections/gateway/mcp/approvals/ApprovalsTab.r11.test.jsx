@@ -123,10 +123,11 @@ describe("MCP approval cards", () => {
   it("keeps Approve and Deny on waiting requests only", () => {
     render(<ApprovalsTab gatewayId="gw" />);
     expect(approveButton()).toBeEnabled();
-    expect(approveButton()).toHaveClass("MuiButton-containedPrimary");
+    expect(approveButton()).toHaveClass("MuiButton-outlined");
     const deny = within(pendingCard()).getByRole("button", { name: "Deny" });
     expect(deny).toBeEnabled();
-    expect(deny).toHaveClass("MuiButton-outlinedError");
+    expect(deny).toHaveClass("MuiButton-outlined");
+    expect(deny).not.toHaveClass("MuiButton-outlinedError");
     for (const tool of ["acme__create_ticket", "acme__delete_ticket"]) {
       expectNoActions(card(tool));
       expect(card(tool)).toHaveTextContent("Decided by Alex Rivera at");
@@ -279,13 +280,14 @@ describe("MCP approval cards", () => {
     expect(pendingCard()).not.toHaveTextContent(/zz|gk-1/);
   });
 
-  it("uses the same 14px semibold style for both approval sections", () => {
+  it("uses the same section heading style for both approval sections", () => {
     render(<ApprovalsTab gatewayId="gw" />);
-    for (const name of ["Tool approvals", "Expired requests"])
-      expect(screen.getByRole("heading", { name })).toHaveStyle({
-        fontSize: "0.875rem",
-        fontWeight: "600",
-      });
+    const [main, expired] = ["Tool approvals", "Expired requests"].map((name) =>
+      getComputedStyle(screen.getByRole("heading", { name })),
+    );
+    expect(expired.fontSize).toBe(main.fontSize);
+    expect(expired.fontWeight).toBe(main.fontWeight);
+    expect(main.fontWeight).not.toBe("700");
   });
 
   it("looks up a virtual server title by slug or by id", () => {
@@ -304,10 +306,13 @@ describe("MCP approval cards", () => {
     state.rows[1].virtual_server_id = "vs_02XYZ";
     render(<ApprovalsTab gatewayId="gw" />);
     // An id missing from the loaded config reads as a deleted server; a
-    // configured server without a usable title reads as unknown.
+    // configured server without a usable title reads as its name.
+    expect(card("acme__create_ticket")).toHaveTextContent(
+      "Virtual server: ops-vs",
+    );
+    expect(card("acme__create_ticket")).not.toHaveTextContent(/vs_02XYZ/);
     for (const [el, text] of [
       [pendingCard(), "Virtual server: Deleted virtual server"],
-      [card("acme__create_ticket"), "Unknown server"],
     ]) {
       const label = within(el).getByText(text);
       expect(label).toHaveAttribute("title", explanation);

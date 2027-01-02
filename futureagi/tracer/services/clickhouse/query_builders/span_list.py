@@ -33,6 +33,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     filtered_window_statement,
+    undeleted_rows_sql,
 )
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
@@ -50,6 +51,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     partition_span_filter_plans,
     supports_span_filters,
     targets_span_filter_domain,
+)
+from tracer.services.clickhouse.query_builders.trace_list import (
+    per_choice_from_str_lists,
 )
 from tracer.services.clickhouse.v2.id_remap_sql import (
     remap_left_join,
@@ -391,7 +395,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         """Whether the latest-state bounded reader can represent this request."""
 
         try:
-            partition_span_filter_plans(self.filters)
+            partition_span_filter_plans(
+                self.filters, project_ids=self.project_ids or self.project_id
+            )
         except (TypeError, ValueError):
             return False
         # An unfiltered/time-only custom sort or legacy remapped end-user read
@@ -404,7 +410,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         ) and not self._active_non_time_filters():
             return False
         return (
-            supports_span_filters(self.filters)
+            supports_span_filters(
+                self.filters, project_ids=self.project_ids or self.project_id
+            )
             and self.bounded_filter_degraded_error_code() is None
         )
 
@@ -440,7 +448,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         # so fail closed instead of widening back to a broad filtered scan.
         if not self._active_non_time_filters():
             return None
-        if not supports_span_filters(self.filters):
+        if not supports_span_filters(
+            self.filters, project_ids=self.project_ids or self.project_id
+        ):
             return (
                 "unsupported_filter_shape"
                 if targets_span_filter_domain(self.filters)
@@ -552,6 +562,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     "categorical",
                     "array",
                     "annotator",
+                    "score",
                 }
             ):
                 return item
@@ -744,7 +755,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         return True
 
     def _filter_anchor_plans(self) -> list[Any]:
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         error_status_plan = self._selective_error_status_anchor_plan()
         candidates = [
             (index, plan)
@@ -767,7 +780,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     def _graph_key_witness_plans(self) -> list[Any]:
         """Return all positive Map keys required by one matching span."""
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         candidates = [
             (index, plan)
             for index, plan in enumerate(plans)
@@ -842,7 +857,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 and normalized_values
                 and normalized_values <= {"ERROR", "ERRORED", "FAILED"}
             ):
-                item_plans, residual = partition_span_filter_plans([item])
+                item_plans, residual = partition_span_filter_plans(
+                    [item], project_ids=self.project_ids or self.project_id
+                )
                 if residual or len(item_plans) != 1:
                     return None
                 plan = item_plans[0]
@@ -934,7 +951,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         negative/null predicate.
         """
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         return bool(self._active_non_time_filters()) and not any(
             self._plan_uses_selective_graph_anchor(plan) for plan in plans
         )
@@ -942,7 +961,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     def _unindexed_positive_micro_seed_plan(self) -> Any | None:
         """Return one positive call-type JSON plan safe for raw micro-seeding."""
 
-        plans, residual_filters = partition_span_filter_plans(self.filters)
+        plans, residual_filters = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         active_filters = self._active_non_time_filters()
         if residual_filters or len(plans) != len(active_filters):
             return None
@@ -1221,7 +1242,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             raise ValueError("span seed slice must stay inside the request window")
         self.params.update({"start_date": request_start, "end_date": request_end})
 
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         # Ordered list seeds may use indexed scalar leaves as a safe superset,
         # but graph-mode temporal samples retain only genuinely selective
         # leaves. A common text/boolean Map key can make even a five-minute
@@ -1505,7 +1528,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             BaseQueryBuilder.is_datetime_filter(item) for item in self.filters
         )
         scope_to_request_window = not candidate_full_state or has_explicit_time_filter
-        plans, residual_filters = partition_span_filter_plans(self.filters)
+        plans, residual_filters = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         params: dict[str, Any] = {
             **self.params,
             "candidate_span_ids": span_ids,
@@ -1863,6 +1888,11 @@ class SpanListQueryBuilder(BaseQueryBuilder):
     # Phase 1: Paginated span list
     # ------------------------------------------------------------------
 
+    def _translate_span_filters(
+        self, fb: ClickHouseFilterBuilder
+    ) -> tuple[str, dict[str, Any]]:
+        return fb.translate(self.filters)
+
     def build(self, since: Any = None) -> tuple[str, dict[str, Any]]:
         """Build the Phase-1 query for paginated span data.
 
@@ -1891,7 +1921,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             project_id=self.project_id,
             project_ids=self.project_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         self.params.update(extra_params)
         datetime_predicate, datetime_params = (
             BaseQueryBuilder.bounded_datetime_exclusion_sql(
@@ -2101,8 +2131,13 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         resolved_candidate_spans_table: str | None = None,
         observation_types: tuple[str, ...] = (),
         project_eval_config_ids: tuple[str, ...] | None = None,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered span ids only — same filter/time window as build(), no pivots.
+
+        ``exclude_deleted`` (Instant eval and Topics) also leaves out a span
+        whose deletion has not merged yet (``undeleted_rows_sql``). It reads
+        the ``start_time`` window, so it does not go with ``created_at_floor``.
 
         With ``limit=None`` (default) the full matching id set is returned
         unordered, which is what the eval resolver wants. Pass ``limit`` for a
@@ -2142,7 +2177,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             strict_trace_project_correlation=project_eval_config_ids is not None,
             trace_project_eval_config_ids=project_eval_config_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         self.params.update(extra_params)
         datetime_predicate, datetime_params = (
             BaseQueryBuilder.bounded_datetime_exclusion_sql(
@@ -2173,11 +2208,17 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             self.params["otypes"] = observation_types
             filter_fragment += " AND observation_type IN %(otypes)s"
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=False)
+            if exclude_deleted
+            else ""
+        )
+
         query = f"""
         SELECT {id_columns}
         FROM {self.TABLE}
         {self.project_where()}
-          {time_where}{datetime_fragment}
+          {time_where}{datetime_fragment}{undeleted}
           {pv_fragment}
           {filter_fragment}
         {order_fragment}
@@ -2264,8 +2305,15 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]:
+    def build_count_query(
+        self, *, exclude_deleted: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Build a count query for total matching spans.
+
+        ``exclude_deleted`` leaves out the spans whose deletion has not merged
+        yet, as ``build_id_query(exclude_deleted=True)`` does. While the window
+        holds a deleted span, it also reads the sort key and the version of
+        every span it counts.
 
         PERF: uses ``count()`` rather than ``uniqExact(id)``. ``uniqExact`` built
         an exact hash set of every matching span id (tens of millions of 16-char
@@ -2286,7 +2334,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             project_id=self.project_id,
             project_ids=self.project_ids,
         )
-        extra_where, extra_params = fb.translate(self.filters)
+        extra_where, extra_params = self._translate_span_filters(fb)
         params = dict(self.params)
         params.update(extra_params)
         datetime_predicate, datetime_params = (
@@ -2318,6 +2366,12 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             pv_fragment = "AND project_version_id = %(project_version_id)s"
             params["project_version_id"] = self.project_version_id
 
+        undeleted = (
+            undeleted_rows_sql(self.TABLE, self.project_filter_sql(), roots=False)
+            if exclude_deleted
+            else ""
+        )
+
         # P3b step1.5 id-remap resolution (DESIGN §3 / id_remap_sql): MUST mirror
         # `build()` exactly — resolve `end_user_id` new→old and count on the
         # resolved id, else a straddler's count splits from the list and
@@ -2335,7 +2389,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     SELECT id, end_user_id
                     FROM {self.TABLE}
                     {self.project_where()}
-                      {self._NORMAL_TIME_WHERE}{datetime_fragment}
+                      {self._NORMAL_TIME_WHERE}{datetime_fragment}{undeleted}
                       {pv_fragment}
                       {filter_fragment}
                 ) AS rs
@@ -2349,7 +2403,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         SELECT count() AS total
         FROM {self.TABLE}
         {self.project_where()}
-          {self._NORMAL_TIME_WHERE}{datetime_outer_fragment}
+          {self._NORMAL_TIME_WHERE}{datetime_outer_fragment}{undeleted}
           {end_user_fragment}
           {pv_fragment}
           {filter_fragment}
@@ -2558,7 +2612,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         created_after: Any = None,
         *,
         span_entities: list[tuple[str, str]] | None = None,
-        by_project: bool = False,
+        by_project: bool = True,
     ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-3 annotation query for a page of span IDs.
 
@@ -2567,9 +2621,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 rationale as ``build_eval_query`` (``model_hub_score`` is also
                 ``PARTITION BY toYYYYMM(created_at)``; a score row cannot
                 pre-date its span row).
-            by_project: Also group by and return ``tracer_project_id`` so an
-                organization-scoped page can attribute each score to its own
-                project's copy of a trace/span id held by several projects.
+            by_project: Group by and return ``tracer_project_id`` so each
+                score stays on its own project's copy of a trace/span id held
+                by several projects. On unless a caller opts out.
         """
         entities = self._normalize_span_entities(span_entities)
         if entities is not None:
@@ -2742,35 +2796,13 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                     result.setdefault(span_key, {})[config_id] = None
                 continue
 
-            # CHOICES eval: compute per-choice percentage across all
-            # non-errored eval rows for this (span, config) pair.
-            #
-            # ClickHouse stores ``output_str_list`` as ``String DEFAULT '[]'``,
-            # so non-CHOICES evals (Pass/Fail, score) come back as the string
-            # ``'[]'`` — truthy, slipping past the ``if not sl`` guard. Only
-            # treat entries with actual choice values as CHOICES data; empty
-            # inner lists must fall through to ``avg_score``/``pass_rate``.
-            parsed = []
-            for sl in str_lists:
-                if not sl:
-                    continue
-                if isinstance(sl, list):
-                    if sl:
-                        parsed.append([str(x) for x in sl])
-                elif isinstance(sl, str) and sl.startswith("["):
-                    try:
-                        p = _json.loads(sl)
-                        if isinstance(p, list) and p:
-                            parsed.append([str(x) for x in p])
-                    except _json.JSONDecodeError:
-                        continue
-            if parsed:
-                total = len(parsed)
-                counts: dict[str, int] = {}
-                for lst in parsed:
-                    for choice in set(lst):
-                        counts[choice] = counts.get(choice, 0) + 1
-                per_choice = {k: round(100.0 * v / total, 2) for k, v in counts.items()}
+            # CHOICES eval: per-choice percentage across all non-errored eval
+            # rows for this (span, config) pair; empty lists fall through to
+            # ``avg_score``/``pass_rate``.
+            per_choice = per_choice_from_str_lists(
+                str_lists, output_types.get(config_id)
+            )
+            if per_choice:
                 result.setdefault(span_key, {})[config_id] = per_choice
                 continue
 
@@ -2809,9 +2841,13 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 (NUMERIC, STAR, THUMBS_UP_DOWN, CATEGORICAL).
 
         Returns:
-            ``{span_id: {label_id: annotation_value}}``.
+            ``{span_id: {label_id: annotation_value}}``, without the values
+            that hold no answer (``list_cell``).
         """
         import json
+
+        # Imported here: the query builders load before the apps.
+        from tracer.services.score_analytics import list_cell
 
         label_types = label_types or {}
         result: dict[Any, dict[str, Any]] = {}
@@ -2833,19 +2869,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             else:
                 val = raw_val if isinstance(raw_val, dict) else {}
 
-            if label_type in ("numeric", "star"):
-                value_key = "value" if label_type == "numeric" else "rating"
-                value = val.get(value_key) if isinstance(val, dict) else val
-            elif label_type == "thumbs_up_down":
-                thumb_val = val.get("value") if isinstance(val, dict) else val
-                value = thumb_val in (True, "up", 1, "true")
-            elif label_type == "categorical":
-                value = val.get("selected", []) if isinstance(val, dict) else val
-            elif label_type == "text":
-                value = val.get("text", val) if isinstance(val, dict) else val
-            else:
-                value = val
-
-            result.setdefault(span_key, {})[label_id] = value
+            value = list_cell(val, label_type)
+            if value is not None:
+                result.setdefault(span_key, {})[label_id] = value
 
         return result

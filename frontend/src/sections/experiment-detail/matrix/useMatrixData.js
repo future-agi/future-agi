@@ -12,6 +12,7 @@ import {
 } from "src/api/develop/r2";
 import { paretoModel } from "./matrixModel";
 import { ROOT_CAUSES_ROLE, useRootCausesQuery } from "./rootCausesQuery";
+import { useRefusedRuns } from "./runCatalog";
 
 /**
  * The runs of a matrix by id. R1 (config + lineage) is the full record; the
@@ -36,10 +37,12 @@ export function matrixRunsById(configRuns, matrix) {
  * one owner (rootCausesQuery.js). `opts.role` says how this reader wants a
  * failure handled; `opts.errorHandled: true` is the quiet background read
  * (no app toast); a predicate shows its matching refusal inline (no toast,
- * no retry) while every other failure is reported as usual.
+ * no retry) while every other failure is reported as usual. Runs the read is
+ * known to refuse together (useRefusedRuns) are not asked about.
  */
 export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
   const { errorHandled, role } = opts;
+  const refused = useRefusedRuns(runIds);
   let readerRole = role ?? ROOT_CAUSES_ROLE.ORDINARY;
   let matches;
   if (!role && typeof errorHandled === "function") {
@@ -50,7 +53,11 @@ export function useRootCauses({ datasetId, runIds, baselineId }, opts = {}) {
   }
   return useRootCausesQuery(
     { datasetId, runIds, baselineId },
-    { enabled: opts.enabled !== false, role: readerRole, matches },
+    {
+      enabled: opts.enabled !== false && !refused,
+      role: readerRole,
+      matches,
+    },
   );
 }
 

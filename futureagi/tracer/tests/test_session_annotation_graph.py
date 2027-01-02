@@ -32,6 +32,7 @@ def deny_network(monkeypatch):
 
     monkeypatch.setattr(socket, "socket", denied)
     monkeypatch.setattr(socket, "create_connection", denied)
+    yield
 
 
 def _query(filters):

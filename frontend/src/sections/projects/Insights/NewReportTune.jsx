@@ -14,7 +14,11 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { MAX_ATTRIBUTES, attributeError } from "./insightsLenses";
+import {
+  MAX_ATTRIBUTE_KEY_LENGTH,
+  MAX_ATTRIBUTES,
+  attributeError,
+} from "./insightsLenses";
 
 const TYPES = [
   { value: "boolean", label: "Yes / no" },
@@ -65,7 +69,9 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
               value={attribute.key}
               onChange={(event) =>
                 update(index, {
-                  key: event.target.value.slice(0, 60).replace(/\s+/g, "_"),
+                  key: event.target.value
+                    .replace(/\s+/g, "_")
+                    .slice(0, MAX_ATTRIBUTE_KEY_LENGTH),
                 })
               }
               error={Boolean(error)}
@@ -140,7 +146,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
               disabled={disabled}
               sx={{ mt: 0.5 }}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Stack>
         );
@@ -149,7 +155,7 @@ export function AttributesEditor({ attributes, onChange, disabled, compact }) {
         <Button
           size="small"
           color="inherit"
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={() => onChange([...attributes, emptyAttribute()])}
           disabled={disabled || attributes.length >= MAX_ATTRIBUTES}
         >
@@ -197,7 +203,7 @@ export default function NewReportTune({
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={18}
+              width={16}
             />
           }
           sx={{ px: 0.5 }}

@@ -40,7 +40,7 @@ const EvalsAndTasksCustomTooltip = ({ value, colDef }) => {
         border: "1px solid lightgray",
         borderRadius: "12px",
         boxShadow: (theme) => theme.customShadows?.dropdown,
-        fontSize: "12px",
+        fontSize: "11px",
         paddingBottom: "4px",
         paddingX: 1,
         color: "text.primary",
@@ -93,8 +93,8 @@ const EvalsAndTasksCustomTooltip = ({ value, colDef }) => {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  height={25}
-                  width={25}
+                  height={23}
+                  width={23}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

@@ -4,8 +4,7 @@ import { Box, Button, Grid, Skeleton, Typography } from "@mui/material";
 import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import { emptyAgentSteps } from "./helper";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { useAuthContext } from "src/auth/hooks";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import {
   Events,
   handleOnDocsClicked,
@@ -16,7 +15,7 @@ import { useNavigate } from "react-router";
 
 const SimulationAgentEmptyScreen = () => {
   const [isLoading, setIsLoading] = useState(false);
-  const { role } = useAuthContext();
+  const { canCreate } = useSimulationAccess();
   const navigate = useNavigate();
   const handleAddAgent = () => {
     trackEvent(Events.addAgentDefClicked, { [PropertyName.click]: true });
@@ -77,7 +76,7 @@ const SimulationAgentEmptyScreen = () => {
           >
             <SvgColor
               src="/assets/icons/agent/docs.svg"
-              sx={{ height: 20, width: 20, mr: 1 }}
+              sx={{ height: 18, width: 18, mr: 1 }}
             />
             <Typography typography="s1" fontWeight="fontWeightMedium">
               View Docs
@@ -173,7 +172,7 @@ const SimulationAgentEmptyScreen = () => {
                 p={2}
               >
                 {/* Icon column */}
-                <SvgColor src={step.icon} sx={{ width: 28, height: 28 }} />
+                <SvgColor src={step.icon} sx={{ width: 25, height: 25 }} />
                 {/* Text column */}
                 <Box display="flex" flexDirection="column">
                   <Typography
@@ -201,12 +200,10 @@ const SimulationAgentEmptyScreen = () => {
                 <SvgColor
                   src="/assets/icons/ic_add.svg"
                   bgcolor="background.paper"
-                  width="20px"
+                  width="18px"
                 />
               }
-              disabled={
-                !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
-              }
+              disabled={!canCreate}
               onClick={handleAddAgent}
             >
               <Typography typography="s1" fontWeight={"fontWeightMedium"}>

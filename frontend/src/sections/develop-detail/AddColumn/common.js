@@ -13,7 +13,7 @@ export const StaticColumns = [
   },
   {
     label: "Boolean",
-    icon: "material-symbols:toggle-on-outline",
+    icon: "solar:settings-minimalistic-linear",
     value: "boolean",
     helpingText: "Generate a column of boolean values.",
   },
@@ -25,7 +25,7 @@ export const StaticColumns = [
   },
   {
     label: "Float",
-    icon: "tabler:decimal",
+    icon: "solar:hashtag-linear",
     value: "float",
     helpingText: "Generate a column of float values.",
   },
@@ -115,9 +115,9 @@ export const buildDynamicColumns = (executeCodeOffered) => [
     icon: "solar:code-linear",
     value: "extractJsonKey",
     color: "text.primary",
-    // Opens the path picker (sample values, rows with a value).
+    // Opens the Extract JSON Key form (a JSON column, then a key inside it).
     helpingText:
-      "Add a nested value as its own column, e.g. metadata.customer.tier: pick the path, see sample values and how many rows have it.",
+      "Add a nested value as its own column, e.g. customer.tier: choose the JSON column and type the key.",
     keywords: [
       "path",
       "nested",
@@ -173,11 +173,14 @@ export const buildDynamicColumns = (executeCodeOffered) => [
 
 export const DynamicColumns = buildDynamicColumns(EXECUTE_CODE_COLUMN_OFFERED);
 
+const escapeRegExp = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 export const replaceColumnIdWithName = (text, allColumns) => {
   let updatedText = text;
   allColumns.forEach(({ headerName, field }) => {
+    if (!field || !headerName) return;
     const pattern = new RegExp(
-      `{{\\s*${field}((?:\\.[^}\\s]+|\\[\\d+\\])*)\\s*}}`,
+      `{{\\s*${escapeRegExp(field)}((?:\\.[^}\\s]+|\\[\\d+\\])*)\\s*}}`,
       "g",
     );
     updatedText = updatedText.replace(pattern, `{{${headerName}$1}}`);
@@ -189,9 +192,10 @@ export const replaceColumnIdWithName = (text, allColumns) => {
 export const replaceColumnNameWithId = (text, allColumns) => {
   let newText = text;
   allColumns.forEach(({ headerName, field }) => {
+    if (!field || !headerName) return;
     // Note: column names containing dots are not supported (dot is treated as a path separator)
     const pattern = new RegExp(
-      `{{${headerName}((?:\\.[^}\\s]+|\\[\\d+\\])*)}}`,
+      `{{\\s*${escapeRegExp(headerName)}((?:\\.[^}\\s]+|\\[\\d+\\])*)\\s*}}`,
       "g",
     );
     if (newText && newText.length) {

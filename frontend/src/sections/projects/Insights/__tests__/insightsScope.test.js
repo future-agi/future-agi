@@ -9,6 +9,7 @@ vi.mock("src/utils/axios", () => ({
 import {
   FIXED_PRESET,
   LEGACY_DAY,
+  SAMPLE_SIZES,
   askSeed,
   buildRerunPayload,
   buildRunPayload,
@@ -19,9 +20,15 @@ import {
   isFixedScope,
   lastScope,
   reanchorScope,
+  sameTopicsDays,
   sampleSentence,
+  sampleShareTip,
+  sampleSizeOptions,
   savedDateOption,
   scopeDateLabel,
+  scopeHeadline,
+  scopeRest,
+  seedTopic,
   shownScopeLabel,
   spreadPick,
   storedScope,
@@ -322,6 +329,181 @@ describe("sampleSentence", () => {
       }),
     ).toBe("Analysing an even sample of 300 of 1,200 traces");
   });
+
+  // A map selection hands over one session per dot: every one handed over
+  // is read, but that is not all of the selection.
+  it("never calls a sample of a larger selection all", () => {
+    const seed = { unit: "sessions", total: 142, sampleSize: 300 };
+    const handed = { ...seed, handedOver: true, ofTotal: 12551 };
+    expect(sampleSentence(handed)).toBe("Analysing 142 of 12,551 sessions");
+    expect(sampleShareTip(handed)).toBe(
+      "Reads every one handed over, a sample of the selection",
+    );
+    expect(sampleSentence({ ...seed, handedOver: true, ofTotal: 142 })).toBe(
+      "Analysing all 142 sessions",
+    );
+  });
+});
+
+describe("sampleShareTip", () => {
+  it("gives the share of the scope a random sample reads", () => {
+    expect(sampleShareTip({ total: 15000, sampleSize: 300 })).toBe(
+      "Reads 2% of them, picked at random",
+    );
+    expect(sampleShareTip({ total: 184230, sampleSize: 300 })).toBe(
+      "Reads under 1% of them, picked at random",
+    );
+    // Short of everything never rounds up to 100%.
+    expect(sampleShareTip({ total: 1001, sampleSize: 1000 })).toBe(
+      "Reads 99% of them, picked at random",
+    );
+  });
+
+  it("says when every row is read", () => {
+    expect(sampleShareTip({ total: 108, sampleSize: 300 })).toBe(
+      "Reads every one",
+    );
+  });
+
+  it("says a handed-over set is sampled evenly", () => {
+    expect(
+      sampleShareTip({ total: 1200, sampleSize: 300, handedOver: true }),
+    ).toBe("Reads 25% of them, spread evenly");
+  });
+
+  it("bounds the share while users are still being counted", () => {
+    expect(
+      sampleShareTip({ total: 1000, isLowerBound: true, sampleSize: 300 }),
+    ).toBe("Reads at most 30% of them, picked at random");
+    // 500 of 1,080 is 46.3%: a bound never rounds below the share.
+    expect(
+      sampleShareTip({ total: 1080, isLowerBound: true, sampleSize: 500 }),
+    ).toBe("Reads at most 47% of them, picked at random");
+    expect(
+      sampleShareTip({ total: 1005, isLowerBound: true, sampleSize: 1000 }),
+    ).toBe("Reads under 100% of them, picked at random");
+    expect(
+      sampleShareTip({ total: 200, isLowerBound: true, sampleSize: 300 }),
+    ).toBe("");
+  });
+
+  it("says nothing before there is a count", () => {
+    expect(sampleShareTip({ total: undefined, sampleSize: 300 })).toBe("");
+    expect(sampleShareTip({ total: 0, sampleSize: 300 })).toBe("");
+  });
+});
+
+describe("scopeHeadline", () => {
+  it("puts the count before the scope", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 184230,
+        scopeText: "Past 7D · 1 filter",
+      }),
+    ).toEqual({ count: "184,230 sessions", detail: " · Past 7D · 1 filter" });
+    expect(
+      scopeHeadline({ unit: "users", total: 1000, isLowerBound: true }),
+    ).toEqual({ count: "1,000+ users", detail: "" });
+    expect(scopeHeadline({ unit: "traces", total: 1 }).count).toBe("1 trace");
+  });
+
+  it("reads rows from a topic as in that topic, others by their source", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds",
+      }),
+    ).toEqual({ count: "12 sessions", detail: " in topic Refunds" });
+    // Part of a topic says which part, after the topic's name.
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 1000,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds · newest of 12,480",
+      }).detail,
+    ).toBe(" in topic Refunds · newest of 12,480");
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Instant eval: Was it resolved?",
+        scopeText: "No",
+      }).detail,
+    ).toBe(" from Instant eval: Was it resolved? · No");
+  });
+
+  it("keeps a handed-over label, naming the source once", () => {
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Weekly review",
+        scopeText: "Billing · Weekly review",
+      }).detail,
+    ).toBe(" from Weekly review · Billing");
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Weekly review",
+        scopeText: "Weekly review",
+      }).detail,
+    ).toBe(" from Weekly review");
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 12,
+        source: "Instant eval: Was it resolved?",
+        scopeText: "Was it resolved?",
+      }).detail,
+    ).toBe(" from Instant eval: Was it resolved?");
+  });
+
+  it("gives what a handed-over label adds to its source", () => {
+    expect(scopeRest("Refund status · Weekly review", "Weekly review")).toBe(
+      "Refund status",
+    );
+    expect(scopeRest("Weekly review", "Weekly review")).toBe("");
+    expect(scopeRest("Refunds", "Topics: Refunds")).toBe("");
+    expect(scopeRest("Past 7D · 1 filter", undefined)).toBe(
+      "Past 7D · 1 filter",
+    );
+    expect(scopeRest(undefined, "Weekly review")).toBe("");
+  });
+
+  it("names an Ask hand-off's question once", () => {
+    const asked = "Did it resolve the issue?";
+    const source = `Instant eval: ${asked}`;
+    expect(scopeRest(`No · ${asked}`, source)).toBe("No");
+    expect(scopeRest(`No · ${asked} · 300 of 1,241`, source)).toBe(
+      "No · 300 of 1,241",
+    );
+    const line = scopeHeadline({
+      unit: "sessions",
+      total: 241,
+      source,
+      scopeText: `No · ${asked}`,
+    });
+    expect(line.detail).toBe(` from ${source} · No`);
+  });
+
+  it("has nothing to say before the count", () => {
+    expect(scopeHeadline({ unit: "sessions", total: undefined })).toBeNull();
+  });
+});
+
+describe("seedTopic", () => {
+  it("names the topic a seed came from", () => {
+    expect(seedTopic({ source: "Topics: Refunds" })).toBe("Refunds");
+    expect(seedTopic({ source: "Instant eval: Was it resolved?" })).toBe("");
+    expect(seedTopic(undefined)).toBe("");
+  });
 });
 
 describe("spreadPick", () => {
@@ -339,6 +521,54 @@ describe("spreadPick", () => {
 
   it("returns everything when there are few items", () => {
     expect(spreadPick([1, 2], 3)).toEqual([1, 2]);
+  });
+});
+
+describe("sameTopicsDays", () => {
+  const NOW = Date.parse("2026-12-25T12:00:00Z");
+  const run = (scope, started_at = "2026-12-25T09:00:00Z") => ({
+    started_at,
+    scope,
+  });
+  const dates = {
+    column_id: "created_at",
+    filter_config: {
+      filter_type: "datetime",
+      filter_op: "between",
+      filter_value: ["2026-12-18T00:00:00Z", "2026-12-26T00:00:00Z"],
+    },
+  };
+  const country = {
+    column_id: "country",
+    filter_config: { filter_type: "text", filter_op: "equals" },
+  };
+
+  it("is the period Topics shows for the days a run read", () => {
+    expect(sameTopicsDays(run({ preset: "7D", filters: [dates] }), NOW)).toBe(
+      7,
+    );
+    expect(sameTopicsDays(run({ preset: "30D" }), NOW)).toBe(30);
+    expect(sameTopicsDays(run({ preset: "3M" }), NOW)).toBe(90);
+  });
+
+  it("is none for a period Topics does not offer, or a part of the data", () => {
+    expect(sameTopicsDays(run({ preset: "12M" }), NOW)).toBeNull();
+    expect(sameTopicsDays(run({ preset: "Custom" }), NOW)).toBeNull();
+    expect(sameTopicsDays(run({}), NOW)).toBeNull();
+    expect(sameTopicsDays(null, NOW)).toBeNull();
+    expect(
+      sameTopicsDays(run({ preset: "7D", filters: [dates, country] }), NOW),
+    ).toBeNull();
+    expect(
+      sameTopicsDays(run({ preset: "7D", search: "acme" }), NOW),
+    ).toBeNull();
+  });
+
+  it("is none once a seventh of the days has passed", () => {
+    const yesterday = "2026-12-24T11:00:00Z";
+    expect(sameTopicsDays(run({ preset: "7D" }, yesterday), NOW)).toBeNull();
+    expect(sameTopicsDays(run({ preset: "30D" }, yesterday), NOW)).toBe(30);
+    expect(sameTopicsDays(run({ preset: "7D" }, ""), NOW)).toBeNull();
   });
 });
 
@@ -390,5 +620,34 @@ describe("shownScopeLabel", () => {
     ).toBe("12 sessions from Instant eval");
     expect(shownScopeLabel({ label: "All" })).toBe("All");
     expect(shownScopeLabel(undefined)).toBe("");
+  });
+
+  it("describes a scope saved with no label from its days and filters", () => {
+    // A report the server wrote (no scope bar label) read one week.
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19");
+    expect(
+      shownScopeLabel({
+        preset: "Custom",
+        filters: [STATUS],
+        window: [day(13), day(19, 23, 59, 59, 999)],
+      }),
+    ).toBe("Oct 13–19 · 1 filter");
+    expect(shownScopeLabel({ preset: "7D", filters: [] })).toBe("Past 7D");
+    // All of the data: nothing to name, the caller says "All".
+    expect(shownScopeLabel({})).toBe("");
+    expect(shownScopeLabel({ filters: [] })).toBe("");
+  });
+
+  it("includes a custom saved sample size in sampleSizeOptions in sorted order", () => {
+    expect(sampleSizeOptions(200)).toEqual([50, 100, 200, 300, 500, 1000]);
+    expect(sampleSizeOptions(300)).toEqual(SAMPLE_SIZES);
+    expect(sampleSizeOptions(null)).toEqual(SAMPLE_SIZES);
+    expect(sampleSizeOptions(undefined)).toEqual(SAMPLE_SIZES);
   });
 });

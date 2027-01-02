@@ -191,6 +191,15 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
   };
   const userIds = (rows: UserRow[]) => rows.map(r => `${r.project_id}:${r.end_user_id}`).sort();
   const expectedIds = (people: Person[]) => people.map(u => `${u.project.id}:${u.id}`).sort();
+  // project_id leads the spans sorting key, so it prunes the FINAL read to this
+  // cohort's projects; trace_id alone scans every project's spans. Call only
+  // after project ids are resolved. Polls read ids alone (sourceIds); the wide
+  // Map columns are read once, after the poll matches (source).
+  const sourceWhere = `FROM spans FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, 'Array(UUID)')))
+     AND trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) ORDER BY id`;
+  const sourceParams = () => ({ p: JSON.stringify(projects.map(p => p.id)),
+    ids: JSON.stringify(facts.map(f => f.seeded.traceId)) });
+  const sourceIds = () => probe.ch<{ id: string }>(`SELECT id ${sourceWhere}`, sourceParams());
   const source = () => probe.ch<{ id: string; trace_id: string; project_id: string; org_id: string;
     end_user_id: string | null; trace_session_id: string; parent_span_id: string; start_us: string; end_us: string;
     attrs_string: Record<string, string>; attrs_number: Record<string, number>; attrs_bool: Record<string, number>;
@@ -198,8 +207,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     `SELECT id, trace_id, project_id, org_id, end_user_id, trace_session_id, parent_span_id,
      toString(toUnixTimestamp64Micro(start_time)) AS start_us, toString(toUnixTimestamp64Micro(end_time)) AS end_us,
      attrs_string, attrs_number, attrs_bool, toString(attributes_extra) AS extra, prompt_tokens, completion_tokens, total_tokens, cost
-     FROM spans FINAL WHERE trace_id IN (SELECT arrayJoin(JSONExtract({ids:String}, 'Array(String)'))) ORDER BY id`,
-    { ids: JSON.stringify(facts.map(f => f.seeded.traceId)) });
+     ${sourceWhere}`, sourceParams());
   const headers = async (response: Response) => {
     const h = await response.request().allHeaders();
     expect([h['x-organization-id'], h['x-workspace-id'], h.authorization])
@@ -374,7 +382,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         { table: 'traces', name: 'id', type: 'UUID' },
       ]));
       await expect.poll(async () => {
-        const spans = await source();
+        const spans = await sourceIds();
         const users = await probe.ch('SELECT project_id, end_user_id, organization_id, user_id, user_id_type, user_id_hash FROM end_users FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
           { p: JSON.stringify(projects.map(p => p.id)) });
         const sessions = await probe.ch('SELECT project_id, trace_session_id, external_session_id FROM trace_sessions FINAL WHERE project_id IN (SELECT arrayJoin(JSONExtract({p:String}, \'Array(UUID)\'))) AND is_deleted=0',
@@ -1062,14 +1070,16 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       const sessionIds = [...new Set(userFacts.map(f => f.sessionId))].sort();
       // ObserveToolbar.DATE_OPTIONS / useLLMTracingFilters: real menu gestures,
       // no URL-filter or storage injection to hide the user-mode Today default.
-      const pastWeek = async (path: string) => {
-        await page.getByRole('button', { name: 'Today', exact: true }).click();
+      // A Users row click carries the list's Past 7D window (userDetailLink.js),
+      // so that action needs no menu gesture.
+      const pastWeek = async (path: string, action?: () => Promise<unknown>) => {
+        if (!action) await page.getByRole('button', { name: 'Today', exact: true }).click();
         const response = await responseAfter(r => {
           if (new URL(r.url()).pathname !== path || r.request().method() === 'OPTIONS') return false;
           const date = (JSON.parse(String(requestBody(r).filters)) as Leaf[]).find(f => f.column_id === 'created_at');
           const range = date?.filter_config.filter_value;
           return Array.isArray(range) && Date.parse(range[1]) - Date.parse(range[0]) >= 6 * 86_400_000;
-        }, () => page.getByRole('menuitem', { name: 'Past 7D', exact: true }).click());
+        }, action ?? (() => page.getByRole('menuitem', { name: 'Past 7D', exact: true }).click()));
         const date = (JSON.parse(String(JSON.parse(response.requestJSON).filters)) as Leaf[]).find(f => f.column_id === 'created_at')!;
         expect(date.filter_config.filter_type).toBe('datetime');
         expect(date.filter_config.filter_op).toBe('between');
@@ -1081,9 +1091,12 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         return response;
       };
       const person = persons.find(u => u.label === shared && u.project === allowed[0])!;
-      await page.locator(`.ag-row[row-id=${JSON.stringify(`${person.project.id}:${person.id}`)}] [col-id="user_id"]`).click();
-      await expect(page).toHaveURL(url => url.pathname === `/dashboard/users/${encodeURIComponent(shared)}`, { timeout: UI_READY });
-      const sessions = await pastWeek(SESSIONS); expect(sessions.status).toBe(200);
+      // The click carries the Users list's own Past 7D window to the user's page.
+      const sessions = await pastWeek(SESSIONS, () =>
+        page.locator(`.ag-row[row-id=${JSON.stringify(`${person.project.id}:${person.id}`)}] [col-id="user_id"]`).click());
+      await expect(page).toHaveURL(url => url.pathname === `/dashboard/users/${encodeURIComponent(shared)}`
+        && url.searchParams.has('sessionDateFilter') && url.searchParams.has('primaryTraceDateFilter'), { timeout: UI_READY });
+      expect(sessions.status).toBe(200);
       const query = JSON.parse(sessions.requestJSON) as Wire;
       expect(query.project_id).toBeUndefined();
       expect((JSON.parse(String(query.filters)) as Leaf[]).find(f => f.column_id === 'user_id')!.filter_config.filter_value).toBe(shared);
@@ -1091,7 +1104,9 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect.poll(() => page.locator('.ag-row [col-id="session_id"]:visible').evaluateAll(cells =>
         cells.map(c => c.closest('.ag-row')!.getAttribute('row-id')).sort()), { timeout: UI_READY }).toEqual(sessionIds);
       const chosen = userFacts[0].sessionId;
-      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`,
+      // The words of the session; which ones stand before and after it is asked for once they are drawn.
+      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`
+        && requestBody(r).navigation !== 'only',
         () => page.locator(`.ag-row[row-id=${JSON.stringify(chosen)}] [col-id="session_id"]`).click());
       expect(response.status).toBe(200);
       const body = JSON.parse(response.bodyJSON);
@@ -1102,8 +1117,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
       // Return through the actual user detail and choose its Traces tab.
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
-      // FixedTab's inactive tooltip sets aria-label="Press 2"; match its exact visible Trace label within MAIN.
-      await page.getByRole('main').getByRole('button').filter({ hasText: /^Trace$/ }).click();
+      // FixedTab renders role="tab" with aria-label="Trace" within MAIN.
+      await page.getByRole('main').getByRole('tab', { name: 'Trace', exact: true }).click();
       const traces = await pastWeek(TRACES); expect(traces.status).toBe(200);
       expect(JSON.parse(traces.bodyJSON).result.table.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.map(f => f.seeded.traceId).sort());
       const traceQuery = JSON.parse(traces.requestJSON) as Wire;

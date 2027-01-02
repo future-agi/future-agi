@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "knowbe4"
-version: "1.0.0"
+version: "1.0.1"
 name: "KnowBe4"
 description: "Track security training completions, phishing click rates, and human risk scores in KnowBe4."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.knowbe4.com/rest/reporting"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.knowbe4.com/rest/reporting"

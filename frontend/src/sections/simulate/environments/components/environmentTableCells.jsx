@@ -1,9 +1,12 @@
 import PropTypes from "prop-types";
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import CustomTooltip from "src/components/tooltip";
+import { runStatusOf } from "src/utils/runStatus";
 import { MODALITY, UNIDENTIFIED_MODALITY } from "../agentTypes";
 import { NOT_PROVIDED } from "../myEnvironments.constants";
+import { STATUS_META } from "../workspace/runs/runs.constants";
 
 const VALUE_SX = { typography: "s1", color: "text.secondary" };
 
@@ -42,7 +45,7 @@ export const AgentTypeCell = ({ getValue, row }) => {
     >
       <Iconify
         icon={m?.icon}
-        width={16}
+        width={14}
         sx={{ color: "text.tertiary", flexShrink: 0 }}
       />
       <Typography noWrap sx={{ ...VALUE_SX, minWidth: 0 }}>
@@ -135,6 +138,27 @@ AgentCell.propTypes = { row: PropTypes.object };
 // At most one decimal, as the Runs list's Pass column shows the same rate.
 const PERCENT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
+function lastRunStatusMeta(runState, rawStatus) {
+  const key = runState || rawStatus;
+  if (!key || key === "finished" || key === "completed") return null;
+  const known = STATUS_META[key];
+  // `stop_requested` pulses like `cancelling` while keeping its amber role and label.
+  const badgeStatus = key === "stop_requested" ? "cancelling" : key;
+  if (known) {
+    return {
+      status: badgeStatus,
+      label: known.label,
+      role: known.role,
+    };
+  }
+  const fallback = runStatusOf(key);
+  return {
+    status: badgeStatus,
+    label: fallback.label,
+    role: fallback.role,
+  };
+}
+
 export const LastRunCell = ({ row }) => {
   const lastRun = row?.original?.lastRun;
   if (isMissing(lastRun))
@@ -143,17 +167,76 @@ export const LastRunCell = ({ row }) => {
         Not run yet
       </Typography>
     );
-  if (lastRun.rate == null) return <Dash />;
-  const title =
-    lastRun.ordinal != null
-      ? `Run ${lastRun.ordinal} · calls passed`
-      : "Calls passed";
-  return (
-    <CustomTooltip show size="small" arrow title={title}>
-      <Typography sx={{ ...NUM_SX, color: "text.primary", cursor: "default" }}>
-        {`${PERCENT.format(lastRun.rate)}%`}
-      </Typography>
-    </CustomTooltip>
-  );
+  const statusMeta = lastRunStatusMeta(lastRun.runState, lastRun.status);
+  if (lastRun.rate != null) {
+    const title = [
+      lastRun.ordinal != null ? `Run ${lastRun.ordinal}` : null,
+      statusMeta?.label ?? null,
+      "calls passed",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return (
+      <CustomTooltip show size="small" arrow title={title}>
+        <Typography sx={{ ...NUM_SX, color: "text.primary", cursor: "default" }}>
+          {`${PERCENT.format(lastRun.rate)}%`}
+        </Typography>
+      </CustomTooltip>
+    );
+  }
+  const lastCompleted =
+    lastRun.lastCompleted?.rate != null ? lastRun.lastCompleted : null;
+  if (statusMeta) {
+    const latestPart =
+      lastRun.ordinal != null
+        ? `Run ${lastRun.ordinal} · ${statusMeta.label}`
+        : statusMeta.label;
+    const completedPart = lastCompleted
+      ? lastCompleted.ordinal != null
+        ? `Last completed: Run ${lastCompleted.ordinal} (${PERCENT.format(lastCompleted.rate)}%)`
+        : `Last completed: ${PERCENT.format(lastCompleted.rate)}%`
+      : null;
+    const title = [latestPart, completedPart].filter(Boolean).join(" · ");
+    return (
+      <CustomTooltip show size="small" arrow title={title}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="flex-end"
+          spacing={0.5}
+          sx={{ minWidth: 0, maxWidth: "100%", cursor: "default" }}
+        >
+          {lastCompleted && (
+            <Typography
+              component="span"
+              sx={{ ...NUM_SX, color: "text.primary", flexShrink: 0 }}
+            >
+              {`${PERCENT.format(lastCompleted.rate)}%`}
+            </Typography>
+          )}
+          <StatusBadge
+            status={statusMeta.status}
+            label={statusMeta.label}
+            role={statusMeta.role}
+            size="sm"
+          />
+        </Stack>
+      </CustomTooltip>
+    );
+  }
+  if (lastCompleted) {
+    const title =
+      lastCompleted.ordinal != null
+        ? `Run ${lastCompleted.ordinal} · calls passed`
+        : "Calls passed";
+    return (
+      <CustomTooltip show size="small" arrow title={title}>
+        <Typography sx={{ ...NUM_SX, color: "text.primary", cursor: "default" }}>
+          {`${PERCENT.format(lastCompleted.rate)}%`}
+        </Typography>
+      </CustomTooltip>
+    );
+  }
+  return <Dash />;
 };
 LastRunCell.propTypes = { row: PropTypes.object };

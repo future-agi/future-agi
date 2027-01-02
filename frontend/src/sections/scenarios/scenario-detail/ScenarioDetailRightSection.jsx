@@ -10,9 +10,9 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 const buttonStyles = {
   color: "text.primary",
   border: "1px solid",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: 400,
-  lineHeight: "18px",
+  lineHeight: "16px",
   borderColor: "divider",
   paddingY: 0.5,
   paddingX: 1.5,
@@ -32,7 +32,10 @@ const ScenarioDetailRightSection = ({
   return (
     <Box>
       <ShowComponent condition={isSelected}>
-        <ScenarioDetailSelectionView dataset={scenario?.dataset} />
+        {/* The dataset its grid shows (ScenarioDatasetView). */}
+        <ScenarioDetailSelectionView
+          dataset={scenario?.dataset || scenario?.dataset_id}
+        />
       </ShowComponent>
       <ShowComponent condition={!isSelected}>
         <Stack sx={{ display: "flex", flexDirection: "row", gap: 1 }}>

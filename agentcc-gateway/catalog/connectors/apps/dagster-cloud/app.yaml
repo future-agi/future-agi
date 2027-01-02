@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dagster-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dagster Cloud"
 description: "Asset-centric data pipeline orchestration, code locations, and backfill runs."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.dagster.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dagster.io"

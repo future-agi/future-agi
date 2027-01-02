@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // streamState tracks accumulated state across stream events.
@@ -19,6 +20,10 @@ type streamState struct {
 	// and writes, which inputTokens does not count.
 	cacheReadTokens  int
 	cacheWriteTokens int
+	// cacheSplit is message_start's split of the cache writes by lifetime.
+	cacheSplit *models.CacheCreation
+	// speed and geo are the last ones stated: they set the service tier.
+	speed, geo json.RawMessage
 
 	// toolCallIndex tracks the current tool call index for streaming tool calls.
 	// Each content_block_start of type "tool_use" increments this.
@@ -26,12 +31,21 @@ type streamState struct {
 	// blockIsToolUse records whether the current content block is a tool_use block,
 	// so that input_json_delta events can use the correct index.
 	blockIsToolUse bool
+	inputs         common.CallInputs
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
+	// begun is set when the model has begun, if only to think, which gives no chunk.
+	begun bool
+	// active is set for the current event when it carries non-keepalive model
+	// activity (including thinking_delta and signature_delta).
+	active bool
+	// secrets are the provider's own keys, removed exactly from a stream
+	// error's text.
+	secrets []string
 }
 
-func newStreamState() *streamState {
-	return &streamState{created: time.Now().Unix()}
+func newStreamState(secrets ...string) *streamState {
+	return &streamState{created: time.Now().Unix(), secrets: secrets}
 }
 
 // Anthropic stream event types.
@@ -56,6 +70,21 @@ type textDelta struct {
 	Text string `json:"text"`
 }
 
+type deltaTypeOnly struct {
+	Type string `json:"type"`
+}
+
+func isThinkingBlockDelta(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var d deltaTypeOnly
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return false
+	}
+	return d.Type == "thinking_delta" || d.Type == "signature_delta"
+}
+
 type inputJSONDelta struct {
 	Type        string `json:"type"`
 	PartialJSON string `json:"partial_json"`
@@ -66,14 +95,16 @@ type messageDeltaData struct {
 }
 
 type contentBlockStartData struct {
-	Type string `json:"type"`
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
+	Type  string          `json:"type"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
 // Returns (chunk, done, error).
 func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk, bool, error) {
+	s.active = false
 	if data == "" {
 		return nil, false, nil
 	}
@@ -82,7 +113,15 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
 		return nil, false, err
 	}
+	if event.Type == "" {
+		event.Type = eventType
+	}
 
+	if event.Type != "ping" && event.Type != "error" &&
+		(strings.HasPrefix(event.Type, "content_block") || isThinkingBlockDelta(event.Delta)) {
+		s.begun = true
+		s.active = true
+	}
 	switch event.Type {
 	case "message_start":
 		return s.handleMessageStart(event)
@@ -93,6 +132,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 	case "content_block_stop":
 		return nil, false, nil
 	case "message_delta":
+		s.active = true
 		return s.handleMessageDelta(event)
 	case "message_stop":
 		return nil, true, nil
@@ -102,7 +142,7 @@ func (s *streamState) parseSSELine(eventType, data string) (*models.StreamChunk,
 		// The upstream failed mid-stream. Returned as an APIError so the read
 		// loop ends the stream with it; skipped, the stream would read as a
 		// finished one.
-		return nil, false, parseStreamError([]byte(data))
+		return nil, false, parseStreamError([]byte(data), s.secrets...)
 	}
 
 	return nil, false, nil
@@ -125,6 +165,8 @@ func (s *streamState) handleMessageStart(event streamEvent) (*models.StreamChunk
 		s.inputTokens = msg.Usage.InputTokens
 		s.cacheReadTokens = msg.Usage.CacheReadInputTokens
 		s.cacheWriteTokens = msg.Usage.CacheCreationInputTokens
+		s.cacheSplit = msg.Usage.cacheSplit()
+		s.speed, s.geo = msg.Usage.Speed, msg.Usage.InferenceGeo
 		inputOnly := *msg.Usage
 		inputOnly.OutputTokens = nil // message_start is not the final output count.
 		startUsage = inputOnly.toUsage()
@@ -193,6 +235,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 			},
 		}
 		s.toolCallIndex++
+		s.inputs.BeginsWith(block.Input)
 		return chunk, false, nil
 	}
 
@@ -244,6 +287,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 		if tcIdx < 0 {
 			tcIdx = 0
 		}
+		s.inputs.Reads(tcIdx, ijd.PartialJSON)
 		chunk := &models.StreamChunk{
 			ID:      s.messageID,
 			Object:  "chat.completion.chunk",
@@ -291,6 +335,7 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 		Choices: []models.StreamChoice{
 			{
 				Index:        0,
+				Delta:        models.Delta{ToolCalls: s.inputs.Empty(finishReason)},
 				FinishReason: &finishReason,
 			},
 		},
@@ -300,16 +345,31 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 	// newer streams repeat the input counts there too. Every count is
 	// cumulative, so the larger of message_start's and message_delta's wins.
 	if event.Usage != nil {
+		s.speed, s.geo = models.LaterText(s.speed, event.Usage.Speed), models.LaterText(s.geo, event.Usage.InferenceGeo)
 		u := anthropicUsage{
 			InputTokens:              models.MaxTokenCount(s.inputTokens, event.Usage.InputTokens),
 			CacheReadInputTokens:     max(s.cacheReadTokens, event.Usage.CacheReadInputTokens),
 			CacheCreationInputTokens: max(s.cacheWriteTokens, event.Usage.CacheCreationInputTokens),
 			OutputTokens:             event.Usage.OutputTokens,
+			ServerToolUse:            event.Usage.ServerToolUse,
+			Speed:                    s.speed,
+			InferenceGeo:             s.geo,
 		}
 		chunk.Usage = u.toUsage()
+		chunk.Usage.CacheCreation = largerSplit(s.cacheSplit, event.Usage.cacheSplit())
 	}
 
 	return chunk, false, nil
+}
+
+// largerSplit is the split that covers more cache writes: the counts are
+// cumulative, like the others of a stream. Writes that a stream adds without
+// a split are priced as 5-minute writes.
+func largerSplit(start, end *models.CacheCreation) *models.CacheCreation {
+	if end == nil || (start != nil && start.FiveMinuteTokens+start.OneHourTokens > end.FiveMinuteTokens+end.OneHourTokens) {
+		return start
+	}
+	return end
 }
 
 // parseSSELines processes raw SSE lines from the stream.
@@ -341,10 +401,10 @@ func parseSSELines(lines []string, state *streamState) ([]*models.StreamChunk, b
 			continue
 		}
 
-		if strings.HasPrefix(line, "event: ") {
-			currentEvent = strings.TrimPrefix(line, "event: ")
-		} else if strings.HasPrefix(line, "data: ") {
-			currentData = strings.TrimPrefix(line, "data: ")
+		if rawEvent, ok := strings.CutPrefix(line, "event:"); ok {
+			currentEvent = strings.TrimSpace(rawEvent)
+		} else if rawData, ok := strings.CutPrefix(line, "data:"); ok {
+			currentData = strings.TrimSpace(rawData)
 		}
 	}
 

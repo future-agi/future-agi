@@ -322,12 +322,12 @@ const ValueTree = ({
                   icon={
                     open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
                   }
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
               )}
             </Box>
-            <Box sx={{ flex: 1, minWidth: 0, lineHeight: "20px" }}>
+            <Box sx={{ flex: 1, minWidth: 0, lineHeight: "18px" }}>
               {row.label !== null && (
                 <Box component="span" sx={{ color: "text.secondary" }}>
                   {row.inArray ? `[${row.label}]` : row.label}
@@ -372,7 +372,7 @@ const ValueTree = ({
                       e.stopPropagation();
                       copyPath(row.steps);
                     }}
-                    startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:copy-linear" width={13} />}
                     sx={{
                       py: 0,
                       px: 0.75,
@@ -394,7 +394,7 @@ const ValueTree = ({
                       onAddColumn(pathOf(row.steps));
                     }}
                     startIcon={
-                      <Iconify icon="solar:columns-2-linear" width={14} />
+                      <Iconify icon="solar:columns-2-linear" width={13} />
                     }
                     sx={{
                       py: 0,
@@ -416,7 +416,7 @@ const ValueTree = ({
                       e.stopPropagation();
                       onFilterBy(pathOf(row.steps), row.value);
                     }}
-                    startIcon={<Iconify icon="solar:filter-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:filter-linear" width={13} />}
                     sx={{
                       py: 0,
                       px: 0.75,
@@ -442,7 +442,7 @@ const ValueTree = ({
                         e.stopPropagation();
                         onUseAsVariable(pathOf(row.steps));
                       }}
-                      startIcon={<Iconify icon="solar:code-linear" width={14} />}
+                      startIcon={<Iconify icon="solar:code-linear" width={13} />}
                       sx={{
                         py: 0,
                         px: 0.75,

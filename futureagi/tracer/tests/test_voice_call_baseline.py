@@ -25,6 +25,8 @@ from unittest import mock
 
 import pytest
 
+from tracer.services.clickhouse.v2.adapter import _is_overflow_key
+
 pytestmark = pytest.mark.unit
 
 FIXTURES = Path(__file__).parent / "fixtures" / "voice_baseline"
@@ -165,13 +167,15 @@ class _SequentialUuid:
 # ---------------------------------------------------------------------------
 # The ClickHouse row the collector writes for the exported dict.
 #
-# Not today's Python code: a transcription of the collector's rules, because
-# the baseline runs in-process without a collector. Its input is the OTLP span
+# Mostly a transcription of the collector's rules, because the baseline runs
+# in-process without a collector; only the overflow-key rule is shared code
+# (``_is_overflow_key`` from ``tracer.services.clickhouse.v2.adapter``, kept in
+# lockstep with the Go ``hasOverflowPrefix``). Its input is the OTLP span
 # today's export hands the gRPC exporter (built by
 # ``simulate.services.sim_collector_emit.export_sim_spans``, which runs
 # ``_otlp_attributes`` and sets the status, parent and resource), then
-# ``fi-collector/pkg/adapter/adapter.go`` ``Split`` (:55-108) with its
-# prefixes (:32-40, :133-140), ``DeriveHotKeys``
+# ``fi-collector/pkg/adapter/adapter.go`` ``Split`` (its type split),
+# ``DeriveHotKeys``
 # (:212-271) with its ``providerKeys`` (:289-295) and ``firstString``
 # (:317-324), then ``fi-collector/exporter/clickhouse25exporter/converter.go``
 # ``spanToRow`` (:271-414), ``resolveObservationType`` (:110-134) with its
@@ -184,15 +188,6 @@ class _SequentialUuid:
 # out because no exported attribute reaches it.
 # ---------------------------------------------------------------------------
 
-_OVERFLOW_PREFIXES = (
-    "llm.prompt",
-    "llm.completion",
-    "llm.messages",
-    "input.value",
-    "output.value",
-    "retrieval.documents",
-    "embedding.embeddings",
-)
 _SPAN_KIND_KEYS = (
     "fi.span.kind",
     "gen_ai.span.kind",
@@ -249,7 +244,7 @@ def _collector_row(readable: Any, *, project_id: str) -> dict:
     attrs_bool: dict[str, int] = {}
     overflow: dict[str, Any] = {}
     for key, value in readable.attributes.items():
-        if key.startswith(_OVERFLOW_PREFIXES):
+        if _is_overflow_key(key):
             overflow[key] = value
         elif isinstance(value, bool):
             attrs_bool[key] = 1 if value else 0
@@ -399,7 +394,11 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
     patch.setattr(collector_ingest, "resolve_system_emit_credentials", _system_key)
     patch.setattr(collector_ingest, "resolve_workspace_emit_credentials", _system_key)
     patch.setattr(sim_emit, "export_sim_spans", _keep_dict)
-    patch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+    patch.setattr(
+        sim_emit,
+        "span_exporter",
+        lambda protocol, **kwargs: _KeepingExporter(**kwargs),
+    )
     patch.setattr(
         op, "emit_span_ingestion_usage", lambda **kw: seen["usage"].append(kw)
     )
@@ -593,6 +592,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # The voice list projects trace tags as JSON text, even when no tags
+        # were ingested for this baseline call.
+        "trace_tags": "[]",
         # One flag per row from the resource paths (never the values): 0 here,
         # as the recorded call's resource carries no simulation mark or link key.
         "has_resource_mark": 0,
@@ -761,6 +763,96 @@ def test_call_detail_matches_recording(baseline):
 
 def test_voice_list_row_matches_recording(baseline):
     _check_against_file("vapi_list_row.json", baseline.list_row)
+
+
+def test_voice_list_row_does_not_carry_skill_file_evidence(baseline, monkeypatch):
+    # The list copies the root span's scalar attributes into the row (and so
+    # into the CSV): the file-read evidence stays out of it, as of the detail.
+    private = "/Users/example/private/notes.md"
+    row = copy.deepcopy(baseline.row)
+    row["span_attributes"] = json.dumps(
+        {
+            **json.loads(row["span_attributes"]),
+            "fi.skill.files_read.sha256": private,
+            "fi.skill.files_read.unmanaged_count": 2,
+        }
+    )
+    row["attrs_string"] = {**row["attrs_string"], "fi.skill.files_read.name": private}
+    row["attrs_number"] = {
+        **row["attrs_number"],
+        "fi.skill.files_read.dropped_count": 1.0,
+        "fi.skill.files_read.size": 12.0,
+    }
+
+    entry = _run_list_row(monkeypatch, row, service_name="fi-provider")
+
+    assert private not in json.dumps(entry, default=str)
+    for key in (
+        "fi.skill.files_read.sha256",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.size",
+    ):
+        assert key not in entry
+    # The bounded counts are the only evidence a span attribute map keeps.
+    assert entry["fi.skill.files_read.unmanaged_count"] == 2
+    assert entry["fi.skill.files_read.dropped_count"] == 1
+    # Every other attribute of the list row is unchanged.
+    for key, value in baseline.list_row.items():
+        assert entry[key] == value, key
+
+
+def test_voice_list_maps_a_refused_filter_key_to_400(monkeypatch):
+    # The shared filter compiler refuses a skill file-read evidence key with
+    # UnsupportedFilterShapeError; the voice list must answer that as a bad
+    # request, as the trace and span lists do, not as a server error. The
+    # compile itself is covered where the compiler is tested.
+    import inspect
+
+    from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+        UnsupportedFilterShapeError,
+    )
+    from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+    from tracer.views import trace as trace_views
+
+    analytics = mock.MagicMock()
+
+    def _refuse(self, *args, **kwargs):
+        raise UnsupportedFilterShapeError(RESERVED_KEY_MESSAGE)
+
+    monkeypatch.setattr(trace_views, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(
+        trace_views, "_project_queryset_for_request", lambda _request: mock.MagicMock()
+    )
+    monkeypatch.setattr(trace_views.TraceView, "_list_voice_calls_clickhouse", _refuse)
+    organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
+    request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(pk="baseline-user", organization=organization),
+        query_params={},
+        validated_query_data={
+            "project_id": str(PROJECT_ID),
+            "page": 1,
+            "page_size": 30,
+            "filters": [
+                {
+                    "column_id": "fi.skill.files_read.name",
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "starts_with",
+                        "filter_value": "/Users/a",
+                    },
+                }
+            ],
+        },
+    )
+    view = trace_views.TraceView()
+    view.request = request
+
+    response = inspect.unwrap(trace_views.TraceView.list_voice_calls)(view, request)
+
+    assert response.status_code == 400
+    analytics.execute_ch_query.assert_not_called()
 
 
 def test_the_facts_the_readers_rely_on(baseline):

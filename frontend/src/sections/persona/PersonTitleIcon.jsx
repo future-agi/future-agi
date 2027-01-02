@@ -18,7 +18,7 @@ const PersonTitleIcon = () => {
     >
       <SvgColor
         src="/assets/icons/custom/persona.svg"
-        sx={{ width: "15px", height: "15px" }}
+        sx={{ width: "14px", height: "14px" }}
       />
     </Box>
   );

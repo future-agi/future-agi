@@ -1,0 +1,64 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.elevenlabs.io/openapi.json",
+    "sha256": "985c24781dac140008c33cd4d85db60b3f3f590378088a4373ed8ebc92ecd276"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List ElevenLabs models",
+      "description": "List available ElevenLabs text-to-speech and audio models.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.elevenlabs.io",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_voices",
+      "title": "List ElevenLabs voices",
+      "description": "List available voices configured in the ElevenLabs account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/voices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "x-origin": "https://api.elevenlabs.io",
+        "additionalProperties": false,
+        "properties": {
+          "show_legacy": {
+            "type": "boolean",
+            "description": "Whether to include legacy voices."
+          }
+        }
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

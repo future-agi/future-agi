@@ -60,11 +60,26 @@ export function conversationOfCells(cells = {}) {
   return Object.values(cells).find((v) => asConversation(v)) ?? null;
 }
 
+// What the customer said in a turn. A turn is `{role, content}`, or the
+// `{input, output}` pair an imported session keeps for each of its traces.
+const customerText = (turn) => {
+  if (turn?.role === "customer" || turn?.role === "user")
+    return typeof turn.content === "string" ? turn.content : "";
+  if (turn?.role == null && turn?.input != null) {
+    const said = unwrapTextEnvelope(turn.input);
+    return typeof said === "string" ? said : clipText(said, 2000);
+  }
+  return "";
+};
+
 /** The opening customer message of a conversation ('' when none). */
 export function openingMessage(conv) {
   const turns = asConversation(conv)?.turns ?? [];
-  const first = turns.find((t) => t.role === "customer" || t.role === "user");
-  return typeof first?.content === "string" ? first.content : "";
+  for (const turn of turns) {
+    const said = customerText(turn);
+    if (said) return said;
+  }
+  return "";
 }
 
 /**
@@ -75,10 +90,8 @@ export function openingMessage(conv) {
 export function conversationSummary(conv, { endsChars = 40 } = {}) {
   const turns = asConversation(conv)?.turns ?? [];
   const toolCalls = turns.reduce((n, t) => n + (t.tool_calls?.length ?? 0), 0);
-  const lastCustomer = [...turns]
-    .reverse()
-    .find((t) => t.role === "customer" || t.role === "user");
-  const ends = clipText(lastCustomer?.content ?? "", endsChars);
+  const lastSaid = [...turns].reverse().map(customerText).find(Boolean);
+  const ends = clipText(lastSaid ?? "", endsChars);
   const dots = turns.map((t) => {
     const v = t.evals?.helpfulness ?? t.eval ?? null;
     if (v === "Pass" || v === true) return "pass";
@@ -120,9 +133,10 @@ export function startStateSummary(state) {
   return keys.length ? keys.join(", ") : "empty";
 }
 
-/** `support-agent · 4 spans · 2.1 s · OK` from a trace read. */
+/** `support-agent · 4 spans · 2.1 s · OK` from a trace read; null where only
+ * the first spans came, whose figures are not those of the trace. */
 export function traceItemLabel(read) {
-  if (!read) return null;
+  if (!read || read.spans_truncated) return null;
   const name =
     read.trace?.name ??
     read.observation_spans?.[0]?.observation_span?.name ??
@@ -342,11 +356,12 @@ export const SOURCE_PREVIEW_MAX_IDS = 200;
  * only for `Resolution = Fail`. failures_only is always sent because the
  * server defaults it to true.
  */
-export function sourceCountBody({ sourceKind, projectId, resolution }) {
+export function sourceCountBody({ sourceKind, projectId, resolution, window }) {
   return {
     project: projectId,
     source_kind: sourceKind === "traces" ? "traces" : "sessions",
     failures_only: resolution === "Fail",
+    ...realWindowBody(window),
   };
 }
 
@@ -384,6 +399,24 @@ export function sourceIdsOf(result, sourceKind) {
 }
 
 // ------------------------------------------------- the served imports route
+
+// The windows the served routes read (SOURCE_WINDOWS in
+// tracer/services/dataset_sources.py); 7 days when a request names none.
+export const REAL_IMPORT_WINDOWS = Object.freeze(["24h", "7d", "14d", "30d"]);
+export const REAL_IMPORT_DEFAULT_WINDOW = "7d";
+
+/** The window a served sheet reads: the picked one when the routes take it. */
+export const realWindowOf = (windowId) =>
+  REAL_IMPORT_WINDOWS.includes(windowId)
+    ? windowId
+    : REAL_IMPORT_DEFAULT_WINDOW;
+
+/** `{window}` for a served request, or nothing for the default window. */
+export const realWindowBody = (windowId) =>
+  REAL_IMPORT_WINDOWS.includes(windowId) &&
+  windowId !== REAL_IMPORT_DEFAULT_WINDOW
+    ? { window: windowId }
+    : {};
 
 // The fields each served source row carries (model_hub dataset_imports:
 // trace_rows and session_rows); a mapping may name only these.
@@ -425,14 +458,15 @@ function realIdsOf({ sourceKind, sessionIds, traceIds, resolution, failing }) {
  * while it loads, null when it was capped.
  */
 export function realImportProblem(state) {
-  const { sourceKind, projectId, datasetId, resolution } = state;
+  const { sourceKind, projectId, datasetId, isNew = false, resolution } = state;
   const noun = sourceKind === "traces" ? "traces" : "sessions";
   if (sourceKind === "queue")
     return "Importing from an annotation queue isn't available here yet.";
   if (sourceKind !== "sessions" && sourceKind !== "traces")
     return "This source can't be imported here yet.";
   if (!projectId) return "Pick a project.";
-  if (!datasetId) return "Pick a dataset to add the rows to.";
+  if (!isNew && !datasetId && !realNewTargetOf(state))
+    return "Pick a dataset to add the rows to, or name a new dataset.";
   const ids = realIdsOf(state);
   if (ids === undefined) return `Finding failing ${noun}…`;
   if (ids === null)
@@ -440,34 +474,65 @@ export function realImportProblem(state) {
   if (ids.length > REAL_IMPORT_MAX_ITEMS)
     return `Select up to ${REAL_IMPORT_MAX_ITEMS} ${noun} per import.`;
   if (resolution === "Fail" && !ids.length)
-    return `No failing ${noun} in the last 7 days.`;
+    return `No failing ${noun} in the ${windowChipLabel(
+      realWindowOf(state.window),
+    ).toLowerCase()}.`;
+  return null;
+}
+
+/**
+ * The New dataset target of the sheet state (`{new: {name, kind}}`), or null
+ * while it has no name. Sessions and traces may create a dataset directly.
+ */
+export function realNewTargetOf({ target } = {}) {
+  const body = targetBody(target);
+  return body.new && body.new.name.trim()
+    ? { new: { ...body.new, name: body.new.name.trim() } }
+    : null;
+}
+
+/** Re-importing a session or trace the dataset already holds skips it. */
+export const realDedupeFor = (sourceKind, dedupe = true) => {
+  if (!dedupe) return "none";
+  return sourceKind === "traces" ? "source_trace_id" : "source_session_id";
+};
+
+/** `Session s-1` / `Trace t-1`: the id a preview item was read from. */
+export function previewSourceLabel(item) {
+  if (item?.trace_id) return `Trace ${item.trace_id}`;
+  if (item?.session_id) return `Session ${item.session_id}`;
   return null;
 }
 
 /**
  * The served imports body (ImportRequestSerializer, without `op`) for the
  * sheet state, or null when realImportProblem() names a reason. Only
- * declared fields: no filters, window, include or split; dedupe "none".
+ * declared fields: no filters, include or split, and a window only when
+ * nothing is pinned. An existing dataset wins over a new one (`target:
+ * {new: {name, kind}}` creates it); a re-imported session or trace is
+ * skipped.
  */
 export function realImportBody(state) {
   if (realImportProblem(state)) return null;
   const { sourceKind, projectId, datasetId, overrides, expected } = state;
+  const target = datasetId ? { dataset_id: datasetId } : realNewTargetOf(state);
+  if (!target) return null;
   const ids = realIdsOf(state);
   const key = sourceKind === "traces" ? "trace_ids" : "session_ids";
   return {
     source: {
       kind: sourceKind,
       project_id: projectId,
-      ...(ids.length ? { [key]: [...ids] } : {}),
+      ...(ids.length ? { [key]: [...ids] } : realWindowBody(state.window)),
     },
-    target: { dataset_id: datasetId },
+    target,
     shape: sourceKind === "traces" ? "per_trace" : "row",
     ...(sourceKind === "traces" ? { granularity: "per_trace" } : {}),
     mapping: realMappingBody(overrides, sourceKind),
     // No correction exists on a session or trace, so "human correction, else
     // empty" is empty.
     expected: expected === "production_output" ? "production_output" : "empty",
-    dedupe: "none",
+    dedupe: realDedupeFor(sourceKind, state.dedupe ?? true),
   };
 }
 
@@ -496,6 +561,16 @@ export function realSavedSourceBody({ name, previewed }) {
     window: "7d",
     on_refresh: "append",
   };
+}
+
+/**
+ * What a preview depends on: its body without the new dataset's name, which
+ * the route checks again at commit, so typing a name reads nothing.
+ */
+export function realPreviewKey(body) {
+  if (!body?.target?.new) return JSON.stringify(body ?? null);
+  const { name: _name, ...rest } = body.target.new;
+  return JSON.stringify({ ...body, target: { new: rest } });
 }
 
 /**
@@ -563,6 +638,8 @@ export function importBody({
     body.include = { ...(includes ?? {}) };
     body.dedupe = dedupe ? "source_trace_id" : "none";
   }
+  if (sourceKind === "sessions")
+    body.dedupe = dedupe ? "source_session_id" : "none";
   if (split) body.split = split;
   if (sample) body.sample = sample;
   if (tempIds) body.temp_ids = tempIds;
@@ -660,6 +737,16 @@ export function pagedText(preview) {
   const total = Number(preview.total ?? preview.matching);
   if (!Number.isFinite(total)) return null;
   return `Showing the first ${shown.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} · the import runs in the background`;
+}
+
+/**
+ * How many sessions or traces a served preview matched. The served route
+ * lists only the items it adds (`total`) and counts the ones the dataset
+ * already holds in `summary.skip_duplicates`, so the match is both.
+ */
+export function servedMatchCount(preview) {
+  if (!Number.isInteger(preview?.total)) return null;
+  return preview.total + (preview.summary?.skip_duplicates ?? 0);
 }
 
 /**
@@ -917,4 +1004,20 @@ export function apiCallSnippets(body) {
   // A preview-only `sample` never reaches a commit.
   const { sample: _sample, ...sent } = body ?? {};
   return requestSnippets(fiRequest(IMPORTS_PATH, { ...sent, op: "commit" }));
+}
+
+const TEXT_ENVELOPE_KEYS = new Set(["input", "question", "prompt", "text", "query"]);
+
+/**
+ * Unwrap a recognised single-key text envelope such as `{"input": "..."}` into
+ * plain text for text columns while preserving genuinely structured objects.
+ */
+export function unwrapTextEnvelope(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && TEXT_ENVELOPE_KEYS.has(keys[0]) && typeof value[keys[0]] === "string") {
+      return value[keys[0]];
+    }
+  }
+  return value;
 }

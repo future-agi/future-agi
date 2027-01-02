@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "recurly"
-version: "1.0.0"
+version: "1.0.1"
 name: "Recurly"
 description: "Manage Recurly subscriber accounts, subscription plans, and invoices via Recurly REST API v3."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://recurly.com/developers/api/v2021-02-25/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://recurly.com/developers/api/v2021-02-25/"

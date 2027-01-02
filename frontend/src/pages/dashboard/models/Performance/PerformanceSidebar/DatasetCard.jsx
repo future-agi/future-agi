@@ -159,15 +159,15 @@ const DatasetCard = ({
           <IconButton size="small" onClick={() => cloneDataset(index)}>
             <Iconify
               icon="solar:copy-linear"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               sx={{ color: "text.secondary" }}
             />
           </IconButton>
           <IconButton size="small" onClick={addFilter}>
             <Iconify
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               icon="solar:filter-linear"
               sx={{ color: "text.secondary" }}
             />
@@ -177,16 +177,16 @@ const DatasetCard = ({
             <IconButton size="small" onClick={() => removeDataset(index)}>
               <Iconify
                 icon="solar:trash-bin-trash-bold"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
           )}
           <IconButton size="small" onClick={() => setOpen(!open)}>
             <Iconify
-              width={16}
-              height={16}
+              width={14}
+              height={14}
               icon="ci:chevron-down"
               sx={{
                 color: "text.secondary",
@@ -276,8 +276,8 @@ const DatasetCard = ({
                 <IconButton size="small" onClick={() => cloneFilter(i)}>
                   <Iconify
                     icon="solar:copy-linear"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     sx={{ color: "text.secondary" }}
                   />
                 </IconButton>
@@ -285,8 +285,8 @@ const DatasetCard = ({
                 <IconButton size="small" onClick={() => removeFilter(i)}>
                   <Iconify
                     icon="solar:trash-bin-trash-bold"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     sx={{ color: "text.secondary" }}
                   />
                 </IconButton>

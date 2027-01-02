@@ -1,5 +1,7 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useContext, useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate } from "react-router";
 import { format } from "date-fns";
@@ -41,6 +43,10 @@ export const pickTraceWindow = (alertRuleDetails, clickedLog) => {
 export const useAlertSheetView = () => {
   const store = useAlertSheetStore();
   const navigate = useNavigate();
+  const role = useContext(AuthContext)?.role;
+  const canManageAlerts = role
+    ? Boolean(RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role])
+    : true;
 
   const { mutate: resolveAlerts, isPending: isResolving } = useMutation({
     mutationFn: async ({ monitor, log_ids }) => {
@@ -50,6 +56,7 @@ export const useAlertSheetView = () => {
         // this monitor instead, and do not resolve anything until every page
         // has loaded. Keeping this inside the mutation also keeps it pending.
         const selectedIds = new Set();
+        let skippedResolved = false;
         let pageNumber = 0;
         let totalPages = 1;
         do {
@@ -78,17 +85,33 @@ export const useAlertSheetView = () => {
           }
           for (const log of logs.results) {
             if (!log?.id) throw new Error("Could not load the selected issues");
-            if (!monitor.excludingIds.has(log.id)) selectedIds.add(log.id);
+            if (monitor.excludingIds.has(log.id)) continue;
+            if (log.resolved) {
+              skippedResolved = true;
+              continue;
+            }
+            selectedIds.add(log.id);
           }
           pageNumber += 1;
         } while (pageNumber < totalPages);
         ids = Array.from(selectedIds);
+        if (!ids.length) {
+          return skippedResolved ? { alreadyResolved: true } : null;
+        }
       }
       if (!ids?.length) return null;
       return axios.post(endpoints.project.resolveAlerts, { log_ids: ids });
     },
     onSuccess: (data) => {
       if (!data) return;
+      if (data.alreadyResolved) {
+        enqueueSnackbar("Selected issues are already resolved.", {
+          variant: "info",
+        });
+        store.handleClearSelection();
+        handleCancelSelection();
+        return;
+      }
       enqueueSnackbar(data.data.result, { variant: "success" });
       store.handleClearSelection();
       refreshGrid();
@@ -124,8 +147,7 @@ export const useAlertSheetView = () => {
   const handleCancelSelection = useCallback(() => {
     if (store?.gridRef.current) {
       store?.gridRef.current.api.deselectAll();
-      store.setSelectedRows([]);
-      store.setSelectedAll(false);
+      store.resetSelection();
     }
   }, [store]);
 
@@ -141,6 +163,7 @@ export const useAlertSheetView = () => {
           windowEnd,
           monitorFilters: details.filters,
           metricType: details.metric_type,
+          metric: details.metric,
         }),
       );
     },
@@ -168,7 +191,17 @@ export const useAlertSheetView = () => {
         [PropertyName.list]: [],
       });
     } else if (store?.selectedRows?.length > 0) {
-      const ids = store?.selectedRows?.map((row) => row?.id);
+      const ids = store.selectedRows
+        .filter((row) => row?.id && !row?.resolved)
+        .map((row) => row.id);
+      if (!ids.length) {
+        enqueueSnackbar("Selected issues are already resolved.", {
+          variant: "info",
+        });
+        store.handleClearSelection();
+        handleCancelSelection();
+        return;
+      }
       resolveAlerts({ log_ids: ids });
       trackEvent(Events.alertIssueResolvedClicked, {
         [PropertyName.id]: store?.alertRuleDetails?.id,
@@ -237,14 +270,14 @@ export const useAlertSheetView = () => {
           const isResolved = params.data?.resolved;
 
           const options = [
-            !isResolved && {
+            canManageAlerts && !isResolved && {
               label: "Change to resolved",
               value: "resolve",
               component: (
                 <>
                   <SvgColor
                     src="/assets/icons/status/success.svg"
-                    sx={{ width: 14, height: 14 }}
+                    sx={{ width: 13, height: 13 }}
                   />
                   <Typography
                     variant="s1"
@@ -264,7 +297,7 @@ export const useAlertSheetView = () => {
                 <>
                   <SvgColor
                     src="/assets/icons/custom/eye.svg"
-                    sx={{ width: 16, height: 16 }}
+                    sx={{ width: 14, height: 14 }}
                   />
                   <Typography
                     variant="s1"
@@ -282,7 +315,7 @@ export const useAlertSheetView = () => {
           return {
             options,
             onClick: (action) => {
-              if (action === "resolve") {
+              if (action === "resolve" && canManageAlerts) {
                 resolveAlerts({ log_ids: [params?.data?.id] });
                 trackEvent(Events.alertIssueResolvedClicked, {
                   [PropertyName.id]: store?.alertRuleDetails?.id,
@@ -299,13 +332,19 @@ export const useAlertSheetView = () => {
 
     store.setColumnDefs(columnDefs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store?.alertRuleDetails?.id, handleViewTrace, resolveAlerts]);
+  }, [
+    store?.alertRuleDetails?.id,
+    handleViewTrace,
+    resolveAlerts,
+    canManageAlerts,
+  ]);
 
   return {
     // State
     ...store,
     excludingIds: Array.from(store.excludingIds),
     isResolving,
+    canManageAlerts,
     handleViewTrace,
     handleResolveAlerts,
     handleSelectAll,

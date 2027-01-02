@@ -24,6 +24,10 @@ def test_entitlements_get_retention_days_normalizes_simulation_recordings():
     with (
         patch("django.apps.apps.is_installed", return_value=True),
         patch.object(Entitlements, "get_limit", side_effect=_fake_get_limit),
+        patch(
+            "ee.usage.services.retention_policy.contract_retention_days",
+            return_value=0,
+        ),
     ):
         assert Entitlements.get_retention_days("org-biz", "simulation_recordings") == 90
         assert Entitlements.get_retention_days("org-biz", "sim_recordings") == 90
@@ -50,6 +54,7 @@ def test_custom_billing_summary_reports_expired_status_when_past_end_date():
         contract_start_date=date(2025, 12, 10),
         contract_end_date=date(2026, 12, 9),
         next_invoice_date=None,
+        included_wallet_commit_usd=None,
         allow_self_serve_addons=False,
         allow_plan_change=False,
         effective_custom_limits=lambda: {"workspaces_limit": 2},

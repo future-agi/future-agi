@@ -18,7 +18,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from model_hub.services.skills_hub import limits
+from model_hub.services.skills_hub import langfuse_lock, limits
 from model_hub.services.skills_hub.checks import (
     parse_frontmatter,
     path_directory_collisions,
@@ -167,6 +167,16 @@ def is_ignored_path(path: str) -> bool:
     return "__MACOSX" in parts or ".git" in parts or parts[-1] == ".DS_Store"
 
 
+def is_nested_skill_md(relative: str) -> bool:
+    """A SKILL.md below the skill's own root, in any letter case.
+
+    Case matters on neither macOS nor Windows, so a nested skill.md would be
+    read there as a second skill.
+    """
+    directory, name = posixpath.split(relative)
+    return bool(directory) and name.casefold() == "skill.md"
+
+
 def _reject(rejected: list[dict], path: str, reason: str) -> None:
     rejected.append({"path": path, "reason": reason})
 
@@ -297,16 +307,27 @@ def _bundles(
     *,
     filename: str | None = None,
     omissions: list[dict] | None = None,
+    lock_rejections: list[dict] | None = None,
+    retain_nested: bool = False,
 ) -> list[dict]:
+    """Group files by outermost SKILL.md; a nested SKILL.md is reported, not bundled.
+
+    ``retain_nested`` keeps it in the bundle for retained plans: they verify the
+    source digest over every member, and the rejection blocks their acceptance.
+    """
     roots: list[str] = []
-    for path in sorted(files, key=lambda name: (name.count("/"), name)):
-        if posixpath.basename(path) != "SKILL.md":
+    for path in sorted(files, key=lambda item: (item.count("/"), item)):
+        root, basename = posixpath.split(path)
+        if basename.casefold() != "skill.md":
             continue
-        root = posixpath.dirname(path)
         if any(not parent or root.startswith(parent + "/") for parent in roots):
             _reject(rejected, path, "ignored_nested")
-        else:
+        elif basename == "SKILL.md":
             roots.append(root)
+    # Retained plans track rejected members as blockers separately from check errors.
+    locks = langfuse_lock.install_locks(
+        files, roots, lock_rejections or omissions or []
+    )
     bundles = []
     for root in roots:
         prefix = root + "/" if root else ""
@@ -314,6 +335,7 @@ def _bundles(
             {"path": path[len(prefix) :], "content": content}
             for path, content in sorted(files.items())
             if path.startswith(prefix)
+            and (retain_nested or not is_nested_skill_md(path[len(prefix) :]))
         ]
         checks = run_checks(bundle_files)
         omitted = [
@@ -334,6 +356,11 @@ def _bundles(
         checks["summary"]["errors"] += len(omitted)
         frontmatter, _, _ = parse_frontmatter(files[prefix + "SKILL.md"])
         name = (frontmatter or {}).get("name")
+        if note := langfuse_lock.lock_note(locks, root, name):
+            checks["items"].append(
+                {"code": "langfuse_lock", "severity": "info", "message": note}
+            )
+            checks["summary"]["infos"] += 1
         if (
             not isinstance(name, str)
             or len(name) > limits.MAX_NAME

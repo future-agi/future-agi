@@ -96,7 +96,7 @@ function Change({ data }) {
         : "solar:arrow-right-linear";
   return (
     <Stack direction="row" spacing={0.5} alignItems="center">
-      <Iconify icon={icon} width={16} sx={{ color: "text.secondary" }} />
+      <Iconify icon={icon} width={14} sx={{ color: "text.secondary" }} />
       <Typography
         variant="body2"
         color="text.secondary"

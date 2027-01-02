@@ -5,13 +5,19 @@
 #   VITE_HOST_API=https://api.example.com \
 #     docker compose -f docker-compose.frontend.yml up -d
 #
-# Open http://localhost:3000.
+# Open http://localhost:3000. The port listens on every interface; set
+# FI_UI_BIND=127.0.0.1 to keep it to this machine, behind a proxy.
 
 services:
   frontend:
-    image: futureagi/frontend:${FRONTEND_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.3}
+    # x-release-please-end
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:8080"
     environment:
+      # The container port published above. UI images v1.60 to v1.68, which
+      # FRONTEND_VERSION can still select, listen on 80 without it.
+      FRONTEND_HTTP_PORT: "8080"
       VITE_HOST_API: ${VITE_HOST_API:?must be set — e.g. https://api.example.com}
     restart: unless-stopped

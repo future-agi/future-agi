@@ -12,6 +12,8 @@ vi.mock("src/api/simulate-environments/rerunScenarios", () => ({
   useResumeRun: () => ({
     mutate: resumeMutate,
     isPending: false,
+    error: null,
+    reset: vi.fn(),
   }),
 }));
 
@@ -90,10 +92,46 @@ describe("StoppedAtLimitBanner", () => {
 
     expect(resumeMutate).toHaveBeenCalledWith(
       { maxCredits: 1200 },
-      expect.objectContaining({
-        onSuccess: expect.any(Function),
-        onError: expect.any(Function),
-      }),
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
+  it("reads a run limit sent as decimal text and raises it with cents", async () => {
+    // Stored credit limits are decimals; the API can send them as "120.00".
+    const user = userEvent.setup();
+    renderBanner(
+      {
+        ...RUN_STOP_COST,
+        credits: 124,
+        max_credits: "120.00",
+        final_credits: 120,
+      } as unknown as RunCostSummaryApi,
+      { policyMaxOverride: 130 },
+    );
+
+    await user.click(screen.getByTestId("raise-limit-open-btn"));
+    const input = screen.getByTestId("raise-limit-input");
+    expect(input).toHaveValue("130");
+
+    await user.clear(input);
+    await user.type(input, "124");
+    expect(screen.getByTestId("raise-limit-error")).toHaveTextContent(
+      "Must be above 124 credits already used.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "124.555");
+    expect(screen.getByTestId("raise-limit-error")).toHaveTextContent(
+      "Use at most 2 decimal places.",
+    );
+
+    await user.clear(input);
+    await user.type(input, "124.5");
+    expect(screen.queryByTestId("raise-limit-error")).toBeNull();
+    await user.click(screen.getByTestId("raise-limit-submit-btn"));
+    expect(resumeMutate).toHaveBeenCalledWith(
+      { maxCredits: 124.5 },
+      expect.any(Object),
     );
   });
 
@@ -114,10 +152,7 @@ describe("StoppedAtLimitBanner", () => {
     ).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("org-limit-resume-btn"));
-    expect(resumeMutate).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(resumeMutate).toHaveBeenCalledWith(undefined);
   });
 
   it("hides action buttons when resumable is false", () => {

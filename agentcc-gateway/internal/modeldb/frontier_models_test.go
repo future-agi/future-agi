@@ -87,7 +87,7 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 		minCtx          int
 	}{
 		{"gpt-6.2-sol", 2.00, 10.00, 1048576},
-		{"gpt-6.2-astra", 4.00, 20.00, 1048576},
+		{"gpt-6.2-astra", 8.00, 40.00, 1048576},
 		{"gpt-5.6-sol", 5.00, 30.00, 922000},
 		{"claude-opus-5-5", 4.00, 20.00, 1000000},
 		{"claude-opus-5.5", 4.00, 20.00, 1000000},
@@ -230,5 +230,108 @@ func TestModelDBBundledFreshnessAndFrontierAgreement(t *testing.T) {
 	}
 	if checked < 20 {
 		t.Fatalf("expected >=20 frontier specs matched against litellm.json, got %d", checked)
+	}
+}
+
+func TestFrontierCatalogDeprecationsAndUnsourcedFallbackIsolation(t *testing.T) {
+	db := New(BundledModels, nil)
+
+	wantDeprecated := map[string]string{
+		"gpt-5":             "2026-12-11",
+		"gpt-5-mini":        "2026-12-11",
+		"gpt-5-nano":        "2026-12-11",
+		"o3":                "2026-12-11",
+		"o3-mini":           "2026-10-23",
+		"grok-4":            "2026-05-15",
+		"grok-3":            "2026-05-15",
+		"grok-3-mini":       "2026-02-28",
+		"claude-3-7-sonnet": "2026-02-19",
+		"claude-3-5-sonnet": "2025-10-01",
+		"claude-3-5-haiku":  "2025-10-01",
+		"gemini-2.5-pro":    "2026-10-20",
+	}
+	byID := make(map[string]*ModelInfo)
+	for _, item := range FrontierCatalog() {
+		byID[item.ID] = item
+	}
+	for _, currentID := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-5.4", "gpt-5.4-mini", "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2", "gemini-4-argon", "grok-4.7"} {
+		item, ok := byID[currentID]
+		if !ok || !item.Pricing.HasPricing() {
+			t.Errorf("FrontierCatalog[%q] missing or unpriced", currentID)
+		} else if item.DeprecationDate != "" {
+			t.Errorf("FrontierCatalog[%q] unexpectedly deprecated (%q)", currentID, item.DeprecationDate)
+		}
+	}
+	for id, wantDate := range wantDeprecated {
+		item, ok := byID[id]
+		if !ok {
+			t.Errorf("FrontierCatalog[%q] missing", id)
+			continue
+		}
+		if item.DeprecationDate != wantDate {
+			t.Errorf("FrontierCatalog[%q].DeprecationDate = %q, want %q", id, item.DeprecationDate, wantDate)
+		}
+	}
+
+	// CalculateProviderCost must refuse unsourced cross-vendor fallback pricing
+	// while keeping exact 0%% catalog pricing on the vendor or reseller own entry.
+	for _, tc := range []struct{ model, provider string }{
+		{"grok-4", "azure"},
+		{"grok-4", "openrouter"},
+		{"openrouter/grok-4", "openrouter"},
+		{"xai/grok-4", "openrouter"},
+		{"claude-sonnet-4.5", "azure"},
+		{"claude-sonnet-4-5", "bedrock"},
+	} {
+		if cost, ok := db.CalculateProviderCost(tc.model, tc.provider, "", 1_000_000, 1_000_000, CostOptions{}); ok || cost != 0 {
+			t.Errorf("CalculateProviderCost(%q, %q) = (%v, %t), want unpriced cross-vendor fallback", tc.model, tc.provider, cost, ok)
+		}
+	}
+	for _, tc := range []struct {
+		model, provider string
+		wantCost        float64
+	}{
+		{"xai/grok-4", "xai", 0.0375},
+		{"grok-4", "xai", 0.0375},
+		{"x-ai/grok-4", "openrouter", 0.18},
+		{"claude-sonnet-4.5", "anthropic", 0.18},
+	} {
+		if cost, ok := db.CalculateProviderCost(tc.model, tc.provider, "", 10_000, 10_000, CostOptions{}); !ok || math.Abs(cost-tc.wantCost) > 1e-6 {
+			t.Errorf("CalculateProviderCost(%q, %q) = (%v, %t), want %v", tc.model, tc.provider, cost, ok, tc.wantCost)
+		}
+	}
+}
+
+// A database that lends list prices answers for each provider the price of the
+// model's vendor, keeps a provider's own price and what is stated free, and
+// leaves the database it comes from as strict as it was.
+func TestWithListPricesLendsTheVendorsPrice(t *testing.T) {
+	db := New(BundledModels, nil)
+	lent := db.WithListPrices()
+	for _, tc := range []struct{ model, provider, vendor string }{
+		{"grok-4.7", "azure", "xai"},
+		{"claude-sonnet-4.5", "azure", "anthropic"},
+		{"claude-sonnet-4-5", "openai", "anthropic"},
+		{"gpt-6.2-sol", "groq", "openai"},
+	} {
+		want, ok := db.ProviderPricing(tc.model, tc.vendor, "")
+		if !ok {
+			t.Fatalf("%s has no price at %s", tc.model, tc.vendor)
+		}
+		if got, ok := lent.ProviderPricing(tc.model, tc.provider, ""); !ok || got.InputPerToken != want.InputPerToken || got.OutputPerToken != want.OutputPerToken {
+			t.Errorf("%s at %s = %+v (%t), want %s's list price %+v", tc.model, tc.provider, got, ok, tc.vendor, want)
+		}
+		if got, ok := db.ProviderPricing(tc.model, tc.provider, ""); ok {
+			t.Errorf("%s at %s = %+v without list prices, want none", tc.model, tc.provider, got)
+		}
+	}
+	if _, ok := lent.ProviderPricing("ollama/llama3", "ollama", ""); ok {
+		t.Error("a model stated free has a price")
+	}
+	if _, ok := lent.ProviderPricing("nobody-lists-this", "azure", ""); ok {
+		t.Error("a model that nobody lists has a price")
+	}
+	if (*ModelDB)(nil).WithListPrices() != nil {
+		t.Error("no database lends no prices")
 	}
 }

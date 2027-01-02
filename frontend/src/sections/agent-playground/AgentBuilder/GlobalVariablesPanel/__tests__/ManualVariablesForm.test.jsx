@@ -21,9 +21,13 @@ vi.mock("../../../hooks/useWorkflowExecution", () => ({
   default: () => ({ runWorkflow: mockRunWorkflow }),
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/components/VariableDrawer/EmptyVariable", () => ({
   default: () => <div data-testid="empty-variable" />,
@@ -198,6 +202,48 @@ describe("ManualVariablesForm", () => {
           { variant: "error" },
         );
       });
+    });
+  });
+
+  describe("image variable rendering", () => {
+    it("renders a text field for plain text variables", () => {
+      renderForm({
+        variables: { city: "Tokyo" },
+        formValues: { city: "Tokyo" },
+        cellMap: { city: { id: "cell-1", columnId: "col-1", value: "Tokyo" } },
+      });
+      const inputs = screen.getAllByRole("textbox");
+      expect(inputs.length).toBeGreaterThan(0);
+    });
+
+    const url = "https://example.com/photo.png";
+    const renderAvatar = (value) =>
+      renderForm({
+        variables: { avatar: value },
+        formValues: { avatar: value },
+        cellMap: { avatar: { id: "cell-3", columnId: "col-3", value } },
+      });
+
+    it("keeps a saved image link in its text box, with the picture under it", () => {
+      renderAvatar(url);
+      expect(screen.getByText("{{avatar}}")).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toHaveValue(url);
+      expect(screen.getByAltText("avatar preview")).toHaveAttribute("src", url);
+    });
+
+    it("keeps the same text box when typing completes an image link", () => {
+      renderAvatar("https://example.com/photo.pn");
+      expect(screen.queryByAltText("avatar preview")).not.toBeInTheDocument();
+
+      const input = screen.getByRole("textbox");
+      input.focus();
+      fireEvent.change(input, { target: { value: url } });
+      expect(screen.getByAltText("avatar preview")).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBe(input);
+      expect(input).toHaveFocus();
+
+      fireEvent.change(input, { target: { value: `${url}?width=200` } });
+      expect(input).toHaveValue(`${url}?width=200`);
     });
   });
 });

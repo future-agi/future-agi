@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "turso-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Turso LibSQL MCP"
 description: "Remote MCP server for Turso edge SQLite database groups, branches, tokens, and SQL execution."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.turso.tech/api-reference/introduction"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.turso.tech/api-reference/introduction"

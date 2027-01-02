@@ -1,3 +1,5 @@
+// Epoch is Enterprise-only: the licensed customer's org may use it, an ordinary org gets 402
+// (harness/licensed-customer.spec.ts).
 import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedAgentConstraintsJourney } from '../../lib/simulate-seed';
@@ -126,6 +128,8 @@ test('SIM-E2E-072: agent Constraints save automatically, narrow Epoch launch, an
   }, { timeout: UI_READY });
 
   await test.step('api: backend refuses wider surfaces and missing protected paths with 400 epoch_wider_than_agent', async () => {
+    // A request that names no unit counts in $0.01 credits, capped at 50,000, so a $15 budget
+    // passes the budget check and each refusal below comes from the agent's Constraints alone.
     const widerSurface = await actor.api.request<{ error?: string }>('post', '/simulate/api/agent-fix-runs/', {
       data: {
         source_run_id: seed.testExecutionId,

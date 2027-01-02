@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from rest_framework import exceptions as drf
 from rest_framework.response import Response
 
@@ -76,8 +78,32 @@ _DRF_CODES = (
 )
 
 
+PERIODS = {"min": "minute"}
+
+
 def hub_exception_handler(exc, context):
-    """Exception handler for every Hub view (set per view, not in settings)."""
+    """Exception handler for every Hub view (set per view, not in settings).
+
+    A browser keeps a 410 or a 301 without a word about caching for good. It would then show an
+    entry as removed, or lead to where it once was, long after a maintainer restored or moved it.
+    """
+    response = _answer(exc, context)
+    if response is not None:
+        response.setdefault("Cache-Control", "no-store")
+    return response
+
+
+def _limit_reached(rate: str, wait: float) -> str:
+    """The limit (`10/day`) and the time to wait, in words that a person can use."""
+    count, _, per = rate.partition("/")
+    limit = f"The limit is {count} per {PERIODS.get(per, per)}. " if per else ""
+    for size, unit in ((3600, "hours"), (60, "minutes")):
+        if wait > 2 * size:
+            return f"{limit}Try again in about {math.ceil(wait / size)} {unit}."
+    return f"{limit}Try again in {math.ceil(wait)} seconds."
+
+
+def _answer(exc, context) -> Response | None:
     from django.http import Http404
 
     if isinstance(exc, HubMoved):
@@ -106,11 +132,17 @@ def hub_exception_handler(exc, context):
             (value for kind, value in _DRF_CODES if isinstance(exc, kind)),
             "OMEGA_HUB_INVALID",
         )
-        detail = exc.detail if isinstance(exc.detail, str) else None
+        if (
+            isinstance(exc, drf.PermissionDenied)
+            and exc.get_codes() == "support_session"
+        ):
+            code = "support_session"
+        detail = str(exc.detail) if isinstance(exc.detail, str) else None
         headers = {}
         wait = getattr(exc, "wait", None)
         if isinstance(exc, drf.Throttled) and wait:
             headers["Retry-After"] = str(int(wait))
+            detail = _limit_reached(getattr(context.get("view"), "hub_limit", ""), wait)
         status = exc.status_code
         if isinstance(exc, (drf.NotAuthenticated, drf.AuthenticationFailed)):
             status = 401

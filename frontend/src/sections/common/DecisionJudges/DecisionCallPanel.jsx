@@ -4,7 +4,12 @@ import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import KeysDrawer from "src/components/custom-model-dropdown/KeysDrawer";
 import {
+  CREDENTIAL_MODE,
+  PAYER,
+} from "src/sections/develop-detail/Common/modelAccess";
+import {
   FORMAT_LABEL,
+  decisionModelOf,
   evalPathCodeOf,
   formatDecisionUsd,
 } from "./decisionModels";
@@ -80,6 +85,25 @@ export default function DecisionCallPanel({ decision, error }) {
     : [];
   const topP = entries.length ? Math.max(...entries.map(([, p]) => p)) : null;
   const usage = decision.usage ?? {};
+  const isManagedJevCall =
+    (decision.provider === "typesafe" ||
+      ((decision.provider === "decision_model" ||
+        decision.provider === "vercel") &&
+        decisionModelOf(decision.model)?.provider === "typesafe")) &&
+    (decision.billing_mode === CREDENTIAL_MODE.MANAGED ||
+      decision.credential_mode === CREDENTIAL_MODE.MANAGED ||
+      decision.payer === PAYER.FUTURE_AGI_CREDITS);
+  const evalCode = refused ? evalPathCodeOf(refused) : null;
+  const evalCodeCopy =
+    evalCode === "JEV_KEY_MISSING"
+      ? "Eval path code: JEV_KEY_MISSING (no key saved; raised before any gateway call)"
+      : evalCode === "JEV_CREDITS_EXHAUSTED"
+        ? "Eval path code: JEV_CREDITS_EXHAUSTED (managed Future AGI credits exhausted or paused)"
+        : evalCode === "JEV_MANAGED_DENIED"
+          ? "Eval path code: JEV_MANAGED_DENIED (managed access not enabled for this workspace)"
+          : evalCode
+            ? `Eval path code: ${evalCode} (the vendor rejected the saved key)`
+            : null;
   return (
     <Box
       data-testid="decision-call-panel"
@@ -95,7 +119,7 @@ export default function DecisionCallPanel({ decision, error }) {
       }}
     >
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="mdi:scale-balance" width={16} />
+        <Iconify icon="solar:scale-linear" width={14} />
         <Typography typography="s2" fontWeight="fontWeightSemiBold">
           {`Decision · ${decision.model}`}
         </Typography>
@@ -109,22 +133,20 @@ export default function DecisionCallPanel({ decision, error }) {
             {`${refused.status} ${refused.code}`}
           </Typography>
           <Typography typography="s3">{refused.message}</Typography>
-          {evalPathCodeOf(refused) ? (
+          {evalCodeCopy ? (
             <Typography
               typography="s3"
               color="text.secondary"
               data-testid="decision-eval-code"
             >
-              {evalPathCodeOf(refused) === "JEV_KEY_MISSING"
-                ? "Eval path code: JEV_KEY_MISSING (no key saved; raised before any gateway call)"
-                : `Eval path code: ${evalPathCodeOf(refused)} (the vendor rejected the saved key)`}
+              {evalCodeCopy}
             </Typography>
           ) : null}
           {refused.code === "decision_provider_not_configured" && (
             <Button
               size="small"
               sx={{ mt: 0.5 }}
-              startIcon={<Iconify icon="mdi:key-plus" width={14} />}
+              startIcon={<Iconify icon="solar:key-linear" width={13} />}
               onClick={() =>
                 setKeysFor({
                   model_name: decision.model.split("/").pop(),
@@ -175,7 +197,9 @@ export default function DecisionCallPanel({ decision, error }) {
               .join(" · ")}
           </Typography>
           <Typography typography="s3" color="text.secondary">
-            {`Billed to your ${decision.provider_name ?? decision.provider} key · 0 Future AGI credits`}
+            {isManagedJevCall
+              ? "Billed to your Future AGI credits"
+              : `Billed to your ${decision.provider_name ?? decision.provider} key · 0 Future AGI credits`}
           </Typography>
         </>
       )}
@@ -186,8 +210,12 @@ export default function DecisionCallPanel({ decision, error }) {
             onClick={() => setRaw((v) => !v)}
             startIcon={
               <Iconify
-                icon={raw ? "mdi:chevron-down" : "mdi:chevron-right"}
-                width={14}
+                icon={
+                  raw
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
+                width={13}
               />
             }
           >
@@ -202,7 +230,7 @@ export default function DecisionCallPanel({ decision, error }) {
                 p: 1,
                 bgcolor: "background.neutral",
                 borderRadius: 0.5,
-                fontSize: 12,
+                fontSize: 11,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
                 maxHeight: 260,

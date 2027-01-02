@@ -4,14 +4,21 @@
 /* eslint-env node */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   buildDistributionQueryConfig,
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatBucketTimestamp,
+  formatLocalBucketTimestamp,
+  formatUtcBucketTimestamp,
+  fixApexMidnightHourTick,
+  isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getBucketDateFormat,
   getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
@@ -34,6 +41,7 @@ import {
   getYAxisRangeWarning,
   getAutoYAxisBounds,
   getFittedYAxisBounds,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   getSeriesAxisKey,
@@ -47,7 +55,9 @@ import {
   resolveVisibleSeries,
   seriesHasDataPoints,
   toAxisConfigPayload,
+  getTableDateFormat,
 } from "../widgetUtils";
+import { buildWidgetTable } from "../widgetExportFormat";
 import { ALL_AGGREGATIONS } from "../constants";
 
 describe("axis config contract", () => {
@@ -394,6 +404,38 @@ describe("getDashboardMetricSeriesState", () => {
     query_sampled: false,
     series: [{ name: "total", data: [point] }],
   };
+
+  it("carries the API's breakdown cap onto every series of the metric", () => {
+    // series_shown differs from the series count, so it is read, not counted.
+    const series = Array.from({ length: 3 }, (_, i) => ({
+      name: `user-${i}`,
+      data: [{ ...point, value: i + 1 }],
+    }));
+    const state = getDashboardMetricSeriesState([
+      {
+        ...completeMetric,
+        aggregation: "count",
+        series,
+        series_total: 150,
+        series_truncated: true,
+        series_shown: 100,
+      },
+    ]);
+    expect(state.series).toHaveLength(3);
+    for (const entry of state.series) {
+      expect(entry).toMatchObject({
+        seriesTotal: 150,
+        seriesTruncated: true,
+        seriesShown: 100,
+      });
+    }
+
+    const plain = getDashboardMetricSeriesState([completeMetric]);
+    expect(plain.series[0]).toMatchObject({
+      seriesTotal: null,
+      seriesTruncated: false,
+    });
+  });
 
   it("fails sampled and degraded metrics closed", () => {
     const degradedMetric = {
@@ -815,6 +857,38 @@ describe("groupPieSeries", () => {
         ],
       },
     ]);
+  });
+
+  it("marks a capped metric's group with the API's counts and leaves Other unchanged", () => {
+    // 100 returned series: 5 null, 20 zero, 75 positive.
+    const ys = Array.from({ length: 100 }, (_, i) => {
+      if (i < 5) return null;
+      if (i < 25) return 0;
+      return i;
+    });
+    const series = ys.map((y, i) =>
+      s(0, "Traces", "count", "", `user-${i}`, [y]),
+    );
+    const truncated = series.map((entry) => ({
+      ...entry,
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    }));
+
+    const [group] = groupPieSeries(truncated);
+    expect(group).toMatchObject({
+      seriesTruncated: true,
+      seriesTotal: 150,
+      seriesShown: 100,
+    });
+    expect(group.slices.at(-1).name).toBe("Other (66)");
+
+    const [plain] = groupPieSeries(series);
+    expect(plain).not.toHaveProperty("seriesTruncated");
+    expect(plain).not.toHaveProperty("seriesTotal");
+    expect(plain).not.toHaveProperty("seriesShown");
+    expect(plain.slices.at(-1).name).toBe("Other (66)");
   });
 
   it("keeps metrics separate even when they share a name but differ by aggregation", () => {
@@ -2379,6 +2453,40 @@ describe("buildHorizontalBarRows", () => {
     expect(maxVal).toBe(60);
   });
 
+  it.each([
+    { values: [0.008549, 0.00324, 0.000404, 0], max: 0.008549 },
+    { values: [1e-9, 1e-9], max: 1e-9 },
+    { values: [-0.4, 0.05, -0.002], max: 0.4 },
+    { values: [1, 250_000, 1_000_000_000], max: 1_000_000_000 },
+  ])("scales $values by $max and keeps signed totals", ({ values, max }) => {
+    const { rows, maxVal } = buildHorizontalBarRows(
+      values.map((y) => ({ data: [{ x: 1, y }] })),
+    );
+    expect(maxVal).toBe(max);
+    expect(rows.map((row) => row.total)).toEqual(values);
+  });
+
+  it.each([false, true])("handles zero data (stacked=%s)", (stacked) => {
+    expect(buildHorizontalBarRows([], { stacked }).maxVal).toBe(1);
+    const { rows, maxVal } = buildHorizontalBarRows(
+      [{ aggregateValue: 0 }, { aggregateValue: null }],
+      { stacked },
+    );
+    expect(maxVal).toBe(1);
+    expect(rows.every((row) => row.numericTotal === 0)).toBe(true);
+  });
+
+  it("sums magnitudes in mixed-sign fractional stacks", () => {
+    const values = [0.125, -0.25, 0.25];
+    const series = multiBreakdown.map((entry, i) => ({
+      ...entry,
+      aggregateValue: values[i],
+    }));
+    const { rows, maxVal } = buildHorizontalBarRows(series, { stacked: true });
+    expect(maxVal).toBe(0.375);
+    expect(rows.map((row) => row.total)).toEqual([-0.125, 0.25]);
+  });
+
   it("groups breakdown series by metric into segmented rows for stacked_bar charts", () => {
     const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
       stacked: true,
@@ -2391,6 +2499,94 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[1].total).toBe(10);
     expect(rows[1].segments).toHaveLength(1);
     expect(maxVal).toBe(100);
+  });
+
+  it("sizes a bar by the series' whole-window aggregate value when present", () => {
+    const traceCount = {
+      key: "traces",
+      name: "Traces",
+      metricName: "Traces",
+      aggregation: "count_distinct",
+      data: [
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+      ],
+    };
+    expect(buildHorizontalBarRows([traceCount]).maxVal).toBe(2);
+    expect(
+      buildHorizontalBarRows([{ ...traceCount, aggregateValue: 6 }]).maxVal,
+    ).toBe(6);
+  });
+
+  it("shows one whole-window value on the card, pie slice and bar from one response", () => {
+    const buckets = (value) =>
+      ["2026-07-09", "2026-07-10", "2026-07-11"].map((day) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value,
+      }));
+    const { series } = getDashboardMetricSeriesState([
+      {
+        name: "Traces",
+        aggregation: "count_distinct",
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        series: [
+          { name: "gpt", data: buckets(2), aggregate_value: 6 },
+          { name: "claude", data: buckets(1), aggregate_value: 3 },
+        ],
+      },
+    ]);
+    const bucketMeans = series.map((s) =>
+      getSeriesScalar(s.data, s.aggregation),
+    );
+    expect(bucketMeans).toEqual([2, 1]);
+
+    // The helper the cards and sorts call (their render sites are covered in
+    // WidgetChart.test.jsx and WidgetEditorAggregateValue.test.jsx).
+    expect(
+      series.map((s) =>
+        getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
+      ),
+    ).toEqual([6, 3]);
+    // Agg column of the preview table, CSV export and copy.
+    const { rows } = buildWidgetTable({
+      previewSeries: series,
+      aggColumnLabel: "Unique count",
+      isDistributionChart: false,
+      formatBucket: (x) => x,
+      getSeriesScalar,
+    });
+    expect(rows.map((r) => r[1])).toEqual([6, 3]);
+    // Pie slices.
+    expect(groupPieSeries(series)[0].slices).toEqual([
+      { name: "gpt", value: 6 },
+      { name: "claude", value: 3 },
+    ]);
+    // Horizontal bars.
+    expect(buildHorizontalBarRows(series).rows.map((r) => r.total)).toEqual([
+      6, 3,
+    ]);
+  });
+
+  it("picks the default visible series in the API's ranked order, without re-ranking", () => {
+    // The API sent each metric's series largest first. Later series carry
+    // larger values and sums, which a frontend re-rank would promote.
+    const at = (metricIndex, value) => ({
+      metricIndex,
+      aggregation: "count_distinct",
+      data: [{ x: 0, y: value }],
+      aggregateValue: value,
+    });
+    const series = [at(0, 1), at(0, 50), at(0, 90), at(1, 2), at(1, 80)];
+    // Each metric's next series in turn: metric 0 #1, metric 1 #1, metric 0 #2.
+    expect([...getTopSeriesIndices(series, 3)]).toEqual([0, 3, 1]);
+    // A single metric keeps plain response order (dataset reads too).
+    const single = [at(0, 1), at(0, 50), at(0, 90)].map(
+      ({ metricIndex: _m, ...s }) => ({ ...s, aggregateValue: undefined }),
+    );
+    expect([...getTopSeriesIndices(single, 2)]).toEqual([0, 1]);
   });
 
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
@@ -2418,5 +2614,473 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[0].total).toBe(1000);
     expect(rows[0].segments).toHaveLength(2);
     expect(maxVal).toBe(1000);
+  });
+});
+
+describe("formatUtcBucketTimestamp", () => {
+  const utcMidnight = Date.UTC(2026, 11, 15, 0, 0, 0);
+
+  it("formats UTC bucket timestamps without local-timezone date drift", () => {
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d")).toBe("Dec 15");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM dd, yyyy")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "yyyy-MM-dd")).toBe(
+      "2026-12-15",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM yyyy")).toBe("Dec 2026");
+    expect(formatUtcBucketTimestamp(utcMidnight, "HH:mm")).toBe("00:00");
+    expect(formatUtcBucketTimestamp(utcMidnight, "MMM d, HH:mm")).toBe(
+      "Dec 15, 00:00",
+    );
+    expect(formatUtcBucketTimestamp(utcMidnight, "'W'w MMM d")).toBe(
+      "W51 Dec 15",
+    );
+  });
+
+  it("accepts ISO strings and returns empty string for invalid values", () => {
+    expect(
+      formatUtcBucketTimestamp("2026-12-15T00:00:00+00:00", "MMM dd, yyyy"),
+    ).toBe("Dec 15, 2026");
+    expect(formatUtcBucketTimestamp(null, "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("", "MMM d")).toBe("");
+    expect(formatUtcBucketTimestamp("not-a-date", "MMM d")).toBe("");
+  });
+});
+
+describe("getTableDateFormat", () => {
+  it("maps each granularity to its expected table/header date pattern", () => {
+    expect(getTableDateFormat("minute")).toBe("HH:mm");
+    expect(getTableDateFormat("hour")).toBe("MMM d, HH:mm");
+    expect(getTableDateFormat("week")).toBe("'W'w MMM d");
+    expect(getTableDateFormat("month")).toBe("MMM yyyy");
+    expect(getTableDateFormat("day")).toBe("MMM d");
+    expect(getTableDateFormat(undefined)).toBe("MMM d");
+  });
+});
+
+describe("getBucketDateFormat", () => {
+  it("distinguishes hourly and minute buckets in tooltip and export variants", () => {
+    const t0 = Date.UTC(2026, 11, 23, 9, 0, 0);
+    const t1 = Date.UTC(2026, 11, 23, 10, 0, 0);
+
+    const hourTooltipFmt = getBucketDateFormat("hour");
+    expect(formatUtcBucketTimestamp(t0, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 09:00",
+    );
+    expect(formatUtcBucketTimestamp(t1, hourTooltipFmt)).toBe(
+      "Dec 23, 2026 10:00",
+    );
+
+    const minExportFmt = getBucketDateFormat("minute", { variant: "export" });
+    expect(formatUtcBucketTimestamp(t0, minExportFmt)).toBe("2026-12-23 09:00");
+    expect(formatUtcBucketTimestamp(t1, minExportFmt)).toBe("2026-12-23 10:00");
+
+    expect(getBucketDateFormat("day")).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("day", { variant: "export" })).toBe(
+      "yyyy-MM-dd",
+    );
+    expect(getBucketDateFormat("month")).toBe("MMM yyyy");
+    expect(getBucketDateFormat("month", { variant: "export" })).toBe("yyyy-MM");
+    expect(formatUtcBucketTimestamp(t0, "yyyy-MM")).toBe("2026-12");
+  });
+
+  it("maps compact table formats and normalizes missing/uppercase granularity", () => {
+    expect(getBucketDateFormat("minute", { variant: "compact" })).toBe("HH:mm");
+    expect(getBucketDateFormat("hour", { variant: "compact" })).toBe(
+      "MMM d, HH:mm",
+    );
+    expect(getBucketDateFormat("week", { variant: "compact" })).toBe(
+      "'W'w MMM d",
+    );
+    expect(getBucketDateFormat("month", { variant: "compact" })).toBe(
+      "MMM yyyy",
+    );
+    expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
+    expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
+    expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
+  });
+});
+
+describe("isSubDayGranularity and local sub-day bucket formatting", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("classifies explicit sub-day, coarse, and inferred granularities", () => {
+    expect(isSubDayGranularity("minute")).toBe(true);
+    expect(isSubDayGranularity("hour")).toBe(true);
+    expect(isSubDayGranularity("HOUR")).toBe(true);
+    expect(isSubDayGranularity("5m")).toBe(true);
+    expect(isSubDayGranularity("15m")).toBe(true);
+    expect(isSubDayGranularity("30m")).toBe(true);
+
+    expect(isSubDayGranularity("day")).toBe(false);
+    expect(isSubDayGranularity("week")).toBe(false);
+    expect(isSubDayGranularity("month")).toBe(false);
+
+    const hourlySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-23T09:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-23T10:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    const dailySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-14T00:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-15T00:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    expect(isSubDayGranularity("auto", hourlySeries)).toBe(true);
+    expect(isSubDayGranularity(undefined, hourlySeries)).toBe(true);
+    expect(isSubDayGranularity("auto", dailySeries)).toBe(false);
+    expect(isSubDayGranularity("day", hourlySeries)).toBe(false);
+    expect(getBucketDateFormat("auto", { series: hourlySeries })).toBe(
+      "MMM d, yyyy HH:mm",
+    );
+  });
+
+  it("formats sub-day buckets in browser local time (Asia/Kolkata)", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const ts = Date.parse("2026-12-23T09:15:00Z");
+
+    expect(formatLocalBucketTimestamp(ts, "MMM d, yyyy HH:mm")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "MMM d, HH:mm")).toBe(
+      "Dec 23, 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "HH:mm")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatBucketTimestamp(ts, "HH:mm", "minute")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "yyyy-MM-dd HH:mm", "hour")).toBe(
+      "2026-12-23 14:45",
+    );
+  });
+
+  it("preserves UTC calendar dates for day buckets in negative offsets", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const utcMidnight = Date.parse("2026-12-15T00:00:00Z");
+    const utcHour = Date.parse("2026-12-23T09:00:00Z");
+
+    expect(formatBucketTimestamp(utcMidnight, "MMM dd, yyyy", "day")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatBucketTimestamp(utcMidnight, "MMM d", "day")).toBe("Dec 15");
+    expect(formatBucketTimestamp(utcHour, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 01:00",
+    );
+  });
+});
+
+const APEX_SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function apexDaysInMonth(month1Based, year) {
+  const m = month1Based % 12;
+  if (m === 2) {
+    return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28;
+  }
+  if ([4, 6, 9, 11].includes(m)) return 30;
+  return 31;
+}
+
+// Mirrors ApexCharts 3.49.1 TimeScale.generateHourScale + createRawDateString.
+function createBuggyApexTimeScale({ utc = false } = {}) {
+  return {
+    utc,
+    timeScaleArray: [],
+    generateHourScale({
+      firstVal,
+      currentDate,
+      currentMonth,
+      currentYear,
+      minutesWidthOnXAxis = 1,
+      numberOfHours = 4,
+    }) {
+      let unit = "hour";
+      let date = currentDate;
+      const changeDate = (dateVal, month) => {
+        const monthdays = apexDaysInMonth(month + 1, currentYear);
+        if (dateVal > monthdays) {
+          date = 1;
+          month += 1;
+        }
+        return { month, date };
+      };
+      const remainingMins = 60 - (firstVal.minMinute + firstVal.minSecond / 60);
+      let firstTickPosition = remainingMins * minutesWidthOnXAxis;
+      let firstTickValue = firstVal.minHour + 1;
+      let hour = firstTickValue;
+      if (remainingMins === 60) {
+        firstTickPosition = 0;
+        firstTickValue = firstVal.minHour;
+        hour = firstTickValue;
+      }
+      if (hour >= 24) {
+        hour = 0;
+        date += 1;
+        unit = "day";
+      }
+      let { month } = changeDate(date, currentMonth);
+      this.timeScaleArray.push({
+        position: firstTickPosition,
+        value: firstTickValue,
+        unit,
+        day: date,
+        hour,
+        year: currentYear,
+        month: month % 12,
+      });
+      hour += 1;
+      let pos = firstTickPosition;
+      for (let i = 0; i < numberOfHours; i += 1) {
+        unit = "hour";
+        if (hour >= 24) {
+          hour = 0;
+          date += 1;
+          unit = "day";
+          ({ month } = changeDate(date, month));
+        }
+        const year = currentYear + Math.floor(month / 12);
+        pos += 60 * minutesWidthOnXAxis;
+        this.timeScaleArray.push({
+          position: pos,
+          value: hour === 0 ? date : hour,
+          unit,
+          hour,
+          day: date,
+          year,
+          month: month % 12,
+        });
+        hour += 1;
+      }
+    },
+  };
+}
+
+function buildHourScaleParams(minX, { utc = false, numberOfHours = 4 } = {}) {
+  const d = new Date(minX);
+  const firstVal = {
+    minMillisecond: utc ? d.getUTCMilliseconds() : d.getMilliseconds(),
+    minSecond: utc ? d.getUTCSeconds() : d.getSeconds(),
+    minMinute: utc ? d.getUTCMinutes() : d.getMinutes(),
+    minHour: utc ? d.getUTCHours() : d.getHours(),
+    minDate: utc ? d.getUTCDate() : d.getDate(),
+    minMonth: utc ? d.getUTCMonth() : d.getMonth(),
+    minYear: utc ? d.getUTCFullYear() : d.getFullYear(),
+  };
+  return {
+    firstVal,
+    currentDate: firstVal.minDate,
+    currentMonth: firstVal.minMonth,
+    currentYear: firstVal.minYear,
+    minutesWidthOnXAxis: 1,
+    numberOfHours,
+  };
+}
+
+function formatApexTick(ts, { utc = false } = {}) {
+  const month = ts.month + 1;
+  const pad = (n) => String(n).padStart(2, "0");
+  const dayVal = ts.unit === "day" ? ts.value : ts.day;
+  const hourVal = ts.unit === "hour" ? ts.value : ts.hour;
+  const datePart = `${ts.year}-${pad(month)}-${pad(dayVal)}`;
+  const timePart = `${pad(hourVal)}:00:00${utc ? ".000Z" : ""}`;
+  const dateString = `${datePart}T${timePart}`;
+  const label =
+    ts.unit === "day"
+      ? `${APEX_SHORT_MONTHS[month - 1]} ${pad(dayVal)}`
+      : `${pad(hourVal)}:00`;
+  return { dateString, label };
+}
+
+describe("patchApexTimeScaleMidnightTick and fixApexMidnightHourTick", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("fixes Dec 31 -> Jan 1 and Dec 30 -> Dec 31 in Asia/Calcutta", () => {
+    vi.stubEnv("TZ", "Asia/Calcutta");
+    const todayMinX = Date.parse("2026-12-31T18:00:00Z"); // Dec 31 23:30 IST
+    const yestMinX = Date.parse("2026-12-30T18:00:00Z"); // Dec 30 23:30 IST
+
+    // Unpatched reproduces ApexCharts 3.49.1 "Jan 24" bug.
+    const rawTs = createBuggyApexTimeScale({ utc: false });
+    rawTs.generateHourScale(buildHourScaleParams(todayMinX));
+    expect(formatApexTick(rawTs.timeScaleArray[0])).toEqual({
+      dateString: "2026-01-24T00:00:00",
+      label: "Jan 24",
+    });
+
+    // Patched via beforeMount fixes initial render and subsequent updates.
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(buildHourScaleParams(todayMinX));
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[1])).toEqual({
+      dateString: "2027-01-01T01:00:00",
+      label: "01:00",
+    });
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(buildHourScaleParams(yestMinX));
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-12-31T00:00:00",
+      label: "Dec 31",
+    });
+  });
+
+  it("handles month rollovers, leap days, and legitimate 24th ticks", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const cases = [
+      ["2026-12-23T18:00:00Z", "2026-12-24T00:00:00", "Dec 24"],
+      ["2026-01-31T18:00:00Z", "2026-02-01T00:00:00", "Feb 01"],
+      ["2026-02-28T18:00:00Z", "2026-03-01T00:00:00", "Mar 01"],
+      ["2028-02-28T18:00:00Z", "2028-02-29T00:00:00", "Feb 29"],
+      ["2028-02-29T18:00:00Z", "2028-03-01T00:00:00", "Mar 01"],
+    ];
+
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    for (const [iso, expectedDate, expectedLabel] of cases) {
+      chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+      chartContext.timeScale.generateHourScale(
+        buildHourScaleParams(Date.parse(iso)),
+      );
+      expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+        dateString: expectedDate,
+        label: expectedLabel,
+      });
+    }
+  });
+
+  it("fixes fractional, DST, and whole-hour timezones across midnight", () => {
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    // Asia/Kathmandu (+05:45): 2026-12-31T18:00Z is Dec 31 23:45 NPT.
+    vi.stubEnv("TZ", "Asia/Kathmandu");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T18:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+
+    // America/St_Johns (-03:30): 2026-12-31T03:00Z is Dec 30 23:30 NST.
+    vi.stubEnv("TZ", "America/St_Johns");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T03:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-12-31T00:00:00",
+      label: "Dec 31",
+    });
+
+    // America/Los_Angeles: 6h window starting Dec 31 23:03 PST and DST eve.
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2027-01-01T07:03:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "Jan 01",
+    });
+
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-03-08T07:30:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2026-03-08T00:00:00",
+      label: "Mar 08",
+    });
+
+    // Exact local midnight 00:00 in Los Angeles stays untouched.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: false });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2027-01-01T08:00:00Z")),
+    );
+    expect(formatApexTick(chartContext.timeScale.timeScaleArray[0])).toEqual({
+      dateString: "2027-01-01T00:00:00",
+      label: "00:00",
+    });
+  });
+
+  it("handles UTC hour scales, exact 23:00, 23:00:01, and idempotency", () => {
+    vi.stubEnv("TZ", "UTC");
+    const chartContext = {};
+    patchApexTimeScaleMidnightTick(chartContext);
+    patchApexTimeScaleMidnightTick(chartContext);
+
+    // 23:00:01 UTC triggers rollover bug and is repaired.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: true });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T23:00:01Z"), { utc: true }),
+    );
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[0], { utc: true }),
+    ).toEqual({
+      dateString: "2027-01-01T00:00:00.000Z",
+      label: "Jan 01",
+    });
+
+    // Exact 23:00:00 UTC starts with hour 23 tick and rolls over at index 1.
+    chartContext.timeScale = createBuggyApexTimeScale({ utc: true });
+    chartContext.timeScale.generateHourScale(
+      buildHourScaleParams(Date.parse("2026-12-31T23:00:00Z"), { utc: true }),
+    );
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[0], { utc: true }),
+    ).toEqual({
+      dateString: "2026-12-31T23:00:00.000Z",
+      label: "23:00",
+    });
+    expect(
+      formatApexTick(chartContext.timeScale.timeScaleArray[1], { utc: true }),
+    ).toEqual({
+      dateString: "2027-01-01T00:00:00.000Z",
+      label: "Jan 01",
+    });
+
+    // Already-fixed tick (ApexCharts >= 4.1.0) and null inputs are safe no-ops.
+    const alreadyFixed = [
+      { unit: "day", hour: 0, day: 1, month: 0, year: 2027, value: 1 },
+    ];
+    fixApexMidnightHourTick(
+      alreadyFixed,
+      buildHourScaleParams(Date.parse("2026-12-31T23:30:00Z"), { utc: true }),
+    );
+    expect(alreadyFixed[0]).toMatchObject({ value: 1, year: 2027 });
+    expect(() => patchApexTimeScaleMidnightTick(null)).not.toThrow();
   });
 });

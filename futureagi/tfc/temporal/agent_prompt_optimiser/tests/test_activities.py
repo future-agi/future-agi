@@ -11,6 +11,7 @@ connections are context-local, so the coroutine escapes the test transaction).
 """
 
 import asyncio
+from collections.abc import Callable
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -27,6 +28,10 @@ from simulate.models import (
     RunTest,
     TestExecution,
 )
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
+from tfc.utils.optimiser_limits import OptimiserSettingsError
 
 ISSUES = [{"issue": "agent ignores refund policy", "priority": "high"}]
 
@@ -91,7 +96,9 @@ def prompt_optimiser_run(organization, workspace):
 
 
 @pytest.fixture
-def activity_env(monkeypatch):
+def activity_env(
+    monkeypatch: pytest.MonkeyPatch, optimization_license: Callable[[bool], None]
+) -> None:
     monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
     monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
     monkeypatch.setattr(
@@ -104,6 +111,26 @@ def activity_env(monkeypatch):
     )
     monkeypatch.setattr(activities, "FixYourAgent", RecordingAgent)
     RecordingAgent.calls = []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("entry", ["setup_run_activity", "run_optimization_activity"])
+def test_simulation_worker_rechecks_license_before_inference(
+    prompt_optimiser_run: AgentPromptOptimiserRun,
+    activity_env: None,
+    optimization_license: Callable[[bool], None],
+    entry: str,
+) -> None:
+    run = prompt_optimiser_run
+    _store_settings(run, "random_search", {"num_variations": 2})
+    optimization_license(False)
+    with pytest.raises(ApplicationError) as caught:
+        asyncio.run(getattr(activities, entry)({"run_id": str(run.id)}))
+    assert caught.value.non_retryable
+    assert caught.value.type == "CapabilityDenied"
+    assert RecordingAgent.calls == []
+    run.refresh_from_db()
+    assert run.status == AgentPromptOptimiserRun.Status.PENDING
 
 
 def _run_activity(run_id: str):
@@ -223,3 +250,147 @@ def test_activity_teacher_model_for_another_provider_is_non_retryable(
     assert captured.value.non_retryable is True
     assert MODEL_PROVIDER_MISMATCH in str(captured.value)
     assert RecordingAgent.calls == []
+
+
+HUGE = 10**15
+
+OUT_OF_RANGE = [
+    (
+        "protegi",
+        {
+            "beam_size": 1,
+            "num_gradients": 1,
+            "errors_per_gradient": 1,
+            "prompts_per_gradient": 1,
+        },
+        "num_rounds",
+    ),
+    ("promptwizard", {"mutate_rounds": 1, "beam_size": 1}, "refine_iterations"),
+]
+
+
+def _store_settings(run, optimiser_type, configuration):
+    run.optimiser_type = optimiser_type
+    run.configuration = configuration
+    run.status = AgentPromptOptimiserRun.Status.PENDING
+    run.save(update_fields=["optimiser_type", "configuration", "status"])
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("entry", ["setup_run_activity", "run_optimization_activity"])
+@pytest.mark.parametrize("value", [HUGE, 0, -1])
+@pytest.mark.parametrize(("optimiser_type", "configuration", "key"), OUT_OF_RANGE)
+def test_activity_fails_stored_run_outside_limits_without_retry(
+    prompt_optimiser_run,
+    activity_env,
+    entry,
+    value,
+    optimiser_type,
+    configuration,
+    key,
+):
+    _store_settings(prompt_optimiser_run, optimiser_type, {**configuration, key: value})
+
+    with pytest.raises(ApplicationError) as captured:
+        asyncio.run(
+            getattr(activities, entry)({"run_id": str(prompt_optimiser_run.id)})
+        )
+
+    assert captured.value.non_retryable is True
+    assert captured.value.type == "InvalidOptimiserSettings"
+    assert f"{key} must be a whole number" in str(captured.value)
+    assert RecordingAgent.calls == []
+    prompt_optimiser_run.refresh_from_db()
+    assert prompt_optimiser_run.status == AgentPromptOptimiserRun.Status.PENDING
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("optimiser_type", "configuration", "expected"),
+    [
+        ("random_search", {"num_variations": 2}, 2),
+        ("random_search", None, 3),
+        (
+            "promptwizard",
+            {"mutate_rounds": 3, "refine_iterations": 2, "beam_size": 2},
+            20,
+        ),
+        ("gepa", {"max_metric_calls": 40}, 40),
+    ],
+)
+def test_valid_settings_run_with_their_trial_count(
+    prompt_optimiser_run,
+    activity_env,
+    monkeypatch,
+    optimiser_type,
+    configuration,
+    expected,
+):
+    _store_settings(prompt_optimiser_run, optimiser_type, configuration)
+    monkeypatch.setattr(
+        activities, "get_credentials_for_model", lambda **_kwargs: ("key", "gemini")
+    )
+    run_id = str(prompt_optimiser_run.id)
+
+    setup = asyncio.run(activities.setup_run_activity({"run_id": run_id}))
+    _run_activity(run_id)
+
+    assert setup["total_trials"] == expected
+    assert len(RecordingAgent.calls) == 1
+    assert RecordingAgent.calls[0]["max_new_trials"] == expected
+    assert RecordingAgent.calls[0]["optimizer_config"] == (configuration or {})
+
+
+@pytest.fixture
+def run_outside_limits(prompt_optimiser_run, monkeypatch):
+    def no_data_read(_id):
+        raise AssertionError("Settings are checked before execution data is read")
+
+    monkeypatch.setattr(
+        "simulate.utils.agent_prompt_optimiser.get_full_test_execution_data",
+        no_data_read,
+    )
+    _store_settings(prompt_optimiser_run, "metaprompt", {"num_rounds": HUGE})
+    return prompt_optimiser_run
+
+
+@pytest.mark.django_db
+def test_task_fails_run_outside_limits_without_retry(run_outside_limits):
+    from simulate.tasks.agent_optimiser_tasks import run_agent_prompt_optimiser_task
+
+    with pytest.raises(ApplicationError) as captured:
+        run_agent_prompt_optimiser_task._original_func(str(run_outside_limits.id))
+
+    assert captured.value.non_retryable is True
+    assert captured.value.type == "InvalidOptimiserSettings"
+    assert "num_rounds must be a whole number" in str(captured.value)
+    assert isinstance(captured.value.__cause__, OptimiserSettingsError)
+    run_outside_limits.refresh_from_db()
+    assert run_outside_limits.status == AgentPromptOptimiserRun.Status.FAILED
+    assert "num_rounds must be a whole number" in run_outside_limits.error_message
+
+
+@pytest.mark.django_db
+def test_direct_call_outside_limits_raises_the_settings_error(run_outside_limits):
+    from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
+
+    with pytest.raises(OptimiserSettingsError, match="num_rounds must be a whole"):
+        run_agent_prompt_optimiser(str(run_outside_limits.id))
+
+
+@pytest.mark.django_db
+def test_task_still_records_other_value_errors_without_raising(
+    prompt_optimiser_run, monkeypatch
+):
+    from simulate.tasks import agent_optimiser_tasks as tasks
+
+    def missing_key(_run_id):
+        raise ValueError("API key not found")
+
+    monkeypatch.setattr(tasks, "run_agent_prompt_optimiser", missing_key)
+
+    tasks.run_agent_prompt_optimiser_task._original_func(str(prompt_optimiser_run.id))
+
+    prompt_optimiser_run.refresh_from_db()
+    assert prompt_optimiser_run.status == AgentPromptOptimiserRun.Status.FAILED
+    assert prompt_optimiser_run.error_message == "API key not found"

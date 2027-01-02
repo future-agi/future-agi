@@ -32,8 +32,8 @@ import {
 
 const NO_RUNS = "No runs in this summary yet";
 const FORMATS = {
-  csv: { label: "CSV", icon: "mdi:file-delimited-outline", type: "text/csv" },
-  json: { label: "JSON", icon: "mdi:code-json", type: "application/json" },
+  csv: { label: "CSV", icon: "solar:document-text-linear", type: "text/csv" },
+  json: { label: "JSON", icon: "solar:code-linear", type: "application/json" },
 };
 
 // The print CSS of SummaryPrintView (Explore's print view): only the print
@@ -222,7 +222,7 @@ export default function ClassicSummaryActions({ columns, rows, name }) {
     {
       id: "download",
       label: "Download…",
-      icon: "material-symbols:download",
+      icon: "solar:download-minimalistic-linear",
       secondary: "The summary table as CSV or JSON",
       disabled: empty,
       reason: NO_RUNS,
@@ -231,7 +231,7 @@ export default function ClassicSummaryActions({ columns, rows, name }) {
     {
       id: "print",
       label: "Print or save as PDF",
-      icon: "mdi:printer-outline",
+      icon: "solar:printer-linear",
       secondary: "The summary table · A4 landscape",
       disabled: empty,
       reason: NO_RUNS,
@@ -240,7 +240,7 @@ export default function ClassicSummaryActions({ columns, rows, name }) {
     {
       id: "copy-summary",
       label: "Copy summary",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       secondary: "Plain text with each run's values",
       disabled: empty,
       reason: NO_RUNS,
@@ -269,8 +269,8 @@ export default function ClassicSummaryActions({ columns, rows, name }) {
         color="inherit"
         aria-haspopup="menu"
         aria-expanded={menu ? "true" : undefined}
-        startIcon={<Iconify icon="mdi:dots-horizontal" width={18} />}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        startIcon={<Iconify icon="solar:menu-dots-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={() => setMenu("more")}
         sx={{ color: "text.secondary", borderColor: "divider" }}
       >

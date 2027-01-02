@@ -39,12 +39,12 @@ const CallLogsDetailDrawerHeaderSection = ({ data, onAnnotate }) => {
             {data?.type === CallType.INBOUND ? (
               <Iconify
                 icon="solar:phone-linear"
-                sx={{ width: 24, height: 24, color: "blue.600" }}
+                sx={{ width: 22, height: 22, color: "blue.600" }}
               />
             ) : (
               <Iconify
                 icon="solar:phone-linear"
-                sx={{ width: 24, height: 24, color: "green.500" }}
+                sx={{ width: 22, height: 22, color: "green.500" }}
               />
             )}
           </Stack> */}
@@ -90,8 +90,8 @@ const CallLogsDetailDrawerHeaderSection = ({ data, onAnnotate }) => {
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
                 <Iconify
                   icon="solar:clock-circle-linear"
-                  width="14px"
-                  height="14px"
+                  width="13px"
+                  height="13px"
                   color="text.disabled"
                 />
                 <Typography
@@ -125,7 +125,7 @@ const CallLogsDetailDrawerHeaderSection = ({ data, onAnnotate }) => {
             variant="soft"
             size="small"
             onClick={onAnnotate}
-            startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             sx={{
               color: "text.secondary",
               backgroundColor: "action.hover",
@@ -150,7 +150,7 @@ const CallLogsDetailDrawerHeaderSection = ({ data, onAnnotate }) => {
         >
           <SvgColor
             src="/assets/icons/agent/docs.svg"
-            sx={{ height: 16, width: 16, mr: 1 }}
+            sx={{ height: 14, width: 14, mr: 1 }}
           />
           <Typography typography="s2" fontWeight="fontWeightMedium">
             View Docs

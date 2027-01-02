@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -35,7 +36,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// (resolveRoute, AnthropicMessages), so this only ever fixes one for a
 	// request that reached dispatch without routing, from its state before
 	// any attempt (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
 	var chunks <-chan models.StreamChunk
 	var errCh <-chan error
 	var firstChunk *models.StreamChunk
@@ -46,19 +47,39 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	var upstreamStreamCtx context.Context // the serving attempt's upstream call (I3: streamCutError)
 	// The serving attempt's time to its first chunk.
 	var firstChunkLatency time.Duration
+	var servingTimeout time.Duration
+	var reqCtx context.Context
 
 	effectiveFailover := h.effectiveFailover(orgCfg)
 
 	// openStream makes one stream attempt (call-order steps 14 and 15): it
 	// ends when the first chunk arrives or the attempt fails. prev is the
-	// previous attempt's error, nil for the first.
+	// previous attempt's error, nil for the first. asked is the id whose own
+	// timeout goes first (withModelAttemptTimeout).
 	//
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
+	// The model's own timeout (model_timeouts) bounds that start too, as it
+	// bounds a non-stream attempt: a start it cuts is a 504 the failover and
+	// the model fallbacks move on from.
+	openStream := func(hopCtx context.Context, callProvider providers.Provider, providerID, asked string, kind models.AttemptKind, prev error) error {
+		if chain := messagesChainFrom(hopCtx); chain != nil && !chain.takes(rc, callProvider) {
+			return routing.SkipHop(prev, models.ReasonPolicy)
+		}
+		if err := h.passesOverLackedTool(rc, callProvider, kind, providerID, prev); err != nil {
+			return err
+		}
+		models.StreamAgain(hopCtx)
+		attemptIdleTimeout := h.streamAttemptIdleTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
+		callCtx, cancelModelTimeout, _ := h.withModelAttemptTimeout(hopCtx, rc, orgCfg, asked, rc.Request.Model)
+		defer cancelModelTimeout()
 		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
 			return routing.RejectDispatch(refusal)
+		}
+		h.settleMessagesThinking(rc, providerID, rc.Request)
+		if err := h.uncheckedInputRefusalForProvider(callCtx, rc, callProvider, providerID); err != nil {
+			return err
 		}
 		beginCtx, finish, refusal := h.startAttempt(callCtx, rc, kind, h.attemptReason(prev), providerID, rc.Request.Model, credentialType(rc), callProvider)
 		if refusal != "" { // I3: an attempt past the deadline is never dispatched
@@ -68,6 +89,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		attemptID := latestStreamAttempt(rc)
 		h.rewriteUpstreamRouting(rc, callProvider, rc.Request)
 		attemptCtx, attemptCancel := streamAttemptContext(ctx, rc) // I3: the deadline cuts a stream that started
+		if explicit, ok := models.ExplicitTimeout(callCtx); ok {
+			attemptCtx = models.WithExplicitTimeout(attemptCtx, explicit)
+		}
 		// Preserve the admitted credential without inheriting the short-lived
 		// failover context's cancellation after the first chunk.
 		attemptCtx = models.CopyInclusiveCredential(attemptCtx, beginCtx)
@@ -76,13 +100,14 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// as a non-stream call is (dispatchTrace).
 		clearDispatchedWithoutUsage(rc)
 		clearCallEnd(rc)
-		var sent dispatchTrace
+		sent := dispatchTrace{wrote: h.beforeSend(rc)}
 		attemptCtx = sent.trace(attemptCtx)
 		// A failed start cancels, but does not join, the provider goroutine.
 		// Keep rc.Request as the routing/logging state; no later hop may write
 		// the request that this hop is still encoding. Per-hop rewrites also
 		// change Extra keys and message headers, so isolate those containers.
-		request := *rc.Request
+		handed := rc.Request
+		request := *handed
 		request.Extra = maps.Clone(rc.Request.Extra)
 		request.Messages = slices.Clone(rc.Request.Messages)
 		// This attempt's outcome is recorded once (recordProviderOutcome), on the
@@ -90,32 +115,64 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
 		markScheduledDispatch(callCtx)
-		candidateChunks, candidateErrCh := dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
+		var candidateChunks <-chan models.StreamChunk
+		var candidateErrCh <-chan error
+		var chunk *models.StreamChunk
+		var prefixes []models.StreamChunk
+		longer := false
+		begun := func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) (err error) {
+			candidateChunks, candidateErrCh = chunks, errs
+			if chunks != nil {
+				chunk, prefixes, longer, err = waitForStreamStart(ctx, attemptCtx, started, chunks, errs, false)
+			}
+			if err != nil && sent.preparing.Load() {
+				if ctx.Err() == context.DeadlineExceeded {
+					err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
+				} else if attemptCtx.Err() == context.DeadlineExceeded {
+					err = models.ErrEndedBeforeSend(attemptCtx)
+				}
+			}
+			return err
+		}
+		var err error
+		known := h.passedOver(rc)
+		if known != nil {
+			none, why := failedStream(known)
+			err = begun(beginCtx, none, why)
+		} else {
+			err = h.dispatchStreamChatCompletion(beginCtx, attemptCtx, rc, callProvider, &request, begun)
+		}
 		if candidateChunks == nil {
 			attemptCancel()
 			err := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
 			h.recordProviderOutcome(ctx, callProvider, time.Since(started), err)
 			finish(nil, nil, err)
+			h.notCharged(rc)
 			return err
 		}
 
-		chunk, prefixes, err := waitForManagedStreamStart(beginCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
-		// Only routed failover attempts can switch providers before headers.
-		// On a direct stream, consume any queued terminal error into a saved
-		// channel so buffered output is relayed before the error.
+		// Once waitForManagedStreamStart returns err == nil, real model output
+		// has already arrived. Preserve any already-queued terminal error on a
+		// saved channel so the stream commits HTTP 200 deterministically and
+		// relays buffered output before delivering the error mid-stream.
 		if err == nil {
 			if queued := pendingStreamOutcome(candidateErrCh); queued != nil {
-				if routed {
-					err = queued
-				} else {
-					saved := make(chan error, 1)
-					saved <- queued
-					close(saved)
-					candidateErrCh = saved
-				}
+				saved := make(chan error, 1)
+				saved <- queued
+				close(saved)
+				candidateErrCh = saved
 			}
 		}
-		stampProvider(err, providerID)
+		stampProvider(rc, err, providerID)
+		if known == nil {
+			h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
+		}
+		answered := err
+		if err == nil {
+			if err = heldBackInput(rc, handed); err != nil {
+				chunk = nil
+			}
+		}
 		var usage *models.Usage
 		if chunk != nil {
 			usage = chunk.Usage
@@ -130,22 +187,43 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// an upstream status, or that its caller stopped before any answer,
 		// stays void. Read before finish, which
 		// releases the attempt's context.
-		unanswered := err != nil && usage.NeedsTokenEstimate() && !callerStoppedStream(ctx, false) && sent.unanswered(beginCtx, err)
+		// The gateway's own shutdown stops a start as its caller does.
+		stopped := callerStoppedStream(ctx, false) || isServerShutdown(ctx)
+		unanswered := err != nil && usage.NeedsTokenEstimate() && !stopped && sent.unanswered(beginCtx, err)
 		// Why a start that was sent ended before its first chunk, including
 		// a caller's stop (not charged at the hold, but still why it ended).
-		if err != nil && (unanswered || (sent.written.Load() && callerStoppedStream(ctx, false))) {
+		if err != nil && (unanswered || (sent.sent() && stopped)) {
 			markCallEnd(rc, callEndAfter(err, attemptCtx, beginCtx))
 		}
 		finish(chunk, usage, err)
 		if unanswered {
 			markDispatchedWithoutUsage(rc, attemptID)
+		} else if err != nil {
+			h.notCharged(rc)
+		}
+		rc.UpdateAttempt(attemptID, func(a *models.Attempt) { a.StreamCostLookup = accepted.CostLookup() })
+		if unanswered || (err != nil && sent.sent() && callerStoppedStream(ctx, false)) {
+			markUnfinishedStream(ctx, rc, attemptID, false, false)
+		}
+		// Bundle-funded streams settle at hold once written upstream if cut by
+		// client cancel, timeout, or transport failure before usage arrives.
+		if err != nil && usage.NeedsTokenEstimate() && models.BundleFunded(rc) && sent.sent() && (callerStoppedStream(ctx, false) || sent.unanswered(beginCtx, err)) {
+			markBundleDispatchedWithoutUsage(rc)
 		}
 		if err != nil {
-			h.recordProviderOutcome(ctx, callProvider, time.Since(started), err)
+			if known == nil {
+				h.recordProviderOutcome(attemptCtx, callProvider, time.Since(started)-answer.Waited(attemptCtx, started), answered)
+			}
 			cancelAndDrainStream(attemptCancel, candidateChunks)
-			return err
+			if longer && err != context.DeadlineExceeded {
+				return err
+			}
+			if reqCtx != nil {
+				return wrapAttemptTimeout(reqCtx, callCtx, err)
+			}
+			return wrapAttemptTimeout(hopCtx, callCtx, err)
 		}
-		latency := time.Since(started)
+		latency := time.Since(started) - answer.Waited(attemptCtx, started)
 
 		if upstreamStreamCancel != nil {
 			cancelAndDrainStream(upstreamStreamCancel, chunks)
@@ -156,9 +234,13 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		recordServedBy(rc, callProvider)
 		h.pinPromptCacheProvider(rc, rc.Model, providerID)
 		firstChunkLatency = latency
+		servingTimeout = attemptIdleTimeout
 		chunks = candidateChunks
 		errCh = candidateErrCh
 		firstChunk = chunk
+		if chunk != nil && chunk.Model != "" {
+			rc.ResolvedModel = chunk.Model // x-agentcc-model-used names the model that served
+		}
 		streamPrefixes = prefixes
 		return nil
 	}
@@ -166,17 +248,20 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		ctx, release := withRequestDeadline(ctx, rc) // I3: a retry backoff ends at the request deadline
 		defer release()
-		originalModel := rc.Request.Model
+		reqCtx = ctx
+		originalModel, routedProvider := rc.Request.Model, rc.Provider
 		originalOverride := rc.Flags.UpstreamOverride
 		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		orgID := rc.Metadata["org_id"]
 		h.planHedge(rc, orgCfg)
+		h.allowPassingOver(rc, orgCfg, effectiveFailover, h.effectiveFallbackPlan(rc, rc.FallbackRoute()))
 
 		tryModelFallbacks := func(firstErr error) error {
 			if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 				return rejected
 			}
 			if !shouldTryModelFallback(effectiveFailover, rc, orgCfg, firstErr) {
+				h.recordProviderRateLimitRejection(rc, firstErr)
 				return firstErr
 			}
 
@@ -192,7 +277,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			}
 
 			lastErr, skipsBefore := firstErr, rc.SkippedHopCount()
-			for _, fbModel := range modelChain {
+			for fbModel := range fallbackTries(rc, modelChain) {
 				fallbackModel := fbModel
 				excluded := make(map[string]bool)
 				for ctx.Err() == nil {
@@ -218,32 +303,37 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					if inspErr := h.reAdmitChangedInspection(ctx, rc); inspErr != nil {
 						return inspErr
 					}
-					fbLease, admitErr := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProviderID, fbProvider)
+					fbHold, fbLease, admitErr := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, fbProviderID, fbProvider)
 					if admitErr != nil {
 						lastErr = admitErr
-						if routing.IsCircuitOpen(admitErr) {
+						if routing.IsCircuitOpen(admitErr) || h.isProviderRateLimitErr(admitErr) {
 							excluded[fbProviderID] = true
 							continue
 						}
 						break
 					}
-					err := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
-						return openStream(ctx, fbProvider, fbProviderID, kind, previous, false)
+					err := h.retryLeasedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, fbLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
+						return openStream(ctx, fbProvider, fbProviderID, fallbackModel, kind, previous)
 					})
 					if err == nil {
+						fbHold.Attach(rc)
 						servingLease = fbLease
 						rc.Flags.FallbackUsed = true
 						rc.Metadata["original_model"] = originalModel
 						rc.Metadata["fallback_model"] = resolvedModel
 						return nil
 					}
-					fbLease.Complete(ctx, err)
+					fbHold.Rollback()
 					lastErr = err
+					if refusal := policyRefusal(rc, err); refusal != nil {
+						rc.Request.Model = originalModel
+						return refusal
+					}
 					if isGatewayToolRequestError(err) {
 						rc.Request.Model = originalModel
 						return err
 					}
-					if !routing.IsCircuitOpen(err) {
+					if !routing.IsCircuitOpen(err) && !h.isProviderRateLimitErr(err) {
 						break
 					}
 					excluded[fbProviderID] = true
@@ -251,7 +341,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			}
 
 			rc.Request.Model = originalModel
-			return chainError(rc, skipsBefore, firstErr, lastErr)
+			finalErr := chainError(rc, skipsBefore, firstErr, lastErr)
+			h.recordProviderRateLimitRejection(rc, finalErr)
+			return finalErr
 		}
 
 		// The failover chatFailover chose: with of, a customer key's over its
@@ -270,7 +362,11 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				if of != nil {
 					started = time.Now()
 				}
-				err := openStream(callCtx, p, providerID, kind, hops.lastErr, true)
+				asked := ""
+				if providerID == routedProvider && model == originalModel {
+					asked = rc.Model
+				}
+				err := openStream(callCtx, p, providerID, asked, kind, hops.lastErr)
 				hops.lastErr = err
 				if of != nil {
 					of.record(callCtx, targetID, started, err)
@@ -288,7 +384,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			if of != nil {
 				// A customer key over its org's own providers: target ids map
 				// to the org's instances, whose breakers are the org failover's.
-				result, err = fo.Execute(ctx, key, func(callCtx context.Context, targetID string, modelOverride string) error {
+				result, err = h.executeOrgFailover(ctx, rc, fo, of, key, func(callCtx context.Context, targetID string, modelOverride string) error {
 					model := modelFor(modelOverride)
 					p, providerID, err := of.target(h, targetID, model)
 					if err != nil {
@@ -334,16 +430,17 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return nil
 		}
 
-		directLease, admitErr := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
+		directHold, directLease, admitErr := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
 		if admitErr != nil {
 			return tryModelFallbacks(admitErr)
 		}
-		if err := h.retryRoutedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
-			return openStream(ctx, provider, rc.Provider, kind, previous, false)
+		if err := h.retryLeasedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, directLease, func(ctx context.Context, kind models.AttemptKind, previous error) error {
+			return openStream(ctx, provider, rc.Provider, rc.Model, kind, previous)
 		}); err != nil {
-			directLease.Complete(ctx, err)
+			directHold.Rollback()
 			return tryModelFallbacks(err)
 		}
+		directHold.Attach(rc)
 		servingLease = directLease
 		return nil
 	}
@@ -355,5 +452,9 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 		return nil, err
 	}
+	if servingTimeout > 0 && models.StreamLimitTimeout(ctx) > servingTimeout {
+		models.StreamSetTimeout(ctx, servingTimeout)
+	}
+	models.StreamStarted(ctx)
 	return &routedStream{chunks: chunks, errors: errCh, first: firstChunk, prefixes: streamPrefixes, provider: servingProvider, lease: servingLease, ctx: upstreamStreamCtx, cancel: upstreamStreamCancel, firstChunkLatency: firstChunkLatency}, nil
 }

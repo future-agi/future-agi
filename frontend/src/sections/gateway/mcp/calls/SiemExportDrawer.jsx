@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-import { GatewayDetailDrawer } from "../../components/frame";
+import { GatewayDetailDrawer, InfoHint } from "../../components/frame";
 import { apiErrorMessage } from "../api";
 import SectionTitle from "../components/SectionTitle";
 import {
@@ -102,16 +103,21 @@ DeadLetter.propTypes = {
   onDiscard: PropTypes.func.isRequired,
 };
 
-export default function SiemExportDrawer({ open, onClose }) {
-  const destinations = useSiemDestinations(open);
-  const forbidden = destinations.error?.response?.status === 403;
-  const deliveries = useSiemDeliveries(
-    open && !forbidden && destinations.isSuccess,
-  );
-  const failures = useSiemDeliveries(
-    open && !forbidden && destinations.isSuccess,
-    "dead_letter",
-  );
+export default function SiemExportDrawer({
+  open,
+  onClose,
+  switchedOff,
+  hosted,
+}) {
+  // With the deployment's switch off the server has no such address.
+  const destinations = useSiemDestinations(open && !switchedOff);
+  // src/utils/axios rejects with statusCode and no `response`.
+  const forbidden =
+    (destinations.error?.statusCode ?? destinations.error?.response?.status) ===
+    403;
+  const loaded = open && !switchedOff && !forbidden && destinations.isSuccess;
+  const deliveries = useSiemDeliveries(loaded);
+  const failures = useSiemDeliveries(loaded, "dead_letter");
   const discard = useSiemWrite(siemWrites.discard);
   const [discarding, setDiscarding] = useState(null);
   const result = destinations.data;
@@ -121,8 +127,19 @@ export default function SiemExportDrawer({ open, onClose }) {
   // dead letter that still needs attention.
   const deadLetters = failures.data || [];
 
+  // On a hosted gateway the customer has no operator to ask.
+  const waiting =
+    !hosted && (deliveries.data || []).some((row) => row.status === "pending");
+
   let content;
-  if (forbidden) {
+  if (switchedOff) {
+    content = (
+      <Typography typography="s2" color="text.secondary">
+        SIEM export is off on this deployment.
+        {!hosted && " Gateway settings > General says how it is turned on."}
+      </Typography>
+    );
+  } else if (forbidden) {
     content = (
       <Typography typography="s2" color="text.secondary">
         Only an organization Owner or Admin can manage SIEM export.
@@ -130,12 +147,24 @@ export default function SiemExportDrawer({ open, onClose }) {
     );
   } else if (destinations.isError) {
     content = (
-      <Typography typography="s2" color="error.main" role="alert">
+      <Alert
+        severity="error"
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => destinations.refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
         {apiErrorMessage(
           destinations.error,
           "SIEM export could not be loaded.",
         )}
-      </Typography>
+      </Alert>
     );
   } else if (destinations.isLoading) {
     content = <Skeleton variant="rounded" height={120} />;
@@ -144,8 +173,8 @@ export default function SiemExportDrawer({ open, onClose }) {
       <>
         {!result?.export_available && (
           <Typography typography="s2" color="text.secondary">
-            SIEM export is off on this deployment. You can add destinations;
-            they stay off until the operator turns export on.
+            SIEM export is off on this deployment. Destinations you add stay off
+            until the operator turns export on.
           </Typography>
         )}
         {!canManage && (
@@ -176,10 +205,28 @@ export default function SiemExportDrawer({ open, onClose }) {
           </Section>
         )}
         <Section title="Recent deliveries">
-          {deliveries.isError ? (
-            <Typography typography="s2" color="error.main" role="alert">
-              Delivery status could not be loaded.
+          {waiting && (
+            <Typography typography="s2" color="text.secondary">
+              Pending deliveries leave when the operator runs the command
+              agentcc_siem_deliver. Nothing runs it by itself.
             </Typography>
+          )}
+          {deliveries.isError ? (
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => deliveries.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Delivery status could not be loaded.
+            </Alert>
           ) : deliveries.isLoading ? (
             <Skeleton variant="rounded" height={60} />
           ) : (deliveries.data || []).length === 0 ? (
@@ -197,9 +244,21 @@ export default function SiemExportDrawer({ open, onClose }) {
         </Section>
         <Section title="Dead letters">
           {failures.isError ? (
-            <Typography typography="s2" color="error.main" role="alert">
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => failures.refetch()}
+                >
+                  Try again
+                </Button>
+              }
+            >
               Dead letters could not be loaded.
-            </Typography>
+            </Alert>
           ) : failures.isLoading ? (
             <Skeleton variant="rounded" height={60} />
           ) : deadLetters.length === 0 ? (
@@ -230,9 +289,11 @@ export default function SiemExportDrawer({ open, onClose }) {
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
         <Typography typography="s2" color="text.secondary">
-          Exports hold metadata only: identifiers, outcome, timing, size and
-          cost. Arguments, results and error text are never exported. Every
-          change here is audited.
+          Exports hold metadata only, never arguments, results or error text.
+          <InfoHint
+            label="About SIEM exports"
+            title="Each event carries identifiers, outcome, timing, size and cost. Every change here is audited."
+          />
         </Typography>
         {content}
       </Box>
@@ -251,6 +312,7 @@ export default function SiemExportDrawer({ open, onClose }) {
             : ""
         }
         confirmLabel="Discard dead letter"
+        confirmColor="error"
         isLoading={discard.isPending}
       />
     </GatewayDetailDrawer>
@@ -260,4 +322,6 @@ export default function SiemExportDrawer({ open, onClose }) {
 SiemExportDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  switchedOff: PropTypes.bool,
+  hosted: PropTypes.bool,
 };

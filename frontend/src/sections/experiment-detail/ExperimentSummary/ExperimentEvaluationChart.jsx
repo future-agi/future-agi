@@ -5,6 +5,7 @@ import React from "react";
 import ReactApexChart from "react-apexcharts";
 import Iconify from "src/components/iconify";
 import { getUniqueColorPalette } from "src/utils/utils";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 
 const ExperimentEvaluationChart = ({ col, rows }) => {
   const theme = useTheme();
@@ -33,7 +34,7 @@ const ExperimentEvaluationChart = ({ col, rows }) => {
           icon="solar:check-circle-linear"
           sx={{ color: "text.secondary" }}
         />
-        <Typography color="text.secondary" fontSize="12px" fontWeight={600}>
+        <Typography color="text.secondary" fontSize="11px" fontWeight={600}>
           {col?.name?.split("-")?.[0]}
         </Typography>
       </Box>
@@ -69,6 +70,15 @@ const ExperimentEvaluationChart = ({ col, rows }) => {
             },
             tooltip: {
               theme: isDark ? "dark" : "light",
+              x: {
+                formatter: (value) => escapeHtml(value),
+              },
+              y: {
+                title: {
+                  formatter: (value) =>
+                    value ? `${escapeHtml(value)}: ` : "",
+                },
+              },
             },
             grid: {
               borderColor: chartAxisColors(theme).gridColor,

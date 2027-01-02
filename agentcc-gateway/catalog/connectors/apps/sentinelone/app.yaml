@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sentinelone"
-version: "1.0.0"
+version: "1.0.1"
 name: "SentinelOne Singularity"
 description: "Autonomous XDR platform for real-time endpoint protection, threat mitigation, and deep visibility."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://usea1.sentinelone.net/api-doc/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://usea1.sentinelone.net/api-doc/overview"

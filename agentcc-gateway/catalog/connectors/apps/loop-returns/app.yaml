@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loop-returns"
-version: "1.0.0"
+version: "1.0.1"
 name: "Loop Returns"
 description: "Automate reverse logistics RMAs, instant exchanges, and warehouse return inspections in Loop."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.loopreturns.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.loopreturns.com/reference"

@@ -1,0 +1,1061 @@
+{
+ "failure": {
+  "failed_assertion": null,
+  "refusal_code": "readiness_failed",
+  "stage": "migration_readiness_and_failure_restore",
+  "suites": {
+   "backup_integrity": "unrun",
+   "failure_restore": "unrun",
+   "interruption_restore": "unrun",
+   "migration_forward": "unrun",
+   "source_snapshot": "passed",
+   "target_readiness": "unrun"
+  }
+ },
+ "product": {
+  "product": {
+   "backup_checkpoint": {
+    "direction": "restore_decided",
+    "helpers": 51,
+    "pending_operation": null,
+    "phase": "restored",
+    "sealed": true
+   },
+   "resources": [
+    {
+     "bootstrap": {
+      "phase": "starting"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 1011.9,
+     "stats": [
+      {
+       "ID": "444444444444"
+      },
+      {
+       "ID": "555555555555"
+      },
+      {
+       "ID": "666666666666"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 1045.7,
+     "stats": [
+      {
+       "ID": "444444444444"
+      },
+      {
+       "ID": "555555555555"
+      },
+      {
+       "ID": "666666666666"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 1079.4,
+     "stats": [
+      {
+       "ID": "444444444444"
+      },
+      {
+       "ID": "555555555555"
+      },
+      {
+       "ID": "666666666666"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 1113.2,
+     "stats": [
+      {
+       "ID": "444444444444"
+      },
+      {
+       "ID": "555555555555"
+      },
+      {
+       "ID": "666666666666"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 1141.9,
+     "stats": [
+      {
+       "ID": "444444444444"
+      },
+      {
+       "ID": "555555555555"
+      },
+      {
+       "ID": "666666666666"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "waiting"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7309.9,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7347.7,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7389.5,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "migrating"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7429.0,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "api"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7462.2,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7504.6,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7544.2,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7585.7,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7625.4,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7664.8,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7704.8,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7744.8,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7779.9,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7819.5,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7858.5,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7898.1,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7937.7,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 7978.2,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "starting",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 8017.2,
+     "stats": [
+      {
+       "ID": "777777777777"
+      },
+      {
+       "ID": "888888888888"
+      },
+      {
+       "ID": "999999999999"
+      }
+     ]
+    },
+    {
+     "bootstrap": {
+      "phase": "ready"
+     },
+     "containers": {
+      "app": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "clickhouse": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      },
+      "postgres": {
+       "exit_code": 0,
+       "health": "healthy",
+       "oom_killed": false,
+       "restart_count": 0,
+       "status": "running"
+      }
+     },
+     "monotonic": 8326.5,
+     "stats": [
+      {
+       "ID": "111111111111"
+      },
+      {
+       "ID": "222222222222"
+      },
+      {
+       "ID": "333333333333"
+      }
+     ]
+    }
+   ],
+   "stack_inspect": {
+    "app": {
+     "HealthStatus": "healthy",
+     "Id": "1111111111111111111111111111111111111111111111111111111111111111",
+     "RestartCount": 0,
+     "State": {
+      "ExitCode": 0,
+      "OOMKilled": false,
+      "Status": "running"
+     }
+    },
+    "clickhouse": {
+     "HealthStatus": "healthy",
+     "Id": "2222222222222222222222222222222222222222222222222222222222222222",
+     "RestartCount": 0,
+     "State": {
+      "ExitCode": 0,
+      "OOMKilled": false,
+      "Status": "running"
+     }
+    },
+    "postgres": {
+     "HealthStatus": "healthy",
+     "Id": "3333333333333333333333333333333333333333333333333333333333333333",
+     "RestartCount": 0,
+     "State": {
+      "ExitCode": 0,
+      "OOMKilled": false,
+      "Status": "running"
+     }
+    }
+   }
+  }
+ },
+ "schema_version": 1
+}

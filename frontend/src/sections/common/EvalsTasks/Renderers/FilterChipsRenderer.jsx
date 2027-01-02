@@ -31,7 +31,7 @@ const FilterChipsRenderer = (params) => {
       {firstItem && (
         <Typography
           component="span"
-          sx={{ color: "text.primary", fontSize: "12px", fontWeight: 500 }}
+          sx={{ color: "text.primary", fontSize: "11px", fontWeight: 500 }}
         >
           {firstItem}
         </Typography>
@@ -41,7 +41,7 @@ const FilterChipsRenderer = (params) => {
           component="span"
           sx={{
             color: "text.tertiary",
-            fontSize: "12px",
+            fontSize: "11px",
             pl: "10px",
           }}
         >

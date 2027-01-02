@@ -146,15 +146,33 @@ export function useIssueEpochPlan(
 // well), so the plan can explain that the build is in progress instead of showing an
 // empty state.
 const PICKER_PAGE = 100;
+const MAX_PICKER_PAGES = 20;
 const READY_ENV_STATUSES = new Set(["completed", "ready"]);
 
 export const isReadyEnvironment = (env) =>
   READY_ENV_STATUSES.has(env?.status) || env?.state === "ready";
 
+export async function listAllCodeAgentEnvironments() {
+  const results = [];
+  for (let page = 1; page <= MAX_PICKER_PAGES; page += 1) {
+    const data = await listHarnessEnvironments({ page, limit: PICKER_PAGE });
+    const rows = Array.isArray(data?.results) ? data.results : [];
+    results.push(...rows);
+    const total = typeof data?.count === "number" ? data.count : null;
+    const hasNextField =
+      data != null && Object.prototype.hasOwnProperty.call(data, "next");
+    const hasMore = hasNextField
+      ? Boolean(data.next)
+      : total !== null && results.length < total && rows.length > 0;
+    if (!hasMore) break;
+  }
+  return { results };
+}
+
 export function useCodeAgentEnvironments({ enabled }) {
   return useQuery({
     queryKey: ["agent-fix-issue-environments"],
-    queryFn: () => listHarnessEnvironments({ page: 1, limit: PICKER_PAGE }),
+    queryFn: listAllCodeAgentEnvironments,
     select: (data) => (data?.results ?? []).filter((env) => env.epoch_pickable),
     enabled,
     meta: { errorHandled: true },

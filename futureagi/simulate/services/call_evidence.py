@@ -241,7 +241,7 @@ class _Read:
             self._cache["chat"] = list(
                 ChatMessageModel.no_workspace_objects.filter(
                     call_execution=self.call
-                ).order_by("created_at")
+                ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
             )
         messages: list[ChatMessageModel] = self._cache["chat"]
         return messages
@@ -535,7 +535,8 @@ def stored_artifact(read: _Read, digest: str, artifact_kind: str) -> bytes | Non
     from minio.error import S3Error
 
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import get_storage_client
+    from tfc.utils.private_storage import get_private_object
+    from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
     row = _artifact_row(read, digest, artifact_kind)
     if row is None:
@@ -544,7 +545,10 @@ def stored_artifact(read: _Read, digest: str, artifact_kind: str) -> bytes | Non
     if size is not None and size > _ARTIFACT_MAX_BYTES:
         raise ArtifactTooLarge(size)
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        if key.startswith(PRIVATE_PREFIXES):
+            response = get_private_object(key, client=get_storage_client())
+        else:
+            response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchBucket"}:
             return None

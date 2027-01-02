@@ -67,7 +67,10 @@ class HydrationTests(unittest.TestCase):
     def run_page(self, entity, content, attributes=None, keys=None):
         builder = self.builder(entity)
         row = self.row(entity)
-        reader = Reader([content] + ([] if attributes is None else [attributes]))
+        replies = [content]
+        replies += [] if attributes is None else [attributes]
+        reader = Reader(replies)
+
         with (
             patch.object(
                 builder, "build_content_query", return_value=("SELECT content", {})

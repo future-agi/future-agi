@@ -18,15 +18,22 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient
 
-from accounts.models import OrgApiKey
+from accounts.models import OrgApiKey, User
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.views.analytics import SimulationAnalyticsView
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.services.run_results_v3_queries import build_run_analytics
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -447,6 +454,464 @@ class TestAnalyticsNotFound:
             METRICS_URL, {"call_execution_id": str(other_call.id)}
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def _create_workspace_member_client(organization, creator, workspace_name, key_prefix):
+    """Create a non-default workspace, a member limited to it, and a bound key."""
+    ws = Workspace.no_workspace_objects.create(
+        name=workspace_name,
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=creator,
+    )
+    member = User.objects.create_user(
+        email=f"{key_prefix}-{uuid.uuid4().hex[:8]}@example.test",
+        password="testpassword123",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=member,
+        workspace=ws,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=ws,
+        user=member,
+        api_key=f"{key_prefix}_api_{uuid.uuid4().hex[:8]}",
+        secret_key=f"{key_prefix}_secret_{uuid.uuid4().hex[:8]}",
+        name=f"{workspace_name} key",
+        enabled=True,
+        type="user",
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    return ws, client
+
+
+def _create_completed_simulation(
+    organization, ws, tag, *, cost_cents, latency_ms, duration_seconds
+):
+    """Create a completed RunTest, TestExecution, and CallExecution with markers."""
+    scenario = Scenarios.no_workspace_objects.create(
+        name=f"{tag}-scenario-marker",
+        description=f"Scenario for {tag}",
+        source="test source",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=ws,
+    )
+    run_test = RunTest.no_workspace_objects.create(
+        name=f"{tag}-run-marker",
+        description=f"Run for {tag}",
+        organization=organization,
+        workspace=ws,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status="completed",
+        total_calls=1,
+        completed_calls=1,
+        failed_calls=0,
+        started_at=timezone.now(),
+        completed_at=timezone.now(),
+        eval_explanation_summary={"summary": f"{tag}-summary-marker"},
+        eval_explanation_summary_status="completed",
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        duration_seconds=duration_seconds,
+        cost_cents=cost_cents,
+        stt_cost_cents=10,
+        llm_cost_cents=cost_cents - 20,
+        tts_cost_cents=10,
+        avg_agent_latency_ms=latency_ms,
+        response_time_ms=latency_ms + 50,
+        user_wpm=150.0,
+        bot_wpm=140.0,
+        talk_ratio=0.8,
+        overall_score=85.0,
+        started_at=timezone.now(),
+        completed_at=timezone.now(),
+        call_summary=f"{tag}-call-summary-marker",
+        ended_reason="completed",
+        eval_outputs={
+            f"eval-{tag}": {
+                "name": f"{tag}-eval-marker",
+                "output": "Passed",
+                "output_type": "Pass/Fail",
+            }
+        },
+    )
+    return {
+        "execution_id": str(execution.id),
+        "call_execution_id": str(call.id),
+        "cost_marker": str(cost_cents),
+        "duration_marker": str(duration_seconds),
+        "call_summary_marker": f"{tag}-call-summary-marker",
+        "eval_marker": f"{tag}-eval-marker",
+        "summary_marker": f"{tag}-summary-marker",
+    }
+
+
+DETAIL_ISOLATION_BRANCHES = [
+    (METRICS_URL, "call_execution_id", "cost_marker"),
+    (METRICS_URL, "execution_id", "duration_marker"),
+    (RUNS_URL, "call_execution_id", "call_summary_marker"),
+    (RUNS_URL, "execution_id", "eval_marker"),
+    (ANALYTICS_URL, "execution_id", "summary_marker"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+class TestAnalyticsWorkspaceIsolation:
+    """Workspace-bound API keys only read simulation detail records in their scope."""
+
+    @pytest.mark.parametrize(
+        ("url", "param_name", "marker_key"),
+        DETAIL_ISOLATION_BRANCHES,
+    )
+    def test_sibling_workspace_detail_isolation(
+        self, organization, user, url, param_name, marker_key
+    ):
+        """Reader bound to workspace A cannot read workspace B detail records."""
+        clear_workspace_context()
+        ws_a, client_a = _create_workspace_member_client(
+            organization, user, "Workspace A", "ws_a_reader"
+        )
+        ws_b, client_b = _create_workspace_member_client(
+            organization, user, "Workspace B", "ws_b_reader"
+        )
+        records_a = _create_completed_simulation(
+            organization,
+            ws_a,
+            "ws-a",
+            cost_cents=111111,
+            latency_ms=1234,
+            duration_seconds=4545,
+        )
+        records_b = _create_completed_simulation(
+            organization,
+            ws_b,
+            "ws-b",
+            cost_cents=777777,
+            latency_ms=4321,
+            duration_seconds=321321,
+        )
+
+        # Workspace B reader accesses B's record and receives B's synthetic marker.
+        bob_resp = client_b.get(url, {param_name: records_b[param_name]})
+        assert bob_resp.status_code == status.HTTP_200_OK
+        bob_body = bob_resp.content.decode()
+        assert records_b[marker_key] in bob_body
+        assert records_b[param_name] in bob_body
+
+        # Workspace A reader is denied B's record without exposing B's marker.
+        alice_cross = client_a.get(url, {param_name: records_b[param_name]})
+        assert alice_cross.status_code == status.HTTP_404_NOT_FOUND
+        alice_cross_body = alice_cross.content.decode()
+        assert records_b[marker_key] not in alice_cross_body
+        assert records_b[param_name] not in alice_cross_body
+
+        # Workspace A reader retains access to A's own record.
+        alice_own = client_a.get(url, {param_name: records_a[param_name]})
+        assert alice_own.status_code == status.HTTP_200_OK
+        alice_own_body = alice_own.content.decode()
+        assert records_a[marker_key] in alice_own_body
+        assert records_a[param_name] in alice_own_body
+
+        # Workspace B reader cannot read A's record either.
+        bob_cross = client_b.get(url, {param_name: records_a[param_name]})
+        assert bob_cross.status_code == status.HTTP_404_NOT_FOUND
+        bob_cross_body = bob_cross.content.decode()
+        assert records_a[marker_key] not in bob_cross_body
+        assert records_a[param_name] not in bob_cross_body
+
+    @pytest.mark.parametrize(
+        ("url", "param_name", "marker_key"),
+        DETAIL_ISOLATION_BRANCHES,
+    )
+    def test_default_workspace_key_isolates_sibling_and_cross_org_records(
+        self, sdk_client, organization, another_org, user, url, param_name, marker_key
+    ):
+        """Default-workspace key sees same-org legacy rows, not sibling or other org."""
+        clear_workspace_context()
+        ws_b = Workspace.no_workspace_objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling = _create_completed_simulation(
+            organization,
+            ws_b,
+            "sibling",
+            cost_cents=666666,
+            latency_ms=3456,
+            duration_seconds=65432,
+        )
+        same_org_legacy = _create_completed_simulation(
+            organization,
+            None,
+            "legacy-org",
+            cost_cents=555555,
+            latency_ms=2525,
+            duration_seconds=54321,
+        )
+        other_org_legacy = _create_completed_simulation(
+            another_org,
+            None,
+            "other-org",
+            cost_cents=888888,
+            latency_ms=8765,
+            duration_seconds=87654,
+        )
+
+        # Same-org legacy (workspace=None) remains readable in the default workspace.
+        legacy_resp = sdk_client.get(url, {param_name: same_org_legacy[param_name]})
+        assert legacy_resp.status_code == status.HTTP_200_OK
+        assert same_org_legacy[marker_key] in legacy_resp.content.decode()
+
+        # Non-default sibling workspace in the same org is excluded.
+        sibling_resp = sdk_client.get(url, {param_name: sibling[param_name]})
+        assert sibling_resp.status_code == status.HTTP_404_NOT_FOUND
+        assert sibling[marker_key] not in sibling_resp.content.decode()
+
+        # Cross-organization workspace=None records remain excluded.
+        other_resp = sdk_client.get(url, {param_name: other_org_legacy[param_name]})
+        assert other_resp.status_code == status.HTTP_404_NOT_FOUND
+        assert other_org_legacy[marker_key] not in other_resp.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+class TestAnalyticsRelatedRecordScope:
+    """A readable run shows only the scenarios and eval templates in scope."""
+
+    @pytest.fixture(params=["member", "default"])
+    def reader(self, request, organization, user, workspace, another_org, sdk_client):
+        """A key's client, its workspace, and the workspace of each record."""
+        clear_workspace_context()
+        if request.param == "member":
+            active, client = _create_workspace_member_client(
+                organization, user, "Reader Workspace", "scope_reader"
+            )
+        else:
+            active, client = workspace, sdk_client
+        sibling = Workspace.no_workspace_objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        readable = {"own", "deleted"}
+        if request.param == "default":
+            # Records saved with no workspace belong to the default workspace.
+            readable.add("legacy")
+        return {
+            "client": client,
+            "workspace": active,
+            "readable": readable,
+            "owners": {
+                "own": (organization, active),
+                "deleted": (organization, active),
+                "sibling": (organization, sibling),
+                "legacy": (organization, None),
+                "other-org": (another_org, None),
+            },
+        }
+
+    @staticmethod
+    def _create_run(organization, workspace, name="scoped-run"):
+        run_test = RunTest.no_workspace_objects.create(
+            name=name,
+            description="Run with related records",
+            organization=organization,
+            workspace=workspace,
+        )
+        execution = TestExecution.objects.create(
+            run_test=run_test,
+            status="completed",
+            started_at=timezone.now(),
+            completed_at=timezone.now(),
+        )
+        return run_test, execution
+
+    @staticmethod
+    def _create_scenario(key, organization, workspace):
+        scenario = Scenarios.no_workspace_objects.create(
+            name=f"{key}-scenario-marker",
+            source="test source",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=organization,
+            workspace=workspace,
+        )
+        if key == "deleted":
+            scenario.delete()
+        return scenario
+
+    @staticmethod
+    def _bind_template(key, organization, workspace, run_test):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"{key}-template-marker",
+            organization=organization,
+            workspace=workspace,
+            owner="system" if key == "builtin" else "user",
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+        )
+        config = SimulateEvalConfig.objects.create(
+            name=f"{key} check", eval_template=template, run_test=run_test
+        )
+        if key == "deleted":
+            template.delete()
+        return config
+
+    def test_calls_name_only_scenarios_in_scope(self, reader, organization):
+        """Every call is listed; a scenario out of scope is left out of its call."""
+        _, execution = self._create_run(organization, reader["workspace"])
+        scenarios, calls = {}, {}
+        for key, owner in reader["owners"].items():
+            scenarios[key] = self._create_scenario(key, *owner)
+            calls[key] = CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenarios[key],
+                status="completed",
+                duration_seconds=30,
+            )
+
+        listed = reader["client"].get(RUNS_URL, {"execution_id": str(execution.id)})
+
+        assert listed.status_code == status.HTTP_200_OK
+        call_results = listed.json()["result"]["call_results"]
+        assert call_results["count"] == len(calls)
+        rows = {row["call_execution_id"]: row for row in call_results["results"]}
+        for key, call in calls.items():
+            detail = reader["client"].get(RUNS_URL, {"call_execution_id": str(call.id)})
+            assert detail.status_code == status.HTTP_200_OK
+            for row in (rows[str(call.id)], detail.json()["result"]):
+                assert row["status"] == "completed"
+                assert row["duration_seconds"] == 30
+                if key in reader["readable"]:
+                    assert row["scenario_id"] == str(scenarios[key].id)
+                    assert row["scenario_name"] == scenarios[key].name
+                else:
+                    assert "scenario_id" not in row
+                    assert "scenario_name" not in row
+
+    @pytest.mark.parametrize("lookup", ["execution_id", "run_test_name"])
+    def test_eval_results_cover_only_templates_in_scope(
+        self, reader, organization, lookup
+    ):
+        """Runs and analytics report the evals whose template is in scope."""
+        run_test, execution = self._create_run(organization, reader["workspace"])
+        owners = {**reader["owners"], "builtin": (None, None)}
+        configs = {
+            key: self._bind_template(key, *owner, run_test)
+            for key, owner in owners.items()
+        }
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=self._create_scenario("own", organization, reader["workspace"]),
+            status="completed",
+            eval_outputs={
+                str(config.id): {
+                    "name": config.name,
+                    "status": "completed",
+                    "output": "Passed",
+                    "output_type": "Pass/Fail",
+                }
+                for config in configs.values()
+            },
+        )
+        readable = reader["readable"] | {"builtin"}
+        params = {
+            "execution_id": {"execution_id": str(execution.id)},
+            "run_test_name": {"run_test_name": run_test.name},
+        }[lookup]
+
+        runs = reader["client"].get(RUNS_URL, params)
+        analytics = reader["client"].get(ANALYTICS_URL, params)
+
+        assert runs.status_code == status.HTTP_200_OK
+        assert analytics.status_code == status.HTTP_200_OK
+        run_result = runs.json()["result"]
+        if lookup == "run_test_name":
+            (run_result,) = run_result["results"]
+        analytics_result = analytics.json()["result"]
+        for result in (run_result, analytics_result):
+            assert {row["name"] for row in result["eval_results"]} == {
+                f"{key}-template-marker" for key in readable
+            }
+        assert analytics_result["eval_averages"] == {
+            f"avg_{key}_check": 100.0 for key in readable
+        }
+
+        # Asking for an eval by name does not widen the scope.
+        named = reader["client"].get(
+            ANALYTICS_URL, {**params, "eval_name": "own check,sibling check"}
+        )
+        assert named.status_code == status.HTTP_200_OK
+        named_result = named.json()["result"]
+        assert [row["name"] for row in named_result["eval_results"]] == [
+            "own-template-marker"
+        ]
+        assert named_result["eval_averages"] == {"avg_own_check": 100.0}
+
+    def test_run_list_builds_the_template_scope_once(self, reader, organization):
+        """A page of runs shares one template scope."""
+        run_test, _ = self._create_run(organization, reader["workspace"])
+        for _i in range(2):
+            TestExecution.objects.create(run_test=run_test, status="completed")
+
+        with patch(
+            "sdk.views.analytics.visible_eval_template_q",
+            wraps=visible_eval_template_q,
+        ) as scope:
+            response = reader["client"].get(RUNS_URL, {"run_test_name": run_test.name})
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["count"] == 3
+        scope.assert_called_once()
+
+    @pytest.mark.parametrize("url", [METRICS_URL, RUNS_URL, ANALYTICS_URL])
+    def test_run_name_finds_only_runs_in_scope(self, reader, organization, url):
+        """A run name shared by two workspaces finds the reader's own run."""
+        _, own = self._create_run(organization, reader["workspace"])
+        self._create_run(*reader["owners"]["sibling"])
+        self._create_run(*reader["owners"]["sibling"], name="sibling-only-run")
+
+        shared = reader["client"].get(url, {"run_test_name": "scoped-run"})
+        missing = reader["client"].get(url, {"run_test_name": "sibling-only-run"})
+
+        assert shared.status_code == status.HTTP_200_OK
+        result = shared.json()["result"]
+        rows = [result] if url == ANALYTICS_URL else result["results"]
+        assert [row["execution_id"] for row in rows] == [str(own.id)]
+        assert missing.status_code == status.HTTP_404_NOT_FOUND
 
 
 # ===========================================================================

@@ -55,7 +55,7 @@ export default function RowMedia({
           ...(clip
             ? {
                 maskImage:
-                  "linear-gradient(to bottom, #000 calc(100% - 32px), transparent)",
+                  "linear-gradient(to bottom, black calc(100% - 32px), transparent)",
               }
             : {}),
         }}
@@ -77,8 +77,12 @@ export default function RowMedia({
           aria-expanded={open}
           startIcon={
             <Iconify
-              icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
-              width={16}
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={14}
             />
           }
           // Over the block's bottom-right corner, so the collapsed block

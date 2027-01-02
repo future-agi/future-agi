@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "split-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "Harness Split"
 description: "Automate Harness Split feature flags, targeting treatments, segments, and emergency kill switches."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.split.io/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.split.io/reference/introduction"

@@ -57,7 +57,11 @@ from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import _connect
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
-from tracer.services.observability_switch import set_agent_observability
+from tracer.services.observability_switch import (
+    observability_is_on,
+    set_agent_observability,
+)
+from tracer.services.project_deletion import soft_delete_projects
 from tracer.services.simulation_project import ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
@@ -789,47 +793,50 @@ def test_connect_opt_in_reserve_and_reconnect_preserves_existing_project(
 # ---------------------------------------------------------------------------
 
 
-def test_project_has_traces_rollup_fallback_empty_and_fail_open(
-    organization, workspace
+@pytest.mark.parametrize(
+    ("in_rollup", "live", "expected"),
+    [
+        # The rollup never takes a deleted trace back, so live spans decide.
+        (True, True, True),
+        (True, False, False),
+        (False, True, True),
+        (False, False, False),
+        # The sample could not tell: only a project with no trace at all is empty.
+        (True, None, True),
+        # The live read failed: the rollup answers, or nothing does.
+        (True, RuntimeError("too slow"), True),
+        (False, RuntimeError("too slow"), None),
+    ],
+)
+def test_project_has_traces_follows_live_spans_and_fails_open(
+    organization, workspace, in_rollup, live, expected
 ):
     project = _observe_project(organization, workspace, "CH Check")
-
-    # Rollup hit -> True (1 query only).
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
+    module = "simulate.services.production_project"
+    with (
+        patch(f"{module}.V2AnalyticsQueryService") as svc_cls,
+        patch(f"{module}.project_has_live_span") as live_span,
+    ):
         svc = svc_cls.return_value
         svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.return_value = SimpleNamespace(data=[{"hit": 1}])
-        assert project_has_traces(project.id) is True
-        assert svc.execute_ch_query.call_count == 1
+        rows = [{"hit": 1}] if in_rollup else []
+        svc.execute_ch_query.return_value = SimpleNamespace(data=rows)
+        if isinstance(live, Exception):
+            live_span.side_effect = live
+        else:
+            live_span.return_value = live
+        assert project_has_traces(project.id) is expected
         assert "FROM trace_count_rollup" in svc.execute_ch_query.call_args.args[0]
+        read, project_id = live_span.call_args.args
+        assert project_id == str(project.id)
+        # Its statements run under the same limits and wall as the rollup read.
+        assert read("SELECT 1", {"pid": project_id}) == rows
+        first, second = svc.execute_ch_query.call_args_list
+        assert first.kwargs["settings"] == second.kwargs["settings"]
 
-    # Rollup empty, spans fallback hit -> True (2 queries).
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
-        svc = svc_cls.return_value
-        svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.side_effect = [
-            SimpleNamespace(data=[]),
-            SimpleNamespace(data=[{"hit": 1}]),
-        ]
-        assert project_has_traces(project.id) is True
-        assert svc.execute_ch_query.call_count == 2
-        assert "FROM spans" in svc.execute_ch_query.call_args_list[1].args[0]
 
-    # Both empty -> False.
-    with patch(
-        "simulate.services.production_project.V2AnalyticsQueryService"
-    ) as svc_cls:
-        svc = svc_cls.return_value
-        svc.supports_per_query_read_settings = True
-        svc.execute_ch_query.side_effect = [
-            SimpleNamespace(data=[]),
-            SimpleNamespace(data=[]),
-        ]
-        assert project_has_traces(project.id) is False
+def test_project_has_traces_is_unknown_without_clickhouse(organization, workspace):
+    project = _observe_project(organization, workspace, "CH Down")
 
     # CH error / timeout -> fail-open None (never false "waiting for first trace").
     with patch(
@@ -1136,6 +1143,37 @@ def test_agent_list_has_constant_queries_for_observe_project(
     }
     for i in range(6):
         assert f"List Proj {i}" in linked_names
+
+
+def test_relink_after_project_delete_keeps_provider_disabled(organization, workspace):
+    p1 = _observe_project(organization, workspace, "Voice P1", source="simulator")
+    p2 = _observe_project(organization, workspace, "Voice P2", source="simulator")
+    agent = _agent(organization, workspace, "Hosted Voice", production_project=p1)
+    provider = ObservabilityProvider.no_workspace_objects.create(
+        project=p1,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    agent.observability_provider = provider
+    agent.save(update_fields=["observability_provider", "updated_at"])
+
+    with (
+        patch("tracer.services.project_deletion.publish_project_invalidation"),
+        patch("tracer.utils.media_offload.delete_media_object"),
+    ):
+        soft_delete_projects(Project.no_workspace_objects.filter(pk=p1.pk), "observe")
+
+    link_production_project(
+        agent_definition=agent, project_id=p2.id, workspace=workspace
+    )
+
+    provider.refresh_from_db()
+    agent.refresh_from_db()
+    assert provider.project_id == p2.id
+    assert provider.enabled is False
+    assert observability_is_on(agent) is False
 
 
 # ---------------------------------------------------------------------------

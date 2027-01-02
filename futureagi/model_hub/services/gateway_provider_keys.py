@@ -18,6 +18,7 @@ import os
 import re
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db.models import Q
@@ -67,6 +68,36 @@ for _mh_prov, _gw_provs in _MODEL_HUB_TO_GATEWAY_PROVIDERS.items():
             *_GATEWAY_TO_MODEL_HUB_PROVIDERS.get(_gw, ()),
             _mh_prov,
         )
+
+# The vendor's own public hosts, by model_hub provider: where a direct call goes
+# when it names no base URL. A gateway key saved for any other host is returned
+# with that host (``_custom_api_base``), never as a bare key.
+_VENDOR_HOSTS: dict[str, frozenset[str]] = {
+    "openai": frozenset({"api.openai.com"}),
+    "anthropic": frozenset({"api.anthropic.com"}),
+    "openrouter": frozenset({"openrouter.ai"}),
+    "gemini": frozenset({"generativelanguage.googleapis.com"}),
+    "cohere": frozenset({"api.cohere.com", "api.cohere.ai"}),
+    "cohere_chat": frozenset({"api.cohere.com", "api.cohere.ai"}),
+    "groq": frozenset({"api.groq.com"}),
+    "mistral": frozenset({"api.mistral.ai"}),
+    "codestral": frozenset({"api.mistral.ai", "codestral.mistral.ai"}),
+    "deepseek": frozenset({"api.deepseek.com"}),
+    "together_ai": frozenset({"api.together.ai", "api.together.xyz"}),
+    "fireworks_ai": frozenset({"api.fireworks.ai"}),
+    "deepinfra": frozenset({"api.deepinfra.com"}),
+    "perplexity": frozenset({"api.perplexity.ai"}),
+    "cerebras": frozenset({"api.cerebras.ai"}),
+    "xai": frozenset({"api.x.ai"}),
+    "huggingface": frozenset(
+        {"router.huggingface.co", "huggingface.co", "api-inference.huggingface.co"}
+    ),
+    "anyscale": frozenset({"api.endpoints.anyscale.com"}),
+    "replicate": frozenset({"api.replicate.com"}),
+    "deepgram": frozenset({"api.deepgram.com"}),
+    "cartesia": frozenset({"api.cartesia.ai"}),
+    "typesafe": frozenset({"api.typesafe.ai"}),
+}
 
 _OPENROUTER_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._:@+-]+$")
 _DIRECT_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
@@ -239,12 +270,72 @@ def _decrypt_gateway_credentials(cred) -> dict[str, Any] | None:
     return decrypted if isinstance(decrypted, dict) else None
 
 
+def _is_vendor_host(provider: str, base_url: str) -> bool:
+    """Whether ``base_url`` is ``provider``'s own public address."""
+    try:
+        parts = urlsplit(base_url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").rstrip(".").lower()
+    return port in (None, 443) and host in _VENDOR_HOSTS.get(provider, frozenset())
+
+
+def _custom_api_base(provider: str, cred) -> str | None:
+    """The base URL a direct call with this gateway key must use, or None when
+    the key was saved for the vendor's own address.
+
+    The gateway joins ``base_url`` + path prefix + route, while LiteLLM and the
+    provider SDKs take one base that already holds the version segment, so the
+    same address is spelled the way they read it.
+    """
+    raw_base = getattr(cred, "base_url", None)
+    base = raw_base.strip().rstrip("/") if isinstance(raw_base, str) else ""
+    if not base or _is_vendor_host(provider, base):
+        return None
+    if provider == "anthropic":
+        # The SDK and LiteLLM add /v1/messages themselves.
+        return base.removesuffix("/v1")
+    if provider == "gemini":
+        if base.endswith(("/v1beta", "/v1")):
+            return base
+        return f"{base}/v1beta"
+    from agentcc.serializers.provider_credential import (
+        normalized_api_path_prefix,
+        stated_api_path_prefix,
+    )
+
+    prefix = normalized_api_path_prefix(
+        stated_api_path_prefix(getattr(cred, "extra_config", None))
+    )
+    return base if not prefix or base.endswith(prefix) else f"{base}{prefix}"
+
+
+def is_custom_base_url(provider: str, cred) -> bool:
+    """Whether a gateway row's key was saved for an address other than the
+    vendor's own, so it must not be used as a bare key."""
+    return _custom_api_base(provider, cred) is not None
+
+
+def split_custom_endpoint(credential: Any) -> tuple[Any, str | None]:
+    """``(plain_key, api_base)`` of a gateway key saved for a custom base URL,
+    else ``(credential, None)`` unchanged (a plain key, or cloud settings)."""
+    if isinstance(credential, dict) and set(credential) == {"api_key", "api_base"}:
+        return credential["api_key"], credential["api_base"]
+    return credential, None
+
+
 def _extract_model_hub_credential(
     provider: str,
     cred,
     decrypted: dict[str, Any],
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """Convert a decrypted gateway credential dict into ``(plain_key, config_json)``."""
+    """Convert a decrypted gateway credential dict into ``(plain_key, config_json)``.
+
+    A plain key is only ever one for the vendor's own address. A key saved for
+    another base URL is ``{"api_key", "api_base"}``, so that a caller which can
+    only use a bare key finds none instead of sending it to the vendor.
+    """
     extra = (
         cred.extra_config
         if isinstance(getattr(cred, "extra_config", None), dict)
@@ -325,8 +416,28 @@ def _extract_model_hub_credential(
 
     api_key = decrypted.get("api_key")
     if isinstance(api_key, str) and api_key.strip():
+        api_base = _custom_api_base(provider, cred)
+        if api_base:
+            return None, {"api_key": api_key.strip(), "api_base": api_base}
         return api_key.strip(), None
     return None, None
+
+
+def _usable_model_hub_credential(
+    provider: str, cred, decrypted: dict[str, Any]
+) -> tuple[str | None, dict[str, Any] | None]:
+    """``_extract_model_hub_credential`` for a listing: a row whose saved
+    settings are refused counts as no credential, and never fails the list."""
+    try:
+        return _extract_model_hub_credential(provider, cred, decrypted)
+    except ValueError as exc:
+        logger.warning(
+            "gateway_provider_credential_refused",
+            credential_id=str(getattr(cred, "id", "")),
+            provider_name=getattr(cred, "provider_name", ""),
+            error_type=type(exc).__name__,
+        )
+        return None, None
 
 
 def lookup_gateway_provider_credential(
@@ -337,7 +448,9 @@ def lookup_gateway_provider_credential(
     """Look up an active AI Gateway BYOK credential for ``provider``.
 
     Returns ``(plain_key, config_json)`` with at most one non-None entry, or
-    ``(None, None)`` when no matching active gateway credential exists.
+    ``(None, None)`` when no matching active gateway credential exists. A key
+    saved with a custom base URL is ``config_json`` (``api_key`` + ``api_base``):
+    code that only takes a bare key must treat it as no key.
     """
     if not organization_id or not isinstance(provider, str) or not provider.strip():
         return None, None
@@ -458,12 +571,43 @@ def get_gateway_provider_names(
             continue
         candidate_mh = _GATEWAY_TO_MODEL_HUB_PROVIDERS.get(gw_name, (gw_name,))
         for mh_provider in candidate_mh:
-            plain_key, config_json = _extract_model_hub_credential(
+            plain_key, config_json = _usable_model_hub_credential(
                 mh_provider, cred, decrypted
             )
             if plain_key or config_json:
                 providers.add(mh_provider)
     return providers
+
+
+def _ambient_workspace_id(organization_id: Any) -> Any:
+    """The current request's workspace when it is one of ``organization_id``'s."""
+    workspace = get_current_workspace()
+    if workspace is None or str(workspace.organization_id) != str(organization_id):
+        return None
+    return workspace.pk
+
+
+def gateway_provider_connected(
+    organization_id: Any, provider: str, workspace_id: Any = None
+) -> bool:
+    """Whether a run in this scope finds an AI Gateway key for ``provider``.
+    Without ``workspace_id``, the current request's workspace is the scope."""
+    scope = workspace_id or _ambient_workspace_id(organization_id)
+    return provider in get_gateway_provider_names(organization_id, workspace_id=scope)
+
+
+def lookup_gateway_vendor_key(
+    organization_id: Any, provider: str, workspace_id: Any = None
+) -> str | None:
+    """The AI Gateway key for callers that only reach the vendor's own address
+    (embeddings, the Hugging Face Hub). A key saved for a custom base URL is
+    not one of theirs. Without ``workspace_id``, the current request's
+    workspace is the scope."""
+    scope = workspace_id or _ambient_workspace_id(organization_id)
+    plain_key, _ = lookup_gateway_provider_credential(
+        organization_id, provider, workspace_id=scope
+    )
+    return plain_key
 
 
 def get_gateway_provider_summaries(
@@ -487,7 +631,7 @@ def get_gateway_provider_summaries(
         for mh_provider in candidate_mh:
             if mh_provider in summaries:
                 continue
-            plain_key, config_json = _extract_model_hub_credential(
+            plain_key, config_json = _usable_model_hub_credential(
                 mh_provider, cred, decrypted
             )
             if plain_key:
@@ -504,6 +648,9 @@ def get_gateway_provider_summaries(
                 "masked_key": masked,
                 "configuration_error": None,
                 "source": "gateway",
+                # False when the key only works at a custom base URL (or is a
+                # cloud provider's settings), so it can't be used as a bare key.
+                "plain_key": bool(plain_key),
             }
     return summaries
 
@@ -609,9 +756,6 @@ def _normalize_discovered_model_name(
     return cleaned
 
 
-AUTHORITATIVE_DISCOVERY_MIN_MODELS = 10
-
-
 def _active_model_hub_native_keys(
     organization_id: Any, workspace_id: Any = None
 ) -> list[Any]:
@@ -625,13 +769,35 @@ def _active_model_hub_native_keys(
         qs = ApiKey.objects.filter(organization_id=organization_id)
         if workspace_id:
             qs = qs.filter(Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True))
-        return list(qs.only("id", "provider", "config_json"))
+        return list(qs.only("id", "provider", "key", "config_json"))
     except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns empty list on DB error
         return []
 
 
+def _organization_wide_key_providers(organization_id: Any) -> set[str]:
+    """Providers with an organization-wide native key (no workspace). Calls in
+    every workspace fall back to it, but ``ApiKey.objects`` leaves it out
+    outside the default workspace."""
+    try:
+        from model_hub.models.api_key import ApiKey
+
+        names = ApiKey.no_workspace_objects.filter(
+            organization_id=organization_id, workspace_id__isnull=True
+        ).values_list("provider", flat=True)
+        return {str(name or "").strip().lower() for name in names}
+    except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns no name on DB error
+        return set()
+
+
 def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
-    raw_cfg = getattr(row, "config_json", None)
+    # A saved ApiKey row encrypts every string in config_json; read the
+    # decrypted discovery it exposes.
+    discovered = getattr(row, "discovered_models", None)
+    if isinstance(discovered, tuple) and len(discovered) == 2:
+        models_list, authoritative = discovered
+        if isinstance(models_list, list):
+            return models_list, bool(authoritative)
+    raw_cfg = getattr(row, "actual_json", None) or getattr(row, "config_json", None)
     cfg = None
     if isinstance(raw_cfg, dict):
         cfg = raw_cfg
@@ -650,6 +816,122 @@ def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
     return models_list, bool(cfg.get("models_catalog_authoritative", False))
 
 
+# Where a successful provider model listing is stored. A gateway
+# credential keeps it in extra_config, apart from models_list (the routing
+# selection pushed to the gateway); a Model Hub ApiKey keeps it in config_json
+# (see model_hub.models.api_key.DISCOVERY_CONFIG_KEYS).
+DISCOVERED_MODELS_EXTRA_KEY = "discovered_models"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {DISCOVERED_MODELS_EXTRA_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+)
+_MAX_RECORDED_MODELS = 2000
+_MAX_RECORDED_MODEL_ID_LENGTH = 256
+
+
+def _recordable_model_ids(models: Any) -> list[str]:
+    if not isinstance(models, (list, tuple)):
+        return []
+    ids: list[str] = []
+    seen: set[str] = set()
+    for item in models:
+        raw = item.get("id") if isinstance(item, dict) else item
+        if not isinstance(raw, str):
+            continue
+        model_id = raw.strip()
+        if (
+            not model_id
+            or len(model_id) > _MAX_RECORDED_MODEL_ID_LENGTH
+            or model_id in seen
+        ):
+            continue
+        if len(ids) >= _MAX_RECORDED_MODELS:
+            # More ids than are kept: a cut-down list is not the catalog, and
+            # stored as one it would hide the ids past the cap.
+            return []
+        seen.add(model_id)
+        ids.append(model_id)
+    return ids
+
+
+def record_discovery_result(target: Any, models: Any) -> bool:
+    """Store a provider model listing on the credential it was made with.
+
+    ``target`` is an AI Gateway ``ProviderCredential`` or a Model Hub
+    ``ApiKey``. Only a successful, non-empty listing is stored, and storing it
+    marks that credential's catalog authoritative, so bundled ids the provider
+    no longer lists are hidden from new choices for that provider. An empty
+    listing returns False and leaves what was stored as it is; callers do not
+    call this for a failed listing. Returns whether anything was stored.
+    """
+    ids = _recordable_model_ids(models)
+    if not ids or target is None or getattr(target, "pk", None) is None:
+        return False
+    record = getattr(target, "record_discovered_models", None)
+    if callable(record):
+        record(ids)
+        return True
+    if not hasattr(target, "extra_config"):
+        return False
+    extra = dict(target.extra_config) if isinstance(target.extra_config, dict) else {}
+    extra[DISCOVERED_MODELS_EXTRA_KEY] = ids
+    extra[MODELS_CATALOG_AUTHORITATIVE_KEY] = True
+    type(target)._base_manager.filter(pk=target.pk).update(extra_config=extra)
+    target.extra_config = extra
+    return True
+
+
+def clear_discovery_result(extra_config: Any) -> Any:
+    """``extra_config`` without a stored listing, for a credential whose
+    destination (base URL or API format) changed, so its old catalog no
+    longer describes it."""
+    if not isinstance(extra_config, dict):
+        return extra_config
+    return {
+        k: v for k, v in extra_config.items() if k not in DISCOVERY_EXTRA_CONFIG_KEYS
+    }
+
+
+def refresh_native_key_discovery(api_key: Any) -> bool:
+    """List the models a saved Model Hub native key (OpenAI, Anthropic,
+    Google/Gemini) can use and store them on the key. A failed or empty
+    listing stores nothing and keeps any earlier listing. Never raises."""
+    from model_hub.utils.provider_key_probe import (
+        ProviderModelListingError,
+        list_provider_models,
+        supports_provider_model_listing,
+    )
+
+    provider = getattr(api_key, "provider", None)
+    if api_key is None or not supports_provider_model_listing(provider):
+        return False
+    try:
+        models = list_provider_models(provider, getattr(api_key, "actual_key", None))
+    except ProviderModelListingError as exc:
+        logger.warning(
+            "native_key_model_discovery_failed",
+            provider=str(provider),
+            reason=str(exc),
+        )
+        return False
+    except Exception as exc:  # noqa: BLE001 - discovery must never fail a key save
+        logger.warning(
+            "native_key_model_discovery_failed",
+            provider=str(provider),
+            error_type=type(exc).__name__,
+        )
+        return False
+    try:
+        return record_discovery_result(api_key, models)
+    except Exception as exc:  # noqa: BLE001 - discovery must never fail a key save
+        logger.warning(
+            "native_key_model_discovery_not_saved",
+            provider=str(provider),
+            error_type=type(exc).__name__,
+        )
+        return False
+
+
 def get_discovered_models_snapshot(
     organization_id: Any,
     workspace_id: Any = None,
@@ -661,9 +943,11 @@ def get_discovered_models_snapshot(
     Gateway credentials and Model Hub native keys.
 
     A provider is marked authoritative (superseding stale bundled entries for
-    that provider) when a credential explicitly sets
-    ``models_catalog_authoritative=True`` or carries a full synced catalog
-    (>= ``AUTHORITATIVE_DISCOVERY_MIN_MODELS`` valid discovered IDs).
+    that provider) only when a credential explicitly sets
+    ``models_catalog_authoritative=True`` (on the row or in its
+    ``extra_config``) and adds at least one valid discovered ID. The number of
+    saved IDs alone never makes a provider authoritative: a hand-entered list
+    is a selection, not the provider's full catalog.
     """
     rows = _active_gateway_credentials(organization_id, workspace_id=workspace_id)
     native_rows = _active_model_hub_native_keys(
@@ -752,17 +1036,50 @@ def get_discovered_models_snapshot(
         provider_counts[mh_provider] = (
             provider_counts.get(mh_provider, 0) + added_for_cred
         )
-        if (explicit_auth and added_for_cred > 0) or (
-            provider_counts[mh_provider] >= AUTHORITATIVE_DISCOVERY_MIN_MODELS
-        ):
+        if explicit_auth and added_for_cred > 0:
             authoritative_providers.add(mh_provider)
+
+    native_names = {
+        str(getattr(native, "provider", "") or "").strip().lower()
+        for native in native_rows
+    }
+    if rows:
+        native_names |= _organization_wide_key_providers(organization_id)
+    native_providers = {
+        _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(name, name) for name in native_names
+    }
 
     for cred in rows:
         gw_name = _canonical_gateway_name(cred.provider_name)
         mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
+        if not mh_provider:
+            continue
+        extra_cfg = getattr(cred, "extra_config", None)
+        discovered = (
+            extra_cfg.get(DISCOVERED_MODELS_EXTRA_KEY)
+            if isinstance(extra_cfg, dict)
+            else None
+        )
+        explicit_auth = bool(
+            getattr(cred, "models_catalog_authoritative", False)
+            or (
+                isinstance(extra_cfg, dict)
+                and extra_cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False)
+            )
+        )
+        if mh_provider in native_providers:
+            # Calls use the organization's own key for this provider first, so
+            # what the gateway's address lists does not describe them.
+            discovered = None
+            explicit_auth = False
+        # The server-stored listing is the provider's catalog; the saved
+        # models_list is the user's routing selection and never authoritative
+        # on its own when a listing is stored.
+        if isinstance(discovered, list) and discovered:
+            _collect(mh_provider, discovered, explicit_auth)
+            explicit_auth = False
         models_list = getattr(cred, "models_list", None)
-        if mh_provider and isinstance(models_list, list):
-            explicit_auth = bool(getattr(cred, "models_catalog_authoritative", False))
+        if isinstance(models_list, list):
             _collect(mh_provider, models_list, explicit_auth)
 
     for native in native_rows:

@@ -15,6 +15,8 @@ import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 from tracer.serializers.dashboard import DashboardQuerySerializer
 from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
@@ -181,7 +183,7 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(self._make_config("success_rate", "avg"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("CASE WHEN status = 'completed'", sql)
+        self.assertIn("CASE WHEN c.status = 'completed'", sql)
 
     def test_cost_metric(self):
         builder = SimulationQueryBuilder(self._make_config("total_cost", "sum"))
@@ -404,6 +406,66 @@ class TestSimulationQueryBuilderFilters(unittest.TestCase):
         sql, params, _ = queries[0]
         self.assertIn("simulate_run_test_dict", sql)
         self.assertEqual(params["sf_0_val"], "Regression suite")
+
+    def test_numeric_presence_filters_use_null_tests(self):
+        for name, column in (
+            ("duration", "c.duration_seconds"),
+            ("total_cost", "c.cost_cents"),
+            ("overall_score", "c.overall_score"),
+            ("stt_latency", SIMULATION_FILTER_COLUMNS["stt_latency"]),
+        ):
+            for operator, suffix in (
+                ("is_set", "IS NOT NULL"),
+                ("is_not_set", "IS NULL"),
+            ):
+                with self.subTest(name=name, operator=operator):
+                    config = self._make_config(
+                        [
+                            {
+                                "metric_type": "system_metric",
+                                "metric_name": name,
+                                "operator": operator,
+                                "value": None,
+                            }
+                        ]
+                    )
+                    sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+                    self.assertIn(f"{column} {suffix}", sql)
+                    self.assertNotIn(f"{column} != ''", sql)
+                    self.assertNotIn(f"{column} = ''", sql)
+
+    def test_string_presence_filter_keeps_string_template(self):
+        config = self._make_config(
+            [
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "status",
+                    "operator": "is_set",
+                    "value": None,
+                }
+            ]
+        )
+        sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+        self.assertIn("c.status != ''", sql)
+
+    def test_nullable_string_presence_filter_counts_null_as_not_set(self):
+        for operator, predicate in (
+            ("is_set", "(c.ended_reason IS NOT NULL AND c.ended_reason != '')"),
+            ("is_not_set", "(c.ended_reason IS NULL OR c.ended_reason = '')"),
+        ):
+            with self.subTest(operator=operator):
+                config = self._make_config(
+                    [
+                        {
+                            "metric_type": "system_metric",
+                            "metric_name": "ended_reason",
+                            "operator": operator,
+                            "value": None,
+                        }
+                    ]
+                )
+                sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+                self.assertIn(predicate, sql)
 
     def test_non_system_simulation_filter_fails_closed(self):
         config = self._make_config(
@@ -637,19 +699,20 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(self._make_config())
         queries = builder.build_all_queries()
         sql, params, _ = queries[0]
-        self.assertIn("Nullable(Float64)", sql)
+        self.assertIn("toFloat64OrNull", sql)
+        self.assertIn("JSONExtractRaw(c.eval_outputs", sql)
         self.assertNotIn("JSONExtractFloat(c.eval_outputs", sql)
         self.assertIn("eval-123", sql)
-        self.assertIn("JSONHas", sql)
+        self.assertIn("entry != ''", sql)
 
     def test_pass_fail_eval_metric(self):
         builder = SimulationQueryBuilder(self._make_config(output_type="PASS_FAIL"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("JSONExtractString", sql)
-        # pass_rate aggregation: countIf(lower(...) IN ('true','pass',...)) / nullIf(count(), 0)
+        self.assertIn("JSONExtractRaw(c.eval_outputs", sql)
         self.assertIn("countIf", sql)
-        self.assertIn("nullIf(count(), 0)", sql)
+        self.assertIn("nullIf(countIf(", sql)
+        self.assertNotIn("nullIf(count(), 0)", sql)
 
     def test_choice_eval_metric(self):
         builder = SimulationQueryBuilder(
@@ -658,24 +721,41 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
         self.assertIn("count()", sql)
+        self.assertIn("entry != ''", sql)
+
+    def test_choice_count_distinct_eval_metric(self):
+        builder = SimulationQueryBuilder(
+            self._make_config(output_type="CHOICE", aggregation="count_distinct")
+        )
+        queries = builder.build_all_queries()
+        sql, _, _ = queries[0]
+        self.assertIn("groupUniqArrayArray", sql)
+        self.assertIn("JSONExtract(out, 'Array(String)')", sql)
+        self.assertIn("JSONExtract(out, 'choices', 'Array(String)')", sql)
 
     def test_eval_config_registry_id_resolves_mapping_by_config_id(self):
+        from types import SimpleNamespace
+
         config_id = "11111111-1111-4111-8111-111111111111"
 
         class _ConfigQuery:
             def __init__(self):
                 self.filters = []
 
+            def select_related(self, *_args):
+                return self
+
             def filter(self, **kwargs):
                 self.filters.append(kwargs)
                 return self
 
-            def values(self, *_args):
+            def __getitem__(self, _item):
                 return [
-                    {
-                        "id": config_id,
-                        "mapping": {"key": "quality-eval"},
-                    }
+                    SimpleNamespace(
+                        id=config_id,
+                        mapping={"key": "quality-eval"},
+                        eval_template=None,
+                    )
                 ]
 
         query = _ConfigQuery()
@@ -684,9 +764,54 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         with patch("simulate.models.eval_config.SimulateEvalConfig.objects", query):
             sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
 
-        self.assertEqual(params["eval_config_id"], "quality-eval")
-        self.assertIn("quality-eval", sql)
+        self.assertEqual(params["eval_config_id"], config_id)
+        self.assertIn(config_id, sql)
+        self.assertNotIn("quality-eval", sql)
         self.assertTrue(any(row.get("id") == config_id for row in query.filters))
+
+    def test_explicit_uuid_eval_key_applies_configured_spec(self):
+        from types import SimpleNamespace
+
+        config_id = "22222222-2222-4222-8222-222222222222"
+        template = SimpleNamespace(
+            output_type_normalized="percentage",
+            config={"output": "percentage", "reverse_output": True},
+            choice_scores={},
+            pass_threshold=0.5,
+            eval_type="llm",
+        )
+        cfg = SimpleNamespace(
+            id=config_id,
+            config={},
+            eval_template=template,
+        )
+
+        class _ConfigQuery:
+            def select_related(self, *_args):
+                return self
+
+            def filter(self, **_kwargs):
+                return self
+
+            def first(self):
+                return cfg
+
+        config = self._make_config(
+            config_id="",
+            output_type="PASS_FAIL",
+            aggregation="pass_rate",
+        )
+        config["metrics"][0]["eval_key"] = config_id
+        with patch(
+            "simulate.models.eval_config.SimulateEvalConfig.objects",
+            _ConfigQuery(),
+        ):
+            sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+
+        self.assertEqual(params["eval_config_id"], config_id)
+        self.assertIn(config_id, sql)
+        self.assertIn("JSONExtractRaw(out, 'failure')", sql)
+        self.assertIn("0.5", sql)
 
 
 class TestSimulationQueryBuilderTimeRange(unittest.TestCase):
@@ -1024,6 +1149,85 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
         self.assertEqual(
             len(f_keys), 0, "Should not have bare f_ prefix params in simulation"
         )
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 3]), ("is_not_set", [2])]
+)
+@pytest.mark.parametrize("name", ["duration", "total_cost"])
+def test_numeric_presence_selects_the_right_calls_in_clickhouse(
+    name, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    builder = SimulationQueryBuilder(
+        TestSimulationQueryBuilderFilters()._make_config([])
+    )
+    (predicate,) = builder._apply_filters(
+        [],
+        [
+            {
+                "metric_type": "system_metric",
+                "metric_name": name,
+                "operator": operator,
+                "value": None,
+            }
+        ],
+        {},
+    )
+    # Call 3 holds 0 for both: a stored 0 is set, NULL is not.
+    calls = (
+        "SELECT 1 AS id, toNullable(42.0) AS duration_seconds, "
+        "toNullable(7.0) AS cost_cents "
+        "UNION ALL SELECT 2, CAST(NULL AS Nullable(Float64)), "
+        "CAST(NULL AS Nullable(Float64)) "
+        "UNION ALL SELECT 3, toNullable(0.0), toNullable(0.0)"
+    )
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1]), ("is_not_set", [2, 3])]
+)
+def test_ended_reason_presence_selects_the_right_calls_in_clickhouse(
+    operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    builder = SimulationQueryBuilder(
+        TestSimulationQueryBuilderFilters()._make_config([])
+    )
+    (predicate,) = builder._apply_filters(
+        [],
+        [
+            {
+                "metric_type": "system_metric",
+                "metric_name": "ended_reason",
+                "operator": operator,
+                "value": None,
+            }
+        ],
+        {},
+    )
+    # ended_reason is Nullable(String): both NULL and '' are not set.
+    calls = (
+        "SELECT 1 AS id, toNullable('hangup') AS ended_reason "
+        "UNION ALL SELECT 2, CAST(NULL AS Nullable(String)) "
+        "UNION ALL SELECT 3, toNullable('')"
+    )
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids
 
 
 if __name__ == "__main__":

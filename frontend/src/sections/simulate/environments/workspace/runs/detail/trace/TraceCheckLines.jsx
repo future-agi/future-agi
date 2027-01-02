@@ -13,10 +13,12 @@ import CustomTooltip from "src/components/tooltip";
 import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
-  SUB_GOAL_VERDICT,
-  resolveSubGoalVerdict,
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+} from "src/api/simulate-environments/subGoals";
 import { CHECK_LINE_COPY as C, subGoalLabel } from "./traceTable.constants";
 
 const SHOWN = 3;
@@ -177,7 +179,7 @@ function Row({ item }) {
             aria-label={C.state[item.state]}
             sx={{ display: "flex", color: look.color, flexShrink: 0 }}
           >
-            <Iconify icon={look.icon} width={14} aria-hidden="true" />
+            <Iconify icon={look.icon} width={13} aria-hidden="true" />
           </Box>
           <Typography
             noWrap
@@ -222,7 +224,7 @@ function Row({ item }) {
           title={C.state[item.state]}
           sx={{ display: "flex", color: look.color, flexShrink: 0 }}
         >
-          <Iconify icon={look.icon} width={14} aria-hidden="true" />
+          <Iconify icon={look.icon} width={13} aria-hidden="true" />
         </Box>
         <Typography
           noWrap

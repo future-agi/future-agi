@@ -11,8 +11,13 @@ import {
   serializeEvalConfig,
 } from "src/sections/common/EvalPicker";
 import {
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
+import {
   chatEvalColumns,
-  voiceEvalColumns,
+  extractMappedRecordingFields,
+  getVoiceEvalColumnsForProvider,
 } from "src/components/run-tests/common";
 
 import { useTestEvaluationStore } from "./states";
@@ -44,11 +49,20 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
   const [editingEvalItem, setEditingEvalItem] = useState(null);
 
   // Build eval columns: base chat/voice columns + per-scenario column configs.
+  const agentRecordingContext =
+    runTestData?.agent_definition_detail ??
+    runTestData?.agentDefinitionDetail ??
+    null;
+
   const evalColumns = useMemo(() => {
     const base =
       agentType === AGENT_TYPES.CHAT || sourceType === SourceType.PROMPT
         ? chatEvalColumns
-        : voiceEvalColumns;
+        : getVoiceEvalColumnsForProvider(agentRecordingContext, {
+            preservedFields: extractMappedRecordingFields(
+              editingEvalItem?.config?.mapping ?? editingEvalItem?.mapping,
+            ),
+          });
     const scenariosDetail =
       runTestData?.scenarios_detail ?? runTestData?.scenariosDetail ?? [];
     const scenarioColumns = scenariosDetail.reduce((acc, detail) => {
@@ -66,7 +80,7 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
       return acc;
     }, []);
     return [...base, ...scenarioColumns];
-  }, [agentType, sourceType, runTestData]);
+  }, [agentRecordingContext, agentType, sourceType, runTestData, editingEvalItem]);
 
   const existingEvals =
     runTestData?.simulate_eval_configs_detail ??
@@ -98,15 +112,16 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
     async (evalConfig) => {
       if (!testId) return;
       const editing = editingEvalItem;
-      const payload = serializeEvalConfig(evalConfig);
       if (editing?.id) {
         await updateEvalAsync({
           evalConfigId: editing.id,
-          payload,
+          payload: serializeEvalEdit(evalConfig, editing),
         });
         enqueueSnackbar("Eval updated successfully", { variant: "success" });
       } else {
-        await addEvalsAsync({ evaluations_config: [payload] });
+        await addEvalsAsync({
+          evaluations_config: [serializeEvalConfig(evalConfig)],
+        });
         enqueueSnackbar("Eval added successfully", { variant: "success" });
       }
       handleRefresh();
@@ -175,19 +190,7 @@ const TestEvaluationDrawer = ({ executionIds, onSuccessOfAdditionOfEvals }) => {
         sourceColumns={evalColumns}
         existingEvals={editingEvalItem ? [] : existingEvals}
         onEvalAdded={handleEvalAdded}
-        initialEval={
-          editingEvalItem
-            ? {
-                id: editingEvalItem.template_id || editingEvalItem.templateId,
-                template_id:
-                  editingEvalItem.template_id || editingEvalItem.templateId,
-                name: editingEvalItem.name,
-                mapping: editingEvalItem.mapping || {},
-                config: editingEvalItem.config || {},
-                run_config: editingEvalItem.config?.run_config || {},
-              }
-            : null
-        }
+        initialEval={initialEvalFromRow(editingEvalItem)}
       />
     </>
   );

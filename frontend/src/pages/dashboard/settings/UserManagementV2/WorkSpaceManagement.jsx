@@ -32,11 +32,12 @@ import Iconify from "src/components/iconify";
 import logger from "src/utils/logger";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
-import { APP_CONSTANTS } from "src/utils/constants";
+import { APP_CONSTANTS, RESPONSE_CODES } from "src/utils/constants";
 import { useCreateWorkspace } from "src/api/workspaces/create";
 import { useSnackbar } from "notistack";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { isPrototypeMode } from "src/utils/prototype";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 
 const SelectionHeader = (props) => {
   const onCheckboxClick = (e) => {
@@ -92,7 +93,8 @@ const WorkSpaceManagement = () => {
   // prototype has no row selection whose only action is Share invite.
   const canInvite = !isPrototypeMode();
   const gridApiRef = useRef(null);
-  const overlayTimeoutRef = useRef(null);
+  const loadGenerationRef = useRef(0);
+  const [loadError, setLoadError] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [toggledNodes, setToggleNodes] = useState([]);
   const [selectedAll, setSelectedAll] = useState(false);
@@ -105,14 +107,15 @@ const WorkSpaceManagement = () => {
       enqueueSnackbar("Workspace created", { variant: "success" });
       setCreateOpen(false);
       setNewWorkspaceName("");
+      setLoadError(null);
       queryClient.invalidateQueries({ queryKey: workspaceDirectoryKey });
       gridApiRef?.current?.api?.refreshServerSide({ purge: true });
     },
     onError: (err) => {
-      enqueueSnackbar(
-        err?.response?.data?.message || "Failed to create workspace",
-        { variant: "error" },
-      );
+      // The app's shared error message already gives the server's reason.
+      if (err?.result || err?.statusCode === RESPONSE_CODES.PAYMENT_REQUIRED)
+        return;
+      enqueueSnackbar("Failed to create workspace", { variant: "error" });
     },
   });
 
@@ -174,7 +177,8 @@ const WorkSpaceManagement = () => {
     [],
   );
 
-  const getDataSource = (queryClient, overlayTimeoutRef, searchQuery) => {
+  const getDataSource = (queryClient, searchQuery) => {
+    const generation = ++loadGenerationRef.current;
     return {
       getRows: async (params) => {
         const { request } = params;
@@ -186,10 +190,6 @@ const WorkSpaceManagement = () => {
           : undefined;
         const search = searchQuery || "";
 
-        if (overlayTimeoutRef.current) {
-          clearTimeout(overlayTimeoutRef.current);
-          overlayTimeoutRef.current = null;
-        }
         try {
           const queryOptions = getWorkspaceQueryOptions(
             {
@@ -200,13 +200,16 @@ const WorkSpaceManagement = () => {
             {},
           );
           const data = await queryClient.fetchQuery({ ...queryOptions });
+          const stale = generation !== loadGenerationRef.current;
           const rows = data?.data?.results;
-
           const totalRows = data?.data?.count;
 
-          params.api.setGridOption("context", {
-            totalRowCount: totalRows,
-          });
+          if (!stale) {
+            setLoadError(null);
+            params.api.setGridOption("context", {
+              totalRowCount: totalRows,
+            });
+          }
 
           params.success({
             rowData: rows || [],
@@ -214,13 +217,21 @@ const WorkSpaceManagement = () => {
           });
         } catch (e) {
           params.fail();
-          overlayTimeoutRef.current = setTimeout(() => {
-            params.api.showLoadingOverlay();
-          }, 100);
+          if (
+            generation === loadGenerationRef.current &&
+            (request?.startRow ?? 0) === 0
+          ) {
+            setLoadError(e);
+          }
         }
       },
     };
   };
+
+  const handleRetry = useCallback(() => {
+    loadGenerationRef.current += 1;
+    setLoadError(null);
+  }, []);
 
   const getSelectedRowData = useCallback(() => {
     if (!gridApiRef?.current?.api) {
@@ -265,7 +276,8 @@ const WorkSpaceManagement = () => {
 
     setSelectedAll(selectAll);
     const data = getSelectedRowData();
-    setToggleNodes(data);
+    // Under select all these are the rows left out of it.
+    setToggleNodes(selectAll ? toggledNodes : data);
   };
 
   const unCheckedHandler = () => {
@@ -275,12 +287,10 @@ const WorkSpaceManagement = () => {
   };
 
   useEffect(() => {
+    loadGenerationRef.current += 1;
+    setLoadError(null);
     if (gridApiRef?.current?.api) {
-      const dataSource = getDataSource(
-        queryClient,
-        overlayTimeoutRef,
-        searchQuery,
-      );
+      const dataSource = getDataSource(queryClient, searchQuery);
       gridApiRef.current?.api?.setGridOption(
         "serverSideDatasource",
         dataSource,
@@ -292,11 +302,7 @@ const WorkSpaceManagement = () => {
 
   const onGridReady = useCallback(
     (params) => {
-      const dataSource = getDataSource(
-        queryClient,
-        overlayTimeoutRef,
-        searchQuery,
-      );
+      const dataSource = getDataSource(queryClient, searchQuery);
       params.api.setGridOption("serverSideDatasource", dataSource);
       params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
       params.api.setGridOption("onColumnHeaderClicked", onHeaderClicked);
@@ -308,7 +314,7 @@ const WorkSpaceManagement = () => {
   const selectedCount = useMemo(() => {
     const context = gridApiRef?.current?.api?.getGridOption("context");
     if (selectedAll) {
-      return context.totalRowCount - toggledNodes.length;
+      return (context?.totalRowCount ?? 0) - toggledNodes.length;
     } else {
       return toggledNodes.length;
     }
@@ -364,7 +370,7 @@ const WorkSpaceManagement = () => {
                   <Iconify
                     // @ts-ignore
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
@@ -413,38 +419,49 @@ const WorkSpaceManagement = () => {
         )}
         {/* tablde data */}
         <Box sx={{ height: "calc(100vh - 160px)" }}>
-          <GridTable
-            // @ts-ignore
-            onGridReady={onGridReady}
-            ref={gridApiRef}
-            columnDefs={columnDefs}
-            otherGridOption={{
-              suppressMultiSort: true,
-              ...(canInvite
-                ? {
-                    rowSelection: { mode: "multiRow" },
-                    selectionColumnDef: selectionColumnDef,
+          {loadError ? (
+            <ListLoadError
+              thing="workspaces"
+              error={loadError}
+              onRetry={handleRetry}
+            />
+          ) : (
+            <GridTable
+              // @ts-ignore
+              onGridReady={onGridReady}
+              ref={gridApiRef}
+              columnDefs={columnDefs}
+              otherGridOption={{
+                suppressMultiSort: true,
+                ...(canInvite
+                  ? {
+                      rowSelection: { mode: "multiRow" },
+                      selectionColumnDef: selectionColumnDef,
+                    }
+                  : {}),
+                onCellClicked: (params) => {
+                  if (
+                    params?.column?.getColId() ===
+                    APP_CONSTANTS.AG_GRID_SELECTION_COLUMN
+                  ) {
+                    const selected = params.node.isSelected();
+                    params.node.setSelected(!selected);
+                    return;
+                  } else {
+                    navigate(
+                      `/dashboard/settings/workspace/${params.data.id}`,
+                      {
+                        state: {
+                          workspaceName:
+                            params?.data?.display_name || params?.data?.name,
+                        },
+                      },
+                    );
                   }
-                : {}),
-              onCellClicked: (params) => {
-                if (
-                  params?.column?.getColId() ===
-                  APP_CONSTANTS.AG_GRID_SELECTION_COLUMN
-                ) {
-                  const selected = params.node.isSelected();
-                  params.node.setSelected(!selected);
-                  return;
-                } else {
-                  navigate(`/dashboard/settings/workspace/${params.data.id}`, {
-                    state: {
-                      workspaceName:
-                        params?.data?.display_name || params?.data?.name,
-                    },
-                  });
-                }
-              },
-            }}
-          />
+                },
+              }}
+            />
+          )}
         </Box>
       </Box>
 

@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud：
+
 ```bash
 fi-instrument python app.py      # 也适用于 uvicorn、celery 等命令
+```
+
+自托管时，请在 `app.py` 中使用 `register()` 设置追踪，而不要使用 `fi-instrument`、`init()` 或 `FI_AUTO_INSTRUMENT`，然后运行 `python app.py`：
+
+```python
+# app.py：同一个 OpenAI 调用，使用 register() 追踪
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 在侧边栏打开 <b>Tracing</b>，选择 `my-agent`，即可查看这次调用的输入、输出、token 数和耗时。接下来可以[通过评测为这次调用打分](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)，或[为智能体搭建测试环境](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next)。
 
 <details>
 <summary><b>想在代码中用一行调用启用追踪？</b></summary>
+
+以下方式适用于 Future AGI Cloud。自托管时，在这些方式支持 `FI_TRACES_URL` 之前，请按第 3 步使用 `register()`。
 
 ```python
 import fi_instrumentation
@@ -253,7 +277,7 @@ await provider.shutdown(); // 在脚本退出前发送追踪数据
 找到能修复失败用例的改动，并在发布前验证。
 
 - <b>[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)</b>\*：从一次失败的运行开始，寻找既能修复失败用例，又不会导致原有用例不再通过的智能体版本。你决定允许改动哪些内容（指令、工具、设置或代码），并设定成本和响应时间上限。Epoch 使用搜索过程中从未见过的用例验证结果。你可以查看差异，再决定是否发布。
-- <b>[提示词优化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>：在数据集上使用 GEPA、ProTeGi、PromptWizard、贝叶斯搜索、元提示或随机搜索来改进提示词，并通过差异对比查看每次试验的改动。
+- <b>[提示词优化](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>\*：在数据集上使用 GEPA、ProTeGi、PromptWizard、贝叶斯搜索、元提示或随机搜索来改进提示词，并通过差异对比查看每次试验的改动。
 
 <a id="gateway-and-guardrails"></a>
 
@@ -345,13 +369,13 @@ Future AGI 使用开放接口，因此你可以继续使用现有的框架和模
 
 ## 开源许可与你的数据
 
-核心代码采用 Apache 2.0 许可证。名为 `ee/` 的目录中的代码采用 [Future AGI 企业版许可证](../../LICENSE-EE)。在自托管实例上，Error Feed、Insights、Instant eval、Turing models、Protect models 和 Epoch 需要企业版许可证密钥，且密钥必须列明所用功能；Falcon AI 则需要企业版套餐。详见[企业版参考文档](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)。所有版本均可使用你自己的 TypeSafe 或 OpenRouter 密钥运行 Jev 评测。另见 [NOTICE](../../NOTICE)。
+核心代码采用 Apache 2.0 许可证。名为 `ee/` 的目录中的代码采用 [Future AGI 企业版许可证](../../LICENSE-EE)。在自托管实例上，Error Feed、Insights、Instant eval、提示词优化、Turing models、Protect models 和 Epoch 需要企业版许可证密钥，且密钥必须列明所用功能；Falcon AI 则需要企业版套餐。详见[企业版参考文档](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)。所有版本均可使用你自己的 TypeSafe 或 OpenRouter 密钥运行 Jev 评测。另见 [NOTICE](../../NOTICE)。
 
 <a id="telemetry"></a>
 
 ### 遥测
 
-自托管实例<b>默认开启</b>部署遥测：先发送一次注册信息，其中包含<b>实例所有者、管理员和工作人员账号的电子邮件地址及邮箱域名</b>，之后定期发送使用次数统计。<b>绝不会发送追踪记录、提示词、模型生成结果、数据集或 API 密钥。</b> 要关闭遥测，请使用 `./bin/install --no-telemetry` 安装，或在 `.env` 中设置 `FUTURE_AGI_TELEMETRY_DISABLED=true`（使用 Helm 时设置 `config.telemetry=false`）。关闭遥测后，实例仍会发送一次不含电子邮件地址的注册信息；如需完全禁止发送，请屏蔽 `api.futureagi.com`。[遥测与出站连接](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)列出了实际发送的数据内容和所有出站连接。
+部署遥测<b>默认关闭</b>：自托管实例不会发送任何内容，连注册信息也不会发送。如需开启，请在 `.env` 中设置 `FUTURE_AGI_ANALYTICS=true` 和 `FUTURE_AGI_TELEMETRY_DISABLED=false`（使用 Helm 时设置 `config.telemetry=true`）。开启后，实例会先发送一次包含实例 ID、版本和部署类型的注册信息，之后定期发送使用次数统计和不含内容的使用事件（如登录、创建 API 密钥，以及带有路由、方法、状态码和耗时的 API 请求），其中的 ID 均经过假名化处理。<b>实例所有者、管理员和工作人员账号的电子邮件地址及邮箱域名</b>只有在另行设置 `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`（使用 Helm 时设置 `config.telemetryShareAdminEmails=true`）时才会加入。<b>绝不会发送追踪记录、提示词、模型生成结果、数据集或 API 密钥。</b> 要关闭遥测，请使用 `./bin/install --no-telemetry` 安装，或在 `.env` 中设置 `FUTURE_AGI_TELEMETRY_DISABLED=true` 或 `DO_NOT_TRACK=1`（使用 Helm 时设置 `config.telemetry=false`），此时不会发送任何内容。许可证不受这些设置影响：使用托管模型（Turing、Falcon AI 或 Protect）时，会为激活许可证发送实例 ID 和版本；配置了 Enterprise 许可证密钥的实例每天发送一次许可证心跳，除非设置 `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`。[遥测与出站连接](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)列出了实际发送的数据内容和所有出站连接。
 
 ## 支持
 

@@ -29,15 +29,21 @@ class RemoveUserTool(BaseTool):
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
 
+        from accounts.key_cache import disable_member_org_keys_on_commit
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.gateway_key_refs import (
+            revoke_member_gateway_keys_in_atomic,
+            revoke_member_mcp_oauth_grants,
+        )
         from accounts.services.member_role_service import (
             lock_member_role_rows,
             locked_org_level,
         )
         from accounts.services.organization_access import (
+            can_manage_member,
             is_organization_admin,
         )
         from accounts.views.workspace_management import (
@@ -112,7 +118,13 @@ class RemoveUserTool(BaseTool):
                 target_level = locked_org_level(
                     target_user, org, locked.org_memberships, include_inactive=True
                 )
-                if actor_level < Level.OWNER and target_level >= actor_level:
+                if not can_manage_member(
+                    actor,
+                    target_user,
+                    org,
+                    actor_level=actor_level,
+                    target_level=target_level,
+                ):
                     if target_level >= Level.OWNER:
                         return ToolResult.error(
                             "Only Owners can remove another Owner.",
@@ -135,16 +147,43 @@ class RemoveUserTool(BaseTool):
                 if removed_membership is None and target_user.organization_id == org.id:
                     target_user.organization = None
                     target_user.save(update_fields=["organization"])
+                removed_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user,
+                        workspace__organization=org,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 ws_count = WorkspaceMembership.no_workspace_objects.filter(
                     user=target_user,
                     workspace__organization=org,
                     is_active=True,
                 ).update(is_active=False)
+                if removed_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        org.id, workspace_ids=removed_ws_ids
+                    )
                 has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                     user=target_user, is_active=True
                 ).exists() or (
                     target_user.organization_id is not None
                     and target_user.organization_id != org.id
+                )
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
+                revoke_member_gateway_keys_in_atomic(
+                    org if has_other_orgs else None,
+                    target_user.id,
+                    report_organization=org,
+                    actor=actor,
+                )
+                revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
+                disabled_api_key_count = disable_member_org_keys_on_commit(
+                    target_user.id, org
                 )
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
@@ -160,15 +199,18 @@ class RemoveUserTool(BaseTool):
         close_sockets_for_membership(target_user.id, org.id)
 
         # As the Members page records the same removal.
+        audit_changes: dict[str, object] = {
+            "role": removed_membership.role if removed_membership else None,
+            "level": removed_membership.level if removed_membership else None,
+        }
+        if disabled_api_key_count:
+            audit_changes["disabled_api_keys"] = disabled_api_key_count
         log_audit(
             organization=org,
             action="member.removed",
             scope="organization",
             target_id=target_user.id,
-            changes={
-                "role": removed_membership.role if removed_membership else None,
-                "level": removed_membership.level if removed_membership else None,
-            },
+            changes=audit_changes,
             actor=actor,
         )
 

@@ -5,12 +5,10 @@ import {
   DialogContent,
   DialogActions,
   Typography,
-  IconButton,
   Box,
   Divider,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
 import { ProcessingStatusCell } from "./CellRender";
 import {
   FIXED_ROLES_NOTICE,
@@ -60,12 +58,6 @@ const ActionForm = ({
         <Typography variant="h6" component="div" sx={{ fontWeight: 600 }}>
           {title}
         </Typography>
-        <IconButton onClick={onClose}>
-          <Iconify
-            // @ts-ignore
-            icon="solar:close-linear"
-          />
-        </IconButton>
       </DialogTitle>
       <Divider orientation="horizontal" />
       <DialogContent

@@ -34,7 +34,9 @@ import {
 import { LOCAL_PROBLEM, LocalRegistryError } from "./api/localRegistry";
 import { SourceChip } from "./components/AgentChips";
 import {
+  NOT_CONNECTED_TEXT,
   NOT_READY_TEXT,
+  NOT_SHARED_TEXT,
   UNAVAILABLE_TEXT,
   originRefusedSentence,
 } from "./list/SourceStatus";
@@ -47,6 +49,7 @@ import {
   lastRun,
   ownerLabel,
   relativeTime,
+  reportsSpend,
   statusLabel,
   typeLabel,
 } from "./lib/format";
@@ -62,7 +65,6 @@ import { DataTable, HeaderItem, Section, Tile } from "./record/parts";
 const NONE = "—";
 
 const NEEDS_STUDIO = "Local agents need the server connected in Studio";
-const NOT_CONNECTED = "Connect an Omega server to see local agents";
 
 const cell = {
   typography: "s1",
@@ -85,7 +87,7 @@ function CopyId({ id }) {
       aria-label="Copy agent id"
       onClick={() => navigator.clipboard?.writeText(id)}
     >
-      <Iconify icon="solar:copy-linear" width={16} />
+      <Iconify icon="solar:copy-linear" width={14} />
     </IconButton>
   );
 }
@@ -151,12 +153,15 @@ function EnvironmentsTable({ agent }) {
 
 EnvironmentsTable.propTypes = { agent: PropTypes.object.isRequired };
 
-function ActivityTiles({ activity }) {
+function ActivityTiles({ activity, showSpend }) {
   return (
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: { xs: "repeat(2, 1fr)", md: "repeat(5, 1fr)" },
+        gridTemplateColumns: {
+          xs: "repeat(2, 1fr)",
+          md: `repeat(${showSpend ? 5 : 4}, 1fr)`,
+        },
         gap: 1.5,
       }}
     >
@@ -175,11 +180,13 @@ function ActivityTiles({ activity }) {
         label="Failure rate"
         value={failureRate(activity)}
       />
-      <Tile
-        testId="activity-spend"
-        label="Estimated spend"
-        value={estimatedSpend(activity?.costUsd24h)}
-      />
+      {showSpend && (
+        <Tile
+          testId="activity-spend"
+          label="Estimated spend"
+          value={estimatedSpend(activity?.costUsd24h)}
+        />
+      )}
       <Tile
         testId="activity-last-run"
         label="Last run"
@@ -189,7 +196,10 @@ function ActivityTiles({ activity }) {
   );
 }
 
-ActivityTiles.propTypes = { activity: PropTypes.object };
+ActivityTiles.propTypes = {
+  activity: PropTypes.object,
+  showSpend: PropTypes.bool,
+};
 
 function TracesLink({ name, href }) {
   return (
@@ -394,7 +404,9 @@ function Failure({ error, onRetry }) {
   if (isNotFound(error)) return <NotFound />;
   if (error instanceof LocalRegistryError) {
     if (error.kind === LOCAL_PROBLEM.notConnected)
-      return <StudioPanel title={NOT_CONNECTED} />;
+      return <StudioPanel title={NOT_CONNECTED_TEXT} />;
+    if (error.kind === LOCAL_PROBLEM.notShared)
+      return <StudioPanel title={NOT_SHARED_TEXT} />;
     if (error.kind === LOCAL_PROBLEM.needsStudio)
       return <StudioPanel title={NEEDS_STUDIO} />;
     if (error.kind === LOCAL_PROBLEM.originRefused)
@@ -592,14 +604,15 @@ export default function AgentRecordPage() {
       </DeploymentsFrame>
     );
   }
-  if (query.isError) {
+  const error = query.error;
+  if (error) {
     return (
       <DeploymentsFrame
         testId="omega-tab-agent-record"
         title="Agent"
         back={BACK}
       >
-        <Failure error={query.error} onRetry={() => query.refetch()} />
+        <Failure error={error} onRetry={() => query.refetch()} />
       </DeploymentsFrame>
     );
   }
@@ -657,6 +670,7 @@ export default function AgentRecordPage() {
       <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
         <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
           <Tabs
+            sx={{ boxShadow: "none" }}
             value={shownTab}
             onChange={(_, value) => setActiveTab(value)}
             variant="scrollable"
@@ -705,7 +719,10 @@ export default function AgentRecordPage() {
               <EnvironmentsTable agent={agent} />
             </Section>
             <Section title="Activity (24 h)">
-              <ActivityTiles activity={agent.activity} />
+              <ActivityTiles
+                activity={agent.activity}
+                showSpend={reportsSpend(source, agent.activity)}
+              />
             </Section>
             <Section title="Recent runs">
               {source === "local" ? (

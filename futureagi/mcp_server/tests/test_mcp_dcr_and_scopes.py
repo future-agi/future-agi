@@ -111,8 +111,8 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_register
 
     stored: list[tuple] = []
 
-    def _capture_store(access_data, refresh_data):
-        stored.append((access_data, refresh_data))
+    def _capture_store(*, access, refresh, **kwargs):
+        stored.append((access, refresh))
 
     fake_expires_at = SimpleNamespace(timestamp=lambda: time.time() + 3600)
     with (
@@ -133,7 +133,8 @@ async def test_exchange_authorization_code_omits_refresh_token_when_not_register
             side_effect=AssertionError("refresh token should not be generated"),
         ),
         patch(
-            "mcp_server.oauth_provider._store_token_pair", side_effect=_capture_store
+            "mcp_server.oauth_provider._commit_token_exchange",
+            side_effect=_capture_store,
         ),
     ):
         token = await provider.exchange_authorization_code(client, auth_code)

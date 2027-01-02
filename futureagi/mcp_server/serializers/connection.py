@@ -13,16 +13,29 @@ class MCPConnectionSerializer(serializers.ModelSerializer):
             "id",
             "connection_mode",
             "is_active",
+            "reconnect_required",
             "client_name",
             "client_version",
             "created_at",
             "updated_at",
             "tool_config",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "tool_config"]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "tool_config",
+            "reconnect_required",
+        ]
 
 
 class MCPConnectionUpdateSerializer(serializers.ModelSerializer):
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save(update_fields=[*validated_data, "updated_at"])
+        return instance
+
     class Meta:
         model = MCPConnection
         fields = ["connection_mode", "is_active"]

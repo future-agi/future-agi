@@ -1,6 +1,7 @@
 package genaifmt
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -11,7 +12,22 @@ import (
 // thinking-only reading does not prove candidates were zero.
 func ExtractUsageEvidence(body []byte) *models.Usage {
 	usage, _ := readingEvidence(body, true)
+	if usage != nil && !holdsMedia(body) {
+		usage.Media = &models.MediaEvidence{}
+	}
 	return usage
+}
+
+// holdsMedia reports whether a generateContent body has a part with inline
+// data or a file, the shapes Gemini answers with an image in. Quotes inside a
+// JSON text are escaped, so a model that writes the word does not match.
+func holdsMedia(body []byte) bool {
+	for _, key := range []string{`"inlineData"`, `"inline_data"`, `"fileData"`, `"file_data"`} {
+		if bytes.Contains(body, []byte(key)) {
+			return true
+		}
+	}
+	return false
 }
 
 // readingEvidence decodes one generateContent reading. terminal is whether
@@ -59,17 +75,17 @@ func readingEvidence(body []byte, terminal bool) (*models.Usage, bool) {
 	return u, terminal
 }
 
-// UsageEvidence merges only dimensions actually reported in the retained
-// window. An empty trailing usageMetadata cannot erase an earlier reading.
-// A frame at or after the one that closed generation is terminal; one
-// before it is interim and never proves omitted candidates.
+// UsageEvidence is the readings of the stream, merged: only dimensions actually reported.
+// An empty trailing usageMetadata cannot erase an earlier reading. An event at or after
+// the one that closed generation is terminal; one before it is interim and never proves
+// omitted candidates.
 func (s *StreamUsageScanner) UsageEvidence() *models.Usage {
-	var usage *models.Usage
-	terminal := false
-	for _, line := range sseDataLines(s.tail) {
-		var reading *models.Usage
-		reading, terminal = readingEvidence(line, terminal)
-		usage = models.MergeUsage(usage, reading)
+	if s.usage == nil {
+		return nil
 	}
-	return usage
+	usage := *s.usage
+	if !s.media {
+		usage.Media = &models.MediaEvidence{Stream: true}
+	}
+	return &usage
 }

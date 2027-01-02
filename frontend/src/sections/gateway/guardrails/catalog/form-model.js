@@ -61,6 +61,12 @@ export function topicListToText(topics) {
 
 const isSet = (value) => value !== undefined && value !== null && value !== "";
 
+export const optionValue = (option) =>
+  option && typeof option === "object" ? option.value : option;
+
+export const hasOption = (field, value) =>
+  (field.options || []).some((option) => optionValue(option) === value);
+
 // A rule's own keys sit beside its config on an editor's check. Its
 // execution mode/stage and a check's settings are different namespaces.
 // Accept a legacy top-level setting only when it is one of this field's
@@ -74,7 +80,7 @@ export function storedFieldValue(field, check) {
   if (!RULE_OWN_KEYS.has(field.key)) return top ?? config[field.key];
   if (Object.prototype.hasOwnProperty.call(config, field.key))
     return config[field.key];
-  return (field.options || []).includes(top) ? top : undefined;
+  return hasOption(field, top) ? top : undefined;
 }
 
 export function invalidSelectValue(field, value) {
@@ -87,7 +93,7 @@ export function invalidSelectValue(field, value) {
   // MCP Security accepts native booleans as well as the select's strings.
   // Compare the displayed option, but keep the stored type in the form/save.
   const option = typeof value === "boolean" ? String(value) : value;
-  return !field.options?.includes(option);
+  return !hasOption(field, option);
 }
 
 /**
@@ -121,6 +127,10 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
       // Keep explicit null/empty and absent policy modes distinct. Only a new
       // rule gets the catalog default; an existing rule needs deliberate repair.
       fields[field.key] = value;
+    } else if (field.type === "switch") {
+      // Off is stored as no value. The default is for a new rule alone: a
+      // stored one without a value is shown as it runs.
+      fields[field.key] = check ? value === true : field.defaultValue === true;
     } else if (field.type === "password") {
       // Write-only: a stored credential is never put back on screen.
       fields[field.key] = "";
@@ -148,6 +158,19 @@ export function formValuesFor(meta, check, actionOf, defaultThreshold = 0.8) {
     fields,
     storedSecrets,
   };
+}
+
+/**
+ * What a new check that is turned on without its form starts with: the settings
+ * that are on in a new rule. Undefined when it has none.
+ */
+export function startingConfig(meta) {
+  const on = (meta?.fields || []).filter(
+    ({ type, defaultValue }) => type === "switch" && defaultValue === true,
+  );
+  return on.length
+    ? Object.fromEntries(on.map(({ key }) => [key, true]))
+    : undefined;
 }
 
 /**
@@ -192,11 +215,13 @@ export function formToConfig(
     } else if (LIST_TYPES.has(type)) {
       const list = Array.isArray(value) ? value : [];
       put(list, list.length > 0);
+    } else if (type === "switch") {
+      put(true, value === true);
     } else if (type === "number") {
       put(Number(value), isSet(value) && !Number.isNaN(Number(value)));
     } else if (STRING_TYPES.has(type) || !type) {
       const text = typeof value === "string" ? value.trim() : value;
-      put(text, isSet(text));
+      put(text, isSet(text) && !(key === "remediation" && text === "none"));
     }
   });
   if (meta?.provider && !openingFields) config.provider = meta.provider;
@@ -247,7 +272,9 @@ function inputValidationError(meta, fields) {
   ];
   for (const pattern of patterns) {
     // Strip Go RE2 inline flags like (?i) before checking basic JS regex syntax.
-    const normalized = pattern.replace(/^\(\?[imsU-]+\)/, "");
+    const normalized = pattern
+      .replace(/^\(\?[imsU-]+\)/, "")
+      .replace(/\(\?P<\w+>/g, "(");
     try {
       // eslint-disable-next-line no-new
       new RegExp(normalized);

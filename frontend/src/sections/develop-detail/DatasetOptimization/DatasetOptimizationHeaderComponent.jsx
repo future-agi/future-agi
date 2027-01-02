@@ -1,3 +1,5 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
+import { localProviderLogo } from "src/utils/localProviderLogo";
 import {
   Box,
   Button,
@@ -23,9 +25,19 @@ import { useDatasetOptimizationStoreShallow } from "./states";
 import CustomTooltip from "src/components/tooltip";
 import { formatStartTimeByRequiredFormat } from "src/utils/utils";
 import { format } from "date-fns";
+import { useParams } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import StopOptimizationModal from "./StopOptimizationModal";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  PERMISSIONS,
+  RolePermission,
+  viewerCant,
+} from "src/utils/rolePermissionMapping";
+import { endpoints } from "src/utils/axios";
+import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 
 // Statuses that allow rerun
 const RERUN_ALLOWED_STATUSES = [
@@ -139,9 +151,27 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
     userEvalTemplates,
   } = optimization || {};
 
+  const runAccess = useOptimizationAccess();
   const [anchorRef, setAnchorRef] = useState(null);
+  const { dataset: routeDatasetId } = useParams();
   const [searchParams] = useSearchParams();
   const optimizationId = searchParams.get("optimizationId");
+  const { role } = useSafeAuthContext();
+  const datasetId = routeDatasetId || optimization?.w6?.dataset_id || null;
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
+  const roleAllowsMutate =
+    !role || Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
+  const aclAllowsRun = !datasetId || access?.can?.run !== false;
+  const canManageRun = roleAllowsMutate && aclAllowsRun;
+  const rerunDisabled =
+    !canManageRun || Boolean(modelDeprecated) || runAccess.blocked;
+  const manageDenyReason = !roleAllowsMutate
+    ? viewerCant("manage optimizations")
+    : access?.reason?.("run") ||
+      "Your access to this dataset doesn't include Run.";
   const {
     setRerunDefaultValues,
     setIsCreateDrawerOpen,
@@ -158,6 +188,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
   };
 
   const handleRerunOptimization = () => {
+    if (rerunDisabled) return;
     // Convert configuration keys from camelCase (API response) to snake_case (form expects)
     const snakeCaseConfig = convertKeysToSnakeCase(configuration);
 
@@ -223,7 +254,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               <SvgColor
-                sx={{ width: 16 }}
+                sx={{ width: 14 }}
                 src="/assets/icons/navbar/ic_optimize.svg"
               />
             }
@@ -232,7 +263,9 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
 
           <Chip
             sx={{
-              backgroundColor: modelDeprecated ? "warning.lighter" : "status.info.bg",
+              backgroundColor: modelDeprecated
+                ? "warning.lighter"
+                : "status.info.bg",
               color: modelDeprecated ? "warning.dark" : "status.info.fg",
               ":hover": {
                 backgroundColor: modelDeprecated
@@ -245,11 +278,11 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               modelDeprecated ? (
-                <SvgColor width={16} src="/assets/icons/ic_warning.svg" />
+                <SvgColor width={14} src="/assets/icons/ic_warning.svg" />
               ) : providerLogo ? (
                 <Image
                   ratio="1/1"
-                  src={providerLogo}
+                  src={localProviderLogo(optimization)}
                   alt={model}
                   style={{ width: "16px", height: "16px" }}
                 />
@@ -268,7 +301,7 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
               size="small"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   src="/assets/prompt/slider-options.svg"
                   sx={{ color: "text.primary" }}
                 />
@@ -280,37 +313,47 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
           </ShowComponent>
         </Box>
         <ShowComponent condition={STOP_ALLOWED_STATUS.includes(status)}>
-          <Button
-            variant="outlined"
-            size="small"
-            sx={{ borderColor: "border.default" }}
-            startIcon={<SvgColor src="/assets/icons/ic_stop_v2.svg" />}
-            onClick={() => {
-              setStopOptimizationId(optimizationId);
-            }}
-          >
-            Stop Optimization
-          </Button>
+          <CustomTooltip show={!canManageRun} title={manageDenyReason}>
+            <span>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!canManageRun}
+                sx={{ borderColor: "border.default" }}
+                startIcon={<SvgColor src="/assets/icons/ic_stop_v2.svg" />}
+                onClick={() => {
+                  if (!canManageRun) return;
+                  setStopOptimizationId(optimizationId);
+                }}
+              >
+                Stop Optimization
+              </Button>
+            </span>
+          </CustomTooltip>
         </ShowComponent>
         {/* Rerun Optimization Button - shows when completed or failed */}
         <ShowComponent condition={RERUN_ALLOWED_STATUSES.includes(status)}>
           <Box sx={{ display: "flex", gap: 1 }}>
             <CustomTooltip
-              show={Boolean(modelDeprecated)}
-              title="Model is no longer available. Select a new model to rerun."
+              show={Boolean(modelDeprecated) || !canManageRun}
+              title={
+                modelDeprecated
+                  ? "Model is no longer available. Select a new model to rerun."
+                  : manageDenyReason
+              }
             >
               <span>
                 <Button
                   variant="outlined"
                   size="small"
-                  disabled={modelDeprecated}
+                  disabled={rerunDisabled}
                   sx={{ borderColor: "divider" }}
                   startIcon={
                     <SvgColor src="/assets/icons/navbar/ic_optimize.svg" />
                   }
                   onClick={handleRerunOptimization}
                 >
-                  Rerun Optimization
+                  {runAccess.label("Rerun Optimization")}
                 </Button>
               </span>
             </CustomTooltip>
@@ -351,10 +394,10 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
               target="_blank"
               rel="noopener noreferrer"
               fontWeight="fontWeightMedium"
-              fontSize="12px"
+              fontSize="11px"
               sx={{
                 textDecoration: "underline",
-                fontSize: "12px",
+                fontSize: "11px",
                 alignSelf: "center",
                 marginBottom: 1,
               }}
@@ -397,8 +440,8 @@ const DatasetOptimizationHeaderComponent = ({ optimization, isLoading }) => {
                       >
                         <SvgColor
                           sx={{
-                            width: "12px",
-                            height: "12px",
+                            width: "11px",
+                            height: "11px",
                             marginTop: "4px",
                           }}
                           src="/assets/icons/ic_info.svg"
@@ -438,6 +481,9 @@ DatasetOptimizationHeaderComponent.propTypes = {
     columnName: PropTypes.string,
     optimizerModelId: PropTypes.string,
     userEvalTemplates: PropTypes.array,
+    w6: PropTypes.shape({
+      dataset_id: PropTypes.string,
+    }),
   }),
   isLoading: PropTypes.bool,
 };

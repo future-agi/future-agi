@@ -13,14 +13,26 @@ import structlog
 from django.db.models import QuerySet
 
 from simulate.models import CallExecution, TestExecution
+from simulate.services.harness_storage import TRIAL_MEDIA_PREFIX
 from simulate.services.hosted_harness_ingestion import (
     extract_live_web_health,
     extract_surface_measurement_status,
     sanitize_remote_browser_metadata,
 )
-from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
+from simulate.services.run_results_v3_scoring import (
+    HARNESS_ERROR,
+    HARNESS_FAILED,
+    HARNESS_PASSED,
+)
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import (
+    PrivateStorageConfigurationError,
+    configured_private_bucket,
+    get_private_object,
+    resolve_private_bucket,
+)
 from tfc.utils.storage import is_own_storage_url
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
@@ -41,6 +53,10 @@ _PRIVATE_URL_QUERY_SIGNATURES = (
 
 _INLINE_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
+# Where hosted artifacts are stored; trajectories kept before they had a private root
+# are under the second one.
+_ARTIFACT_KEY_ROOTS = (TRIAL_MEDIA_PREFIX, "alk-harness/")
+
 
 def _private_object_path(lowered_url: str) -> bool:
     """True when the URL addresses an object under a private prefix.
@@ -56,14 +72,24 @@ def _private_object_path(lowered_url: str) -> bool:
     except ValueError:
         # A URL that cannot be parsed is matched on its text, as before.
         return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
-    bucket_path = f"/{UPLOAD_BUCKET_NAME.lower()}/" if UPLOAD_BUCKET_NAME else None
+    buckets: list[str] = []
+    for bucket in (UPLOAD_BUCKET_NAME, configured_private_bucket()):
+        if bucket and bucket not in buckets:
+            buckets.append(bucket)
+    try:
+        resolved_bucket = resolve_private_bucket(log_deprecation=False)
+    except PrivateStorageConfigurationError:
+        resolved_bucket = ""
+    if resolved_bucket and resolved_bucket not in buckets:
+        buckets.append(resolved_bucket)
+    bucket_paths = [f"/{b.lower()}/" for b in buckets]
     # The key starts the path only on our bucket's own host (S3 virtual-hosted).
-    own_bucket_host = is_own_storage_url(lowered_url, UPLOAD_BUCKET_NAME)
+    own_bucket_host = any(is_own_storage_url(lowered_url, b) for b in buckets)
     for private_prefix in PRIVATE_PREFIXES:
         lowered_prefix = private_prefix.lower()
         if own_bucket_host and path.startswith(f"/{lowered_prefix}"):
             return True
-        if bucket_path and path.startswith(f"{bucket_path}{lowered_prefix}"):
+        if any(path.startswith(f"{bp}{lowered_prefix}") for bp in bucket_paths):
             return True
     return False
 
@@ -170,10 +196,21 @@ def _call_export_outcome(call: CallExecution, measurement_status: str | None) ->
         return annotated
     meta = call.call_metadata if isinstance(call.call_metadata, dict) else {}
     harness_outcome = str(meta.get("harness_outcome_status") or "").strip().lower()
-    if harness_outcome in HARNESS_PASSED:
-        return "passed"
     if harness_outcome in HARNESS_FAILED:
         return "failed"
+    if harness_outcome in HARNESS_ERROR:
+        receipt = meta.get("hosted_harness_receipt")
+        failure = receipt.get("failure") if isinstance(receipt, dict) else None
+        if isinstance(failure, dict) and failure.get("domain") == "agent":
+            return "failed"
+        return "error"
+    if (
+        is_harness_verdict_withheld(meta)
+        and call.status == CallExecution.CallStatus.COMPLETED
+    ):
+        return "inconclusive"
+    if harness_outcome in HARNESS_PASSED:
+        return "passed"
     if harness_outcome:
         return harness_outcome
     if call.status == CallExecution.CallStatus.FAILED:
@@ -312,20 +349,39 @@ def _iter_response_lines(
         yield from pending.splitlines()
 
 
-def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], str]:
+def _own_artifact_key(object_key: Any, organization_id: Any) -> str:
+    """``object_key`` when it names an artifact stored for ``organization_id``
+    (``<root><organization>/<job>/<digest>``), else ""."""
+    key = object_key.strip() if isinstance(object_key, str) else ""
+    own = (
+        bool(organization_id)
+        and key.startswith(
+            tuple(f"{root}{organization_id}/" for root in _ARTIFACT_KEY_ROOTS)
+        )
+        and all(part not in ("", ".", "..") for part in key.split("/"))
+    )
+    return key if own else ""
+
+
+def _read_call_rlds_steps(
+    call: CallExecution, *, organization_id: Any
+) -> tuple[list[dict[str, Any]], str]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
     rlds_meta = _as_dict(visual.get("rlds_trajectory"))
     schema_version = str(rlds_meta.get("schema_version") or "alk.rlds-verl.v1")
-    object_key = rlds_meta.get("object_key")
+    cleaned_key = _own_artifact_key(rlds_meta.get("object_key"), organization_id)
     rlds_format = str(rlds_meta.get("format") or "jsonl").lower()
 
-    if isinstance(object_key, str) and object_key.strip() and rlds_format == "jsonl":
+    if cleaned_key and rlds_format == "jsonl":
         response = None
         try:
-            response = get_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, object_key.strip()
-            )
+            if cleaned_key.startswith(PRIVATE_PREFIXES):
+                response = get_private_object(cleaned_key, client=get_storage_client())
+            else:
+                response = get_storage_client().get_object(
+                    UPLOAD_BUCKET_NAME, cleaned_key
+                )
             parsed_steps: list[dict[str, Any]] = []
             for line in _iter_response_lines(response):
                 line = line.strip()
@@ -381,7 +437,9 @@ def _build_rlds_record(
 ) -> dict[str, Any]:
     meta = _as_dict(call.call_metadata)
     visual = _as_dict(meta.get("alk_visual_artifacts"))
-    steps, schema_version = _read_call_rlds_steps(call)
+    steps, schema_version = _read_call_rlds_steps(
+        call, organization_id=execution.run_test.organization_id
+    )
     outcome = _call_export_outcome(call, measurement_status)
     reward = _call_export_reward(steps, outcome)
     scenario_name = _call_export_scenario_name(call)

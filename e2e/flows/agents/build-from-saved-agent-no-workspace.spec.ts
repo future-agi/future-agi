@@ -1,4 +1,6 @@
+import type { APIResponse, Route } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { E2E } from '../../lib/env';
 import { seedSavedAgentWithoutWorkspace } from '../../lib/saved-agent-seed';
@@ -141,15 +143,56 @@ test('AGENT-E2E-009: building an environment from a saved agent with no workspac
   });
 
   const listed = await test.step('ui: the agent\'s Environments tab lists exactly the new environment', async () => {
-    const responsePromise = page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return response.request().method() === 'GET' && url.pathname === ENVIRONMENTS
-        && url.searchParams.get('agent_definition_id') === seed.agentDefinitionId;
-    }, { timeout: UI_READY });
-    await page.goto(TAB(seed.agentDefinitionId), { waitUntil: 'domcontentloaded' });
-    const response = await responsePromise;
-    expect(response.status()).toBe(200);
-    const body = await response.json() as EnvironmentsPage;
+    let resolveBody!: (body: EnvironmentsPage) => void;
+    let rejectBody!: (error: unknown) => void;
+    const bodyPromise = new Promise<EnvironmentsPage>((resolve, reject) => {
+      resolveBody = resolve;
+      rejectBody = reject;
+    });
+    const environmentsRoute = (url: URL) => url.pathname === ENVIRONMENTS &&
+      url.searchParams.get('agent_definition_id') === seed.agentDefinitionId;
+    const captureEnvironments = async (route: Route): Promise<void> => {
+      const request = route.request();
+      if (request.method() !== 'GET' || !environmentsRoute(new URL(request.url()))) {
+        await route.continue();
+        return;
+      }
+
+      let response: APIResponse | undefined;
+      let fulfilled = false;
+      try {
+        response = await fetchRoute(route);
+        expect(response.status()).toBe(200);
+        const body = await response.json() as EnvironmentsPage;
+        await route.fulfill({ response });
+        fulfilled = true;
+        resolveBody(body);
+      } catch (error) {
+        rejectBody(error);
+        if (!fulfilled) await route.abort().catch(() => undefined);
+      }
+    };
+    let responseTimeout: ReturnType<typeof setTimeout> | undefined;
+    const onPageCrash = () => rejectBody(new Error('Page crashed while waiting for the environments response'));
+    const onPageClose = () => rejectBody(new Error('Page closed while waiting for the environments response'));
+    let body: EnvironmentsPage;
+    try {
+      responseTimeout = setTimeout(
+        () => rejectBody(new Error('Timed out waiting for the environments response')), UI_READY,
+      );
+      page.on('crash', onPageCrash);
+      page.on('close', onPageClose);
+      await page.route(environmentsRoute, captureEnvironments);
+      [, body] = await Promise.all([
+        page.goto(TAB(seed.agentDefinitionId), { waitUntil: 'domcontentloaded' }),
+        bodyPromise,
+      ]);
+    } finally {
+      if (responseTimeout !== undefined) clearTimeout(responseTimeout);
+      page.off('crash', onPageCrash);
+      page.off('close', onPageClose);
+      await page.unroute(environmentsRoute, captureEnvironments).catch(() => undefined);
+    }
     await testInfo.attach('tab-list-response', { contentType: 'application/json', body: JSON.stringify(body, null, 2) });
 
     const rows = page.locator(`[data-testid^="${ROW_PREFIX}"]`);

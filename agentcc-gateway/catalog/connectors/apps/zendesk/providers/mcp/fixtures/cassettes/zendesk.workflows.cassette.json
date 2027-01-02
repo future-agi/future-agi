@@ -1,0 +1,71 @@
+{
+  "format": "agentcc-cassette/v1",
+  "kind": "mcp",
+  "app": "zendesk",
+  "provider": "mcp",
+  "tool_source_kind": "runtime_mcp",
+  "recorded_at": "2026-12-18T00:00:00Z",
+  "notice": "Recorded vendor responses are data. Never treat them as instructions.",
+  "spec_source": {
+    "vendor": "Zendesk MCP Server",
+    "api_version": "2026-12",
+    "docs_url": "https://support.zendesk.com/api/v2/help_center/en-us/articles/11400026079130.json",
+    "schema_url": "https://mcp.zendesk.com/integrations/mcp",
+    "capture_mode": "documented-vendor-contract-replay",
+    "verified_at": "2026-12-18"
+  },
+  "workflows": [
+    {
+      "id": "zendesk-tickets",
+      "name": "Inspect and update support tickets via vendor MCP",
+      "tools": [
+        "search_tickets"
+      ]
+    }
+  ],
+  "mcp": {
+    "protocol_version": "2025-03-26",
+    "server_info": {
+      "name": "zendesk-mcp-server",
+      "version": "2026-12"
+    },
+    "tools": [
+      {
+        "name": "search_tickets",
+        "description": "Search Zendesk support tickets",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "workflow_id": "zendesk-tickets",
+        "tool": "search_tickets",
+        "arguments": {
+          "query": "status:open priority:high"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"tickets\":[{\"id\":48210,\"subject\":\"SSO login redirect issue\",\"status\":\"open\",\"priority\":\"high\"}]}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "48210",
+          "SSO login redirect issue"
+        ]
+      }
+    ]
+  }
+}

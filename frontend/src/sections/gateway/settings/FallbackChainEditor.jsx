@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import Section from "src/components/section";
-import React, { useState } from "react";
+import React from "react";
 import { Stack, MenuItem, Typography } from "@mui/material";
 import {
   AdminButton as Button,
@@ -10,11 +10,13 @@ import {
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { Glyph } from "./ui";
+import { fieldRowSx } from "../components/frame/fieldRow";
 import FallbackChainWarning from "../fallbacks/FallbackChainWarning";
 import {
   MAX_MODEL_FALLBACKS,
   FALLBACK_LIMIT_MESSAGE,
 } from "../fallbacks/fallbackLimits";
+import { fallbackField, useOfferedModels, useTyped } from "./typedEntries";
 
 const FallbackChainEditor = ({
   primaryModel,
@@ -23,17 +25,26 @@ const FallbackChainEditor = ({
   onRemoveChain = undefined,
   models: modelsProp = undefined,
   usedPrimaries = [],
+  // What is chosen and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
-  const [newFallback, setNewFallback] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const field = fallbackField(primaryModel);
+  const newFallback = typed[field] ?? "";
   const dynamicModels = useAvailableModels();
   const models = modelsProp || dynamicModels;
+  const offered = useOfferedModels(models, newFallback, () =>
+    type({ [field]: "" }),
+  );
   const primaryChoices = Array.from(new Set([primaryModel, ...models]));
   const handlePrimaryChange = (e) => {
     const next = e.target.value;
     if (!next.trim() || (next !== primaryModel && usedPrimaries.includes(next)))
       return;
     onChange(next, fallbacks);
+    type({ [field]: "", [fallbackField(next)]: newFallback });
   };
 
   const handleFallbackChange = (index, value) => {
@@ -47,7 +58,7 @@ const FallbackChainEditor = ({
   const handleAddFallback = () => {
     if (atLimit || !newFallback.trim() || !models.includes(newFallback)) return;
     onChange(primaryModel, [...fallbacks, newFallback]);
-    setNewFallback("");
+    type({ [field]: "" });
   };
 
   const handleRemoveFallback = (index) => {
@@ -59,7 +70,13 @@ const FallbackChainEditor = ({
     <Section variant="panel" sx={{ mb: 1 }}>
       {confirmation}
 
-      <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        flexWrap="wrap"
+        sx={fieldRowSx}
+      >
         <TextField
           select
           size="small"
@@ -122,21 +139,20 @@ const FallbackChainEditor = ({
           // its primary, so each chain's add-select says which chain it adds
           // to (a label id would name it "New fallback" only).
           SelectProps={{ labelId: undefined }}
-          value={models.includes(newFallback) ? newFallback : ""}
-          onChange={(e) => setNewFallback(e.target.value)}
+          value={offered.includes(newFallback) ? newFallback : ""}
+          onChange={(e) => type({ [field]: e.target.value })}
           disabled={atLimit || models.length === 0}
           sx={{ minWidth: 160 }}
         >
-          <MenuItem value="" disabled>
-            Choose a model
-          </MenuItem>
-          {models.map((model) => (
+          <MenuItem value="">None</MenuItem>
+          {offered.map((model) => (
             <MenuItem key={model} value={model}>
               {model}
             </MenuItem>
           ))}
         </TextField>
         <Button
+          variant="outlined"
           size="small"
           onClick={handleAddFallback}
           disabled={
@@ -156,16 +172,10 @@ const FallbackChainEditor = ({
             }
             sx={{ ml: "auto" }}
           >
-            <Glyph name="delete" sx={{ color: "error.main" }} />
+            <Glyph name="delete" sx={{ color: "text.secondary" }} />
           </IconButton>
         )}
       </Stack>
-      {!atLimit && (
-        <Typography variant="caption" color="text.secondary">
-          Choose a model, then select Add fallback to append it. Only added
-          models are saved.
-        </Typography>
-      )}
       <FallbackChainWarning
         fallbacks={fallbacks}
         onTrim={() =>

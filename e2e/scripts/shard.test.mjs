@@ -1373,7 +1373,22 @@ test("the run-time skip list is strict, and the committed one is what CI measure
   // Standalone (E2E CI run 45329428602), so their entries are gone. The two
   // Distributed-only tests are discovery-time skips on Standalone, so they
   // need no entry. A new entry has to change this line too.
-  assert.deepEqual(readRuntimeSkips(), []);
+  // AUTH-E2E-026 checks the AWS Marketplace onboarding exchange, a Cloud-only
+  // route that the self-hosted build on both E2E stacks does not mount (E2E
+  // CI run 50605521164 skipped it on both), so it skips by design on each.
+  // The three flows of a topic's loop need live Topics, which Standalone keeps
+  // off, the default (E2E CI run 52216150033 skipped them there and ran them
+  // on Distributed).
+  assert.deepEqual(
+    readRuntimeSkips().map(({ id, stack }) => `${id} ${stack}`),
+    [
+      "AUTH-E2E-026 distributed",
+      "AUTH-E2E-026 standalone",
+      "INSIGHTSHUB-E2E-026 standalone",
+      "INSIGHTSHUB-E2E-027 standalone",
+      "INSIGHTSHUB-E2E-028 standalone",
+    ],
+  );
 });
 
 test("skip expiry is judged on the run date, not wall time", () => {
@@ -2731,11 +2746,13 @@ test("both workflows record and upload each shard's pulled images under one name
     report.includes("`stack-images-${stack}-${i}-attempt-${attempts[i - 1]}`"),
   );
   assert.ok(report.includes("checkStackImages(images, attempts);"));
-  // Every image a build tags is marked built in the record. E2E CI builds
-  // its five from e2e/stack/docker-bake.hcl and wraps two of them.
+  // Every image a build tags is marked built in the record, whatever its name:
+  // one left out differs on every shard and refuses every re-run of failed jobs.
+  // E2E CI builds its five from e2e/stack/docker-bake.hcl, wraps two of them
+  // and builds the attachment byte store itself.
   for (const [file, count] of [
-    ["e2e-ci.yml", 2],
-    ["e2e-stack-profile.yml", 5],
+    ["e2e-ci.yml", 3],
+    ["e2e-stack-profile.yml", 6],
     ["../../e2e/stack/docker-bake.hcl", 5],
   ]) {
     const text = readFileSync(
@@ -2745,7 +2762,7 @@ test("both workflows record and upload each shard's pulled images under one name
     const tagged = new Set(
       [
         ...text.matchAll(
-          /(?:tags: |-t "|tags\s*=\s*\[")(futureagi\/[a-z-]+):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
+          /(?:tags: |-t "|tags\s*=\s*\[")([a-z0-9][a-z0-9._\/-]*):(?:\$\{\{ env\.IMAGE_TAG \}\}|\$IMAGE_TAG|\$\{IMAGE_TAG\})/g,
         ),
       ].map((m) => m[1]),
     );
@@ -2770,4 +2787,26 @@ test("receipts read the jobs listing thirty to a page", () => {
   );
   assert.match(source, /jobs\?filter=all&per_page=\$\{JOBS_PAGE_SIZE\}/);
   assert.doesNotMatch(source, /jobs\?[^`"]*per_page=100/);
+});
+
+test("E2E stack pins every node:22-alpine image reference to one digest", () => {
+  const files = [
+    "../stack/docker-compose.e2e.yml",
+    "../stack/docker-compose.standalone-e2e.yml",
+    "../stack/frontend/Dockerfile",
+  ];
+  const digests = new Set();
+  for (const rel of files) {
+    const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+    const refs = [...text.matchAll(/\S*node:22-alpine\S*/g)].map((m) => m[0]);
+    assert.ok(refs.length > 0, `expected node:22-alpine in ${rel}`);
+    for (const ref of refs) {
+      const m = ref.match(
+        /^mirror\.gcr\.io\/library\/node:22-alpine@(sha256:[0-9a-f]{64})$/,
+      );
+      assert.ok(m, `unpinned node:22-alpine reference in ${rel}: ${ref}`);
+      digests.add(m[1]);
+    }
+  }
+  assert.equal(digests.size, 1, `expected one shared digest, got ${[...digests]}`);
 });

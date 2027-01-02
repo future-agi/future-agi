@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "conductorone"
-version: "1.0.0"
+version: "1.0.1"
 name: "ConductorOne"
 description: "Automated identity security and access governance platform for cloud, SaaS, and custom apps."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.conductorone.com/reference"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.conductorone.com/reference"

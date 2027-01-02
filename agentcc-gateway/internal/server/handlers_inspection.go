@@ -3,23 +3,28 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
-	"github.com/futureagi/agentcc-gateway/internal/translation"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // Translation bypasses models.WriteError, so notify the same narrow release
-// boundary before serializing a gateway error. Raw upstream bodies never call it.
-func inspectionErrorFromCanonical(w http.ResponseWriter, translator translation.InboundTranslator, err *models.APIError) (int, []byte, string) {
+// boundary before serializing a gateway error, and serialize the error it
+// returns. Raw upstream bodies never call it.
+func inspectionError(w http.ResponseWriter, err *models.APIError) *models.APIError {
 	if guarded, ok := w.(interface {
 		GuardrailError(*models.APIError) *models.APIError
 	}); ok {
-		err = guarded.GuardrailError(err)
+		return guarded.GuardrailError(err)
 	}
-	return translator.ErrorFromCanonical(err)
+	return err
 }
 
 // processTextInspection is called only by the named, supported handlers. A
@@ -44,36 +49,12 @@ func (h *Handlers) processInputInspection(ctx context.Context, rc *models.Reques
 }
 
 func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestContext, contract models.InspectionContract, call pipeline.ProviderFunc, commit pipeline.ResponseCommit) error {
-	if rc.Inspection == nil {
-		rc.Inspection = models.InspectionFromContext(ctx)
-	}
-	if rc.Inspection == nil {
-		rc.Inspection = models.NewInspectionState(contract)
-	}
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
-	}
-	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
-	}
+	prepareInspectionContract(ctx, rc, contract)
 	inspected := func(ctx context.Context, rc *models.RequestContext) error {
 		if err := call(ctx, rc); err != nil {
 			return err
 		}
-		response := rc.Response
-		if rc.GuardrailResponse != nil {
-			response = rc.GuardrailResponse
-		}
-		if rc.SelectedGuardrailResponse != nil {
-			response = rc.SelectedGuardrailResponse
-		}
-		if rc.GuardrailOutputUnsupported == "" && completeTextResponse(response) {
-			rc.Inspection.Complete(models.InspectionOutput, response)
-		}
+		completeOutputInspection(rc)
 		return nil
 	}
 	if commit != nil {
@@ -86,20 +67,185 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // Changing an evaluator-visible field invalidates the original input decision;
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
+	return h.reAdmitChangedInspectionForProvider(ctx, rc, rc.Provider)
+}
+
+func (h *Handlers) reAdmitChangedInspectionForProvider(ctx context.Context, rc *models.RequestContext, providerID string) *models.APIError {
+	h.settleMessagesThinking(rc, providerID, rc.Request)
+	request := checkedRequest(rc, rc.Request)
+	if rc.Inspection.IsComplete(models.InspectionInput, request) &&
+		(!rc.Inspection.Required(models.InspectionInput) || rc.Inspection.IsDecided(models.InspectionInput, request)) {
+		return nil // a request that the policy has refused is not decided: it is refused again
 	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
+	// What an attempt before wrote for its own provider is not the caller's, and
+	// no check reads it. The next attempt takes it out first (rewriteUpstreamRouting).
+	if rc.Request != nil && (hasPassThrough(&rc.Routing) || rc.Billing.UpstreamUser != "" || openai.HasVercelRouting(rc.Request)) {
+		openai.ClearRouting(rc.Request, rc.Billing.UpstreamUser != "")
+		openai.ClearVercelRouting(rc.Request)
 	}
-	if rc.Inspection.IsComplete(models.InspectionInput, request) {
+	var refusal *models.APIError
+	rc.AsAsked(func() {
+		if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
+			rc.Inspection.Complete(models.InspectionInput, request)
+		}
+		refusal = h.engine.AdmitSelectedRequest(ctx, rc)
+	})
+	return refusal
+}
+
+// uncheckedInputRefusal refuses an attempt on p that would send something else than
+// what the key's guardrail policy has checked, before the attempt starts. A request
+// that changed since is checked again (reAdmitChangedInspection). The answer to an
+// unchecked one would be held back after the provider was paid for it. It costs
+// nothing without a policy that can refuse the request.
+func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider) error {
+	return h.uncheckedInputRefusalForProvider(ctx, rc, p, rc.Provider)
+}
+
+func (h *Handlers) uncheckedInputRefusalForProvider(ctx context.Context, rc *models.RequestContext, p providers.Provider, providerID string) error {
+	if chain := messagesChainFrom(ctx); chain != nil {
+		if err := h.secondModelRefusal(ctx, rc, p, chain.sentModel(rc, p, rc.Request.Model), chain.model, chain.asked); err != nil {
+			return err
+		}
+	} else if rc.Request != nil {
+		if err := h.secondModelRefusal(ctx, rc, p, rc.Request.Model); err != nil {
+			return err
+		}
+	}
+	if !rc.Inspection.Required(models.InspectionInput) {
 		return nil
 	}
-	if rc.GuardrailInputUnsupported == "" && completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
+	if hasPassThrough(&rc.Routing) && credentialType(rc) != models.CredentialManaged && h.openRouterTarget(rc, p) {
+		return routing.RejectDispatch(models.InspectionRefusal("input_guardrail_unsupported",
+			"the key's guardrail policy cannot check the fields provider, plugins, transforms and route, so the request was not sent"))
 	}
-	return h.engine.AdmitSelectedRequest(ctx, rc)
+	if chain := messagesChainFrom(ctx); chain != nil {
+		name := checkedName(rc, p, rc.Request.Model, chain.asked)
+		if name != chain.asked {
+			// Another model is read by the id that its provider lists, as at first. That
+			// can begin with the provider's own name (anthropic/claude-haiku-4.5).
+			name = chain.sentModel(rc, p, rc.Request.Model)
+		}
+		nameChecked(rc, name)
+	}
+	if refusal := h.reAdmitChangedInspectionForProvider(ctx, rc, providerID); refusal != nil {
+		return routing.RejectDispatch(refusal)
+	}
+	return nil
+}
+
+// uncheckedModelRefusal is uncheckedInputRefusal for an attempt of /v1/responses that
+// sends sent, a target's own name, in place of the model of the request, which the
+// checks read as asked. routed is what routing sends in place of that model, or "".
+func (h *Handlers) uncheckedModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, asked, routed, sent string) error {
+	if err := h.secondModelRefusal(ctx, rc, p, sent, rc.Model, routed); err != nil {
+		return err
+	}
+	nameChecked(rc, checkedName(rc, p, sent, asked, rc.Model, routed))
+	return h.uncheckedInputRefusal(ctx, rc, p)
+}
+
+// secondModelRefusal refuses an attempt on p that sends another model than the one that
+// the organization's checks and the configured rules read, when one of them denies it. It
+// costs nothing for an attempt with the model that they read, or one that routing chose
+// for it.
+func (h *Handlers) secondModelRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider, sent string, chosen ...string) error {
+	if rc.RulesRead == "" {
+		return nil
+	}
+	name := checkedName(rc, p, sent, rc.RulesRead, chosen...)
+	if name == rc.RulesRead {
+		return nil
+	}
+	names := []string{name}
+	if sent != name {
+		names = append(names, sent)
+	}
+	var refusal *models.APIError
+	rc.AsAsked(func() { refusal = h.engine.AdmitSecondModel(ctx, rc, names...) })
+	if refusal == nil {
+		return nil
+	}
+	// The caller did not ask for this model, and gets an answer on every other day.
+	said := *refusal
+	said.Message = fmt.Sprintf("%s (%q did not answer, and the request would have gone on to %q)", said.Message, rc.RulesRead, name)
+	rc.SecondModelRefusal = &said
+	return routing.RejectDispatch(&said)
+}
+
+// policyRefusal is the refusal of an attempt that the key's guardrail policy, a check of
+// the organization or a configured rule did not let start, and nil for any other error. It
+// ends the run of the fallback models, as on chat: the refused model is not tried again at
+// another provider.
+func policyRefusal(rc *models.RequestContext, err error) *models.APIError {
+	refusal := routing.DispatchRejection(err)
+	if refusal != nil && refusal == rc.SecondModelRefusal {
+		return refusal
+	}
+	if refusal == nil || !rc.Inspection.Required(models.InspectionInput) ||
+		rc.Inspection.IsDecided(models.InspectionInput, checkedRequest(rc, rc.Request)) {
+		return nil
+	}
+	return refusal
+}
+
+// checkedName is the name under which the checks read an attempt on p that sends sent:
+// asked, as at first, for that model or one that routing sends in its place (chosen), and
+// else sent. p's own name in front of a model does not make it another one
+// (noteRoutedModel).
+func checkedName(rc *models.RequestContext, p providers.Provider, sent, asked string, chosen ...string) string {
+	own := strings.TrimSuffix(p.ID(), "_org_"+rc.Metadata["org_id"]) + "/" // of an organization's own instance too
+	bare := strings.TrimPrefix(sent, own)
+	if sent == "" || slices.ContainsFunc(append(chosen, asked), func(model string) bool { return model != "" && bare == strings.TrimPrefix(model, own) }) {
+		return asked
+	}
+	return bare
+}
+
+// checkedModel is the model that the checks read of a passed-through request: the name
+// in the copy of the request that they read. "" without a copy.
+func checkedModel(rc *models.RequestContext) string {
+	if copied := checkedRequest(rc, nil); copied != nil {
+		return copied.Model
+	}
+	return ""
+}
+
+// nameChecked puts the model of the next attempt into that copy. Another name than the
+// one that was checked is a change, so the request is checked again under it.
+func nameChecked(rc *models.RequestContext, model string) {
+	for _, copied := range []*models.ChatCompletionRequest{rc.SelectedGuardrailRequest(), rc.GuardrailRequest} {
+		if copied != nil && copied != rc.Request && model != "" {
+			copied.Model = model
+		}
+	}
+}
+
+// checkedRequest is what the checks read of sent: a copy of the request, on a route
+// that has one, or sent itself.
+func checkedRequest(rc *models.RequestContext, sent *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	switch {
+	case rc.SelectedGuardrailRequest() != nil:
+		return rc.SelectedGuardrailRequest()
+	case rc.GuardrailRequest != nil:
+		return rc.GuardrailRequest
+	}
+	return sent
+}
+
+// heldBackInput refuses an answer to sent, the request that was handed to the provider,
+// when it is not the one that the key's guardrail policy checked. Known here, before
+// the release boundary holds the answer back, the attempt ends without usage and is not
+// charged.
+func heldBackInput(rc *models.RequestContext, sent *models.ChatCompletionRequest) error {
+	refusal := rc.Inspection.InputReleaseError()
+	if refusal == nil && rc.Inspection.Required(models.InspectionInput) && !rc.Inspection.IsComplete(models.InspectionInput, checkedRequest(rc, sent)) {
+		refusal = models.RequestChangedAfterCheck()
+	}
+	if refusal != nil {
+		return routing.RejectDispatch(refusal)
+	}
+	return nil
 }
 
 func completeTextRequest(req *models.ChatCompletionRequest) bool {
@@ -127,6 +273,10 @@ func completeTextRequest(req *models.ChatCompletionRequest) bool {
 			if json.Unmarshal(raw, &enabled) != nil {
 				return false
 			}
+		case "reasoning_effort":
+			if !models.IsTranslatedMessagesReasoningEffort(req, raw) {
+				return false
+			}
 		default:
 			return false
 		}
@@ -145,11 +295,10 @@ func completeTextRequest(req *models.ChatCompletionRequest) bool {
 }
 
 func completeTextMessage(message models.Message) bool {
-	if len(message.ToolCalls) > 0 || message.ToolCallID != "" || presentJSON(message.ThinkingBlocks) || message.ReasoningContent != "" || presentJSON(message.Annotations) {
+	if message.HasCalls() || message.ToolCallID != "" || presentJSON(message.ThinkingBlocks) || message.ReasoningContent != "" || presentJSON(message.Annotations) {
 		return false
 	}
-	_, ok := strictTextContent(message.Content, "text", true)
-	return ok
+	return message.ParsedContent().StrictText
 }
 
 func completeTextResponse(resp *models.ChatCompletionResponse) bool {
@@ -164,25 +313,6 @@ func completeTextResponse(resp *models.ChatCompletionResponse) bool {
 	if resp.Usage != nil {
 		raw, _ := json.Marshal(resp.Usage)
 		if !numericJSON(raw) {
-			return false
-		}
-	}
-	return true
-}
-
-// Unknown nested message fields disappear during canonical decoding. Validate
-// the actual incoming shape too, so a successful decode cannot grant evidence.
-func completeChatWire(body []byte) bool {
-	var request map[string]json.RawMessage
-	if json.Unmarshal(body, &request) != nil {
-		return false
-	}
-	var messages []json.RawMessage
-	if json.Unmarshal(request["messages"], &messages) != nil {
-		return false
-	}
-	for _, raw := range messages {
-		if _, ok := inspectionObject(raw, "role content name tool_calls tool_call_id thinking_blocks reasoning_content annotations"); !ok {
 			return false
 		}
 	}
@@ -439,6 +569,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 // can complete its projection; usage-only or partial text never does so.
 func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletionResponse, bool) {
 	var text string
+	var messages []string // models.Choice.MessageTexts
 	switch dialect {
 	case "anthropic":
 		obj, ok := inspectionObject(body, "id type role model content stop_reason stop_sequence usage")
@@ -554,10 +685,17 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			texts = append(texts, part)
 		}
 		text = strings.Join(texts, "\n")
+		if len(texts) > 1 {
+			answer, err := openai.ResponsesAnswer(body)
+			if err != nil {
+				return nil, false
+			}
+			messages = answer.Choices[0].MessageTexts
+		}
 	default:
 		return nil, false
 	}
-	return &models.ChatCompletionResponse{Choices: []models.Choice{{Message: textMessage("assistant", text)}}}, true
+	return &models.ChatCompletionResponse{Choices: []models.Choice{{Message: textMessage("assistant", text), MessageTexts: messages}}}, true
 }
 
 func setNativeOutputProjection(rc *models.RequestContext, dialect string, body []byte) {

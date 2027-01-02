@@ -63,6 +63,51 @@ describe("useBudgetSpend (R7-BUDGET)", () => {
     expect(result.current.data.monthly.total_spend).toBe(0);
   });
 
+  it("keeps what the answer says of the whole organization and of its tags", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          orgs: {},
+          organization_spend: 7,
+          tag_spend: { "season:winter": 2 },
+          tag_spend_since: { "season:summer": "2026-12-26T11:02:00Z" },
+        },
+      },
+    });
+    const { result } = renderHook(() => useBudgetSpend(["monthly"]), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.data.monthly).toMatchObject({
+      total_spend: 0,
+      organization_spend: 7,
+      tag_spend: { "season:winter": 2 },
+      tag_spend_since: { "season:summer": "2026-12-26T11:02:00Z" },
+    });
+  });
+
+  it.each([
+    ["beside the organization", (live) => ({ orgs: {}, ...live })],
+    ["on the organization", (live) => ({ orgs: { "org-1": live } })],
+  ])("keeps the live reset and hold given %s", async (_where, result) => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: result({
+          reset_at: "2027-01-01T00:00:00Z",
+          in_flight_hold_usd: 0.25,
+        }),
+      },
+    });
+    const { result: hook } = renderHook(() => useBudgetSpend(["monthly"]), {
+      wrapper,
+    });
+    await waitFor(() => expect(hook.current.isLoading).toBe(false));
+    expect(hook.current.data.monthly).toMatchObject({
+      resets_at: "2027-01-01T00:00:00Z",
+      in_flight_hold_usd: 0.25,
+    });
+  });
+
   it("asks for nothing when no org-level budget is set", () => {
     const { result } = renderHook(() => useBudgetSpend([]), { wrapper });
     expect(result.current.data).toEqual({});

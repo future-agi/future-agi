@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -58,11 +59,13 @@ const LocationProbe = () => {
   return null;
 };
 
-const renderView = (props = {}) => {
-  const queryClient = new QueryClient({
+const renderView = ({
+  queryClient = new QueryClient({
     mutationCache: new MutationCache({ onError: handleError }),
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+  ...props
+} = {}) => {
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={["/dashboard/agents/connected"]}>
@@ -101,6 +104,32 @@ const pageOf = (rows, { page = 1, limit = 25 }) => ({
 });
 
 describe("ConnectedAgentsView", () => {
+  it("keeps the list fresh for 30s, so a refocus does not ask again", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const [list] = queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["agents", "connected"] });
+    expect(list.isStale()).toBe(false);
+    const reads = axios.get.mock.calls.length;
+
+    await queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+    await waitFor(() =>
+      expect(axios.get.mock.calls.length).toBeGreaterThan(reads),
+    );
+  });
+
+  it("asks again when opened within 30s, so a new build is counted", async () => {
+    const queryClient = renderView();
+    await screen.findByText("Clinic receptionist");
+    const reads = axios.get.mock.calls.length;
+
+    cleanup();
+    renderView({ queryClient });
+    expect(screen.getByText("Clinic receptionist")).toBeInTheDocument();
+    await waitFor(() => expect(axios.get.mock.calls.length).toBe(reads + 1));
+  });
+
   it("shows the ticket's columns in order and none of the hidden ones", async () => {
     renderView();
     await screen.findByText("Clinic receptionist");
@@ -201,7 +230,25 @@ describe("ConnectedAgentsView", () => {
     expect(axios.get).toHaveBeenLastCalledWith("/simulate/agent-definitions/", {
       params: { page: 2, limit: 25 },
       paramsSerializer: expect.any(Object),
+      signal: expect.any(AbortSignal),
     });
+  });
+
+  it("shows the skeleton, not the old page's rows, while the next page loads", async () => {
+    axios.get.mockImplementation((_, { params }) =>
+      params.page === 1
+        ? Promise.resolve({ data: connectedAgentsPage(params) })
+        : new Promise(() => {}),
+    );
+    renderView();
+    await screen.findByText("Clinic receptionist");
+
+    fireEvent.click(nextPageButton());
+
+    await waitFor(() =>
+      expect(screen.queryByText("Clinic receptionist")).toBeNull(),
+    );
+    expect(screen.getByText("26–37 of 37")).toBeInTheDocument();
   });
 
   it("pages through the list 25 at a time", async () => {
@@ -307,6 +354,7 @@ describe("ConnectedAgentsView", () => {
       ...row,
       environment_count: 0,
       environments: [],
+      tested_by_environment: false,
     }));
     axios.get.mockImplementation((_, { params }) => {
       const data = pageOf(rows, params);
@@ -444,7 +492,9 @@ describe("ConnectedAgentsView", () => {
         data: {
           ...page,
           results: page.results.map((agent) =>
-            agent.id === busy.id ? { ...agent, environment_count: 0 } : agent,
+            agent.id === busy.id
+              ? { ...agent, environment_count: 0, tested_by_environment: false }
+              : agent,
           ),
         },
       });
@@ -571,5 +621,85 @@ describe("ConnectedAgentsView", () => {
     });
 
     expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
+  const lastParams = () => axios.get.mock.calls.at(-1)[1].params;
+
+  it("asks the server to sort, from page 1, and shows the rows in its order", async () => {
+    renderView();
+    await screen.findByText("Clinic receptionist");
+    expect(lastParams()).not.toHaveProperty("ordering");
+    fireEvent.click(nextPageButton());
+    await waitFor(() => expect(lastParams()).toMatchObject({ page: 2 }));
+
+    const answer = ["Uber Voice Agent", "Billing agent", "Clinic receptionist"];
+    axios.get.mockImplementation(() =>
+      Promise.resolve({
+        data: pageOf(
+          answer.map((name) =>
+            CONNECTED_AGENTS_FIXTURE.find((a) => a.agent_name === name),
+          ),
+          { page: 1, limit: 25 },
+        ),
+      }),
+    );
+    const nameHeader = () =>
+      screen.getByRole("columnheader", { name: "Agent name" });
+
+    fireEvent.click(nameHeader());
+    await waitFor(() =>
+      expect(lastParams()).toEqual({
+        page: 1,
+        limit: 25,
+        ordering: "agent_name",
+      }),
+    );
+    await screen.findByText("Uber Voice Agent");
+    expect(nameHeader()).toHaveAttribute("aria-sort", "ascending");
+    expect(
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) =>
+          row.querySelector('[data-field="name"]')?.textContent?.trim(),
+        ),
+    ).toEqual(answer);
+
+    fireEvent.click(nameHeader());
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ ordering: "-agent_name" }),
+    );
+    expect(nameHeader()).toHaveAttribute("aria-sort", "descending");
+
+    fireEvent.click(nameHeader());
+    expect(nameHeader()).toHaveAttribute("aria-sort", "none");
+  });
+
+  it.each([
+    ["Modality", "agent_type"],
+    ["Source", "source"],
+    ["Versions", "latest_version"],
+    ["Tracing project", "observe_project"],
+    ["Used in", "environment_count"],
+    ["Last updated", "updated_at"],
+    ["Connected on", "created_at"],
+  ])("sorts %s by %s", async (header, ordering) => {
+    renderView();
+    await screen.findByText("Clinic receptionist");
+
+    fireEvent.click(screen.getByRole("columnheader", { name: header }));
+
+    await waitFor(() => expect(lastParams()).toMatchObject({ ordering }));
+  });
+
+  it("clears the picked agents when the sort changes", async () => {
+    renderView();
+    await screen.findByText("Clinic receptionist");
+    tickRow("Clinic receptionist");
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("columnheader", { name: "Agent name" }));
+
+    await waitFor(() => expect(screen.queryByText("1 selected")).toBeNull());
   });
 });

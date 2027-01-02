@@ -23,23 +23,23 @@ const timeList = [
 ];
 
 const switchIcon = () => (
-  <Iconify icon="solar:alt-arrow-down-linear" width={24} />
+  <Iconify icon="solar:alt-arrow-down-linear" width={22} />
 );
 
 const leftIcon = () => (
-  <Iconify icon="solar:alt-arrow-left-linear" width={24} />
+  <Iconify icon="solar:alt-arrow-left-linear" width={22} />
 );
 
 const rightIcon = () => (
-  <Iconify icon="solar:alt-arrow-right-linear" width={24} />
+  <Iconify icon="solar:alt-arrow-right-linear" width={22} />
 );
 
 const calendarIcon = () => (
-  <Iconify icon="solar:calendar-mark-bold-duotone" width={24} />
+  <Iconify icon="solar:calendar-mark-bold-duotone" width={22} />
 );
 
 const clockIcon = () => (
-  <Iconify icon="solar:clock-circle-outline" width={24} />
+  <Iconify icon="solar:clock-circle-outline" width={22} />
 );
 
 const desktopTypes = dateList.reduce((result, currentValue) => {

@@ -5,20 +5,28 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import { normalizeEvalResult } from "src/utils/evalResult";
 import {
   SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
   resolveSubGoalVerdict,
   subGoalKey,
-} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
-import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
-import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+} from "src/api/simulate-environments/subGoals";
+import { TRACE_COLUMNS } from "src/api/simulate-environments/traceColumns";
+import { ACTIVE_EXECUTION_STATUSES } from "src/api/simulate-environments/runLifecycle";
+import { formatTrialAttemptLabel } from "./liveRun.constants";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
 const to01 = (n) => (n == null ? null : n <= 1 ? n : n / 100);
+
+const DEFAULT_EVAL_PASS_THRESHOLD = 0.5;
 
 function matchingSubGoal(row, name, data, col) {
   return findMatchingSubGoal(row?.sub_goal_results, [name], {
@@ -72,9 +80,11 @@ function liveEvalCell(col, data, row) {
     // "pending", "succeeded", "failed", "timed_out" or "skipped" — lets an
     // unscored cell say why.
     status: String(data.status || "succeeded").toLowerCase(),
-    threshold: 0.5,
+    threshold: data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD,
+    passThreshold: data.pass_threshold,
     removed: data.removed === true,
     required: data.required === true,
+    optional: data.optional,
     // On a scenario row: how many trials passed, failed and were scored.
     trials: data.trials ?? null,
     ...(matchedGoal
@@ -94,6 +104,7 @@ function liveEvalCell(col, data, row) {
 // drawer's list-derived fallback (while `useCallDetail` is loading or errored)
 // can mark it too — same expression as `runDetail.js`'s `callEvalResult`.
 function storedEvalCell(col, data) {
+  const threshold = data.pass_threshold ?? DEFAULT_EVAL_PASS_THRESHOLD;
   const norm = normalizeEvalResult(
     data.value,
     data.type ?? col.eval_config?.output,
@@ -104,7 +115,7 @@ function storedEvalCell(col, data) {
   let label = null;
   if (norm.kind === "score") {
     score = to01(norm.score);
-    passed = score != null ? score >= 0.5 : null;
+    passed = score != null ? score >= threshold : null;
   } else if (norm.kind === "passfail") {
     passed = norm.pass;
     score = passed == null ? null : passed ? 1 : 0;
@@ -121,7 +132,7 @@ function storedEvalCell(col, data) {
     passed,
     label,
     reason: data.reason || "",
-    threshold: 0.5,
+    threshold,
     removed: data.removed === true,
   };
 }
@@ -143,7 +154,11 @@ function evalResultFor(row, col) {
  * @param {Array} evalColumns   The `column_order` entries of type "evaluation".
  * @returns {import("./runDetail").RunTask}
  */
-export function mapCallRow(row, evalColumns = []) {
+export function mapCallRow(
+  row,
+  evalColumns = [],
+  { liveViewEnabled = false } = {},
+) {
   const evalResults = evalColumns
     .map((col) => evalResultFor(row, col))
     .filter(Boolean);
@@ -153,11 +168,23 @@ export function mapCallRow(row, evalColumns = []) {
     outcome === "inconclusive" || outcome == null ? "unmeasured" : outcome;
 
   const trialIndex = row?.trial_index ?? null;
+  const rawAttemptNumber = row?.attempt_number;
+  const attemptNumber =
+    typeof rawAttemptNumber === "number" &&
+    Number.isInteger(rawAttemptNumber) &&
+    rawAttemptNumber >= 1
+      ? rawAttemptNumber
+      : null;
   const scenarioName =
-    row?.source_scenario_key ||
     row?.scenario ||
+    row?.source_scenario_key ||
     row?.customer_name ||
     "Untitled scenario";
+  const trialAttemptLabel = liveViewEnabled
+    ? formatTrialAttemptLabel(trialIndex, attemptNumber)
+    : trialIndex
+      ? `Trial ${trialIndex}`
+      : null;
   return {
     id: row?.id,
     goal: row?.goal || row?.scenario || "Untitled goal",
@@ -165,11 +192,11 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    // A scenario row (`rows=scenarios`) stands for every trial, so no trial
-    // number in its name.
+    // A scenario row (`rows=scenarios`) stands for every trial, so keep its
+    // name plain; show `Trial N` / `attempt M` only on call or trial rows.
     scenario:
-      trialIndex && !row?.scenario_result
-        ? `${scenarioName} · Trial ${trialIndex}`
+      trialAttemptLabel && !row?.scenario_result
+        ? `${scenarioName} · ${trialAttemptLabel}`
         : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
@@ -178,6 +205,7 @@ export function mapCallRow(row, evalColumns = []) {
     outcomeReason: row?.outcome_reason ?? null,
     requiredEvalsFailed: row?.required_evals_failed ?? [],
     trialIndex,
+    attemptNumber,
     // On a scenario row: the result across its trials, how many passed and
     // ran, each trial in order, and why it failed. Null on a call row.
     scenarioResult: row?.scenario_result ?? null,
@@ -223,6 +251,13 @@ export function mapCallRow(row, evalColumns = []) {
         : row?.duration != null
           ? Math.round(row.duration * 1000)
           : null,
+    // Background noise configuration used on a voice call (null on text or unset calls).
+    backgroundNoise: row?.background_noise ?? null,
+    backgroundNoiseLabel: row?.background_noise_label ?? null,
+    backgroundNoiseOn:
+      typeof row?.background_noise_on === "boolean"
+        ? row.background_noise_on
+        : null,
     // Routing hints for the call drawer.
     simulationCallType: row?.modality ?? row?.simulation_call_type ?? null,
     provider: row?.provider ?? null,
@@ -238,7 +273,7 @@ export function mapCallRow(row, evalColumns = []) {
  * @param {?Object} detail  A `GET /simulate/v3/call-executions/{id}/` payload.
  * @returns {?import("./runDetail").RunTask}
  */
-export function taskFromCallDetail(detail) {
+export function taskFromCallDetail(detail, options) {
   if (!detail) return null;
   const columns = new Map();
   (detail.evaluations ?? []).forEach((evaluation) =>
@@ -262,6 +297,7 @@ export function taskFromCallDetail(detail) {
       csat: detail.overall_score ?? null,
     },
     [...columns.values()],
+    options,
   );
 }
 
@@ -518,6 +554,8 @@ export function toScenarioRows(data) {
       ...(calls.get(firstId) ?? {}),
       ...Object.fromEntries(figures),
       id: firstId,
+      trial_index: null,
+      attempt_number: null,
       scenario_result: scenario.result,
       trials_passed: scenario.trials_passed,
       trials_run: scenario.trials_total,
@@ -555,11 +593,12 @@ export function toScenarioRows(data) {
  * one however the responses arrive.
  * @param {string} executionId
  * @param {Object} params
+ * @param {{ signal?: AbortSignal }} [options]
  */
-export function fetchRunCalls(executionId, params) {
+export function fetchRunCalls(executionId, params, { signal } = {}) {
   const requestedAt = Date.now();
   return axios
-    .get(endpoints.runResultsV3.calls(executionId), { params })
+    .get(endpoints.runResultsV3.calls(executionId), { params, signal })
     .then((response) => ({ ...toScenarioRows(response.data), requestedAt }));
 }
 
@@ -593,17 +632,84 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       // Only when asked, so a call-row key stays what it was.
       ...(unit ? [unit] : []),
     ],
-    queryFn: () =>
-      fetchRunCalls(executionId, {
-        page,
-        page_size: limit,
-        search,
-        filters: JSON.stringify(serverCallFilters(filters)),
-        ...(groupBy ? { group_by: groupBy } : {}),
-        ...(unit === "scenario" ? { rows: "scenarios" } : {}),
-      }),
+    queryFn: ({ signal } = {}) =>
+      fetchRunCalls(
+        executionId,
+        {
+          page,
+          page_size: limit,
+          search,
+          filters: JSON.stringify(serverCallFilters(filters)),
+          ...(groupBy ? { group_by: groupBy } : {}),
+          ...(unit === "scenario" ? { rows: "scenarios" } : {}),
+        },
+        { signal },
+      ),
     staleTime: 1000 * 60,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
   };
+}
+
+/**
+ * A run waiting for sandbox capacity moves up the queue when a run ahead of it
+ * leaves, and that push carries the other run's ids, never this one's. So while
+ * a cached snapshot of this run says it is waiting, any hosted job update may
+ * have moved it, and a mount reads it again instead of showing an old position.
+ */
+export function isWaitingForCapacity(snapshot) {
+  return snapshot?.execution?.capacity_queue?.state === "waiting_for_capacity";
+}
+
+/** Whether any cached read of this run says it is waiting for capacity. */
+export function cachedRunWaitsForCapacity(queryClient, executionId) {
+  return queryClient
+    .getQueriesData({ queryKey: ["simulation-run-results-v3", executionId] })
+    .some(([, snapshot]) => isWaitingForCapacity(snapshot));
+}
+
+/** The push events that can change a run: its own, or any job's while it waits for capacity. */
+export function runUpdateMatches(event, queryClient, executionId) {
+  if (
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+    event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB
+  ) {
+    return false;
+  }
+  if (event.test_execution_id === String(executionId)) return true;
+  return (
+    event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+    cachedRunWaitsForCapacity(queryClient, executionId)
+  );
+}
+
+/** Read a waiting run again on every mount: its queue position may have moved while it was off screen. */
+export const refetchWaitingRunOnMount = (q) =>
+  isWaitingForCapacity(q.state.data) ? "always" : true;
+
+export const LARGE_RUN_POLL_CALL_THRESHOLD = 200;
+export const LARGE_RUN_FALLBACK_POLL_MS = 12_000;
+
+function isActiveOrScoring(snapshot) {
+  return (
+    ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
+    snapshot?.summary?.scoring?.pending > 0
+  );
+}
+
+/**
+ * Larger active runs rescan more rows per poll, so back off their base polling
+ * cadence above LARGE_RUN_POLL_CALL_THRESHOLD while keeping smaller runs fast.
+ */
+export function runCallsPollBaseMs(snapshot, header) {
+  const total = Math.max(
+    Number(snapshot?.summary?.total ?? 0),
+    Number(header?.summary?.total ?? 0),
+    Number(snapshot?.count ?? 0),
+  );
+  return total >= LARGE_RUN_POLL_CALL_THRESHOLD
+    ? LARGE_RUN_FALLBACK_POLL_MS
+    : MIN_FALLBACK_POLL_MS;
 }
 
 /**
@@ -617,24 +723,54 @@ export function runCallsQueryOptions(executionId, opts = {}) {
  */
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
-  const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const {
+    enabled = true,
+    keepPrevious = false,
+    liveViewEnabled = false,
+    ...listOpts
+  } = opts;
+  const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
+  const queryOptions = runCallsQueryOptions(executionId, listOpts);
+  const isEnabled = !!executionId && enabled;
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) => runUpdateMatches(event, queryClient, executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", executionId],
+      });
+    },
+  });
   const query = useQuery({
-    ...runCallsQueryOptions(executionId, listOpts),
+    ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
+    refetchOnMount: refetchWaitingRunOnMount,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    // Clearing filters can restore a page older than the active run header.
+    refetchInterval: (q) => {
+      const page = q.state.data;
+      const header = wholeRun
+        ? queryClient.getQueryData(runSummaryKey(executionId))
+        : undefined;
+      const active =
+        isActiveOrScoring(page) ||
+        (header?.requestedAt != null &&
+          page?.requestedAt != null &&
+          header.requestedAt > page.requestedAt &&
+          isActiveOrScoring(header));
+      const baseMs = runCallsPollBaseMs(page, header);
+      // Polled with the socket up too: a call's own start, scoring closed by
+      // the server's sweep, and an Epoch's check run send no event.
+      if (connected && active) return baseMs;
+      return fallbackRefetchInterval(q, { active, baseMs });
+    },
   });
 
   const data = query.data;
   const { dataUpdatedAt, isPlaceholderData } = query;
-  const queryClient = useQueryClient();
-  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
     // A page kept on screen while the next loads answers the query before
     // this one, whose counts may not be the whole run's.
@@ -643,19 +779,42 @@ export function useRunCalls(executionId, opts = {}) {
     const key = runSummaryKey(executionId);
     const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt) {
+      // Clearing a filter within staleTime can restore an older cached
+      // unfiltered page that says completed while the header knows the run is
+      // still active or scoring; refetch that page so the header can settle.
+      if (
+        wholeRun &&
+        header.requestedAt > data.requestedAt &&
+        isActiveOrScoring(header) &&
+        !isActiveOrScoring(data)
+      ) {
+        queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
+      }
       return;
+    }
     if (!wholeRun) {
       // A search or filter counts only the calls it matches, so the header
       // reads the run itself. It reads again when this page saw what it
-      // hasn't: the run in another state, or calls still scoring.
+      // hasn't: the run in another state, or calls still scoring. Also
+      // invalidate any active whole-run table query in case the table owns the
+      // header cache (making the header's own query disabled).
       if (
         header &&
         (data.execution.status !== header.execution?.status ||
           (data.summary?.scoring?.pending > 0 &&
             !(header.summary?.scoring?.pending > 0)))
-      )
+      ) {
         queryClient.invalidateQueries({ queryKey: key });
+        queryClient.invalidateQueries({
+          queryKey: ["simulation-run-results-v3", executionId],
+          predicate: (q) =>
+            countsWholeRun({
+              search: q.queryKey[4],
+              filters: q.queryKey[5],
+            }),
+        });
+      }
       return;
     }
     queryClient.setQueryData(
@@ -676,6 +835,7 @@ export function useRunCalls(executionId, opts = {}) {
     executionId,
     isPlaceholderData,
     queryClient,
+    queryOptions.queryKey,
     wholeRun,
   ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
@@ -692,7 +852,9 @@ export function useRunCalls(executionId, opts = {}) {
         };
       }
       const evalColumns = data.evaluation_columns ?? [];
-      const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
+      const rows = (data.results ?? []).map((row) =>
+        mapCallRow(row, evalColumns, { liveViewEnabled }),
+      );
       const rowsById = new Map(rows.map((row) => [row.id, row]));
       // An actor group is named by the actor's key; the Actor filter's
       // facet carries its name, and "none" is a call with no actor.
@@ -718,7 +880,7 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data, listOpts.groupBy]);
+    }, [data, listOpts.groupBy, liveViewEnabled]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
   // Scenarios by result for the chips; null while the server counts calls.
   const scenarioStatusCounts = data?.scenario_status_counts ?? null;
@@ -742,5 +904,6 @@ export function useRunCalls(executionId, opts = {}) {
     // isLoading, a reload that shows the previous page's data is not this.
     isFirstLoad: !!executionId && query.isPending,
     error: query.error,
+    refetch: query.refetch,
   };
 }

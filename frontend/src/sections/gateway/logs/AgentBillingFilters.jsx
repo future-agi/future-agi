@@ -12,31 +12,17 @@ import {
 import {
   BILLING_MODES,
   ERROR_CLASSES,
+  NO_AGENT_IN_LOG,
   POLICY_VARIANTS,
   STEPS,
   isKnownValue,
   labelOf,
 } from "./explorerLabels";
-import { isGatewayPageHidden } from "../shell/page-status";
 
 // The filter panel's agent and billing fields (explorerFilters.js). The panel
 // owns the values; each field reports a patch of the keys it edits.
 
 const ERROR_CLASS_KEYS = Object.keys(ERROR_CLASSES);
-
-const Field = ({ label, children }) => (
-  <Box>
-    <Typography variant="subtitle2" gutterBottom>
-      {label}
-    </Typography>
-    {children}
-  </Box>
-);
-
-Field.propTypes = {
-  label: PropTypes.string.isRequired,
-  children: PropTypes.node.isRequired,
-};
 
 // A value from a shared URL that is not a known option is still listed, so
 // each field shows what is applied and Apply keeps it.
@@ -44,9 +30,10 @@ function ChoiceField({ label, options, value, onChange }) {
   const entries = Object.entries(options);
   if (value && !isKnownValue(options, value)) entries.push([value, value]);
   return (
-    <Field label={label}>
+    <Box>
       <TextField
         select
+        label={label}
         size="small"
         fullWidth
         value={value}
@@ -60,7 +47,7 @@ function ChoiceField({ label, options, value, onChange }) {
           </MenuItem>
         ))}
       </TextField>
-    </Field>
+    </Box>
   );
 }
 
@@ -82,7 +69,7 @@ function ManyField({
 }) {
   const listed = [...options, ...value.filter((v) => !options.includes(v))];
   return (
-    <Field label={label}>
+    <Box>
       <Autocomplete
         multiple
         disableCloseOnSelect
@@ -111,12 +98,13 @@ function ManyField({
         renderInput={(params) => (
           <TextField
             {...params}
+            label={label}
             placeholder={value.length ? "" : placeholder}
             helperText={helperText}
           />
         )}
       />
-    </Field>
+    </Box>
   );
 }
 
@@ -140,10 +128,9 @@ const OWN_KEY_ONLY = Object.fromEntries(
 );
 
 // `managedBilling` false: no managed call can be listed, so Managed is not
-// offered (a value already applied from the URL is still listed). The
-// Policy variant field is offered only while the Policies page is shown:
-// with no policies, no request differs by its variant. An applied variant
-// is kept on Apply.
+// offered (a value already applied from the URL is still listed). A policy
+// variant is the one that served the request: Candidate only while the org's
+// routing config runs a staged rollout, Stable otherwise.
 const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
   <>
     <ChoiceField
@@ -152,32 +139,32 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
       value={value.billingMode}
       onChange={(billingMode) => onChange({ billingMode })}
     />
-    {!isGatewayPageHidden("policies") && (
-      <ChoiceField
-        label="Policy variant"
-        options={POLICY_VARIANTS}
-        value={value.policyVariant}
-        onChange={(policyVariant) => onChange({ policyVariant })}
-      />
-    )}
-    <Field label="Run ID">
+    <ChoiceField
+      label="Policy variant"
+      options={POLICY_VARIANTS}
+      value={value.policyVariant}
+      onChange={(policyVariant) => onChange({ policyVariant })}
+    />
+    <Box>
       <TextField
+        label="Run ID"
         size="small"
         fullWidth
         placeholder="e.g., run_42"
         value={value.runId}
         onChange={(event) => onChange({ runId: event.target.value })}
       />
-    </Field>
-    <Field label="Agent ID">
+    </Box>
+    <Box>
       <TextField
+        label="Agent ID"
         size="small"
         fullWidth
         placeholder="e.g., planner"
         value={value.agentId}
         onChange={(event) => onChange({ agentId: event.target.value })}
       />
-    </Field>
+    </Box>
     <ManyField
       label="Step"
       options={STEPS}
@@ -195,6 +182,11 @@ const AgentBillingFilters = ({ value, onChange, managedBilling = true }) => (
       placeholder="Any error class"
       helperText="Requests with at least one attempt in a picked class"
     />
+    <Typography typography="s2" color="text.secondary">
+      Category, policy variant, agent, step and error class search the last 30
+      days unless you choose a start time or a run. Requests stored before these
+      details were recorded do not match. {NO_AGENT_IN_LOG}
+    </Typography>
   </>
 );
 

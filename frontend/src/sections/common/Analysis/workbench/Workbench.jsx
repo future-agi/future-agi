@@ -559,7 +559,7 @@ const Workbench = ({
       : [
           {
             label: "View rows",
-            icon: "mdi:table-eye",
+            icon: "solar:table-linear",
             onClick: () =>
               openRows(
                 pivot.rowTotals[g].rowIds,
@@ -570,7 +570,7 @@ const Workbench = ({
             ? [
                 {
                   label: "Test a fix on this slice…",
-                  icon: "mdi:sync",
+                  icon: "solar:restart-linear",
                   disabled: canEdit ? null : EDITORS_ONLY,
                   onClick: () =>
                     iterateSlice(
@@ -666,7 +666,7 @@ const Workbench = ({
           onClick={onClick}
           disabled={disabled}
         >
-          <Iconify icon={icon} width={18} />
+          <Iconify icon={icon} width={16} />
         </IconButton>
       </span>
     </CustomTooltip>
@@ -680,20 +680,20 @@ const Workbench = ({
         onApply={applyView}
       />
       <Stack direction="row" justifyContent="space-between">
-        {iconBtn("Copy link to this pivot", "mdi:link-variant", copyLink)}
+        {iconBtn("Copy link to this pivot", "solar:link-round-linear", copyLink)}
         {iconBtn(
           "Copy the table as Markdown",
-          "mdi:language-markdown-outline",
+          "solar:document-text-linear",
           copyMarkdown,
           !pivot && across !== "datasets",
         )}
         {iconBtn(
           "Export the table as CSV",
-          "mdi:file-delimited-outline",
+          "solar:file-text-linear",
           exportCsv,
           !table || across === "datasets",
         )}
-        {iconBtn("Reset to the default pivot", "mdi:restore", reset)}
+        {iconBtn("Reset to the default pivot", "solar:restart-linear", reset)}
       </Stack>
     </Stack>
   );
@@ -1192,7 +1192,9 @@ const Workbench = ({
                   size="small"
                   variant="outlined"
                   data-testid="by-dataset-focus"
-                  icon={<Iconify icon="mdi:swap-horizontal" width={16} />}
+                  icon={
+                    <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  }
                   label={`Showing ${focusRun.label}'s agent · switch to ${otherFocus.label}`}
                   onClick={() =>
                     patch({
@@ -1200,7 +1202,7 @@ const Workbench = ({
                       config: null,
                     })
                   }
-                  sx={{ typography: "s2", height: 28 }}
+                  sx={{ typography: "s2" }}
                 />
               </Stack>
             ) : null}

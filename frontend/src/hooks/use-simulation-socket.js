@@ -10,6 +10,7 @@ import {
   AUTH_REJECTED_CLOSE_CODE,
   MAX_AUTH_FAILURES,
   getCurrentAccessToken,
+  notifyAccountSwitchedClose,
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import logger from "src/utils/logger";
@@ -27,7 +28,8 @@ const backoffDelay = (attempt) =>
 /**
  * Opens a dedicated WebSocket to `ws/simulation-updates/` for the given
  * testId and invokes `onUpdate` whenever a `simulation_update` message
- * arrives.  Auto-reconnects on close with exponential back-off.
+ * arrives, and without data once a lost connection is back.  Auto-reconnects
+ * on close with exponential back-off.
  *
  * The access token never travels in the socket URL: a single-use ticket is
  * minted over authenticated POST before opening the socket. After a 4003
@@ -43,6 +45,8 @@ export const useSimulationSocket = (testId, onUpdate) => {
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const retriesRef = useRef(0);
+  // The test whose open connection was lost: its updates since may be missed.
+  const lostTestRef = useRef(null);
   const timerRef = useRef(null);
   // Track whether the hook is still mounted
   const mountedRef = useRef(true);
@@ -168,6 +172,10 @@ export const useSimulationSocket = (testId, onUpdate) => {
       // The server can accept the handshake and then close with a code, so
       // opening alone leaves the back-off as it is.
       openedAt = Date.now();
+      // Updates sent while there was no connection are not sent again.
+      const missed = lostTestRef.current === testId;
+      lostTestRef.current = null;
+      if (missed) onUpdateRef.current?.();
     };
 
     ws.onmessage = (event) => {
@@ -195,9 +203,11 @@ export const useSimulationSocket = (testId, onUpdate) => {
       if (socketRef.current !== ws) return;
       socketRef.current = null;
       if (!mountedRef.current) return;
+      if (openedAt !== null) lostTestRef.current = testId;
 
       // Auth-related errors: do NOT retry
       if ([4001, 4401, 4403, 1008].includes(event.code)) {
+        notifyAccountSwitchedClose(event);
         logger.warn("WebSocket auth/policy error:", event.code);
         return;
       }

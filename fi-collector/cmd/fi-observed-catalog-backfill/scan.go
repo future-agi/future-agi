@@ -40,7 +40,7 @@ func newSourceReader(origin, database, username, password string) (*sourceReader
 	if !identifier.MatchString(database) || username == "" {
 		return nil, errors.New("source database identifier and read-only username are required")
 	}
-	return &sourceReader{origin, database, username, password, &http.Client{
+	return &sourceReader{url: origin, database: database, username: username, password: password, client: &http.Client{
 		Timeout:       35 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil

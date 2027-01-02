@@ -28,7 +28,7 @@ const SearchModal = ({ peopleAssigned, onItemClick, isCheckable }) => {
       </StyledBox>
       <Typography
         color="text.secondary"
-        fontSize={12}
+        fontSize={11}
         fontWeight={600}
         padding={0.5}
         paddingTop={1}
@@ -72,7 +72,7 @@ const SearchModal = ({ peopleAssigned, onItemClick, isCheckable }) => {
               <Typography
                 onClick={onItemClick}
                 color="text.primary"
-                fontSize={12}
+                fontSize={11}
               >
                 {i.name}
               </Typography>

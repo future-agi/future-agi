@@ -97,6 +97,8 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   await expect(prefixInput).toHaveValue('/openai/v1', { timeout: UI_READY });
   await prefixInput.fill('');
   // A new prefix sends the stored key to a new path, so it is entered again.
+  // Edit shows the saved key read-only; "Update key" swaps in the input.
+  await dialog.getByRole('button', { name: 'Update key' }).click();
   await dialog.getByLabel(/^API key/).fill(`e2e-key-next-${suffix}`);
   const modelInput = dialog.getByLabel('Model ID');
   await modelInput.fill(manuallyAddedModel);

@@ -3,9 +3,7 @@ import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { palette } from "src/theme/palette";
-import {
-  setSkillTracesOverride,
-} from "src/sections/skills/runtime/skillTracesFlag";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 
 const {
   getMock,
@@ -27,6 +25,7 @@ const {
     setTraceDetailDrawerOpen: vi.fn(),
     setSpanDetailDrawerOpen: vi.fn(),
     setVisibleTraces: vi.fn(),
+    setVisibleSpanTraces: vi.fn(),
   },
 }));
 
@@ -159,11 +158,12 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
-import * as listCursorPagination from "../listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  resetPassiveListRefreshThrottle,
 } from "../../observeEvents";
 
 const listResponse = ({
@@ -319,6 +319,7 @@ describe("row click detail pin", () => {
     drawerStore.setTraceDetailDrawerOpen.mockClear();
     drawerStore.setSpanDetailDrawerOpen.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
   });
 
   it("opens trace detail pinned to the clicked row's project", () => {
@@ -336,6 +337,44 @@ describe("row click detail pin", () => {
       projectId: "project-b",
       filters: props.filters,
     });
+  });
+
+  it("asks once more for a trace page the server refused as unavailable", async () => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    const rows = [{ trace_id: "trace-1", project_id: "project-1" }];
+    getMock
+      .mockRejectedValueOnce({ statusCode: 503 })
+      .mockResolvedValueOnce(listResponse({ rows }));
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(2);
+    expect(params.success).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rowData: [expect.objectContaining({ trace_id: "trace-1" })],
+      }),
+    );
+    expect(params.fail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["any other failure", [500]],
+    ["a second refusal", [503, 503]],
+  ])("says at once that %s left the page unread", async (_, answers) => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    answers.forEach((statusCode) =>
+      getMock.mockRejectedValueOnce({ statusCode }),
+    );
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(answers.length);
+    expect(params.fail).toHaveBeenCalled();
+    expect(params.success).not.toHaveBeenCalled();
   });
 
   it("publishes each visible trace row with its project for prev/next", async () => {
@@ -420,6 +459,7 @@ describe("user page lists one id held by two projects (real AG Grid)", () => {
     traceGridSetState.mockClear();
     spanGridSetState.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
     drawerStore.traceDetailDrawerOpen = null;
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -1225,6 +1265,49 @@ describe.each([
     expect(api.selectAll).toHaveBeenCalledOnce();
   });
 
+  it("re-arms the first header checkbox click after observe-reset-selection clears page select-all", async () => {
+    const ref = React.createRef();
+    const props = baseProps();
+    const api = selectionApi();
+    render(renderGridSubject({ kind, ref, props, filters: props.filters }));
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    gridState.api = api;
+
+    act(() => {
+      gridState.props.onColumnHeaderClicked({
+        api,
+        column: { colId: "ag-Grid-SelectionColumn" },
+      });
+      gridState.props.onSelectionChanged({ api });
+    });
+    expect(api.selectAll).toHaveBeenCalledOnce();
+
+    storeSetState.mockClear();
+    act(() => {
+      window.dispatchEvent(new CustomEvent("observe-reset-selection"));
+    });
+    expect(api.deselectAll).toHaveBeenCalledOnce();
+    expect(api.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    expect(storeSetState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+
+    api.selectAll.mockClear();
+    api.deselectAll.mockClear();
+    act(() => {
+      gridState.props.onColumnHeaderClicked({
+        api,
+        column: { colId: "ag-Grid-SelectionColumn" },
+      });
+    });
+    expect(api.selectAll).toHaveBeenCalledOnce();
+    expect(api.deselectAll).not.toHaveBeenCalled();
+  });
+
   it("preserves selection while the same query advances its cursor", async () => {
     const rows = Array.from({ length: 25 }, (_, index) =>
       kind === "trace"
@@ -1467,6 +1550,80 @@ describe.each([
       rowCount: 1,
     });
     expect(resumedRound.api.refreshServerSide).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused search's checkpoint through idle, focus and tab-return refreshes", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+    expect(
+      screen.getByRole("button", { name: "Continue search" }),
+    ).toBeInTheDocument();
+
+    // The 5 s gap between passive refreshes must not be what stops them here.
+    resetPassiveListRefreshThrottle();
+    act(() => {
+      ["interval", "focus", "visibility"].forEach((reason) =>
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: { passive: true, target: "trace", reason },
+          }),
+        ),
+      );
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(pausedRound.api.refreshServerSide).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue search" }),
+    );
+    expect(pausedRound.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).toEqual(
+      expect.objectContaining({ cursor: "checkpoint-12" }),
+    );
+  });
+
+  it("starts a paused search over on an explicit reload", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { manual: true },
+        }),
+      );
+    });
+
+    expect(pausedRound.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).not.toHaveProperty("cursor");
   });
 
   it("retries the first page once as numbered against a strict legacy API", async () => {
@@ -2355,6 +2512,159 @@ describe("trace grid empty-state lifecycle", () => {
     gridState.api = null;
     gridState.props = null;
     resetMetricIds.mockReset();
+  });
+
+  const idleTick = { passive: true, target: "trace", reason: "interval" };
+  const refresh = (detail) =>
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, { detail }),
+      );
+    });
+
+  it("does not replay a slow cost search on idle ticks", async () => {
+    const cost = {
+      column_id: "cost",
+      filter_config: {
+        col_type: "SYSTEM_METRIC",
+        filter_type: "number",
+        filter_op: "greater_than",
+        filter_value: 0,
+      },
+    };
+    const lastPage = deferredCompletion();
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({ hasMore: true, nextCursor: "older", lowerBound: true }),
+      )
+      .mockReturnValueOnce(lastPage.promise);
+    const ref = React.createRef();
+    const props = baseProps();
+    const subject = (extraFilters) => (
+      <TraceGrid
+        ref={ref}
+        {...props}
+        projectId="project-1"
+        extraFilters={extraFilters}
+      />
+    );
+    const view = render(subject([cost]));
+    const params = makeParams();
+    gridState.api = params.api;
+    let pending;
+    act(() => {
+      pending = gridState.props.serverSideDatasource.getRows(params);
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    const { params: query, signal } = getMock.mock.calls[1][1];
+    expect(query.cursor).toBe("older");
+    expect(JSON.parse(query.filters)).toContainEqual(cost);
+
+    refresh(idleTick);
+    expect(signal.aborted).toBe(false);
+    expect(gridState.props.activeOverlay).toBeUndefined();
+    expect(params.api.refreshServerSide).not.toHaveBeenCalled();
+    await act(async () => {
+      lastPage.resolve(listResponse());
+      await pending;
+    });
+    expect(params.success).toHaveBeenCalledWith({ rowData: [], rowCount: 0 });
+    refresh(idleTick);
+    refresh(idleTick);
+    expect(params.api.refreshServerSide).not.toHaveBeenCalled();
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    refresh({ manual: true });
+    expect(params.api.refreshServerSide).toHaveBeenCalledOnce();
+    // Change the filter before the queued reload has requested a block.
+    const unfiltered = deferredCompletion();
+    getMock.mockReturnValueOnce(unfiltered.promise);
+    view.rerender(subject([]));
+    expect(gridState.props.activeOverlay).toBeUndefined();
+    act(() => {
+      pending = gridState.props.serverSideDatasource.getRows(params);
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(3));
+    expect(gridState.props.loading).toBe(true);
+    await act(async () => {
+      unfiltered.resolve(listResponse());
+      await pending;
+    });
+    refresh(idleTick);
+    expect(params.api.refreshServerSide).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["idle refresh", idleTick],
+    ["automatic refresh", {}],
+    ["manual reload", { manual: true }],
+  ])("keeps the empty result visible during %s", async (_, detail) => {
+    const next = deferredCompletion();
+    getMock
+      .mockResolvedValueOnce(listResponse())
+      .mockReturnValueOnce(next.promise);
+    renderGrid("trace");
+    // Stand in for the loading row AG Grid draws on the first read and
+    // recreates when refreshing a zero-row store.
+    const stub = document.createElement("div");
+    stub.className = "ag-row-loading";
+    screen.getByTestId("list-grid").appendChild(stub);
+    expect(stub).toBeVisible();
+    const params = makeParams();
+    await getRows(params);
+    expect(gridState.props.activeOverlay).toBe("agNoRowsOverlay");
+
+    refresh(detail);
+    expect(params.api.refreshServerSide).toHaveBeenCalledWith({ purge: false });
+    expect(stub).not.toBeVisible();
+    expect(gridState.props.activeOverlay).toBe("agNoRowsOverlay");
+    const source = gridState.props.serverSideDatasource;
+    const duplicate = { ...params, success: vi.fn() };
+    let pending;
+    act(() => {
+      pending = Promise.all([
+        source.getRows(params),
+        source.getRows(duplicate),
+      ]);
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+    expect(gridState.props.loading).toBe(false);
+    expect(gridState.props.activeOverlay).toBe("agNoRowsOverlay");
+    expect(gridState.props.noRowsOverlayComponent()).toBe("No traces found");
+    expect(stub).not.toBeVisible();
+    stub.remove();
+
+    const row = { trace_id: "new", project_id: "project-1" };
+    await act(async () => {
+      next.resolve(listResponse({ rows: [row] }));
+      await pending;
+    });
+    expect(duplicate.success).toHaveBeenCalledWith({
+      rowData: [row],
+      rowCount: 1,
+    });
+    expect(gridState.props.activeOverlay).toBeUndefined();
+    expect(gridState.props.loading).toBe(false);
+  });
+
+  it("releases the empty overlay when the refresh is incomplete", async () => {
+    const incomplete = listResponse();
+    Object.assign(incomplete.data.result.metadata, {
+      query_complete: false,
+      query_status: "degraded",
+    });
+    getMock
+      .mockResolvedValueOnce(listResponse())
+      .mockResolvedValueOnce(incomplete);
+    renderGrid("trace");
+    const params = makeParams();
+    await getRows(params);
+    expect(gridState.props.activeOverlay).toBe("agNoRowsOverlay");
+
+    refresh(idleTick);
+    await getRows(params);
+    expect(gridState.props.activeOverlay).toBeUndefined();
+    expect(gridState.props.noRowsOverlayComponent()).toMatch(/try again/i);
   });
 
   it("does not publish a false empty state while the first exact read is pending", async () => {

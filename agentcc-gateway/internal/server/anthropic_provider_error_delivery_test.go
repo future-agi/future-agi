@@ -24,7 +24,7 @@ type errorHandshakeTranslator struct {
 	ready <-chan struct{}
 }
 
-func (t errorHandshakeTranslator) StreamEventsFromCanonical(ctx context.Context, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
+func (t errorHandshakeTranslator) StreamEventsFromCanonical(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error) {
 	events := make(chan []byte)
 	errs := make(chan error, 1)
 	go func() {
@@ -35,7 +35,7 @@ func (t errorHandshakeTranslator) StreamEventsFromCanonical(ctx context.Context,
 		case <-ctx.Done():
 			return
 		}
-		translated, failures := t.InboundTranslator.StreamEventsFromCanonical(ctx, chunks)
+		translated, failures := t.InboundTranslator.StreamEventsFromCanonical(ctx, rc, chunks)
 		for event := range translated {
 			select {
 			case events <- event:

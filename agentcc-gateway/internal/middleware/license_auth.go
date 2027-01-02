@@ -28,6 +28,11 @@ import (
 type licenseAuthContextKey struct{}
 type licenseClaimsContextKey struct{}
 
+// withLicenseClaims returns ctx for a request of the license claims.
+func withLicenseClaims(ctx context.Context, claims *licenseClaims) context.Context {
+	return withProviderCaller(context.WithValue(ctx, licenseClaimsContextKey{}, claims))
+}
+
 type licenseClaims struct {
 	Type                 string   `json:"typ"`
 	Issuer               string   `json:"iss"`
@@ -48,10 +53,6 @@ type licenseClaims struct {
 type jwtHeader struct {
 	Algorithm string `json:"alg"`
 	KeyID     string `json:"kid"`
-}
-
-type modelRequest struct {
-	Model string `json:"model"`
 }
 
 func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, keyAuthEnabled ...bool) func(http.Handler) http.Handler {
@@ -77,7 +78,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				return
 			}
 			if len(keys) == 0 {
-				models.WriteError(w, models.ErrServiceUnavailable("license verification unavailable"))
+				writeKeyError(w, r, models.ErrServiceUnavailable("license verification unavailable"))
 				return
 			}
 
@@ -100,7 +101,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			}
 			if rawToken == "" {
 				if isManagedEndpoint(r) {
-					models.WriteError(w, models.ErrUnauthorized("Missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -112,7 +113,7 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 			// the pipeline auth plugin.
 			if !looksLikeJWT(rawToken) {
 				if isManagedEndpoint(r) && !allowNonJWT {
-					models.WriteError(w, models.ErrUnauthorized("Invalid or missing managed service token"))
+					writeKeyError(w, r, models.ErrUnauthorized("Invalid or missing managed service token"))
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -121,28 +122,42 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 
 			claims, err := verifyLicenseToken(rawToken, keys, cfg)
 			if err != nil {
-				models.WriteError(w, models.ErrUnauthorized("Invalid managed service token"))
+				writeKeyError(w, r, models.ErrUnauthorized("Invalid managed service token"))
 				return
 			}
 
 			if err := authorizeManagedRequest(r, claims); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
+				writeKeyError(w, r, models.ErrForbidden(err.Error()))
 				return
 			}
 
-			if err := authorizeRuntimeState(claims, cfg, store); err != nil {
-				models.WriteError(w, err)
+			resv, apiErr := authorizeRuntimeState(claims, cfg, store)
+			if apiErr != nil {
+				writeKeyError(w, r, apiErr)
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), licenseAuthContextKey{}, true)
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			settled := false
+			defer func() {
+				if resv != nil && !settled && store != nil {
+					if err := store.ReleaseMonthlyUsage(resv); err != nil {
+						slog.Warn("license_usage_release_failed",
+							"license_id", claims.LicenseID,
+							"err", err.Error(),
+						)
+					}
+				}
+			}()
+
+			ctx := context.WithValue(WithBodyAlreadyRead(r.Context()), licenseAuthContextKey{}, true)
+			ctx = withLicenseClaims(ctx, claims)
 
 			meter := &usageMeterResponseWriter{ResponseWriter: w}
 			next.ServeHTTP(meter, r.WithContext(ctx))
 
-			if store != nil && cfg.MonthlyUsageLimit > 0 && meter.status >= 200 && meter.status < 300 {
-				if err := store.IncrMonthlyUsage(claims.LicenseID); err != nil {
+			if resv != nil && store != nil && meter.status >= 200 && meter.status < 300 {
+				settled = true
+				if err := store.SettleMonthlyUsage(resv); err != nil {
 					slog.Warn("license_usage_charge_failed",
 						"license_id", claims.LicenseID,
 						"err", err.Error(),
@@ -159,57 +174,61 @@ func isManagedEndpoint(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions"
 }
 
-func authorizeRuntimeState(claims *licenseClaims, cfg config.LicenseAuthConfig, store *redisstate.LicenseStore) *models.APIError {
+const monthlyUsageReservationTTL = 5 * time.Minute
+
+func authorizeRuntimeState(claims *licenseClaims, cfg config.LicenseAuthConfig, store *redisstate.LicenseStore) (*redisstate.MonthlyUsageReservation, *models.APIError) {
 	if !cfg.RuntimeStateRequired && cfg.RateLimitRPM <= 0 && cfg.MonthlyUsageLimit <= 0 {
-		return nil
+		return nil, nil
 	}
 	if store == nil {
-		return models.ErrServiceUnavailable("license runtime state unavailable")
+		return nil, models.ErrServiceUnavailable("license runtime state unavailable")
 	}
 
 	if cfg.RuntimeStateRequired {
 		grantActive, err := store.GrantActive(claims.LicenseID, claims.AuthorizationVersion)
 		if err != nil {
-			return models.ErrServiceUnavailable("license runtime state unavailable")
+			return nil, models.ErrServiceUnavailable("license runtime state unavailable")
 		}
 		if !grantActive {
-			return models.ErrForbidden("license grant is not active")
+			return nil, models.ErrForbidden("license grant is not active")
 		}
 
 		sessionActive, err := store.SessionActive(claims.JTI)
 		if err != nil {
-			return models.ErrServiceUnavailable("license runtime state unavailable")
+			return nil, models.ErrServiceUnavailable("license runtime state unavailable")
 		}
 		if !sessionActive {
-			return models.ErrForbidden("license session is not active")
+			return nil, models.ErrForbidden("license session is not active")
 		}
 
 		instanceActive, err := store.InstanceActive(claims.LicenseID, claims.InstanceID)
 		if err != nil {
-			return models.ErrServiceUnavailable("license runtime state unavailable")
+			return nil, models.ErrServiceUnavailable("license runtime state unavailable")
 		}
 		if !instanceActive {
-			return models.ErrForbidden("license instance is not active")
+			return nil, models.ErrForbidden("license instance is not active")
 		}
 	}
 
 	if allowed, resetSeconds, err := store.AllowRate(claims.LicenseID, cfg.RateLimitRPM); err != nil {
-		return models.ErrServiceUnavailable("license rate state unavailable")
+		return nil, models.ErrServiceUnavailable("license rate state unavailable")
 	} else if !allowed {
 		// Tell the caller when the window reopens, so its one retry is not
 		// spent inside the window that refused it.
 		apiErr := models.ErrTooManyRequests("license rate limit exceeded")
 		apiErr.RetryAfter = strconv.Itoa(resetSeconds)
-		return apiErr
+		return nil, apiErr
 	}
 
-	if allowed, err := store.PeekMonthlyUsage(claims.LicenseID, cfg.MonthlyUsageLimit); err != nil {
-		return models.ErrServiceUnavailable("license usage state unavailable")
-	} else if !allowed {
-		return models.ErrForbidden("license usage limit exceeded")
+	resv, allowed, err := store.ReserveMonthlyUsage(claims.LicenseID, cfg.MonthlyUsageLimit, monthlyUsageReservationTTL)
+	if err != nil {
+		return nil, models.ErrServiceUnavailable("license usage state unavailable")
+	}
+	if !allowed {
+		return nil, models.ErrForbidden("license usage limit exceeded")
 	}
 
-	return nil
+	return resv, nil
 }
 
 type usageMeterResponseWriter struct {
@@ -241,9 +260,11 @@ func (w *usageMeterResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (w *usageMeterResponseWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	_ = w.FlushError()
+}
+
+func (w *usageMeterResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func IsLicenseAuthorized(ctx context.Context) bool {
@@ -408,6 +429,11 @@ func authorizeManagedRequest(r *http.Request, claims *licenseClaims) error {
 
 const maxLicenseAuthBodyBytes = 50 << 20 // 50 MiB cap to prevent unbounded memory read before router limits
 
+// readRequestModel is the model the chat handler will read from r's body, which
+// it leaves in place. That handler takes only the exact key "model", while
+// encoding/json fills a struct field from the key in any letter case: a body
+// with both would pass here as one model and be served as the other. So a key
+// that differs from "model" only in case is refused.
 func readRequestModel(r *http.Request) (string, error) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxLicenseAuthBodyBytes+1))
 	if err != nil {
@@ -418,14 +444,25 @@ func readRequestModel(r *http.Request) (string, error) {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 
-	var req modelRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
 		return "", err
 	}
-	if req.Model == "" {
+	for key := range fields {
+		if key != "model" && strings.EqualFold(key, "model") {
+			return "", errors.New(`the model must be named by the key "model", in lower case`)
+		}
+	}
+	var model string
+	if raw, ok := fields["model"]; ok {
+		if err := json.Unmarshal(raw, &model); err != nil {
+			return "", err
+		}
+	}
+	if model == "" {
 		return "", errors.New("model is required")
 	}
-	return req.Model, nil
+	return model, nil
 }
 
 func serviceForModel(model string) string {

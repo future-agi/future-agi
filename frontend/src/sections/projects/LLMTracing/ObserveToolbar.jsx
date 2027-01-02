@@ -2,13 +2,16 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
+import { useIsObserveViewer } from "../utils/observeAccess";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Badge,
   Box,
@@ -35,21 +38,37 @@ import DisplayPanel from "./DisplayPanel";
 import TraceFilterPanel from "./TraceFilterPanel";
 import InputOutputSearch from "./InputOutputSearch.jsx";
 import { isInputOutputSearchFilter } from "./inputOutputSearch";
+import { isScoreFilter } from "./scoreFilter";
 import BulkActionsBar from "./BulkActionsBar";
+import BulkExportButton from "./BulkExportButton";
+import CustomTooltip from "src/components/tooltip";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
 import { unitMeta } from "./InstantEval/instantEvalUnits";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
-import { pillSx } from "./toolbarStyles";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
+import { pillIconSx, pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { observePresetDateFilter } from "../timeWindowPresets";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 import {
   apiFiltersToPanelRows,
   filterPanelSettings,
   panelRowsToApiFilters,
   TIMESTAMP_FILTER_FIELD,
 } from "../observeFilterConfig";
+
+// Filters the panel has no row for: the search box edits one, and a score
+// filter (from the Annotation scores page) is read and removed as a chip.
+const hasNoPanelRow = (filter) =>
+  isInputOutputSearchFilter(filter) || isScoreFilter(filter);
 
 const DATE_OPTIONS = [
   { key: "Today", label: "Today" },
@@ -89,10 +108,13 @@ const phoneSearchTheme = (theme) => {
 
 const PHONE_PILL = { height: 32 };
 
-function PhoneEvaluationAction({ title, detail, feature, onClick }) {
+function PhoneEvaluationAction({ title, detail, feature, onClick, to }) {
   const denied = useFeatureDenied(feature);
   return (
-    <ListItemButton onClick={onClick}>
+    <ListItemButton
+      {...(to ? { component: RouterLink, to } : {})}
+      onClick={onClick}
+    >
       <ListItemText
         primary={
           <>
@@ -111,7 +133,21 @@ PhoneEvaluationAction.propTypes = {
   detail: PropTypes.string.isRequired,
   feature: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
+  to: PropTypes.string,
 };
+
+// Only the server's explicit "no" takes the export away. While its answer is
+// loading or could not be read, a refused export request shows the reason.
+function ObserveExport(props) {
+  const { allowed, isKnown, reason } = useFeatureAllowed(
+    CAPABILITY.OBSERVE_EXPORTS,
+  );
+  const unavailableReason =
+    isKnown && !allowed
+      ? reason || "This installation cannot store private export files."
+      : undefined;
+  return <BulkExportButton {...props} unavailableReason={unavailableReason} />;
+}
 
 // Views whose rows Instant eval can ask about (traces mode covers the Spans
 // tab too). Insights runs on all of them but spans.
@@ -125,18 +161,28 @@ const SPAN_TOGGLE_OPTIONS = [
   { key: "span", label: "Spans" },
 ];
 
-// The toolbar pill's type and height; the group draws the joined borders.
+// One pill of two halves, with the toolbar pill's border, type and height.
+const spanToggleGroupSx = {
+  height: 26,
+  p: 0,
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: "4px",
+  overflow: "hidden",
+  bgcolor: "background.paper",
+};
 const spanToggleSx = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   fontFamily: "'IBM Plex Sans', sans-serif",
-  height: 26,
+  height: 24,
   px: 1,
   py: 0,
   color: "text.primary",
   bgcolor: "background.paper",
-  borderColor: "divider",
+  border: 0,
+  borderRadius: 0,
   "&:hover": { bgcolor: "background.neutral" },
   "&.Mui-selected, &.Mui-selected:hover": {
     bgcolor: "action.selected",
@@ -169,12 +215,17 @@ const ObserveToolbar = ({
   inputOutputSearchTarget = "primary",
   onInputOutputSearchChange,
   // Filter
+  // `{from, to}` of the list the filter panel edits; its Skills pickers read
+  // values for that range.
+  skillPickerWindow: skillValueRange,
   hasActiveFilter,
   // How many filters are applied, when the caller knows; the phone Filter
   // icon shows it.
   activeFilterCount,
-  canSaveView,
+  canSaveView: canSaveViewProp,
   onSaveView,
+  saveViewLabel = "Save view",
+  isSavingView = false,
   isFilterOpen,
   onFilterToggle,
   onApplyExtraFilters,
@@ -210,15 +261,15 @@ const ObserveToolbar = ({
   onToggleErrors,
   showNonAnnotated,
   onToggleNonAnnotated,
-  // Trace list "Bookmarked" filter (traces tab only: the caller passes the
-  // handler only there).
+  // Filter traces and their spans by the parent trace's bookmark.
   bookmarkedOnly = false,
   onToggleBookmarked,
   // Group
   groupBy,
   hiddenGroupByOptions,
   onGroupByChange,
-  // Grid
+  // Grid: the rows in view, when known (Evaluate's Ask tip names them).
+  rowCount,
   // Compare
   onCompareToggle,
   isCompareActive,
@@ -247,6 +298,7 @@ const ObserveToolbar = ({
   // The action's label, for a caller whose action saves without sharing;
   // DisplayPanel says "Share with project" otherwise.
   setDefaultLabel,
+  onSaveAsNewView,
   // External filter anchor (compare mode)
   externalFilterAnchor,
   // Compare mode: which graph's filter is being edited
@@ -258,9 +310,29 @@ const ObserveToolbar = ({
   onAddEvals,
   onInstantEval,
   onInsights,
+  onScoreAnalytics,
+  // Bulk export configuration (projectId, rowType, filters, attributeKeys, bookmarkedOnly)
+  bulkExport,
   // Spans view — swaps "Trace Name" filter label to "Span Name"
   isSpansView = false,
+  // A view's own actions at the end of the row, after Evaluate (Users'
+  // Open Topics), so they sit in the toolbar rather than a row of their own.
+  endActions = null,
 }) => {
+  // A Viewer reads every list; the server refuses them the writes offered
+  // here: saving or sharing a view, and an evaluation task.
+  const viewsOnly = useIsObserveViewer();
+  const canStartRuns = useCanStartRuns();
+  const isViewer = viewsOnly || !canStartRuns;
+  const canSaveView = Boolean(canSaveViewProp) && !isViewer;
+  const addEvalsDisabledReason = isViewer
+    ? viewerCant("add evaluators")
+    : isSpansView && bookmarkedOnly && !isSimulator
+      ? "Turn off Bookmarked to add evaluators. Saved tasks cannot filter by bookmark."
+      : undefined;
+  const bookmarkHint = isSpansView
+    ? "Show spans from the 5,000 most recently bookmarked traces"
+    : "Show bookmarked traces only";
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they
@@ -278,6 +350,13 @@ const ObserveToolbar = ({
   // the same way.
   const canAsk = ASK_MODES.has(mode) && !isGraphCompareActive && !isSimulator;
   const askUnit = mode === "traces" && isSpansView ? "spans" : mode;
+  // With the Insights hub and Topics on, Evaluate also leads to the
+  // project's Topics, which sorts every unit on its own (voice calls too).
+  const topicsOn = useTopicsTabEnabled();
+  const topicsHref =
+    topicsOn && observeId && ASK_MODES.has(mode)
+      ? hubPath(observeId, HUB_TABS.TOPICS)
+      : undefined;
   // Trace / Spans shows where Display's "Group traces by" switches this list
   // between traces and spans: a traces toolbar with a grouping handler that
   // offers both. Sessions and Users group by navigating to another view.
@@ -289,6 +368,8 @@ const ObserveToolbar = ({
     );
   const [searchReset, setSearchReset] = useState(0);
   const [displayAnchor, setDisplayAnchor] = useState(null);
+  const [exportAnchor, setExportAnchor] = useState(null);
+  const showBulkExport = Boolean(bulkExport?.projectId);
   // On a phone Bookmarked and Display sit in one "More" menu, so the
   // toolbar keeps Trace/Spans, search, date, Filter and Evaluate in two
   // lines. From sm up they stay buttons.
@@ -314,6 +395,7 @@ const ObserveToolbar = ({
   useEffect(() => {
     setMoreAnchor(null);
     setDisplayAnchor(null);
+    setExportAnchor(null);
     setSheetOpen(false);
     setDateAnchor(null);
     setCustomDateOpen(false);
@@ -364,7 +446,7 @@ const ObserveToolbar = ({
   const graphPanelFilters = useMemo(
     () =>
       apiFiltersToPanelRows(
-        graphFilters?.filter((filter) => !isInputOutputSearchFilter(filter)),
+        graphFilters?.filter((filter) => !hasNoPanelRow(filter)),
       ),
     [graphFilters],
   );
@@ -383,7 +465,8 @@ const ObserveToolbar = ({
 
   // Find the portal target in the tab bar
   const [portalTarget, setPortalTarget] = useState(null);
-  useEffect(() => {
+  // Before the first paint: the bar would stand in the page and then jump.
+  useLayoutEffect(() => {
     // Wait for the tab bar to render the slot
     const el = document.getElementById("observe-toolbar-slot");
     if (el) setPortalTarget(el);
@@ -450,6 +533,7 @@ const ObserveToolbar = ({
         if (key && key !== groupBy) onGroupByChange(key);
       }}
       aria-label="Group traces by"
+      sx={spanToggleGroupSx}
     >
       {SPAN_TOGGLE_OPTIONS.map((option) => (
         <ToggleButton key={option.key} value={option.key} sx={spanToggleSx}>
@@ -504,10 +588,10 @@ const ObserveToolbar = ({
         ref={dateButtonRef}
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
+        startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
         endIcon={
           isPhone ? undefined : (
-            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={13} />
           )
         }
         aria-label={isPhone ? dateLabel : undefined}
@@ -551,7 +635,10 @@ const ObserveToolbar = ({
   };
   const meta = unitMeta(askUnit);
   const hasEvaluateActions = Boolean(
-    (canAsk && (onInstantEval || (!isSpansView && onInsights))) || onAddEvals,
+    (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
+      onAddEvals ||
+      onScoreAnalytics ||
+      topicsHref,
   );
   const phoneSheet = (
     <ClosableDialog
@@ -574,13 +661,6 @@ const ObserveToolbar = ({
       <DialogTitle id={sheetTitleId} sx={{ pr: 7 }}>
         Trace list options
       </DialogTitle>
-      <IconButton
-        aria-label="Close trace list options"
-        onClick={closeSheet}
-        sx={{ position: "absolute", top: 12, right: 12 }}
-      >
-        <Iconify icon="solar:close-linear" width={20} />
-      </IconButton>
       <DialogContent dividers sx={{ px: 2 }}>
         {dateLabel && !isGraphCompareActive && (
           <Stack gap={0.75} mb={1.5}>
@@ -647,13 +727,10 @@ const ObserveToolbar = ({
                   icon={
                     bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
                   }
-                  width={16}
+                  width={14}
                 />
               </ListItemIcon>
-              <ListItemText
-                primary="Bookmarked"
-                secondary="Show bookmarked traces only"
-              />
+              <ListItemText primary="Bookmarked" secondary={bookmarkHint} />
             </ListItemButton>
           )}
           <ListItemButton
@@ -663,13 +740,29 @@ const ObserveToolbar = ({
             )}
           >
             <ListItemIcon>
-              <Iconify icon="solar:tuning-2-linear" width={16} />
+              <Iconify icon="solar:tuning-2-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Display"
               secondary="Columns, row height, chart type and compare"
             />
           </ListItemButton>
+          {showBulkExport && (
+            <ListItemButton
+              aria-label="Export"
+              onClick={actFromSheet(() =>
+                setExportAnchor(moreButtonRef.current),
+              )}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                primary="Export"
+                secondary="Export rows or manage export schedules"
+              />
+            </ListItemButton>
+          )}
         </Box>
         {hasEvaluateActions && (
           <Box role="group" aria-label="Evaluate">
@@ -697,12 +790,37 @@ const ObserveToolbar = ({
               />
             )}
             {onAddEvals && (
-              <ListItemButton onClick={actFromSheet(onAddEvals)}>
+              <ListItemButton
+                disabled={Boolean(addEvalsDisabledReason)}
+                onClick={actFromSheet(onAddEvals)}
+              >
                 <ListItemText
                   primary="Add evaluators"
-                  secondary="Run saved evaluators on this view, once or continuously."
+                  secondary={
+                    addEvalsDisabledReason ||
+                    "Run saved evaluators on this view, once or continuously."
+                  }
                 />
               </ListItemButton>
+            )}
+            {onScoreAnalytics && (
+              <ListItemButton onClick={actFromSheet(onScoreAnalytics)}>
+                <ListItemText
+                  primary="Annotation scores"
+                  secondary="What people, end users and the API scored here."
+                />
+              </ListItemButton>
+            )}
+            {/* As the desktop Evaluate menu: the project's Topics, which
+                sorts every unit on its own. */}
+            {topicsHref && (
+              <PhoneEvaluationAction
+                title="Sort into topics"
+                detail={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
+                feature={CAPABILITY.INSIGHTS}
+                to={topicsHref}
+                onClick={closeSheet}
+              />
             )}
           </Box>
         )}
@@ -710,10 +828,11 @@ const ObserveToolbar = ({
     </ClosableDialog>
   );
 
-  // The controls wrap onto more lines inside the width the toolbar gets
-  // (under the tabs on a narrow laptop, a phone) instead of running past the
-  // screen edge. From md the toolbar sits at the right of its row, so a
-  // wrapped line stays right-aligned under the line above it.
+  // Beside the tabs the toolbar stands at the right of their line. Where it
+  // has a line of its own under them, it fills that line: the search and
+  // Trace / Spans at its start, the rest at its end. Narrower still, the
+  // controls wrap instead of running past the screen edge; from md a wrapped
+  // line stays right-aligned under the line above it.
   const toolbarContent = (
     <Stack
       direction="row"
@@ -724,7 +843,7 @@ const ObserveToolbar = ({
         justifyContent: { md: "flex-end" },
         minWidth: 0,
         maxWidth: "100%",
-        ...(isPhone && { width: "100%" }),
+        ...((isPhone || !inline) && { width: "100%" }),
       }}
     >
       {isPhone ? (
@@ -748,7 +867,12 @@ const ObserveToolbar = ({
           {searchControls}
         </Box>
       ) : (
-        searchControls
+        // The search first: it keeps this Trace apart from the Trace tab.
+        <>
+          {search}
+          {spanToggle}
+          {(search || spanToggle) && <Box sx={{ flex: "1 1 0", ml: -1 }} />}
+        </>
       )}
 
       {!oneRowTraceToolbar && dateControl}
@@ -788,10 +912,10 @@ const ObserveToolbar = ({
             >
               {hasActiveFilter && !(filterCount > 0) ? (
                 <Badge variant="dot" color="error" overlap="circular">
-                  <Iconify icon="solar:filter-linear" width={16} />
+                  <Iconify icon="solar:filter-linear" width={14} />
                 </Badge>
               ) : (
-                <Iconify icon="solar:filter-linear" width={16} />
+                <Iconify icon="solar:filter-linear" width={14} />
               )}
               {filterCount > 0 && (
                 <Typography
@@ -813,10 +937,10 @@ const ObserveToolbar = ({
               startIcon={
                 hasActiveFilter ? (
                   <Badge variant="dot" color="error" overlap="circular">
-                    <Iconify icon="solar:filter-linear" width={16} />
+                    <Iconify icon="solar:filter-linear" width={14} />
                   </Badge>
                 ) : (
-                  <Iconify icon="solar:filter-linear" width={16} />
+                  <Iconify icon="solar:filter-linear" width={14} />
                 )
               }
               onClick={onFilterToggle}
@@ -831,39 +955,52 @@ const ObserveToolbar = ({
 
           {/* Bookmarked — show only bookmarked traces */}
           {showBookmarked && !isPhone && (
-            <Button
-              variant="outlined"
+            <CustomTooltip
+              show
+              title={isSpansView ? bookmarkHint : "Bookmarked"}
+              placement="bottom"
+              arrow
               size="small"
-              aria-pressed={Boolean(bookmarkedOnly)}
-              startIcon={
+              type="black"
+            >
+              <Button
+                variant="outlined"
+                size="small"
+                aria-label="Bookmarked"
+                aria-pressed={Boolean(bookmarkedOnly)}
+                onClick={onToggleBookmarked}
+                sx={{
+                  ...pillIconSx,
+                  bgcolor: bookmarkedOnly
+                    ? "action.selected"
+                    : "background.paper",
+                }}
+              >
                 <Iconify
                   icon={
                     bookmarkedOnly ? "solar:star-bold" : "solar:star-linear"
                   }
-                  width={16}
+                  width={14}
                   sx={bookmarkedOnly ? { color: "warning.main" } : undefined}
                 />
-              }
-              onClick={onToggleBookmarked}
-              sx={{
-                ...pillSx,
-                bgcolor: bookmarkedOnly
-                  ? "action.selected"
-                  : "background.paper",
-              }}
-            >
-              Bookmarked
-            </Button>
+              </Button>
+            </CustomTooltip>
           )}
 
           {/* Save view — updates the currently-active saved view in place
               when its state has diverged from the saved baseline. The "+"
               button in the tab bar handles save-as-new. */}
+          {canSaveView && !isPhone && saveViewLabel === "Save view" && (
+            <Typography variant="caption" color="text.secondary">
+              Unsaved changes
+            </Typography>
+          )}
           {canSaveView && !isPhone && (
             <Button
+              disabled={isSavingView}
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:diskette-linear" width={16} />}
+              startIcon={<Iconify icon="solar:diskette-linear" width={14} />}
               onClick={saveView}
               sx={{
                 ...pillSx,
@@ -876,7 +1013,7 @@ const ObserveToolbar = ({
                 },
               }}
             >
-              Save view
+              {isSavingView ? "Saving…" : saveViewLabel}
             </Button>
           )}
 
@@ -885,7 +1022,7 @@ const ObserveToolbar = ({
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
+              startIcon={<Iconify icon="solar:tuning-2-linear" width={14} />}
               onClick={(e) => setDisplayAnchor(e.currentTarget)}
               sx={{
                 ...pillSx,
@@ -893,6 +1030,33 @@ const ObserveToolbar = ({
             >
               Display
             </Button>
+          )}
+
+          {/* Export — bulk export jobs and scheduled exports */}
+          {!isPhone && showBulkExport && (
+            <CustomTooltip
+              show
+              title="Export"
+              placement="bottom"
+              arrow
+              size="small"
+              type="black"
+            >
+              <Button
+                variant="outlined"
+                size="small"
+                aria-label="Export"
+                aria-haspopup="dialog"
+                aria-expanded={exportAnchor ? "true" : undefined}
+                onClick={(e) => setExportAnchor(e.currentTarget)}
+                sx={{
+                  ...pillIconSx,
+                  bgcolor: exportAnchor ? "action.hover" : "background.paper",
+                }}
+              >
+                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+              </Button>
+            </CustomTooltip>
           )}
 
           {/* More — Bookmarked and Display on a phone. The dot says the
@@ -927,10 +1091,10 @@ const ObserveToolbar = ({
                     }
                     overlap="circular"
                   >
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                    <Iconify icon="solar:menu-dots-bold" width={14} />
                   </Badge>
                 ) : (
-                  <Iconify icon="solar:menu-dots-bold" width={16} />
+                  <Iconify icon="solar:menu-dots-bold" width={14} />
                 )}
               </Button>
               <Menu
@@ -955,7 +1119,7 @@ const ObserveToolbar = ({
                     }}
                   >
                     <ListItemIcon>
-                      <Iconify icon="solar:diskette-linear" width={16} />
+                      <Iconify icon="solar:diskette-linear" width={14} />
                     </ListItemIcon>
                     <ListItemText primary="Save view" />
                   </MenuItem>
@@ -977,7 +1141,7 @@ const ObserveToolbar = ({
                             ? "solar:star-bold"
                             : "solar:star-linear"
                         }
-                        width={16}
+                        width={14}
                         sx={
                           bookmarkedOnly ? { color: "warning.main" } : undefined
                         }
@@ -993,10 +1157,26 @@ const ObserveToolbar = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="solar:tuning-2-linear" width={16} />
+                    <Iconify icon="solar:tuning-2-linear" width={14} />
                   </ListItemIcon>
                   <ListItemText primary="Display" />
                 </MenuItem>
+                {showBulkExport && (
+                  <MenuItem
+                    onClick={() => {
+                      setMoreAnchor(null);
+                      setExportAnchor(moreButtonRef.current);
+                    }}
+                  >
+                    <ListItemIcon>
+                      <Iconify
+                        icon="solar:download-minimalistic-linear"
+                        width={16}
+                      />
+                    </ListItemIcon>
+                    <ListItemText primary="Export" />
+                  </MenuItem>
+                )}
               </Menu>
             </>
           )}
@@ -1030,13 +1210,45 @@ const ObserveToolbar = ({
             isCompareActive={isGraphCompareActive}
             compareDisabledReason={compareDisabledReason}
             onResetView={onResetView}
-            onSetDefaultView={onSetDefaultView}
-            setDefaultDisabledReason={setDefaultDisabledReason}
+            onSetDefaultView={isViewer ? undefined : onSetDefaultView}
+            setDefaultDisabledReason={
+              isViewer && onSetDefaultView
+                ? viewerCant("save or share views")
+                : setDefaultDisabledReason
+            }
             setDefaultLabel={setDefaultLabel}
+            onSaveAsNewView={isViewer ? undefined : onSaveAsNewView}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
           />
+
+          {showBulkExport && (
+            <Popover
+              keepMounted
+              open={Boolean(exportAnchor)}
+              anchorEl={exportAnchor}
+              onClose={() => setExportAnchor(null)}
+              anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+              transformOrigin={{ vertical: "top", horizontal: "right" }}
+              slotProps={{
+                paper: {
+                  sx: { mt: 0.5, p: 1.5, borderRadius: "8px", width: 320 },
+                },
+              }}
+            >
+              <ObserveExport
+                projectId={bulkExport.projectId}
+                rowType={bulkExport.rowType}
+                filters={bulkExport.filters}
+                attributeKeys={bulkExport.attributeKeys}
+                bookmarkedOnly={bulkExport.bookmarkedOnly}
+                topic={bulkExport.topic}
+                compact
+                onOpenDialog={() => setExportAnchor(null)}
+              />
+            </Popover>
+          )}
 
           {/* Evaluate: ask AI a question about a sample or every row in
               view, find patterns with Insights, or run saved evaluators. */}
@@ -1046,8 +1258,13 @@ const ObserveToolbar = ({
               onAsk={canAsk ? onInstantEval : undefined}
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
+              topicsHref={topicsHref}
+              count={rowCount}
+              addEvaluatorsDisabledReason={addEvalsDisabledReason}
+              onScoreAnalytics={onScoreAnalytics}
             />
           )}
+          {!oneRowTraceToolbar && endActions}
 
           {oneRowTraceToolbar && (
             <>
@@ -1064,10 +1281,10 @@ const ObserveToolbar = ({
                 startIcon={
                   bookmarkedOnly || canSaveView ? (
                     <Badge variant="dot" color="primary" overlap="circular">
-                      <Iconify icon="solar:menu-dots-bold" width={16} />
+                      <Iconify icon="solar:menu-dots-bold" width={14} />
                     </Badge>
                   ) : (
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
+                    <Iconify icon="solar:menu-dots-bold" width={14} />
                   )
                 }
                 sx={{
@@ -1099,6 +1316,7 @@ const ObserveToolbar = ({
         open={isFilterOpen && Boolean(externalFilterAnchor || filterButtonEl)}
         onClose={onFilterToggle}
         currentFilters={panelFilters}
+        skillPickerWindow={skillValueRange}
         filterFields={panelFilterFields}
         tab={effectiveFilterTab}
         isSimulator={isSimulator}
@@ -1111,14 +1329,12 @@ const ObserveToolbar = ({
         onClear={clearPanelFilters}
         onApply={(newFilters) => {
           setAppliedPanelFilters(newFilters);
-          const contentFilters = (graphFilters || []).filter(
-            isInputOutputSearchFilter,
-          );
-          // Removing the last ordinary row must not remove content search.
-          // Explicit Clear all goes through onClear instead.
+          const keptFilters = (graphFilters || []).filter(hasNoPanelRow);
+          // Removing the last ordinary row must not remove content search or
+          // a score a link asked for. Explicit Clear all goes through onClear.
           const apiFilters = [
             ...panelRowsToApiFilters(newFilters || []),
-            ...contentFilters,
+            ...keptFilters,
           ];
           if (apiFilters.length === 0) {
             clearPanelFilters();
@@ -1141,6 +1357,9 @@ const ObserveToolbar = ({
   return toolbarContent;
 };
 
+// One end of an ISO `{from, to}` range, as observeRange returns it.
+const isoInstant = PropTypes.string.isRequired;
+
 ObserveToolbar.propTypes = {
   mode: PropTypes.oneOf(["traces", "sessions", "users"]),
   projectId: PropTypes.string,
@@ -1153,10 +1372,13 @@ ObserveToolbar.propTypes = {
   inputOutputSearchScope: PropTypes.string,
   inputOutputSearchTarget: PropTypes.oneOf(["primary", "compare"]),
   onInputOutputSearchChange: PropTypes.func,
+  skillPickerWindow: PropTypes.shape({ from: isoInstant, to: isoInstant }),
   hasActiveFilter: PropTypes.bool,
   activeFilterCount: PropTypes.number,
   canSaveView: PropTypes.bool,
   onSaveView: PropTypes.func,
+  saveViewLabel: PropTypes.string,
+  isSavingView: PropTypes.bool,
   isFilterOpen: PropTypes.bool,
   onFilterToggle: PropTypes.func,
   filters: PropTypes.array,
@@ -1199,6 +1421,15 @@ ObserveToolbar.propTypes = {
   onAddEvals: PropTypes.func,
   onInstantEval: PropTypes.func,
   onInsights: PropTypes.func,
+  onScoreAnalytics: PropTypes.func,
+  bulkExport: PropTypes.shape({
+    projectId: PropTypes.string,
+    rowType: PropTypes.oneOf(["traces", "spans", "sessions"]).isRequired,
+    filters: PropTypes.array,
+    attributeKeys: PropTypes.arrayOf(PropTypes.string),
+    bookmarkedOnly: PropTypes.bool,
+    topic: PropTypes.string,
+  }),
   isSimulator: PropTypes.bool,
   excludeSimulationCalls: PropTypes.bool,
   onToggleSimulationCalls: PropTypes.func,
@@ -1212,10 +1443,12 @@ ObserveToolbar.propTypes = {
   onSetDefaultView: PropTypes.func,
   setDefaultDisabledReason: PropTypes.string,
   setDefaultLabel: PropTypes.string,
+  onSaveAsNewView: PropTypes.func,
   externalFilterAnchor: PropTypes.any,
   filterTarget: PropTypes.string,
   onApplyCompareExtraFilters: PropTypes.func,
   isSpansView: PropTypes.bool,
+  endActions: PropTypes.node,
 };
 
 export default React.memo(ObserveToolbar);

@@ -12,11 +12,18 @@ import { endpoints } from "src/utils/axios";
 import { validateDag } from "src/sections/common/EvalTypes/dagModel";
 import { evalNameFormatError } from "../components/createNameError";
 import DagDefinitionEditor from "./DagDefinitionEditor";
-import { blankDag } from "./dagEditorModel";
+import { blankDag, dagRefusalOf } from "./dagEditorModel";
 
-export default function DagEvalEditor({ name, onSave, saving = false }) {
-  const [dag, setDag] = useState(() => blankDag());
-  const [threshold, setThreshold] = useState(null);
+export default function DagEvalEditor({
+  name,
+  onSave,
+  saving = false,
+  // The tree so far, kept by the page: this editor unmounts on a tab change.
+  draft = null,
+  onDraftChange,
+}) {
+  const [dag, setDag] = useState(() => draft?.dag ?? blankDag());
+  const [threshold, setThreshold] = useState(draft?.threshold ?? null);
   // The create page's right panel (its graph and Test on a row go there).
   const [aside, setAside] = useState(null);
   useEffect(() => {
@@ -40,25 +47,22 @@ export default function DagEvalEditor({ name, onSave, saving = false }) {
         dag,
       });
     } catch (e) {
-      // utils/axios rejects with the response body spread onto the error.
-      const errs = e?.errors ?? e?.response?.data?.errors;
-      enqueueSnackbar(
-        Array.isArray(errs) && errs.length
-          ? errs.join(" · ")
-          : e?.message ?? "Could not save",
-        {
-          variant: "error",
-        },
-      );
+      enqueueSnackbar(dagRefusalOf(e, "Could not save"), { variant: "error" });
     }
   };
   return (
     <Stack gap={1.5}>
       <DagDefinitionEditor
         dag={dag}
-        onChange={setDag}
+        onChange={(next) => {
+          setDag(next);
+          onDraftChange?.({ dag: next, threshold });
+        }}
         threshold={threshold}
-        onThresholdChange={setThreshold}
+        onThresholdChange={(next) => {
+          setThreshold(next);
+          onDraftChange?.({ dag, threshold: next });
+        }}
         disabled={saving}
         asideTarget={aside}
       />
@@ -72,7 +76,7 @@ export default function DagEvalEditor({ name, onSave, saving = false }) {
             size="small"
             disabled={saving || reasons.length > 0}
             onClick={save}
-            startIcon={<Iconify icon="mdi:content-save-outline" width={16} />}
+            startIcon={<Iconify icon="solar:diskette-linear" width={14} />}
             data-testid="dag-save"
           >
             {saving ? "Saving..." : "Save decision tree"}
@@ -90,4 +94,6 @@ DagEvalEditor.propTypes = {
   onSave: PropTypes.func,
   saving: PropTypes.bool,
   name: PropTypes.string,
+  draft: PropTypes.object,
+  onDraftChange: PropTypes.func,
 };

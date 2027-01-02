@@ -13,10 +13,13 @@
 package bundle
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"regexp"
 	"time"
@@ -175,6 +178,39 @@ func mustGet(o canonjson.Object, key string) any {
 
 // ReadFile decodes the bundle at path in fsys, or returns nil and no error
 // when there is none.
+// MaybeGunzip transparently decompresses gzip-compressed JSON bundle bytes.
+func MaybeGunzip(data []byte) ([]byte, error) {
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		gr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		defer gr.Close()
+		return io.ReadAll(gr)
+	}
+	return data, nil
+}
+
+// GzipDeterministic compresses data with a deterministic zero-timestamp header
+// so repeated builds produce byte-for-byte identical .json.gz archives.
+func GzipDeterministic(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	gw.Header.ModTime = time.Time{}
+	gw.Header.OS = 255
+	if _, err := gw.Write(data); err != nil {
+		_ = gw.Close()
+		return nil, err
+	}
+	if err := gw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func ReadFile(fsys fs.FS, path string) (*Bundle, error) {
 	data, err := fs.ReadFile(fsys, path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -182,6 +218,10 @@ func ReadFile(fsys fs.FS, path string) (*Bundle, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	data, err = MaybeGunzip(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: gunzip: %w", path, err)
 	}
 	b, err := Decode(data)
 	if err != nil {

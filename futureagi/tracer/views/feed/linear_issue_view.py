@@ -10,7 +10,11 @@ from typing import Any
 
 import structlog
 from django.conf import settings
-from django.db.models import Q
+from django.core.cache import cache
+from django.db.models import F, Q
+from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -22,7 +26,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace_error_analysis import TraceErrorGroup
-from tracer.queries.feed import priority_to_severity, trace_judge
+from tracer.queries.feed import eval_issue_rows_q, priority_to_severity, trace_judge
 from tracer.services.feed_recording_gate import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -44,6 +48,9 @@ from tracer.views.feed._permissions import (
 )
 
 logger = structlog.get_logger(__name__)
+
+_LINEAR_LINK_CLAIM_TTL_SECONDS = 45
+_LINK_CLAIM_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
 
 ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
@@ -170,9 +177,11 @@ def _build_issue_description(
     # Eval clusters have no deep analysis; the evaluator's reasoning for the
     # sampled trace is the per-trace context worth shipping instead. Only the
     # issue's own project's eval rows are read: the same trace id can carry
-    # eval rows from another organization.
+    # eval rows from another organization. An eval issue quotes its own eval.
     try:
-        judge_reason, judge_score = trace_judge(str(trace_id), cluster.project_id)
+        judge_reason, judge_score = trace_judge(
+            str(trace_id), cluster.project_id, rows_q=eval_issue_rows_q(cluster)
+        )
     except Exception:
         logger.warning("trace_judge_failed", exc_info=True)
         judge_reason, judge_score = None, None
@@ -238,16 +247,16 @@ def _linear_connection_in_scope(organization, workspace):
         else:
             scope &= Q(workspace=workspace)
 
-    return (
-        IntegrationConnection.objects.filter(
-            scope,
-            platform=IntegrationPlatform.LINEAR,
-            deleted=False,
-        )
-        .exclude(status=ConnectionStatus.ERROR)
-        .order_by("-created_at")
-        .first()
-    )
+    qs = IntegrationConnection.objects.filter(
+        scope,
+        platform=IntegrationPlatform.LINEAR,
+        deleted=False,
+    ).exclude(status=ConnectionStatus.ERROR)
+    if workspace is None:
+        return qs.order_by(
+            F("workspace__is_default").desc(nulls_last=True), "-created_at"
+        ).first()
+    return qs.order_by("-created_at").first()
 
 
 def _linear_connection_for_request(request):
@@ -282,6 +291,39 @@ def _linear_connection_for_cluster(request, cluster):
     return _linear_connection_in_scope(organization, workspace)
 
 
+def _link_claim_key(cluster_pk) -> str:
+    return f"linear-link:{cluster_pk}"
+
+
+def _already_linked_response(gm: GeneralMethods, cluster: TraceErrorGroup):
+    return gm.success_response(
+        {
+            "already_linked": True,
+            "issue_url": cluster.external_issue_url,
+            "issue_id": cluster.external_issue_id,
+        }
+    )
+
+
+def _refresh_already_linked_response(gm: GeneralMethods, cluster: TraceErrorGroup):
+    cluster.refresh_from_db(fields=["external_issue_url", "external_issue_id"])
+    if cluster.external_issue_url:
+        return _already_linked_response(gm, cluster)
+    return None
+
+
+def _release_link_claim(claim_key: str, claim_token: str, cluster_id: str) -> None:
+    try:
+        if cache.get(claim_key) == claim_token:
+            cache.delete(claim_key)
+    except _LINK_CLAIM_CACHE_ERRORS as exc:
+        logger.warning(
+            "linear_issue_claim_release_failed",
+            cluster_id=cluster_id,
+            error_type=type(exc).__name__,
+        )
+
+
 class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/create-linear-issue/"""
 
@@ -310,13 +352,7 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
 
         # Already linked?
         if cluster.external_issue_url:
-            return self._gm.success_response(
-                {
-                    "already_linked": True,
-                    "issue_url": cluster.external_issue_url,
-                    "issue_id": cluster.external_issue_id,
-                }
-            )
+            return _already_linked_response(self._gm, cluster)
 
         # Find the active Linear connection of the cluster's own workspace
         connection = _linear_connection_for_cluster(request, cluster)
@@ -354,66 +390,124 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                     code="service_unavailable",
                 )
 
-        f6_owned = is_grouping_issue(cluster.pk)
-        if f6_owned:
-            # Protect the issue before the remote request. No database lock is
-            # held across Linear I/O; a failed request can be retried without
-            # allowing an automatic merge/split to retire this user-owned issue.
-            try:
-                edit_grouping_issue(
-                    cluster.pk,
-                    _require_unlinked_issue,
-                    protect_on_intent=True,
-                )
-            except GroupingHumanEditUnavailable:
-                return self._gm.not_found(f"Cluster {cluster_id} not found")
+        claim_key = _link_claim_key(cluster.pk)
+        claim_token = _uuid.uuid4().hex
+        try:
+            claimed = cache.add(
+                claim_key,
+                claim_token,
+                timeout=_LINEAR_LINK_CLAIM_TTL_SECONDS,
+            )
+        except _LINK_CLAIM_CACHE_ERRORS as exc:
+            logger.warning(
+                "linear_issue_claim_unavailable",
+                cluster_id=cluster_id,
+                error_type=type(exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Linear issue creation is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
+        if not claimed:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "A Linear issue is already being created for this issue.",
+                code="conflict",
+            )
 
         try:
-            from integrations.services.linear_service import LinearService
+            already_linked = _refresh_already_linked_response(self._gm, cluster)
+            if already_linked is not None:
+                return already_linked
 
-            service = LinearService()
-            issue = service.create_issue(
-                credentials=credentials,
-                team_id=request.validated_data["team_id"],
-                title=title[:200],
-                description=description,
-                priority=request.validated_data.get("priority", 0),
-            )
-        except Exception:
-            logger.exception("linear_create_issue_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to create Linear issue")
+            f6_owned = is_grouping_issue(cluster.pk)
+            if f6_owned:
+                # Protect the issue before the remote request. No database lock is
+                # held across Linear I/O; a failed request can be retried without
+                # allowing an automatic merge/split to retire this user-owned issue.
+                try:
+                    edit_grouping_issue(
+                        cluster.pk,
+                        _require_unlinked_issue,
+                        protect_on_intent=True,
+                    )
+                except GroupingHumanEditUnavailable:
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
+                    if already_linked is not None:
+                        return already_linked
+                    return self._gm.not_found(f"Cluster {cluster_id} not found")
 
-        # Store the link through the same F6 scope/issue fence as Feed PATCH.
-        if f6_owned:
             try:
-                edit_grouping_issue(
-                    cluster.pk,
-                    lambda current: _set_linear_issue_link(current, issue),
+                from integrations.services.linear_service import LinearService
+
+                service = LinearService()
+                issue = service.create_issue(
+                    credentials=credentials,
+                    team_id=request.validated_data["team_id"],
+                    title=title[:200],
+                    description=description,
+                    priority=request.validated_data.get("priority", 0),
                 )
-            except GroupingHumanEditUnavailable:
-                logger.error("linear_issue_link_conflict", cluster_id=cluster_id)
-                return self._gm.bad_request("Failed to link Linear issue")
-        else:
-            cluster.external_issue_url = issue["url"]
-            cluster.external_issue_id = issue["identifier"]
-            cluster.save(
-                update_fields=["external_issue_url", "external_issue_id", "updated_at"]
+            except Exception:
+                logger.exception("linear_create_issue_failed", cluster_id=cluster_id)
+                return self._gm.bad_request("Failed to create Linear issue")
+
+            # Store the link through the same F6 scope/issue fence as Feed PATCH.
+            if f6_owned:
+                try:
+                    edit_grouping_issue(
+                        cluster.pk,
+                        lambda current: _set_linear_issue_link(current, issue),
+                    )
+                except GroupingHumanEditUnavailable:
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
+                    logger.error(
+                        "linear_issue_link_conflict",
+                        cluster_id=cluster_id,
+                        orphan_issue_id=issue["identifier"],
+                        orphan_issue_url=issue["url"],
+                    )
+                    if already_linked is not None:
+                        return already_linked
+                    return self._gm.bad_request("Failed to link Linear issue")
+            else:
+                updated = TraceErrorGroup.objects.filter(
+                    Q(external_issue_url__isnull=True) | Q(external_issue_url=""),
+                    pk=cluster.pk,
+                ).update(
+                    external_issue_url=issue["url"],
+                    external_issue_id=issue["identifier"],
+                    updated_at=timezone.now(),
+                )
+                if updated == 0:
+                    already_linked = _refresh_already_linked_response(self._gm, cluster)
+                    logger.error(
+                        "linear_issue_link_conflict",
+                        cluster_id=cluster_id,
+                        orphan_issue_id=issue["identifier"],
+                        orphan_issue_url=issue["url"],
+                    )
+                    if already_linked is not None:
+                        return already_linked
+                    return self._gm.bad_request("Failed to link Linear issue")
+
+            logger.info(
+                "linear_issue_created",
+                cluster_id=cluster_id,
+                issue_id=issue["identifier"],
+                issue_url=issue["url"],
             )
 
-        logger.info(
-            "linear_issue_created",
-            cluster_id=cluster_id,
-            issue_id=issue["identifier"],
-            issue_url=issue["url"],
-        )
-
-        return self._gm.success_response(
-            {
-                "issue_id": issue["identifier"],
-                "issue_url": issue["url"],
-                "issue_title": issue["title"],
-            }
-        )
+            return self._gm.success_response(
+                {
+                    "issue_id": issue["identifier"],
+                    "issue_url": issue["url"],
+                    "issue_title": issue["title"],
+                }
+            )
+        finally:
+            _release_link_claim(claim_key, claim_token, cluster_id)
 
 
 def _require_unlinked_issue(cluster: TraceErrorGroup) -> list[str]:
@@ -452,7 +546,27 @@ class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
         responses={200: LinearTeamsResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        connection = _linear_connection_for_request(request)
+        cluster_id = (request.query_params.get("cluster_id") or "").strip()
+        if cluster_id:
+            project_ids = resolve_requested_project_ids(request, None)
+            if project_ids is None:
+                return self._gm.forbidden_response("Access denied")
+            cluster = (
+                TraceErrorGroup.objects.filter(
+                    cluster_id=cluster_id,
+                    project_id__in=project_ids,
+                    target_type="error_feed",
+                )
+                .select_related("project__workspace")
+                .first()
+            )
+            connection = (
+                _linear_connection_for_cluster(request, cluster)
+                if cluster is not None
+                else None
+            )
+        else:
+            connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.success_response(
                 {

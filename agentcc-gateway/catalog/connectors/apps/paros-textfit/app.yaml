@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: paros-textfit
+version: 1.0.0
+name: PAROS 글자수·원고지 계산기 (PAROS TextFit)
+description: Korean character count, byte count, 200-character manuscript sheets and platform limit checker
+vendor:
+  name: PAROS 글자수·원고지 계산기 (PAROS TextFit)
+  domains:
+  - parosmediahub.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://paros-textfit-mcp.pages.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://paros-textfit-mcp.pages.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

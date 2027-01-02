@@ -45,6 +45,10 @@ export class StateProbe {
     const url = new URL(endpoint);
     url.searchParams.set('database', database);
     url.searchParams.set('default_format', 'JSONEachRow');
+    // Probes look spans up by trace_id, which is not in the sorting key. With
+    // FINAL, ClickHouse ignores the trace_id bloom index unless this is on, so
+    // on a populated server each probe would scan every project's spans.
+    url.searchParams.set('use_skip_indexes_if_final', '1');
     for (const [k, v] of Object.entries(params)) url.searchParams.set(`param_${k}`, String(v));
     // `connection: close` gives every read its own connection. Otherwise fetch
     // reuses a pooled keep-alive socket that ClickHouse may have closed while a

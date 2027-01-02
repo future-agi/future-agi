@@ -48,6 +48,124 @@ logger = structlog.get_logger(__name__)
 REWORK_ORIGIN = "starting_record"
 _Message = HostedHarnessConversationMessage
 _RUNNING = (_Message.State.QUEUED, _Message.State.DELIVERED, _Message.State.STREAMING)
+_EMPTY_SETUP = (
+    'def setup(world):\n    """This scenario runs on the base world unchanged."""\n'
+)
+_EMPTY_READY = (
+    'def ready(world):\n    """Nothing beyond the base world is presumed."""\n'
+)
+_SETUP_BINDING_STRIPPED_KEYS = (
+    "folder",
+    "steps",
+    "setup_code",
+    "ready_code",
+    "keywords",
+)
+_WORLD_SEED_FILES = ("store.json", "world.sqlite", "state.json")
+
+
+def _canonical_text(value: object) -> str:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+def _setup_digest(value: object) -> str:
+    return (
+        "sha256:" + hashlib.sha256(_canonical_text(value).encode("utf-8")).hexdigest()
+    )
+
+
+def _code_text(code: str, empty: str) -> str:
+    text = (code or "").replace("\r\n", "\n").replace("\r", "\n")
+    return "" if text.strip() in ("", empty.strip()) else text
+
+
+def _scenario_code(files: ScenarioFiles, key: str, filename: str, empty: str) -> str:
+    inline = files.document.get(key)
+    if isinstance(inline, str) and inline.strip():
+        return _code_text(inline, empty)
+    folder = str(files.document.get("folder") or files.document.get("name") or "")
+    if not folder:
+        return ""
+    raw = files.suite.get(f"scenarios/{folder}/{filename}")
+    if raw is None:
+        return ""
+    try:
+        return _code_text(raw.decode("utf-8"), empty)
+    except UnicodeDecodeError:
+        return "<unreadable>"
+
+
+def _setup_row_digest(
+    files: ScenarioFiles,
+    *,
+    table: str,
+    key_field: str,
+    key: str,
+    row: Mapping[str, JsonValue],
+) -> str | None:
+    setup = _scenario_code(files, "setup_code", "setup.py", _EMPTY_SETUP)
+    if not setup:
+        return None
+    seeds = {
+        name: hashlib.sha256(files.environment[name]).hexdigest()
+        for name in _WORLD_SEED_FILES
+        if name in files.environment
+    }
+    if not seeds:
+        return None
+    ready = _scenario_code(files, "ready_code", "ready.py", _EMPTY_READY)
+    document = dict(files.document)
+    for stripped in _SETUP_BINDING_STRIPPED_KEYS:
+        document.pop(stripped, None)
+    if document.get("scenario_key"):
+        document.pop("name", None)
+    try:
+        inputs = _setup_digest([document, setup, ready, seeds])
+        return _setup_digest([inputs, table, key_field, key, dict(row)])
+    except (TypeError, ValueError):
+        return None
+
+
+def _setup_changed_record(
+    files: ScenarioFiles, wanted: Mapping[str, object], scenario_key: str
+) -> str | None:
+    """Why the scenario's setup is not proven to leave the chosen starting record as seeded."""
+    setup = _scenario_code(files, "setup_code", "setup.py", _EMPTY_SETUP)
+    if not setup:
+        return None
+    table = str(wanted["table"])
+    key_field = str(wanted.get("key_field") or "")
+    key = str(wanted["key"])
+    named = f"{table} {key}"
+    asked = wanted.get("fields")
+    row = (
+        asked
+        if isinstance(asked, dict)
+        else seeded_row(files, table=table, key_field=key_field, key=key)[0]
+    )
+    expected = (
+        _setup_row_digest(files, table=table, key_field=key_field, key=key, row=row)
+        if row is not None
+        else None
+    )
+    proof = _proof(files, scenario_key)
+    unchanged = proof.get("unchanged_setup_rows") if isinstance(proof, dict) else None
+    if expected is not None and isinstance(unchanged, list) and expected in unchanged:
+        return None
+    withheld = (
+        str(proof.get("unchanged_setup_rows_withheld") or "").strip()
+        if isinstance(proof, dict)
+        else ""
+    )
+    if withheld:
+        return f"its setup was not proven to leave {named} as seeded ({withheld})."
+    return f"its setup was not proven to leave {named} as seeded."
 
 
 def rework_invalid(problems: list[Problem]) -> HostedHarnessError:
@@ -447,7 +565,9 @@ def _outcome(
             "refused",
             "The builder's change did not start the scenario from that record.",
         )
-    invented = _not_as_seeded(files, records, wanted)
+    invented = _not_as_seeded(files, records, wanted) or _setup_changed_record(
+        files, wanted, str(message.payload.get("_scenario_key") or "")
+    )
     if invented:
         return "refused", invented
     if not fresh:
@@ -575,10 +695,16 @@ def refuse_invented(
     wanted = message.payload["_record"]
     before = _current_files(environment, scenario_key)
     if before is not None and same_json(files.document, before.document):
-        # The scenario is left as it is, but the save may still rewrite the record it was asked to start from.
+        # The scenario is left as it is, but the save may still rewrite the seeded row or its setup.
         why = _seed_not_as_asked(files, before, wanted)
+        if why is None and _scenario_code(
+            files, "setup_code", "setup.py", _EMPTY_SETUP
+        ) != _scenario_code(before, "setup_code", "setup.py", _EMPTY_SETUP):
+            why = _setup_changed_record(files, wanted, scenario_key)
     else:
-        why = _not_as_seeded(files, scenario_records(files)[0], wanted)
+        why = _not_as_seeded(
+            files, scenario_records(files)[0], wanted
+        ) or _setup_changed_record(files, wanted, scenario_key)
     if why:
         raise HostedHarnessError(
             "starting_record_not_as_seeded",

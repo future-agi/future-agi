@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-onenote"
-version: "1.0.0"
+version: "1.0.2"
 name: "Microsoft OneNote"
 description: "Read notebooks, sections, and pages, and create rich HTML notes via the Microsoft Graph OneNote."
 vendor:

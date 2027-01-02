@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "env0"
-version: "1.0.0"
+version: "1.0.1"
 name: "env0"
 description: "Manage env0 IaC environments, Terraform templates, cost estimations, and drift detection runs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.env0.com/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.env0.com/reference/introduction"

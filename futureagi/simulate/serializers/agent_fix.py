@@ -82,18 +82,20 @@ from simulate.selectors.agent_fix_wording import (
 from simulate.selectors.evidence_import import MAX_SOURCES
 from simulate.serializers.agent_epoch_constraints import (
     AgentEpochConstraintsSerializer,
+    BudgetCreditsField,
 )
 from simulate.serializers.harness_environment import HarnessVersionPersonSerializer
 from simulate.services.harness_environment import environment_name
+from simulate.services.run_limit_unit import CREDIT_UNIT_HELP, shown_credit_places
 
 
 class CreditsField(serializers.FloatField):
-    """US dollars billed, read as credits: 1 credit is $0.01."""
+    """US dollars billed, read as credits: 1 credit is $1.00 (unified with Billing V2)."""
 
     def to_representation(self, value):
         if value is None:
             return None
-        return round(float(value) * 100, 2)
+        return round(float(value), shown_credit_places())
 
 
 class AgentFixLaunchSerializer(serializers.Serializer):
@@ -118,7 +120,7 @@ class AgentFixLaunchSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=512), required=False, default=list
     )
     # The fix's limit in credits; it covers the engine's model calls and the check runs.
-    budget_credits = serializers.IntegerField(min_value=1, max_value=BUDGET_CREDITS_MAX)
+    budget_credits = BudgetCreditsField()
     # Left out, the fix gets the run's launch-options defaults.max_minutes.
     max_minutes = serializers.IntegerField(
         min_value=1, max_value=MAX_MINUTES_MAX, required=False
@@ -578,7 +580,7 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
         ]
         if not values:
             return None
-        return round(sum(values), 2)
+        return round(sum(values), shown_credit_places())
 
     @swagger_serializer_method(serializer_or_field=AgentFixOverrideSerializer)
     def get_override(self, candidate: AgentFixCandidate) -> dict:
@@ -1054,7 +1056,10 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(serializer_or_field=AgentFixEnvironmentSerializer)
     def get_environment(self, fix_run: AgentFixRun) -> dict:
         environment = fix_run.environment
-        version = environment.environment_version
+        version = fix_run.source_run.environment_version if fix_run.source_run else None
+        # Legacy fixes may have no source run or pinned environment version.
+        if version is None:
+            version = environment.environment_version
         return {
             "name": environment_name(environment),
             "version": version.version_number if version else None,
@@ -1305,9 +1310,7 @@ class AgentFixNotifyResponseSerializer(serializers.Serializer):
 
 
 class AgentFixContinueSerializer(serializers.Serializer):
-    budget_credits = serializers.IntegerField(
-        min_value=1, max_value=BUDGET_CREDITS_MAX, required=False, allow_null=True
-    )
+    budget_credits = BudgetCreditsField(required=False, allow_null=True)
     extra_minutes = serializers.IntegerField(
         min_value=1, max_value=MAX_MINUTES_MAX, required=False, allow_null=True
     )
@@ -1381,6 +1384,13 @@ class AgentFixCandidateUpdateSerializer(serializers.Serializer):
     candidate_id = serializers.UUIDField()
     outcome = serializers.ChoiceField(choices=[one.value for one in CandidateOutcome])
     verdict = AgentFixVerdictSerializer(required=False, allow_null=True)
+    pr_title = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
+    )
 
 
 class AgentFixEngineFailureSerializer(serializers.Serializer):
@@ -1421,6 +1431,13 @@ class AgentFixEngineReportSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     checkpoint = serializers.JSONField(required=False, allow_null=True, default=None)
+    pr_title = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        default=None,
+    )
 
 
 class AgentFixEngineStateSerializer(serializers.Serializer):
@@ -1677,17 +1694,19 @@ class _OutsideAttemptFields(serializers.Serializer):
         help_text="A GitHub agent's change is refused unless this is the brief's "
         "base_commit.",
     )
+
     # Added to the previous attempt's locked paths: an attempt never unlocks one.
-    locked_paths = serializers.ListField(
+    class _RepeatedFormStringListField(serializers.ListField):
+        swagger_collection_format = "multi"
+
+    locked_paths = _RepeatedFormStringListField(
         child=serializers.CharField(max_length=512), required=False
     )
-    budget_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=BUDGET_CREDITS_MAX,
+    budget_credits = BudgetCreditsField(
         required=False,
         help_text=f"The attempt's limit in credits. Left out, the attempt's hold × "
-        f"{BUDGET_HEADROOM}, capped at {BUDGET_CREDITS_MAX:,} credits. Its hold is the "
-        "most its check runs can hold at once.",
+        f"{BUDGET_HEADROOM}, capped at ${BUDGET_CREDITS_MAX:,}. Its hold is the "
+        f"most its check runs can hold at once. {CREDIT_UNIT_HELP}",
     )
 
 

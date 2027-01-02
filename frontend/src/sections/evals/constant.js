@@ -117,163 +117,177 @@ export const Evals_Docs_mapping = {
 };
 export const evalsDoc = "https://docs.futureagi.com/docs/evaluation";
 
-// Tag definitions with icons. `match` arrays list all DB variants (mixed case, underscores, etc.)
-export const EVAL_TAGS = [
+// The categories an evaluator can be filtered and tagged by. `aliases` are the
+// tags evaluators already carry; EVAL_CATEGORY_TAGS in
+// futureagi/model_hub/utils/eval_list.py is the same list, and a backend test
+// keeps the two equal. The filter sends `value`: the server finds the aliases.
+const EVAL_CATEGORIES = [
   {
-    value: "RED_TEAMING",
-    label: "Red Teaming",
-    icon: "solar:shield-warning-linear",
-    match: ["RED_TEAMING", "red_teaming", "Red Teaming"],
-  },
-  {
-    value: "RETRIEVAL_SYSTEMS",
-    label: "Retrieval Systems",
-    icon: "solar:database-linear",
-    match: ["RETRIEVAL_SYSTEMS", "retrieval_systems", "Retrieval Systems"],
-  },
-  {
-    value: "HARMFUL_OBJECTS",
-    label: "Harmful Objects",
-    icon: "solar:danger-circle-linear",
-    match: ["HARMFUL_OBJECTS", "harmful_objects", "Harmful Objects"],
-  },
-  {
-    value: "CHATBOT_BEHAVIORS",
-    label: "Chatbot behaviors",
-    icon: "solar:bot-linear",
-    match: ["CHATBOT_BEHAVIORS", "chatbot_behaviors", "Chatbot behaviors"],
-  },
-  {
-    value: "OUTPUT_FORMAT",
-    label: "Output Format",
-    icon: "solar:list-linear",
-    match: ["OUTPUT_FORMAT", "output_format", "Output Format"],
-  },
-  {
-    value: "NLP_METRICS",
-    label: "NLP Metrics",
-    icon: "solar:chart-2-linear",
-    match: ["NLP_METRICS", "nlp_metrics", "NLP Metrics"],
-  },
-  {
-    value: "DATA_LEAKAGE",
-    label: "Data Leakage",
-    icon: "solar:waterdrop-linear",
-    match: ["DATA_LEAKAGE", "data_leakage", "Data Leakage"],
-  },
-  {
-    value: "OUTPUT_VALIDATION",
-    label: "Output Validation",
-    icon: "solar:check-circle-linear",
-    match: ["OUTPUT_VALIDATION", "output_validation", "Output Validation"],
-  },
-  {
-    value: "IMAGE",
-    label: "Image",
-    icon: "solar:gallery-linear",
-    match: ["IMAGE", "image", "Image"],
-  },
-  {
-    value: "AUDIO",
-    label: "Audio",
-    icon: "solar:volume-loud-linear",
-    match: ["AUDIO", "audio", "Audio"],
-  },
-  {
-    value: "MEDICAL",
-    label: "Medical",
-    icon: "solar:medical-kit-linear",
-    match: ["MEDICAL", "Medical"],
-  },
-  {
-    value: "FINANCE",
-    label: "Finance",
-    icon: "solar:dollar-minimalistic-linear",
-    match: ["FINANCE", "Finance"],
-  },
-  {
-    value: "AGENTS",
-    label: "Agents",
-    icon: "solar:bot-linear",
-    match: ["AGENTS", "Agents"],
-  },
-  {
-    value: "SAFETY",
-    label: "Safety",
-    icon: "solar:shield-check-linear",
-    match: ["SAFETY", "Safety"],
-  },
-  {
-    value: "RAG",
-    label: "RAG",
+    value: "RAG_GROUNDING",
+    label: "RAG & Grounding",
     icon: "solar:file-search-linear",
-    match: ["RAG", "Rag"],
+    aliases: [
+      "RAG",
+      "Retrieval Systems",
+      "Retrieval",
+      "Hallucination",
+      "Grounding",
+      "Attribution",
+    ],
   },
   {
-    value: "HALLUCINATION",
-    label: "Hallucination",
-    icon: "solar:question-circle-linear",
-    match: ["HALLUCINATION", "Hallucination"],
+    value: "AGENTS_TOOLS",
+    label: "Agents & Tools",
+    icon: "solar:bot-linear",
+    aliases: [
+      "Agents",
+      "Agent",
+      "Tools",
+      "Tool Use",
+      "Trajectory",
+      "Function Calling",
+      "Task Completion",
+      "Trace",
+    ],
+  },
+  {
+    value: "SAFETY_MODERATION",
+    label: "Safety & Moderation",
+    icon: "solar:shield-check-linear",
+    aliases: [
+      "Safety",
+      "Harmful Objects",
+      "Content Safety",
+      "Bias",
+      "Fairness",
+      "Toxicity",
+    ],
+  },
+  {
+    value: "SECURITY_RED_TEAMING",
+    label: "Security & Red Teaming",
+    icon: "solar:shield-warning-linear",
+    aliases: ["Security", "Red Teaming", "Adversarial"],
+  },
+  {
+    value: "PRIVACY_COMPLIANCE",
+    label: "Privacy & Compliance",
+    icon: "solar:lock-keyhole-linear",
+    aliases: ["Privacy", "Data Leakage", "Data Privacy", "Compliance"],
+  },
+  {
+    value: "FORMAT_VALIDATION",
+    label: "Format & Validation",
+    icon: "solar:check-circle-linear",
+    aliases: ["Output Format", "Output Validation", "Format", "Deterministic"],
+  },
+  {
+    value: "NLP_TEXT",
+    label: "NLP & Text",
+    icon: "solar:notes-linear",
+    aliases: [
+      "NLP Metrics",
+      "Text",
+      "Summarization",
+      "Translation",
+      "Accuracy",
+      "Quality",
+      "Tone",
+      "Style",
+      "Instruction Following",
+    ],
+  },
+  {
+    value: "REASONING",
+    label: "Reasoning",
+    icon: "solar:lightbulb-linear",
+    aliases: ["Reasoning"],
   },
   {
     value: "CONVERSATION",
     label: "Conversation",
     icon: "solar:chat-round-line-linear",
-    match: ["CONVERSATION", "Conversation", "CHAT"],
+    aliases: ["Conversation", "Chatbot behaviors", "Chat"],
+  },
+  {
+    value: "VOICE_AUDIO",
+    label: "Voice & Audio",
+    icon: "solar:microphone-linear",
+    aliases: [
+      "Voice",
+      "Audio",
+      "Call Metrics",
+      "Transcription",
+      "TTS",
+      "Latency",
+      "Hybrid",
+    ],
   },
   {
     value: "CODE",
     label: "Code",
     icon: "solar:code-linear",
-    match: ["code", "CODE", "Code"],
+    aliases: ["Code", "Static Analysis", "SQL"],
   },
   {
-    value: "PDF",
-    label: "PDF",
-    icon: "solar:file-text-linear",
-    match: ["PDF", "Pdf"],
+    value: "MULTIMODAL",
+    label: "Multimodal",
+    icon: "solar:layers-linear",
+    aliases: ["Multimodal", "Image", "PDF", "OCR", "Document"],
   },
   {
-    value: "TEXT",
-    label: "Text",
-    icon: "solar:notes-linear",
-    match: ["TEXT", "Text"],
+    value: "CUA",
+    label: "Computer Use (CUA)",
+    icon: "solar:monitor-linear",
+    aliases: ["CUA", "Computer Use"],
   },
   {
-    value: "COMPLIANCE",
-    label: "Compliance",
-    icon: "solar:scale-linear",
-    match: ["COMPLIANCE", "compliance", "Compliance"],
+    value: "SIMULATION",
+    label: "Simulation",
+    icon: "solar:routing-2-linear",
+    aliases: ["Simulation"],
   },
   {
-    value: "INSURANCE",
-    label: "Insurance",
-    icon: "solar:umbrella-linear",
-    match: ["INSURANCE", "insurance", "Insurance"],
+    value: "HEALTHCARE",
+    label: "Healthcare",
+    icon: "solar:medical-kit-linear",
+    aliases: ["Medical", "Healthcare"],
+  },
+  {
+    value: "FINANCE_INSURANCE",
+    label: "Finance & Insurance",
+    icon: "solar:dollar-minimalistic-linear",
+    aliases: ["Finance", "Insurance"],
   },
   {
     value: "SALES",
     label: "Sales",
     icon: "solar:hand-shake-linear",
-    match: ["SALES", "sales", "Sales"],
-  },
-  {
-    value: "TOOLS",
-    label: "Tools",
-    icon: "solar:sledgehammer-linear",
-    match: ["TOOLS", "tools", "Tools"],
+    aliases: ["Sales"],
   },
 ];
 
-// Lookup: any DB tag string → EVAL_TAG entry
-export const TAG_LOOKUP = (() => {
-  const map = {};
-  EVAL_TAGS.forEach((tag) => {
-    (tag.match || []).forEach((m) => {
-      map[m] = tag;
-    });
-    map[tag.value] = tag;
-    map[tag.label] = tag;
+// The ways one tag is stored: "Red Teaming", red_teaming, RED_TEAMING, ...
+const spellingsOf = (tag) => {
+  const spaced = tag.replace(/_/g, " ");
+  return [tag, spaced.toLowerCase(), spaced.toUpperCase()].flatMap((name) => [
+    name,
+    name.replace(/ /g, "_"),
+  ]);
+};
+
+// `match` lists every spelling of every tag the category covers.
+export const EVAL_TAGS = EVAL_CATEGORIES.map((category) => ({
+  ...category,
+  match: [
+    ...new Set([category.value, ...category.aliases].flatMap(spellingsOf)),
+  ],
+}));
+
+// Lookup: any stored tag string → its EVAL_TAGS entry
+export const TAG_LOOKUP = EVAL_TAGS.reduce((map, tag) => {
+  [...tag.match, tag.label].forEach((name) => {
+    map[name] = tag;
   });
   return map;
-})();
+}, Object.create(null));

@@ -9,8 +9,10 @@ import {
 import { QueryClient, QueryClientContext } from "@tanstack/react-query";
 
 import { paths } from "src/routes/paths";
+import { extractQuotaWindows } from "../../utils/resetWindow";
 import { providerBrandFor } from "../providerBrands";
 import {
+  POOL_MODELS_ROUTES_AVAILABLE,
   postPoolTestRun,
   useAccountPoolModels,
   useAccountPools,
@@ -28,6 +30,12 @@ export const CONNECTED_ACCOUNTS_PLAYGROUND_PATH =
   paths.dashboard.gateway.playground;
 export const DEFAULT_TEST_PROMPT =
   "Reply with one short sentence confirming which model you are.";
+// The gateway's test run is a health probe: it refuses a longer prompt
+// (poolTestMaxPromptChars, counted in UTF-8 bytes).
+export const TEST_PROMPT_MAX = 64;
+export const testPromptLength = (text) =>
+  new TextEncoder().encode(String(text || "").trim()).length;
+export const TEST_PROMPT_HELP = `Connectivity probe (up to ${TEST_PROMPT_MAX} characters). For full multi-turn chat, use Playground or an API key.`;
 export const DEFAULT_STRATEGY = "cache_sticky_balanced";
 
 const asArray = (v) => (Array.isArray(v) ? v : []);
@@ -88,16 +96,41 @@ export function normalizeConnectedAccounts(payload) {
       paused: Boolean(a.paused),
       authType: str(a.auth_type),
       keyFingerprint: str(a.key_fingerprint),
+      quota: a.quota && typeof a.quota === "object" ? a.quota : null,
       models: asArray(a.models).filter(
         (m) => typeof m === "string" && m.trim(),
       ),
     }));
 }
 
+const headroomOf = (quota) =>
+  quota.headroom_pct == null ? 100 : num(quota.headroom_pct);
+const cooldownMs = (quota) => Date.parse(quota.cooldown_until) || 0;
+
+// The quota of the account that would most likely serve the model: the one
+// with the most headroom, else, when all are cooling, the first to recover.
+function bestQuotaFor(accounts, provider, modelId) {
+  const bare = bareModelId(provider, modelId);
+  const serving = asArray(accounts).filter(
+    (a) =>
+      a &&
+      !a.paused &&
+      a.quota &&
+      str(a.provider).toLowerCase() === provider &&
+      asArray(a.models).some((m) => bareModelId(provider, m) === bare),
+  );
+  const ready = serving.filter((a) => a.status !== "cooling");
+  const [best] = ready.length
+    ? ready.sort((x, y) => headroomOf(y.quota) - headroomOf(x.quota))
+    : serving.sort((x, y) => cooldownMs(x.quota) - cooldownMs(y.quota));
+  return best?.quota || null;
+}
+
 /**
  * The pooled models from GET /agentcc/account-pools/models, falling back to
  * the models the accounts list declares. [] for any unexpected shape (HTML
- * from an SPA fallback, stubs, undefined).
+ * from an SPA fallback, stubs, undefined). Providers are sorted by name; each
+ * one's models keep the server's order, newest first.
  */
 export function normalizeConnectedModels(
   modelsPayload,
@@ -124,6 +157,9 @@ export function normalizeConnectedModels(
       accountCount: extra.accountCount ?? 1,
       activeAccounts: extra.activeAccounts ?? extra.accountCount ?? 1,
       headroomPct: extra.headroomPct ?? null,
+      // null when the server does not say whether the list was verified.
+      modelsVerified: extra.modelsVerified ?? null,
+      quota: extra.quota ?? bestQuotaFor(accounts, prov, id),
       strategy: strategy || DEFAULT_STRATEGY,
       isConnectedAccount: true,
     });
@@ -135,16 +171,16 @@ export function normalizeConnectedModels(
       accountCount: num(m.account_count) || 1,
       activeAccounts: num(m.active_accounts),
       headroomPct: m.headroom_pct == null ? null : num(m.headroom_pct),
+      modelsVerified: m.models_verified,
+      quota: m.quota,
     });
   }
   for (const a of asArray(accounts)) {
     if (!a || a.paused) continue;
     for (const m of asArray(a.models)) add(a.provider, m, { accountCount: 1 });
   }
-  return [...out.values()].sort(
-    (x, y) =>
-      x.providerLabel.localeCompare(y.providerLabel) ||
-      x.displayName.localeCompare(y.displayName),
+  return [...out.values()].sort((x, y) =>
+    x.providerLabel.localeCompare(y.providerLabel),
   );
 }
 
@@ -163,12 +199,17 @@ export function groupConnectedModels(models) {
   return [...groups.values()];
 }
 
-/** Models a single account exposes, as connected-model entries. */
+/**
+ * Models a single account exposes, as connected-model entries. An account
+ * without a list of its own (none, or only "*") serves what was discovered.
+ */
 export function modelsForAccount(account, strategy = DEFAULT_STRATEGY) {
   if (!account) return [];
+  const listed = asArray(account.models).filter((m) => str(m) && m !== "*");
+  const models = listed.length ? listed : asArray(account.discovered_models);
   return normalizeConnectedModels(
     null,
-    [{ ...account, paused: false }],
+    [{ ...account, models, paused: false }],
     strategy,
   );
 }
@@ -187,6 +228,7 @@ const UNAVAILABLE_MESSAGE =
   "This AI Gateway can't run Connected Account tests yet. Update the gateway to enable test runs.";
 
 function failure(status, message, err) {
+  const quota = err?.quota ?? null;
   return {
     status,
     reply: "",
@@ -199,6 +241,23 @@ function failure(status, message, err) {
     stickyHit: false,
     httpStatus: err?.statusCode ?? null,
     error: message,
+    errorType:
+      err?.provider_error_type ??
+      err?.error_type ??
+      err?.error?.code ??
+      err?.type ??
+      null,
+    retryAfterSec:
+      err?.retry_after_seconds ??
+      err?.retry_after_sec ??
+      err?.retry_after ??
+      null,
+    resetsAt:
+      err?.resets_at ??
+      quota?.cooldown_until ??
+      extractQuotaWindows(quota).find((w) => w.resetsAt)?.resetsAt ??
+      null,
+    quota,
   };
 }
 
@@ -315,7 +374,7 @@ export default function useConnectedAccountModels({ enabled = true } = {}) {
     queryClient,
   });
   const modelsQuery = useAccountPoolModels({
-    enabled: active,
+    enabled: active && POOL_MODELS_ROUTES_AVAILABLE,
     silent: true,
     queryClient,
   });

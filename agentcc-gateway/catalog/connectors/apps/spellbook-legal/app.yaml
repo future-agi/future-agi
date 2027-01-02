@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spellbook-legal"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spellbook"
 description: "AI contract drafting and playbook-grounded redlining assistant for transactional attorneys."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.spellbook.legal/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.spellbook.legal/"

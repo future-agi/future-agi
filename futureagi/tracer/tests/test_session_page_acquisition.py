@@ -333,7 +333,8 @@ def public_list(route):
             "page_size": 1,
             "page_number": 1 if empty else 0,
         }
-        return route.public(params, method), calls, route.view
+        response = route.public(params, method)
+        return response, calls, route.view
 
     return call
 

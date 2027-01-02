@@ -567,6 +567,5 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             layout.v0.id,
             layout.v1.id,
             layout.v2.id,
-            layout.v_deleted.id,
         }
         assert _version_ids(layout.w2_member, layout.org_a, layout.w2) == {layout.v2.id}

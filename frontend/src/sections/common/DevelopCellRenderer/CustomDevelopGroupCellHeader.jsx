@@ -2,6 +2,7 @@ import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 
 const CustomDevelopGroupCellHeader = (props) => {
   const { displayName, col } = props;
@@ -11,7 +12,11 @@ const CustomDevelopGroupCellHeader = (props) => {
       return <Iconify icon="token:rune" sx={{ color: "info.main" }} />;
     } else if (col.originType === "evaluation") {
       return (
-        <Iconify icon="solar:check-circle-linear" sx={{ color: "status.success.fg" }} />
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="status.success.fg"
+        />
       );
     } else if (col.originType === "optimisation") {
       return (
@@ -40,7 +45,7 @@ const CustomDevelopGroupCellHeader = (props) => {
       return (
         <Iconify
           icon="solar:gallery-linear"
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -71,7 +76,7 @@ const CustomDevelopGroupCellHeader = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={600} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={600} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

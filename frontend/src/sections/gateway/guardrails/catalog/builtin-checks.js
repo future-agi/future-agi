@@ -4,6 +4,8 @@
 // (an empty blocklist, no allowed scripts, no topics), so the console asks
 // for those settings before it turns the check on.
 
+import { PII_REMEDIATION_FIELD } from "../../settings/guardrailChecks";
+
 const SCRIPTS = [
   "latin",
   "cyrillic",
@@ -83,6 +85,17 @@ export const BUILT_IN_CHECKS = [
         options: PII_ENTITIES,
         helperText: "Leave empty to detect all default PII entity types.",
       },
+      {
+        // A rule from before this setting has no value for it, and finds what
+        // it found then. A new rule starts with it.
+        key: "international_formats",
+        label: "Phone numbers of all countries, and IBANs with spaces",
+        type: "switch",
+        defaultValue: true,
+        helperText:
+          "On: also finds a phone number from outside the US when it starts with + and the country code, and an IBAN in groups of four. Off: phone numbers in the forms of the US and IBANs without spaces.",
+      },
+      PII_REMEDIATION_FIELD,
     ],
   },
   {
@@ -157,7 +170,7 @@ export const BUILT_IN_CHECKS = [
     name: "input-validation",
     label: "Input validation",
     description:
-      "Enforces Go RE2 regex deny/require patterns and character length limits on incoming messages.",
+      "Enforces Go RE2 regex deny/require patterns and UTF-8 byte length limits on incoming messages.",
     requiresOneOf: [
       "deny_patterns",
       "require_patterns",

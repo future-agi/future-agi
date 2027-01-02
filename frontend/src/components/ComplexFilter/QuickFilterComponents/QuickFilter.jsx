@@ -18,7 +18,7 @@ const FilterButtonContent = ({ onClick }) => {
     >
       <SvgColor
         src={`/assets/icons/components/ic_filter.svg`}
-        sx={{ color: "text.primary", width: "12px", height: "12px" }}
+        sx={{ color: "text.primary", width: "11px", height: "11px" }}
       />
     </IconButton>
   );

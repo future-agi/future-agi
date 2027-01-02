@@ -265,13 +265,21 @@ class TestSyncConnectorCatalog(unittest.TestCase):
                 f"expected error mentioning {want!r} for {origin}, got: {errs}",
             )
 
-    def test_bundle_validation_refuses_fixed_selfhosted_and_test_rest_origins(self) -> None:
+    def test_bundle_validation_refuses_fixed_selfhosted_and_test_rest_origins(
+        self,
+    ) -> None:
         for app_id, origin, want in (
             ("jenkins", "https://ci.jenkins.io", "ci.jenkins.io"),
             ("discourse", "https://meta.discourse.org", "meta.discourse.org"),
             ("coder-workspaces", "https://dev.coder.com", "dev.coder.com"),
             ("forgejo", "https://codeberg.org", "codeberg.org"),
             ("worldpay", "https://try.access.worldpay.com", "try.access.worldpay.com"),
+            ("woodpecker", "https://ci.woodpecker-ci.org", "ci.woodpecker-ci.org"),
+            (
+                "gerrit-code-review",
+                "https://gerrit-review.googlesource.com",
+                "gerrit-review.googlesource.com",
+            ),
         ):
             doc = json.loads(GOLDEN_BUNDLE.read_text(encoding="utf-8"))
             doc["providers"] = [
@@ -302,6 +310,54 @@ class TestSyncConnectorCatalog(unittest.TestCase):
                 any(want in e for e in errs),
                 f"expected error mentioning {want!r} for {app_id}, got: {errs}",
             )
+
+    def test_repo_unreachable_hosts_match_sunset_bundle(self) -> None:
+        gw_file = sync_mod.resolve_bundle(sync_mod.DEFAULT_GATEWAY_BUNDLE)
+        self.assertIsNotNone(gw_file)
+        doc, errs = sync_mod.parse_and_validate_bundle(
+            sync_mod.read_bundle_bytes(gw_file), str(gw_file)
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(sync_mod.check_unreachable_host_lists(doc), [])
+
+    def test_check_bundle_against_dead_hosts_rejects_dead_and_passes_repo(self) -> None:
+        gw_file = sync_mod.resolve_bundle(sync_mod.DEFAULT_GATEWAY_BUNDLE)
+        self.assertIsNotNone(gw_file)
+        doc, errs = sync_mod.parse_and_validate_bundle(
+            sync_mod.read_bundle_bytes(gw_file), str(gw_file)
+        )
+        self.assertEqual(errs, [])
+        self.assertEqual(sync_mod.check_bundle_against_dead_hosts(doc), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dead_path = Path(tmp) / "dead-hosts.json"
+            dead_path.write_text(
+                json.dumps(
+                    {
+                        "schema": "connector-dead-hosts/v1",
+                        "hosts": ["mcp.dead.example"],
+                        "endpoints": ["https://mcp.live.example/404"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad = copy.deepcopy(doc)
+            bad["providers"] = [
+                {
+                    "app": "dead-app",
+                    "id": "vendor-mcp",
+                    "kind": "vendor_mcp",
+                    "transport": {
+                        "kind": "http",
+                        "url": "https://mcp.dead.example/mcp",
+                    },
+                }
+            ]
+            bad_errs = sync_mod.check_bundle_against_dead_hosts(
+                bad, dead_hosts_path=dead_path
+            )
+            self.assertEqual(len(bad_errs), 1)
+            self.assertIn("mcp.dead.example", bad_errs[0])
 
 
 if __name__ == "__main__":

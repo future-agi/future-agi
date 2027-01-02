@@ -1,71 +1,105 @@
-schema: "connector-manifest/v1#provider"
-app: "google-forms"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: google-forms
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/google-forms/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/google-forms/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+  - user
 auth:
-  kind: "oauth2"
-  help: "Supply a Google Forms OAuth2 access token."
+  kind: oauth2
+  help: Sign in with a Google account.
   oauth2:
-    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth"
-    tokenUrl: "https://oauth2.googleapis.com/token"
+    authorizeUrl: https://accounts.google.com/o/oauth2/v2/auth
+    tokenUrl: https://oauth2.googleapis.com/token
     scopes:
-      - "https://www.googleapis.com/auth/forms.body"
-      - "https://www.googleapis.com/auth/forms.responses.readonly"
+      - https://www.googleapis.com/auth/forms.body
+      - https://www.googleapis.com/auth/forms.responses.readonly
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    extraAuthorizeParams:
+      access_type: offline
+      prompt: consent
+    refresh:
+      supported: true
+      rotates: false
+    revocation:
+      url: https://oauth2.googleapis.com/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration:
+      - preregistered
+    clientGroup: google
+    clientSources:
+      - org
+      - platform
   verify:
-    tool: "get_form"
+    tool: get_form
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://developers.google.com/forms/api/reference/rest"
-    format: "openapi-3"
-    sha256: "b54960d3eb368c489704b388eff1a59e4b0dda606e527014e71f7f28f7c679da"
-    licence: "Vendor API specification at googleapis.com"
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/forms/v1/forms-api.json
+    format: google-discovery
+    sha256: 2f73a95383908d32d38746eb38bc2628e5b72b935cc4ba041f99f174660fe5ba
+    licence: BSD-3-Clause (googleapis/google-api-go-client)
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://developers.google.com/forms/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://developers.google.com/forms/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://developers.google.com/forms/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://developers.google.com/forms/api/reference/rest"
-    fetchedAt: "2026-12-03"
+  - fact: auth.oauth2.authorizeUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.tokenUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.pkce
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.clientAuth
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.extraAuthorizeParams
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.refresh
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.revocation.url
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.scopes
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/forms/v1/forms-api.json
+    fetchedAt: '2026-12-31'
+  - fact: upstream.spec
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/forms/v1/forms-api.json
+    fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+      - connect
+      - list_tools
+      - invoke

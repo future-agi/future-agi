@@ -8,6 +8,31 @@ import TrialsPicker from "./TrialsPicker";
 import OrganiseMenu from "./OrganiseMenu";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
+/**
+ * @typedef {object} SelectionBarProps
+ * @property {number} count
+ * @property {number} [trials]
+ * @property {number | null} [lockedRepeats]
+ * @property {(trials: number) => void} [onTrialsChange]
+ * @property {(trials: number) => void} [onRun]
+ * @property {string} [runBlockedReason]
+ * @property {() => void} [onDelete]
+ * @property {string} [deleteBlockedReason]
+ * @property {() => void} onClear
+ * @property {{ mode: "include" | "all", total: number, pageCount: number, onSelectAll: () => void }} [matching]
+ * @property {{ composition_id?: string, partner_count?: number } | null} [composition]
+ * @property {(anchor: HTMLElement | null) => void} [onTag]
+ * @property {(mustPass: boolean) => void} [onBulkMustPass]
+ * @property {boolean} [allMustPass]
+ * @property {() => void} [onBulkValidate]
+ * @property {string} [validateBlockedReason]
+ * @property {(anchor: HTMLElement | null) => void} [onSuite]
+ * @property {() => void} [onArchive]
+ * @property {() => void} [onPromote]
+ * @property {() => void} [onEditInChat]
+ */
+
+/** @param {SelectionBarProps} props */
 export default function SelectionBar({
   count,
   trials = 1,
@@ -67,7 +92,12 @@ export default function SelectionBar({
       flexWrap="wrap"
       sx={{ width: "100%", pb: 1.5 }}
     >
-      <Stack direction="row" alignItems="center" spacing={0.75} sx={{ flexShrink: 0 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.75}
+        sx={{ flexShrink: 0 }}
+      >
         <Checkbox
           size="small"
           checked
@@ -111,7 +141,7 @@ export default function SelectionBar({
               },
             }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </Box>
         </CustomTooltip>
       </Stack>
@@ -144,7 +174,9 @@ export default function SelectionBar({
               aria-haspopup="menu"
               aria-expanded={organiseAnchor ? "true" : undefined}
               onClick={(event) => setOrganiseAnchor(event.currentTarget)}
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={11} />
+              }
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {SCENARIOS_COPY.organise}
@@ -177,7 +209,7 @@ export default function SelectionBar({
                     ? "solar:shield-check-bold"
                     : "solar:shield-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -187,7 +219,12 @@ export default function SelectionBar({
         )}
 
         {onEditInChat && (
-          <CustomTooltip show arrow size="small" title={SCENARIOS_COPY.editInChat}>
+          <CustomTooltip
+            show
+            arrow
+            size="small"
+            title={SCENARIOS_COPY.editInChat}
+          >
             <Button
               size="small"
               variant="outlined"
@@ -196,7 +233,7 @@ export default function SelectionBar({
               onClick={onEditInChat}
               sx={{ minWidth: 32, px: 0, flexShrink: 0 }}
             >
-              <Iconify icon="solar:pen-new-square-linear" width={15} />
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
             </Button>
           </CustomTooltip>
         )}
@@ -204,7 +241,10 @@ export default function SelectionBar({
         {onDelete &&
           (deleteBlockedReason ? (
             <CustomTooltip show arrow size="small" title={deleteBlockedReason}>
-              <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", flexShrink: 0 }}
+              >
                 <DeleteButton disabled />
               </Box>
             </CustomTooltip>
@@ -231,7 +271,7 @@ export default function SelectionBar({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                icon={<Iconify icon="solar:lock-keyhole-linear" width={11} />}
                 label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
               />
             </span>
@@ -296,7 +336,7 @@ const DeleteButton = forwardRef(function DeleteButton(props, ref) {
         },
       }}
     >
-      <Iconify icon="solar:trash-bin-trash-linear" width={15} />
+      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
     </Button>
   );
 });
@@ -314,7 +354,7 @@ const RunButton = forwardRef(function RunButton(
       color="primary"
       disabled={disabled}
       onClick={onClick}
-      startIcon={<Iconify icon="solar:play-bold" width={14} />}
+      startIcon={<Iconify icon="solar:play-bold" width={13} />}
       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
     >
       {label}

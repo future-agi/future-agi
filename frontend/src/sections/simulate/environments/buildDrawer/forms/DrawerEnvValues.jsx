@@ -11,6 +11,7 @@ import {
 import Iconify from "src/components/iconify";
 import { useUploadSecretFile } from "src/api/simulate-environments/environments";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { replayBlockProps } from "src/utils/replay-block";
 import { INPUT_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { Field, HintLine, MONO } from "./formBits";
 import { ENV_ACTION_LABELS } from "../../panels/preflightCopy";
@@ -101,10 +102,10 @@ export default function DrawerEnvValues({
             <Typography sx={{ ...T12, fontWeight: 600, flex: 1 }}>
               Environment values
             </Typography>
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => envFileRef.current?.click()}
-              startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+              startIcon={<Iconify icon="solar:upload-linear" width={11} />}
               sx={shortcutSx}
             >
               {ENV_ACTION_LABELS.upload}
@@ -138,6 +139,7 @@ export default function DrawerEnvValues({
             />
           </Typography>
           <TextField
+            {...replayBlockProps()}
             fullWidth
             multiline
             minRows={3}
@@ -173,7 +175,7 @@ export default function DrawerEnvValues({
               {(credentialError || showCredentialMissing) && (
                 <Iconify
                   icon="solar:danger-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "status.danger.fg", flexShrink: 0 }}
                 />
               )}
@@ -209,7 +211,7 @@ export default function DrawerEnvValues({
               size="small"
               disabled={upload.isPending}
               onClick={() => fileRef.current?.click()}
-              startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+              startIcon={<Iconify icon="solar:upload-linear" width={11} />}
               sx={shortcutSx}
             >
               {ENV_ACTION_LABELS.credentialFile}
@@ -240,7 +242,7 @@ export default function DrawerEnvValues({
                 >
                   <Iconify
                     icon="solar:file-check-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
                   <Typography noWrap sx={{ ...T12, fontFamily: MONO }}>
@@ -260,7 +262,7 @@ export default function DrawerEnvValues({
                       )
                     }
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </Stack>
               ))}

@@ -60,7 +60,7 @@ export default function StageSplitBar({ stages, color, scaleMs, label }) {
                 typography="s3"
                 sx={{
                   color: a > 0.5 ? "common.white" : "text.primary",
-                  fontSize: 11,
+                  fontSize: 10,
                   lineHeight: 1,
                 }}
                 noWrap

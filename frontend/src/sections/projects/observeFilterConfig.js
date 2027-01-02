@@ -12,7 +12,14 @@ import { ID_ONLY_FIELDS } from "./LLMTracing/idFields";
 
 // The Sessions list's own fields (always available).
 export const SESSION_FILTER_FIELDS = [
-  { id: "session_id", name: "Session ID", category: "system", type: "string" },
+  // An id: exact values only (is / is not), as Trace ID and Span ID.
+  {
+    id: "session_id",
+    name: "Session ID",
+    category: "system",
+    type: "string",
+    operators: ["in", "not_in"],
+  },
   {
     id: "first_message",
     name: "First Message",
@@ -25,7 +32,14 @@ export const SESSION_FILTER_FIELDS = [
     category: "system",
     type: "string",
   },
-  { id: "user_id", name: "User ID", category: "system", type: "string" },
+  // Exact values only: the sessions list accepts just these for the user id.
+  {
+    id: "user_id",
+    name: "User ID",
+    category: "system",
+    type: "string",
+    operators: ["in", "not_in", "is_null", "is_not_null"],
+  },
   { id: "duration", name: "Duration", category: "system", type: "number" },
   { id: "total_cost", name: "Total Cost", category: "system", type: "number" },
   {
@@ -155,35 +169,56 @@ const unitPanel = (mode, tab, extra) => {
 // exception: on the Traces list and the Spans view, ObserveToolbar also adds
 // the Timestamp field (TIMESTAMP_FILTER_FIELD). The scope bars leave it out,
 // because a scope's date is its window. A Timestamp filter handed over from
-// a view stays among the scope's filters and narrows that window.
+// a view stays among the scope's filters and narrows that window. Sessions
+// and users get an AI hint in their own words; traces and spans keep the
+// panel's own.
 export const OBSERVE_FILTER_CONFIG = {
   traces: unitPanel("traces", "trace"),
   spans: unitPanel("traces", "spans", { isSpansView: true }),
   sessions: unitPanel("sessions", undefined, {
     filterFields: SESSION_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show sessions with errors'",
   }),
-  users: unitPanel("users", undefined, { filterFields: USER_FILTER_FIELDS }),
+  users: unitPanel("users", undefined, {
+    filterFields: USER_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show users with more than 5 sessions'",
+  }),
 };
 
 export const filterConfigFor = (unit) =>
   OBSERVE_FILTER_CONFIG[unit] || OBSERVE_FILTER_CONFIG.traces;
 
+// A voice (simulator) project's calls, as its Observe page filters them:
+// Call ID, call Status and Duration lead, on the voice-call catalog.
+const voiceSettings = filterPanelSettings({
+  mode: "traces",
+  tab: "trace",
+  isSimulator: true,
+});
+export const VOICE_FILTER_CONFIG = {
+  ...OBSERVE_FILTER_CONFIG.traces,
+  tab: voiceSettings.effectiveFilterTab,
+  propertyNamespace: voiceSettings.propertyNamespace,
+  isSimulator: true,
+};
+
 const RANGE_OPS = new Set(["between", "not_between"]);
 
-// A row's start time (the Timestamp field) bounds the Traces and Spans lists
-// on start_time, which the API compares in UTC and reads a bare
-// "yyyy-MM-ddTHH:mm" as UTC. The panel's date + time inputs hold the viewer's
-// local wall time, so the filter carries that instant with the viewer's UTC
-// offset, and a stored instant reopens as local wall time. Values already
-// carrying a zone, or finer than milliseconds, pass through unchanged.
-const ROW_TIME_COLUMN = "start_time";
+// A row's start time (the Timestamp field on Traces and Spans) and the Users
+// First Active / Last Active dates are instants the API compares in UTC, and
+// it reads a bare "yyyy-MM-ddTHH:mm" as UTC. The panel's date + time inputs
+// hold the viewer's local wall time, so the filter carries that instant with
+// the viewer's UTC offset, and a stored instant reopens as local wall time.
+// Values already carrying a zone, or finer than milliseconds, pass through
+// unchanged.
+const ROW_TIME_COLUMNS = new Set(["start_time", "activated_at", "last_active"]);
 const LOCAL_DATE_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
 const ZONED_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const isRowTimeFilter = (columnId, colType, isDateType) =>
-  columnId === ROW_TIME_COLUMN && isDateType && isNativeColumnType(colType);
+  ROW_TIME_COLUMNS.has(columnId) && isDateType && isNativeColumnType(colType);
 
 // Local wall time → the same instant with the viewer's offset. A bare day is
 // that whole day: from 00:00, or through 23:59:59.999 as a range's upper
@@ -388,7 +423,8 @@ export function fieldName(unit, columnId) {
 // a span-name or span-id filter means nothing to traces, and the Spans panel
 // names a span's name `span_name`, never `name`.
 const OWN_COLUMNS = {
-  traces: new Set(["span_id", "span_name"]),
+  // The Trace list filters bookmarks with its own flag.
+  traces: new Set(["span_id", "span_name", "trace_bookmarked"]),
   spans: new Set(["name"]),
 };
 const FAMILY = {

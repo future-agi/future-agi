@@ -39,6 +39,7 @@ import PicksStrip from "./components/PicksStrip";
 import RegistryEmpty from "./components/RegistryEmpty";
 import ReviewMeans from "./components/ReviewMeans";
 import { offeredSort, useInstallPath } from "./lib/installs";
+import { useListPages } from "./lib/pages";
 
 const PARAM_KEYS = [
   "q",
@@ -92,7 +93,7 @@ const KBD_SX = {
   color: "text.secondary",
   fontFamily: "inherit",
   typography: "s2",
-  lineHeight: "18px",
+  lineHeight: "16px",
 };
 
 // The "/" hint is left out on a page as narrow as a phone's, which has no
@@ -159,12 +160,14 @@ const isKeylessAgent = (entry) => entry.kind === "agent" && entry.noKeyNeeded;
 // while the next answer loads).
 // Once one is chosen it stays for the visit, so the box never changes or
 // goes away as the list is searched or filtered.
-function useStarterEntry({ starter, picks, listed }) {
+// `waiting` holds the choice while the home list that decides whether the
+// starter is fetched at all is still loading.
+function useStarterEntry({ starter, picks, listed, waiting = false }) {
   const chosen = useRef(null);
   if (!chosen.current) {
     if (starter.data?.ref) {
       chosen.current = starter.data;
-    } else if (!starter.isLoading && !picks.isLoading) {
+    } else if (!waiting && !starter.isLoading && !picks.isLoading) {
       const pick = picks.data?.find((entry) => entry?.ref);
       chosen.current = pick || listed.find(isKeylessAgent) || null;
     }
@@ -438,11 +441,25 @@ export default function HubBrowsePage() {
   };
 
   const entries = useHubEntries({ ...params, page_size: PAGE_SIZE });
+  const { count, pages, pageNumber, pastEnd } = useListPages({
+    query: entries,
+    page: params.page,
+    pageSize: PAGE_SIZE,
+    onPage: (page) => update({ page: page > 1 ? String(page) : null }),
+  });
   const picks = useHubPicks();
-  const starter = useHubEntry(STARTER.publisher, STARTER.name);
+  // An empty registry cannot hold the starter entry, so do not ask for it
+  // (that request can only 404). On the unfiltered home, wait for the first
+  // list answer before deciding; a search or filter keeps the old behaviour.
+  const homeListLoading = !filtered && entries.isLoading;
+  const homeListEmpty =
+    !filtered && entries.isSuccess && !entries.isPlaceholderData && count === 0;
+  const starter = useHubEntry(
+    STARTER.publisher,
+    STARTER.name,
+    !homeListLoading && !homeListEmpty,
+  );
   const results = entries.data?.results || [];
-  const pages = Math.max(1, Math.ceil((entries.data?.count || 0) / PAGE_SIZE));
-  const pageNumber = Number(params.page) || 1;
   // False while the list query shows the last answer as a placeholder for
   // the next one (keepPreviousData).
   const settled = !entries.isPlaceholderData;
@@ -450,6 +467,7 @@ export default function HubBrowsePage() {
     starter,
     picks,
     listed: filtered || !settled ? [] : results,
+    waiting: homeListLoading,
   });
   // The entry to try is undecided until the first agent's answer and the
   // picks are in, and on the home the first list too (the last fallback
@@ -468,7 +486,11 @@ export default function HubBrowsePage() {
   const starterPick = picks.data?.find((pick) => pick.ref === starterRef);
   const drawnAbove = new Set(pickList.map((pick) => pick.ref));
   if (!filtered && starterRef) drawnAbove.add(starterRef);
-  const rest = results.filter((entry) => !drawnAbove.has(entry.ref));
+  // Whoever chose an order reads the whole of it, also what stands above.
+  const ordered = Boolean(params.sort);
+  const rest = ordered
+    ? results
+    : results.filter((entry) => !drawnAbove.has(entry.ref));
   const heroColumns =
     starterEntry || starterPending ? HERO_WITH_TRY : "minmax(0, 1fr)";
   // Until the picks and the entry to try are known, the list and Start here
@@ -479,7 +501,7 @@ export default function HubBrowsePage() {
   const listWaits = picksPending || starterPending;
   let listTitle = "All entries";
   if (filtered) listTitle = "Results";
-  else if (pickList.length) listTitle = "More entries";
+  else if (!ordered && drawnAbove.size) listTitle = "More entries";
 
   // The last answer is never shown as the next one's: the count waits, and
   // the last cards stay, dimmed and marked busy, only while the visitor
@@ -555,7 +577,7 @@ export default function HubBrowsePage() {
 
   let list = null;
   let stale = false;
-  if (entries.isLoading || listWaits) {
+  if (entries.isLoading || listWaits || pastEnd) {
     list = <EntryGridSkeleton />;
   } else if (entries.isError) {
     list = (
@@ -581,11 +603,11 @@ export default function HubBrowsePage() {
     !filtered &&
     !entries.isLoading &&
     !entries.isError &&
-    !results.length;
+    count === 0;
   const listHeading = !listWaits && !entries.isError && Boolean(list);
 
   return (
-    <HubFrame documentTitle="Hub" maxWidth={1400} testId="hub-browse">
+    <HubFrame documentTitle="Hub" testId="hub-browse">
       <HubNav />
       <Box
         component="section"
@@ -595,7 +617,6 @@ export default function HubBrowsePage() {
           gap: 2,
           alignItems: "start",
           gridTemplateColumns: "minmax(0, 1fr)",
-          pt: 1,
           [hubPageQuery("(min-width: 960px)")]: {
             gridTemplateColumns: heroColumns,
             columnGap: 4,
@@ -615,7 +636,7 @@ export default function HubBrowsePage() {
           <Typography
             typography="s1_2"
             color="text.secondary"
-            sx={{ mt: 0.75, maxWidth: 640 }}
+            sx={{ mt: 0.75 }}
           >
             {BROWSE_DESCRIPTION}
           </Typography>

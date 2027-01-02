@@ -86,8 +86,8 @@ export const FieldToColumnPicker = ({
                   >
                     <Iconify
                       icon="fluent:edit-16-regular"
-                      width={14}
-                      height={14}
+                      width={13}
+                      height={13}
                     />
                   </IconButton>
                 )}
@@ -154,6 +154,7 @@ const AddExistingDataset = ({
   sessionFilters,
   selectAll,
   selectAllFilters,
+  selectAllTopic,
   currentTab,
   onSuccess,
 }) => {
@@ -362,6 +363,19 @@ const AddExistingDataset = ({
       }
     });
 
+    const selection =
+      currentTab === "sessions"
+        ? {
+            session_ids: selectedSessions,
+            session_filters: sessionFilters || [],
+          }
+        : importSelection({
+            currentTab,
+            selectedTraces,
+            selectedSpans,
+            selectedNode,
+          });
+
     addToDatasetMutation({
       dataset_id: selectedDataset,
       mapping_config,
@@ -373,18 +387,13 @@ const AddExistingDataset = ({
       ...(selectAll && Array.isArray(selectAllFilters)
         ? { filters: selectAllFilters }
         : {}),
+      // The Trace list's topic narrows a trace select-all to the topic's
+      // traces, as the grid's count does.
+      ...(selectAll && selectAllTopic && "trace_ids" in selection
+        ? { list_topic: selectAllTopic }
+        : {}),
       project: observeId,
-      ...(currentTab === "sessions"
-        ? {
-            session_ids: selectedSessions,
-            session_filters: sessionFilters || [],
-          }
-        : importSelection({
-            currentTab,
-            selectedTraces,
-            selectedSpans,
-            selectedNode,
-          })),
+      ...selection,
     });
   };
 
@@ -402,6 +411,8 @@ const AddExistingDataset = ({
               {isProcessing
                 ? "Rows are being added to the dataset in the background, this can take a while for large selections."
                 : "Data added successfully"}
+              {res.data?.result?.schema_enforced &&
+                " Rows that don't match the dataset's schema are left out."}
             </span>
             <span
               onClick={() =>
@@ -446,25 +457,29 @@ const AddExistingDataset = ({
         size="small"
       />
 
-      {/* Mapping Section */}
-      <Typography
-        variant="body2"
-        fontWeight={500}
-        mt={2}
-        mb={1}
-        color={theme.palette.text.primary}
-      >
-        Map to column
-      </Typography>
+      {/* Mapping Section: one line until there is a dataset to map to */}
+      {selectedDataset && (
+        <Typography
+          variant="body2"
+          fontWeight={500}
+          mt={2}
+          mb={1}
+          color={theme.palette.text.primary}
+        >
+          Map to column
+        </Typography>
+      )}
 
       <Box
         sx={{
-          border: `1px solid ${theme.palette.divider}`,
-          borderRadius: "8px",
-          px: 1,
-          py: 2,
           height: "100%",
           overflowY: "auto",
+          ...(selectedDataset && {
+            border: `1px solid ${theme.palette.divider}`,
+            borderRadius: "8px",
+            px: 1,
+            py: 2,
+          }),
         }}
       >
         {selectedDataset ? (
@@ -602,8 +617,8 @@ const AddExistingDataset = ({
                                 >
                                   <Iconify
                                     icon="solar:arrow-left-down-linear"
-                                    width="12"
-                                    height="12"
+                                    width="11"
+                                    height="11"
                                   />
                                 </IconButton>
                               ),
@@ -685,18 +700,13 @@ const AddExistingDataset = ({
             ))
           )
         ) : (
-          <Box
-            sx={{
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+          <Typography
+            variant="body2"
+            mt={1}
+            color={theme.palette.text.secondary}
           >
-            <Typography variant="body2" color={theme.palette.text.secondary}>
-              Choose a dataset to perform column mapping
-            </Typography>
-          </Box>
+            Choose a dataset, then match its columns.
+          </Typography>
         )}
       </Box>
 
@@ -749,6 +759,7 @@ AddExistingDataset.propTypes = {
   sessionFilters: PropTypes.array,
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
+  selectAllTopic: PropTypes.string,
   currentTab: PropTypes.string,
   onSuccess: PropTypes.func,
 };

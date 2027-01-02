@@ -19,6 +19,8 @@ from simulate.models import (
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
+    ALK_READING_DIRECT_GATEWAY_API_KEY,
+    ALK_READING_DIRECT_GATEWAY_URL,
     SECRETS_PATH,
     SIMULATOR_SECRETS_PATH,
     _launch_spec,
@@ -37,12 +39,15 @@ from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
 from simulate.tests.test_reading_charge_ledger import (
-    CREDITS_PER_USD,
     _cost_file,
+    _credits,
     _died_early,
     _drain,
     _expected_usd,
     requires_cloud_billing,
+)
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
 )
 from simulate.tests.test_reading_charge_ledger import ledger as ledger  # noqa: F401
 from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
@@ -58,11 +63,25 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 EVALS = "simulate.services.harness_evals.briefing_evals"
 MATERIAL = {
     "ALK_HARNESS": "vertex-gemini",
+    "ALK_HARNESS_MODEL": "gemini-3.7-flash",
     "AGENTCC_API_KEY": "harness-virtual-key",
     "LIVEKIT_URL": "wss://lk.example.test",
     "LIVEKIT_API_KEY": "lk-key",
     "LIVEKIT_API_SECRET": "lk-secret",
 }
+# A reading's model calls go to the platform's endpoint on a token of its own.
+ORG = "7d1f6c1e-0000-4000-8000-000000000002"
+ENDPOINT = "https://platform.example.test/simulate/api/agent-reading-model"
+
+
+def _model_route(token: str) -> dict[str, str]:
+    return {
+        "ALK_CLAUDE_GATEWAY_URL": ENDPOINT,
+        "ALK_CLAUDE_GATEWAY_API_KEY": token,
+        "AGENTCC_BASE_URL": ENDPOINT,
+        "AGENTCC_API_KEY": token,
+    }
+
 
 ALK_REQUIRED_JOB_FIELDS = {"job_id", "run_id", "execution", "source", "agent"}
 ALK_ARTIFACT_LEVELS = {
@@ -175,7 +194,8 @@ def no_evals():
 
 
 @pytest.fixture
-def simulator(monkeypatch):
+def simulator(monkeypatch, settings):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setattr(
         agent_reading_sandbox,
         "_platform_simulator_material",
@@ -542,33 +562,33 @@ class TestReadingSandbox:
     ):
         settings.ALK_HOSTED_READING_TIMEOUT = configured
 
-        spec, env, _material, got = _launch_spec(_Provider(), {})
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert got == timeout
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
-        assert spec.ttl_seconds == timeout + 300
+        assert launch.timeout_seconds == timeout
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
+        assert launch.spec.ttl_seconds == timeout + 300
 
     def test_a_short_reading_still_gets_a_minute(self, settings, simulator):
         settings.ALK_HOSTED_READING_TIMEOUT = 300
 
-        _spec, env, _material, _timeout = _launch_spec(_Provider(), {})
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
+        assert launch.env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
 
     def test_a_reading_is_given_the_platforms_call_limit(self, settings, simulator):
         settings.ALK_HOSTED_READING_MAX_MODEL_CALLS = 7
 
-        _spec, env, material, _timeout = _launch_spec(_Provider(), {})
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "7"
-        assert "ALK_READING_MAX_MODEL_CALLS" not in material
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "7"
+        assert "ALK_READING_MAX_MODEL_CALLS" not in launch.material
 
     def test_the_call_limit_is_60_unless_set(self, settings, simulator):
         del settings.ALK_HOSTED_READING_MAX_MODEL_CALLS
 
-        _spec, env, _material, _timeout = _launch_spec(_Provider(), {})
+        launch = _launch_spec(_Provider(), {}, ORG)
 
-        assert env["ALK_READING_MAX_MODEL_CALLS"] == "60"
+        assert launch.env["ALK_READING_MAX_MODEL_CALLS"] == "60"
 
     def test_the_simulator_values_reach_the_sandbox_in_a_private_file(
         self, simulator, monkeypatch
@@ -576,13 +596,16 @@ class TestReadingSandbox:
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}):
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG):
             pass
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
+        token = uploaded["AGENTCC_API_KEY"]
+        assert token.startswith("fagi_ep_rd_")
         assert uploaded == {
             "ALK_HARNESS": "vertex-gemini",
-            "AGENTCC_API_KEY": "harness-virtual-key",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+            **_model_route(token),
             "HARNESS_OBSERVABILITY": "off",
         }
         [prepare] = provider.sandbox.commands
@@ -625,16 +648,31 @@ class TestReadingSandbox:
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}) as (_box, env, _timeout):
-            pass
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as ready:
+            env = ready.env
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
         secret_names = set(withheld) - {"HARNESS_OBSERVABILITY"}
         assert secret_names.isdisjoint(env)
         assert secret_names.isdisjoint(uploaded)
-        assert uploaded == {**gateway, "HARNESS_OBSERVABILITY": "off"}
+        # The gateway's URL and key are replaced by the run's endpoint and token;
+        # the temporary gateway key travels only in the secrets file, never in env.
+        expected = {**gateway, **_model_route(uploaded["AGENTCC_API_KEY"])}
+        assert "harness-virtual-key" not in json.dumps([env, uploaded])
+        direct_key = uploaded[ALK_READING_DIRECT_GATEWAY_API_KEY]
+        assert direct_key
+        assert direct_key != "harness-virtual-key"
+        assert ALK_READING_DIRECT_GATEWAY_URL not in env
+        assert ALK_READING_DIRECT_GATEWAY_API_KEY not in env
+        assert direct_key not in json.dumps(env)
+        assert uploaded == {
+            **expected,
+            "HARNESS_OBSERVABILITY": "off",
+            ALK_READING_DIRECT_GATEWAY_URL: "https://gateway.example.test",
+            ALK_READING_DIRECT_GATEWAY_API_KEY: direct_key,
+        }
         assert env["HARNESS_OBSERVABILITY"] == "off"
-        assert {name: env[name] for name in gateway} == gateway
+        assert {name: env[name] for name in gateway} == expected
 
     def test_a_reading_on_e2b_runs_with_handler_isolation(self, simulator, monkeypatch):
         # The reading passes on this weaker setting, so it reaches the adapter.
@@ -660,6 +698,7 @@ class TestReadingSandbox:
             args=agent_reading_sandbox.READ_ARGS,
             labels={},
             collect=lambda run: run,
+            organization_id=ORG,
         )
 
         assert run.exit_code == 0
@@ -840,7 +879,7 @@ class TestReadingBill:
         row = UsageEventLog.objects.get(organization=agent.organization)
         assert row.properties["reading_check_id"] == check_id
         assert row.amount_raw == pytest.approx(
-            _expected_usd(spend["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(spend["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -876,7 +915,7 @@ class TestReadingBill:
         second = rows["second-check"]
         assert second.properties["reading_run_id"] == sent["run_id"]
         assert second.amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -953,11 +992,11 @@ class TestReadingBill:
         }
         assert set(rows) == {"doc-run-1", "doc-run-2"}
         assert rows["doc-run-1"].amount_raw == pytest.approx(
-            _expected_usd(early["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(early["stages"][0])), abs=Decimal("0.001")
         )
         assert rows["doc-run-2"].properties["reading_run_id"] == sent["run_id"]
         assert rows["doc-run-2"].amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
 

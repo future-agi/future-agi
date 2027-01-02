@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
@@ -29,10 +30,15 @@ var answerErrorKeys = map[string]bool{"error": true, "last_error": true}
 // is not touched. An answer with no credential comes back unchanged. A body
 // that is not JSON is redacted whole, by the same rule.
 //
+// The error values are redacted as an upstream's error event is
+// (streaming.RedactErrorEventWithSecrets): secrets, the request's own provider
+// credentials, and every registered value are removed from them exactly, as
+// well as the credential patterns.
+//
 // This runs when the answer is served, so a response stored before it was
 // redacted is redacted when it is read.
-func redactAnswerErrors(body []byte) []byte {
-	return redactAnswerErrorKeys(body, isAnswerErrorKey)
+func redactAnswerErrors(body []byte, secrets ...string) []byte {
+	return redactAnswerErrorKeys(body, isAnswerErrorKey, secrets...)
 }
 
 // isAnswerErrorKey reports whether key is one of answerErrorKeys.
@@ -51,7 +57,7 @@ func isAnswerErrorKeyFold(key string) bool {
 
 // redactAnswerErrorKeys is redactAnswerErrors with the values of the keys
 // isErrorKey accepts taken as the answer's failure text.
-func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
+func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool, secrets ...string) []byte {
 	hasURL := mayHoldURLCredential(body)
 	hasError := containsASCIIFold(body, "error")
 	if !hasURL && !hasError {
@@ -59,7 +65,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 	}
 	spans, ok := answerErrorSpans(body, isErrorKey)
 	if !ok {
-		return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+		return streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: body}, secrets...).Raw
 	}
 	var out []byte
 	copied := 0
@@ -68,7 +74,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			continue
 		}
-		redacted := streaming.RedactErrorEvent(streaming.Event{Raw: value}).Raw
+		redacted := streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: value}, secrets...).Raw
 		if bytes.Equal(redacted, value) {
 			continue
 		}
@@ -125,13 +131,16 @@ func containsASCIIFold(b []byte, needle string) bool {
 // answerErrorSpans is the byte range of every error and last_error value in
 // body (the values of the keys isErrorKey accepts), in order, outermost only;
 // ok is false when body is not exactly one JSON value: a syntax error
-// anywhere, a second value or any text after the first makes the caller
-// redact the body whole.
+// anywhere, more levels than encoding/json reads, a second value or any text
+// after the first makes the caller redact the body whole.
 func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	var walk func() error
-	walk = func() error {
+	var walk func(depth int) error
+	walk = func(depth int) error {
+		if depth > answer.MaxDepth {
+			return errAnswerSpan
+		}
 		tok, err := dec.Token()
 		if err != nil {
 			return err
@@ -145,7 +154,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 				}
 				key, _ := keyTok.(string)
 				if !isErrorKey(key) {
-					if err := walk(); err != nil {
+					if err := walk(depth + 1); err != nil {
 						return err
 					}
 					continue
@@ -165,7 +174,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 			return err
 		case json.Delim('['):
 			for dec.More() {
-				if err := walk(); err != nil {
+				if err := walk(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -174,7 +183,7 @@ func answerErrorSpans(body []byte, isErrorKey func(string) bool) (spans [][2]int
 		}
 		return nil
 	}
-	if err := walk(); err != nil {
+	if err := walk(0); err != nil {
 		return nil, false
 	}
 	// Only the end of the input may follow the value: a second value, or

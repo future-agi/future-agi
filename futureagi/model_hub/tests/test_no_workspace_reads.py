@@ -118,10 +118,10 @@ def _custom_model_key_ids(user, organization, workspace):
     return {str(key.id) for key in _api_key_queryset(request)}
 
 
-def _custom_model(organization, workspace, creator, label):
+def _custom_model(organization, workspace, creator, label, *, provider):
     return CustomAIModel.no_workspace_objects.create(
         user_model_id=f"synthetic-model-{label}-{uuid.uuid4().hex[:8]}",
-        provider="openai",
+        provider=provider,
         input_token_cost=0.001,
         output_token_cost=0.002,
         organization=organization,
@@ -131,9 +131,9 @@ def _custom_model(organization, workspace, creator, label):
     )
 
 
-def _provider_key(organization, workspace, creator, label):
+def _provider_key(organization, workspace, creator, label, *, provider):
     return ApiKey.no_workspace_objects.create(
-        provider="openai",
+        provider=provider,
         organization=organization,
         workspace=workspace,
         key=f"sk-synthetic-provider-key-{label}",
@@ -144,16 +144,18 @@ def _provider_key(organization, workspace, creator, label):
 @pytest.fixture
 def scope(organization, user):
     """Two workspaces of one organization, a custom model and a provider key
-    in each, and three users of the organization."""
+    with distinct providers in each, and three users of the organization."""
     workspace_a = _workspace(organization, user, "Model A")
     workspace_b = _workspace(organization, user, "Model B")
     return SimpleNamespace(
         org=organization,
         b=workspace_b,
-        model_a=_custom_model(organization, workspace_a, user, "a"),
-        model_b=_custom_model(organization, workspace_b, user, "b"),
-        key_a=_provider_key(organization, workspace_a, user, "a"),
-        key_b=_provider_key(organization, workspace_b, user, "b"),
+        model_a=_custom_model(organization, workspace_a, user, "a", provider="openai"),
+        model_b=_custom_model(
+            organization, workspace_b, user, "b", provider="anthropic"
+        ),
+        key_a=_provider_key(organization, workspace_a, user, "a", provider="openai"),
+        key_b=_provider_key(organization, workspace_b, user, "b", provider="anthropic"),
         member=_org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER),
         member_of_b=_org_user(
             organization,
@@ -201,6 +203,8 @@ def test_member_with_workspace_lists_only_that_workspace(scope):
 
 def test_custom_model_provider_keys_follow_the_same_rule(scope):
     key_a, key_b = str(scope.key_a.id), str(scope.key_b.id)
+    assert scope.model_a.provider != scope.model_b.provider
+    assert scope.key_a.provider != scope.key_b.provider
 
     member = _custom_model_key_ids(scope.member, scope.org, None)
     admin = _custom_model_key_ids(scope.admin, scope.org, None)

@@ -126,9 +126,9 @@ const ChartsGenerator = ({
         const xValue = w.globals.seriesX[seriesIndex][dataPointIndex];
         const formattedDate = format(new Date(xValue), "dd/MM/yyyy, HH:mm:ss");
         let tooltipContent = `
-      <div style="display: flex; min-width: 200px; background: var(--bg-paper); border-radius: 8px; overflow: hidden; font-size: 14px;">
+      <div style="display: flex; min-width: 200px; background: var(--bg-paper); border-radius: 8px; overflow: hidden; font-size: 13px;">
         <div style="padding: 8px; color: var(--text-primary);">
-          <div style="margin-bottom: 6px; color: var(--text-primary); font-weight: 500; font-size: 11px;">${formattedDate}</div>`;
+          <div style="margin-bottom: 6px; color: var(--text-primary); font-weight: 500; font-size: 10px;">${formattedDate}</div>`;
 
         series.forEach((s, index) => {
           // Check if the series is visible (not hidden via legend click)
@@ -165,7 +165,7 @@ const ChartsGenerator = ({
                       : `${yValue} ${unit}`;
 
             tooltipContent += `
-          <div style="font-weight: normal; color: var(--text-secondary); font-size: 11px;">${escapeHtml(label)}: ${escapeHtml(formattedYValue)}</div>`;
+          <div style="font-weight: normal; color: var(--text-secondary); font-size: 10px;">${escapeHtml(label)}: ${escapeHtml(formattedYValue)}</div>`;
           }
         });
 
@@ -184,7 +184,7 @@ const ChartsGenerator = ({
       show: true,
       position: "top",
       horizontalAlign: "left",
-      fontSize: "12px",
+      fontSize: "11px",
       labels: {
         colors: "var(--text-primary)",
       },

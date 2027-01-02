@@ -33,6 +33,10 @@ def configured_runner(monkeypatch):
     monkeypatch.setattr(
         "tfc.ee_gates.ee_model_gate_for_template", lambda *a, **kw: None
     )
+    # The views call the Turing gate directly, so bypass it as well.
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_for_template", lambda *a, **kw: None
+    )
     log = SimpleNamespace(
         status=APICallStatusChoices.PROCESSING.value, config="{}", save=MagicMock()
     )
@@ -197,83 +201,6 @@ def test_protect_keeps_rubric_exemption(model):
     evaluator.validate_args()
 
 
-def test_trace_keeps_failed_result_contract(
-    organization, workspace, configured_runner, monkeypatch
-):
-    import uuid
-
-    from model_hub.views.separate_evals import TraceEvalView
-    from tracer.models.trace import Trace
-
-    template = template_for(organization, workspace)
-    trace_id = uuid.uuid4()
-    monkeypatch.setattr(
-        Trace.objects,
-        "get",
-        lambda **kw: SimpleNamespace(
-            id=trace_id, input={"input": "Synthetic content"}, output={}
-        ),
-    )
-    request = SimpleNamespace(
-        data={"trace_id": str(trace_id), "model": "turing_large"},
-        organization=organization,
-    )
-    with capture_logs() as logs:
-        response = TraceEvalView().post(request, template.id)
-    assert response.status_code == 200
-    assert response.data["result"]["status"] == "failed"
-    assert "rule_prompt" in response.data["result"]["reason"]
-    assert_one_warning(logs)
-
-
-@pytest.mark.parametrize("kind", ["rate", "budget"])
-def test_trace_preserves_policy_denial_after_configuration_handler_merge(
-    organization, workspace, monkeypatch, kind
-):
-    import uuid
-
-    from ee.usage.exceptions import UsageLimitExceeded
-    from ee.usage.schemas.events import CheckResult
-    from model_hub.views import separate_evals
-    from tfc.utils.evaluation_denials import EvaluationRateLimited
-    from tracer.models.trace import Trace
-
-    template = template_for(organization, workspace, "Grade {{input}}")
-    trace_id = uuid.uuid4()
-    monkeypatch.setattr(
-        Trace.objects,
-        "get",
-        lambda **kw: SimpleNamespace(
-            id=trace_id, input={"input": "Synthetic content"}, output={}
-        ),
-    )
-    denial = (
-        EvaluationRateLimited()
-        if kind == "rate"
-        else UsageLimitExceeded(
-            CheckResult(
-                allowed=False, error_code="BUDGET_PAUSED", reason="Budget paused"
-            )
-        )
-    )
-    runner_mock = MagicMock(side_effect=denial)
-    monkeypatch.setattr(runner, "run_eval_func", runner_mock)
-    request = SimpleNamespace(
-        data={"trace_id": str(trace_id), "model": "turing_large"},
-        organization=organization,
-    )
-    with capture_logs() as logs:
-        response = separate_evals.TraceEvalView().post(request, template.id)
-    runner_mock.assert_called_once()
-    assert response.status_code == (429 if kind == "rate" else 402)
-    assert response.data["code"] == (
-        "rate_limited" if kind == "rate" else "BUDGET_PAUSED"
-    )
-    assert not [
-        e for e in logs if e.get("log_level") in {"error", "exception", "critical"}
-    ]
-
-
 def test_missing_provider_preview_logs_once(
     auth_client, organization, workspace, configured_runner
 ):
@@ -315,6 +242,55 @@ def assert_names_retired_model(message):
     assert CATALOG_MISS in message, message
     # Retrying cannot bring a retired model back.
     assert "retry" not in message.lower(), message
+
+
+@pytest.mark.parametrize("path", ["playground", "template-test"])
+@pytest.mark.parametrize("kind", ["rate", "budget"])
+def test_live_runs_preserve_policy_denial(
+    auth_client, organization, workspace, configured_runner, monkeypatch, kind, path
+):
+    """Both live run paths keep typed policy denials (429/402) after the
+    configuration handlers merged, instead of flattening them into a 400."""
+    from ee.usage.exceptions import UsageLimitExceeded
+    from ee.usage.schemas.events import CheckResult
+    from model_hub.views import separate_evals
+    from tfc.utils.evaluation_denials import EvaluationRateLimited
+
+    denial = (
+        EvaluationRateLimited()
+        if kind == "rate"
+        else UsageLimitExceeded(
+            CheckResult(
+                allowed=False, error_code="BUDGET_PAUSED", reason="Budget paused"
+            )
+        )
+    )
+    runner_mock = MagicMock(side_effect=denial)
+    monkeypatch.setattr(separate_evals, "run_eval_func", runner_mock)
+
+    if path == "playground":
+        template = template_for(organization, workspace, "Grade {{input}}")
+        url = "/model-hub/eval-playground/"
+        payload = {
+            "template_id": str(template.id),
+            "model": "turing_large",
+            "mapping": {"input": "Synthetic content"},
+            "config": {},
+        }
+    else:
+        url = "/model-hub/test-evaluation/"
+        payload = template_test_payload("gpt-4o-mini", "gpt-4o-mini")
+
+    with capture_logs() as logs:
+        response = auth_client.post(url, payload, format="json")
+    runner_mock.assert_called_once()
+    assert response.status_code == (429 if kind == "rate" else 402)
+    assert response.data["code"] == (
+        "rate_limited" if kind == "rate" else "BUDGET_PAUSED"
+    )
+    assert not [
+        e for e in logs if e.get("log_level") in {"error", "exception", "critical"}
+    ]
 
 
 def test_playground_catalog_miss_names_the_retired_model(
@@ -371,35 +347,6 @@ def test_template_test_catalog_miss_names_the_retired_model(
     assert_names_retired_model(response.data["message"])
     assert_one_warning(logs)
     configured_runner[1].chat.completions.create.assert_not_called()
-
-
-def test_trace_catalog_miss_failed_result_names_the_retired_model(
-    organization, workspace, configured_runner, monkeypatch
-):
-    import uuid
-
-    from model_hub.views.separate_evals import TraceEvalView
-    from tracer.models.trace import Trace
-
-    template = retired_judge_template(organization, workspace)
-    trace_id = uuid.uuid4()
-    monkeypatch.setattr(
-        Trace.objects,
-        "get",
-        lambda **kw: SimpleNamespace(
-            id=trace_id, input={"input": "Synthetic content"}, output={}
-        ),
-    )
-    request = SimpleNamespace(
-        data={"trace_id": str(trace_id), "model": RETIRED_MODEL},
-        organization=organization,
-    )
-    with capture_logs() as logs:
-        response = TraceEvalView().post(request, template.id)
-    assert response.status_code == 200
-    assert response.data["result"]["status"] == "failed"
-    assert_names_retired_model(response.data["result"]["reason"])
-    assert_one_warning(logs)
 
 
 @pytest.mark.parametrize("endpoint", ["playground", "template-test"])

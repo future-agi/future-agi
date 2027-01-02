@@ -99,6 +99,8 @@ export const CONNECTOR_LABEL = {
   retell: "Retell",
   retell_chat: "Retell (chat)",
   phone: "Phone",
+  http: "Chat endpoint",
+  chat_endpoint: "Chat endpoint",
   cua_endpoint: "Remote CUA endpoint",
   auto: "Auto",
 };
@@ -381,6 +383,7 @@ export const LOCK_COPY = {
     label: "Reference passes",
     proves: "The reference solution passes every scenario.",
     passed: "Passed",
+    failed: "Failed",
     unproved: "Not proved",
   },
   // Mapped judges stay editable, so the line names the scorer environment rather
@@ -403,16 +406,27 @@ export const LOCK_COPY = {
   unlock: "Unlock",
   lockTitle: (pair) => `Lock ${pair}?`,
   lockBody:
-    "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version.",
+    "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version. A locked environment cannot be deleted until an admin unlocks it.",
   lockAction: "Lock versions",
   unlockTitle: (pair) => `Unlock ${pair}?`,
   // Earlier locks lists only the newest unlocked ones, so the body promises no place there.
+  // Said for every lock: whether a training run is still going isn't known here.
   unlockBody: (label) =>
-    `Lock ${label} is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.`,
+    `Lock ${label} is kept and its scores stay. If training runs are running on it, they stop, and their attempts still running end Not scored. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
+  showMore: (stillLocked) =>
+    `Show more${stillLocked > 0 ? ` · ${stillLocked} still locked` : ""}`,
+  showFewer: "Show fewer",
+  comparedCounts: (own, ready) =>
+    `This environment: Train ${own.train} · Test ${own.test}. Ready environment: Train ${ready.train} · Test ${ready.test}.`,
   // An environment built from a ready one: whether its scores compare with every other
   // lock of that ready environment, or start a new comparison line (a copy or an edit).
+  /**
+   * @param {string} name
+   * @param {boolean | null} comparable
+   * @returns {{ badge: string, role: "success" | "warning", line: string }}
+   */
   comparison: (name, comparable) =>
     comparable
       ? {

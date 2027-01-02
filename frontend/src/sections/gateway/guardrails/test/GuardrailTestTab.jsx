@@ -30,6 +30,9 @@ import { readManagedFailure } from "../../utils/managedRefusals";
 import WhyDisabled from "../../components/WhyDisabled";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { GUARDRAILS_OFF_REASON } from "../../utils/guardrailPipeline";
+import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
+import { useAccountPoolModels } from "../../providers/hooks/useAccountPools";
+import { normalizeConnectedModels } from "../../providers/hooks/useConnectedAccountModels";
 import { useGuardrailsOff } from "../hooks/useGuardrailsOff";
 import {
   gatewayTestBody,
@@ -133,6 +136,13 @@ export default function GuardrailTestTab({
   const { canEdit } = useGatewayAdmin();
   // A gateway with guardrails off runs no check, so there is nothing to test.
   const off = useGuardrailsOff(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
+  const loggingOff =
+    gatewayConfig?.data?.logging?.request_logging === false ||
+    gatewayConfig?.data?.logging?.storage_mode === "off" ||
+    gatewayConfig?.data?.gateway_log_storage_mode === "off";
   const location = useLocation();
   const navigate = useNavigate();
   const consumed = useRef(null);
@@ -141,6 +151,7 @@ export default function GuardrailTestTab({
   const providers = useModelProviders(gatewayId, scope);
   const access = providerReadState(providers);
   const providerList = providers.data?.providers;
+  const accountModels = useAccountPoolModels({ silent: true });
   const models = useMemo(() => {
     const routes = new Map();
     (providerList || []).forEach((provider) => {
@@ -155,8 +166,23 @@ export default function GuardrailTestTab({
         }
       });
     });
+    normalizeConnectedModels(accountModels.data).forEach(
+      ({ modelId, provider, displayName }) => {
+        const servedByProviderKey = [
+          modelId,
+          `${provider}/${displayName}`,
+        ].some((route) => routes.get(route)?.pushed);
+        if (!servedByProviderKey) {
+          routes.set(modelId, {
+            route: modelId,
+            pushed: true,
+            fromAccount: true,
+          });
+        }
+      },
+    );
     return [...routes.values()];
-  }, [providerList]);
+  }, [providerList, accountModels.data]);
   const [prompt, setPrompt] = useState("");
   const [system, setSystem] = useState("");
   const [selection, setSelection] = useState(null);
@@ -171,7 +197,8 @@ export default function GuardrailTestTab({
     activeRoute && !isDefaultModel && !isCustomModel
       ? models.find((item) => item.route === activeRoute)
       : null;
-  const selectValue = isDefaultModel || isCustomModel ? activeRoute : selected?.route || "";
+  const selectValue =
+    isDefaultModel || isCustomModel ? activeRoute : selected?.route || "";
   const effectiveModel = isDefaultModel
     ? ""
     : isCustomModel
@@ -243,7 +270,7 @@ export default function GuardrailTestTab({
   const modelReady =
     isDefaultModel ||
     (isCustomModel && Boolean(customModel.trim())) ||
-    Boolean(selected?.pushed && access === "ready");
+    Boolean(selected?.fromAccount || (selected?.pushed && access === "ready"));
   const canRun = Boolean(
     gatewayId &&
       canEdit &&
@@ -308,8 +335,9 @@ export default function GuardrailTestTab({
             </Alert>
           )}
           <Typography typography="s2" color="text.secondary">
-            Sends a real request through this gateway with a temporary key. It
-            is logged, and billed like any other request.
+            {loggingOff
+              ? "Sends a real request through this gateway with a temporary key. Request logging is off, so it will not be saved to Logs, and it is billed like any other request."
+              : "Sends a real request through this gateway with a temporary key. It is logged, and billed like any other request."}
           </Typography>
           <Typography typography="s3" color="text.secondary">
             {off ? WHAT_A_TEST_SHOWS_WHEN_OFF : WHAT_A_TEST_SHOWS}
@@ -347,6 +375,7 @@ export default function GuardrailTestTab({
               severity="warning"
               action={
                 <Button
+                  variant="outlined"
                   size="small"
                   color="inherit"
                   disabled={providers.isFetching}
@@ -356,10 +385,11 @@ export default function GuardrailTestTab({
                 </Button>
               }
             >
-              Could not load configured models. Try again before
-              running a test; previously loaded routes may be stale.
+              Could not load configured models. Try again before running a test;
+              previously loaded routes may be stale.
             </Alert>
-          ) : access === "pending" ? (
+          ) : access === "pending" ||
+            (models.length === 0 && accountModels.isLoading) ? (
             <Typography typography="s2" color="text.secondary" role="status">
               Loading configured models…
             </Typography>
@@ -369,6 +399,8 @@ export default function GuardrailTestTab({
               Configure a provider model before testing. An Owner or Admin can
               update providers.{" "}
               <Link
+                color="text.link"
+                underline="hover"
                 component={RouterLink}
                 href={paths.dashboard.gateway.providers}
               >
@@ -388,7 +420,7 @@ export default function GuardrailTestTab({
             }
             SelectProps={{ displayEmpty: true }}
             InputLabelProps={{ shrink: true }}
-            helperText="Choose Gateway default, a configured provider/model route, or a custom model route."
+            helperText="Choose Gateway default, a configured provider/model route, a connected account's model, or a custom model route."
           >
             <MenuItem value="" disabled>
               Choose a model
@@ -467,9 +499,9 @@ export default function GuardrailTestTab({
               />
               {unknown && (
                 <Typography typography="s1" color="text.primary">
-                  The gateway may have received this request. Completion and
-                  billing could not be confirmed. Check Logs before running
-                  again; another test may be billed.
+                  {loggingOff
+                    ? "The gateway may have received this request. Completion and billing could not be confirmed. Request logging is off, so check billing before running again; another test may be billed."
+                    : "The gateway may have received this request. Completion and billing could not be confirmed. Check Logs before running again; another test may be billed."}
                 </Typography>
               )}
               {failureRefusal ? (
@@ -493,20 +525,26 @@ export default function GuardrailTestTab({
                   </Typography>
                 </>
               )}
-              <Link
-                component={RouterLink}
-                href={
-                  failure.requestId
-                    ? `${paths.dashboard.gateway.logs}?request_id=${encodeURIComponent(failure.requestId)}`
-                    : paths.dashboard.gateway.logs
-                }
-                typography="s2"
-              >
-                Open Logs
-              </Link>
+              {!loggingOff && (
+                <Link
+                  color="text.link"
+                  underline="hover"
+                  component={RouterLink}
+                  href={
+                    failure.requestId
+                      ? `${paths.dashboard.gateway.logs}?request_id=${encodeURIComponent(failure.requestId)}`
+                      : paths.dashboard.gateway.logs
+                  }
+                  typography="s2"
+                >
+                  Open Logs
+                </Link>
+              )}
             </Box>
           )}
-          {test.isSuccess && !unknown && <TestResult result={test.data} />}
+          {test.isSuccess && !unknown && (
+            <TestResult result={test.data} loggingOff={loggingOff} />
+          )}
           {test.isIdle && (
             <GatewayEmptyState
               icon="guardrails"

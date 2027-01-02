@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Button, MenuItem, Popover } from "@mui/material";
+import { Button, MenuItem, Popover, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../timeWindowPresets";
@@ -24,7 +24,7 @@ export const DATE_OPTION_LABELS = DATE_OPTIONS.reduce((acc, o) => {
 const DEFAULT_PILL_SX = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   height: 32,
   borderColor: "divider",
   color: "text.primary",
@@ -37,10 +37,21 @@ export function dateFilterForOption(option) {
   return observePresetDateFilter(option);
 }
 
-const DateRangePill = ({ dateFilter, setDateFilter, label, sx }) => {
+const DateRangePill = ({
+  dateFilter,
+  setDateFilter,
+  label,
+  sx,
+  optionCounts,
+  onMenuChange,
+}) => {
   const [dateAnchor, setDateAnchor] = useState(null);
   const [customDateOpen, setCustomDateOpen] = useState(false);
   const dateButtonRef = useRef(null);
+  const closeMenu = () => {
+    setDateAnchor(null);
+    onMenuChange?.(false);
+  };
 
   const displayLabel =
     label ||
@@ -49,7 +60,7 @@ const DateRangePill = ({ dateFilter, setDateFilter, label, sx }) => {
       : "Past 7D");
 
   const handleDateOptionChange = (option) => {
-    setDateAnchor(null);
+    closeMenu();
     if (!setDateFilter) return;
     if (option === "Custom") {
       setCustomDateOpen(true);
@@ -71,9 +82,12 @@ const DateRangePill = ({ dateFilter, setDateFilter, label, sx }) => {
         ref={dateButtonRef}
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        onClick={(e) => setDateAnchor(e.currentTarget)}
+        startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
+        onClick={(e) => {
+          setDateAnchor(e.currentTarget);
+          onMenuChange?.(true);
+        }}
         sx={{ ...DEFAULT_PILL_SX, ...sx }}
       >
         {displayLabel}
@@ -81,7 +95,7 @@ const DateRangePill = ({ dateFilter, setDateFilter, label, sx }) => {
       <Popover
         open={Boolean(dateAnchor)}
         anchorEl={dateAnchor}
-        onClose={() => setDateAnchor(null)}
+        onClose={closeMenu}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         slotProps={{
@@ -93,9 +107,25 @@ const DateRangePill = ({ dateFilter, setDateFilter, label, sx }) => {
             key={opt.key}
             selected={dateFilter?.dateOption === opt.key}
             onClick={() => handleDateOptionChange(opt.key)}
+            // Read as "Past 30D, 900", not run together.
+            aria-label={
+              optionCounts?.[opt.key] != null
+                ? `${opt.label}, ${optionCounts[opt.key]}`
+                : undefined
+            }
             sx={{ py: 0.75 }}
           >
             {opt.label}
+            {optionCounts?.[opt.key] != null && (
+              <Typography
+                component="span"
+                variant="s3"
+                color="text.secondary"
+                sx={{ ml: "auto", pl: 2, fontVariantNumeric: "tabular-nums" }}
+              >
+                {optionCounts[opt.key]}
+              </Typography>
+            )}
           </MenuItem>
         ))}
       </Popover>
@@ -123,6 +153,12 @@ DateRangePill.propTypes = {
   setDateFilter: PropTypes.func.isRequired,
   label: PropTypes.string,
   sx: PropTypes.object,
+  // What each preset holds ({"7D": "1,280"}), shown beside its name; a
+  // preset without one shows none.
+  optionCounts: PropTypes.object,
+  // Called with true as the menu opens and false as it closes, so counts
+  // are read only while it is open.
+  onMenuChange: PropTypes.func,
 };
 
 export default DateRangePill;

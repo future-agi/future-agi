@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "orca-security"
-version: "1.0.0"
+version: "1.0.1"
 name: "Orca Security"
 description: "SideScanning CNAPP delivering agentless cloud workload scanning, DSPM, and attack path analysis."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.orcasecurity.io/reference/getting-started-with-your-api"

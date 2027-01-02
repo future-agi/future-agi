@@ -1,9 +1,26 @@
 from rest_framework import serializers
 
+from accounts.webauthn_input import WebAuthnCredentialField
+
+
+class TOTPStatusSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    confirmed_at = serializers.DateTimeField(allow_null=True)
+
+
+class PasskeyStatusSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    count = serializers.IntegerField(min_value=0)
+
+
+class TwoFactorMethodsSerializer(serializers.Serializer):
+    totp = TOTPStatusSerializer()
+    passkey = PasskeyStatusSerializer()
+
 
 class TwoFactorStatusSerializer(serializers.Serializer):
     two_factor_enabled = serializers.BooleanField()
-    methods = serializers.DictField()
+    methods = TwoFactorMethodsSerializer()
     recovery_codes_remaining = serializers.IntegerField(allow_null=True)
 
 
@@ -26,7 +43,7 @@ class TwoFactorChallengeTokenSerializer(serializers.Serializer):
 
 
 class PasskeyRegisterVerifySerializer(serializers.Serializer):
-    credential = serializers.JSONField()
+    credential = WebAuthnCredentialField(registration=True)
     name = serializers.CharField(max_length=255, required=False, default="")
 
 

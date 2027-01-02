@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "circuit-teams"
-version: "1.0.0"
+version: "1.0.1"
 name: "Circuit for Teams"
 description: "Create courier delivery plans, optimize stop order, and collect delivery proof in Circuit."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.getcircuit.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.getcircuit.com/"

@@ -12,6 +12,7 @@ import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
+from mcp_server import rate_limiter
 from mcp_server.api_executor import APIExecutionError
 from mcp_server.constants import DEFAULT_TOOL_GROUPS
 from mcp_server.exceptions import RateLimitExceededError
@@ -241,8 +242,14 @@ class TestToolGroupsE2E:
         assert set(config.enabled_groups) == set(DEFAULT_TOOL_GROUPS)
 
     def test_disabled_tool_preserves_shared_quota(
-        self, auth_client, mcp_connection, other_workspace_member, seed_call_counts
+        self,
+        auth_client,
+        mcp_connection,
+        other_workspace_member,
+        seed_call_counts,
+        monkeypatch,
     ):
+        monkeypatch.setattr(rate_limiter, "_plan_rate_limit_applies", lambda: True)
         config = mcp_connection.tool_config
         config.enabled_groups = [g for g in config.enabled_groups if g != "datasets"]
         config.save()
@@ -326,17 +333,24 @@ class TestRateLimitingE2E:
     def test_daily_limit_uses_enterprise_plan(
         self, auth_client, subscription_plan, seed_call_counts, user
     ):
-        _, day = seed_call_counts(5000)
-        response = _call_tool(auth_client, "whoami")
+        with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+            if subscription_plan == "enterprise":
+                _, day = seed_call_counts(99_999)
+                admitted = _call_tool(auth_client, "whoami")
+                assert admitted.status_code == 200
+                assert admitted.json()["result"]["data"]["id"] == str(user.id)
+                assert cache.get(day) == 100_000
 
-        if subscription_plan == "enterprise":
-            assert response.status_code == 200
-            assert response.json()["result"]["data"]["id"] == str(user.id)
-            assert cache.get(day) == 5001
-        else:
-            assert response.status_code == 429
-            assert "5000 calls/day" in response.json()["error"]
-            assert cache.get(day) == 5000
+                limited = _call_tool(auth_client, "whoami")
+                assert limited.status_code == 429
+                assert "100000 calls/day" in limited.json()["error"]
+                assert cache.get(day) == 100_000
+            else:
+                _, day = seed_call_counts(5000)
+                response = _call_tool(auth_client, "whoami")
+                assert response.status_code == 429
+                assert "5000 calls/day" in response.json()["error"]
+                assert cache.get(day) == 5000
 
     def test_rate_limit_allows_normal_usage(self, auth_client):
         """A few calls should all succeed without rate limiting."""
@@ -438,7 +452,9 @@ class TestToolListE2E:
         expected = sum(
             1
             for tool in registry.list_all()
-            if tool.group in DEFAULT_TOOL_GROUPS and tool.is_available()
+            if tool.group in DEFAULT_TOOL_GROUPS
+            and tool.is_available()
+            and tool.is_switched_on()
         )
         assert returned_count == expected
 

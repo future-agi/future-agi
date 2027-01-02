@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
+import { z } from "zod";
 import {
   Alert,
   Box,
@@ -14,7 +17,10 @@ import {
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import Iconify from "src/components/iconify";
-import type { ManagementAPIErrorResponseApi } from "src/generated/api-contracts/api.schemas";
+import type {
+  EvidenceImportCaseApi,
+  ManagementAPIErrorResponseApi,
+} from "src/generated/api-contracts/api.schemas";
 import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax,
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax,
@@ -75,7 +81,38 @@ const splitTags = (text: string) =>
     .map((tag) => tag.trim())
     .filter(Boolean);
 
+const settingsSchema = z.object({
+  startingData: z.custom<StartingData>(),
+  variationsPerCase: z.number(),
+  reproduce: z.boolean(),
+  suite: z.string().trim(),
+  tags: z
+    .string()
+    .transform(splitTags)
+    .pipe(z.array(z.string().max(TAG_CHARS)).max(MAX_TAGS)),
+  // Dataset rows: the person says they come from production, per import.
+  production: z.boolean(),
+});
+type SettingsInput = z.input<typeof settingsSchema>;
+type Settings = z.output<typeof settingsSchema>;
+
 const shortId = (id: string) => (id.length > 16 ? id.slice(0, 8) : id);
+
+// Why nothing of an import can be drafted, a line for each reason with how
+// many cases it holds for; null when some wait to be drafted.
+function notDraftable(cases?: EvidenceImportCaseApi[]): string[] | null {
+  if (!cases?.length || cases.some((one) => one.status === "pending"))
+    return null;
+  const reasons = new Map<string, number>();
+  cases.forEach((one) => {
+    const why =
+      one.status === "duplicate"
+        ? SETTINGS_COPY.alreadyThere
+        : one.reason.trim() || SETTINGS_COPY.noReason;
+    reasons.set(why, (reasons.get(why) ?? 0) + 1);
+  });
+  return [...reasons].map(([why, n]) => `${n.toLocaleString("en-US")}: ${why}`);
+}
 
 // Draft settings: the step every Add scenarios panel ends in. It says what was
 // picked, where the drafts go, and what drafting (plus any reproduce check)
@@ -94,17 +131,36 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const isFailingCase = props.kind === "failing_case";
   const supportsReproduce = isErrorFeed || isFailingCase;
 
-  const [startingData, setStartingData] = useState<StartingData>("synthetic");
   const [editingStarting, setEditingStarting] = useState(false);
-  const [variationsPerCase, setVariationsPerCase] = useState<number>(3);
-  const [reproduce, setReproduce] = useState<boolean>(supportsReproduce);
-  const [suite, setSuite] = useState("");
-  const [tags, setTags] = useState("");
-  // Dataset rows: the person says they come from production, per import.
-  const [production, setProduction] = useState(false);
-  // Created, but drafting did not start: Retry starts it, never a second import.
-  const [createdId, setCreatedId] = useState<string | null>(null);
+  // The tests of an Insights topic are found by its name in the environment.
+  const topic = "topic" in picks ? picks.topic : undefined;
+  const { control, formState, handleSubmit, register, setValue } = useForm<
+    SettingsInput,
+    unknown,
+    Settings
+  >({
+    mode: "onChange",
+    resolver: zodResolver(settingsSchema),
+    defaultValues: {
+      startingData: "synthetic",
+      variationsPerCase: 3,
+      reproduce: supportsReproduce,
+      suite: (topic?.name ?? "").slice(0, SUITE_CHARS),
+      tags: "",
+      production: false,
+    },
+  });
+  const [startingData, variationsPerCase, reproduce, production] = useWatch({
+    control,
+    name: ["startingData", "variationsPerCase", "reproduce", "production"],
+  });
+  const { ref: suiteRef, ...suiteField } = register("suite");
+  const { ref: tagsRef, ...tagsField } = register("tags");
   const create = useCreateEvidenceImport();
+  // Why none of the picks can be drafted; another selection is the way on.
+  const nothing = notDraftable(create.data?.cases);
+  // Created, but drafting did not start: Retry starts it, never a second import.
+  const createdId = nothing ? null : create.data?.id ?? null;
   const draft = useDraftAllPending(env.id);
 
   const effectiveVariations = isFailingCase ? variationsPerCase : 1;
@@ -117,9 +173,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
       : 0;
   const totalReproduceTrials = reproduce ? drafts * trialsPerDraft : 0;
 
-  const tagList = splitTags(tags);
-  const tagsInvalid =
-    tagList.length > MAX_TAGS || tagList.some((tag) => tag.length > TAG_CHARS);
+  const tagsInvalid = Boolean(formState.errors.tags);
   const overCap = drafts > MAX_IMPORT_CASES;
 
   const startDrafting = async (importId: string) => {
@@ -131,14 +185,13 @@ export default function DraftSettings(props: DraftSettingsProps) {
     }
   };
 
-  const submit = async () => {
-    if (createdId) return startDrafting(createdId);
+  const submit = async (values: Settings) => {
     const settings = {
       envId: env.id,
       sourceKind: kind,
-      startingData,
-      suite: suite.trim(),
-      tags: tagList,
+      startingData: values.startingData,
+      suite: values.suite,
+      tags: values.tags,
     };
     let body;
     if (props.kind === "dataset")
@@ -148,7 +201,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
         ids: props.picks.rowIds,
         selectedAllRows: props.picks.selectedAllRows,
         roles: props.picks.roles,
-        production: allowProductionScenarios ? production : false,
+        production: allowProductionScenarios ? values.production : false,
       };
     else if (props.kind === "transcript")
       body = {
@@ -162,15 +215,15 @@ export default function DraftSettings(props: DraftSettingsProps) {
         ...settings,
         projectId: props.picks.projectId,
         picks: props.picks.picks,
-        reproduce,
+        reproduce: values.reproduce,
       };
     else if (props.kind === "failing_case")
       body = {
         ...settings,
         runId: props.picks.runId,
         scenarioKeys: props.picks.scenarioKeys,
-        variationsPerCase,
-        reproduce,
+        variationsPerCase: values.variationsPerCase,
+        reproduce: values.reproduce,
       };
     else
       body = {
@@ -179,18 +232,29 @@ export default function DraftSettings(props: DraftSettingsProps) {
         projectId: props.picks.projectId,
         ids: props.picks.selection ? undefined : props.picks.ids,
         selection: props.picks.selection,
+        ...(topic?.topic_id
+          ? {
+              topic: {
+                topic_id: topic.topic_id,
+                filters: topic.filters ?? "",
+                ...(topic.source_ids ? { source_ids: topic.source_ids } : {}),
+              },
+            }
+          : {}),
       };
-    let created: { id: string };
+    let created: Awaited<ReturnType<typeof create.mutateAsync>>;
     try {
       created = await create.mutateAsync(body);
     } catch {
       return;
     }
-    setCreatedId(created.id);
+    // None waits to be drafted: asking for it would only be refused, and the
+    // cases say themselves why.
+    if (notDraftable(created.cases)) return;
     await startDrafting(created.id);
   };
 
-  const busy = create.isPending || draft.isPending;
+  const busy = formState.isSubmitting || create.isPending || draft.isPending;
   const locked = busy || Boolean(createdId);
   // A failed start keeps the import; the server's reason goes under that line.
   const failure = draft.isError
@@ -222,7 +286,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
               value={variationsPerCase}
               disabled={locked}
               onChange={(event) =>
-                setVariationsPerCase(Number(event.target.value))
+                setValue("variationsPerCase", Number(event.target.value))
               }
               helperText={SETTINGS_COPY.variationsHelp}
               sx={{ minWidth: 220 }}
@@ -244,7 +308,9 @@ export default function DraftSettings(props: DraftSettingsProps) {
                   size="small"
                   checked={reproduce}
                   disabled={locked}
-                  onChange={(event) => setReproduce(event.target.checked)}
+                  onChange={(event) =>
+                    setValue("reproduce", event.target.checked)
+                  }
                 />
               }
               label={SETTINGS_COPY.reproduceLabel}
@@ -290,7 +356,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
                 value={startingData}
                 disabled={locked}
                 onChange={(event) =>
-                  setStartingData(event.target.value as StartingData)
+                  setValue("startingData", event.target.value as StartingData)
                 }
                 helperText={STARTING_DATA[startingData].detail}
                 sx={{ mt: 1 }}
@@ -316,10 +382,10 @@ export default function DraftSettings(props: DraftSettingsProps) {
               label={SETTINGS_COPY.suite}
               placeholder={SETTINGS_COPY.suitePlaceholder}
               helperText={SETTINGS_COPY.suiteHelp}
-              value={suite}
+              {...suiteField}
+              inputRef={suiteRef}
               disabled={locked}
               inputProps={{ maxLength: SUITE_CHARS }}
-              onChange={(event) => setSuite(event.target.value)}
               sx={{ flex: 1 }}
             />
             <TextField
@@ -328,9 +394,9 @@ export default function DraftSettings(props: DraftSettingsProps) {
               placeholder={SETTINGS_COPY.tagsPlaceholder}
               helperText={SETTINGS_COPY.tagsHelp}
               error={tagsInvalid}
-              value={tags}
+              {...tagsField}
+              inputRef={tagsRef}
               disabled={locked}
-              onChange={(event) => setTags(event.target.value)}
               sx={{ flex: 1 }}
             />
           </Stack>
@@ -342,7 +408,9 @@ export default function DraftSettings(props: DraftSettingsProps) {
                 <Checkbox
                   checked={allowProductionScenarios ? production : false}
                   disabled={locked || !allowProductionScenarios}
-                  onChange={(event) => setProduction(event.target.checked)}
+                  onChange={(event) =>
+                    setValue("production", event.target.checked)
+                  }
                 />
               }
               label={EVIDENCE_COPY.production}
@@ -371,6 +439,14 @@ export default function DraftSettings(props: DraftSettingsProps) {
             {SETTINGS_COPY.batches(kind, picks.count, drafts, batches)}
           </Typography>
         )}
+        {nothing ? (
+          <Alert severity="info" role="alert" data-testid="nothing-to-draft">
+            <Box>{SETTINGS_COPY.nothingToDraft(kind)}</Box>
+            {nothing.map((line) => (
+              <Box key={line}>{line}</Box>
+            ))}
+          </Alert>
+        ) : null}
         {failure ? (
           <Alert severity="error" role="alert">
             {failure.map((line) => (
@@ -385,9 +461,13 @@ export default function DraftSettings(props: DraftSettingsProps) {
           variant="contained"
           color="primary"
           loading={busy}
-          disabled={overCap || tagsInvalid || picks.count === 0}
-          onClick={submit}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          disabled={
+            overCap || tagsInvalid || picks.count === 0 || Boolean(nothing)
+          }
+          onClick={() =>
+            createdId ? startDrafting(createdId) : handleSubmit(submit)()
+          }
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
         >
           {createdId ? SETTINGS_COPY.retry : SETTINGS_COPY.create(drafts)}
         </LoadingButton>

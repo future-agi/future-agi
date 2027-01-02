@@ -18,6 +18,7 @@
 // import axios, { endpoints } from "src/utils/axios";
 // import { useScrollEnd } from "src/hooks/use-scroll-end";
 // import CustomModelSelectionPopover from "./CustomModelSelectionPopover";
+import ConnectedAccountTestDialog from "src/sections/gateway/providers/ConnectedAccountTestDialog";
 
 // const CustomModelSelectionChild = ({
 //   control,
@@ -172,6 +173,7 @@ const CustomModelSelectionChild = ({
   const [search, setSearch] = useState("");
   const anchorRef = useRef(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [connectedTest, setConnectedTest] = useState(null);
 
   const {
     data: modelList,
@@ -274,6 +276,16 @@ const CustomModelSelectionChild = ({
               isOpen={isOpen}
               scrollRef={scrollRef}
               valueIsObject={valueIsObject}
+              onTestConnectedModel={(model, models) =>
+                setConnectedTest({ model, models })
+              }
+            />
+            <ConnectedAccountTestDialog
+              open={Boolean(connectedTest)}
+              onClose={() => setConnectedTest(null)}
+              models={connectedTest?.models}
+              initialModelKey={connectedTest?.model?.id}
+              showManageLink
             />
 
             {(isError || helperText) && (

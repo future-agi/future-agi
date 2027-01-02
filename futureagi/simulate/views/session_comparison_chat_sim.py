@@ -16,6 +16,7 @@ from simulate.serializers.response.call_execution import (
 )
 from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.session_comparison import (
+    SessionOutOfScopeError,
     fetch_baseline_trace_recordings,
     fetch_comparison_metrics,
     fetch_comparison_recordings,
@@ -30,8 +31,8 @@ from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession
+from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
 
@@ -154,17 +155,24 @@ class SessionComparisonChatSimView(APIView):
 
             if baseline_type == "trace":
                 # Fetch the conversation span once and reuse across all
-                # extractors. The baseline trace id comes from row metadata,
-                # so the read is pinned to the caller's organization.
-                span = fetch_voice_conversation_span(
-                    baseline_id,
-                    # Every workspace of the organization: the row is
-                    # already pinned to it, and the baseline trace may sit
-                    # in another workspace's project.
-                    project_ids=Project.no_workspace_objects.filter(
-                        organization=organization
-                    ).values_list("id", flat=True),
-                )
+                # extractors. The baseline trace id comes from row metadata or
+                # a replay session and may name a trace of another workspace,
+                # so the read is pinned to the projects this request may read.
+                try:
+                    span = fetch_voice_conversation_span(
+                        baseline_id,
+                        project_ids=project_queryset_for_request(request).values_list(
+                            "id", flat=True
+                        ),
+                    )
+                except ValueError as exc:
+                    # Only this trace having no conversation span in those
+                    # projects is not found. The whole message is compared, so
+                    # any other ValueError stays a server error.
+                    no_span = f"No conversation span found for trace {baseline_id}"
+                    if str(exc) != no_span:
+                        raise
+                    return self._gm.not_found("Session not found")
                 result_metrics = fetch_voice_trace_comparison_metrics(
                     call_exec, baseline_id, _span=span
                 )
@@ -198,6 +206,12 @@ class SessionComparisonChatSimView(APIView):
                         baseline_id,
                         project_id=project_id,
                     )
+                except SessionOutOfScopeError as exc:
+                    if baseline_type == "intent_session":
+                        raise ValidationError(
+                            "No session ID found for comparison"
+                        ) from exc
+                    return self._gm.not_found("Session not found")
                 except ValueError as exc:
                     # An intent ID that names no session in scope, or a session
                     # with no recorded duration, such as a trace ID that a replay

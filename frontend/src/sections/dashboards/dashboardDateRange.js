@@ -33,36 +33,44 @@ export function dashboardDisplayDates(range) {
 export function getDateRange(preset, reference = new Date()) {
   const now = new Date(reference);
   const start = new Date(reference);
+  // Rolling presets measure elapsed time across DST. Calendar presets use local dates.
+  // TODO: today/yesterday copy the backend's resolve_calendar_preset for the
+  // date bar and the skill lookup window. Move both onto {preset, timezone,
+  // reference} so the backend owns the local day, then drop these branches.
   switch (preset) {
     case "30m":
-      start.setMinutes(start.getMinutes() - 30);
+      start.setUTCMinutes(start.getUTCMinutes() - 30);
       break;
     case "6h":
-      start.setHours(start.getHours() - 6);
+      start.setUTCHours(start.getUTCHours() - 6);
       break;
     case "today":
       start.setHours(0, 0, 0, 0);
       break;
-    case "yesterday":
+    case "yesterday": {
+      // Ends 1 µs before today's local midnight, the backend's
+      // resolve_calendar_preset bound. A Date holds only milliseconds.
+      start.setHours(0, 0, 0, 0);
+      const lastMs = new Date(start.getTime() - 1).toISOString();
+      const end = `${lastMs.slice(0, -1)}999Z`;
       start.setDate(start.getDate() - 1);
       start.setHours(0, 0, 0, 0);
-      now.setDate(now.getDate() - 1);
-      now.setHours(23, 59, 59, 999);
-      break;
+      return { start: start.toISOString(), end };
+    }
     case "7D":
-      start.setDate(start.getDate() - 7);
+      start.setUTCDate(start.getUTCDate() - 7);
       break;
     case "30D":
-      start.setDate(start.getDate() - 30);
+      start.setUTCDate(start.getUTCDate() - 30);
       break;
     case "3M":
-      start.setMonth(start.getMonth() - 3);
+      start.setUTCDate(start.getUTCDate() - 90);
       break;
     case "6M":
-      start.setMonth(start.getMonth() - 6);
+      start.setUTCDate(start.getUTCDate() - 180);
       break;
     case "12M":
-      start.setMonth(start.getMonth() - 12);
+      start.setUTCDate(start.getUTCDate() - 365);
       break;
     default:
       return null;

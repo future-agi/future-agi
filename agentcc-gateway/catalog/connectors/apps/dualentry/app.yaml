@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dualentry"
-version: "1.0.0"
+version: "1.0.1"
 name: "DualEntry"
 description: "AI-native ERP with automated journal entries, multi-entity consolidation, and audit trail."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.dualentry.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dualentry.com/"

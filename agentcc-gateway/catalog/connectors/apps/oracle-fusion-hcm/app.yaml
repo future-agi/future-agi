@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oracle-fusion-hcm"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oracle Fusion Cloud HCM"
 description: "Enterprise Oracle Fusion Cloud HCM workers, payroll assignments, and talent profiles."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.oracle.com/en/cloud/saas/human-resources"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.oracle.com/en/cloud/saas/human-resources"

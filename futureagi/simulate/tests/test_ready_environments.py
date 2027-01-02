@@ -194,7 +194,9 @@ class TestSeed:
             suite = HarnessSuiteRelease.no_workspace_objects.get(digest=entry["suite"])
             assert suite.organization is None and suite.environment == environment
         assert len(stored) == 4
-        assert [one["name"] for one in releases.list_releases(None)] == [
+        assert [
+            one["name"] for one in releases.list_releases(None, releases.ANY_WORKSPACE)
+        ] == [
             "banking",
             "retail",
         ]

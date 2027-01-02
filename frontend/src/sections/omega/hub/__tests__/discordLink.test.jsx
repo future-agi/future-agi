@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { button } from "src/theme/overrides/components/button";
 import { palette } from "src/theme/palette";
+import { spacing } from "src/theme/spacing";
 import { typography } from "src/theme/typography";
 
 import DiscordLink from "../components/DiscordLink";
@@ -16,7 +17,7 @@ import DiscordLink from "../components/DiscordLink";
 
 // The app's theme with its button styles, built the way src/theme builds it.
 function appTheme(mode) {
-  const theme = createTheme({ palette: palette(mode), typography });
+  const theme = createTheme({ palette: palette(mode), typography, spacing });
   theme.components = button(theme);
   return theme;
 }

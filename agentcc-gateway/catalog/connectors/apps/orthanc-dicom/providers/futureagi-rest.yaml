@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "orthanc-dicom"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.4"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -23,7 +24,7 @@ auth:
       secret: true
       label: "Orthanc DICOM API key"
       help: "API credential from your Orthanc DICOM developer settings."
-      helpUrl: "https://api.orthanc-server.com/"
+      helpUrl: "https://api.orthanc-server.com/openapi.json"
     - in: "header"
       name: "X-Orthanc-URL"
       secret: false
@@ -35,7 +36,7 @@ auth:
       placeholder: "https://orthanc.your-company.com"
       label: "Orthanc server URL"
       help: "Your self-hosted Orthanc DICOM server URL, e.g. https://orthanc.your-company.com."
-      helpUrl: "https://api.orthanc-server.com/"
+      helpUrl: "https://api.orthanc-server.com/openapi.json"
   verify:
     tool: "list_dicom_studies"
 tools:
@@ -46,7 +47,7 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://api.orthanc-server.com/"
+    url: "https://api.orthanc-server.com/openapi.json"
     format: "openapi-3"
     sha256: "1123ea959c98f94a4dd6a6c937791b0f190fc32a28ce6762dffb1f5e0b81357a"
     licence: "Vendor API specification at orthanc-server.com"
@@ -54,10 +55,11 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "upstream.spec"
-    url: "https://api.orthanc-server.com/"
+    url: "https://api.orthanc-server.com/openapi.json"
     fetchedAt: "2026-12-04"
 x-omega:
   ee: "exclude"

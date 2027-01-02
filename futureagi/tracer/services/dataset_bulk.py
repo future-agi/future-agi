@@ -14,6 +14,51 @@ from tracer.tasks import dataset as _dataset_tasks
 
 BULK_IMPORT_MAX_ITEMS = 200
 SPANS_UNAVAILABLE = "One or more selected spans are unavailable in this project"
+TEXT_ENVELOPE_KEYS = frozenset({"input", "question", "prompt", "text", "content"})
+
+
+def unwrap_single_key_text_envelope(value: object) -> object:
+    """Return the inner string when ``value`` is a single-key text envelope.
+
+    Unwraps only when ``value`` is a ``dict`` with exactly one key in
+    ``TEXT_ENVELOPE_KEYS`` whose value is a ``str``. Multi-key structured
+    objects, non-envelope keys, and non-string values are returned untouched.
+    """
+    if isinstance(value, dict) and len(value) == 1:
+        ((key, inner),) = value.items()
+        if (
+            isinstance(key, str)
+            and key.lower() in TEXT_ENVELOPE_KEYS
+            and isinstance(inner, str)
+        ):
+            return inner
+    return value
+
+
+def _not_already_held(dataset, span_ids, spans, source_context):
+    """``span_ids`` without the root spans whose trace or session the dataset
+    already holds, whichever import wrote that row.
+
+    A receipt only knows the spans this route imported. Add rows writes rows
+    without receipts, so a trace or session import also asks the one rule every
+    import follows (model_hub.services.dataset_imports.held_sources). A span
+    import keeps to its receipts: two spans of one trace are different rows.
+    """
+    kind = source_context.get("kind") if isinstance(source_context, dict) else None
+    if kind not in ("trace", "session") or not span_ids:
+        return span_ids
+    from model_hub.services.dataset_imports import held_sources
+
+    sources = {}
+    for span in spans:
+        session = getattr(span, "trace_session_id", None)
+        sources[str(span.id)] = (str(span.trace_id), str(session) if session else None)
+    held = held_sources(
+        dataset,
+        session_ids=[session for _, session in sources.values()],
+        trace_ids=[trace for trace, _ in sources.values()],
+    )
+    return [sid for sid in span_ids if not held.holds_trace(*sources[sid])]
 
 
 def import_spans_bulk(
@@ -58,11 +103,14 @@ def import_spans_bulk_added_ids(
     span_ids,
     column_span_mapping,
     source_context=None,
+    rejected: set[str] | None = None,
 ):
     """``import_spans_bulk``, returning the span ids this call added.
 
     The others already had a receipt for this dataset and project, read under
-    the dataset lock, so they were left as they were.
+    the dataset lock, so they were left as they were. When ``rejected`` is
+    given, spans whose content cannot be read are added to ``rejected``
+    without receipts while the remaining spans are written.
     """
     ids = [str(value) for value in span_ids]
     if not ids or len(ids) > BULK_IMPORT_MAX_ITEMS:
@@ -128,16 +176,28 @@ def import_spans_bulk_added_ids(
             ).values_list("span_id", flat=True)
         )
         pending = [sid for sid in unique_ids if sid not in imported]
-        if pending:
-            write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset
-            result = write_fn(
-                pending,
-                str(dataset.id),
-                column_span_mapping,
-                project_id=str(project_id),
-                org_id=str(organization.id),
-                source_context=source_context,
-            )
+        pending = _not_already_held(dataset, pending, spans, source_context)
+        if not pending:
+            return []
+        write_fn = cast(Any, _dataset_tasks).write_spans_to_dataset
+        write_kwargs: dict[str, Any] = {
+            "project_id": str(project_id),
+            "org_id": str(organization.id),
+            "source_context": source_context,
+        }
+        chunk_rejected: set[str] = set()
+        if rejected is not None:
+            write_kwargs["rejected"] = chunk_rejected
+        result = write_fn(
+            pending,
+            str(dataset.id),
+            column_span_mapping,
+            **write_kwargs,
+        )
+        if rejected is not None:
+            rejected.update(chunk_rejected)
+        written = [sid for sid in pending if sid not in chunk_rejected]
+        if written:
             DatasetImportReceipt.objects.bulk_create(
                 [
                     DatasetImportReceipt(
@@ -146,7 +206,7 @@ def import_spans_bulk_added_ids(
                         span_id=sid,
                         row_id=row_id,
                     )
-                    for sid, row_id in zip(pending, result["row_ids"], strict=True)
+                    for sid, row_id in zip(written, result["row_ids"], strict=True)
                 ]
             )
-        return pending
+        return written

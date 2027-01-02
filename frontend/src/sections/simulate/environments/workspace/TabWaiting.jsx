@@ -44,7 +44,7 @@ export default function TabWaiting({ tabId, tabLabel, wait }) {
         ) : (
           <Iconify
             icon="solar:clock-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
         )}

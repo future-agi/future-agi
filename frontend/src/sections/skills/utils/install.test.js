@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INSTALL_CLIENTS } from '../constants';
 import {
-  buildCurlInstall, buildCurlResolve, buildInstallCommand, buildMcpSnippet, buildPythonSnippet, buildSkillPlan, buildSkillUpdate, buildTypeScriptSnippet,
+  buildCurlInstall, buildCurlResolve, defaultSkillSelector, installerOptions, buildMcpSnippet, buildPythonSnippet, buildSkillPlan, buildSkillUpdate, buildTypeScriptSnippet,
   cliApplyCommand, cliPlanLines, installerPreview, registryScope, selector,
 } from './install';
 
@@ -189,15 +189,14 @@ describe('no generated text needs the full API keys', () => {
   ])('%s', (_name, build) => expect(build()).not.toMatch(FULL_KEYS));
 });
 
-// The ZIP command is kept only for the two header-menu copy actions in other lanes' files.
-describe('deprecated ZIP command', () => {
-  const auth = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
-  it.each(INSTALL_CLIENTS.flatMap((client) => [client.projectDir, client.personalDir]))('still builds the unchanged command for %s', (dir) => {
-    expect(buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['support-policy'], label: 'production', dir })).toBe(`mkdir -p ${dir} && curl -fsSL ${auth} "https://example.invalid/api/model-hub/skills/download/?names=support-policy&label=production" -o /tmp/futureagi-skills.zip && unzip -oq /tmp/futureagi-skills.zip -d ${dir} && rm /tmp/futureagi-skills.zip`);
-  });
-  it('keeps its selector rules', () => {
-    expect(buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['a'], version: 4 })).toContain('names=a&version=4');
-    expect(() => buildInstallCommand({ hostApi: 'https://example.invalid/api/', names: ['a'], label: 'x', version: 2 })).toThrow('not both');
-    expect(() => buildInstallCommand({ hostApi: 'https://example.invalid/api/' })).toThrow('Choose skills');
+describe('default skill install', () => {
+  it('pins the package only for a released and verified default profile', () => {
+    const profile = { id: 'claude-code', state: 'verified', version: 'p1' };
+    const qualification = { released: true, profiles: [profile], packageVersion: '1.2.3' };
+    const skill = { name: 'support-policy', labels: [], latestVersion: 4 };
+    const command = buildSkillPlan({ ...scope, ...installerOptions(qualification), name: skill.name, ...defaultSkillSelector(skill) });
+    expect(command).toContain("python -m pip install 'futureagi==1.2.3'");
+    expect(command).toContain("--version 4 --client 'claude-code' --project '.' --allow-preview");
+    expect(command).not.toMatch(FULL_KEYS);
   });
 });

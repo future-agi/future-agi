@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gcp-firestore"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Cloud Firestore"
 description: "Manage Google Cloud Firestore databases, document collections, composite indexes, and backups."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cloud.google.com/firestore/docs/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/firestore/docs/reference/rest"

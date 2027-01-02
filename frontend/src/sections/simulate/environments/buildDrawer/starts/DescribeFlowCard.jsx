@@ -159,7 +159,7 @@ export default function DescribeFlowCard({
                   onClick={() => inputRef.current?.click()}
                   sx={toolSx}
                 >
-                  <Iconify icon="solar:paperclip-linear" width={16} />
+                  <Iconify icon="solar:paperclip-linear" width={14} />
                 </IconButton>
               </CustomTooltip>
             </Stack>

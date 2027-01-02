@@ -31,11 +31,14 @@ type ResourceStats struct {
 //
 //   - resource and span attributes, under the ID rule for end-user IDs
 //     and the content-key and whole-value-key rules for other attributes;
-//   - every span's status message, as a content attribute string;
+//   - every span's name, status message, and event names, as content strings;
 //   - every span event's attributes, every value;
 //   - flattened metadata key suffixes on resources, spans and events.
 //
-// Span names, event names, links and scope attributes are not changed.
+// For a cache set to the hide_io mode (Cache.HideIO), content values, status
+// messages and event text are replaced with HiddenIO instead of being scanned.
+//
+// Links and scope attributes are not changed.
 //
 // c is the cache of the request's project that rs belongs to; it must not be
 // shared with another project. An error means the walk could not finish; the
@@ -63,16 +66,21 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 			if err := st.scrubAttributes(sp.Attributes(), c, false); err != nil {
 				return st, err
 			}
-			if msg := sp.Status().Message(); msg != "" {
-				v := pcommon.NewValueStr(msg)
-				st.Unscannable += valueScrubOne(v, c)
-				if v.Str() != msg {
-					sp.Status().SetMessage(v.Str())
-				}
+			if scrubbed, changed := st.scrubString(sp.Name(), c); changed {
+				sp.SetName(scrubbed)
+			}
+			if c.hideIO && sp.Status().Message() != "" {
+				sp.Status().SetMessage(HiddenIO)
+			} else if scrubbed, changed := st.scrubString(sp.Status().Message(), c); changed {
+				sp.Status().SetMessage(scrubbed)
 			}
 			events := sp.Events()
 			for k := 0; k < events.Len(); k++ {
-				if err := st.scrubAttributes(events.At(k).Attributes(), c, true); err != nil {
+				ev := events.At(k)
+				if scrubbed, changed := st.scrubString(ev.Name(), c); changed {
+					ev.SetName(scrubbed)
+				}
+				if err := st.scrubAttributes(ev.Attributes(), c, true); err != nil {
 					return st, err
 				}
 			}
@@ -80,6 +88,18 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 		}
 	}
 	return st, nil
+}
+
+// scrubString scans s as a content string, returning the scrubbed value and
+// whether it changed.
+func (st *ResourceStats) scrubString(s string, c *Cache) (string, bool) {
+	if s == "" {
+		return s, false
+	}
+	v := pcommon.NewValueStr(s)
+	st.Unscannable += valueScrubOne(v, c)
+	out := v.Str()
+	return out, out != s
 }
 
 const flatMetadataPrefix = "user.metadata."
@@ -179,6 +199,8 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 	var idMasked, idBudget, idCap int
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
+		case c.hideIO && (event || !isEndUserID(k)) && hideValue(k, v, event, 0):
+			// Replaced as a whole: nothing of it is left to scan.
 		case !event && isEndUserID(k):
 			mode := scanID
 			if k == "user.id" {
@@ -191,7 +213,7 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			idCap += c.byCap - cap
 			dropIdentity = dropIdentity || drop
 		case event || isScrubbedAttributeKey(k):
-			st.Unscannable += valueScrubSelected(v, c, k)
+			st.Unscannable += valueScrubSelectedAttr(v, c, k, !event)
 		}
 		if !oversized {
 			scrubName(k)

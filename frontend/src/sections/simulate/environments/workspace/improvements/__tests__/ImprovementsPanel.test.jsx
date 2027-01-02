@@ -60,6 +60,8 @@ let loading = false;
 let failing = null;
 let launchOptions = null;
 let runsLoading = false;
+let baselineRuns = [{ id: "run-5" }];
+const askedLaunchRuns = [];
 const asked = [];
 vi.mock(
   "src/api/simulate-environments/verifyChange",
@@ -69,19 +71,36 @@ vi.mock(
       runsLoading
         ? { data: undefined, isLoading: true, isError: false }
         : {
-            data: { baseline_runs: [{ id: "run-5" }] },
+            data: { baseline_runs: baselineRuns },
             isLoading: false,
             isError: false,
           },
   }),
 );
-vi.mock("../LaunchFixDialog", async (importOriginal) => ({
-  ...(await importOriginal()),
-  LaunchFixSetup: () => <p>Launch setup</p>,
-}));
+vi.mock("../LaunchFixDialog", async (importOriginal) => {
+  function LaunchFixSetup({ sourceRunId, lead }) {
+    return (
+      <div>
+        {lead}
+        <p data-testid="launch-setup-source">{`Launch setup (${sourceRunId})`}</p>
+      </div>
+    );
+  }
+  LaunchFixSetup.propTypes = {
+    sourceRunId: PropTypes.string,
+    lead: PropTypes.node,
+  };
+  return {
+    ...(await importOriginal()),
+    LaunchFixSetup,
+  };
+});
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFixLaunchOptions: () => ({ options: launchOptions, error: null }),
+  useFixLaunchOptions: (runId) => {
+    if (runId) askedLaunchRuns.push(runId);
+    return { options: launchOptions, error: null };
+  },
   FIX_RUNS_PAGE_SIZE: 25,
   FIX_LIVE_STATES: new Set(["queued", "running", "stopping"]),
   isNotFound: (error) => error?.statusCode === 404,
@@ -122,6 +141,8 @@ describe("ImprovementsPanel", () => {
     failing = null;
     launchOptions = null;
     runsLoading = false;
+    baselineRuns = [{ id: "run-5" }];
+    askedLaunchRuns.length = 0;
     allFixes = FIX_RUN_FIXTURES.map((f) => ({ ...f, environment_id: "env-1" }));
   });
 
@@ -256,7 +277,7 @@ describe("ImprovementsPanel", () => {
     expect(row.getByText("From run: Run 1")).toBeInTheDocument();
     expect(row.getByText("v8")).toBeInTheDocument();
     expect(row.getByText("Ready for review")).toBeInTheDocument();
-    expect(row.getByText("Held back 17% → 83%")).toBeInTheDocument();
+    expect(row.getByText("Tests it never saw 17% → 83%")).toBeInTheDocument();
     // It counts must-pass regressions, so it says so.
     expect(row.getByText("broke 1 must-pass")).toBeInTheDocument();
   });
@@ -351,6 +372,48 @@ describe("ImprovementsPanel", () => {
     rerender(<ImprovementsPanel env={env} />);
     sameDrawer();
     expect(drawer).toHaveTextContent("Launch setup");
+  });
+
+  it("lets the user pick an earlier finished run in Run Epoch and passes its id as sourceRunId", async () => {
+    const user = userEvent.setup();
+    baselineRuns = [
+      {
+        id: "run-5",
+        number: 5,
+        agent_version_label: "v3",
+        finished_at: "2026-12-05T14:30:00Z",
+        failed_count: 2,
+      },
+      {
+        id: "run-3",
+        number: 3,
+        agent_version_label: "v2",
+        finished_at: "2026-12-03T09:15:00Z",
+        failed_count: 7,
+      },
+    ];
+    launchOptions = {};
+    render(<ImprovementsPanel env={env} />);
+
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    expect(screen.getByTestId("launch-setup-source")).toHaveTextContent(
+      "Launch setup (run-5)",
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Source run" }));
+    const run5Option = await screen.findByRole("option", {
+      name: /Run 5 · v3 · .* · 2 failed/,
+    });
+    expect(run5Option).toBeInTheDocument();
+    const run3Option = screen.getByRole("option", {
+      name: /Run 3 · v2 · .* · 7 failed/,
+    });
+    await user.click(run3Option);
+
+    expect(screen.getByTestId("launch-setup-source")).toHaveTextContent(
+      "Launch setup (run-3)",
+    );
+    expect(askedLaunchRuns).toContain("run-3");
   });
 
   it("shows queue rank next to Queued in EpochStatusCell", () => {

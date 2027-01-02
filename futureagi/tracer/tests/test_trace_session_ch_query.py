@@ -19,40 +19,27 @@ These tests pin:
      downstream code can read it without falling back to ``None``.
 """
 
-import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 # Cycle-breaker -- same rationale as test_eval_task_runtime.
 import model_hub.tasks  # noqa: F401, E402
+from conftest import _open_ch_test_native_client
 from tfc.settings.xdist_isolation import worker_scoped_name
-
 
 _TEST_DATABASE = worker_scoped_name("test_trace_session_ch_query")
 
 
 @pytest.fixture(scope="module")
 def ch_client():
-    """Connect to test ClickHouse via clickhouse-driver (the same client
-    the app uses). Skip when unavailable."""
-    try:
-        from clickhouse_driver import Client as CHDriver
-    except ImportError:
-        pytest.skip("clickhouse-driver not installed")
-
-    try:
-        client = CHDriver(
-            host=os.environ.get("CH_HOST", "localhost"),
-            port=int(os.environ.get("CH_PORT", "19000")),
-            user=os.environ.get("CH_USERNAME", "default"),
-            password=os.environ.get("CH_PASSWORD", ""),
-        )
-        client.execute("SELECT 1")
-        return client
-    except Exception:
-        pytest.skip("ClickHouse not available for integration tests")
+    """A clickhouse-driver client (the client the app uses) on the test
+    sidecar, from the root conftest guard. Skips when none is named."""
+    pytest.importorskip("clickhouse_driver")
+    client = _open_ch_test_native_client(owned_database=_TEST_DATABASE)
+    yield client
+    client.disconnect()
 
 
 @pytest.fixture(scope="module")
@@ -158,7 +145,7 @@ class TestTraceListingCHQuery:
         client = ch_spans_table
         project_id = str(uuid.uuid4())
         session_id = str(uuid.uuid4())
-        base = datetime(2026, 5, 11, 8, 52, 9, tzinfo=timezone.utc)
+        base = datetime(2026, 5, 11, 8, 52, 9, tzinfo=UTC)
 
         # Pick trace ids so the alphabetically-first one starts LATER.
         trace_late_alpha = "00000000-0000-0000-0000-000000000001"
@@ -234,7 +221,7 @@ class TestTraceListingCHQuery:
         client = ch_spans_table
         project_id = str(uuid.uuid4())
         session_id = str(uuid.uuid4())
-        base = datetime(2026, 5, 11, 8, 52, 9, tzinfo=timezone.utc)
+        base = datetime(2026, 5, 11, 8, 52, 9, tzinfo=UTC)
         trace_id = str(uuid.uuid4())
 
         columns = (

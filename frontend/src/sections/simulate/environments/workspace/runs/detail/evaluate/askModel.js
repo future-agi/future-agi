@@ -1,4 +1,8 @@
 import {
+  creditsFromCents,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
+import {
   ANSWER_TYPES,
   YES_NO_LABELS,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
@@ -160,12 +164,13 @@ export const denominatorLine = ({
     .filter(Boolean)
     .join(" · ");
 
-/** "about 0.33 credits", or null when no price is known. */
-export function creditsLabel(credits) {
-  if (credits == null || Number.isNaN(Number(credits))) return null;
-  const value = Number(credits);
-  const shown = value >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
-  return `about ${shown} ${shown === 1 ? "credit" : "credits"}`;
+/**
+ * "about 0.0033 credits", or null when no price is known. An ask's price
+ * (`credits_estimate`) is in cents, on asks kept from before this too.
+ */
+export function creditsLabel(cents) {
+  if (cents == null || Number.isNaN(Number(cents))) return null;
+  return `about ${formatRunCreditsWithUnit(creditsFromCents(Number(cents)))}`;
 }
 
 /** "EVR-506J": the short id a result is known by; the full id is its title. */
@@ -254,7 +259,7 @@ export const KIND_LABEL = {
   world_state_end: "World at the end",
   agent_traces: "Agent traces",
 };
-const CAUSE_LABEL = {
+export const CAUSE_LABEL = {
   level_forbids: "not kept at this run's record level",
   not_uploaded: "never uploaded",
   no_record: "no record",
@@ -266,6 +271,35 @@ const CAUSE_LABEL = {
   too_large: "too large to read",
 };
 const words = (value) => String(value || "").replace(/_/g, " ");
+
+/**
+ * Explanation for a trial that was not read or left unread, built from the
+ * row's state and cause.
+ */
+export function whyOfUnreadRow(row) {
+  if (!row) return "";
+  if (leftUnreadRow(row)) {
+    return "Left unread: the ask stopped before this trial was read.";
+  }
+  const cause = row.cause;
+  if (row.state === "not_applicable") {
+    if (cause) {
+      const part = KIND_LABEL[cause] || words(cause);
+      return `${part} is not part of this kind of call.`;
+    }
+    return "Not part of this kind of call.";
+  }
+  if (cause === "too_large") return "Too large to read.";
+  if (cause === "calls_gone") return "This call was deleted.";
+  if (cause === "not_found") return "This call is no longer in this workspace.";
+  if (cause === "input_missing") {
+    return "An input the question reads is missing.";
+  }
+  if (cause && CAUSE_LABEL[cause]) {
+    return `Not captured: ${CAUSE_LABEL[cause]}.`;
+  }
+  return "This trial could not be read.";
+}
 
 /** Each part a check found missing: the part, why, and on how many trials. */
 export function missingPartsOf(checked) {

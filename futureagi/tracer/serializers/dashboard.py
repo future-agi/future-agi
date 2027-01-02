@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
-from accounts.serializers.user import UserSerializer
+from model_hub.services.experiment_schedules import valid_timezone
 from tracer.constants.dashboard import (
     DASHBOARD_AGGREGATIONS,
     DASHBOARD_NUMERIC_ONLY_AGGREGATIONS,
@@ -21,6 +21,8 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     skill_filter_list_field,
 )
+from tracer.serializers.saved_view import SavedViewCreatorSerializer
+from tracer.services.clickhouse.query_builders.dashboard import CALENDAR_PRESETS
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
     DATASET_DIMENSION_SOURCES,
@@ -36,6 +38,8 @@ from tracer.services.clickhouse.v2.property_catalog.codec import (
     MAX_IDENTITY_COMPONENT_BYTES,
     validate_text,
 )
+from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
+from tracer.services.topics.dashboard_widget import SOURCE as TOPICS_SOURCE
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
     parse_property_registry_id,
@@ -81,6 +85,10 @@ DASHBOARD_QUERY_MODES = ("time_series", "distribution")
 DISTRIBUTION_CHART_NEEDS_QUERY = (
     "chart_type distribution needs a query_config with query_mode distribution."
 )
+TOPICS_CHART_NEEDS_QUERY = (
+    'chart_type topics needs a query_config with source "topics".'
+)
+EMPTY_WIDGET_QUERY = "query_config must include time_range and at least one metric."
 DASHBOARD_CHART_TYPES = (
     "line",
     "stacked_line",
@@ -92,7 +100,24 @@ DASHBOARD_CHART_TYPES = (
     "table",
     "metric",
     "distribution",
+    TOPICS_CHART_TYPE,
 )
+# Widget heights are grid rows (legacy) or pixels (UI); the bound only keeps
+# them well inside the int4 column.
+DASHBOARD_WIDGET_MAX_HEIGHT = 10_000
+
+
+def chart_query_mismatch(chart_config, query_config) -> str | None:
+    chart = chart_config if isinstance(chart_config, dict) else {}
+    query = query_config if isinstance(query_config, dict) else {}
+    chart_type = chart.get("chart_type")
+    if chart_type == "distribution" and query.get("query_mode") != "distribution":
+        return DISTRIBUTION_CHART_NEEDS_QUERY
+    if chart_type == TOPICS_CHART_TYPE and query.get("source") != TOPICS_SOURCE:
+        return TOPICS_CHART_NEEDS_QUERY
+    return None
+
+
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -174,6 +199,35 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
         if not attrs.get("preset") and not (has_custom_start and has_custom_end):
             raise serializers.ValidationError(
                 "Provide either preset or custom_start/custom_end."
+            )
+        return attrs
+
+
+class DashboardReadTimeRangeSerializer(DashboardTimeRangeSerializer):
+    """Read-only time range: ``timezone`` picks the viewer's calendar day.
+
+    Never used for saved configs, so no widget stores an author's zone. It
+    reuses the ``DashboardTimeRange`` component name, which is safe only while
+    the stored time range is never rendered in swagger.
+    """
+
+    timezone = serializers.CharField(required=False)
+
+    class Meta(DashboardTimeRangeSerializer.Meta):
+        ref_name = "DashboardTimeRange"
+
+    def validate_timezone(self, value: str) -> str:
+        if not valid_timezone(value):
+            raise serializers.ValidationError("Unknown timezone.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        attrs = super().validate(attrs)
+        if "timezone" in attrs and (
+            attrs.get("preset") not in CALENDAR_PRESETS or "custom_start" in attrs
+        ):
+            raise serializers.ValidationError(
+                "timezone is allowed only with preset today or yesterday."
             )
         return attrs
 
@@ -425,6 +479,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_by", "created_at", "updated_at"]
         extra_kwargs = {
+            "height": {"min_value": 1, "max_value": DASHBOARD_WIDGET_MAX_HEIGHT},
             "query_config": {
                 "help_text": (
                     "Saved query in the same shape as the dashboard query request: "
@@ -437,8 +492,9 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, metric, or distribution (a score histogram for a "
-                    "query_config with query_mode distribution)."
+                    "table, metric, distribution (a score histogram for a "
+                    "query_config with query_mode distribution), or topics (for a "
+                    "query_config with source topics)."
                 ),
             },
         }
@@ -447,6 +503,12 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         if "query_config" in data:
             data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        shown = self.context.get("sql_widgets") or {}
+        if str(instance.id) not in shown:
+            from tracer.sql_workbench.service import live_sql_widget_presentation
+
+            shown = live_sql_widget_presentation([instance])
+        data["name"], data["chart_config"] = shown[str(instance.id)]
         return data
 
     def validate_width(self, value):
@@ -454,14 +516,20 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Width must be between 1 and 12.")
         return value
 
-    def validate_height(self, value):
-        if value < 1:
-            raise serializers.ValidationError("Height must be at least 1.")
-        return value
+    def _from_mcp(self) -> bool:
+        # The web app saves a widget before its chart is chosen; a model that
+        # does so has made a chart that shows nothing.
+        return getattr(self.context.get("request"), "mcp_response", False) is True
 
     def validate_query_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("query_config must be a JSON object.")
+        if (
+            self._from_mcp()
+            and not value.get("metrics")
+            and value.get("source") not in ("sql", TOPICS_SOURCE)
+        ):
+            raise serializers.ValidationError(EMPTY_WIDGET_QUERY)
         if value.get("metrics"):
             serializer = DashboardQuerySerializer(data=value)
             if not serializer.is_valid():
@@ -479,9 +547,10 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # A distribution chart draws the histogram a distribution query
-        # returns; with any other query the card would draw a line of
-        # averages. A partial update is checked against the stored side.
+        if self.instance is None and "query_config" not in attrs and self._from_mcp():
+            raise serializers.ValidationError({"query_config": EMPTY_WIDGET_QUERY})
+        # Distribution and topics charts require their matching query shapes.
+        # A partial update is checked against the stored side.
         if "chart_config" not in attrs and "query_config" not in attrs:
             return attrs
         instance = self.instance
@@ -491,22 +560,15 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         query_config = attrs.get(
             "query_config", getattr(instance, "query_config", None)
         )
-        chart_type = (
-            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
-        )
-        query_mode = (
-            query_config.get("query_mode") if isinstance(query_config, dict) else None
-        )
-        if chart_type == "distribution" and query_mode != "distribution":
-            raise serializers.ValidationError(
-                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
-            )
+        message = chart_query_mismatch(chart_config, query_config)
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
         return attrs
 
 
 class DashboardSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widget_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -536,8 +598,8 @@ class DashboardSerializer(serializers.ModelSerializer):
 
 
 class DashboardDetailSerializer(serializers.ModelSerializer):
-    created_by = UserSerializer(read_only=True)
-    updated_by = UserSerializer(read_only=True)
+    created_by = SavedViewCreatorSerializer(read_only=True)
+    updated_by = SavedViewCreatorSerializer(read_only=True)
     widgets = serializers.SerializerMethodField()
 
     class Meta:
@@ -563,8 +625,16 @@ class DashboardDetailSerializer(serializers.ModelSerializer):
         ]
 
     def get_widgets(self, obj):
-        widgets = obj.widgets.filter(deleted=False).order_by("position", "created_at")
-        return DashboardWidgetSerializer(widgets, many=True).data
+        from tracer.sql_workbench.service import live_sql_widget_presentation
+
+        widgets = list(
+            obj.widgets.filter(deleted=False).order_by("position", "created_at")
+        )
+        context = {
+            **self.context,
+            "sql_widgets": live_sql_widget_presentation(widgets),
+        }
+        return DashboardWidgetSerializer(widgets, many=True, context=context).data
 
 
 class DashboardCreateUpdateSerializer(serializers.ModelSerializer):
@@ -576,6 +646,33 @@ class DashboardCreateUpdateSerializer(serializers.ModelSerializer):
         if not value or not value.strip():
             raise serializers.ValidationError("Dashboard name cannot be empty.")
         return value.strip()
+
+
+class DashboardGroupBySerializer(StrictInputSerializer):
+    type = serializers.ChoiceField(choices=("attribute", "tag"))
+    key = serializers.CharField(trim_whitespace=False, allow_blank=False)
+    limit = serializers.IntegerField(min_value=1, max_value=10, default=5)
+
+    def validate_key(self, value):
+        try:
+            return validate_text(
+                value,
+                field="key",
+                max_bytes=MAX_IDENTITY_COMPONENT_BYTES,
+                allow_controls=True,
+            )
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate(self, attrs):
+        if attrs["type"] == "tag" and attrs["key"] != "tag":
+            raise serializers.ValidationError(
+                {"key": "Use the catalog's tag dimension."}
+            )
+        return attrs
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
 
 
 class DashboardQuerySerializer(StrictInputSerializer):
@@ -603,6 +700,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
     metrics = DashboardMetricSerializer(many=True)
     filters = skill_filter_list_field(required=False, default=list)
     breakdowns = DashboardBreakdownSerializer(many=True, required=False, default=list)
+    group_by = DashboardGroupBySerializer(required=False)
     allow_sampled = serializers.BooleanField(
         required=False,
         default=False,
@@ -613,8 +711,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
     )
 
     class Meta:
-        # Keep the established OpenAPI component identity explicit so runtime
-        # read-compatibility subclasses can share the same unchanged contract.
+        # Keep the established OpenAPI component identity explicit. Read
+        # subclasses share it and add only ``time_range.timezone``.
         ref_name = "DashboardQuery"
         swagger_schema_fields = {"additionalProperties": False}
 
@@ -660,6 +758,56 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         metrics = attrs.get("metrics") or []
+        group = attrs.get("group_by")
+        if group:
+            from tracer.services.clickhouse.query_builders.dashboard import (
+                DashboardQueryBuilder,
+            )
+
+            # Reject oversized windows before catalog/cache work or bucket
+            # materialization, including a saved widget replayed by a worker.
+            try:
+                DashboardQueryBuilder(attrs)._group_by_row_bound()
+            except ValueError as exc:
+                raise serializers.ValidationError({"group_by": str(exc)}) from exc
+            if (
+                attrs.get("workflow", "observability") != "observability"
+                or attrs.get("query_mode") == "distribution"
+                or any(
+                    m.get("type") not in ("system_metric", "custom_attribute")
+                    or m.get("source", "traces") != "traces"
+                    for m in metrics
+                )
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "group_by": (
+                            "Top values + other supports trace system and attribute metrics."
+                        )
+                    }
+                )
+            expected_type = (
+                "custom_attribute" if group["type"] == "attribute" else "system_metric"
+            )
+            dimensions = attrs.get("breakdowns") or []
+            if dimensions and (
+                len(dimensions) != 1
+                or dimensions[0].get("name") != group["key"]
+                or dimensions[0].get("type") != expected_type
+                or dimensions[0].get("source", "traces") != "traces"
+            ):
+                raise serializers.ValidationError(
+                    {"group_by": "Group by must match the single selected breakdown."}
+                )
+            if not dimensions:
+                attrs["breakdowns"] = [
+                    {
+                        "name": group["key"],
+                        "type": expected_type,
+                        "source": "traces",
+                        "attribute_type": "string",
+                    }
+                ]
         annotation_error = annotation_breakdown_error(
             metrics, attrs.get("breakdowns") or []
         )
@@ -772,6 +920,8 @@ class DashboardQuerySerializer(StrictInputSerializer):
 class DashboardReadFilterQuerySerializer(DashboardQuerySerializer):
     """Accept scalar operands for global membership filters on reads only."""
 
+    time_range = DashboardReadTimeRangeSerializer(required=True)
+
     @staticmethod
     def _normalize_global_filter(item):
         config = item.get("filter_config") if isinstance(item, dict) else None
@@ -846,6 +996,8 @@ class DashboardQuerySeriesPointSerializer(serializers.Serializer):
 class DashboardQuerySeriesSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     data = DashboardQuerySeriesPointSerializer(many=True)
+    # Whole-window value of the series (exact trace reads only).
+    aggregate_value = serializers.FloatField(allow_null=True, required=False)
 
 
 class DashboardQueryMetricResultSerializer(serializers.Serializer):
@@ -858,12 +1010,17 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     derived_context = DerivedMetricDashboardContextSerializer(
         read_only=True, required=False
     )
-    # Absent only on a payload an older build wrote to the exact-snapshot
-    # cache; every response this build formats carries both.
+    # The formatters set series_total and series_truncated (absent only on a
+    # snapshot an older build cached); _execute_ch_query_config sets
+    # series_shown on every metric that has series_total, cache hits included.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    series_shown = serializers.IntegerField(min_value=0, required=False)
     # Distribution only: rows from the same filters that carry no numeric score.
     unscored_count = serializers.IntegerField(min_value=0, required=False)
+    # Groups left out because their label holds a link that could not be
+    # checked for a private call recording. Absent where none was.
+    breakdown_values_omitted = serializers.IntegerField(min_value=1, required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(
@@ -941,6 +1098,7 @@ class DashboardQueryResultSerializer(serializers.Serializer):
     query_cached = serializers.BooleanField(required=False)
     query_refresh_failed = serializers.BooleanField(required=False)
     query_refreshing = serializers.BooleanField(required=False)
+    query_queued = serializers.BooleanField(required=False)
     query_snapshot_version_ceiling = serializers.IntegerField(
         min_value=1, required=False
     )
@@ -1165,6 +1323,8 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
+    # Cursor mode only: serve only sources DASHBOARD_METRIC_SOURCES accepts.
+    dashboard_query = serializers.BooleanField(required=False, default=False)
     source = serializers.ChoiceField(
         choices=("", *PROPERTY_CATALOG_METRIC_SOURCES),
         required=False,
@@ -1458,6 +1618,9 @@ class DashboardFilterValueOptionSerializer(serializers.Serializer):
     name = serializers.CharField(required=False)
     email = serializers.CharField(required=False)
     description = serializers.CharField(required=False)
+    # Additive: the sessions that carried a System field's value over the
+    # read's 7-day window (a trace with no session counts as one).
+    count = serializers.IntegerField(required=False, min_value=0)
 
 
 class DashboardFilterValuesResultSerializer(serializers.Serializer):
@@ -1520,3 +1683,126 @@ class DashboardFilterValuesResultSerializer(serializers.Serializer):
 class DashboardFilterValuesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = DashboardFilterValuesResultSerializer()
+
+
+class DashboardResolveWorkspaceSerializer(serializers.Serializer):
+    """The workspace that owns a dashboard, used by cross-workspace links."""
+
+    workspace_id = serializers.UUIDField()
+    workspace_name = serializers.CharField(allow_blank=True)
+
+
+class DashboardResolveWorkspaceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardResolveWorkspaceSerializer()
+
+
+DASHBOARD_EXPORT_SCHEMA_VERSION = 1
+DASHBOARD_IMPORT_MAX_WIDGETS = 100
+
+
+class DashboardWidgetExportSerializer(StrictInputSerializer):
+    """Portable widget definition used by dashboard JSON export/import."""
+
+    name = serializers.CharField(max_length=255, allow_blank=False)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    position = serializers.IntegerField(required=False, default=0, min_value=0)
+    width = serializers.IntegerField(
+        required=False, default=12, min_value=1, max_value=12
+    )
+    height = serializers.IntegerField(
+        required=False,
+        default=4,
+        min_value=1,
+        max_value=DASHBOARD_WIDGET_MAX_HEIGHT,
+    )
+    query_config = serializers.JSONField(required=False, default=dict)
+    chart_config = serializers.JSONField(required=False, default=dict)
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_name(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Widget name cannot be empty.")
+        return value.strip()
+
+    def validate_query_config(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("query_config must be a JSON object.")
+        if value.get("metrics"):
+            serializer = DashboardQuerySerializer(data=value)
+            if not serializer.is_valid():
+                raise serializers.ValidationError(serializer.errors)
+        return value
+
+    def validate_chart_config(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("chart_config must be a JSON object.")
+        if "chart_type" in value and value["chart_type"] not in DASHBOARD_CHART_TYPES:
+            raise serializers.ValidationError(
+                f"chart_type must be one of: {', '.join(DASHBOARD_CHART_TYPES)}"
+            )
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        message = chart_query_mismatch(
+            attrs.get("chart_config"), attrs.get("query_config")
+        )
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
+        return attrs
+
+
+class DashboardExportDashboardSerializer(StrictInputSerializer):
+    """Portable dashboard body inside a versioned export/import envelope."""
+
+    name = serializers.CharField(max_length=255, allow_blank=False)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    widgets = DashboardWidgetExportSerializer(many=True, required=False, default=list)
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_name(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Dashboard name cannot be empty.")
+        return value.strip()
+
+    def validate_widgets(self, value):
+        if len(value) > DASHBOARD_IMPORT_MAX_WIDGETS:
+            raise serializers.ValidationError(
+                f"A dashboard import may contain at most "
+                f"{DASHBOARD_IMPORT_MAX_WIDGETS} widgets."
+            )
+        return value
+
+
+class DashboardExportPayloadSerializer(StrictInputSerializer):
+    """Versioned JSON envelope for exporting and importing a dashboard."""
+
+    schema_version = serializers.IntegerField()
+    exported_at = serializers.DateTimeField(required=False, allow_null=True)
+    dashboard = DashboardExportDashboardSerializer()
+
+    class Meta:
+        swagger_schema_fields = {"additionalProperties": False}
+
+    def validate_schema_version(self, value):
+        if value != DASHBOARD_EXPORT_SCHEMA_VERSION:
+            raise serializers.ValidationError(
+                f"Unsupported schema_version: {value}. "
+                f"Supported version: {DASHBOARD_EXPORT_SCHEMA_VERSION}."
+            )
+        return value
+
+
+class DashboardExportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardExportPayloadSerializer()
+
+
+class DashboardDetailResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardDetailSerializer()

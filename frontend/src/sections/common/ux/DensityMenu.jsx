@@ -68,9 +68,9 @@ export default function DensityMenu({ value, onChange, iconOnly = false }) {
           aria-label="Row density"
           aria-haspopup="menu"
           onClick={(e) => setAnchor(e.currentTarget)}
-          startIcon={<Iconify icon={current.icon} width={16} />}
+          startIcon={<Iconify icon={current.icon} width={14} />}
           endIcon={
-            iconOnly ? null : <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            iconOnly ? null : <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           }
           sx={{ typography: "s2", minWidth: 0, color: "text.secondary" }}
         >
@@ -92,13 +92,13 @@ export default function DensityMenu({ value, onChange, iconOnly = false }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon={d.icon} width={18} />
+              <Iconify icon={d.icon} width={16} />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s1" }}>
               {d.label}
             </ListItemText>
             {d.value === current.value && (
-              <Iconify icon="solar:check-linear" width={16} sx={{ ml: 1 }} />
+              <Iconify icon="solar:check-linear" width={14} sx={{ ml: 1 }} />
             )}
           </MenuItem>
         ))}

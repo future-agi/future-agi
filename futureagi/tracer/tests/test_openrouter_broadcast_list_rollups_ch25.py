@@ -16,6 +16,7 @@ else the module skips. Nothing here opens a port of its own.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -411,6 +412,9 @@ def test_traceai_roots_with_content_render_as_before(stored):
         "provider": root["provider"],
         "input": root["input"],
         "output": root["output"],
+        # A priced rollup reports its price availability apart from the amount.
+        "cost_status": "known",
+        "price_known": True,
     }
 
 
@@ -450,7 +454,7 @@ def test_rollup_reads_latest_live_versions_only(stored):
     assert content["input"] == "edited root input"
     assert content["trace_rollup_cost"] == 0
     assert content["trace_rollup_total_tokens"] == 0
-    assert content["first_llm_input"] == "" and content["first_llm_output"] == ""
+    assert content["first_llm_input"] == "" and content["last_llm_output"] == ""
 
 
 def test_content_replay_without_rollup_is_unchanged(stored):
@@ -528,6 +532,154 @@ def test_session_history_keeps_a_root_with_content(stored):
     assert [(row["input"], row["output"]) for row in rows] == [
         (root["input"], root["output"])
     ]
+
+
+def test_multi_step_agent_trace_uses_first_llm_input_and_last_llm_output(stored):
+    """Empty-root multi-step tool turn (Google ADK shape): both Trace Explorer
+    and Session Detail pair the first LLM's input with the last LLM's output."""
+    trace_id = str(uuid4())
+    session_id = str(uuid4())
+    user_prompt = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]}]'
+    )
+    tool_call_json = (
+        '[{"role":"assistant","parts":[{"id":"get_weather_0","name":"get_weather",'
+        '"arguments":{"city":"Tokyo"},"type":"tool_call"}],"finish_reason":"stop"}]'
+    )
+    second_llm_input = (
+        '[{"role":"user","parts":[{"content":"What is the weather in Tokyo, '
+        'and how much is 5000 JPY in USD?","type":"text"}]},'
+        '{"role":"user","parts":[{"id":"get_weather_0","response":{"city":"Tokyo"},'
+        '"type":"tool_call_response"}]}]'
+    )
+    final_answer = (
+        '[{"role":"assistant","parts":[{"content":"Tokyo: Sunny with light clouds, '
+        '22C. 5000 JPY is 33.5 USD.","type":"text"}],"finish_reason":"stop"}]'
+    )
+    base_start = WINDOW_START + timedelta(hours=3)
+    adk_trace = {
+        "trace_id": trace_id,
+        "shape": "traceai",
+        "spans": [
+            {
+                "id": "adk0000000000001",
+                "parent_span_id": "",
+                "name": "invoke_workflow travel_assistant",
+                "observation_type": "chain",
+                "start_time": base_start.isoformat(),
+                "end_time_offset_ms": 3251,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": "",
+                "output": "",
+            },
+            {
+                "id": "adk0000000000002",
+                "parent_span_id": "adk0000000000001",
+                "name": "invoke_agent travel_assistant",
+                "observation_type": "agent",
+                "start_time": (base_start + timedelta(milliseconds=1)).isoformat(),
+                "end_time_offset_ms": 3250,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": "",
+                "output": "",
+            },
+            {
+                "id": "adk0000000000003",
+                "parent_span_id": "adk0000000000002",
+                "name": "generate_content gemini-2.5-flash",
+                "observation_type": "llm",
+                "start_time": (base_start + timedelta(milliseconds=2)).isoformat(),
+                "end_time_offset_ms": 2464,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "gemini-2.5-flash",
+                "provider": "gcp.vertex_ai",
+                "prompt_tokens": 307,
+                "completion_tokens": 112,
+                "total_tokens": 419,
+                "cost": 0.0003,
+                "input": user_prompt,
+                "output": tool_call_json,
+            },
+            {
+                "id": "adk0000000000004",
+                "parent_span_id": "adk0000000000002",
+                "name": "execute_tool get_weather",
+                "observation_type": "tool",
+                "start_time": (base_start + timedelta(milliseconds=2467)).isoformat(),
+                "end_time_offset_ms": 1,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "",
+                "provider": "",
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost": 0.0,
+                "input": '{"city":"Tokyo"}',
+                "output": '{"temperature_c":22}',
+            },
+            {
+                "id": "adk0000000000005",
+                "parent_span_id": "adk0000000000002",
+                "name": "generate_content gemini-2.5-flash",
+                "observation_type": "llm",
+                "start_time": (base_start + timedelta(milliseconds=2472)).isoformat(),
+                "end_time_offset_ms": 779,
+                "trace_session_id": session_id,
+                "status": "OK",
+                "model": "gemini-2.5-flash",
+                "provider": "gcp.vertex_ai",
+                "prompt_tokens": 471,
+                "completion_tokens": 48,
+                "total_tokens": 519,
+                "cost": 0.0003334,
+                "input": second_llm_input,
+                "output": final_answer,
+            },
+        ],
+    }
+    _insert(stored.ch, _span_rows(stored.project_id, adk_trace))
+
+    builder = TraceListQueryBuilderV2(
+        project_id=stored.project_id, filters=[_time_filter()]
+    )
+    (content,) = stored.ch.execute(
+        *builder.build_content_query(
+            [trace_id],
+            root_identities=[_root_identity(stored.project_id, adk_trace)],
+            include_trace_rollup=True,
+        )
+    )
+    entry = _list_entry(adk_trace, content)
+    assert entry["input"] == user_prompt
+    assert entry["output"] == final_answer
+    assert entry["model"] == "gemini-2.5-flash"
+    assert entry["total_tokens"] == 938
+
+    (history,) = stored.ch.execute(
+        *build_session_detail_traces_query(
+            stored.project_id, (session_id,), limit=10, offset=0
+        )
+    )
+    assert history["input"] == user_prompt
+    assert history["output"] == final_answer
+    assert history["tool_count"] == 1
 
 
 def _usage_trace(stored, shape, *, cost=5.85e-6, tokens=18):
@@ -738,6 +890,44 @@ def test_usage_sort_is_global_stable_and_exact_across_pages(stored, column, dire
     assert len({row["trace_id"] for row in pages}) == 13
 
 
+@pytest.mark.parametrize(
+    "op,picked,expected",
+    [
+        ("in", [0, 2], [2, 0]),
+        ("not_in", [0, 2], [1]),
+        # No bookmark in the project: the list sends the nil id.
+        ("in", [], []),
+    ],
+)
+def test_usage_sort_keeps_the_bookmarked_traces(stored, op, picked, expected):
+    isolated = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
+    traces = [_usage_trace(isolated, "siblings", tokens=18 + i) for i in range(3)]
+    bookmark = {
+        "column_id": "trace_id",
+        "filter_config": {
+            "col_type": "NORMAL",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": [traces[i]["trace_id"] for i in picked]
+            or ["00000000-0000-0000-0000-000000000000"],
+        },
+    }
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=isolated.project_id, filters=[_time_filter(), bookmark]
+    )
+    sort = [{"column_id": "total_tokens", "direction": "desc"}]
+    rows = stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, include_total=True)
+    )
+    assert [row["trace_id"] for row in rows] == [
+        traces[index]["trace_id"] for index in expected
+    ]
+    assert all(int(row["_total_rows"]) == len(expected) for row in rows)
+    assert stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, count_only=True)
+    ) == [{"total": len(expected)}]
+
+
 @pytest.mark.parametrize("cost", [3e-8, 2.37e-5, 0.0])
 def test_session_usage_retains_subprecision_cost(stored, cost):
     trace = _usage_trace(stored, "nested", cost=cost)
@@ -799,6 +989,50 @@ def test_usage_sort_keeps_half_open_microsecond_time_predicates(
     ) == [{"total": len(expected)}]
 
 
+@pytest.mark.parametrize(
+    "op,col_type,listed,expected",
+    [
+        # Bookmarked only: the listed traces, in cost order.
+        ("in", "NORMAL", [0, 2], [2, 0]),
+        # bookmarked=false: every other trace, in cost order.
+        ("not_in", "NORMAL", [0, 2], [3, 1]),
+        # Trace-unit topic leaf (no col_type).
+        ("in", None, [1, 3], [3, 1]),
+        # No bookmarks: the nil sentinel matches nothing.
+        ("in", "NORMAL", None, []),
+        # bookmarked=false with no bookmarks: an empty list hides nothing.
+        ("not_in", "NORMAL", [], [3, 2, 1, 0]),
+    ],
+)
+def test_usage_sort_applies_trace_id_list_filters(
+    stored, op, col_type, listed, expected
+):
+    isolated = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
+    traces = [_usage_trace(isolated, "nested", cost=1e-6 * (i + 1)) for i in range(4)]
+    ids = (
+        [traces[i]["trace_id"] for i in listed]
+        if listed is not None
+        else ["00000000-0000-0000-0000-000000000000"]
+    )
+    config = {"filter_type": "text", "filter_op": op, "filter_value": ids}
+    if col_type is not None:
+        config["col_type"] = col_type
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=isolated.project_id,
+        filters=[_time_filter(), {"column_id": "trace_id", "filter_config": config}],
+    )
+    sort = [{"column_id": "cost", "direction": "desc"}]
+
+    rows = stored.ch.execute(*builder.build_usage_sorted_query(sort))
+
+    assert [row["trace_id"] for row in rows] == [
+        traces[i]["trace_id"] for i in expected
+    ]
+    assert stored.ch.execute(
+        *builder.build_usage_sorted_query(sort, count_only=True)
+    ) == [{"total": len(expected)}]
+
+
 def test_org_usage_filter_does_not_pool_identical_trace_ids_between_projects(stored):
     first = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
     second = SimpleNamespace(ch=stored.ch, project_id=str(uuid4()))
@@ -825,3 +1059,227 @@ def test_org_usage_filter_does_not_pool_identical_trace_ids_between_projects(sto
     assert [(str(row["project_id"]), row["trace_id"]) for row in rows] == [
         (second.project_id, included["trace_id"])
     ]
+
+
+def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
+    """Usage-sorted outer FINAL read prunes partitions to window +/- TRACE_LOOKBACK.
+
+    Documents the intentional sort and filter divergence for traces with a child
+    span starting more than one day outside the root window: the bounded sort
+    aggregate excludes that late child while the unsorted rollup includes it.
+    """
+    ch.execute(_SPANS_DDL)
+    ch.execute(_TRACES_DDL)
+    project_id = str(uuid4())
+    anchor = datetime(2026, 10, 26, 12, 0, tzinfo=UTC)
+    window_start = anchor - timedelta(days=60)
+    window_end = window_start + timedelta(hours=1)
+
+    def make_span(
+        trace_id: str,
+        span_id: str,
+        start_time: datetime,
+        *,
+        parent_span_id: str = "",
+        cost: float = 0.0,
+    ) -> dict:
+        return {
+            "project_id": project_id,
+            "observation_type": "LLM" if parent_span_id else "AGENT",
+            "service_name": "usage-window",
+            "start_time": start_time,
+            "trace_id": trace_id,
+            "id": span_id,
+            "parent_span_id": parent_span_id,
+            "name": span_id,
+            "end_time": start_time + timedelta(milliseconds=50),
+            "trace_session_id": None,
+            "status": "OK",
+            "model": "gpt-4o",
+            "provider": "openai",
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+            "cost": cost,
+            "input": "",
+            "output": "",
+            "is_deleted": 0,
+            "_version": 1,
+        }
+
+    # Seed traces today, 90 days ago, and inside the 60-days-ago window,
+    # including two in-lookback skewed children and one past-lookback child.
+    trace_today = "00000000-0000-4000-8000-000000000001"
+    trace_old = "00000000-0000-4000-8000-000000000002"
+    trace_plain = "00000000-0000-4000-8000-000000000003"
+    trace_skew_before = "00000000-0000-4000-8000-000000000004"
+    trace_skew_after = "00000000-0000-4000-8000-000000000005"
+    trace_past_lookback = "00000000-0000-4000-8000-000000000006"
+    _insert(
+        ch,
+        [
+            make_span(trace_today, "s-today", anchor, cost=9.0),
+            make_span(trace_old, "s-old", anchor - timedelta(days=90), cost=8.0),
+            make_span(
+                trace_plain,
+                "s-plain",
+                window_start + timedelta(minutes=15),
+                cost=2.0,
+            ),
+            make_span(
+                trace_skew_before,
+                "s-before-root",
+                window_start + timedelta(minutes=5),
+                cost=0.5,
+            ),
+            make_span(
+                trace_skew_before,
+                "s-before-child",
+                window_start - timedelta(minutes=5),
+                parent_span_id="s-before-root",
+                cost=1.5,
+            ),
+            make_span(
+                trace_skew_after,
+                "s-after-root",
+                window_start + timedelta(minutes=20),
+                cost=0.4,
+            ),
+            make_span(
+                trace_skew_after,
+                "s-after-child",
+                window_end + timedelta(hours=23),
+                parent_span_id="s-after-root",
+                cost=2.6,
+            ),
+            make_span(
+                trace_past_lookback,
+                "s-past-root",
+                window_start + timedelta(minutes=25),
+                cost=1.0,
+            ),
+            make_span(
+                trace_past_lookback,
+                "s-past-child",
+                window_end + timedelta(hours=25),
+                parent_span_id="s-past-root",
+                cost=4.0,
+            ),
+        ],
+    )
+    ch.execute("OPTIMIZE TABLE spans FINAL")
+
+    window_filter = {
+        "column_id": "created_at",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [window_start.isoformat(), window_end.isoformat()],
+        },
+    }
+    sort = [{"column_id": "cost", "direction": "desc"}]
+    builder = ObserveTraceListQueryBuilderV2(
+        project_id=project_id,
+        filters=[window_filter],
+        page_number=0,
+        page_size=20,
+    )
+    page_sql, page_params = builder.build_usage_sorted_query(sort, include_total=True)
+    usage_rows = ch.execute(page_sql, page_params)
+
+    expected_window_ids = {
+        trace_plain,
+        trace_skew_before,
+        trace_skew_after,
+        trace_past_lookback,
+    }
+    assert {row["trace_id"] for row in usage_rows} == expected_window_ids
+    assert all(int(row["_total_rows"]) == 4 for row in usage_rows)
+
+    content_builder = TraceListQueryBuilderV2(
+        project_id=project_id, filters=[window_filter]
+    )
+    identities = content_builder.content_root_identities_for_rows(usage_rows)
+    content_rows = ch.execute(
+        *content_builder.build_content_query(
+            [row["trace_id"] for row in usage_rows],
+            root_identities=identities,
+            include_trace_rollup=True,
+        )
+    )
+    usage_by_id = {row["trace_id"]: row for row in usage_rows}
+    content_by_id = {row["trace_id"]: row for row in content_rows}
+
+    for trace_id in (trace_skew_before, trace_skew_after):
+        assert usage_by_id[trace_id]["cost"] == pytest.approx(
+            content_by_id[trace_id]["trace_rollup_cost"]
+        )
+    assert (
+        usage_by_id[trace_past_lookback]["cost"]
+        < content_by_id[trace_past_lookback]["trace_rollup_cost"]
+    )
+
+    # Filter divergence: cost > 2.5 matches the late-child trace on the
+    # unsorted rollup path, but not on the lookback-bounded usage sort path.
+    cost_filter = {
+        "column_id": "cost",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "number",
+            "filter_op": "greater_than",
+            "filter_value": 2.5,
+        },
+    }
+    unsorted_builder = ObserveTraceListQueryBuilderV2(
+        project_id=project_id, filters=[window_filter, cost_filter]
+    )
+    unsorted_matches = {
+        row["trace_id"]
+        for row in ch.execute(
+            *unsorted_builder.build_filter_match_query(
+                [trace_past_lookback, trace_skew_after]
+            )
+        )
+    }
+    assert trace_past_lookback in unsorted_matches
+    assert trace_skew_after in unsorted_matches
+
+    sorted_filtered_builder = ObserveTraceListQueryBuilderV2(
+        project_id=project_id, filters=[window_filter, cost_filter]
+    )
+    sorted_filtered_ids = {
+        row["trace_id"]
+        for row in ch.execute(*sorted_filtered_builder.build_usage_sorted_query(sort))
+    }
+    assert trace_skew_after in sorted_filtered_ids
+    assert trace_past_lookback not in sorted_filtered_ids
+
+    # Partition pruning on the outer spans FINAL ReadFromMergeTree node.
+    parts = ch.execute(
+        "SELECT partition_id FROM system.parts "
+        "WHERE database = currentDatabase() AND table = 'spans' AND active = 1"
+    )
+    min_partition = (window_start.date() - timedelta(days=1)).strftime("%Y%m%d")
+    max_partition = (window_end.date() + timedelta(days=1)).strftime("%Y%m%d")
+    expected_parts = [
+        row["partition_id"]
+        for row in parts
+        if min_partition <= str(row["partition_id"]) <= max_partition
+    ]
+    assert len(expected_parts) < len(parts)
+
+    explain_rows = ch.execute(f"EXPLAIN indexes = 1 {page_sql}", page_params)
+    plan = "\n".join(str(next(iter(row.values()))) for row in explain_rows)
+    # The first ReadFromMergeTree node is the outer spans FINAL scan.
+    read_blocks = re.split(r"(?=ReadFromMergeTree)", plan)
+    outer_block = next(
+        block for block in read_blocks if block.startswith("ReadFromMergeTree")
+    )
+    minmax_match = re.search(r"\bMinMax\b.*?Parts:\s*(\d+)/(\d+)", outer_block, re.S)
+    partition_match = re.search(
+        r"\bPartition\b.*?Parts:\s*(\d+)/(\d+)", outer_block, re.S
+    )
+    assert minmax_match is not None and partition_match is not None, outer_block
+    assert int(minmax_match.group(2)) == len(parts), outer_block
+    assert int(partition_match.group(1)) == len(expected_parts), outer_block

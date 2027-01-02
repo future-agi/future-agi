@@ -9,17 +9,24 @@
 // goes away cancels the EE stream. The timeout class bounds the wait for EE's response
 // headers only, so streams and long downloads stay open once they start.
 import { Readable } from "node:stream";
+import {
+  isDeviceAuthLogoutPath,
+  isWorkspaceRoutePath,
+} from "./manifest.mjs";
 import { publicRedirect } from "./redirect.mjs";
 
-// The only request headers that ever reach EE besides the assertion and the trace context.
-// Host selection headers go to the issuer only; X-Omega-* authority headers, cookies and
-// forwarding headers are dropped.
+// Request headers copied from the browser besides the assertion, trace context,
+// and gateway-derived client IP (x-forwarded-for on /workspace/*). Host selection
+// headers go to the issuer only; X-Omega-* authority headers, cookies and raw
+// caller forwarding headers are dropped.
 const FORWARDED_REQUEST_HEADERS = [
   "content-type",
   "idempotency-key",
   "if-match",
   "if-none-match",
   "last-event-id",
+  "mcp-protocol-version",
+  "mcp-session-id",
 ];
 // Receipt and security headers forwarded from EE. Redirect Locations are
 // validated and rewritten separately; EE's own request id is kept under another name.
@@ -33,6 +40,8 @@ const FORWARDED_RESPONSE_HEADERS = [
   "content-disposition",
   "content-security-policy",
   "x-content-type-options",
+  "mcp-protocol-version",
+  "mcp-session-id",
 ];
 const STRIPPED_UPSTREAM_QUERY_KEYS = new Set([
   "access_token",
@@ -316,16 +325,24 @@ export async function forwardToEe({
   token,
   body,
   headers,
+  clientIp,
   trackStream,
+  shouldRetry,
 }) {
   const target = upstreamUrl(config.remoteBaseUrl, path, search, {
     allowChannelToken: route?.credential === "channel",
   });
   if (target === null) return { status: 400, error: "bad_request_target" };
   // A channel route sends EE no assertion: its token travels in the query, alone.
+  // Forward the single gateway-derived browser client IP on /workspace/* routes
+  // (never the caller's raw X-Forwarded-For chain) so EE can enforce per-client
+  // IP anti-abuse limits (e.g. /workspace/billing/bundle/promo/claim).
   const upstreamHeaders = {
     accept: request.headers.accept || "application/json",
     ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(clientIp && isWorkspaceRoutePath(path)
+      ? { "x-forwarded-for": clientIp }
+      : {}),
     ...context.outboundHeaders(),
   };
   for (const name of FORWARDED_REQUEST_HEADERS) {
@@ -343,6 +360,17 @@ export async function forwardToEe({
       if (typeof request.headers[name] === "string")
         upstreamHeaders[name] = request.headers[name];
     }
+  }
+  // Device-auth logout may present the CLI session bearer token to revoke its own family;
+  // never forward Authorization on start/poll/refresh.
+  if (
+    request.method === "POST" &&
+    route.credential === "device-auth" &&
+    isDeviceAuthLogoutPath(path) &&
+    typeof request.headers.authorization === "string" &&
+    request.headers.authorization.trim() !== ""
+  ) {
+    upstreamHeaders.authorization = request.headers.authorization;
   }
   const controller = new AbortController();
   let timedOut = false;
@@ -376,6 +404,10 @@ export async function forwardToEe({
   } finally {
     clearTimeout(timer);
     response.off("close", onEarlyClose);
+  }
+  if (typeof shouldRetry === "function" && shouldRetry(upstream.status)) {
+    await upstream.body?.cancel?.().catch(() => {});
+    return { status: upstream.status, retry: true };
   }
   const contentType =
     upstream.headers.get("content-type") || "application/json";

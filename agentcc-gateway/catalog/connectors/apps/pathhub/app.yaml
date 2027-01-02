@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pathhub
+version: 1.0.0
+name: PathHub AI
+description: 'Plan and run internal projects with compliance: phases, tasks, budget, risks, obligations.'
+vendor:
+  name: PathHub AI
+  domains:
+  - pathhub.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://pathhub.ai/en/ai-agents-mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pathhub.ai/en/ai-agents-mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

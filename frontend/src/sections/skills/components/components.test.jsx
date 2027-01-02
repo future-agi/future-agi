@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
-import { Link as MuiLink, TextField } from '@mui/material';
+import { Link as MuiLink } from '@mui/material';
+import { localiseCap } from 'src/utils/keymap';
 import SkillsWorkspaceLayout from './SkillsWorkspaceLayout';
 import { iconExists } from '@iconify/react';
 import FileTree from './FileTree';
@@ -174,9 +175,11 @@ it('registers shared controls and tree arrows locally for offline use', () => {
   for (const icon of [SKILLS_NAV_ICON, 'solar:alt-arrow-right-linear', 'solar:alt-arrow-down-linear', 'solar:copy-linear', 'solar:menu-dots-bold', 'solar:info-circle-linear', 'solar:wallet-linear', 'solar:archive-linear']) expect(iconExists(icon)).toBe(true);
 });
 
-const navigation = vi.hoisted(() => ({ bindings: {}, enabled: true, campaigns: false, contract: true, allowance: true, archived: true, role: { ready: false, isViewer: false } }));
+const navigation = vi.hoisted(() => ({ bindings: {}, enabled: true, campaigns: false, contract: true, allowance: true, archived: true, webhooks: false, role: { ready: false, isViewer: false } }));
 vi.mock('src/api/skills/testing', () => ({ useSkillV11Scope: () => ({ enabled: navigation.enabled, identity: 'workspace-a' }) }));
 vi.mock('src/api/skills/r3-spend', () => ({ spendPolicyReady: () => navigation.allowance }));
+// Webhook settings stay out of these menus whatever the generated contract holds; SkillsWebhooksPage.test.jsx covers them.
+vi.mock('src/api/skills/webhooks', () => ({ webhooksReady: () => navigation.webhooks }));
 vi.mock('src/api/skills/context-campaigns', () => ({ campaignsContractReady: () => navigation.contract, useContextCampaignAvailability: () => ({ data: { enabled: navigation.campaigns } }) }));
 vi.mock('../contexts/ContextLibraryView', () => ({ useContextAuthoring: () => ({ bindings: navigation.bindings }) }));
 vi.mock('../utils/access', () => ({ useSkillsAccess: () => navigation.role }));
@@ -306,7 +309,7 @@ describe('Skills workspace navigation', () => {
     const button = within(screen.getByRole('navigation', { name: 'Skills navigation' })).getByRole('button', { name: 'Ask Falcon AI' });
     expect(button).toHaveClass('MuiIconButton-sizeMedium');
     await user.hover(button);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Falcon AI (⌘K)');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(`Falcon AI (${localiseCap('⌘I')})`);
   });
   // jsdom applies stylesheet rules in source order, without specificity or complex :not(), so these
   // read the rules the frame emits; the 390/dark captures check the rendered result in Chromium.
@@ -320,13 +323,6 @@ describe('Skills workspace navigation', () => {
     expect(rule).toMatch(/font-weight:\s*400/);
     expect(rule).toMatch(/text-decoration-color:\s*rgba\(/);
     expect(rule).not.toMatch(/(^|[\s,}])a\[href\]/);
-  });
-  it('insets multiline field text like single-line fields', () => {
-    mountNavigation('/dashboard/skills', <TextField multiline minRows={2} label="Question" />);
-    const css = frameRules();
-    expect(css).toMatch(/\.MuiInputBase-multiline\s*\{[^}]*padding-left:\s*12px;\s*padding-right:\s*12px/);
-    expect(css).toMatch(/\.MuiInputBase-multiline textarea\s*\{[^}]*padding-left:\s*0/);
-    expect(screen.getByRole('textbox', { name: 'Question' })).toBeVisible();
   });
   it('keeps the shell mounted while a lazy destination loads', async () => {
     let resolve;

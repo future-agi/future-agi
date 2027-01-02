@@ -1,11 +1,17 @@
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import { getModelEligibility } from "src/sections/develop-detail/Common/modelAccess";
 
-export const LOGO_WITH_BLACK_BACKGROUND = ["openai", "cerebras", "ollama"];
+export const LOGO_WITH_BLACK_BACKGROUND = [
+  "openai",
+  "cerebras",
+  "ollama",
+  "xai",
+];
 
 // Raw img callers use the resolved local asset for dark-mode inversion.
 export const isBlackBackgroundLogo = (logoUrl) =>
   logoUrl === "/icons/settings/openai.png" ||
+  logoUrl === "/assets/icons/apps/vendor-xai.svg" ||
   (typeof logoUrl === "string" &&
     logoUrl.includes("provider-logos") &&
     LOGO_WITH_BLACK_BACKGROUND.some((provider) =>
@@ -26,6 +32,9 @@ export const normalizeModelOption = (option) => {
   const modelName =
     option.modelName ?? option.model_name ?? option.name ?? option.value ?? "";
   const type = option.type ?? option.mode ?? option.model_type;
+  const supportsReasoning =
+    option.supports_reasoning ?? option.supportsReasoning;
+  const reasoningLevels = option.reasoning_levels ?? option.reasoningLevels;
   return {
     ...option,
     modelName,
@@ -39,6 +48,14 @@ export const normalizeModelOption = (option) => {
     // model_detail.type as "chat", but an empty string matches nothing —
     // stamping "" here would drop resaved prompts from modality tabs.
     ...(type !== undefined && { type }),
+    ...(supportsReasoning !== undefined && {
+      supports_reasoning: supportsReasoning,
+      supportsReasoning,
+    }),
+    ...(Array.isArray(reasoningLevels) && {
+      reasoning_levels: reasoningLevels,
+      reasoningLevels,
+    }),
   };
 };
 

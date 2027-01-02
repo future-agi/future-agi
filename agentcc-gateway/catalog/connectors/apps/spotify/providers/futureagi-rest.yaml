@@ -13,8 +13,9 @@
 schema: "connector-manifest/v1#provider"
 app: spotify
 id: futureagi-rest
-version: 1.0.0
+version: 3.0.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga
@@ -37,10 +38,12 @@ auth:
       - user-top-read
       - playlist-read-private
       - user-read-playback-state
-      - user-read-currently-playing
+      - user-modify-playback-state
     pkce: true
     tokenBody: form
     clientAuth: body
+    clientGroup: spotify
+    clientSources: [org, platform]
     refresh: { supported: true, rotates: true }
     registration: [preregistered]
     review:
@@ -88,3 +91,8 @@ sources:
     url: https://developer.spotify.com/documentation/web-api/concepts/rate-limits
     fetchedAt: 2026-11-20
 x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

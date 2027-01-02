@@ -10,13 +10,22 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Tab from "@mui/material/Tab";
 import Tooltip from "@mui/material/Tooltip";
+
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { RouterLink } from "src/routes/components";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -41,6 +50,7 @@ import SandboxErrorState from "./components/SandboxErrorState";
 import SandboxIcon from "./components/SandboxIcon";
 import SandboxInstrumentStrip from "./components/SandboxInstrumentStrip";
 import SandboxPageFrame from "./components/SandboxPageFrame";
+import { MultiRegionBanner } from "./components/SandboxRegionSelector";
 import SandboxSdkModal from "./components/SandboxSdkModal";
 import ImageRegistryView from "./images/ImageRegistryView";
 import { isSandboxRouteEnabled } from "./lib/routeCapabilities";
@@ -67,15 +77,23 @@ import {
 } from "./lib/links";
 import {
   capReason,
+  createRefusalText,
   isSandboxesOff,
   SANDBOXES_UNAVAILABLE,
 } from "./lib/offerCopy";
 import { guardRecovery } from "./lib/recoveryGuard";
 import { createRecoveryRead } from "./lib/recoveryRead";
+import { runningLimitOf } from "./lib/runningLimit";
 import { useMayEditSandboxSettings } from "./lib/settingsRole";
 import { absentInstallAnswer } from "./lib/useListRecovery";
+import { usePlanPath } from "./lib/usePlanPath";
 import ListRecoveryOff, { GuardedRecoveryPanel } from "./list/ListRecoveryOff";
-import { STATE_FILTERS, filterSandboxes } from "./list/listView";
+import {
+  STATE_FILTERS,
+  availableLabelFilters,
+  filterSandboxes,
+} from "./list/listView";
+import RunningLine from "./list/RunningLine";
 import SandboxesTable, { useCardLayout } from "./list/SandboxesTable";
 import SandboxesToolbar from "./list/SandboxesToolbar";
 
@@ -197,7 +215,20 @@ NewButton.propTypes = {
   describedBy: PropTypes.string,
 };
 
-function AtCapNotice({ max, canEdit, onSettings }) {
+// A server's own limit is nobody's to change from here.
+const LIMIT_WHO = {
+  workspace: " A workspace admin can review the limit in Settings.",
+  plan: " An owner or admin can change the plan.",
+  server: "",
+};
+
+function AtCapNotice({ limit, reason, canEdit, mayOnlyLook, onSettings }) {
+  const planPath = usePlanPath();
+  const canChange = {
+    workspace: canEdit,
+    plan: planPath !== null,
+    server: false,
+  }[limit.by];
   return (
     <Alert
       severity="info"
@@ -205,7 +236,17 @@ function AtCapNotice({ max, canEdit, onSettings }) {
       sx={{ mb: 2 }}
       data-testid="sandboxes-at-cap"
       action={
-        canEdit ? (
+        !canChange ? null : limit.by === "plan" ? (
+          <Button
+            size="small"
+            color="inherit"
+            component={RouterLink}
+            href={planPath}
+            data-testid="sandboxes-at-cap-plans"
+          >
+            See plans
+          </Button>
+        ) : (
           <Button
             size="small"
             color="inherit"
@@ -214,31 +255,25 @@ function AtCapNotice({ max, canEdit, onSettings }) {
           >
             Change the limit
           </Button>
-        ) : null
+        )
       }
     >
-      {capReason(max)}
-      {canEdit ? "" : " A workspace admin can review the limit in Settings."}
+      {reason}
+      {canChange || canEdit || mayOnlyLook ? "" : LIMIT_WHO[limit.by]}
     </Alert>
   );
 }
 
 AtCapNotice.propTypes = {
-  max: PropTypes.number.isRequired,
+  limit: PropTypes.shape({
+    max: PropTypes.number.isRequired,
+    by: PropTypes.string.isRequired,
+  }).isRequired,
+  reason: PropTypes.string.isRequired,
   canEdit: PropTypes.bool,
+  mayOnlyLook: PropTypes.bool,
   onSettings: PropTypes.func.isRequired,
 };
-
-/**
- * "You can see 1 running sandbox. This workspace can run 10 at once. Agent
- * runs (1) don't count." A member sees only their own sandboxes, so the count
- * says "you can see", never "this workspace has".
- */
-function activeCountLine(active, max, runningRuns) {
-  const line = `You can see ${active} running sandbox${active === 1 ? "" : "es"}. This workspace can run ${max} at once.`;
-  if (runningRuns === 0) return line;
-  return `${line} Agent runs (${runningRuns}) don't count.`;
-}
 
 /**
  * The list with its toolbar: search, state chips, Sort by for the cards and
@@ -249,11 +284,13 @@ function activeCountLine(active, max, runningRuns) {
 function FilteredList({ sandboxes, running, runningRuns }) {
   const [query, setQuery] = useState("");
   const [states, setStates] = useState([]);
+  const [labels, setLabels] = useState([]);
   // No sort until one is chosen: rows keep the API's order.
   const [sort, setSort] = useState(null);
   const frame = useRef(null);
   const cards = useCardLayout(frame);
-  const shown = filterSandboxes(sandboxes, { query, states });
+  const shown = filterSandboxes(sandboxes, { query, states, labels });
+  const labelOptions = availableLabelFilters(sandboxes);
   const counts = Object.fromEntries(
     STATE_FILTERS.map((state) => [
       state,
@@ -263,6 +300,7 @@ function FilteredList({ sandboxes, running, runningRuns }) {
   const clear = () => {
     setQuery("");
     setStates([]);
+    setLabels([]);
   };
   const everything =
     sandboxes.length === 1
@@ -275,6 +313,9 @@ function FilteredList({ sandboxes, running, runningRuns }) {
         onQuery={setQuery}
         states={states}
         onStates={setStates}
+        labels={labels}
+        labelOptions={labelOptions}
+        onLabels={setLabels}
         counts={counts}
         shown={shown.length}
         total={sandboxes.length}
@@ -438,7 +479,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
   const pythonSdkReleased = useOmegaPart(OMEGA_PART.SDK_PYTHON);
-  const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
+  const cliReleased = pythonSdkReleased;
   const [activeSurface, setActiveSurface] = useState("fleet");
   const [openedSetupFor, setOpenedSetupFor] = useState(null);
   const [dismissedCheck, setDismissedCheck] = useState(null);
@@ -563,8 +604,9 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     !failedSettingsJoin &&
     !requiresSettings(answer?.caps?.createRefusal);
   // Filter for display, but never turn malformed rows into a verified count.
-  const { visibleActiveCount, maxActiveSandboxes: max } = recoveryCapFor(data);
+  const { visibleActiveCount } = recoveryCapFor(data);
   const listKnown = visibleActiveCount !== null;
+  const limit = runningLimitOf(caps);
   // Deployment-off copy belongs to the guarded panel, never the legacy banner.
   // A usable list can show the generic network notice, even with wire facts.
   // This marker does not authorize recovery copy or a server-supplied reason.
@@ -617,7 +659,21 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const runningRuns = sandboxes.filter(
     (s) => s.origin === "agent_run" && s.state === "active",
   ).length;
-  const atCap = listKnown && max !== null && visibleActiveCount >= max;
+  // A member's list holds only their own sandboxes; the server says how many
+  // run in all. An older one does not, and then what can be seen decides.
+  const running = Number.isSafeInteger(caps?.activeSandboxes)
+    ? Math.max(caps.activeSandboxes, visibleActiveCount ?? 0)
+    : visibleActiveCount;
+  const atCap = listKnown && limit !== null && running >= limit.max;
+  const mayOnlyLook = refusal?.field === "role";
+  const atCapReason = atCap
+    ? capReason(limit, {
+        own: visibleActiveCount,
+        others: running - visibleActiveCount,
+        isAdmin: Boolean(caps?.settings?.canEdit),
+        roleText: mayOnlyLook ? createRefusalText(refusal) : "",
+      })
+    : "";
   const explicitCanCreate =
     caps?.canCreate === true && !off && marker === null && !atCap && formUsable;
   const canCreate =
@@ -636,7 +692,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     : recovery.fallback || off
       ? [ENTRY_REASON_ID, recovery.model?.createReason ?? CREATE_UNCONFIRMED]
       : atCap
-        ? [CAP_REASON_ID, capReason(max)]
+        ? [CAP_REASON_ID, atCapReason]
         : visibleCheck && recovery.model?.createReason
           ? [ENTRY_REASON_ID, recovery.model.createReason]
           : hasBannerReason
@@ -657,7 +713,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   // An older marker-free Query result cannot reopen submit on a refusal.
   const acceptedMarker = answer?.caps?.createRefusal;
   const drawerCaps =
-    explicitCanCreate || (usableDrawerList && (!acceptedMarker || marker !== null))
+    explicitCanCreate ||
+    (usableDrawerList && (!acceptedMarker || marker !== null))
       ? caps
       : undefined;
   const newButton = (
@@ -727,7 +784,10 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     content = (
       <SandboxErrorState error={listError} onRetry={() => list.refetch()} />
     );
-  else if (activeSurface === "images" && isSandboxRouteEnabled(caps, "images")) {
+  else if (
+    activeSurface === "images" &&
+    isSandboxRouteEnabled(caps, "images")
+  ) {
     content = (
       <ImageRegistryView
         caps={caps}
@@ -762,6 +822,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           provider={data?.provider}
           caps={caps}
         />
+        <MultiRegionBanner surface="list_page" sx={{ mb: 2 }} />
         <FilteredList
           sandboxes={sandboxes}
           running={active}
@@ -777,14 +838,13 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       title="Sandboxes"
       description={DESCRIPTION}
       meta={
-        !off && listKnown && max !== null && sandboxes.length > 0 ? (
-          <Typography
-            typography="s2"
-            color="text.secondary"
-            data-testid="sandboxes-active-count"
-          >
-            {activeCountLine(active, caps.maxActiveSandboxes, runningRuns)}
-          </Typography>
+        !off && listKnown && (limit || sandboxes.length > 0) ? (
+          <RunningLine
+            active={sandboxes.length > 0 ? active : null}
+            runs={runningRuns}
+            limit={limit}
+            running={running}
+          />
         ) : null
       }
       action={
@@ -835,17 +895,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           sx={{ mb: 2 }}
           data-testid="sandboxes-stale-banner"
           action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => list.refetch()}
-              data-testid="sandboxes-stale-retry"
-            >
-              Retry
-            </Button>
+            list.error?.signInExpired ? (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => window.location.reload()}
+              >
+                {SIGN_IN_EXPIRED_ACTION}
+              </Button>
+            ) : (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => list.refetch()}
+                data-testid="sandboxes-stale-retry"
+              >
+                Retry
+              </Button>
+            )
           }
         >
-          Could not refresh sandboxes. Showing the last loaded list.
+          {list.error?.signInExpired
+            ? `${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`
+            : "Could not refresh sandboxes. Showing the last loaded list."}
         </Alert>
       )}
       {hasBannerReason && (
@@ -875,8 +947,10 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       )}
       {!off && atCap && (
         <AtCapNotice
-          max={caps.maxActiveSandboxes}
+          limit={limit}
+          reason={atCapReason}
           canEdit={Boolean(caps.settings?.canEdit)}
+          mayOnlyLook={mayOnlyLook}
           onSettings={() => navigate(SETTINGS_PATH)}
         />
       )}
@@ -884,36 +958,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ref={frameFocus}
         sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}
       >
-        {!off && !listError && data && isSandboxRouteEnabled(caps, "images") && (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              gap: 1,
-              mb: 1.5,
-            }}
-            data-testid="sandboxes-surface-switch"
-          >
-            <Button
-              size="small"
-              variant={activeSurface === "fleet" ? "contained" : "outlined"}
-              color={activeSurface === "fleet" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("fleet")}
-              data-testid="surface-tab-fleet"
+        {!off &&
+          !listError &&
+          data &&
+          isSandboxRouteEnabled(caps, "images") && (
+            <SegmentedTabs
+              value={activeSurface}
+              onChange={(_e, next) => next && setActiveSurface(next)}
+              aria-label="Sandboxes surface"
+              data-testid="sandboxes-surface-switch"
+              sx={{ mb: 1.5 }}
             >
-              Fleet
-            </Button>
-            <Button
-              size="small"
-              variant={activeSurface === "images" ? "contained" : "outlined"}
-              color={activeSurface === "images" ? "primary" : "inherit"}
-              onClick={() => setActiveSurface("images")}
-              data-testid="surface-tab-images"
-            >
-              Images & templates
-            </Button>
-          </Box>
-        )}
+              <Tab
+                value="fleet"
+                label="Fleet"
+                data-testid="surface-tab-fleet"
+              />
+              <Tab
+                value="images"
+                label="Images & templates"
+                data-testid="surface-tab-images"
+              />
+            </SegmentedTabs>
+          )}
         {!off && !creating && visibleCheck && recovery.model?.check.outcome && (
           <RecoveryCheckResult recovery={recovery} />
         )}

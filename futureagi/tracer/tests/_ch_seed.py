@@ -319,22 +319,91 @@ def truncate_ch_spans() -> None:
         client.close()
 
 
-def delete_ch_spans(spans: Iterable[Any]) -> None:
-    """Delete only these spans (instances or ids) from the CH ``spans`` table.
+_SPAN_ROLLUP_TABLES = (
+    "dashboard_attr_rollup",
+    "spans_hourly_rollup",
+    "trace_count_rollup",
+)
 
-    Use it to clean up a test's own seeded rows: unlike ``truncate_ch_spans``
-    it leaves rows other tests rely on later in the same session. Returns once
-    the mutation has finished.
+
+def delete_ch_span_rollups_for_project(
+    project_id: Any, *, client: Any | None = None
+) -> None:
+    """Delete one project's derived aggregate rows from CH span rollup tables.
+
+    Materialized views feeding ``dashboard_attr_rollup``, ``spans_hourly_rollup``,
+    and ``trace_count_rollup`` do not propagate base ``spans`` mutations, so
+    explicit per-project teardown removes only this synthetic project's rows.
     """
-    ids = [s if isinstance(s, str) else str(s.id) for s in spans]
-    if not ids:
-        return
+    pid = str(project_id)
+    own_client = client is None
+    if own_client:
+        client = _get_ch_client()
+    try:
+        existing = {
+            row[0]
+            for row in client.query(
+                "SELECT name FROM system.tables "
+                "WHERE database = currentDatabase() AND name IN %(tables)s",
+                parameters={"tables": list(_SPAN_ROLLUP_TABLES)},
+            ).result_rows
+        }
+        for table in _SPAN_ROLLUP_TABLES:
+            if table in existing:
+                client.command(
+                    f"ALTER TABLE {table} DELETE WHERE project_id = %(p)s "
+                    "SETTINGS mutations_sync = 2",
+                    parameters={"p": pid},
+                )
+    finally:
+        if own_client:
+            client.close()
+
+
+def delete_ch_spans_for_project(project_id: Any) -> None:
+    """Remove only one project's rows from CH ``spans`` and span rollups.
+
+    Use this rather than ``truncate_ch_spans`` in a test's own cleanup: the
+    session's CH is shared, and later tests (the live hourly-aggregate plan
+    checks, for one) read rows other tests left there. A classic mutation, not
+    a lightweight ``DELETE``, because ``spans`` carries projections.
+    """
     client = _get_ch_client()
     try:
         client.command(
-            "ALTER TABLE spans DELETE WHERE id IN %(ids)s SETTINGS mutations_sync = 2",
-            parameters={"ids": ids},
+            "ALTER TABLE spans DELETE WHERE project_id = %(p)s "
+            "SETTINGS mutations_sync = 2",
+            parameters={"p": str(project_id)},
         )
+        delete_ch_span_rollups_for_project(project_id, client=client)
+    finally:
+        client.close()
+
+
+def delete_ch_spans(
+    spans: Iterable[Any], *, project_ids: Iterable[Any] | None = None
+) -> None:
+    """Delete only these spans (instances or ids) from the CH ``spans`` table.
+
+    Use it to clean up a test's own seeded rows: unlike ``truncate_ch_spans``
+    it leaves rows other tests rely on later in the same session. Pass
+    ``project_ids`` for synthetic per-test projects to also clear their derived
+    rollup rows. Returns once the mutations have finished.
+    """
+    ids = [s if isinstance(s, str) else str(s.id) for s in spans]
+    unique_projects = list(dict.fromkeys(str(p) for p in (project_ids or ()) if p))
+    if not ids and not unique_projects:
+        return
+    client = _get_ch_client()
+    try:
+        if ids:
+            client.command(
+                "ALTER TABLE spans DELETE WHERE id IN %(ids)s "
+                "SETTINGS mutations_sync = 2",
+                parameters={"ids": ids},
+            )
+        for pid in unique_projects:
+            delete_ch_span_rollups_for_project(pid, client=client)
     finally:
         client.close()
 
@@ -534,6 +603,7 @@ _EVAL_LOGGER_V2_INSERT_COLUMNS = [
     "output_bool",
     "output_float",
     "output_str",
+    "output_str_list",
     "error",
     "error_message",
     "eval_explanation",
@@ -633,7 +703,9 @@ def seed_ch_eval_loggers_v2(
 ) -> int:
     """Bulk-insert direct-write-shaped eval rows for endpoint integration tests."""
 
-    legacy_rows = [_eval_logger_row_from_django(el) for el in eval_loggers]
+    import json
+
+    seeded = [(el, _eval_logger_row_from_django(el)) for el in eval_loggers]
     rows = [
         (
             row[0],
@@ -643,6 +715,7 @@ def seed_ch_eval_loggers_v2(
             row[4],
             row[5],
             row[6],
+            json.dumps(el.output_str_list or []),
             row[7],
             row[8],
             row[9],
@@ -651,7 +724,7 @@ def seed_ch_eval_loggers_v2(
             row[14],
             row[15],
         )
-        for row in legacy_rows
+        for el, row in seeded
     ]
     if not rows:
         return 0

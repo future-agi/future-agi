@@ -8,6 +8,7 @@ import React, {
 import { useLocation } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Button from "@mui/material/Button";
 import Collapse from "@mui/material/Collapse";
 import PropTypes from "prop-types";
@@ -39,7 +40,12 @@ import {
 import { GatewayIcon } from "../shell/gateway-icons";
 import { copyText } from "../models/copyText";
 import FeedbackWidget from "../guardrails/FeedbackWidget";
-import { EMPTY, NO_PRICE, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  isEstimatedCost,
+  unknownCostText,
+} from "../utils/formatters";
 import useRequestDetail from "./hooks/useRequestDetail";
 import {
   AutoRoutingSection,
@@ -55,13 +61,22 @@ import { callEndOf } from "./callEnd";
 import { errorSourceLabel } from "./errorSource";
 import { NO_CHARGE, formatLogCost, noChargeComputed } from "./logCost";
 import RequestTimeline from "./timeline/RequestTimeline";
-import { BILLING_MODES, apiKeyLabel } from "./explorerLabels";
+import {
+  BILLING_MODES,
+  ERROR_CLASSES,
+  apiKeyLabel,
+  labelOf,
+} from "./explorerLabels";
 import { DetailRow, DetailSection } from "../components/frame/DetailRows";
 import EventTime from "../components/EventTime";
 import { formatMs, statusOf } from "./logStatus";
 import { deniedLayerOf, deniedToolOf, denialReason } from "./enforcement";
 import { refusalSettingsLink } from "../settings/settingsLinks";
 import { GATEWAY_MONO } from "../utils/fonts";
+import MetricStrip from "src/components/metric-strip";
+import { actionName } from "../guardrails/catalog/actions";
+import { ruleLabel } from "../guardrails/catalog/rule-model";
+import { CopyRuleId } from "../guardrails/logs/RuleIdentity";
 import { BILLING_MODE_LABEL, providerLabel } from "../utils/providerLabel";
 import { GatewayContext } from "../context/GatewayContext";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
@@ -230,29 +245,6 @@ KeyValueTable.propTypes = {
   empty: PropTypes.string,
 };
 
-function SummaryItem({ label, children }) {
-  return (
-    <Box component="li" sx={{ minWidth: 0 }}>
-      <Typography
-        typography="s3"
-        color="text.secondary"
-        sx={{ display: "block" }}
-      >
-        {label}
-      </Typography>
-      <Typography
-        typography="s1"
-        color="text.primary"
-        sx={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere" }}
-      >
-        {children}
-      </Typography>
-    </Box>
-  );
-}
-
-SummaryItem.propTypes = { label: PropTypes.string, children: PropTypes.node };
-
 const FLAGS = [
   ["is_stream", "Streaming"],
   ["cache_hit", "Cache hit"],
@@ -276,7 +268,13 @@ function IdentityLinks({ href, linkLabel, value, noun }) {
     >
       {/* Never broken mid-phrase. */}
       <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-        <Link component={RouterLink} href={href} typography="s2">
+        <Link
+          color="text.link"
+          underline="hover"
+          component={RouterLink}
+          href={href}
+          typography="s2"
+        >
           {linkLabel}
         </Link>
       </Box>
@@ -294,32 +292,34 @@ IdentityLinks.propTypes = {
 
 // The timeline already shows each attempt; the full cards (credential,
 // error text, tokens, per-attempt cost) open on request.
-function AttemptDetails({ attempts }) {
+function AttemptDetails({ log }) {
   const [open, setOpen] = useState(false);
+  const { attempts } = log;
   if (!Array.isArray(attempts) || attempts.length === 0) return null;
   return (
     <Box>
       <Button
+        size="small"
+        variant="outlined"
         color="inherit"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         endIcon={
           <GatewayIcon name={open ? "chevronUp" : "chevronDown"} size={16} />
         }
-        sx={{ px: 0.5, color: "text.secondary" }}
       >
-        {open ? "Hide attempt details" : `Attempt details (${attempts.length})`}
+        {open ? "Hide attempt details" : "Show attempt details"}
       </Button>
       <Collapse in={open} unmountOnExit>
         <Box sx={{ pt: 1 }}>
-          <AttemptsTimeline attempts={attempts} />
+          <AttemptsTimeline attempts={attempts} log={log} />
         </Box>
       </Collapse>
     </Box>
   );
 }
 
-AttemptDetails.propTypes = { attempts: PropTypes.array };
+AttemptDetails.propTypes = { log: PropTypes.object.isRequired };
 
 // A call that ended before its answer finished reads as how it ended, in
 // the same words as its row and timeline (callEnd.js), not as an error
@@ -373,6 +373,8 @@ function RefusalSettingsLink({ link }) {
   return (
     <Box>
       <Link
+        color="text.link"
+        underline="hover"
         component={RouterLink}
         href={link.href}
         typography="s2"
@@ -399,18 +401,12 @@ function DeniedNote({ log }) {
   const layer = deniedLayerOf(log);
   const settingsLink = refusalSettingsLink(log);
   return (
-    <Box
+    <Alert
+      severity="error"
       component="section"
+      role="region"
       aria-label="Why this call was denied"
-      sx={{
-        p: 1.5,
-        borderRadius: 1,
-        border: "1px solid",
-        borderColor: "error.main",
-        display: "flex",
-        flexDirection: "column",
-        gap: 0.5,
-      }}
+      sx={{ "& .MuiAlert-message": { width: 1 } }}
     >
       <Typography component="h3" typography="s1" fontWeight="fontWeightMedium">
         Tool call denied
@@ -430,7 +426,7 @@ function DeniedNote({ log }) {
         {layer && <DetailRow label="Refused by">{layer}</DetailRow>}
       </Box>
       {settingsLink && <RefusalSettingsLink link={settingsLink} />}
-    </Box>
+    </Alert>
   );
 }
 
@@ -469,10 +465,10 @@ function OverviewTab({ log }) {
       )}
 
       {withheld && (
-        <Typography typography="s2" color="text.primary">
-          The model answered, and a guardrail on the answer withheld it. The
-          request&apos;s cost is recorded as for an answered request.
-        </Typography>
+        <Alert severity="info" role="note">
+          A guardrail withheld the model&apos;s answer; its cost is recorded as
+          for an answered request.
+        </Alert>
       )}
 
       {denied && <DeniedNote log={log} />}
@@ -482,18 +478,7 @@ function OverviewTab({ log }) {
       )}
 
       {!denied && !callEnd && log.is_error && log.error_message && (
-        <Box
-          role="alert"
-          sx={{
-            p: 1.5,
-            borderRadius: 1,
-            border: "1px solid",
-            borderColor: "error.main",
-            typography: "s2",
-            color: "text.primary",
-            overflowWrap: "anywhere",
-          }}
-        >
+        <Alert severity="error" sx={{ overflowWrap: "anywhere" }}>
           {errorSourceLabel(log) && (
             <Typography
               component="p"
@@ -509,14 +494,14 @@ function OverviewTab({ log }) {
           {refusalSettingsLink(log) && (
             <RefusalSettingsLink link={refusalSettingsLink(log)} />
           )}
-        </Box>
+        </Alert>
       )}
 
       {!denied && (
         <>
           <Box>
             <RequestTimeline log={log} />
-            <AttemptDetails attempts={log.attempts} />
+            <AttemptDetails log={log} />
           </Box>
 
           <BillingSection log={log} />
@@ -531,6 +516,15 @@ function OverviewTab({ log }) {
               </DetailRow>
               {/* The auto block shows these itself. */}
               {!isAutoRouted(log) && <PolicyRows routing={log.routing} />}
+              {/* What the Error class filter matches: a request that was
+                  answered can have had a failed attempt too. */}
+              {log.error_classes?.length > 0 && (
+                <DetailRow label="Error class">
+                  {log.error_classes
+                    .map((value) => labelOf(ERROR_CLASSES, value))
+                    .join(", ")}
+                </DetailRow>
+              )}
             </Box>
           </DetailSection>
 
@@ -557,6 +551,8 @@ function OverviewTab({ log }) {
                 {/* On its own line, never broken mid-phrase. */}
                 <Box component="span" sx={{ display: "block" }}>
                   <Link
+                    color="text.link"
+                    underline="hover"
                     component={RouterLink}
                     href={logsLink({ api_key_id: log.api_key_id })}
                     typography="s2"
@@ -675,20 +671,14 @@ function GuardrailsTab({ log }) {
           (check.mode === "monitor" && check.would_action
             ? outcomeLabels[`would_${check.would_action}`]
             : null) ||
-          check.action ||
-          "flagged";
+          (check.action ? actionName(check.action) : "Flagged");
         const policySource = [check.policy_name, check.policy_scope]
           .filter(Boolean)
           .join(" · ");
         return (
           <Box
             key={`${check.name}-${idx}`}
-            sx={{
-              p: 1.5,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-            }}
+            sx={{ pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}
           >
             <Stack spacing={0.5}>
               <Stack
@@ -697,9 +687,17 @@ function GuardrailsTab({ log }) {
                 alignItems="center"
                 justifyContent="space-between"
               >
-                <Typography typography="s1" fontWeight="fontWeightMedium">
-                  {check.name}
-                </Typography>
+                <Stack
+                  direction="row"
+                  spacing={0.5}
+                  alignItems="center"
+                  sx={{ minWidth: 0 }}
+                >
+                  <Typography typography="s1" fontWeight="fontWeightMedium">
+                    {ruleLabel(check.name)}
+                  </Typography>
+                  {check.name && <CopyRuleId id={check.name} />}
+                </Stack>
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   {modeLabel && (
                     <GatewayStatusChip
@@ -843,7 +841,11 @@ function RequestCopyActions({ logId, requestId, generationId }) {
 
   return (
     <>
-      {logId && <Button onClick={copyRequestLink}>Copy request link</Button>}
+      {logId && (
+        <Button variant="outlined" onClick={copyRequestLink}>
+          Copy request link
+        </Button>
+      )}
       {requestId != null && (
         <CopyIdsButton
           requestId={requestId}
@@ -899,7 +901,7 @@ const RequestDetailDrawer = ({
   const billingMode = log?.billing?.mode || log?.metadata?.billing_mode;
   const resolved =
     log?.resolved_model && log.resolved_model !== log.model
-      ? `${log.model} → ${log.resolved_model}`
+      ? `${log.model} routed to ${log.resolved_model}`
       : log?.model;
 
   // A human title: the request id is behind "Copy reference", not on screen.
@@ -910,19 +912,21 @@ const RequestDetailDrawer = ({
     : tool
       ? `Tool call to ${tool}`
       : "Request";
-  const title = missing
-    ? "Request not found"
-    : !log && error
-      ? "Request unavailable"
-      : isLoading
-        ? "Loading request…"
-        : requestTitle;
+  const title = missing ? (
+    "Request not found"
+  ) : !log && error ? (
+    "Request unavailable"
+  ) : isLoading ? (
+    <Skeleton width={200} aria-label="Loading request" />
+  ) : (
+    requestTitle
+  );
 
   return (
     <GatewayDetailDrawer
       open={open}
       onClose={onClose}
-      width={720}
+      width={640}
       title={title}
       subtitle={
         log ? (
@@ -1025,16 +1029,24 @@ const RequestDetailDrawer = ({
         />
       )}
       {!missing && error && !log && (
-        <GatewayEmptyState
-          icon="alertCircle"
-          title="This request could not be loaded"
-          description={
-            error.message ||
-            "The gateway did not respond. Try again in a moment."
+        <Alert
+          severity="error"
+          action={
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              disabled={isFetching}
+              onClick={() => refetch()}
+            >
+              Try again
+            </Button>
           }
-          actionLabel="Try again"
-          onAction={() => refetch()}
-        />
+        >
+          <AlertTitle>This request could not be loaded</AlertTitle>
+          {error.message ||
+            "The gateway did not respond. Try again in a moment."}
+        </Alert>
       )}
       {isLoading && <DrawerSkeleton />}
       {!isLoading && log && (
@@ -1044,6 +1056,7 @@ const RequestDetailDrawer = ({
               severity="warning"
               action={
                 <Button
+                  variant="outlined"
                   color="inherit"
                   disabled={isFetching}
                   onClick={() => refetch()}
@@ -1055,50 +1068,45 @@ const RequestDetailDrawer = ({
               Request could not be refreshed. Showing the last loaded details.
             </Alert>
           )}
-          <Box
-            component="ul"
-            aria-label="Summary"
-            sx={{
-              m: 0,
-              p: 1.5,
-              listStyle: "none",
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "repeat(2, minmax(0, 1fr))",
-                sm: "repeat(4, minmax(0, 1fr))",
-              },
-              gap: 1.5,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            <SummaryItem label="Duration">
-              {formatMs(log.latency_ms)}
-            </SummaryItem>
-            <SummaryItem label="Tokens">
-              {`${log.input_tokens ?? 0} in / ${log.output_tokens ?? 0} out`}
-            </SummaryItem>
-            <SummaryItem label="Cost">
-              {isUnpriced(log) || noChargeComputed(log) ? (
-                <>
-                  {EMPTY}
-                  <Typography
-                    component="span"
-                    typography="s2"
-                    color="text.secondary"
-                    sx={{ display: "block" }}
-                  >
-                    {isUnpriced(log) ? NO_PRICE : NO_CHARGE}
-                  </Typography>
-                </>
-              ) : (
-                formatLogCost(log.cost)
-              )}
-            </SummaryItem>
-            <SummaryItem label={BILLING_MODE_LABEL}>
-              {billingMode ? BILLING_MODES[billingMode] || billingMode : EMPTY}
-            </SummaryItem>
+          <Box role="group" aria-label="Summary">
+            <MetricStrip
+              size="sm"
+              wrap
+              items={[
+                {
+                  key: "duration",
+                  label: "Duration",
+                  value: formatMs(log.latency_ms),
+                },
+                {
+                  key: "tokens",
+                  label: "Tokens",
+                  value: `${log.input_tokens ?? 0} in / ${log.output_tokens ?? 0} out`,
+                },
+                {
+                  key: "cost",
+                  label: "Cost",
+                  value:
+                    unknownCostText(log) || noChargeComputed(log)
+                      ? EMPTY
+                      : formatLogCost(log.cost),
+                  hint:
+                    unknownCostText(log) ??
+                    (noChargeComputed(log)
+                      ? NO_CHARGE
+                      : isEstimatedCost(log)
+                        ? ESTIMATED_COST_HINT
+                        : undefined),
+                },
+                {
+                  key: "billing",
+                  label: BILLING_MODE_LABEL,
+                  value: billingMode
+                    ? BILLING_MODES[billingMode] || billingMode
+                    : EMPTY,
+                },
+              ]}
+            />
           </Box>
 
           <CustomTabs
@@ -1107,14 +1115,9 @@ const RequestDetailDrawer = ({
             aria-label="Request details"
             variant="scrollable"
             scrollButtons="auto"
-            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             {tabs.map((value) => (
-              <Tab
-                key={value}
-                value={value}
-                label={TAB_LABELS[value]}
-              />
+              <Tab key={value} value={value} label={TAB_LABELS[value]} />
             ))}
           </CustomTabs>
 

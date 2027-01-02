@@ -70,7 +70,7 @@ export default function PromptDrawer({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>

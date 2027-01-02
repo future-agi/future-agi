@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -66,6 +67,7 @@ const getDefaultValues = (initialData, viewData) => {
 };
 
 const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
+  const runAccess = useOptimizationAccess();
   const { enqueueSnackbar } = useSnackbar();
   const { id } = useParams();
   const queryClient = useQueryClient();
@@ -124,6 +126,7 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
   const { data: datasetOptions } = useGetMetricOptions(id);
 
   const selectedEnvironment = watch("environment");
+  const template = watch("optimizeType") === "PromptTemplate";
 
   const environmentOptions = useMemo(() => {
     if (!datasetOptions) {
@@ -286,15 +289,20 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
           <Iconify icon="solar:close-linear" />
         </IconButton>
       </Box>
+      {!viewDisabled && runAccess.blocked && (
+        <Typography variant="body2">
+          {runAccess.label("Prompt Template")}
+        </Typography>
+      )}
       <FormTextFieldV2
         label="Name"
         sx={{
           "& .MuiInputBase-input": {
-            fontSize: "16px",
+            fontSize: "14px",
             fontWeight: 600,
           },
           "& .MuiInputLabel-root": {
-            fontSize: "16px",
+            fontSize: "14px",
           },
         }}
         autoFocus
@@ -413,7 +421,7 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
           sx={{
             padding: "12px 16px",
             fontWeight: 600,
-            fontSize: "12px",
+            fontSize: "11px",
             color: theme.palette.text.disabled,
             backgroundColor: theme.palette.divider,
           }}
@@ -451,8 +459,11 @@ const OptimizeDrawerForm = ({ onClose, initialData, viewData }) => {
             size="large"
             variant="contained"
             loading={isPending}
+            disabled={template && runAccess.blocked}
           >
-            Optimize dataset
+            {template
+              ? runAccess.label("Optimize dataset")
+              : "Optimize dataset"}
           </LoadingButton>
         </Box>
       )}

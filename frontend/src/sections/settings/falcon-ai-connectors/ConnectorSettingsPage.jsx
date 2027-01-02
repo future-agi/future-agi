@@ -7,6 +7,7 @@ import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import { LoadingScreen } from "src/components/loading-screen";
+import ErrorState from "src/components/error-state";
 import Alert from "@mui/material/Alert";
 import TextField from "@mui/material/TextField";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -81,6 +82,9 @@ export default function ConnectorSettingsPage() {
   const [connectors, setConnectors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // True when the list loaded but one of its sources failed, so rows may be
+  // missing. Kept apart from `error`: a partial list is not a failed load.
+  const [partial, setPartial] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -101,8 +105,10 @@ export default function ConnectorSettingsPage() {
       const data = await fetchConnectors();
       const results = data.results || data || [];
       setConnectors(Array.isArray(results) ? results : []);
+      setPartial(data?.partial === true);
       setError(null);
     } catch {
+      setPartial(false);
       setError("Failed to load connectors.");
     } finally {
       if (showSpinner) {
@@ -273,6 +279,8 @@ export default function ConnectorSettingsPage() {
     }
   };
 
+  const retryLoad = () => loadConnectors();
+
   if (loading) {
     return <LoadingScreen sx={{ height: "100%", minHeight: "60vh" }} />;
   }
@@ -311,7 +319,7 @@ export default function ConnectorSettingsPage() {
         <Button
           type="button"
           variant="contained"
-          startIcon={<Iconify icon="solar:add-linear" width={20} />}
+          startIcon={<Iconify icon="solar:add-linear" width={18} />}
           onClick={handleNew}
           sx={{ flexShrink: 0 }}
         >
@@ -320,8 +328,29 @@ export default function ConnectorSettingsPage() {
       </Box>
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={retryLoad}>
+              Retry
+            </Button>
+          }
+        >
           {error}
+        </Alert>
+      )}
+      {!error && partial && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={retryLoad}>
+              Retry
+            </Button>
+          }
+        >
+          Some connectors could not be loaded, so this list may be incomplete.
         </Alert>
       )}
 
@@ -361,7 +390,7 @@ export default function ConnectorSettingsPage() {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifier-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
@@ -369,7 +398,7 @@ export default function ConnectorSettingsPage() {
               }}
               sx={{
                 "& .MuiInputBase-root": {
-                  fontSize: 12,
+                  fontSize: 11,
                   height: 34,
                   borderRadius: "8px",
                 },
@@ -385,10 +414,16 @@ export default function ConnectorSettingsPage() {
                   textAlign: "center",
                   py: 4,
                   color: "text.disabled",
-                  fontSize: 12,
+                  fontSize: 11,
                 }}
               >
-                {search ? "No matching connectors" : "No connectors yet"}
+                {search
+                  ? "No matching connectors"
+                  : error
+                    ? "Connectors could not be loaded"
+                    : partial
+                      ? "Some connectors could not be loaded"
+                      : "No connectors yet"}
               </Typography>
             )}
             {filtered.map((conn) => {
@@ -413,19 +448,19 @@ export default function ConnectorSettingsPage() {
                   }}
                 >
                   <ListItemIcon sx={{ minWidth: 28, color: "text.secondary" }}>
-                    <Iconify icon={getConnectorIcon(conn)} width={16} />
+                    <Iconify icon={getConnectorIcon(conn)} width={14} />
                   </ListItemIcon>
                   <ListItemText
                     primary={conn.name}
                     primaryTypographyProps={{
                       noWrap: true,
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: isActive ? 500 : 400,
                     }}
                   />
                   <Typography
                     component="span"
-                    sx={{ ml: 0.5, fontSize: 12, color: "text.tertiary" }}
+                    sx={{ ml: 0.5, fontSize: 11, color: "text.tertiary" }}
                   >
                     {statusInfo.label}
                   </Typography>
@@ -466,6 +501,23 @@ export default function ConnectorSettingsPage() {
               onCancelSignIn={cancelPendingSignIn}
               signInError={signInErrors[selected.id]}
               onSignInError={setSignInError}
+            />
+          ) : connectors.length === 0 && (error || partial) ? (
+            // A failed or partial load is not an empty account: offering
+            // "Add connector" here would hide connectors the user already has.
+            <ErrorState
+              title={
+                error
+                  ? "Couldn't load connectors"
+                  : "Some connectors couldn't be loaded"
+              }
+              detail={
+                error
+                  ? "The connector list did not load. Your connectors are not shown until it does."
+                  : "Part of the connector list did not load, so connectors you added may be missing."
+              }
+              onRetry={retryLoad}
+              sx={{ pt: 6, pb: 6, justifyContent: "center" }}
             />
           ) : (
             <EmptyState
@@ -693,11 +745,11 @@ function ConnectorDetail({
               color: "primary.main",
             }}
           >
-            <Iconify icon={getConnectorIcon(connector)} width={20} />
+            <Iconify icon={getConnectorIcon(connector)} width={18} />
           </Box>
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography sx={{ fontSize: 16, fontWeight: 600 }}>
+              <Typography sx={{ fontSize: 14, fontWeight: 600 }}>
                 {connector.name}
               </Typography>
               <Chip
@@ -709,7 +761,7 @@ function ConnectorDetail({
             </Box>
             {connector.description && (
               <Typography
-                sx={{ fontSize: 12, color: "text.secondary", mt: 0.25 }}
+                sx={{ fontSize: 11, color: "text.secondary", mt: 0.25 }}
               >
                 {connector.description}
               </Typography>
@@ -732,7 +784,7 @@ function ConnectorDetail({
           <Box>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -740,14 +792,14 @@ function ConnectorDetail({
             >
               Server URL
             </Typography>
-            <Typography sx={{ fontSize: 12, fontFamily: "monospace" }}>
+            <Typography sx={{ fontSize: 11, fontFamily: "monospace" }}>
               {connector.server_url}
             </Typography>
           </Box>
           <Box>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -755,14 +807,14 @@ function ConnectorDetail({
             >
               Authentication
             </Typography>
-            <Typography sx={{ fontSize: 12 }}>
+            <Typography sx={{ fontSize: 11 }}>
               {connector.auth_type || "none"}
             </Typography>
           </Box>
           <Box>
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -770,7 +822,7 @@ function ConnectorDetail({
             >
               Transport
             </Typography>
-            <Typography sx={{ fontSize: 12 }}>
+            <Typography sx={{ fontSize: 11 }}>
               {connector.transport || "sse"}
             </Typography>
           </Box>
@@ -815,7 +867,7 @@ function ConnectorDetail({
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+          startIcon={<Iconify icon="solar:pen-linear" width={13} />}
           onClick={onEdit}
         >
           Edit
@@ -825,7 +877,7 @@ function ConnectorDetail({
             type="button"
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
             onClick={handleReauth}
             disabled={reauthing}
           >
@@ -836,7 +888,7 @@ function ConnectorDetail({
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:magnifier-linear" width={14} />}
+          startIcon={<Iconify icon="solar:magnifier-linear" width={13} />}
           onClick={handleDiscover}
           disabled={discovering}
         >
@@ -846,7 +898,7 @@ function ConnectorDetail({
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:plug-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:plug-circle-linear" width={13} />}
           onClick={handleTest}
           disabled={testing}
         >
@@ -857,7 +909,7 @@ function ConnectorDetail({
           size="small"
           variant="outlined"
           color="error"
-          startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={14} />}
+          startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={13} />}
           onClick={onDelete}
           sx={{
             ml: "auto",
@@ -869,7 +921,7 @@ function ConnectorDetail({
 
       {/* Tools */}
       <Divider sx={{ mb: 2 }} />
-      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1.5 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1.5 }}>
         Discovered Tools{" "}
         {tools.length > 0 && (
           <Chip
@@ -922,13 +974,13 @@ function ConnectorDetail({
                 }}
               >
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Typography noWrap sx={{ fontSize: 12, fontWeight: 600 }}>
+                  <Typography noWrap sx={{ fontSize: 11, fontWeight: 600 }}>
                     {name}
                   </Typography>
                   {desc && (
                     <Typography
                       noWrap
-                      sx={{ fontSize: 12, color: "text.secondary" }}
+                      sx={{ fontSize: 11, color: "text.secondary" }}
                     >
                       {desc}
                     </Typography>
@@ -1073,7 +1125,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         p: 3,
       }}
     >
-      <Typography sx={{ fontSize: 16, fontWeight: 600, mb: 2.5 }}>
+      <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 2.5 }}>
         {isEdit ? "Edit Connector" : "Add Connector"}
       </Typography>
 
@@ -1084,7 +1136,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
       )}
 
       <Typography
-        sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
+        sx={{ fontSize: 11, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
       >
         Name *
       </Typography>
@@ -1096,12 +1148,12 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         onChange={handleChange("name")}
         sx={{
           mb: 2,
-          "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
+          "& .MuiInputBase-root": { fontSize: 11, borderRadius: "8px" },
         }}
       />
 
       <Typography
-        sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
+        sx={{ fontSize: 11, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
       >
         Server URL *
       </Typography>
@@ -1114,7 +1166,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         sx={{
           mb: 2,
           "& .MuiInputBase-root": {
-            fontSize: 12,
+            fontSize: 11,
             borderRadius: "8px",
             fontFamily: "monospace",
           },
@@ -1122,7 +1174,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
       />
 
       <Typography
-        sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
+        sx={{ fontSize: 11, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
       >
         Transport
       </Typography>
@@ -1130,7 +1182,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <Select
           value={form.transport}
           onChange={handleChange("transport")}
-          sx={{ fontSize: 12, borderRadius: "8px" }}
+          sx={{ fontSize: 11, borderRadius: "8px" }}
         >
           <MenuItem value="streamable_http">Streamable HTTP</MenuItem>
           <MenuItem value="sse">SSE (Legacy)</MenuItem>
@@ -1138,7 +1190,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
       </FormControl>
 
       <Typography
-        sx={{ fontSize: 12, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
+        sx={{ fontSize: 11, fontWeight: 600, color: "text.secondary", mb: 0.5 }}
       >
         Authentication
       </Typography>
@@ -1146,7 +1198,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <Select
           value={form.auth_type}
           onChange={handleChange("auth_type")}
-          sx={{ fontSize: 12, borderRadius: "8px" }}
+          sx={{ fontSize: 11, borderRadius: "8px" }}
         >
           <MenuItem value="none">None</MenuItem>
           <MenuItem value="oauth">OAuth 2.0</MenuItem>
@@ -1159,7 +1211,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               mb: 0.5,
@@ -1175,12 +1227,12 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_name")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 11, borderRadius: "8px" },
             }}
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               mb: 0.5,
@@ -1197,7 +1249,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_value")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 11, borderRadius: "8px" },
             }}
           />
         </>
@@ -1207,7 +1259,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.secondary",
               mb: 0.5,
@@ -1224,7 +1276,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_value")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 11, borderRadius: "8px" },
             }}
           />
         </>

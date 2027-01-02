@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "skyscanner"
-version: "1.0.0"
+version: "1.0.1"
 name: "Skyscanner"
 description: "Compare live global flight metasearch itineraries and indicative fare calendars via Skyscanner."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.skyscanner.net/docs/intro"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.skyscanner.net/docs/intro"

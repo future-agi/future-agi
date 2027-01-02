@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "metricool"
-version: "1.0.0"
+version: "1.0.1"
 name: "Metricool"
 description: "Social media calendar, AutoList scheduler, and multi-network analytics platform for brands."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://app.metricool.com/resources/apidocs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://app.metricool.com/resources/apidocs/"

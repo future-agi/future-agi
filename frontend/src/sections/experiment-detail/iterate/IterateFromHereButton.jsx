@@ -1,6 +1,6 @@
 // R2 (L2) · `Iterate on #2B from here…` in the result drawer's Trajectory
 // footer (R2-SPEC §4.2): closes the drawer and opens the dock on this run
-// with scope `This row` (a quick test; the user can widen the scope).
+// with scope `This row` (the user can widen the scope).
 import React from "react";
 import PropTypes from "prop-types";
 import { isSurfaceShown } from "src/launch/launchSwitch";
@@ -77,7 +77,7 @@ const IterateFromHereButton = ({
             ? VIEWER_TIP
             : causeRows > 1
               ? `Opens Test a fix on the ${causeRows} rows that fail the same way (${cause.title}), with ${nodeId ?? "the first wrong step"} selected.`
-              : "Change this run's config, rerun this row as a quick test, and compare."
+              : "Change this run's config and rerun this row in a new run."
         }
         size="small"
         arrow
@@ -89,7 +89,7 @@ const IterateFromHereButton = ({
             color="primary"
             disabled={!canEdit}
             data-testid="iterate-from-here"
-            startIcon={<Iconify icon="mdi:source-branch" width={16} />}
+            startIcon={<Iconify icon="solar:git-branch-linear" width={14} />}
             onClick={() =>
               navigate(
                 fromHereHref(pathname, search, {

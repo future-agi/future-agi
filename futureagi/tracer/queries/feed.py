@@ -6,13 +6,15 @@ Pure data-access layer: no HTTP, no business logic. Service layer composes.
 """
 
 import json
+import random
 import re
 import statistics
 import uuid
-from collections import Counter
-from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime, timedelta
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import structlog
@@ -34,7 +36,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.functions import Coalesce, Left, TruncDate
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalLogger, EvalTargetType
@@ -179,6 +181,48 @@ def voice_project_ids(project_ids: list[str]) -> set[str]:
     return {str(pid) for pid in rows}
 
 
+def voice_project_providers(project_ids: list[str]) -> dict[str, str]:
+    """Map voice project_id -> configured ObservabilityProvider.provider.
+
+    Returns the raw provider slug (e.g. ``vapi``, ``retell``, ``livekit``,
+    ``others``) from the voice ``AgentDefinition``'s observability provider so
+    callers can distinguish hosted voice providers from code-based agents.
+    """
+    return _voice_projects(project_ids)[1]
+
+
+def _voice_projects(project_ids: list[str]) -> tuple[set[str], dict[str, str]]:
+    """Keep voice modality even when every provider slug for a project is blank."""
+    from simulate.models.agent_definition import AgentDefinition, AgentTypeChoices
+
+    if not project_ids:
+        return set(), {}
+    rows = (
+        AgentDefinition.objects.filter(
+            observability_provider__project_id__in=project_ids,
+            agent_type=AgentTypeChoices.VOICE,
+        )
+        .order_by("id")
+        .values_list(
+            "observability_provider__project_id",
+            "observability_provider__provider",
+        )
+    )
+    voice_ids: set[str] = set()
+    providers: dict[str, str] = {}
+    for pid, provider in rows:
+        key = str(pid)
+        voice_ids.add(key)
+        if key not in providers and provider:
+            providers[key] = str(provider)
+    return voice_ids, providers
+
+
+def voice_provider_for_project(project_id) -> str | None:
+    """Single-project convenience over voice_project_providers."""
+    return voice_project_providers([str(project_id)]).get(str(project_id))
+
+
 def is_voice_project(project_id) -> bool:
     """Single-project convenience over voice_project_ids."""
     return bool(voice_project_ids([str(project_id)]))
@@ -270,6 +314,23 @@ def _members_with_occurrence_time() -> QuerySet:
     )
 
 
+def _member_units(qs: QuerySet) -> QuerySet:
+    """One row per legacy/eval member (a trace, or a session), newest first.
+
+    A trace member groups as (trace_id, trace_id); a session member as
+    (session_id, None). Provenance-only rows (no target) are dropped.
+    """
+    return cast(
+        "QuerySet[Any, Any]",
+        qs.annotate(unit=Coalesce("trace_id", "trace_session_id"))
+        .filter(unit__isnull=False)
+        .order_by()
+        .values("unit", "trace_id")
+        .annotate(latest=Max("occurrence_at"))
+        .order_by("-latest", "unit"),
+    )
+
+
 def _is_omega_group(cluster_id: str, project_id: str) -> bool:
     return TraceErrorGroup.objects.filter(
         cluster_id=cluster_id,
@@ -303,7 +364,8 @@ def _apply_filters(
     if severity:
         qs = qs.filter(priority=severity_to_priority(severity))
     if fix_layer:
-        qs = qs.filter(fix_layer=fix_layer)
+        # Stored capitalized (older scans: as written); rows return it in lower case.
+        qs = qs.filter(fix_layer__iexact=fix_layer)
     if source:
         qs = qs.filter(source=source)
     if issue_group:
@@ -319,11 +381,14 @@ def _apply_filters(
 # ---------------------------------------------------------------------------
 
 
-def _fetch_trends_batch(cluster_pks: list[str], days: int = 14) -> dict:
-    """
-    Return {cluster_pk: [TrendPoint, ...]} with daily buckets over `days`.
+_TREND_DAYS = 14
+_LIST_TREND_DAYS = 7
 
-    Buckets come from ErrorClusterTraces.created_at grouped by day.
+
+def _fetch_trends_batch(cluster_pks: list[str], days: int = _TREND_DAYS) -> dict:
+    """
+    Return {cluster_pk: [TrendPoint, ...]} with sparse daily UTC buckets over a
+    rolling `days` window.
     """
     if not cluster_pks:
         return {}
@@ -335,7 +400,7 @@ def _fetch_trends_batch(cluster_pks: list[str], days: int = 14) -> dict:
             cluster_id__in=cluster_pks,
             occurrence_at__gte=since,
         )
-        .annotate(bucket=TruncDate("occurrence_at"))
+        .annotate(bucket=TruncDate("occurrence_at", tzinfo=UTC))
         .values("cluster_id", "bucket")
         .annotate(value=Count("id"))
         .order_by("cluster_id", "bucket")
@@ -369,43 +434,108 @@ def _cluster_member_keys(cluster_pks: list[str]) -> list[_MemberKey]:
     )
 
 
-def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
+def _page_members(
+    cluster_pks: list[str],
+) -> tuple[dict[_MemberKey, datetime], dict[str, list[TrendPoint]]]:
+    """Keep the newest occurrence per member and count every finding per UTC day.
+
+    Trends are exactly `_LIST_TREND_DAYS` zero-filled points per cluster, one
+    per UTC date, oldest first, ending today; future-dated rows are not counted.
+    """
+    today = datetime.combine(
+        timezone.now().astimezone(UTC).date(), datetime.min.time(), UTC
+    )
+    day_starts = [
+        today - timedelta(days=_LIST_TREND_DAYS - 1 - n)
+        for n in range(_LIST_TREND_DAYS)
+    ]
+    # Occurrences outside the window still contribute to counts and latest
+    # trace selection. Collapse them into one null bucket per member.
+    rows = (
+        _members_with_occurrence_time()
+        .filter(cluster_id__in=cluster_pks)
+        .order_by()
+        .annotate(
+            bucket=Case(
+                When(
+                    occurrence_at__gte=day_starts[0],
+                    occurrence_at__lt=today + timedelta(days=1),
+                    then=TruncDate("occurrence_at", tzinfo=UTC),
+                ),
+            )
+        )
+        .values_list(
+            "trace_id",
+            "trace_session_id",
+            "cluster_id",
+            "cluster__project_id",
+            "bucket",
+        )
+        .annotate(latest=Max("occurrence_at"), occurrences=Count("id"))
+    )
+    members: dict[_MemberKey, datetime] = {}
+    daily: dict[str, Counter[date]] = defaultdict(Counter)
+    for tid, sid, cid, pid, bucket, latest, occurrences in rows.iterator():
+        key = (tid, sid, cid, pid)
+        if key not in members or latest > members[key]:
+            members[key] = latest
+        if bucket is not None:
+            daily[str(cid)][bucket] += occurrences
+
+    trends = {
+        pk: [
+            TrendPoint(
+                timestamp=day,
+                value=daily[pk][day.date()],
+                users=0,
+            )
+            for day in day_starts
+        ]
+        for pk in cluster_pks
+    }
+    return members, trends
+
+
+_SessionTraces = dict[str, dict[str, list[str]]]
+
+
+def _member_session_traces(members: Collection[_MemberKey]) -> _SessionTraces:
+    """Resolve all turns of session members once per project."""
+    sessions: dict[str, set[str]] = defaultdict(set)
+    for tid, sid, _cid, pid in members:
+        if sid and not tid:
+            sessions[str(pid)].add(str(sid))
+    if not sessions:
+        return {}
+    with get_reader() as reader:
+        return {
+            pid: reader.session_trace_ids_map(pid, list(sids))
+            for pid, sids in sessions.items()
+        }
+
+
+def _fetch_users_affected_batch(
+    members: Collection[_MemberKey], *, session_traces: _SessionTraces | None = None
+) -> dict:
     """
     Return {cluster_pk: distinct_end_user_count}.
 
     A trace can belong to multiple clusters. Count its users once in each
     cluster, including users of every turn of a session member.
     """
-    # trace_id → set of cluster_ids it belongs to (one trace can sit in
-    # many clusters via separate ECT rows). Session members (trace NULL)
-    # fan out to ALL of the session's traces — the user count must cover
-    # the whole conversation, not just the representative turn.
-    trace_to_clusters: dict[str, set] = {}
-    session_to_clusters: dict[str, set] = {}
-    # This batch may span projects (get_stats is multi-project); session→trace
-    # resolution is multi-tenant-pinned, so group sessions by their project
-    # (read off the junction's cluster, never a PG TraceSession row).
-    sessions_by_project: dict[str, set[str]] = {}
-    # Collect the tenant set so the CH user-count read can prune by primary-key
-    # prefix (trace_id sits below project_id in the PK — an unscoped FINAL read
-    # can't prune parts). Every trace_id below belongs to one of these projects.
+    if session_traces is None:
+        session_traces = _member_session_traces(members)
+    trace_to_clusters: dict[str, set[str]] = defaultdict(set)
     project_ids: set[str] = set()
     for trace_pk, session_pk, cluster_pk, project_pk in members:
         cid = str(cluster_pk)
         pid = str(project_pk)
         project_ids.add(pid)
         if trace_pk:
-            trace_to_clusters.setdefault(str(trace_pk), set()).add(cid)
+            trace_to_clusters[str(trace_pk)].add(cid)
         elif session_pk:
-            session_to_clusters.setdefault(str(session_pk), set()).add(cid)
-            sessions_by_project.setdefault(pid, set()).add(str(session_pk))
-
-    for pid, sids in sessions_by_project.items():
-        for sid, tids in _session_traces_map(list(sids), pid).items():
-            for tid in tids:
-                trace_to_clusters.setdefault(tid, set()).update(
-                    session_to_clusters[sid]
-                )
+            for tid in session_traces[pid].get(str(session_pk), []):
+                trace_to_clusters[tid].add(cid)
 
     if not trace_to_clusters:
         return {}
@@ -426,7 +556,7 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
     return {cid: len(users) for cid, users in users_by_cluster.items() if users}
 
 
-def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
+def _fetch_sessions_batch(members: Collection[_MemberKey]) -> dict:
     """Return {cluster_pk: distinct_session_count}.
 
     Session members carry their session on the junction row; trace members
@@ -456,14 +586,49 @@ def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
     return {cid: len(s) for cid, s in sessions_by_cluster.items() if s}
 
 
-def _user_and_session_counts(
-    cluster_pks: list[str], stages: "FeedStages | None" = None
-) -> tuple[dict, dict]:
+def _user_and_session_counts(cluster_pks: list[str]) -> tuple[dict, dict]:
     members = _cluster_member_keys(cluster_pks)
-    if stages is not None:
-        stages.move("member_enrich")
-        stages.members_selected(len(members))
     return _fetch_users_affected_batch(members), _fetch_sessions_batch(members)
+
+
+def _latest_page_traces(
+    members: dict[_MemberKey, datetime], session_traces: _SessionTraces
+) -> dict[str, str]:
+    """Prefer a direct trace, falling back to the newest session's latest turn."""
+    latest: dict[uuid.UUID, _MemberKey] = {}
+    for key, occurred_at in members.items():
+        tid, sid, cid, _pid = key
+        if tid is None and sid is None:
+            continue
+        previous = latest.get(cid)
+        if previous is None or (tid is not None, occurred_at) > (
+            previous[0] is not None,
+            members[previous],
+        ):
+            latest[cid] = key
+
+    out: dict[str, str] = {}
+    fallback: dict[str, dict[str, str]] = defaultdict(dict)
+    for tid, sid, cid, pid in latest.values():
+        if tid:
+            out[str(cid)] = str(tid)
+        elif sid:
+            turns = session_traces[str(pid)].get(str(sid))
+            if not turns:
+                continue
+            if len(turns) == 1:
+                out[str(cid)] = turns[0]
+            else:
+                fallback[str(pid)][str(cid)] = str(sid)
+
+    for project, sessions in fallback.items():
+        ordered = _session_traces_map(
+            list(set(sessions.values())), project, resolved=session_traces[project]
+        )
+        for cluster, session in sessions.items():
+            if session in ordered:
+                out[cluster] = ordered[session][0]
+    return out
 
 
 def _fetch_latest_trace_id_batch(cluster_pks: list[str]) -> dict:
@@ -537,6 +702,9 @@ def _row_from_cluster(
     sessions: int,
     latest_trace_id: str | None,
     modality: str = "text",
+    voice_provider: str | None = None,
+    root_cause_preview: str | None = None,
+    events_7d: int | None = None,
 ) -> FeedListRow:
     """Build a FeedListRow from a TraceErrorGroup + pre-fetched batch data."""
     assignees: list[str] = []
@@ -547,6 +715,7 @@ def _row_from_cluster(
         cluster_id=cluster.cluster_id,
         source=cluster.source or "scanner",
         modality=modality,
+        voice_provider=voice_provider,
         error=ErrorName(
             name=cluster.title or cluster.issue_category or cluster.cluster_id,
             type=cluster.issue_category or cluster.issue_group or "",
@@ -575,12 +744,54 @@ def _row_from_cluster(
         trace_id=latest_trace_id,
         external_issue_url=cluster.external_issue_url,
         external_issue_id=cluster.external_issue_id,
+        root_cause_preview=root_cause_preview,
+        events_7d=events_7d,
     )
 
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+_ROOT_CAUSE_PREVIEW_CHARS = 300
+
+
+def _root_cause_preview(head: str | None) -> str | None:
+    """List-row cause line: the start of the cached RCA synthesis, served
+    without URLs like ``rca.synthesis`` on the detail."""
+    text = " ".join((strict_text(head) or "").split())
+    return text or None
+
+
+_LIST_CLUSTER_FIELDS = (
+    "id",
+    "cluster_id",
+    "source",
+    "title",
+    "issue_category",
+    "issue_group",
+    "status",
+    "status_origin",
+    "status_revision",
+    "status_changed_at",
+    "escalation_state",
+    "priority",
+    "severity_assessment_status",
+    "severity_source",
+    "severity_reason",
+    "error_count",
+    "unique_traces",
+    "fix_layer",
+    "first_seen",
+    "last_seen",
+    "project_id",
+    "project__name",
+    "assignee_id",
+    "assignee__email",
+    "external_issue_url",
+    "external_issue_id",
+)
 
 
 def list_clusters(
@@ -634,13 +845,19 @@ def list_clusters(
             )
         )
         order = "-severity_order" if sort_dir == "desc" else "severity_order"
-        qs = qs.order_by(order, "-last_seen")
+        qs = qs.order_by(order, "-last_seen", "id")
     else:
         order = f"-{sort_by}" if sort_dir == "desc" else sort_by
-        qs = qs.order_by(order)
+        qs = qs.order_by(order, "id")
 
     total = qs.count()
-    clusters = list(qs[offset : offset + limit])
+    clusters = []
+    if offset < total:
+        clusters = list(
+            qs.only(*_LIST_CLUSTER_FIELDS).annotate(
+                rca_preview_head=Left("rca_synthesis", _ROOT_CAUSE_PREVIEW_CHARS)
+            )[offset : offset + limit]
+        )
     if stages is not None:
         stages.page_selected(len(clusters))
         if clusters:
@@ -652,14 +869,21 @@ def list_clusters(
         return FeedListResponse(data=[], total=total, limit=limit, offset=offset)
 
     cluster_pks = [str(c.pk) for c in clusters]
-    trends_map = _fetch_trends_batch(cluster_pks)
-    users_map, sessions_map = _user_and_session_counts(cluster_pks, stages)
+    members, trends_map = _page_members(cluster_pks)
+    if stages is not None:
+        stages.move("member_enrich")
+        stages.members_selected(len(members))
+    session_traces = _member_session_traces(members)
+    users_map = _fetch_users_affected_batch(members, session_traces=session_traces)
+    sessions_map = _fetch_sessions_batch(members)
     if stages is not None:
         stages.move("latest")
-    latest_trace_map = _fetch_latest_trace_id_batch(cluster_pks)
+    latest_trace_map = _latest_page_traces(members, session_traces)
     if stages is not None:
         stages.move("build_rows")
-    voice_pids = voice_project_ids([str(c.project_id) for c in clusters])
+    voice_pids, voice_providers = _voice_projects(
+        list(dict.fromkeys(str(c.project_id) for c in clusters))
+    )
 
     rows = [
         _row_from_cluster(
@@ -669,6 +893,12 @@ def list_clusters(
             sessions=sessions_map.get(str(c.pk), 0),
             latest_trace_id=latest_trace_map.get(str(c.pk)),
             modality="voice" if str(c.project_id) in voice_pids else "text",
+            voice_provider=voice_providers.get(str(c.project_id)),
+            root_cause_preview=_root_cause_preview(
+                getattr(c, "rca_preview_head", None)
+            ),
+            # The 7-day total is the sum of the same 7 points, never a 2nd count.
+            events_7d=sum(p.value for p in trends_map.get(str(c.pk), [])),
         )
         for c in clusters
     ]
@@ -679,7 +909,7 @@ def list_clusters(
 def get_stats(
     project_ids: list[str], *, time_range_days: int | None = None
 ) -> FeedStats:
-    """Top stats bar: counts by status + total affected users."""
+    """Top stats bar: counts by status."""
     qs = _base_qs(project_ids)
     if time_range_days:
         since = timezone.now() - timedelta(days=time_range_days)
@@ -688,20 +918,13 @@ def get_stats(
     counts = qs.values("status").annotate(n=Count("id"))
     status_counts = {row["status"]: row["n"] for row in counts}
 
-    total_errors = qs.aggregate(total=Count("id"))["total"] or 0
-
-    cluster_pks = [str(pk) for pk in qs.values_list("pk", flat=True)]
-    users_map = _fetch_users_affected_batch(_cluster_member_keys(cluster_pks))
-    affected_users = sum(users_map.values())
-
     return FeedStats(
-        total_errors=total_errors,
+        total_errors=sum(status_counts.values()),
         escalating=status_counts.get(FeedIssueStatus.ESCALATING, 0),
         for_review=status_counts.get(FeedIssueStatus.FOR_REVIEW, 0),
         reopened=status_counts.get(FeedIssueStatus.REOPENED, 0),
         acknowledged=status_counts.get(FeedIssueStatus.ACKNOWLEDGED, 0),
         resolved=status_counts.get(FeedIssueStatus.RESOLVED, 0),
-        affected_users=affected_users,
     )
 
 
@@ -725,12 +948,13 @@ def get_cluster_detail(
     qs = (
         TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
         .select_related("project", "assignee", "issue_state")
+        .defer("rca_trace")
         .exclude(issue_state__dirty=True)
         .exclude(issue_state__retired=True)
     )
     if project_ids is not None:
         qs = qs.filter(project_id__in=project_ids)
-    cluster = qs.filter(cluster_id=cluster_id).first()
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
     if not cluster:
         return None
     # Only grouping writes issue state; eval and older scan issues have none.
@@ -744,13 +968,18 @@ def get_cluster_detail(
     users_map, sessions_map = _user_and_session_counts([cluster_pk])
     latest_trace_map = _fetch_latest_trace_id_batch([cluster_pk])
 
+    is_voice = is_voice_project(cluster.project_id)
+    voice_provider = (
+        voice_provider_for_project(cluster.project_id) if is_voice else None
+    )
     row = _row_from_cluster(
         cluster,
         trends=trends_map.get(cluster_pk, []),
         users_affected=users_map.get(cluster_pk, 0),
         sessions=sessions_map.get(cluster_pk, 0),
         latest_trace_id=latest_trace_map.get(cluster_pk),
-        modality="voice" if is_voice_project(cluster.project_id) else "text",
+        modality="voice" if is_voice else "text",
+        voice_provider=voice_provider,
     )
 
     success_trace: TracePreview | None = None
@@ -838,7 +1067,6 @@ def get_cluster_detail(
         evidence_trace_ids=cluster.rca_evidence_trace_ids or [],
         analyzed_at=cluster.rca_at,
         failures_at_run=cluster.rca_failures_at_run,
-        trace=strict_mode_value(cluster.rca_trace or []),
     )
 
     return FeedDetailCore(
@@ -850,6 +1078,32 @@ def get_cluster_detail(
         representative_trace=representative_trace,
         rca=rca,
     )
+
+
+def get_cluster_rca_trace(
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+) -> list[dict] | None:
+    """Lazy read of a cluster's persisted RCA investigation trail.
+
+    Returns ``None`` when the cluster is missing, retired, dirty, or outside
+    ``project_ids``. Trail frames are always served in strict mode (no URLs).
+    """
+    qs = (
+        TraceErrorGroup.objects.filter(deleted=False, target_type="error_feed")
+        .exclude(issue_state__dirty=True)
+        .exclude(issue_state__retired=True)
+        .only("id", "rca_trace")
+    )
+    if project_ids is not None:
+        qs = qs.filter(project_id__in=project_ids)
+    cluster = qs.filter(cluster_id=cluster_id).order_by("id").first()
+    if not cluster:
+        return None
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    sanitized = strict_mode_value(cluster.rca_trace or [])
+    return sanitized if isinstance(sanitized, list) else []
 
 
 class InvalidFeedAssignee(ValueError):
@@ -1343,6 +1597,15 @@ def _trace_output_str(trace) -> str | None:
     return _safe_str(trace.output)
 
 
+def _root_side_text(root, side: str) -> str | None:
+    """A root span's display text for ``side``: the typed ``<side>.value``
+    attribute when present, else the column."""
+    text = (root.attrs_string or {}).get(f"{side}.value")
+    if text is None and getattr(root, side, None) is not None:
+        text = _safe_str(getattr(root, side, None))
+    return text
+
+
 def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
     """``TracePreview`` for a trace hydrated from its CH root span — the sole
     source post-cutover (no PG ``Trace`` row). Input/output prefer the typed
@@ -1358,17 +1621,10 @@ def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
     root = _get_root_span(str(trace_id), project_id)
     if root is None:
         return None
-    attrs = root.attrs_string or {}
-    input_text = attrs.get("input.value")
-    if input_text is None and root.input is not None:
-        input_text = _safe_str(root.input)
-    output_text = attrs.get("output.value")
-    if output_text is None and root.output is not None:
-        output_text = _safe_str(root.output)
     return TracePreview(
         trace_id=str(trace_id),
-        input=input_text,
-        output=output_text,
+        input=_root_side_text(root, "input"),
+        output=_root_side_text(root, "output"),
     )
 
 
@@ -1391,6 +1647,7 @@ def _resolve_member_traces(
     project_id: str | None = None,
     *,
     include_unavailable: bool = False,
+    ids_only: bool = False,
 ) -> dict:
     """``{trace_id: trace-like}`` for cluster members, hydrated from the CH
     root span. Post-cutover traces are CH-only (no PG ``Trace`` row), so the
@@ -1401,17 +1658,41 @@ def _resolve_member_traces(
 
     ``project_id`` (optional) is forwarded so the underlying root read prunes
     by primary-key prefix — see ``_get_root_spans_batch``.
+
+    With ``ids_only`` (``project_id`` required) only the keys hold and every
+    value is ``None``: the read takes root ids, not root content
+    (``_get_root_ids_batch``), for a caller that needs only which members
+    get a row.
     """
+    if ids_only:
+        if project_id is None:
+            raise ValueError("an ids-only member read needs the project")
+        ids = [str(t) for t in trace_ids if t]
+        rooted = _get_root_ids_batch(ids, project_id)
+        return {tid: None for tid in ids if include_unavailable or tid in rooted}
+    return _member_traces_and_roots(
+        trace_ids, project_id, include_unavailable=include_unavailable
+    )[0]
+
+
+def _member_traces_and_roots(
+    trace_ids: list[str],
+    project_id: str | None = None,
+    *,
+    include_unavailable: bool = False,
+) -> tuple[dict, dict]:
+    """``(traces, roots)``: ``_resolve_member_traces``'s trace-likes and the
+    CH root spans, by trace id, they were built from."""
     ids = [str(t) for t in trace_ids if t]
     if not ids:
-        return {}
+        return {}, {}
     roots = _get_root_spans_batch(ids, project_id)
     out: dict = {}
     for tid in ids:
         root = roots.get(tid)
         if root is not None or include_unavailable:
             out[tid] = _CHTraceShim(tid, root)
-    return out
+    return out, roots
 
 
 def _cluster_member_ids(
@@ -1432,7 +1713,10 @@ def _cluster_member_ids(
 
 
 def _session_traces_map(
-    session_ids: list[str], project_id: str
+    session_ids: list[str],
+    project_id: str,
+    *,
+    resolved: dict[str, list[str]] | None = None,
 ) -> dict[str, list[str]]:
     """{session_id: [trace_ids, newest first]} for sessions in one project.
 
@@ -1442,7 +1726,13 @@ def _session_traces_map(
     if not session_ids:
         return {}
     with get_reader() as reader:
-        sid_to_trace_ids = reader.session_trace_ids_map(project_id, session_ids)
+        # The list has already expanded every session for user counts. Rank
+        # only the sessions needed to represent clusters without direct traces.
+        sid_to_trace_ids = (
+            reader.session_trace_ids_map(project_id, session_ids)
+            if resolved is None
+            else {sid: resolved.get(sid, []) for sid in session_ids}
+        )
         all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
@@ -1480,6 +1770,17 @@ def _session_rep_trace_map(session_ids: list[str], project_id: str) -> dict[str,
     }
 
 
+def _issue_eval_members(
+    cluster_id: str, project_id: str
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """``(trace_ids, session_ids, rep_map)`` the issue-wide eval score covers:
+    every member trace plus each session member's latest trace
+    (``rep_map``, ``_session_rep_trace_map``), and every member session."""
+    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
+    rep_map = _session_rep_trace_map(member_session_ids, project_id)
+    return member_trace_ids + list(rep_map.values()), member_session_ids, rep_map
+
+
 def _trace_ids_for_cluster(cluster_id: str, project_id: str) -> list[str]:
     """Navigable trace_ids for a cluster's members.
 
@@ -1498,30 +1799,35 @@ def _trace_ids_for_cluster(cluster_id: str, project_id: str) -> list[str]:
 
 
 def _fetch_events_over_time(
-    cluster_id: str, days: int = 14, project_id: str | None = None
-) -> list[EventsOverTimePoint]:
-    """Bucket current occurrences; Omega uses report recorded time."""
+    cluster_id: str, project_id: str, days: int = 14
+) -> tuple[list[EventsOverTimePoint], int]:
+    """(daily points, distinct users in the window); Omega buckets by report
+    recorded time."""
     since = timezone.now() - timedelta(days=days)
     members = _members_with_occurrence_time().filter(
-        cluster__cluster_id=cluster_id, occurrence_at__gte=since
+        cluster__cluster_id=cluster_id,
+        cluster__project_id=project_id,
+        occurrence_at__gte=since,
     )
-    if project_id is not None:
-        members = members.filter(cluster__project_id=project_id)
     rows = (
         members.annotate(bucket=TruncDate("occurrence_at"))
         .values("bucket")
         .annotate(errors=Count("id", distinct=False))
         .order_by("bucket")
     )
-    return [
+    users_by_day = _users_by_day(cluster_id, project_id, since)
+    window_traces, _ = _window_traces(cluster_id, project_id, since)
+    users_in_window = _users_affected_in_window(window_traces, project_id)
+    points = [
         EventsOverTimePoint(
             date=row["bucket"].isoformat() if row["bucket"] else "",
             errors=row["errors"],
             passing=0,
-            users=0,
+            users=users_by_day.get(row["bucket"], 0),
         )
         for row in rows
     ]
+    return points, users_in_window
 
 
 # Words that sklearn's default English stopword list doesn't catch but that
@@ -1888,12 +2194,22 @@ def _passing_baseline_trace_ids(
     if cached is not None:
         return cached
 
-    # Lazy import: scan_clustering pulls the ClickHouse + embedding stack,
-    # which shouldn't load on every feed-query import.
-    from tracer.queries.scan_clustering import (
-        find_success_trace_baseline,
-        get_cluster_trace_embeddings,
-    )
+    # Lazy import: scan_clustering pulls the ClickHouse vector client,
+    # which shouldn't load on every feed-query import; fail open on overview reads
+    # if optional vector dependencies are unavailable.
+    try:
+        from tracer.queries.scan_baseline import (
+            find_success_trace_baseline,
+            get_cluster_trace_embeddings,
+        )
+    except ImportError:
+        logger.warning(
+            "feed_passing_baseline_import_failed",
+            cluster_id=cluster_id,
+            project_id=project_id,
+            exc_info=True,
+        )
+        return []
 
     rep = get_cluster_trace_embeddings(cluster_id, project_id)
     if not rep:
@@ -1921,8 +2237,16 @@ def _kfmt(n: float) -> str:
 # only), never in the headline/detail strings.
 
 
+_PATTERN_SAMPLE_SIZE = 1000
+
+
 def _insight_distinctive_topic(
-    cluster_id: str, project_id: str, trace_ids: list[str], baseline_ids: list[str]
+    cluster_id: str,
+    project_id: str,
+    trace_ids: list[str],
+    baseline_ids: list[str],
+    *,
+    pool_size: int | None = None,
 ) -> PatternInsight | None:
     """A topic these failing inputs share that working runs don't — log-odds
     of failing root-inputs vs the KNN-passing baseline."""
@@ -1944,6 +2268,11 @@ def _insight_distinctive_topic(
         return None
     fail_pct = round(100 * hits / total)
     base_pct = round(100 * base_hits / len(base_texts))
+    failing_evidence = (
+        f"{len(fail_texts)} sampled of {pool_size} traces"
+        if pool_size is not None and pool_size > len(trace_ids)
+        else f"{len(fail_texts)} traces"
+    )
     return PatternInsight(
         title="Shared input topic",
         value=f"{fail_pct}%",
@@ -1954,6 +2283,7 @@ def _insight_distinctive_topic(
             "z": round(float(z), 2),
             "fail_pct": fail_pct,
             "baseline_pct": base_pct,
+            "failing": failing_evidence,
             "baseline": f"{len(base_texts)} KNN-passing traces",
         },
     )
@@ -2003,7 +2333,12 @@ def _insight_brief_phrase(cluster_id: str, project_id: str) -> PatternInsight | 
 
 
 def _insight_distribution_shift(
-    fail_totals: dict, baseline_totals: dict, metric: str
+    fail_totals: dict,
+    baseline_totals: dict,
+    metric: str,
+    *,
+    sample_size: int | None = None,
+    pool_size: int | None = None,
 ) -> PatternInsight | None:
     """KS two-sample on a per-trace numeric (``latency`` or ``tokens``) vs the
     passing baseline. Fires when the distributions differ (p < 0.05) AND the
@@ -2033,12 +2368,18 @@ def _insight_distribution_shift(
     if base_med <= 0 or fail_med / base_med < 1.5:
         return None
     ratio = fail_med / base_med
+    failing_evidence = (
+        f"{len(fail_vals)} sampled of {pool_size} traces"
+        if pool_size is not None and sample_size is not None and pool_size > sample_size
+        else f"{len(fail_vals)} traces"
+    )
     evidence = {
         "test": "KS two-sample",
         "p_value": round(float(ks.pvalue), 4),
         "ks_stat": round(float(ks.statistic), 3),
         "fail_median": round(fail_med, 1),
         "baseline_median": round(base_med, 1),
+        "failing": failing_evidence,
         "baseline": f"{len(base_vals)} KNN-passing traces",
     }
     if metric == "latency":
@@ -2222,22 +2563,39 @@ def _fetch_pattern_summary(
     project_id = str(cluster.project_id)
     trace_ids = _trace_ids_for_cluster(cluster_id, project_id)
     is_scanner = cluster.source == ClusterSource.SCANNER
-
-    baseline_ids = _passing_baseline_trace_ids(
-        cluster_id, project_id, exclude=trace_ids
+    pool = sorted(set(trace_ids))
+    sample_ids = (
+        random.Random(cluster_id).sample(pool, _PATTERN_SAMPLE_SIZE)
+        if len(pool) > _PATTERN_SAMPLE_SIZE
+        else pool
     )
+    pool_size = len(pool)
+
+    baseline_ids = _passing_baseline_trace_ids(cluster_id, project_id, exclude=pool)
 
     # Shared builders (both sources) compare vs the KNN-passing baseline.
     candidates: list[PatternInsight | None] = [
-        _insight_distinctive_topic(cluster_id, project_id, trace_ids, baseline_ids),
+        _insight_distinctive_topic(
+            cluster_id,
+            project_id,
+            sample_ids,
+            baseline_ids,
+            pool_size=pool_size,
+        ),
     ]
     if baseline_ids:
         # The same per-trace aggregate supplies both latency and token counts.
-        fail_totals = _get_trace_totals_batch(trace_ids, project_id)
+        fail_totals = _get_trace_totals_batch(sample_ids, project_id)
         baseline_totals = _get_trace_totals_batch(baseline_ids, project_id)
         for metric in ("latency", "tokens"):
             candidates.append(
-                _insight_distribution_shift(fail_totals, baseline_totals, metric)
+                _insight_distribution_shift(
+                    fail_totals,
+                    baseline_totals,
+                    metric,
+                    sample_size=len(sample_ids),
+                    pool_size=pool_size,
+                )
             )
     # Scanner-only builders (no passing counterpart for briefs / scan meta).
     if is_scanner:
@@ -2298,24 +2656,40 @@ def _get_root_spans_batch(
     return out
 
 
+def _get_root_ids_batch(trace_ids: list[str], project_id: str) -> set[str]:
+    """The traces of ``trace_ids`` with a root span in ``project_id``, read as
+    ids only (``root_ids_by_trace_ids``): the roots ``_get_root_spans_batch``
+    finds, without their content."""
+    if not trace_ids:
+        return set()
+    with get_reader() as reader:
+        return set(
+            reader.root_ids_by_trace_ids([str(t) for t in trace_ids], [str(project_id)])
+        )
+
+
 def _get_trace_totals(
     trace_id: str,
+    project_id: str,
 ) -> tuple[int | None, int | None, int | None]:
-    """Return (latency_ms, prompt_tokens, completion_tokens) aggregated from spans.
+    """Return (latency_ms, prompt_tokens, completion_tokens) for a trace.
 
+    Latency is the root span's latency and tokens are summed across spans.
     Single-trace convenience -- uses _get_trace_totals_batch under the
     hood so the CH query shape is identical.
     """
-    totals = _get_trace_totals_batch([str(trace_id)])
+    totals = _get_trace_totals_batch([str(trace_id)], project_id)
     return totals.get(str(trace_id), (None, None, None))
 
 
 def _get_trace_totals_batch(
     trace_ids: list[str], project_id: str | None = None
 ) -> dict:
-    """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
+    """Return {trace_id_str: (latency, prompt, completion)}: the root span's
+    latency and the spans' summed tokens.
 
-    Summed CH-side — three ints per trace come back, not the span payloads.
+    Root-span latency and summed tokens, computed CH-side — three ints per
+    trace come back, not the span payloads.
     ``project_id`` (optional) prunes the scan by primary-key prefix.
     """
     if not trace_ids:
@@ -2326,29 +2700,50 @@ def _get_trace_totals_batch(
         )
 
 
+def _get_trace_costs_batch(
+    trace_ids: list[str], project_id: str | None = None
+) -> dict[str, float | None]:
+    """Return {trace_id_str: summed_cost_or_none} aggregated from spans."""
+    if not trace_ids:
+        return {}
+    with get_reader() as reader:
+        costs: dict[str, float | None] = reader.cost_by_trace_ids(
+            [str(t) for t in trace_ids], [project_id] if project_id else None
+        )
+        return costs
+
+
 _SPAN_EVAL_SCORE_Q = Q(target_type=EvalTargetType.SPAN)
 # Shown for a metric with nothing to measure, so an empty window is not read as 0.
 _NO_DATA = "—"
+
+
+def eval_issue_rows_q(cluster: TraceErrorGroup | None) -> Q | None:
+    """The EvalLogger rows an eval issue is about: its own eval config at its
+    own unit. None for scanner/Omega issues (any eval may explain them)."""
+    if cluster is None or cluster.source != ClusterSource.EVAL:
+        return None
+    q = Q()
+    if cluster.eval_target_type:
+        q &= Q(target_type=cluster.eval_target_type)
+    if cluster.eval_config_id:
+        q &= Q(custom_eval_config_id=cluster.eval_config_id)
+    return q or None
 
 
 def _cluster_eval_score_q(cluster: TraceErrorGroup | None) -> Q:
     """Which EvalLogger rows score a cluster's member traces.
 
     Scanner and Omega issues average span-level evals. An eval issue is scored
-    by its own eval at its own unit; a span-only read gives a trace-target eval
-    issue no score at all. Session issues keep the span read and fall back to
-    ``_avg_session_eval_score``.
+    by its own eval at its own unit (``eval_issue_rows_q``). Session-target
+    rows have no trace FK, so for a session issue the trace-keyed reads find
+    nothing and the scoped ``_avg_session_eval_score`` / session judge supply
+    the score.
     """
-    if (
-        cluster is None
-        or cluster.source != ClusterSource.EVAL
-        or cluster.eval_target_type not in (EvalTargetType.TRACE, EvalTargetType.SPAN)
-    ):
+    own = eval_issue_rows_q(cluster)
+    if own is None or cluster is None or not cluster.eval_target_type:
         return _SPAN_EVAL_SCORE_Q
-    score_q = Q(target_type=cluster.eval_target_type)
-    if cluster.eval_config_id:
-        score_q &= Q(custom_eval_config_id=cluster.eval_config_id)
-    return score_q
+    return own
 
 
 def _get_trace_score(trace_id: str, project_id: str | None) -> float | None:
@@ -2830,7 +3225,10 @@ def _conversation_utterance(attrs: dict, *, last_agent: bool = False) -> str | N
 
 
 def trace_judge(
-    trace_id: str, project_id: str | uuid.UUID | None
+    trace_id: str,
+    project_id: str | uuid.UUID | None,
+    *,
+    rows_q: Q | None = None,
 ) -> tuple[str | None, float | None]:
     """The evaluator's reasoning + score for this trace — the lowest-scoring
     eval (the one explaining the failure), so the reason and the score badge
@@ -2838,10 +3236,13 @@ def trace_judge(
     Powers the eval-cluster I/O panel's judge-reason card.
 
     Only ``project_id``'s eval rows are ranked (see ``_project_eval_rows``);
-    pass the issue's own project."""
+    pass the issue's own project. ``rows_q`` (``eval_issue_rows_q``) limits
+    the ranking to an eval issue's own eval."""
+    rows = _project_eval_rows(project_id)
+    if rows_q is not None:
+        rows = rows.filter(rows_q)
     row = (
-        _project_eval_rows(project_id)
-        .filter(trace_id=trace_id, deleted=False)
+        rows.filter(trace_id=trace_id, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2860,6 +3261,7 @@ def _trace_judges_batch(
     trace_ids: list[str],
     *,
     project_id: str | None,
+    rows_q: Q | None = None,
 ) -> dict[str, tuple[str | None, float | None]]:
     """Batch form of trace_judge — one query for the whole rep-trace page
     instead of one per trace. Lowest-scoring eval wins per trace (ordering
@@ -2867,9 +3269,11 @@ def _trace_judges_batch(
     ``project_id``'s eval rows are ranked."""
     if not trace_ids:
         return {}
+    eval_rows = _project_eval_rows(project_id)
+    if rows_q is not None:
+        eval_rows = eval_rows.filter(rows_q)
     rows = (
-        _project_eval_rows(project_id)
-        .filter(trace_id__in=trace_ids, deleted=False)
+        eval_rows.filter(trace_id__in=trace_ids, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2887,6 +3291,7 @@ def _session_judges_batch(
     session_ids: list[str],
     *,
     project_id: str | None,
+    rows_q: Q | None = None,
 ) -> dict[str, tuple[str | None, float | None]]:
     """Session twin of ``_trace_judges_batch`` — session-target EvalLogger
     rows anchor to trace_session (trace FK NULL), so the per-trace lookup
@@ -2894,9 +3299,11 @@ def _session_judges_batch(
     are ranked."""
     if not session_ids:
         return {}
+    eval_rows = _project_eval_rows(project_id)
+    if rows_q is not None:
+        eval_rows = eval_rows.filter(rows_q)
     rows = (
-        _project_eval_rows(project_id)
-        .filter(trace_session_id__in=session_ids, deleted=False)
+        eval_rows.filter(trace_session_id__in=session_ids, deleted=False)
         .exclude(eval_explanation__isnull=True)
         .exclude(eval_explanation="")
         .annotate(_score=EVAL_SCORE_EXPR)
@@ -2911,18 +3318,22 @@ def _session_judges_batch(
 
 
 def _avg_session_eval_score(
-    session_ids: list[str], *, project_id: str | uuid.UUID | None
+    session_ids: list[str],
+    *,
+    project_id: str | uuid.UUID | None,
+    rows_q: Q | None = None,
 ) -> float | None:
     """Average session-target eval score over the given sessions
     (bool counted 0/1 via EVAL_SCORE_EXPR). Only ``project_id``'s eval
     rows count."""
     if not session_ids:
         return None
-    return (
-        _project_eval_rows(project_id)
-        .filter(trace_session_id__in=session_ids, target_type=EvalTargetType.SESSION)
-        .aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
-    )
+    rows = _project_eval_rows(project_id)
+    if rows_q is not None:
+        rows = rows.filter(rows_q)
+    return rows.filter(
+        trace_session_id__in=session_ids, target_type=EvalTargetType.SESSION
+    ).aggregate(avg=Avg(EVAL_SCORE_EXPR))["avg"]
 
 
 def _build_representative_trace(
@@ -2962,8 +3373,8 @@ def _build_representative_trace(
 
     if not _prefetched and root is None and project_id:
         root = _get_root_span(trace_id_str, project_id)
-    if not _prefetched and totals is None:
-        totals = _get_trace_totals(trace_id_str)
+    if not _prefetched and totals is None and project_id:
+        totals = _get_trace_totals(trace_id_str, project_id)
     latency, prompt_tokens, completion_tokens = totals or (None, None, None)
     if not _prefetched and score is None:
         score = _get_trace_score(trace_id_str, project_id)
@@ -3068,14 +3479,10 @@ def _fetch_success_trace_pass_reel(
     output_text = None
     if root:
         # CHSpan typed-Map string-valued attrs live in attrs_string; fall back
-        # to the raw span payload when the typed attr is absent.
-        attrs = root.attrs_string or {}
-        input_text = attrs.get("input.value")
-        output_text = attrs.get("output.value")
-        if input_text is None and root.input is not None:
-            input_text = _safe_str(root.input)
-        if output_text is None and root.output is not None:
-            output_text = _safe_str(root.output)
+        # to the raw span payload when the typed attr is absent (marked when
+        # its full content could not be read).
+        input_text = _root_side_text(root, "input")
+        output_text = _root_side_text(root, "output")
 
     if input_text:
         steps.append({"label": "USER INPUT", "text": input_text, "meta": None})
@@ -3102,6 +3509,7 @@ def _fetch_representative_traces(
     pass_reel: list[dict] | None = None,
     highlight_terms: list[str] | None = None,
     score_q: Q = _SPAN_EVAL_SCORE_Q,
+    judge_q: Q | None = None,
     sources: _CardSources | None = None,
 ) -> list[RepresentativeTrace]:
     """
@@ -3156,11 +3564,10 @@ def _fetch_representative_traces(
         ordered_ids = [str(row["trace_id"]) for row in distinct_traces]
     else:
         # Preserve session/span eval representation and ordering.
-        ect_rows = list(qs[: limit * 3] if limit else qs)
+        units = _member_units(qs)
+        unit_rows = list(units[:limit] if limit else units)
         member_session_ids = [
-            str(e.trace_session_id)
-            for e in ect_rows
-            if e.trace_session_id and not e.trace_id
+            str(u["unit"]) for u in unit_rows if u["trace_id"] is None
         ]
         # A session is represented by its latest trace
         # (``_session_rep_trace_map``); all its traces are kept for the
@@ -3169,22 +3576,18 @@ def _fetch_representative_traces(
         rep_map = {sid: tids[0] for sid, tids in session_traces.items()}
         ordered_ids = []
         seen_ids: set = set()
-        for ect in ect_rows:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
+        for u in unit_rows:
+            if u["trace_id"] is not None:
+                tid = str(u["trace_id"])
+            else:
+                tid = rep_map.get(str(u["unit"]))
                 if not tid:
                     continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
+                session_by_trace[tid] = str(u["unit"])
             if tid in seen_ids:
                 continue
             seen_ids.add(tid)
             ordered_ids.append(tid)
-            if limit and len(ordered_ids) >= limit:
-                break
 
     # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
     traces_by_id = _resolve_member_traces(
@@ -3209,9 +3612,9 @@ def _fetch_representative_traces(
         if findings_by_trace is not None
         else {}
     )
-    judges = _trace_judges_batch(trace_ids, project_id=project_id)
+    judges = _trace_judges_batch(trace_ids, project_id=project_id, rows_q=judge_q)
     session_judges = _session_judges_batch(
-        list(session_by_trace.values()), project_id=project_id
+        list(session_by_trace.values()), project_id=project_id, rows_q=judge_q
     )
     if sources is not None:
         sources.spans.update(span_context)
@@ -3319,7 +3722,7 @@ def get_overview(
     pass_reel = _fetch_success_trace_pass_reel(cluster_id, project_id)
     highlight_terms = _cluster_highlight_terms(cluster_id, project_id)
 
-    events_over_time = _fetch_events_over_time(cluster_id, project_id=project_id)
+    events_over_time, users_in_window = _fetch_events_over_time(cluster_id, project_id)
     pattern_summary = _fetch_pattern_summary(cluster_id, project_id)
     sources = _CardSources()
     representative_traces = _fetch_representative_traces(
@@ -3329,6 +3732,7 @@ def get_overview(
         pass_reel=pass_reel,
         highlight_terms=highlight_terms,
         score_q=_cluster_eval_score_q(cluster),
+        judge_q=eval_issue_rows_q(cluster),
         sources=sources,
     )
 
@@ -3353,6 +3757,8 @@ def get_overview(
         pattern_summary=pattern_summary,
         representative_traces=representative_traces,
         representative_total=member_total or 0,
+        users_in_window=users_in_window,
+        voice_provider=voice_provider_for_project(cluster.project_id),
     )
 
 
@@ -3375,23 +3781,38 @@ def _percentile(values: list[int], pct: float) -> int:
 
 
 def _fetch_traces_aggregates(
-    cluster_id: str, project_id: str, *, score_q: Q = _SPAN_EVAL_SCORE_Q
+    cluster_id: str,
+    project_id: str,
+    *,
+    score_q: Q = _SPAN_EVAL_SCORE_Q,
+    session_q: Q | None = None,
+    listed: tuple[list[str], dict[str, str]] | None = None,
 ) -> TracesAggregates:
     """Compute per-cluster aggregates for the Traces tab stat bar.
 
     ``avg_score`` and ``avg_turns`` are ``None`` when nothing was measured, so
-    the UI can show "no data" instead of a fake zero.
+    the UI can show "no data" instead of a fake zero. The counts, latency and
+    turns cover the traces that get a row (``listed``, else
+    ``_member_traces_listed``), so ``total_traces`` is the tab's unsearched
+    ``total``; ``avg_score`` is the issue-wide score the sidebar shows
+    (``_issue_avg_eval_score`` over ``_issue_eval_members``).
     """
-    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
-    trace_ids = list(member_trace_ids)
-    if member_session_ids:
-        trace_ids.extend(
-            _session_rep_trace_map(member_session_ids, project_id).values()
-        )
-    if not trace_ids:
-        return TracesAggregates()
+    score_trace_ids, score_session_ids, _ = _issue_eval_members(cluster_id, project_id)
+    avg_score = _issue_avg_eval_score(
+        score_trace_ids,
+        score_session_ids,
+        project_id=project_id,
+        score_q=score_q,
+        rows_q=session_q,
+    )
+    if avg_score is not None:
+        avg_score = round(avg_score, 4)
 
-    total_traces = len(set(trace_ids))
+    trace_ids, _ = listed or _member_traces_listed(cluster_id, project_id)
+    if not trace_ids:
+        return TracesAggregates(avg_score=avg_score)
+
+    total_traces = len(trace_ids)
 
     has_issues_map = dict(
         TraceInvestigationReport.objects.filter(
@@ -3404,13 +3825,7 @@ def _fetch_traces_aggregates(
     failing = sum(1 for v in has_issues_map.values() if v is True)
     passing = sum(1 for v in has_issues_map.values() if v is False)
 
-    # Session clusters have no span evals on their member traces — their
-    # score lives on the session-target rows instead.
-    avg_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
-    if avg_score is None and member_session_ids:
-        avg_score = _avg_session_eval_score(member_session_ids, project_id=project_id)
-
-    # Latency percentiles: sum(latency_ms) per trace via CH batch helper.
+    # Latency percentiles: root-span latency per trace via CH batch helper.
     totals_by_trace = _get_trace_totals_batch(trace_ids, project_id)
     per_trace_latency: list[int] = [
         t[0] for t in totals_by_trace.values() if t[0] is not None
@@ -3434,15 +3849,186 @@ def _fetch_traces_aggregates(
         total_traces=total_traces,
         failing_traces=failing,
         passing_traces=passing,
-        avg_score=round(avg_score, 4) if avg_score is not None else None,
+        avg_score=avg_score,
         p50_latency=p50,
         p95_latency=p95,
         avg_turns=avg_turns,
     )
 
 
-# Very rough per-token cost (blended across providers). Callers can refine later.
-_COST_PER_TOKEN = 0.0000037
+# Traces tab: ids per ClickHouse prefilter or root-id statement (about 40 KB),
+# and candidate roots per confirmation read (the size of a page read).
+_TRACE_SEARCH_PREFILTER_CHUNK = 1000
+_TRACE_SEARCH_CONFIRM_BATCH = 200
+
+
+def _row_input_text(root: Any, trace: Any) -> str | None:
+    """The input text a Traces tab row shows, before its recording gate."""
+    input_text = None
+    if root:
+        # CHSpan typed-Map string attrs live in attrs_string. Voice
+        # conversation roots: fall back to the first caller utterance.
+        attrs = root.attrs_string or {}
+        input_text = attrs.get("input.value") or _conversation_utterance(attrs)
+    if not input_text:
+        input_text = _trace_input_str(trace)
+    return input_text
+
+
+def _member_page_traces(
+    base: QuerySet, *, omega: bool, project_id: str, units: slice
+) -> tuple[list[str], dict[str, str], int]:
+    """``(trace_ids, session_by_trace, total)`` for the ``units`` slice of the
+    issue's members, newest first: Omega's distinct traces, or legacy/eval
+    units (a trace, or a session shown by its latest trace), each trace once.
+    ``total`` counts every unit, whether or not it gets a row."""
+    session_by_trace: dict[str, str] = {}
+    every_unit = units == slice(None)
+    if omega:
+        distinct_traces = (
+            base.filter(trace_id__isnull=False)
+            .order_by()
+            .values("trace_id")
+            .annotate(latest=Max("occurrence_at"))
+            .order_by("-latest", "trace_id")
+        )
+        trace_ids = [str(row["trace_id"]) for row in distinct_traces[units]]
+        total = len(trace_ids) if every_unit else distinct_traces.count()
+        return trace_ids, session_by_trace, total
+
+    # Legacy/eval unit: a trace, or a session shown by its latest trace.
+    member_units = _member_units(base)
+    page_units = list(member_units[units])
+    total = len(page_units) if every_unit else member_units.count()
+    page_session_ids = [str(u["unit"]) for u in page_units if u["trace_id"] is None]
+    rep_map = _session_rep_trace_map(page_session_ids, project_id)
+    trace_ids = []
+    seen: set = set()
+    for u in page_units:
+        if u["trace_id"] is not None:
+            tid = str(u["trace_id"])
+        else:
+            tid = rep_map.get(str(u["unit"]))
+            if not tid:
+                continue
+            session_by_trace[tid] = str(u["unit"])
+        if tid in seen:
+            continue
+        seen.add(tid)
+        trace_ids.append(tid)
+    return trace_ids, session_by_trace, total
+
+
+def _search_member_traces(
+    trace_ids: list[str],
+    search: str,
+    *,
+    project_id: str,
+    need: int,
+) -> tuple[list[str], bool]:
+    """``(matches, exact)``: the traces of ``trace_ids`` (the traces that get
+    a row, ``_member_traces_listed``), in order, whose row matches
+    ``search``, and whether that is every match.
+
+    A match is a case-insensitive substring of the trace id, or of the
+    strict-mode text (``strict_mode_value``) of the row's input
+    (``_row_input_text``), so text a withheld row leaves out never matches.
+    ClickHouse narrows the candidates (``root_trace_ids_matching``, a
+    superset); each text candidate's root is read here to confirm it.
+    Members are walked in order and the walk stops once ``need`` matches are
+    found (``exact`` is then ``False``), so the search reads the content of
+    no more roots than the page it serves needs.
+    """
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    needle = search.lower()
+    matched: list[str] = []
+    pending: list[str] = []
+    by_id: set[str] = set()
+
+    def confirm(batch: list[str]) -> None:
+        traces, roots = _member_traces_and_roots(
+            [tid for tid in batch if tid not in by_id],
+            project_id,
+            include_unavailable=True,
+        )
+        for tid in batch:
+            if tid in by_id:
+                matched.append(tid)
+                continue
+            text = _row_input_text(roots.get(tid), traces[tid])
+            served = strict_mode_value(text) if text else None
+            if served and needle in str(served).lower():
+                matched.append(tid)
+
+    for start in range(0, len(trace_ids), _TRACE_SEARCH_PREFILTER_CHUNK):
+        chunk = trace_ids[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
+        chunk_by_id = {tid for tid in chunk if needle in tid.lower()}
+        by_id |= chunk_by_id
+        rest = [tid for tid in chunk if tid not in chunk_by_id]
+        candidates: set[str] = set()
+        if rest:
+            with get_reader() as reader:
+                candidates = {
+                    str(tid)
+                    for tid in reader.root_trace_ids_matching(
+                        rest, search, project_id=project_id
+                    )
+                }
+        pending.extend(tid for tid in chunk if tid in chunk_by_id or tid in candidates)
+        last_chunk = start + _TRACE_SEARCH_PREFILTER_CHUNK >= len(trace_ids)
+        # Leftover candidates wait for the next chunk's, so a rare needle
+        # still confirms in full batches.
+        while len(pending) >= _TRACE_SEARCH_CONFIRM_BATCH or (last_chunk and pending):
+            batch = pending[:_TRACE_SEARCH_CONFIRM_BATCH]
+            del pending[:_TRACE_SEARCH_CONFIRM_BATCH]
+            confirm(batch)
+            if len(matched) >= need and (pending or not last_chunk):
+                return matched, False
+    return matched, True
+
+
+def _member_traces_with_rows(trace_ids: list[str], project_id: str) -> list[str]:
+    """The legacy/eval traces of ``trace_ids``, in order, that get a row
+    (``_resolve_member_traces``), read as root ids only, in batches."""
+    kept: list[str] = []
+    for start in range(0, len(trace_ids), _TRACE_SEARCH_PREFILTER_CHUNK):
+        batch = trace_ids[start : start + _TRACE_SEARCH_PREFILTER_CHUNK]
+        traces = _resolve_member_traces(batch, project_id, ids_only=True)
+        kept.extend(tid for tid in batch if tid in traces)
+    return kept
+
+
+def _issue_members(cluster_id: str, project_id: str) -> QuerySet:
+    """The issue's current members, newest first."""
+    return (
+        _members_with_occurrence_time()
+        .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
+        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
+        .order_by("-occurrence_at")
+    )
+
+
+def _member_traces_listed(
+    cluster_id: str, project_id: str
+) -> tuple[list[str], dict[str, str]]:
+    """``(trace_ids, session_by_trace)``: every trace of the issue that gets
+    a Traces tab row, newest first, each once (every Omega trace; legacy/eval
+    ones through ``_member_traces_with_rows``)."""
+    omega = _is_omega_group(cluster_id, project_id)
+    trace_ids, session_by_trace, _ = _member_page_traces(
+        _issue_members(cluster_id, project_id),
+        omega=omega,
+        project_id=project_id,
+        units=slice(None),
+    )
+    if not omega:
+        trace_ids = _member_traces_with_rows(trace_ids, project_id)
+        kept = set(trace_ids)
+        session_by_trace = {
+            tid: sid for tid, sid in session_by_trace.items() if tid in kept
+        }
+    return trace_ids, session_by_trace
 
 
 def _fetch_trace_rows(
@@ -3452,81 +4038,88 @@ def _fetch_trace_rows(
     offset: int,
     *,
     score_q: Q = _SPAN_EVAL_SCORE_Q,
+    judge_q: Q | None = None,
     organization: Any = None,
-) -> tuple[list[TracesListRow], int]:
-    """Paginated list of traces in the cluster for the AG Grid.
+    search: str = "",
+    listed: tuple[list[str], dict[str, str]] | None = None,
+) -> tuple[list[TracesListRow], int, bool]:
+    """``(rows, total, total_exact)``: a page of the cluster's traces.
+
+    ``listed`` is the caller's ``_member_traces_listed``, read here only
+    when unset and needed.
 
     Each row's input is served under the recording gate of the page's traces
     in ``organization`` (``_feed_recording_gate``): in strict mode, with no
     URL at all, where its trace is withheld or ``organization`` is ``None``.
+    The page and ``total`` cover only members that get a row
+    (``_member_traces_listed``), with or without a search.
+    With ``search``, the page and ``total`` are those of the matching traces
+    (``_search_member_traces``) among the listed ones; the search stops one
+    match past the page, and ``total`` is then a lower bound
+    (``total_exact`` is ``False``).
     """
-    base = (
-        _members_with_occurrence_time()
-        .filter(cluster__cluster_id=cluster_id, cluster__project_id=project_id)
-        # Raw ``trace_id``/``trace_session_id`` only; traces hydrate from CH.
-        .order_by("-occurrence_at")
-    )
-    session_by_trace: dict[str, str] = {}
-    if _is_omega_group(cluster_id, project_id):
-        distinct_traces = (
-            base.filter(trace_id__isnull=False)
-            .order_by()
-            .values("trace_id")
-            .annotate(latest=Max("occurrence_at"))
-            .order_by("-latest", "trace_id")
+    base = _issue_members(cluster_id, project_id)
+    omega = _is_omega_group(cluster_id, project_id)
+    total_exact = True
+    if not search and omega:
+        # Every Omega member trace gets a row, so its units are its rows.
+        page_trace_ids, session_by_trace, total = _member_page_traces(
+            base,
+            omega=omega,
+            project_id=project_id,
+            units=slice(offset, offset + limit),
         )
-        total = distinct_traces.count()
-        page_trace_ids = [
-            str(row["trace_id"]) for row in distinct_traces[offset : offset + limit]
-        ]
     else:
-        # Keep the legacy session/span unit; only Omega has finding fan-out.
-        total = base.aggregate(
-            c=Count(Coalesce("trace_id", "trace_session_id"), distinct=True)
-        )["c"]
-        page_ects = list(base[offset : offset + limit * 3])
-        page_session_ids = [
-            str(e.trace_session_id)
-            for e in page_ects
-            if e.trace_session_id and not e.trace_id
-        ]
-        rep_map = _session_rep_trace_map(page_session_ids, project_id)
-        page_trace_ids = []
-        seen: set = set()
-        for ect in page_ects:
-            if ect.trace_id:
-                tid = str(ect.trace_id)
-            elif ect.trace_session_id:
-                tid = rep_map.get(str(ect.trace_session_id))
-                if not tid:
-                    continue
-                session_by_trace[tid] = str(ect.trace_session_id)
-            else:
-                continue
-            if tid in seen:
-                continue
-            seen.add(tid)
-            page_trace_ids.append(tid)
-            if len(page_trace_ids) >= limit:
-                break
-
-    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
-    traces_by_id = _resolve_member_traces(
+        matches, all_sessions = listed or _member_traces_listed(cluster_id, project_id)
+        if search:
+            matches, total_exact = _search_member_traces(
+                matches, search, project_id=project_id, need=offset + limit + 1
+            )
+        total = len(matches)
+        page_trace_ids = matches[offset : offset + limit]
+        session_by_trace = {
+            tid: all_sessions[tid] for tid in page_trace_ids if tid in all_sessions
+        }
+    rows = _build_trace_rows(
         page_trace_ids,
         project_id,
-        include_unavailable=_is_omega_group(cluster_id, project_id),
+        session_by_trace=session_by_trace,
+        omega=omega,
+        score_q=score_q,
+        judge_q=judge_q,
+        organization=organization,
+    )
+    return rows, total, total_exact
+
+
+def _build_trace_rows(
+    page_trace_ids: list[str],
+    project_id: str,
+    *,
+    session_by_trace: dict[str, str],
+    omega: bool,
+    score_q: Q,
+    judge_q: Q | None,
+    organization: Any,
+) -> list[TracesListRow]:
+    """The Traces tab rows of ``page_trace_ids``, in order, each input gated
+    by the page's recording gate (``_feed_recording_gate``)."""
+    # PG Trace where it exists, else CH-backed shim (post-cutover CH-only traces).
+    traces_by_id = _resolve_member_traces(
+        page_trace_ids, project_id, include_unavailable=omega
     )
     page_traces = [traces_by_id[t] for t in page_trace_ids if t in traces_by_id]
     if not page_traces:
-        return [], total
+        return []
 
     page_trace_ids = [str(t.id) for t in page_traces]
     session_judges = _session_judges_batch(
-        list(session_by_trace.values()), project_id=project_id
+        list(session_by_trace.values()), project_id=project_id, rows_q=judge_q
     )
 
     # Pre-batch CH/PG lookups: one round-trip each.
     totals_by_trace = _get_trace_totals_batch(page_trace_ids, project_id)
+    costs_by_trace = _get_trace_costs_batch(page_trace_ids, project_id)
     scores_by_trace = _get_trace_scores_batch(
         page_trace_ids, score_q, project_id=project_id
     )
@@ -3544,16 +4137,7 @@ def _fetch_trace_rows(
         if score is None and tid in session_by_trace:
             judge = session_judges.get(session_by_trace[tid])
             score = judge[1] if judge else None
-        root = roots_by_trace.get(tid)
-
-        input_text = None
-        if root:
-            # CHSpan typed-Map string attrs live in attrs_string. Voice
-            # conversation roots: fall back to the first caller utterance.
-            attrs = root.attrs_string or {}
-            input_text = attrs.get("input.value") or _conversation_utterance(attrs)
-        if not input_text:
-            input_text = _trace_input_str(trace)
+        input_text = _row_input_text(roots_by_trace.get(tid), trace)
 
         turns = None
         report = reports_by_trace.get(tid)
@@ -3567,13 +4151,13 @@ def _fetch_trace_rows(
                 timestamp=trace.created_at,
                 latency_ms=latency,
                 tokens=tokens if tokens else None,
-                cost=round(tokens * _COST_PER_TOKEN, 6) if tokens else None,
+                cost=costs_by_trace.get(tid),
                 score=score,
                 turns=turns,
             )
         )
 
-    return rows, total
+    return rows
 
 
 def get_traces_tab(
@@ -3582,25 +4166,37 @@ def get_traces_tab(
     limit: int = 50,
     offset: int = 0,
     organization: Any = None,
+    search: str = "",
 ) -> TracesTabResponse | None:
-    """Full Traces tab payload, its rows gated in ``organization``
-    (``_fetch_trace_rows``)."""
+    """Full Traces tab payload, its rows gated in ``organization`` and
+    narrowed by ``search`` (``_fetch_trace_rows``); the aggregates cover every
+    trace that gets a row, whatever the search."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
 
     project_id = str(cluster.project_id)
     score_q = _cluster_eval_score_q(cluster)
-    aggregates = _fetch_traces_aggregates(cluster_id, project_id, score_q=score_q)
-    rows, total = _fetch_trace_rows(
+    rows_q = eval_issue_rows_q(cluster)
+    # One ids-only read of the listed traces for the stat bar and the page.
+    listed = _member_traces_listed(cluster_id, project_id)
+    aggregates = _fetch_traces_aggregates(
+        cluster_id, project_id, score_q=score_q, session_q=rows_q, listed=listed
+    )
+    rows, total, total_exact = _fetch_trace_rows(
         cluster_id,
         project_id,
         limit=limit,
         offset=offset,
         score_q=score_q,
+        judge_q=rows_q,
         organization=organization,
+        search=search,
+        listed=listed,
     )
-    return TracesTabResponse(aggregates=aggregates, traces=rows, total=total)
+    return TracesTabResponse(
+        aggregates=aggregates, traces=rows, total=total, total_exact=total_exact
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3629,6 +4225,20 @@ def _member_ids_in_window(
     return trace_ids, session_ids
 
 
+def _window_traces(
+    cluster_id: str,
+    project_id: str,
+    since: datetime,
+    until: datetime | None = None,
+) -> tuple[list[str], list[str]]:
+    """(trace ids, session ids) in a window; session members add their rep trace."""
+    trace_ids, session_ids = _member_ids_in_window(
+        cluster_id, since, until, project_id=project_id
+    )
+    rep_traces = _session_rep_trace_map(session_ids, project_id).values()
+    return trace_ids + list(rep_traces), session_ids
+
+
 def _users_affected_in_window(
     trace_ids: list[str], project_id: str | None = None
 ) -> int:
@@ -3644,6 +4254,57 @@ def _users_affected_in_window(
     for users in users_by_trace.values():
         all_users.update(users)
     return len(all_users)
+
+
+def _users_by_day(cluster_id: str, project_id: str, since: datetime) -> dict:
+    """Distinct end users per local day in the window.
+
+    Cross-store: member rows (PG) give the (trace, day) pairs in the window,
+    CH gives each trace's end users. A trace can have several current
+    findings; each occurrence uses its source-aware timestamp. Session
+    members resolve to their session's rep trace first.
+    """
+    users_by_day: dict[object, set] = {}
+    ect_rows_in_window = list(
+        _members_with_occurrence_time()
+        .filter(
+            cluster__cluster_id=cluster_id,
+            cluster__project_id=project_id,
+            occurrence_at__gte=since,
+        )
+        .values_list("trace_id", "trace_session_id", "occurrence_at")
+    )
+    if not ect_rows_in_window:
+        return {}
+    # timezone.localtime matches TruncDate (active timezone), so these day
+    # keys line up with the error and passing buckets.
+    window_session_ids = [str(s) for t, s, _ in ect_rows_in_window if s and not t]
+    rep_map = _session_rep_trace_map(window_session_ids, project_id)
+    buckets_by_trace: dict[str, list] = {}
+    for tid, sid, ect_created in ect_rows_in_window:
+        if not ect_created:
+            continue
+        effective_tid = str(tid) if tid else rep_map.get(str(sid or ""))
+        if not effective_tid:
+            continue
+        buckets_by_trace.setdefault(effective_tid, []).append(
+            timezone.localtime(ect_created).date()
+        )
+
+    with get_reader() as reader:
+        users_by_trace = reader.distinct_end_users_by_trace_ids(
+            list(buckets_by_trace.keys()), [project_id] if project_id else None
+        )
+
+    for tid, user_ids in users_by_trace.items():
+        buckets = buckets_by_trace.get(str(tid))
+        if not buckets:
+            continue
+        for uid in user_ids:
+            for bucket in buckets:
+                users_by_day.setdefault(bucket, set()).add(uid)
+
+    return {bucket: len(users) for bucket, users in users_by_day.items()}
 
 
 def _avg_eval_score(
@@ -3667,8 +4328,40 @@ def _avg_eval_score(
     )
 
 
+def _issue_avg_eval_score(
+    trace_ids: list[str],
+    session_ids: list[str],
+    *,
+    project_id: str | uuid.UUID | None,
+    score_q: Q,
+    rows_q: Q | None,
+) -> float | None:
+    """The issue-wide eval score of the Traces tab and the sidebar.
+
+    Session issues have no span evals on their traces; their score lives on
+    the session-target rows of ``session_ids`` instead.
+    """
+    score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
+    if score is None and session_ids:
+        score = _avg_session_eval_score(
+            session_ids, project_id=project_id, rows_q=rows_q
+        )
+    return score
+
+
+# How long after it starts a trace may still arrive and count as arriving in the
+# trends window: the lag the scan sweep allows
+# (CHSpanReader._CANDIDATE_START_FLOOR).
+_TRENDS_ARRIVAL_LAG = timedelta(days=7)
+
+
 def _project_scope_total(
-    project_id: str, source: str, start, end=None, *, omega: bool = False
+    project_id: str,
+    source: str,
+    start: datetime,
+    end: datetime | None = None,
+    *,
+    omega: bool = False,
 ) -> int:
     """Total project-wide events in a window, matched to the cluster's source.
 
@@ -3684,16 +4377,24 @@ def _project_scope_total(
         # switching only this denominator to event time makes late/backfilled
         # traces produce an invalid rate. Normal trace/list/graph product windows
         # use indexed ``start_time`` instead.
+        #
+        # Arrival time prunes nothing: spans is partitioned and sorted by start
+        # time. The start-time floor keeps the read to the window's partitions;
+        # it leaves out only traces that arrived more than the lag after they
+        # started. No upper bound: a producer's clock may run ahead.
+        start_floor = start - _TRENDS_ARRIVAL_LAG
         with get_reader() as reader:
             if end is not None:
                 return reader.count_with_filters(
                     project_id=str(project_id),
                     created_at_half_open_range=(start, end),
+                    start_time_gte=start_floor,
                     roots_only=True,
                 )
             return reader.count_with_filters(
                 project_id=str(project_id),
                 created_at_gte=start,
+                start_time_gte=start_floor,
                 roots_only=True,
             )
     qs = TraceInvestigationReport.objects.filter(
@@ -3725,17 +4426,9 @@ def _fetch_trend_metrics(
     cur_start = now - window
     prev_start = cur_start - window
 
-    cur_trace_members, cur_sessions = _member_ids_in_window(
-        cluster_id, cur_start, project_id=project_id
-    )
-    prev_trace_members, prev_sessions = _member_ids_in_window(
-        cluster_id, prev_start, cur_start, project_id=project_id
-    )
-    cur_traces = cur_trace_members + list(
-        _session_rep_trace_map(cur_sessions, project_id).values()
-    )
-    prev_traces = prev_trace_members + list(
-        _session_rep_trace_map(prev_sessions, project_id).values()
+    cur_traces, cur_sessions = _window_traces(cluster_id, project_id, cur_start)
+    prev_traces, prev_sessions = _window_traces(
+        cluster_id, project_id, prev_start, cur_start
     )
 
     cur_total = _project_scope_total(project_id, cluster_source, cur_start, omega=omega)
@@ -3743,20 +4436,21 @@ def _fetch_trend_metrics(
         project_id, cluster_source, prev_start, cur_start, omega=omega
     )
 
-    cur_numerator = len(set(cur_traces)) if omega else len(cur_traces)
-    prev_numerator = len(set(prev_traces)) if omega else len(prev_traces)
+    cur_numerator = len(set(cur_traces))
+    prev_numerator = len(set(prev_traces))
     cur_err_rate = (100.0 * cur_numerator / cur_total) if cur_total else 0.0
     prev_err_rate = (100.0 * prev_numerator / prev_total) if prev_total else 0.0
 
     # Session clusters score on session-target eval rows, not span evals. A real
     # 0.0 average is a score, so fall back only on None.
     score_q = _cluster_eval_score_q(cluster)
+    rows_q = eval_issue_rows_q(cluster)
 
     def _window_score(traces: list[str], sessions: list[str]) -> float | None:
         score = _avg_eval_score(traces, score_q, project_id=project_id)
         if score is not None:
             return score
-        return _avg_session_eval_score(sessions, project_id=project_id)
+        return _avg_session_eval_score(sessions, project_id=project_id, rows_q=rows_q)
 
     cur_score = _window_score(cur_traces, cur_sessions)
     prev_score = _window_score(prev_traces, prev_sessions)
@@ -3807,65 +4501,7 @@ def _fetch_events_over_time_with_passing(
     )
     errors_by_day: dict = {row["bucket"]: row["errors"] for row in err_rows}
 
-    # Distinct end users affected per day (via the cluster's traces).
-    # Was: ObservationSpan.filter(
-    #          trace__error_cluster_traces__cluster__cluster_id=,
-    #          trace__error_cluster_traces__created_at__gte=since,
-    #          end_user__isnull=False
-    #      ).annotate(bucket=TruncDate("trace__...__created_at"))
-    #       .values("bucket").annotate(users=Count("end_user_id", distinct=True))
-    # Cross-store: ECT (PG) gives us the (trace_id, bucket-day) pairs in
-    # the window, then CH list_by_trace_ids gets the spans + end_user_ids,
-    # then we group end_user_id by bucket in Python.
-    #
-    # A trace can have several current findings. Each occurrence uses its
-    # source-aware timestamp (report time for Omega, junction time otherwise),
-    # while affected users are distinct within each day bucket.
-    users_by_day: dict[object, set] = {}
-    ect_rows_in_window = list(
-        _members_with_occurrence_time()
-        .filter(
-            cluster__cluster_id=cluster_id,
-            cluster__project_id=project_id,
-            occurrence_at__gte=since,
-        )
-        .values_list("trace_id", "trace_session_id", "occurrence_at")
-    )
-    if ect_rows_in_window:
-        # trace_id → list of bucket-dates (one ECT row may pair a trace
-        # with multiple buckets; that's preserved 1:1 in the legacy join).
-        # Use timezone.localtime to match Django's TruncDate semantics
-        # (which converts to the active timezone before truncating —
-        # otherwise UTC-side .date() can disagree with the err_rows /
-        # pass_rows keys, breaking the day-bucket union below).
-        # Session members resolve to their session's rep trace first.
-        window_session_ids = [str(s) for t, s, _ in ect_rows_in_window if s and not t]
-        rep_map = _session_rep_trace_map(window_session_ids, project_id)
-        buckets_by_trace: dict[str, list] = {}
-        for tid, sid, ect_created in ect_rows_in_window:
-            if not ect_created:
-                continue
-            effective_tid = str(tid) if tid else rep_map.get(str(sid or ""))
-            if not effective_tid:
-                continue
-            buckets_by_trace.setdefault(effective_tid, []).append(
-                timezone.localtime(ect_created).date()
-            )
-
-        with get_reader() as reader:
-            users_by_trace = reader.distinct_end_users_by_trace_ids(
-                list(buckets_by_trace.keys()), [project_id] if project_id else None
-            )
-
-        for tid, user_ids in users_by_trace.items():
-            buckets = buckets_by_trace.get(str(tid))
-            if not buckets:
-                continue
-            for uid in user_ids:
-                for bucket in buckets:
-                    users_by_day.setdefault(bucket, set()).add(uid)
-
-    users_by_day = {bucket: len(users) for bucket, users in users_by_day.items()}
+    users_by_day = _users_by_day(cluster_id, project_id, since)
 
     # Project-wide passing investigations per day — context for
     # the dual-axis chart
@@ -3911,16 +4547,25 @@ def _fetch_score_trends(
     """Per-CustomEvalConfig.name score sparkline over the last ``days``.
 
     Reads the members and eval rows the score cards read: members that fall in
-    the window, scored by ``_cluster_eval_score_q``. Splits the window in half:
-    first half = prev, second half = current. Daily sparkline is average
-    ``output_float`` per day over the full window.
+    the window, scored by ``_cluster_eval_score_q``. Splits the window in half
+    by membership occurrence time: first half = prev, second half = current.
+    Daily sparkline is average ``output_float`` per day over the full window.
     """
     now = timezone.now()
     since = now - timedelta(days=days)
     midpoint = now - timedelta(days=days / 2)
-    member_trace_ids, member_session_ids = _member_ids_in_window(
-        cluster.cluster_id, since, project_id=project_id
+    cur_trace_ids, cur_session_ids = _member_ids_in_window(
+        cluster.cluster_id, midpoint, project_id=project_id
     )
+    prev_trace_ids, prev_session_ids = _member_ids_in_window(
+        cluster.cluster_id, since, midpoint, project_id=project_id
+    )
+    cur_trace_set = set(cur_trace_ids)
+    prev_trace_set = set(prev_trace_ids)
+    cur_session_set = set(cur_session_ids)
+    prev_session_set = set(prev_session_ids)
+    member_trace_ids = list(cur_trace_set | prev_trace_set)
+    member_session_ids = list(cur_session_set | prev_session_set)
     if not member_trace_ids and not member_session_ids:
         return []
 
@@ -3928,7 +4573,9 @@ def _fetch_score_trends(
     # eval rows anchor to trace_session, not trace.
     member_q = Q(trace_id__in=member_trace_ids) & _cluster_eval_score_q(cluster)
     if member_session_ids:
-        member_q |= Q(trace_session_id__in=member_session_ids)
+        session_q = Q(trace_session_id__in=member_session_ids)
+        own = eval_issue_rows_q(cluster)
+        member_q |= session_q & own if own is not None else session_q
 
     # Only the issue's own project's eval rows (see ``_project_eval_rows``).
     rows = list(
@@ -3936,12 +4583,18 @@ def _fetch_score_trends(
         .filter(member_q)
         .annotate(day=TruncDate("created_at"), score=EVAL_SCORE_EXPR)
         .filter(score__isnull=False)
-        .values("day", "custom_eval_config__name", "score", "created_at")
+        .values(
+            "day",
+            "custom_eval_config__name",
+            "score",
+            "trace_id",
+            "trace_session_id",
+        )
     )
     if not rows:
         return []
 
-    # Group: {label: {day: [scores...], "_prev": [...], "_cur": [...]}}.
+    # Group: {label: {day: [scores...], "prev": [...], "cur": [...]}}.
     # Score coercion (float vs bool) is done in SQL via EVAL_SCORE_EXPR so the
     # sparkline tracks pass-rate for sim/voice projects too.
     groups: dict = {}
@@ -3950,9 +4603,15 @@ def _fetch_score_trends(
         label = r["custom_eval_config__name"] or "Unnamed eval"
         g = groups.setdefault(label, {"days": {}, "prev": [], "cur": [], "count": 0})
         g["days"].setdefault(r["day"], []).append(score)
-        if r["created_at"] >= midpoint:
+        tid = str(r["trace_id"]) if r["trace_id"] else None
+        sid = str(r["trace_session_id"]) if r["trace_session_id"] else None
+        if (tid is not None and tid in cur_trace_set) or (
+            sid is not None and sid in cur_session_set
+        ):
             g["cur"].append(score)
-        else:
+        if (tid is not None and tid in prev_trace_set) or (
+            sid is not None and sid in prev_session_set
+        ):
             g["prev"].append(score)
         g["count"] += 1
 
@@ -3967,21 +4626,13 @@ def _fetch_score_trends(
             (day, statistics.fmean(scores)) for day, scores in sorted(g["days"].items())
         ]
         sparkline = [round(v, 4) for _, v in daily]
-        cur_avg = (
-            statistics.fmean(g["cur"])
-            if g["cur"]
-            else (sparkline[-1] if sparkline else 0.0)
-        )
-        prev_avg = (
-            statistics.fmean(g["prev"])
-            if g["prev"]
-            else (sparkline[0] if sparkline else 0.0)
-        )
+        cur_avg = round(statistics.fmean(g["cur"]), 4) if g["cur"] else None
+        prev_avg = round(statistics.fmean(g["prev"]), 4) if g["prev"] else None
         result.append(
             ScoreTrend(
                 label=label,
-                current=round(cur_avg, 4),
-                prev=round(prev_avg, 4),
+                current=cur_avg,
+                prev=prev_avg,
                 sparkline=sparkline,
             )
         )
@@ -4004,6 +4655,8 @@ def _fetch_activity_heatmap(
     for ts in rows:
         if ts is None:
             continue
+        # The active zone's weekday and hour, as TruncDate buckets the series.
+        ts = timezone.localtime(ts)
         # Python: Monday=0..Sunday=6 → remap to Sun=0..Sat=6
         day = (ts.weekday() + 1) % 7
         hour = ts.hour
@@ -4016,24 +4669,30 @@ def _fetch_activity_heatmap(
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
-    """Full Trends tab payload."""
+    """Full Trends tab payload, day and hour buckets cut in ``tz`` (UTC)."""
     cluster = _cluster_qs_for_access(cluster_id, project_ids).first()
     if not cluster:
         return None
     project_id = str(cluster.project_id)
+    zone = tz or ZoneInfo("UTC")
 
-    return TrendsTabResponse(
-        metrics=_fetch_trend_metrics(cluster_id, project_id, days),
-        events_over_time=_fetch_events_over_time_with_passing(
-            cluster_id, project_id, days
-        ),
-        score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
-        activity_heatmap=_fetch_activity_heatmap(
-            cluster_id, days=max(days, 30), project_id=project_id
-        ),
-    )
+    with timezone.override(zone):
+        return TrendsTabResponse(
+            time_zone=zone.key,
+            metrics=_fetch_trend_metrics(cluster_id, project_id, days),
+            events_over_time=_fetch_events_over_time_with_passing(
+                cluster_id, project_id, days
+            ),
+            score_trends=_fetch_score_trends(cluster, days, project_id=project_id),
+            activity_heatmap=_fetch_activity_heatmap(
+                cluster_id, days=max(days, 30), project_id=project_id
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -4088,6 +4747,7 @@ def _fetch_sidebar_ai_metadata(
     # Session clusters score on session-target eval rows, not span evals.
     # Only the issue's own project's eval rows count.
     score_q = _cluster_eval_score_q(cluster)
+    rows_q = eval_issue_rows_q(cluster)
     project_id = cluster.project_id
     if selected_trace_id:
         eval_score = _avg_eval_score(
@@ -4095,12 +4755,16 @@ def _fetch_sidebar_ai_metadata(
         )
         if eval_score is None and selected_session_id:
             eval_score = _avg_session_eval_score(
-                [selected_session_id], project_id=project_id
+                [selected_session_id], project_id=project_id, rows_q=rows_q
             )
     else:
-        eval_score = _avg_eval_score(trace_ids, score_q, project_id=project_id)
-        if eval_score is None and session_ids:
-            eval_score = _avg_session_eval_score(session_ids, project_id=project_id)
+        eval_score = _issue_avg_eval_score(
+            trace_ids,
+            session_ids or [],
+            project_id=project_id,
+            score_q=score_q,
+            rows_q=rows_q,
+        )
     if eval_score is not None:
         eval_score = round(eval_score, 4)
 
@@ -4238,7 +4902,8 @@ def _fetch_sidebar_evaluations(
             passed = sum(1 for b in g["bools"] if b) >= (len(g["bools"]) + 1) // 2
             result_str = "passed" if passed else "failed"
         else:
-            result_str = "failed"
+            # A label-only eval (output_str) carries no pass/fail verdict.
+            result_str = "unscored"
 
         score: float | None = (
             round(statistics.fmean(g["floats"]), 4) if has_floats else None
@@ -4384,10 +5049,8 @@ def get_sidebar(
         return None
 
     project_id = str(cluster.project_id)
-    member_trace_ids, member_session_ids = _cluster_member_ids(cluster_id, project_id)
-    rep_map = _session_rep_trace_map(member_session_ids, project_id)
+    trace_ids, member_session_ids, rep_map = _issue_eval_members(cluster_id, project_id)
     session_by_trace = {tid: sid for sid, tid in rep_map.items()}
-    trace_ids = member_trace_ids + list(rep_map.values())
 
     # Guardrail: only honor trace_id if it actually belongs to this cluster.
     selected_trace_id: str | None = None
@@ -4647,7 +5310,9 @@ def get_deep_analysis(
         .order_by("-analysis_date")
         .first()
     )
-    status = deep_analysis_state.status(str(trace_id), has_analysis=bool(analysis))
+    status = deep_analysis_state.status(
+        str(trace_id), project_id=project_id, has_analysis=bool(analysis)
+    )
 
     if not analysis or status != "done":
         return DeepAnalysisResponse(
@@ -4737,7 +5402,7 @@ def dispatch_deep_analysis(
     # Atomic claim (cache.add): a second click while a run is in flight gets
     # False and returns ``running`` without re-dispatching. ``force`` re-runs
     # even mid-flight (the marker is already set, so the guard is skipped).
-    claimed = deep_analysis_state.set_running(str(trace_id))
+    claimed = deep_analysis_state.set_running(str(trace_id), project_id=project_id)
     if not claimed and not force:
         return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))
 

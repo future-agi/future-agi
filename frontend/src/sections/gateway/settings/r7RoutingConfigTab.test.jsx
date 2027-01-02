@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, userEvent } from "src/utils/test-utils";
 import { buildConfigPatch } from "../hooks/useConfigPatch";
 import RoutingConfigTab from "./RoutingConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
@@ -155,16 +155,17 @@ describe("Org Config > Routing strategy and key scope (R7 review)", () => {
 });
 
 describe("Org Config > Model map (R7 NG-11)", () => {
-  it("states the rule the gateway runs for the org's keys", () => {
+  it("states the rule the gateway runs for the org's keys", async () => {
     render(<ModelMapConfigTab modelMap={{}} onChange={vi.fn()} />);
+    // The short rule is on the page; the full rule is one hover away.
     expect(
-      screen.getByText(/one of your organization's own providers/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /lists exactly one model, the request is sent as that model/i,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/sorted by provider id/i)).toBeInTheDocument();
+      screen.getByText(/one of your organization's providers/i),
+    ).toHaveTextContent(/lists exactly one model, the name works as an alias/i);
+    await userEvent.hover(
+      screen.getByRole("button", { name: "More about model mapping" }),
+    );
+    const rule = await screen.findByRole("tooltip");
+    expect(rule).toHaveTextContent(/one of your organization's own/i);
+    expect(rule).toHaveTextContent(/sorted by provider id/i);
   });
 });

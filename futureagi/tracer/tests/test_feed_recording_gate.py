@@ -233,7 +233,37 @@ class _TraceStore:
             return found
         return [SimpleNamespace(**{**vars(root), **LEAN_COLUMNS}) for root in found]
 
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None, **_):
+        """The root of each trace in ``project_ids``, as ids only."""
+        return {
+            root.trace_id: (root.id, root.project_id)
+            for root in self.roots
+            if root.trace_id in trace_ids and root.project_id in (project_ids or ())
+        }
+
+    def root_trace_ids_matching(self, trace_ids, needle, *, project_id=None):
+        """The traces whose stored root text holds ``needle`` (any case), as
+        the trace store's prefilter matches it: before any recording rule."""
+        needle = needle.lower()
+        return [
+            root.trace_id
+            for root in self.roots
+            if root.trace_id in trace_ids
+            and root.project_id == str(project_id)
+            and any(
+                needle in str(text).lower()
+                for text in (*root.attrs_string.values(), root.input)
+                if text
+            )
+        ]
+
     def totals_by_trace_ids(self, trace_ids, project_ids=None):
+        return {}
+
+    def distinct_end_users_by_trace_ids(self, trace_ids, project_ids=None):
+        return {}
+
+    def cost_by_trace_ids(self, trace_ids, project_ids=None):
         return {}
 
     def first_span_by_type(self, trace_id, observation_type, *, project_id=None):
@@ -564,18 +594,19 @@ def _give_rca(cluster, evidence_trace_ids, url):
     return trail
 
 
-def _assert_rca_strict(rca):
-    """The RCA carries no URL, its text otherwise served."""
+def _assert_rca_strict(rca, trail):
+    """The RCA summary and trail carry no URL, their text otherwise served."""
     assert "://" not in json.dumps(rca)
+    assert "://" not in json.dumps(trail)
     assert rca["synthesis"].startswith("The agent quotes")
     assert rca["fix"].startswith("Stop quoting")
-    assert [frame["type"] for frame in rca["trace"]] == [
+    assert [frame["type"] for frame in trail] == [
         "reasoning",
         "step_start",
         "step_result",
         "synthesis",
     ]
-    assert rca["trace"][0]["text"].startswith("The failing calls quote")
+    assert trail[0]["text"].startswith("The failing calls quote")
 
 
 # Three ways a gated read reaches no verdict: the evidence read fails (the
@@ -680,6 +711,55 @@ def test_issue_traces_tab_serves_a_withheld_trace_with_no_url(
     assert response.status_code == status.HTTP_200_OK, response.json()
     assert RECORDING_URL not in response.content.decode()
     _assert_rows_gated(response.json()["result"]["traces"])
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_issue_traces_tab_search_never_matches_withheld_url_text(
+    auth_client, make_issue, error_feed_licensed, level
+):
+    """The search judges a row by its input with no URL at all, so it never
+    finds a trace by text its row withholds: not by a part of the withheld
+    recording URL, and not by a part of a URL the other row shows either.
+    Text both rows show finds both, each still served as its gate decides."""
+    cluster = make_issue(level)
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/traces/"
+
+    def search(text):
+        response = auth_client.get(url, {"search": text})
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert RECORDING_URL not in response.content.decode()
+        return response.json()["result"]
+
+    for withheld_text in ("recordings.example", "docs.example"):
+        result = search(withheld_text)
+        assert result["traces"] == []
+        assert result["total"] == 0
+
+    found = search("CALLER asked")
+    assert found["total"] == 2
+    assert {row["id"] for row in found["traces"]} == {CALL_TRACE, PLAIN_TRACE}
+    _assert_rows_gated(found["traces"])
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_issue_traces_tab_search_bounds_and_blank(
+    auth_client, make_issue, error_feed_licensed, level
+):
+    """A search past 200 characters is refused; a blank one is no search."""
+    cluster = make_issue(level)
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/traces/"
+
+    too_long = auth_client.get(url, {"search": "q" * 201})
+    assert too_long.status_code == status.HTTP_400_BAD_REQUEST
+
+    unsearched = auth_client.get(url)
+    blank = auth_client.get(url, {"search": "   "})
+    for response in (unsearched, blank):
+        assert response.status_code == status.HTTP_200_OK, response.json()
+    expected = unsearched.json()["result"]
+    got = blank.json()["result"]
+    assert got["total"] == expected["total"] == 2
+    assert got["traces"] == expected["traces"]
 
 
 @pytest.mark.parametrize(
@@ -832,9 +912,17 @@ def test_issue_rca_is_served_strict_whatever_traces_it_cites(
 
         _assert_detail_gated(detail)
         rca = detail["rca"]
-        _assert_rca_strict(rca)
+        if surface == "public link":
+            trail = rca["trace"]
+        else:
+            assert "trace" not in rca
+            trace_resp = auth_client.get(
+                f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/"
+            )
+            assert trace_resp.status_code == status.HTTP_200_OK, trace_resp.json()
+            trail = trace_resp.json()["result"]["trace"]
+        _assert_rca_strict(rca, trail)
         assert rca["evidence_trace_ids"] == cited
-        trail = rca["trace"]
         assert trail[1]["args"]["query"].startswith("calls quoting")
         assert trail[2]["result"]["excerpt"].startswith("agent answered with")
         assert trail[3]["synthesis"].startswith("The agent quotes")
@@ -902,7 +990,10 @@ def test_issue_update_is_answered_with_no_url_when_the_gate_reaches_no_verdict(
     assert detail["row"]["status"] == FeedIssueStatus.ACKNOWLEDGED
     assert detail["representative_trace"]["trace_id"] == CALL_TRACE
     assert detail["success_trace"]["input"].startswith("working input")
-    _assert_rca_strict(detail["rca"])
+    assert "trace" not in detail["rca"]
+    trace_resp = auth_client.get(f"/tracer/feed/issues/{cluster.cluster_id}/rca-trace/")
+    assert trace_resp.status_code == status.HTTP_200_OK, trace_resp.json()
+    _assert_rca_strict(detail["rca"], trace_resp.json()["result"]["trace"])
     cluster.refresh_from_db()
     assert cluster.status == FeedIssueStatus.ACKNOWLEDGED
 

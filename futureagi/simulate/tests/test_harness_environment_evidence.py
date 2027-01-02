@@ -34,6 +34,7 @@ from simulate.services.harness_environment_evidence import (
     EnvironmentEvidence,
     _secret_safe,
     environment_detail_v2,
+    is_internal_table,
 )
 from simulate.services.hosted_harness_gateway import (
     _authoring_archive_command,
@@ -119,9 +120,13 @@ def _evidence(contract=None, **overrides):
     return EnvironmentEvidence(**{**values, **overrides})
 
 
-def _serialized_contract(evidence, connector="http", seed=42, mode=None):
+def _serialized_contract(evidence, connector="http", seed=42, mode=None, metadata=None):
     job = SimpleNamespace(
-        payload={"agent": {"connector": connector, "mode": mode}, "seed": seed}
+        payload={
+            "agent": {"connector": connector, "mode": mode},
+            "seed": seed,
+            **({"metadata": metadata} if metadata is not None else {}),
+        }
     )
     with patch(
         "simulate.services.harness_environment._provenance",
@@ -143,6 +148,24 @@ def _serialized_contract(evidence, connector="http", seed=42, mode=None):
             cast=[],
         )
     return HarnessEnvironmentContractSerializer(section).data
+
+
+@pytest.mark.parametrize(
+    ("metadata", "status"),
+    [
+        ({"release_composition": {"environment": []}}, "simulated"),
+        ({"adaptation": {}}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_a_ready_release_says_its_world_answers_the_tools(metadata, status):
+    contract = {"tools": [{"name": "verify_identity", "description": "Verify."}]}
+
+    section = _serialized_contract(_evidence(contract=contract), metadata=metadata)
+
+    [row] = section["tool_status"]
+    assert row["status"] == status
+    assert row["tables"]["recorded"] is False
 
 
 @pytest.mark.parametrize("seed", [0, 42, 8537093545867607782, 2**63 - 1])
@@ -475,6 +498,89 @@ def test_bundle_manifest_fields_are_available_to_world_and_provenance():
         bundle_digest=None,
     )
     assert _provenance(job, output)["built_by"] == "alk"
+
+
+def test_authoring_stage_outputs_replaces_empty_environment_draft_with_verified_bundle():
+    draft_environment = {
+        "runtime": {
+            "kind": "compose",
+            "document": "services/source/docker-compose.yml",
+        },
+        "services": [],
+        "readiness": [],
+        "configuration_names": [],
+        "capabilities": {},
+    }
+    verified_bundle = {
+        "name": "voice-agent",
+        "runtime": {"kind": "process", "control_service": "agent"},
+        "processes": [
+            {"name": "world-db"},
+            {"name": "tools-api"},
+            {"name": "agent"},
+            {"name": "tool-proxy"},
+        ],
+        "readiness": [
+            {"name": "world_db", "kind": "tcp"},
+            {"name": "tools_api", "url": "http://127.0.0.1:8080/health"},
+        ],
+        "capabilities": {
+            "livekit": {
+                "configuration_name": "LIVEKIT_URL",
+                "protocol": "wss",
+            },
+            "openai": {
+                "configuration_name": "OPENAI_API_KEY",
+                "protocol": "https",
+            },
+        },
+    }
+
+    stage_output = authoring_stage_outputs(
+        None,
+        draft_environment,
+        None,
+        bundle=verified_bundle,
+    )[0]
+    data = stage_output["data"]
+
+    assert stage_output["summary"] == "4 runtime components described"
+    assert data["runtime"] == {"kind": "process", "control_service": "agent"}
+    assert data["services"] == ["world-db", "tools-api", "agent", "tool-proxy"]
+    assert data["readiness"] == verified_bundle["readiness"]
+    assert data["capabilities"] == verified_bundle["capabilities"]
+    assert data["configuration_names"] == ["LIVEKIT_URL", "OPENAI_API_KEY"]
+    assert data["bundle_manifest"] == verified_bundle
+
+
+def test_authoring_stage_outputs_preserves_explicit_non_draft_runtime():
+    explicit_environment = {
+        "runtime": {
+            "kind": "compose",
+            "document": "services/source/docker-compose.yml",
+        },
+        "services": ["api", "worker"],
+        "readiness": [{"name": "api", "url": "http://127.0.0.1:8000/health"}],
+        "configuration_names": ["OPENAI_API_KEY"],
+        "capabilities": {"openai": {"configuration_name": "OPENAI_API_KEY"}},
+    }
+    verified_bundle = {
+        "runtime": {"kind": "process", "control_service": "agent"},
+        "processes": [{"name": "agent"}],
+    }
+
+    stage_output = authoring_stage_outputs(
+        None,
+        explicit_environment,
+        None,
+        bundle=verified_bundle,
+    )[0]
+    data = stage_output["data"]
+
+    assert data["runtime"] == explicit_environment["runtime"]
+    assert data["services"] == ["api", "worker"]
+    assert data["readiness"] == explicit_environment["readiness"]
+    assert data["configuration_names"] == ["OPENAI_API_KEY"]
 
 
 def test_empty_secret_reference_stays_empty_while_secret_value_is_redacted():
@@ -1345,3 +1451,78 @@ def test_v2_keeps_unmatched_legacy_and_rich_amendments():
         {"subject": "", "kind": None, "reason": "Another legacy note"},
     ]
     assert actual["amendments_legacy"] == detail["contract"]["amendments"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("_alk_tool_trace", True),
+        ("_alk_action_keys", True),
+        ("_alk_actors", True),
+        ("_alk_trial_faults", True),
+        ("_alk_worker_runs", True),
+        ("_alk_worker_stops", True),
+        ("_ALK_CUSTOM_BOOKKEEPING", True),
+        ("public._alk_action_keys", True),
+        ("harness_seed_sentinel", True),
+        ("public.harness_seed_sentinel", True),
+        ("orders", False),
+        ("public.orders", False),
+        ("_business", False),
+        ("alk_orders", False),
+        ("", False),
+    ],
+)
+def test_is_internal_table_classifies_alk_and_sentinel_tables(name, expected):
+    assert is_internal_table(name) is expected
+
+
+def test_alk_bookkeeping_tables_are_marked_internal_in_stores_and_evidence():
+    build = {
+        "stores": [
+            {
+                "capability": "sql",
+                "engine": "postgres",
+                "strategy": "template_database",
+                "row_counts": {
+                    "_alk_action_keys": 0,
+                    "_alk_actors": 5,
+                    "_alk_tool_trace": 4,
+                    "_alk_trial_faults": 2,
+                    "_alk_worker_runs": 1,
+                    "_alk_worker_stops": 1,
+                    "harness_seed_sentinel": 1,
+                    "public._alk_custom": 3,
+                    "_business": 2,
+                    "orders": 6,
+                },
+            }
+        ]
+    }
+    outputs = authoring_stage_outputs({}, {}, [], build_output=build)
+    [seeded_store] = next(
+        block["data"] for block in outputs if block["kind"] == "stores"
+    )
+    seeded_tables = {table["name"]: table for table in seeded_store["tables"]}
+    expected_internal = {
+        "_alk_action_keys",
+        "_alk_actors",
+        "_alk_tool_trace",
+        "_alk_trial_faults",
+        "_alk_worker_runs",
+        "_alk_worker_stops",
+        "harness_seed_sentinel",
+        "public._alk_custom",
+    }
+    for table_name in expected_internal:
+        assert seeded_tables[table_name]["internal"] is True
+    assert seeded_tables["_business"]["internal"] is False
+    assert seeded_tables["orders"]["internal"] is False
+
+    raw_store = {
+        "capability": "sql",
+        "engine": "postgres",
+        "tables": [{"name": name, "rows": 1} for name in sorted(expected_internal)],
+    }
+    projected = _evidence(stores=[raw_store]).store_tables(None)[0]["tables"]
+    assert all(table["internal"] is True for table in projected)

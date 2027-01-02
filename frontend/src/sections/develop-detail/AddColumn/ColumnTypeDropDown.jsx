@@ -42,7 +42,7 @@ const ColumnTypeDropDown = React.forwardRef(
             sx={{ paddingTop: 1 }}
             color="text.secondary"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             Static Columns
           </Typography>
@@ -63,7 +63,7 @@ const ColumnTypeDropDown = React.forwardRef(
                   <ListItemText
                     primary={label}
                     primaryTypographyProps={{
-                      sx: { fontSize: "12px", fontWeight: 400 },
+                      sx: { fontSize: "11px", fontWeight: 400 },
                     }}
                   />
                 </ListItemButton>
@@ -74,7 +74,7 @@ const ColumnTypeDropDown = React.forwardRef(
             sx={{ paddingX: 1, paddingTop: 1 }}
             color="text.secondary"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             Dynamic Columns
           </Typography>
@@ -94,7 +94,7 @@ const ColumnTypeDropDown = React.forwardRef(
                     primary={label}
                     primaryTypographyProps={{
                       sx: {
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontWeight: 400,
                         color: color,
                       },

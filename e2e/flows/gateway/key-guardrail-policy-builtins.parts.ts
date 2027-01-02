@@ -1,5 +1,5 @@
 import { request, type Page, type TestInfo } from '@playwright/test';
-import { test, expect } from '../../lib/fresh-actor';
+import { test, expect } from '../../lib/page-sign-in';
 import { E2E } from '../../lib/env';
 import type { TestActor } from '../../lib/provisioning';
 import type { StateProbe } from '../../lib/state-probe';
@@ -7,13 +7,13 @@ import {
   ADMIN_TOKEN,
   CACHE_HEADER,
   POLICIES,
-  POLICIES_ROUTE,
   PROVIDER,
   PUSH_POLL,
   REQUEST_ID_HEADER,
   TRIGGERED_HEADER,
   UI_READY,
   capturePolicyScreenshot,
+  openPoliciesPage,
   savePolicy,
   type BuiltinCase,
   type Check,
@@ -79,12 +79,23 @@ export async function withGateway<T>(
       assertionMessage: string,
       requestIds: Record<string, string>,
     ) => {
-      const res = await gateway.post('/v1/chat/completions', {
-        headers: { Authorization: `Bearer ${key.key}` },
-        data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
-      });
+      let res!: Awaited<ReturnType<typeof gateway.post>>;
+      // Newly created family keys propagate on the gateway's key-sync tick, which
+      // can lag behind policy push (returning 401 briefly). Poll only while 401 so
+      // real policy or server errors fail immediately.
+      await expect.poll(async () => {
+        res = await gateway.post('/v1/chat/completions', {
+          headers: { Authorization: `Bearer ${key.key}` },
+          data: { model: `${PROVIDER}/gpt-4o-mini`, messages: [{ role: 'user', content }] },
+        });
+        return res.status();
+      }, {
+        ...PUSH_POLL,
+        message: `${label}: wait for gateway key sync to accept newly created family key`,
+      }).not.toBe(401);
       expect(res.status(), await res.text()).toBe(200);
-      expect((await res.json()).choices[0].message.content, assertionMessage).toBe(`echo: ${content}`);
+      const body = await res.json() as { choices: Array<{ message: { content: string } }> };
+      expect(body.choices[0].message.content, assertionMessage).toBe(`echo: ${content}`);
       expect(res.headers()[TRIGGERED_HEADER]).toBeUndefined();
       expect(res.headers()[CACHE_HEADER]).toBe('skip_key_policy');
       const id = res.headers()[REQUEST_ID_HEADER];
@@ -153,7 +164,7 @@ export async function runBuiltinFamily(
   page.on('request', observeFamilyWrite);
   try {
     await test.step(`${item.label}: retain syntax and schema drafts without writing`, async () => {
-      await page.goto(POLICIES_ROUTE);
+      await openPoliciesPage(page);
       await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
       await expect(parent).toBeVisible({ timeout: UI_READY });
       await parent.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
@@ -163,7 +174,9 @@ export async function runBuiltinFamily(
       await parent.getByRole('radio', { name: 'Enforce', exact: true }).check();
       await parent.getByRole('checkbox', { name: item.label, exact: true }).check();
       await parent.getByRole('button', { name: `Configure ${item.label}`, exact: true }).click();
-      await expect(json).toHaveValue('{}', { timeout: UI_READY });
+      await expect(async () => {
+        expect(JSON.parse(await json.inputValue())).toEqual(item.starts ?? {});
+      }).toPass({ timeout: UI_READY });
       await expect(editor.getByText(item.help, { exact: false })).toBeVisible({ timeout: UI_READY });
       const syntaxDraft = '{\n  "synthetic_note": \n}';
       await json.fill(syntaxDraft);
@@ -233,6 +246,12 @@ export async function runBuiltinFamily(
       await expect.poll(async () => JSON.parse(await json.inputValue()), { timeout: UI_READY }).toEqual(valid);
       await expect(json).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
       await capturePolicyScreenshot(page, testInfo, `${item.name}-saved-reopened`);
+      // Close both dialogs, unchanged, as a user would: the next family reaches
+      // the policies page by clicks, and an open modal would cover them.
+      await editor.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(editor).toBeHidden({ timeout: UI_READY });
+      await parent.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(parent).toBeHidden({ timeout: UI_READY });
       expect(familyWrites).toEqual(['POST']);
     }, { timeout: UI_READY });
 

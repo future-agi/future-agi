@@ -72,6 +72,15 @@ def _assert_present_for_staff(payload):
         assert token in dumped, f"Staff payload missing {token!r}: {dumped}"
 
 
+def _assert_staff_debug_without_secret(payload):
+    """Staff receives internal debugging context while secrets stay redacted at read time."""
+    dumped = json.dumps(payload, default=str)
+    for token in (POISON_PATH, POISON_MODULE, POISON_TRACEBACK):
+        assert token in dumped, f"Staff payload missing {token!r}: {dumped}"
+    assert POISON_SECRET not in dumped, f"Staff payload leaked secret: {dumped}"
+    assert "[REDACTED]" in dumped, f"Staff payload missing redaction marker: {dumped}"
+
+
 def _make_failed_job_and_attempt(
     organization, workspace, *, run_test=None, execution=None
 ):
@@ -153,7 +162,7 @@ def test_l1_status_failure_isolated_for_customer_and_visible_for_staff(
 
     assert staff["status"]["failure"] is not None
     assert staff["status"]["public_failure"] is not None
-    _assert_present_for_staff(staff["status"]["failure"])
+    _assert_staff_debug_without_secret(staff["status"]["failure"])
 
 
 # L2: runtime.sandbox_id and diagnostics.{object_key,error,sha256} omitted for customers.
@@ -179,7 +188,7 @@ def test_l2_runtime_diagnostics_and_sandbox_id_omitted_for_customer(
         == "diagnostics/org/job/attempt.json"
     )
     assert staff["runtime"]["diagnostics"]["sha256"] == "a" * 64
-    _assert_present_for_staff(staff["runtime"]["diagnostics"]["error"])
+    _assert_staff_debug_without_secret(staff["runtime"]["diagnostics"]["error"])
 
 
 # L3: events[].payload allowlisted; terminal failure replaced; log events sanitized.
@@ -257,7 +266,7 @@ def test_l3_events_allowlisted_terminal_replaced_and_logs_sanitized(
 
     staff_types = [e["type"] for e in staff["events"]]
     assert "world_unhealthy" in staff_types
-    _assert_present_for_staff(staff["events"])
+    _assert_staff_debug_without_secret(staff["events"])
 
 
 # L4: receipts[] failure.message replaced by C4 sentence + strict allowlist on failure keys.
@@ -321,7 +330,7 @@ def test_l4_receipts_failure_message_replaced_with_c4_sentence(
         "This scenario can't be graded. Fix the scenario's sub-goals."
     )
     _assert_clean_for_customer(customer["receipts"])
-    _assert_present_for_staff(staff["receipts"])
+    _assert_staff_debug_without_secret(staff["receipts"])
 
 
 # L5: Conversation builder payloads (tool_result, authoring_activity, turn_interrupted).
@@ -365,8 +374,8 @@ def test_l5_conversation_builder_payloads_sanitized_for_customer(
 
     _assert_clean_for_customer(customer["events"])
     _assert_clean_for_customer(customer["messages"])
-    _assert_present_for_staff(staff["events"])
-    _assert_present_for_staff(staff["messages"])
+    _assert_staff_debug_without_secret(staff["events"])
+    _assert_staff_debug_without_secret(staff["messages"])
 
 
 # L6 + D2: Log endpoints drop harness entrypoint & platform-owned logs, replace job failure entry.
@@ -496,6 +505,25 @@ def test_l7_call_execution_error_message_uses_public_sentence(
     )
     _assert_clean_for_customer(call.error_message)
 
+    _apply_receipt_to_call(
+        allocation,
+        {
+            "scenario_key": "case-l7",
+            "status": "errored",
+            "failure": {
+                "domain": "simulator",
+                "code": "evidence_missing",
+                "message": POISON_TEXT,
+            },
+        },
+    )
+    call.refresh_from_db()
+    assert (
+        call.error_message
+        == "This trial couldn't be scored because required tool evidence wasn't captured."
+    )
+    _assert_clean_for_customer(call.error_message)
+
     settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = False
     _apply_receipt_to_call(allocation, body)
     call.refresh_from_db()
@@ -504,7 +532,7 @@ def test_l7_call_execution_error_message_uses_public_sentence(
 
 # L8: CallExecution.ended_reason & TestExecution.error_reason get the public sentence.
 def test_l8_ended_reason_and_error_reason_use_public_sentence(
-    organization, workspace, settings
+    organization, workspace, settings, auth_client
 ):
     run_test = RunTest.objects.create(
         name="L8 Run", organization=organization, workspace=workspace
@@ -533,6 +561,81 @@ def test_l8_ended_reason_and_error_reason_use_public_sentence(
     assert "HX-7Q2M9KDA" in (execution.error_reason or "")
     _assert_clean_for_customer(call.ended_reason)
     _assert_clean_for_customer(execution.error_reason)
+
+    # The call's panel shows the outcome reason, so it says why too.
+    row = _served_call(auth_client, execution)
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] == execution.error_reason
+
+
+def _served_call(auth_client, execution):
+    response = auth_client.get(f"/simulate/v3/test-executions/{execution.id}/calls/")
+    assert response.status_code == 200, response.content
+    [row] = response.json()["results"]
+    return row
+
+
+def _cut_off_call(organization, workspace, ended_reason, error_reason):
+    """A call its run cut off, as the terminal projection stores it."""
+    run_test = RunTest.objects.create(
+        name="L8 stored run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="S1", source="test", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.FAILED,
+        error_reason=error_reason,
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        ended_reason=ended_reason,
+    )
+    return run_test, execution, call
+
+
+# A run from before public sentences, or with them switched off, kept the raw text.
+@pytest.mark.parametrize("raw", [POISON_TEXT, f"The run failed.\n{POISON_PATH}: boom"])
+def test_l8_a_stored_raw_reason_is_not_shown_on_the_call(
+    organization, workspace, auth_client, raw
+):
+    _run_test, execution, _call = _cut_off_call(organization, workspace, raw, raw)
+
+    row = _served_call(auth_client, execution)
+
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] is None
+
+
+# A re-run that fails clears the run's own reason; the call it cut off still has one.
+# A provider's code is not a reason.
+@pytest.mark.parametrize(
+    ("ended_reason", "shown"),
+    [
+        ("We've logged it as HX-7Q2M9KDA. Retrying usually works.", True),
+        ("assistant-ended-call", False),
+    ],
+)
+def test_l8_a_failed_re_run_says_why_on_the_call_it_cut_off(
+    organization, workspace, auth_client, ended_reason, shown
+):
+    run_test, execution, call = _cut_off_call(
+        organization, workspace, ended_reason, None
+    )
+    job, _attempt = _make_failed_job_and_attempt(
+        organization, workspace, run_test=run_test, execution=execution
+    )
+    HostedHarnessScenario.objects.create(
+        job=job, scenario_key="case-l8", name="Case L8", call_execution=call
+    )
+
+    row = _served_call(auth_client, execution)
+    assert row["outcome"] == "error"
+    assert row["outcome_reason"] == (ended_reason if shown else None)
 
 
 # L9: person_failure_message uses public_failure.message (no raw fallback, no guest suffix).
@@ -564,7 +667,7 @@ def test_l10_adaptation_failure_uses_public_failure_for_customer(
     assert customer_fail["attribution"] == "platform_internal"
     assert customer_fail["incident_ref"] == "HX-7Q2M9KDA"
     _assert_clean_for_customer(customer_fail)
-    _assert_present_for_staff(staff_fail)
+    _assert_staff_debug_without_secret(staff_fail)
 
 
 # L11: Readiness excerpt hides REPORTED_PREFIX and raw ALK text from customers.
@@ -861,3 +964,105 @@ def test_gateway_exit_78_tool_not_bound_renders_public_failure_and_summary(
     assert summary is not None
     assert summary["owner"] == "agent_code"
     assert "Supported agents" in summary["action_hint"]
+
+
+def test_agent_preflight_failed_exposes_derived_attribution():
+    from simulate.services.harness_agent_versions import (
+        preflight_failure_attribution,
+        refuse_rejected_values,
+    )
+
+    assert (
+        preflight_failure_attribution({"error": None, "missing": ["OPENAI_API_KEY"]})
+        == "user_actionable"
+    )
+    assert (
+        preflight_failure_attribution({"error": "preflight_error"})
+        == "platform_internal"
+    )
+    assert preflight_failure_attribution(None) == "user_actionable"
+
+    runtime = SimpleNamespace(agent_version_id=uuid4())
+    with (
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.rejected_value_names",
+            return_value=["OPENAI_API_KEY"],
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.version_definition_id",
+            return_value=str(uuid4()),
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            refuse_rejected_values(runtime)
+
+    body = exc_info.value.as_dict()
+    assert exc_info.value.status_code == 422
+    assert body["error"] == "agent_preflight_failed"
+    assert body["attribution"] == "user_actionable"
+
+
+@pytest.mark.parametrize(
+    ("run_preflight_side_effect", "expected_attribution"),
+    [
+        (
+            (
+                False,
+                {
+                    "missing": ["OPENAI_API_KEY"],
+                    "invalid": [],
+                    "rejected": [],
+                    "checks": [],
+                    "error": None,
+                },
+            ),
+            "user_actionable",
+        ),
+        (RuntimeError("boom"), "platform_internal"),
+    ],
+)
+def test_creation_preflight_failure_includes_attribution(
+    organization, workspace, run_preflight_side_effect, expected_attribution
+):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+
+    submitted = SimpleNamespace(
+        secret_set=SimpleNamespace(env={}),
+        provider_secrets={},
+    )
+    payload = {
+        "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+        "agent": {"connector": "chat", "config": {}, "secret_refs": {}},
+    }
+    patch_kw = (
+        {"side_effect": run_preflight_side_effect}
+        if isinstance(run_preflight_side_effect, Exception)
+        else {"return_value": run_preflight_side_effect}
+    )
+    with (
+        patch(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            return_value=([], []),
+        ),
+        patch(
+            "simulate.services.harness_agent_versions._run_preflight",
+            **patch_kw,
+        ),
+    ):
+        with pytest.raises(HostedHarnessError) as exc_info:
+            check_creation_credentials(
+                organization,
+                payload,
+                submitted,
+                ([], [], 1, ["OPENAI_API_KEY"], [], []),
+                workspace=workspace,
+            )
+
+    body = exc_info.value.as_dict()
+    assert exc_info.value.status_code == 422
+    assert body["error"] == "agent_preflight_failed"
+    assert body["attribution"] == expected_attribution

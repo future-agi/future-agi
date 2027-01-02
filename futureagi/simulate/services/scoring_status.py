@@ -93,6 +93,10 @@ SCORING_JOB_TIMEOUT = timedelta(minutes=10)
 # A dispatched job that has not started after this long is stuck: long enough
 # that a big run's queue wait is not mistaken for a dead worker.
 SCORING_START_TIMEOUT = timedelta(minutes=30)
+# Safety ceiling for calls deferred by per-org grading fairness before admission
+# into tasks_xl: prevents premature 30-minute start_timeout while still closing
+# orphaned calls eventually.
+SCORING_FAIRNESS_WAIT_TIMEOUT = timedelta(hours=6)
 # The sweeper visits only runs still scoring or being stopped, of any age.
 SWEEP_RUN_STATUSES = ("evaluating", "cancelling")
 TRANSPORT_RUN_STATUSES = ("pending", "running")
@@ -105,6 +109,7 @@ SCORING_SWEEP_TIME_LIMIT_SECONDS = 300
 EVAL_PROGRESS_KEY = "eval_progress_at"
 CSAT_STAMP_KEY = "csat_stamped_at"
 EVAL_DISPATCH_FAILED_KEY = "eval_dispatch_failed"
+EVAL_FAIRNESS_WAITING_KEY = "eval_fairness_waiting_at"
 
 ScoringStatus = Literal["not_applicable", "pending", "succeeded", "failed", "timed_out"]
 EvalStatus = Literal["pending", "succeeded", "failed", "timed_out", "skipped"]
@@ -131,6 +136,10 @@ REASON_EVAL_EXPIRED = "Scoring did not finish."
 REASON_EVAL_RUN_CANCELLED = "Not scored: the run was cancelled."
 REASON_EVAL_NO_RESULT = "The evaluator returned no result."
 REASON_EVAL_CALL_ERRORED = "Not run: the call errored."
+REASON_EVAL_GRADING_FAILED = "Not scored: grading failed before this evaluator ran."
+REASON_EVAL_RESULT_NOT_SAVED = (
+    "Not scored: this evaluator failed before its result could be saved."
+)
 REASON_CSAT_TIMED_OUT_RUNNING = "CSAT timed out: no result within 10 minutes."
 REASON_CSAT_TIMED_OUT_NOT_STARTED = (
     "CSAT timed out: scoring did not start within 30 minutes."
@@ -181,15 +190,29 @@ def call_errored(call: CallExecution) -> bool:
     return outcome in HARNESS_ERROR
 
 
+def _attempt_matches_locked(call_execution_id: Any, expected_reset: str | None) -> bool:
+    """Verify under an existing CallExecution row lock that no rerun reset occurred."""
+    if expected_reset is None:
+        return True
+    from simulate.services.harness_workers import current_reset_token
+
+    return current_reset_token(call_execution_id) == expected_reset
+
+
 def locked_call_metadata_update(
-    call_execution_id: Any, mutate: Callable[[dict[str, Any]], bool | None]
+    call_execution_id: Any,
+    mutate: Callable[[dict[str, Any]], bool | None],
+    *,
+    expected_reset: str | None = None,
 ) -> dict[str, Any] | None:
     """Apply ``mutate`` to the call's stored metadata under a row lock.
 
     A caller's in-memory copy can be stale, and saving it whole would drop a
     stamp or CSAT state another worker wrote meanwhile. ``mutate`` returning
-    ``False`` declines the write (a latch already closed). Returns the
-    metadata as written, or ``None`` when declined.
+    ``False`` declines the write (a latch already closed). When
+    ``expected_reset`` is supplied, the write is also declined if a call rerun
+    has advanced the call's reset token. Returns the metadata as written, or
+    ``None`` when declined.
     """
     with transaction.atomic():
         locked = (
@@ -197,6 +220,8 @@ def locked_call_metadata_update(
             .only("id", "call_metadata")
             .get(id=call_execution_id)
         )
+        if not _attempt_matches_locked(call_execution_id, expected_reset):
+            return None
         metadata = (
             dict(locked.call_metadata) if isinstance(locked.call_metadata, dict) else {}
         )
@@ -207,8 +232,34 @@ def locked_call_metadata_update(
     return metadata
 
 
+def locked_call_fields_update(
+    call_execution_id: Any,
+    mutate: Callable[[CallExecution], bool | None],
+    *,
+    update_fields: Iterable[str],
+    expected_reset: str | None = None,
+) -> CallExecution | None:
+    """Apply ``mutate`` to a locked ``CallExecution`` row when its reset token still matches."""
+    fields = list(update_fields)
+    with transaction.atomic():
+        locked = CallExecution.objects.select_for_update().get(id=call_execution_id)
+        if not _attempt_matches_locked(call_execution_id, expected_reset):
+            return None
+        if mutate(locked) is False:
+            return None
+        locked.save(update_fields=fields)
+    return locked
+
+
 def locked_store_eval_row(
-    call_execution: Any, eval_config_id: str, row: dict[str, Any]
+    call_execution: Any,
+    eval_config_id: str,
+    row: dict[str, Any],
+    *,
+    expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event: Any = None,
+    owner_lost: Any = None,
 ) -> bool:
     """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
     key = str(eval_config_id)
@@ -218,11 +269,38 @@ def locked_store_eval_row(
         and not call_execution._state.adding
     ):
         with transaction.atomic():
+            fields = ["id", "eval_outputs"]
+            if child_rerun_id is not None:
+                fields.extend(["status", "call_metadata", "test_execution_id"])
             locked = (
                 CallExecution.objects.select_for_update()
-                .only("id", "eval_outputs")
+                .only(*fields)
                 .get(id=call_execution.pk)
             )
+            if cancel_event is not None and cancel_event.is_set():
+                return False
+            if child_rerun_id is not None:
+                from simulate.services.call_rerun import is_eval_only_child_owner
+
+                te_row = (
+                    TestExecution.no_workspace_objects.filter(
+                        id=locked.test_execution_id
+                    )
+                    .values("status", "execution_metadata")
+                    .first()
+                )
+                if te_row is None or not is_eval_only_child_owner(
+                    call_status=locked.status,
+                    call_metadata=locked.call_metadata,
+                    test_execution_status=te_row["status"],
+                    test_execution_metadata=te_row["execution_metadata"],
+                    child_rerun_id=child_rerun_id,
+                ):
+                    if owner_lost is not None:
+                        owner_lost.set()
+                    return False
+            if not _attempt_matches_locked(call_execution.pk, expected_reset):
+                return False
             outputs = (
                 dict(locked.eval_outputs)
                 if isinstance(locked.eval_outputs, dict)
@@ -235,6 +313,8 @@ def locked_store_eval_row(
         call_execution.eval_outputs = outputs
         return written
 
+    if cancel_event is not None and cancel_event.is_set():
+        return False
     if not isinstance(call_execution.eval_outputs, dict):
         call_execution.eval_outputs = {}
     written = bool(store_eval_row(call_execution.eval_outputs, key, row))
@@ -315,6 +395,7 @@ SCORING_META_KEYS = (
     "csat_error",
     CSAT_STAMP_KEY,
     EVAL_DISPATCH_FAILED_KEY,
+    EVAL_FAIRNESS_WAITING_KEY,
 )
 
 
@@ -398,11 +479,19 @@ def scoring_due(
     stamps = meta.get(EVAL_QUEUED_KEY)
     stamps = stamps if isinstance(stamps, Mapping) else {}
     progress = _bounded(parse_stamp(meta.get(EVAL_PROGRESS_KEY)), now)
+    fairness_waiting = _bounded(parse_stamp(meta.get(EVAL_FAIRNESS_WAITING_KEY)), now)
+    waiting_for_admission = (
+        fairness_waiting is not None
+        and now < fairness_waiting + SCORING_FAIRNESS_WAIT_TIMEOUT
+    )
     evals: dict[str, tuple[str, str, str]] = {}
     eval_side = True
     for key in sorted(pending):
         if cancelled:
             evals[key] = ("skipped", REASON_EVAL_RUN_CANCELLED, "run_cancelled")
+            continue
+        if waiting_for_admission:
+            eval_side = False
             continue
         queued = _bounded(parse_stamp(stamps.get(key)), now) or inp.anchor
         due, reason, code = _eval_clock(queued, progress, now)
@@ -411,13 +500,16 @@ def scoring_due(
         else:
             eval_side = False
     if not pending and not cancelled:
-        # Open with nothing pending (a legacy call whose job never wrote):
-        # close it once its newest dispatch is past the clock.
-        newest = max(
-            filter(None, (_bounded(parse_stamp(v), now) for v in stamps.values())),
-            default=inp.anchor,
-        )
-        eval_side = _eval_clock(newest, progress, now)[0]
+        if waiting_for_admission:
+            eval_side = False
+        else:
+            # Open with nothing pending (a legacy call whose job never wrote):
+            # close it once its newest dispatch is past the clock.
+            newest = max(
+                filter(None, (_bounded(parse_stamp(v), now) for v in stamps.values())),
+                default=inp.anchor,
+            )
+            eval_side = _eval_clock(newest, progress, now)[0]
     csat: tuple[str, str | None, str] | None = None
     if meta.get("csat_status") in CSAT_OPEN_STATUSES:
         running = meta.get("csat_status") == "running"
@@ -477,7 +569,9 @@ def scoring_input_from_call(
     )
 
 
-def mark_eval_progress(call_execution: CallExecution) -> None:
+def mark_eval_progress(
+    call_execution: CallExecution, *, expected_reset: str | None = None
+) -> None:
     """Record that the eval job on this call just started a step.
 
     The job clock times a call out 10 minutes after its last progress, so a
@@ -492,7 +586,9 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
         def _stamp(metadata: dict[str, Any]) -> None:
             metadata[EVAL_PROGRESS_KEY] = stamped_at
 
-        written = locked_call_metadata_update(call_execution.id, _stamp)
+        written = locked_call_metadata_update(
+            call_execution.id, _stamp, expected_reset=expected_reset
+        )
         if written is not None:
             call_execution.call_metadata = written
     except Exception:  # noqa: BLE001 - a lost stamp must never stop grading
@@ -503,36 +599,56 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
         )
 
 
-def mark_eval_started(call_execution: Any) -> None:
-    """Record ``eval_started=True`` under a row lock without aborting grading."""
+def mark_eval_started(
+    call_execution: Any, *, expected_reset: str | None = None
+) -> bool:
+    """Record ``eval_started=True`` under a row lock without aborting grading.
+
+    Returns ``False`` when ``expected_reset`` no longer matches the locked call
+    row (indicating a call rerun replaced this attempt), and ``True`` otherwise.
+    """
     if (
-        isinstance(call_execution.call_metadata, dict)
+        expected_reset is None
+        and isinstance(call_execution.call_metadata, dict)
         and call_execution.call_metadata.get("eval_started") is True
     ):
-        return
+        return True
     if (
         isinstance(call_execution, CallExecution)
         and call_execution.pk is not None
         and not call_execution._state.adding
     ):
         try:
+            attempt_matched = False
 
             def _mark_started(metadata: dict[str, Any]) -> bool | None:
+                nonlocal attempt_matched
+                attempt_matched = True
                 if metadata.get("eval_started") is True:
                     return False
                 metadata["eval_started"] = True
                 return None
 
-            written = locked_call_metadata_update(call_execution.id, _mark_started)
+            written = (
+                locked_call_metadata_update(
+                    call_execution.id,
+                    _mark_started,
+                    expected_reset=expected_reset,
+                )
+                if expected_reset is not None
+                else locked_call_metadata_update(call_execution.id, _mark_started)
+            )
             if written is not None:
                 call_execution.call_metadata = written
+                return True
+            return attempt_matched
         except Exception:  # noqa: BLE001 - a missed start stamp must never stop grading
             logger.warning(
                 "simulate_eval_started_stamp_failed",
                 call_execution_id=str(call_execution.id),
                 exc_info=True,
             )
-        return
+            return True
 
     if not isinstance(call_execution.call_metadata, dict):
         call_execution.call_metadata = {}
@@ -541,6 +657,7 @@ def mark_eval_started(call_execution: Any) -> None:
         call_execution, "save"
     ):
         call_execution.save(update_fields=["call_metadata"])
+    return True
 
 
 def settle_run(test_execution_id: Any, *, strict: bool = False) -> bool:
@@ -737,16 +854,23 @@ def live_and_runnable_eval_names(
     """``(live, runnable)``, each ``{run_test_id: {config_id: name}}``.
 
     Live is every config still on the run test; runnable is the part of it a
-    receipt grades, the configs with a mapping of their own. One query.
+    receipt grades, the non-harness-managed configs with a mapping of their
+    own. One query.
     """
     live: dict[Any, dict[str, str]] = defaultdict(dict)
     runnable: dict[Any, dict[str, str]] = defaultdict(dict)
-    for run_test_id, config_id, name, mapping in SimulateEvalConfig.objects.filter(
+    for (
+        run_test_id,
+        config_id,
+        name,
+        mapping,
+        harness_managed,
+    ) in SimulateEvalConfig.objects.filter(
         run_test_id__in=list(run_test_ids), deleted=False
-    ).values_list("run_test_id", "id", "name", "mapping"):
+    ).values_list("run_test_id", "id", "name", "mapping", "harness_managed"):
         label = str(name or config_id)
         live[run_test_id][str(config_id)] = label
-        if mapping:
+        if not harness_managed and isinstance(mapping, dict) and bool(mapping):
             runnable[run_test_id][str(config_id)] = label
     return live, runnable
 
@@ -1011,3 +1135,27 @@ def scoring_counts(
             ).status
         counts[status] += 1
     return counts
+
+
+def update_eval_config_status_if_changed(eval_config: Any, target_status: str) -> bool:
+    """Persist ``target_status`` on ``eval_config`` only when its status changes.
+
+    Uses a conditional ``WHERE status != target_status`` UPDATE for persisted
+    ``SimulateEvalConfig`` rows so concurrent graders that loaded a stale
+    in-memory status do not rewrite ``updated_at`` or queue behind a shared
+    row lock. Falls back to ``eval_config.save(...)`` for unsaved or
+    test-double instances.
+    """
+    if getattr(eval_config, "status", None) == target_status:
+        return False
+    eval_config.status = target_status
+    pk = getattr(eval_config, "pk", None)
+    if isinstance(eval_config, SimulateEvalConfig) and pk is not None:
+        updated = (
+            SimulateEvalConfig.all_objects.filter(pk=pk)
+            .exclude(status=target_status)
+            .update(status=target_status, updated_at=timezone.now())
+        )
+        return bool(updated)
+    eval_config.save(update_fields=["status", "updated_at"])
+    return True

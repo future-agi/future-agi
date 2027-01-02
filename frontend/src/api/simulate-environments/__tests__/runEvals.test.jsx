@@ -11,6 +11,8 @@ vi.mock("src/utils/axios", async (importOriginal) => ({
 
 const axios = (await import("src/utils/axios")).default;
 const { useRunNewEvals } = await import("../runEvals");
+const { liveRunKey, liveRunTrialsKeyPrefix } = await import("../liveRun");
+const { runCostKey } = await import("../runCost");
 
 const makeWrapper = () => {
   const client = new QueryClient({
@@ -73,6 +75,15 @@ describe("useRunNewEvals", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["simulation-call-detail-v3"],
     });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunKey("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: liveRunTrialsKeyPrefix("ex1"),
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: runCostKey("ex1"),
+    });
   });
 
   it.each([400, 403])(
@@ -123,9 +134,18 @@ describe("useRunNewEvals", () => {
 
       await waitFor(() => expect(result.current.isError).toBe(true));
       expect(axios.post).toHaveBeenCalledTimes(1);
-      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+      expect(invalidateSpy).toHaveBeenCalledTimes(4);
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["simulation-run-results-v3", "ex1"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: liveRunKey("ex1"),
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: liveRunTrialsKeyPrefix("ex1"),
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: runCostKey("ex1"),
       });
     },
   );

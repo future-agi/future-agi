@@ -38,7 +38,7 @@ from simulate.services.source_fingerprint import (
     archive_fingerprint,
     unpack,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import get_private_object
 from tfc.utils.storage_client import get_storage_client
 
 _CODE = re.compile("[A-Za-z]{1,40}")
@@ -202,7 +202,7 @@ class Command(BaseCommand):
         response: Any = None
         size = 0
         try:
-            response = client.get_object(UPLOAD_BUCKET_NAME, key)
+            response = get_private_object(key, client=client)
             self.unanswered = 0
             while chunk := response.read(1 << 20):
                 size += len(chunk)

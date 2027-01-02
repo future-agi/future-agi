@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import "src/styles/clean-data-table.css";
 import { Box, Button, Skeleton } from "@mui/material";
 import MetricsHeaderSection from "../MetricsHeaderSection";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -237,7 +237,7 @@ const MetricsContent = () => {
           sx={{
             px: 1.5,
             py: 0.75,
-            fontSize: 12,
+            fontSize: 11,
             color: "warning.main",
             bgcolor: "warning.lighter",
             borderBottom: "1px solid",

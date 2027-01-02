@@ -1,0 +1,93 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/graph-v1.0-openapi.yaml.gz
+tools:
+  - name: list_my_tasks
+    title: List my tasks
+    description: List the Planner tasks assigned to the signed-in user.
+    operation:
+      operationId: me.planner.ListTasks
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+      exclude:
+        - $search
+        - $count
+        - $expand
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/planneruser-list-tasks?view=graph-rest-1.0
+  - name: get_plan
+    title: Read a plan
+    description: Read the title and owner of one Planner plan.
+    operation:
+      operationId: planner.GetPlans
+    params:
+      exclude:
+        - $select
+        - $expand
+      rename:
+        plannerPlan-id: planId
+      describe:
+        plannerPlan-id: The plan id, for example the planId of a task.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/plannerplan-get?view=graph-rest-1.0
+  - name: list_plan_tasks
+    title: List plan tasks
+    description: List the tasks of one Planner plan.
+    operation:
+      operationId: planner.plans.ListTasks
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+        plannerPlan-id: planId
+      exclude:
+        - $search
+        - $count
+        - $expand
+      describe:
+        plannerPlan-id: The plan id, for example the planId of a task.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/plannerplan-list-tasks?view=graph-rest-1.0
+  - name: create_task
+    title: Create a task
+    description: 'Create a task in a Planner plan, for example {"planId": "...", "bucketId": "...", "title":
+      "Draft the report", "dueDateTime": "2026-10-30T10:00:00Z"}.'
+    operation:
+      operationId: planner.CreateTasks
+    body:
+      fields:
+        - planId
+        - bucketId
+        - title
+        - dueDateTime
+      required:
+        - planId
+        - title
+      description: The task to create.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/planner-post-tasks?view=graph-rest-1.0

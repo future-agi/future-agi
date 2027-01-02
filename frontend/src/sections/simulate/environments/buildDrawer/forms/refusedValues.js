@@ -1,3 +1,5 @@
+import { getApiErrorData } from "src/utils/apiError";
+
 export const VALUE_REASON = { MISSING: "missing", REJECTED: "rejected" };
 export const VALUE_KIND = { VALUE: "value", FILE: "file" };
 export const REASON_TEXT = {
@@ -8,10 +10,16 @@ export const REASON_TEXT = {
 const names = (value) =>
   Array.isArray(value) ? value.map(String).filter(Boolean) : [];
 
-const failedCheckNames = (checks, id) =>
+const FAILED_CHECK_STATUSES = new Set(["failed"]);
+const PREFLIGHT_VALUE_STATUSES = new Set(["failed", "warn"]);
+
+const checkMissingNames = (checks, id, statuses) =>
   (Array.isArray(checks) ? checks : [])
-    .filter((check) => check?.id === id && check?.status === "failed")
+    .filter((check) => check?.id === id && statuses.has(check?.status))
     .flatMap((check) => names(check.missing));
+
+const failedCheckNames = (checks, id) =>
+  checkMissingNames(checks, id, FAILED_CHECK_STATUSES);
 
 export function valuesToUpdate(missing, rejected, fileNames = []) {
   const files = new Set(names(fileNames));
@@ -28,15 +36,15 @@ export function valuesToUpdate(missing, rejected, fileNames = []) {
 }
 
 export function valuesFromCreateError(error) {
-  const body = error?.response?.data || error;
-  if (body?.error === "agent_preflight_failed") {
+  const body = getApiErrorData(error);
+  if (body.error === "agent_preflight_failed") {
     const report = body.preflight_report || {};
     return valuesToUpdate(report.missing, report.rejected ?? report.invalid, [
       ...failedCheckNames(report.checks, "credential_files"),
       ...names(report.source_scan?.required_files),
     ]);
   }
-  if (body?.error === "credential_missing" && body.name) {
+  if (body.error === "credential_missing" && body.name) {
     return valuesToUpdate(
       [body.name],
       [],
@@ -47,17 +55,25 @@ export function valuesFromCreateError(error) {
 }
 
 export function agentOfCreateError(error) {
-  const body = error?.response?.data || error;
-  return body?.error === "agent_preflight_failed" && body.agent_definition_id
+  const body = getApiErrorData(error);
+  return body.error === "agent_preflight_failed" && body.agent_definition_id
     ? String(body.agent_definition_id)
     : null;
 }
 
 export function valuesFromPreflight(result) {
-  if (!result || result.ready_to_submit) return [];
-  const fileNames = failedCheckNames(result.checks, "credential_files");
+  if (!result) return [];
+  const fileNames = checkMissingNames(
+    result.checks,
+    "credential_files",
+    PREFLIGHT_VALUE_STATUSES,
+  );
   const missing = [
-    ...failedCheckNames(result.checks, "credentials_present"),
+    ...checkMissingNames(
+      result.checks,
+      "credentials_present",
+      PREFLIGHT_VALUE_STATUSES,
+    ),
     ...fileNames,
   ];
   return valuesToUpdate(missing, result.rejected, [

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -16,39 +16,9 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import Iconify from "src/components/iconify";
+import CodeBlock from "src/components/code-block/CodeBlock";
 import { enqueueSnackbar } from "notistack";
-
-CopyButton.propTypes = {
-  text: PropTypes.string,
-};
-
-function CopyButton({ text }) {
-  const theme = useTheme();
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text).then(() => {
-      enqueueSnackbar("Copied to clipboard", { variant: "success" });
-    });
-  };
-
-  return (
-    <Tooltip title="Copy">
-      <IconButton
-        size="small"
-        onClick={handleCopy}
-        sx={{
-          position: "absolute",
-          top: 8,
-          right: 8,
-          color: theme.palette.text.secondary,
-          "&:hover": { bgcolor: "action.hover" },
-        }}
-      >
-        <Iconify icon="solar:copy-linear" width={16} />
-      </IconButton>
-    </Tooltip>
-  );
-}
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
 TabPanel.propTypes = {
   children: PropTypes.node,
@@ -85,6 +55,7 @@ ClientSetupGuide.propTypes = {
 export default function ClientSetupGuide({ config }) {
   const theme = useTheme();
   const [tab, setTab] = useState(0);
+  const urlInputRef = useRef(null);
 
   // Dark mode = monochrome (white primary), Light mode = purple primary
   const accent = theme.palette.primary.main;
@@ -92,10 +63,17 @@ export default function ClientSetupGuide({ config }) {
 
   const mcpUrl = config?.mcp_url || "https://api.futureagi.com/mcp";
 
-  const handleCopyUrl = () => {
-    navigator.clipboard.writeText(mcpUrl).then(() => {
+  const handleCopyUrl = async () => {
+    if (await copyToClipboard(mcpUrl)) {
       enqueueSnackbar("MCP URL copied to clipboard", { variant: "success" });
-    });
+      return;
+    }
+    urlInputRef.current?.focus();
+    urlInputRef.current?.select();
+    enqueueSnackbar(
+      "Could not copy. Press Ctrl+C (Cmd+C on Mac) to copy the selected URL.",
+      { variant: "error" },
+    );
   };
 
   const configs = useMemo(
@@ -105,20 +83,16 @@ export default function ClientSetupGuide({ config }) {
         null,
         2,
       ),
-      claudeCode: `claude mcp add futureagi --transport http ${mcpUrl}`,
+      claudeCode: `claude mcp add futureagi --transport http "${mcpUrl}"`,
       // https://developers.openai.com/codex/mcp: one [mcp_servers.<name>] table
       // per server; a remote one needs only its url, and signs in with OAuth.
       codex: `[mcp_servers.futureagi]\nurl = "${mcpUrl}"`,
       vscode: JSON.stringify(
-        { "mcp.servers": { futureagi: { type: "http", url: mcpUrl } } },
+        { servers: { futureagi: { type: "http", url: mcpUrl } } },
         null,
         2,
       ),
-      claudeDesktop: JSON.stringify(
-        { mcpServers: { futureagi: { url: mcpUrl } } },
-        null,
-        2,
-      ),
+      claudeDesktop: mcpUrl,
       windsurf: JSON.stringify(
         { mcpServers: { futureagi: { serverUrl: mcpUrl } } },
         null,
@@ -153,12 +127,17 @@ export default function ClientSetupGuide({ config }) {
     );
   };
 
-  const handleCopyCommand = (text, label) => {
-    navigator.clipboard.writeText(text).then(() => {
+  const handleCopyCommand = async (text, label) => {
+    if (await copyToClipboard(text)) {
       enqueueSnackbar(`${label} command copied — paste it in your terminal`, {
         variant: "success",
       });
-    });
+      return;
+    }
+    enqueueSnackbar(
+      "Could not copy automatically. Copy the command manually.",
+      { variant: "error" },
+    );
   };
 
   const tabItems = [
@@ -193,7 +172,7 @@ export default function ClientSetupGuide({ config }) {
     {
       label: "VS Code",
       icon: "simple-icons:visualstudiocode",
-      filePath: ".vscode/settings.json",
+      filePath: ".vscode/mcp.json",
       code: configs.vscode,
       deepLink: deepLinks.vscode,
       actionLabel: "Open in VS Code",
@@ -202,7 +181,8 @@ export default function ClientSetupGuide({ config }) {
     {
       label: "Claude Desktop",
       icon: "simple-icons:anthropic",
-      filePath: "claude_desktop_config.json",
+      hint: "Add a custom connector in Settings > Connectors with this URL, then connect and sign in with OAuth:",
+      filePath: "MCP server URL",
       code: configs.claudeDesktop,
     },
     {
@@ -213,20 +193,8 @@ export default function ClientSetupGuide({ config }) {
     },
   ];
 
-  // Theme-aware styles
-  const codeBlockSx = {
-    bgcolor: "background.neutral",
-    color: "text.primary",
-    p: 2,
-    borderRadius: 1,
-    fontFamily: "monospace",
-    fontSize: 12,
-    overflow: "auto",
-    whiteSpace: "pre",
-    position: "relative",
-    lineHeight: 1.6,
-    border: "1px solid",
-    borderColor: "divider",
+  const handleCopied = () => {
+    enqueueSnackbar("Copied to clipboard", { variant: "success" });
   };
 
   return (
@@ -244,26 +212,33 @@ export default function ClientSetupGuide({ config }) {
       </Typography>
       <Typography sx={{ typography: "s1", color: "text.secondary", mb: 2.5 }}>
         All you need is this URL. Authentication happens automatically via
-        OAuth.
+        OAuth. Your assistant sees the most used tools and searches for the
+        rest. Add <code>?toolsets=all</code> to the URL to list every tool, or{" "}
+        <code>?read_only=true</code> so that it can&apos;t change data.
       </Typography>
 
       {/* MCP URL */}
       <TextField
         value={mcpUrl}
+        inputRef={urlInputRef}
         fullWidth
         size="small"
         InputProps={{
           readOnly: true,
           sx: {
             fontFamily: "monospace",
-            fontSize: 12,
+            fontSize: 11,
             bgcolor: "background.neutral",
           },
           endAdornment: (
             <InputAdornment position="end">
               <Tooltip title="Copy URL">
-                <IconButton size="small" onClick={handleCopyUrl}>
-                  <Iconify icon="solar:copy-linear" width={16} />
+                <IconButton
+                  size="small"
+                  aria-label="Copy URL"
+                  onClick={handleCopyUrl}
+                >
+                  <Iconify icon="solar:copy-linear" width={14} />
                 </IconButton>
               </Tooltip>
             </InputAdornment>
@@ -299,7 +274,7 @@ export default function ClientSetupGuide({ config }) {
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               }}
             >
@@ -354,14 +329,14 @@ export default function ClientSetupGuide({ config }) {
           {tabItems.map((item, i) => (
             <Tab
               key={i}
-              icon={<Iconify icon={item.icon} width={16} />}
+              icon={<Iconify icon={item.icon} width={14} />}
               iconPosition="start"
               label={item.label}
             />
           ))}
         </Tabs>
         <Chip
-          icon={<Iconify icon="solar:shield-check-linear" width={14} />}
+          icon={<Iconify icon="solar:shield-check-linear" width={13} />}
           label="OAuth 2.0"
           size="small"
           color="success"
@@ -376,7 +351,7 @@ export default function ClientSetupGuide({ config }) {
           {(item.deepLink || item.copyCommand) && (
             <Alert
               severity="info"
-              icon={<Iconify icon={item.icon} width={24} />}
+              icon={<Iconify icon={item.icon} width={22} />}
               sx={{
                 mb: 2,
                 alignItems: "center",
@@ -389,7 +364,7 @@ export default function ClientSetupGuide({ config }) {
                   variant="contained"
                   color="primary"
                   size="small"
-                  startIcon={<Iconify icon={item.actionIcon} width={16} />}
+                  startIcon={<Iconify icon={item.actionIcon} width={14} />}
                   onClick={() =>
                     item.deepLink
                       ? handleOpenDeepLink(item.deepLink, item.label)
@@ -429,9 +404,10 @@ export default function ClientSetupGuide({ config }) {
               fontWeight: "fontWeightMedium",
             }}
           >
-            {item.deepLink || item.copyCommand
-              ? "Or add manually:"
-              : "Add to your config file:"}
+            {item.hint ||
+              (item.deepLink || item.copyCommand
+                ? "Or add manually:"
+                : "Add to your config file:")}
           </Typography>
           <Typography
             sx={{
@@ -439,15 +415,17 @@ export default function ClientSetupGuide({ config }) {
               color: "text.disabled",
               mb: 1,
               fontFamily: "monospace",
-              fontSize: 12,
+              fontSize: 11,
             }}
           >
             {item.filePath}
           </Typography>
-          <Box sx={codeBlockSx}>
-            <CopyButton text={item.code} />
-            {item.code}
-          </Box>
+          <CodeBlock
+            code={item.code}
+            label={`${item.label} setup`}
+            ariaLabel="Copy"
+            onCopy={handleCopied}
+          />
           {item.then && (
             <>
               <Typography
@@ -455,10 +433,12 @@ export default function ClientSetupGuide({ config }) {
               >
                 {item.then.text}
               </Typography>
-              <Box sx={codeBlockSx}>
-                <CopyButton text={item.then.code} />
-                {item.then.code}
-              </Box>
+              <CodeBlock
+                code={item.then.code}
+                label={`${item.label} login command`}
+                ariaLabel="Copy"
+                onCopy={handleCopied}
+              />
             </>
           )}
         </TabPanel>

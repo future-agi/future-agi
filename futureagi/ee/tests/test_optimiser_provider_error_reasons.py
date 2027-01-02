@@ -611,15 +611,15 @@ def test_direct_evaluator_outer_and_fallback_provider_errors_stay_neutral(monkey
     ):
         eval_results = direct_eval.evaluate(_rows())
 
-    assert "provider credentials rejected" in eval_results[0].reason
+    fallback_eval.assert_not_called()
+    assert eval_results[0].measured is False
+    assert (
+        "Judge unavailable: organization judge credential is missing"
+        in eval_results[0].reason
+    )
     assert SYNTHETIC_ARN not in eval_results[0].reason
     assert SYNTHETIC_ARN not in repr(eval_results[0].metadata)
     assert SYNTHETIC_ARN not in repr(eval_logs)
-    [runner_failure] = [e for e in eval_logs if e["event"] == "run_eval_func failed"]
-    assert runner_failure["error_type"] == "PermissionDeniedError"
-    assert runner_failure["status_code"] == 403
-    assert "exc_info" not in runner_failure
-    [direct_failure] = [e for e in eval_logs if e["event"] == "Direct eval failed"]
-    assert direct_failure["error_type"] == "PermissionDeniedError"
-    assert direct_failure["status_code"] == 403
-    assert "exc_info" not in direct_failure
+    [judge_log] = [e for e in eval_logs if e["event"] == "judge_unavailable"]
+    assert judge_log["error_type"] == "PermissionDeniedError"
+    assert "exc_info" not in judge_log

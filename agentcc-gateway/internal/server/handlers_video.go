@@ -11,13 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	ipaclplugin "github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	videoprov "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
@@ -120,9 +123,13 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 		videoError(w, e)
 		return
 	}
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, "video"); apiErr != nil {
+		videoError(w, apiErr)
+		return
+	}
 	body, e := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if e != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_request", "Could not read video request"))
+		models.WriteError(w, bodyReadRefusal(e, "invalid_request", "Could not read video request"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -141,22 +148,59 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	if wire != "" {
 		rc.Metadata[models.MetadataVideoWire] = wire
 	}
+	var org *tenant.OrgConfig
 	if h.tenantStore != nil {
-		org := h.tenantStore.Get(rc.Metadata["org_id"])
+		org = h.tenantStore.Get(rc.Metadata["org_id"])
 		h.applyOrgRateLimitOverrides(org, rc)
 		h.applyOrgBudgetOverrides(org, rc)
 		h.applyOrgIPACLOverrides(org, rc)
 	}
 	rc.Model = req.Model
 	rc.Provider, _, _ = strings.Cut(req.Model, "/")
+	// Platform video adapters execute exclusively with platform credentials
+	// (org BYOK keys are never supplied to video adapters), so org-key requests
+	// on configured video models always route to managed credits when the org
+	// ledger is wired (100% inert when h.orgLedger == nil). Unconfigured/invalid
+	// models fall through to normal video validation/config errors.
+	if h.orgLedger != nil && h.orgProvidersOnly(r.Context(), rc) && !onOrgKeyOnly(rc) && h.videoService.ModelConfigured(req) {
+		if org.ManagedModelsEnabled() {
+			if apiErr := checkManagedVideoPolicy(org, req.Model, rc.Provider, h.videoService, req); apiErr != nil {
+				videoError(w, apiErr)
+				return
+			}
+			rc.Metadata["billing_mode"] = billingManaged
+		} else {
+			videoError(w, &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    codeFutureAGICreditsOff,
+				Message: fmt.Sprintf("model %q requires Future AGI credits or your own provider key, and Future AGI credits are off for your organization.", req.Model),
+			})
+			return
+		}
+	}
 	if apiErr := h.enforceKeyModelACL(r.Context(), rc); apiErr != nil {
 		videoError(w, apiErr)
 		return
 	}
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, body, org); refusal != nil {
+		videoError(w, refusal)
+		return
+	}
+	// The org's rules hold at submit: the job's provider is fixed here, and the
+	// worker calls no other. A provider the key may not use keeps its own
+	// refusal, from the pipeline. Video providers are not chat provider
+	// instances, so there is none to pass.
+	if h.keyProviderACL(rc) == nil {
+		if apiErr := h.orgPolicyRefusal(rc, org, rc.Provider, rc.Model, nil); apiErr != nil {
+			videoError(w, apiErr)
+			return
+		}
+	}
 	// The checks on the request read its prompt (rc.PassThrough), as on every
 	// other API, and a check's rewrite of it goes into the job the provider
 	// gets.
-	rc.PassThrough = requestview.VideoPrompt(req.Model, &req.Prompt)
+	rc.PassThrough = requestview.VideoPrompt(&req.Model, &req.Prompt)
 	// A submit has no answer: the job is stored and the provider runs it
 	// later, so no check on the answer runs here (the request's checks do).
 	rc.Flags.NoAnswerToCheck = true
@@ -471,4 +515,39 @@ func (h *Handlers) GetVideoContent(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(status)
 	_, _ = io.Copy(w, obj.Body)
+}
+
+func checkManagedVideoPolicy(org *tenant.OrgConfig, model, vendor string, svc *lifecycle.Service, req videoprov.Request) *models.APIError {
+	if org == nil {
+		return nil
+	}
+	m := org.ManagedPolicy()
+	_, suffix, _ := strings.Cut(model, "/")
+	denied := (len(m.DenyModels) > 0 && (auth.MatchesPatternList(m.DenyModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.DenyModels, suffix)))) ||
+		(len(m.DenyVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.DenyVendors, vendor))
+	restricted := len(m.AllowModels) > 0 || len(m.AllowVendors) > 0
+	allowed := (len(m.AllowModels) > 0 && (auth.MatchesPatternList(m.AllowModels, model) ||
+		(suffix != "" && auth.MatchesPatternList(m.AllowModels, suffix)))) ||
+		(len(m.AllowVendors) > 0 && vendor != "" && auth.MatchesPatternList(m.AllowVendors, vendor))
+	if denied || (restricted && !allowed) {
+		return &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    eligibility.CodeManagedModelNotAllowed,
+			Message: "your organization's managed_models policy does not allow " + model,
+		}
+	}
+	if m.MaxCallCostUSD != nil {
+		estUSD, ok := svc.EstimateManagedCostUSD(req)
+		if !ok || estUSD > *m.MaxCallCostUSD {
+			return &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    "call_cap_exceeded",
+				Message: fmt.Sprintf("estimated video call cost exceeds your organization's managed_models.max_call_cost_usd limit ($%.4f)", *m.MaxCallCostUSD),
+			}
+		}
+	}
+	return nil
 }

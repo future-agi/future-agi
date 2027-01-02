@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   data: null,
   versions: { versions: [] },
   composite: null,
+  childDetails: {},
   update: vi.fn(),
   updateComposite: vi.fn(),
   duplicate: vi.fn(),
@@ -44,6 +45,11 @@ vi.mock("../../hooks/useEvalDetail", () => ({
   useEvalDetail: () => ({ data: mocks.data }),
   useUpdateEval: () => ({ mutateAsync: mocks.update }),
   useDuplicateEval: () => ({ mutate: mocks.duplicate }),
+  evalDetailQuery: (id) => ({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- test stub
+    queryKey: ["evals", "detail", id],
+    queryFn: async () => mocks.childDetails[id] ?? null,
+  }),
 }));
 vi.mock("../../hooks/useEvalVersions", () => ({
   useCreateEvalVersion: () => ({ mutateAsync: mocks.create }),
@@ -225,6 +231,7 @@ beforeEach(() => {
   mocks.playgroundMounts = 0;
   mocks.panel = {};
   mocks.evalId = "composite-1";
+  mocks.childDetails = {};
   window.history.replaceState({}, "", "/");
   mocks.data = {
     id: "composite-1",
@@ -274,6 +281,22 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+// The composite save's 400 as src/utils/axios.js rejects it: the envelope of
+// futureagi/tfc/utils/api_errors.py plus the status and transport code.
+const SEAT_REFUSAL =
+  "Jury seats still use an evaluation you removed: judge-a. Point each seat to another evaluation saved in this composite or remove it, save the jury, then save again.";
+const seatRefusal = () => ({
+  status: false,
+  type: "validation_error",
+  code: "invalid",
+  detail: SEAT_REFUSAL,
+  message: SEAT_REFUSAL,
+  error: SEAT_REFUSAL,
+  result: SEAT_REFUSAL,
+  statusCode: 400,
+  transportCode: "ERR_BAD_REQUEST",
+});
+
 const runComposite = () =>
   screen.getByRole("button", { name: "Run Composite" });
 
@@ -284,6 +307,42 @@ const openMoreMenuButton = () =>
     .closest("button");
 
 describe("EvalDetailPage: a composite's Test and Save", () => {
+  it("offers the test panel a Code child's inputs beside its siblings'", async () => {
+    mocks.composite = {
+      ...mocks.composite,
+      children: [
+        { ...CHILDREN[0], eval_type: "llm", required_keys: ["output"] },
+        { ...CHILDREN[1], eval_type: "code", required_keys: [] },
+      ],
+    };
+    mocks.childDetails = {
+      "child-1": {
+        owner: "user",
+        eval_type: "llm",
+        required_keys: ["output"],
+        config: {},
+      },
+      "child-2": {
+        owner: "user",
+        eval_type: "code",
+        required_keys: [],
+        config: {
+          language: "python",
+          code: "def evaluate(input, output, expected):\n    return True",
+        },
+      },
+    };
+    render(<EvalDetailPage />);
+
+    await waitFor(() =>
+      expect(mocks.playground.requiredKeys).toEqual([
+        "output",
+        "input",
+        "expected",
+      ]),
+    );
+  });
+
   it("runs a Test with no unsaved change without saving the composite", async () => {
     const user = userEvent.setup();
     render(<EvalDetailPage />);
@@ -407,6 +466,31 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
       }),
     );
   });
+
+  it.each(["Save Changes", "Run Composite"])(
+    "%s says why a removed child with a jury seat is refused, and keeps the edit",
+    async (action) => {
+      mocks.updateComposite.mockRejectedValue(seatRefusal());
+      const user = userEvent.setup();
+      render(<EvalDetailPage />);
+      await waitFor(() => expect(runComposite()).toBeEnabled());
+
+      await user.click(
+        screen.getByRole("button", { name: "Remove the second child" }),
+      );
+      await user.click(screen.getByRole("button", { name: action }));
+
+      await waitFor(() =>
+        expect(mocks.notify).toHaveBeenCalledWith(SEAT_REFUSAL, {
+          variant: "error",
+        }),
+      );
+      expect(mocks.notify).toHaveBeenCalledTimes(1);
+      expect(mocks.run).not.toHaveBeenCalled();
+      expect(mocks.playground.unsavedChanges).toBe(true);
+      expect(mocks.panel.children.map((c) => c.child_id)).toEqual(["child-1"]);
+    },
+  );
 
   it("keeps an unsaved edit when the composite is read again", async () => {
     const user = userEvent.setup();

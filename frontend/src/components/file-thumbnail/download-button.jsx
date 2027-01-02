@@ -39,7 +39,7 @@ export default function DownloadButton({ onDownload }) {
         },
       }}
     >
-      <Iconify icon="solar:round-arrow-down-linear" width={24} />
+      <Iconify icon="solar:round-arrow-down-linear" width={22} />
     </IconButton>
   );
 }

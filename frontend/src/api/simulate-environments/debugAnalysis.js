@@ -1,8 +1,13 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { DEBUG_FAILURES_REFUSALS } from "src/sections/test-detail/debugFailuresRule";
+import { DEBUG_FAILURES_REFUSALS } from "src/api/simulate-environments/debugFailuresRule";
 import { runResultsKey } from "./runEvals";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The Debug-failures data source.
@@ -46,7 +51,10 @@ export function mapDebugAnalysis(raw) {
   return {
     status,
     isWorking: DEBUG_ANALYSIS_WORKING_STATES.includes(status),
+    hasCompletedReport:
+      status === "completed" || report?.execution_status === "completed",
     groupingPending: groupingIsLive(report),
+    recordedAt: report?.recorded_at ?? null,
     errorMessage: raw?.error_message ?? null,
     cost: cost && {
       status: cost.status,
@@ -80,6 +88,9 @@ export function mapDebugAnalysis(raw) {
       unexplainedCallIds: goal.unexplained_call_ids ?? [],
     })),
     oneOffs: (raw?.one_offs ?? []).map(mapWay),
+    // Issues Omega saw on goals the run's evals passed: never counted as broken
+    // goals or one-offs, listed apart so a lenient eval is visible.
+    evalDisagreements: (raw?.eval_disagreements ?? []).map(mapWay),
   };
 }
 
@@ -108,28 +119,50 @@ export function withCallContext(analysis, calls = []) {
       ...way,
       title: label(way.title),
     })),
+    evalDisagreements: (analysis.evalDisagreements ?? []).map((way) => ({
+      ...way,
+      title: label(way.title),
+    })),
   };
 }
 
 /**
  * @param {?string} executionId
+ * @param {{ poll?: boolean }} [options]
  */
-export function useDebugAnalysis(executionId) {
+export function useDebugAnalysis(executionId, { poll = true } = {}) {
   const queryClient = useQueryClient();
   const queryKey = ["debug-analysis", executionId];
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: !!executionId && poll,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.DEBUG_ANALYSIS &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
   const query = useQuery({
     queryKey,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       axios
-        .get(endpoints.testExecutions.debugAnalysis(executionId))
+        .get(endpoints.testExecutions.debugAnalysis(executionId), { signal })
         .then((res) => res.data),
     enabled: !!executionId,
+    refetchIntervalInBackground: false,
     // Findings arrive with the report; clusters land after grouping, so keep
-    // polling until both have settled.
-    refetchInterval: ({ state }) => {
-      const data = state?.data;
-      if (DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status)) return 3000;
-      return groupingIsLive(data?.report) ? 5000 : false;
+    // polling while the caller wants live updates until both have settled.
+    refetchInterval: (queryState) => {
+      if (!poll) return false;
+      const data = queryState?.state?.data;
+      const active =
+        DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status) ||
+        groupingIsLive(data?.report);
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${data?.status ?? ""}|${data?.report?.grouping_status ?? ""}|${data?.goals?.length ?? 0}`,
+      });
     },
     refetchOnWindowFocus: false,
     // Read-only background tooltip fetch fails open; DiagnosisPane renders loadError inline.
@@ -137,11 +170,14 @@ export function useDebugAnalysis(executionId) {
   });
 
   const requestMutation = useMutation({
-    mutationFn: () =>
-      axios
-        // The route's contract is an explicit empty object, not a missing body.
-        .post(endpoints.testExecutions.debugAnalysis(executionId), {})
-        .then((res) => res.data),
+    mutationFn: ({ force = false } = {}) => {
+      const url = endpoints.testExecutions.debugAnalysis(executionId);
+      // The route's contract is an explicit empty object, not a missing body.
+      const req = force
+        ? axios.post(url, {}, { params: { force: "true" } })
+        : axios.post(url, {});
+      return req.then((res) => res.data);
+    },
     // A read still on its way (a reopen re-enables the query) was sent before
     // this request; if it landed after, it would overwrite the new status.
     onMutate: () => queryClient.cancelQueries({ queryKey }),
@@ -162,7 +198,10 @@ export function useDebugAnalysis(executionId) {
     analysis,
     isLoading: !!executionId && query.isPending,
     loadError: query.error,
-    request: requestMutation.mutate,
+    refetch: query.refetch,
+    request: () => requestMutation.mutate({ force: false }),
+    rerun: () => requestMutation.mutate({ force: true }),
+    resetRequest: requestMutation.reset,
     isRequesting: requestMutation.isPending,
     requestError: requestMutation.error,
   };

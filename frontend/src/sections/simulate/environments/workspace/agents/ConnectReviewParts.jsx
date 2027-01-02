@@ -48,7 +48,7 @@ export function AgentCard({ agent, version }) {
             ? "solar:phone-linear"
             : "solar:chat-round-line-linear"
         }
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
       />
       <Box minWidth={0} flex={1}>
@@ -99,7 +99,7 @@ export function StatusCard({ status }) {
     >
       <Iconify
         icon={status.busy ? "solar:clock-circle-linear" : status.icon}
-        width={16}
+        width={14}
         sx={{
           color: status.busy ? "text.secondary" : status.tone,
           flexShrink: 0,
@@ -137,7 +137,7 @@ function Section({ title, count, hint, defaultOpen = true, children }) {
       {collapsible && (
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.secondary",
             transform: open ? "rotate(180deg)" : "none",
@@ -226,7 +226,7 @@ export function ToolList({ rows, tools, extras, agent }) {
                   alignItems="center"
                   sx={{ flexShrink: 0, color: match.color }}
                 >
-                  <Iconify icon={match.icon} width={14} />
+                  <Iconify icon={match.icon} width={13} />
                   <Typography sx={{ ...T12, color: "inherit" }}>
                     {match.label}
                   </Typography>
@@ -285,7 +285,7 @@ export function RuleList({ rules, conflicts, agent }) {
             <Stack direction="row" spacing={0.75} sx={{ mt: 0.25 }}>
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
               />
               <Typography sx={{ ...T12, color: "text.secondary" }}>

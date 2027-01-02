@@ -1,71 +1,106 @@
-schema: "connector-manifest/v1#provider"
-app: "google-chat"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: google-chat
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/google-chat/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/google-chat/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+  - user
 auth:
-  kind: "oauth2"
-  help: "Supply a Google Chat OAuth2 access token."
+  kind: oauth2
+  help: Sign in with a Google account.
   oauth2:
-    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth"
-    tokenUrl: "https://oauth2.googleapis.com/token"
+    authorizeUrl: https://accounts.google.com/o/oauth2/v2/auth
+    tokenUrl: https://oauth2.googleapis.com/token
     scopes:
-      - "https://www.googleapis.com/auth/chat.spaces.readonly"
-      - "https://www.googleapis.com/auth/chat.messages"
+      - https://www.googleapis.com/auth/chat.spaces.readonly
+      - https://www.googleapis.com/auth/chat.messages
+      - https://www.googleapis.com/auth/chat.memberships.readonly
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    extraAuthorizeParams:
+      access_type: offline
+      prompt: consent
+    refresh:
+      supported: true
+      rotates: false
+    revocation:
+      url: https://oauth2.googleapis.com/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration:
+      - preregistered
+    clientGroup: google
+    clientSources:
+      - org
+      - platform
   verify:
-    tool: "list_spaces"
+    tool: list_spaces
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://developers.google.com/workspace/chat/api/reference/rest"
-    format: "openapi-3"
-    sha256: "b9af78d45e983f9eed530fd926acb8aff097b847af7c310ad59650abeb805256"
-    licence: "Vendor API specification at googleapis.com"
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/chat/v1/chat-api.json
+    format: google-discovery
+    sha256: 982b95eb999454ed8f7d500df593745a242b723e2e110e47b0b4c31035fe9b63
+    licence: BSD-3-Clause (googleapis/google-api-go-client)
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://developers.google.com/workspace/chat/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://developers.google.com/workspace/chat/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://developers.google.com/workspace/chat/api/reference/rest"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://developers.google.com/workspace/chat/api/reference/rest"
-    fetchedAt: "2026-12-03"
+  - fact: auth.oauth2.authorizeUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.tokenUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.pkce
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.clientAuth
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.extraAuthorizeParams
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.refresh
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.revocation.url
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.scopes
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/chat/v1/chat-api.json
+    fetchedAt: '2026-12-31'
+  - fact: upstream.spec
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/chat/v1/chat-api.json
+    fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+      - connect
+      - list_tools
+      - invoke

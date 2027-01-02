@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: geogridapi
+version: 1.0.0
+name: GeoGridAPI
+description: Google Maps local rank grids for any Google Business Profile, paid per point, no subscription.
+vendor:
+  name: GeoGridAPI
+  domains:
+  - geogridapi.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://geogridapi.io/en/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://geogridapi.io/en/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

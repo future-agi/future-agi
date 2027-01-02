@@ -5,7 +5,7 @@
     {
       "sku": "futureagi.container_hour",
       "unit": "container_hour",
-      "usd_per_unit": 0.156,
+      "usd_per_unit": 0.0072,
       "free_on_failure": false,
       "max_units_per_call": 1000,
       "max_usd_per_call": 5.0
@@ -13,7 +13,7 @@
     {
       "sku": "futureagi.vcpu_second",
       "unit": "second",
-      "usd_per_unit": 0.00001333,
+      "usd_per_unit": 0.00000039,
       "free_on_failure": false,
       "max_units_per_call": 86400,
       "max_usd_per_call": 5.0
@@ -21,13 +21,45 @@
     {
       "sku": "futureagi.ram_gib_second",
       "unit": "second",
-      "usd_per_unit": 0.00000417,
+      "usd_per_unit": 0.00000031,
+      "free_on_failure": false,
+      "max_units_per_call": 86400,
+      "max_usd_per_call": 5.0
+    },
+    {
+      "sku": "futureagi.perf_container_hour",
+      "unit": "container_hour",
+      "usd_per_unit": 0.017,
+      "free_on_failure": false,
+      "max_units_per_call": 1000,
+      "max_usd_per_call": 5.0
+    },
+    {
+      "sku": "futureagi.perf_vcpu_second",
+      "unit": "second",
+      "usd_per_unit": 0.00000125,
+      "free_on_failure": false,
+      "max_units_per_call": 86400,
+      "max_usd_per_call": 5.0
+    },
+    {
+      "sku": "futureagi.perf_ram_gib_second",
+      "unit": "second",
+      "usd_per_unit": 0.00000056,
       "free_on_failure": false,
       "max_units_per_call": 86400,
       "max_usd_per_call": 5.0
     },
     {
       "sku": "futureagi.egress_gb",
+      "unit": "gb",
+      "usd_per_unit": 0.09,
+      "free_on_failure": false,
+      "max_units_per_call": 1000,
+      "max_usd_per_call": 5.0
+    },
+    {
+      "sku": "futureagi.egress_premium_gb",
       "unit": "gb",
       "usd_per_unit": 0.16,
       "free_on_failure": false,

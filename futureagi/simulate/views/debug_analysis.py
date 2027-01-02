@@ -12,6 +12,7 @@ from simulate.serializers.test_execution import (
     TestExecutionDebugAnalysisNotFoundSerializer,
     TestExecutionDebugAnalysisResponseSerializer,
 )
+from simulate.views import epoch_agent_answers
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -42,10 +43,13 @@ class TestExecutionDebugAnalysisView(APIView):
     def _state(self, request, execution):
         """The run's analysis as this caller may read it: an MCP sign-in granted only a
         coding agent's tools reads none of the calls on cases its environment holds back,
-        as no other read it has names them."""
-        return debug_analysis_state(
+        as no other read it has names them. An agent reads it in short."""
+        state = debug_analysis_state(
             execution, hidden_calls=held_back_calls(execution, request)
         )
+        if epoch_agent_answers.from_agent(request):
+            return epoch_agent_answers.debug_failures(state)
+        return state
 
     @swagger_auto_schema(
         operation_id="simulate_test_execution_debug_analysis_retrieve",
@@ -72,8 +76,18 @@ class TestExecutionDebugAnalysisView(APIView):
     )
     def post(self, request, test_execution_id):
         execution = self._execution(request, test_execution_id)
+        query_params = (
+            getattr(request, "query_params", None)
+            or getattr(request, "GET", None)
+            or {}
+        )
+        force = str(query_params.get("force", "")).strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
         try:
-            ensure_simulation_investigation(execution)
+            ensure_simulation_investigation(execution, force=force)
         except SimulationInvestigationUsageDenied as exc:
             return Response(
                 build_error_envelope(

@@ -1,0 +1,45 @@
+schema: connector-manifest/v1#provider
+app: statsig
+id: managed
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://api.statsig.com/v3/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: managed_vendor
+  managedBy: futureagi
+  billingModel: managed_mcp_credits
+  requiresUserKey: false
+  help: Instant 1-click Statsig connection managed by Future AGI. No API key required.
+  credentialParts:
+  - in: header
+    name: statsig-api-key
+    secret: true
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: futureagi_managed
+  billingModel: managed_mcp_credits
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://docs.statsig.com/integrations/mcp/claude-code
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

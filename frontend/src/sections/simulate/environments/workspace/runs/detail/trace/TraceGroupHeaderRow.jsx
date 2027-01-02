@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { memo } from "react";
 import {
   Box,
   Checkbox,
@@ -20,22 +21,27 @@ import {
   TRACE_HEAD_WIDTH,
   callDetailsWidthSx,
   evalGrading,
+  formatBackgroundNoise,
   isBad,
+  metricColWidthSx,
   neutralCheckboxSx,
   pinnedEdgeSx,
   pinnedLeftSx,
+  rowFocusSx,
 } from "./traceTable.constants";
 import { CellSkeleton } from "./traceCells";
 import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
-  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_TOOLTIP_COPY,
+  subGoalTooltipAccessibleLabel,
+} from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
   resolveSubGoalVerdict,
-  subGoalTooltipAccessibleLabel,
-} from "./subGoalTooltip.constants";
+} from "src/api/simulate-environments/subGoals";
 import ScenarioCounts from "../../ScenarioCounts";
 import { humanizeCategoryLabel } from "../../../../benchmarks/benchmarkCopy";
 
@@ -47,6 +53,7 @@ const DESC_KEYS = [
   "subGoals",
   "idealOutcome",
   "conversationBranch",
+  "backgroundNoise",
 ];
 const rowHover = (t) =>
   `linear-gradient(${t.palette.action.hover}, ${t.palette.action.hover})`;
@@ -75,12 +82,12 @@ export function GroupMetricValue({
       })
     : false;
   return (
-    <Stack alignItems="flex-start" spacing={0.25}>
+    <Stack alignItems="flex-end" spacing={0.25}>
       <Stack direction="row" alignItems="center" spacing={0.5}>
         {bad && (
           <Iconify
             icon="solar:danger-triangle-bold"
-            width={13}
+            width={12}
             sx={{ color: "status.danger.solid", flexShrink: 0 }}
           />
         )}
@@ -174,10 +181,9 @@ function groupEvalSummary(
     (item) => item.verdict === SUB_GOAL_VERDICT.FAILED,
   ).length;
   const judgedCount = passedCount + failedCount;
-  const representative =
-    candidates.find(
-      (item) => item.verdict === SUB_GOAL_VERDICT.FAILED && item.reason.trim(),
-    ) ||
+  const representative = candidates.find(
+    (item) => item.verdict === SUB_GOAL_VERDICT.FAILED && item.reason.trim(),
+  ) ||
     candidates.find(
       (item) => item.verdict === SUB_GOAL_VERDICT.PASSED && item.reason.trim(),
     ) ||
@@ -417,10 +423,12 @@ const evalFillSx = {
   py: 1.5,
 };
 
+// Memoised, so ticking a call renders only its own group's row: every prop has
+// to keep its identity between renders.
 // The collapsible group header: chevron + label on the first descriptive
 // column, a per-column aggregate summary on the rest, and a heat-tinted mean
 // score per eval column. Clicking anywhere toggles the group.
-export default function TraceGroupHeaderRow({
+function TraceGroupHeaderRow({
   group,
   collapsed,
   onToggle,
@@ -430,7 +438,10 @@ export default function TraceGroupHeaderRow({
   top = HEAD_ROW_PX,
   loading = false,
   leadingCell = false,
-  checkbox = null,
+  canTick = false,
+  ticked = false,
+  partlyTicked = false,
+  onTick,
   chatRun = false,
   isBenchmark = false,
 }) {
@@ -494,11 +505,23 @@ export default function TraceGroupHeaderRow({
       return `${group.count} outcome${group.count === 1 ? "" : "s"}`;
     if (key === "conversationBranch")
       return `${group.count} branch${group.count === 1 ? "" : "es"}`;
+    if (key === "backgroundNoise") {
+      if (group.rows.length < group.count) return "-";
+      const entries = group.rows.map(formatBackgroundNoise).filter(Boolean);
+      if (entries.length === 0) return "-";
+      const used = entries.filter((entry) => entry.used);
+      if (used.length === 0) return "Quiet line";
+      const labels = [...new Set(used.map((entry) => entry.label))];
+      if (used.length === entries.length && labels.length === 1) {
+        return labels[0];
+      }
+      return `${used.length}/${entries.length} with noise`;
+    }
     return "-";
   };
 
   const numCell = (key, value, suffix = "", metric, aggregation = "Avg") => (
-    <TableCell key={key} sx={numCellSx}>
+    <TableCell key={key} sx={{ ...numCellSx, ...metricColWidthSx(key) }}>
       {value == null && loading ? (
         <CellSkeleton />
       ) : (
@@ -529,7 +552,7 @@ export default function TraceGroupHeaderRow({
             ? "solar:alt-arrow-right-linear"
             : "solar:alt-arrow-down-linear"
         }
-        width={13}
+        width={12}
         sx={{ color: "text.subtitle", flexShrink: 0 }}
       />
       <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
@@ -557,8 +580,23 @@ export default function TraceGroupHeaderRow({
     </Stack>
   );
 
+  const toggle = () => onToggle(group.label);
+  const toggleOnKey = (event) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    // Space would scroll the table.
+    event.preventDefault();
+    toggle();
+  };
+
   return (
-    <TableRow onClick={onToggle}>
+    <TableRow
+      onClick={toggle}
+      tabIndex={0}
+      onKeyDown={toggleOnKey}
+      aria-expanded={!collapsed}
+      sx={rowFocusSx}
+    >
       {/* Keeps the grid aligned under the call rows' checkbox column. */}
       {leadingCell && (
         <TableCell
@@ -574,14 +612,14 @@ export default function TraceGroupHeaderRow({
             textAlign: "center",
           }}
         >
-          {checkbox?.selectable && (
+          {canTick && (
             <Checkbox
               size="small"
-              checked={checkbox.checked}
-              indeterminate={checkbox.indeterminate}
+              checked={ticked}
+              indeterminate={partlyTicked}
               // Ticks the group's calls; folding is the rest of the row's job.
               onClick={(e) => e.stopPropagation()}
-              onChange={checkbox.onChange}
+              onChange={() => onTick(group)}
               inputProps={{ "aria-label": `Select calls in ${displayLabel}` }}
               sx={{ p: 0.25, ...neutralCheckboxSx }}
             />
@@ -684,6 +722,7 @@ export default function TraceGroupHeaderRow({
 TraceGroupHeaderRow.propTypes = {
   group: PropTypes.object,
   collapsed: PropTypes.bool,
+  // Called with the group's label.
   onToggle: PropTypes.func,
   show: PropTypes.func,
   showEvals: PropTypes.bool,
@@ -691,13 +730,14 @@ TraceGroupHeaderRow.propTypes = {
   top: PropTypes.number,
   loading: PropTypes.bool,
   leadingCell: PropTypes.bool,
-  // The group's tick: whether it has calls to tick, and their state.
-  checkbox: PropTypes.shape({
-    selectable: PropTypes.bool,
-    checked: PropTypes.bool,
-    indeterminate: PropTypes.bool,
-    onChange: PropTypes.func,
-  }),
+  // The group's tick: whether it has calls to tick, and their state. `onTick`
+  // is called with the group.
+  canTick: PropTypes.bool,
+  ticked: PropTypes.bool,
+  partlyTicked: PropTypes.bool,
+  onTick: PropTypes.func,
   chatRun: PropTypes.bool,
   isBenchmark: PropTypes.bool,
 };
+
+export default memo(TraceGroupHeaderRow);

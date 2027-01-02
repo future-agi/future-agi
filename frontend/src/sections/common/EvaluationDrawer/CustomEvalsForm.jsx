@@ -30,7 +30,9 @@ import {
 } from "src/utils/utils";
 import ExpandedRulePrompt from "./ExpandedRulePrompt";
 import HeadingAndSubHeading from "../../../components/HeadingAndSubheading/HeadingAndSubheading";
-import { FUTUREAGI_LLM_MODELS, useCases } from "./validation";
+import CategoryButtons from "./CategoryButtons";
+import { FUTUREAGI_LLM_MODELS } from "./validation";
+import { categoryOf } from "src/sections/evals/components/tagUtils";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
@@ -305,37 +307,14 @@ const CustomEvalsFormChild = ({
     }
   };
 
-  const buttonStyles = (isSelected) => {
-    const baseStyle = {
-      px: 1,
-      border: "1px solid",
-      borderRadius: theme.spacing(0.5),
-    };
-    if (isSelected)
-      return {
-        ...baseStyle,
-        color: "primary.main",
-        backgroundColor: "action.hover",
-        px: 1,
-        borderColor: "primary.lighter",
-        "&:hover": {
-          backgroundColor: "action.hover",
-        },
-      };
-    return {
-      ...baseStyle,
-      color: "text.primary",
-      backgroundColor: "transparent",
-      px: 1,
-      borderColor: "divider",
-      "&:hover": {
-        backgroundColor: theme.palette.action.hover,
-      },
-    };
+  const toggleTagCategory = (category) => {
+    // Every tag of the category goes, older spellings too; the others stay.
+    const covered = tags.flatMap((tag, index) =>
+      categoryOf(tag.value) === category ? [index] : [],
+    );
+    if (covered.length) removeTag(covered);
+    else appendTags({ key: category.label, value: category.value });
   };
-
-  const iconColor = (isSelected) =>
-    isSelected ? "primary.main" : "text.primary";
 
   return (
     <React.Fragment>
@@ -397,7 +376,7 @@ const CustomEvalsFormChild = ({
                 borderColor: "action.hover",
               }}
               startIcon={
-                <Iconify width={16}
+                <Iconify width={14}
                   icon="solar:alt-arrow-left-linear"
                   sx={{ marginRight: "-4px",
                     // background:'red',
@@ -882,7 +861,8 @@ const CustomEvalsFormChild = ({
                       },
                       inputProps: {
                         style: {
-                          minHeight: "100%",
+                          // Fill the box minus the textarea's own top and bottom padding, so it never scrolls.
+                          minHeight: "calc(100% - 12px)",
                         },
                       },
                       endAdornment: (
@@ -898,8 +878,8 @@ const CustomEvalsFormChild = ({
                           <Iconify
                             icon={"solar:full-screen-linear"}
                             sx={{
-                              width: "16px",
-                              height: "16px",
+                              width: "14px",
+                              height: "14px",
                             }}
                           />
                         </IconButton>
@@ -1095,7 +1075,7 @@ const CustomEvalsFormChild = ({
                     }}
                     startIcon={
                       <SvgColor
-                        width={20}
+                        width={18}
                         src="/assets/icons/action_buttons/ic_add.svg"
                         sx={{
                           color: "primary.main",
@@ -1273,8 +1253,8 @@ const CustomEvalsFormChild = ({
                         <SvgColor
                           src="/assets/icons/ic_delete.svg"
                           sx={{
-                            height: 20,
-                            width: 20,
+                            height: 18,
+                            width: 18,
                             color: isDisabled
                               ? "text.disabled"
                               : "text.primary",
@@ -1339,48 +1319,11 @@ const CustomEvalsFormChild = ({
                 heading="Tags"
                 subHeading="Add a tag to your evaluation"
               />
-              <Box display="flex" flexWrap="wrap" gap={theme.spacing(1)}>
-                {useCases.map((button, ind) => {
-                  const index = tags.findIndex(
-                    (tag) => tag.value === button.value,
-                  );
-                  const isSelected = index !== -1;
-                  return (
-                    <Button
-                      key={ind}
-                      size="small"
-                      disabled={isViewMode}
-                      onClick={() => {
-                        if (isSelected) {
-                          removeTag(index);
-                        } else {
-                          appendTags({
-                            key: button.title,
-                            value: button.value,
-                          });
-                        }
-                      }}
-                      startIcon={
-                        <SvgColor
-                          width={16}
-                          src={`/assets/icons/evals_use_case/${button.icon}.svg`}
-                          sx={{
-                            color: iconColor(isSelected),
-                          }}
-                        />
-                      }
-                      sx={buttonStyles(isSelected)}
-                    >
-                      <Typography
-                        typography={"s2"}
-                        fontWeight={"fontWeightMedium"}
-                      >
-                        {button.title}
-                      </Typography>
-                    </Button>
-                  );
-                })}
-              </Box>
+              <CategoryButtons
+                tags={tags.map((tag) => tag.value)}
+                onToggle={toggleTagCategory}
+                disabled={isViewMode}
+              />
 
               <Box
                 gap={theme.spacing(2)}

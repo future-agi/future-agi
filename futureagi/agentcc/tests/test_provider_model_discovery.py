@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -50,7 +51,7 @@ class TestAgentccProviderCredentialModelDiscovery:
         )
         safe_session.get.assert_called_once_with(
             "https://models.example.com/v1beta/models",
-            params={"key": "custom-api-key"},
+            headers={"x-goog-api-key": "custom-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -89,7 +90,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             expected,
-            params={"key": "custom-api-key"},
+            headers={"x-goog-api-key": "custom-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -109,7 +110,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         mock_get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -133,7 +134,7 @@ class TestAgentccProviderCredentialModelDiscovery:
 
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
             timeout=(3.05, 15),
         )
 
@@ -163,6 +164,156 @@ class TestAgentccProviderCredentialModelDiscovery:
         assert models == ["gemini-2.5-flash"]
         safe_session.get.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": "google-api-key"},
+            headers={"x-goog-api-key": "google-api-key"},
+            timeout=(3.05, 15),
+        )
+
+    @pytest.mark.parametrize(
+        "bad_key",
+        [
+            "gemini-secret\r\nX-Extra: 1",
+            "gemini-secret\nline2",
+            "gemini-secret\x00tail",
+            "gemini-secret\x1bseq",
+            "gemini-secret\x7fdel",
+            "gemini-secret\ttab",
+            " gemini-secret",
+            "gemini-secret ",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "provider_name,api_format",
+        [
+            ("google", "google"),
+            ("gemini", "gemini"),
+            ("openai", "openai"),
+        ],
+    )
+    def test_invalid_header_api_key_rejected_before_network_call(
+        self, bad_key, provider_name, api_format
+    ):
+        with (
+            patch(
+                "agentcc.views.provider_credential.ensure_public_http_url"
+            ) as mock_validate_url,
+            patch(
+                "agentcc.views.provider_credential.build_ssrf_safe_session"
+            ) as mock_safe_session,
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                AgentccProviderCredentialViewSet()._fetch_models_from_provider(
+                    provider_name,
+                    "https://models.example.com",
+                    bad_key,
+                    api_format,
+                )
+
+        assert str(exc_info.value) == "Invalid credential format."
+        assert "gemini-secret" not in str(exc_info.value)
+        mock_validate_url.assert_not_called()
+        mock_safe_session.assert_not_called()
+        mock_get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "bad_key",
+        [
+            "raw-gemini-marker\r\nX-Extra: 1",
+            "raw-gemini-marker\x00tail",
+            " raw-gemini-marker",
+            "raw-gemini-marker ",
+        ],
+    )
+    def test_fetch_models_refuses_invalid_raw_gemini_key_without_echoing_value(
+        self, bad_key
+    ):
+        request = SimpleNamespace(
+            data={
+                "api_key": bad_key,
+                "base_url": "https://models.example.com",
+                "api_format": "google",
+            }
+        )
+        with (
+            patch(
+                "agentcc.views.provider_credential.ensure_public_http_url"
+            ) as mock_validate_url,
+            patch(
+                "agentcc.views.provider_credential.build_ssrf_safe_session"
+            ) as mock_safe_session,
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
+            patch("agentcc.views.provider_credential.logger") as mock_logger,
+        ):
+            response = AgentccProviderCredentialViewSet().fetch_models(request)
+
+        assert response.status_code == 400
+        assert response.data["message"] == "Invalid credential format."
+        assert "raw-gemini-marker" not in str(response.data)
+        assert "raw-gemini-marker" not in str(mock_logger.mock_calls)
+        mock_validate_url.assert_not_called()
+        mock_safe_session.assert_not_called()
+        mock_get.assert_not_called()
+
+    def test_fetch_models_refuses_invalid_stored_gemini_key_without_echoing_value(
+        self,
+    ):
+        stored_key = "stored-gemini-marker\r\nX-Extra: 1"
+        cred = SimpleNamespace(
+            encrypted_credentials="encrypted-blob",
+            extra_config={},
+            base_url="",
+            api_format="gemini",
+            models_list=[],
+        )
+        qs = Mock()
+        qs.filter.return_value.first.return_value = cred
+        request = SimpleNamespace(
+            organization=SimpleNamespace(id="org-1"),
+            data={"provider_name": "gemini"},
+        )
+        view = AgentccProviderCredentialViewSet()
+        with (
+            patch.object(view, "get_queryset", return_value=qs),
+            patch(
+                "agentcc.views.provider_credential.CredentialManager.decrypt",
+                return_value={"api_key": stored_key},
+            ),
+            patch("agentcc.views.provider_credential.http_requests.get") as mock_get,
+            patch("agentcc.views.provider_credential.logger") as mock_logger,
+        ):
+            response = view.fetch_models(request)
+
+        assert response.status_code == 400
+        assert response.data["message"] == "Invalid credential format."
+        assert "stored-gemini-marker" not in str(response.data)
+        assert "stored-gemini-marker" not in str(mock_logger.mock_calls)
+        mock_get.assert_not_called()
+
+    def test_fetch_models_allows_valid_gemini_key(self):
+        safe_session = Mock()
+        safe_session.get.return_value = _mock_response(
+            {"models": [{"name": "models/gemini-2.5-pro"}]}
+        )
+        request = SimpleNamespace(
+            data={
+                "api_key": "valid-gemini-key",
+                "base_url": "https://models.example.com",
+                "api_format": "google",
+            }
+        )
+        with (
+            patch("agentcc.views.provider_credential.ensure_public_http_url"),
+            patch(
+                "agentcc.views.provider_credential.build_ssrf_safe_session",
+                return_value=safe_session,
+            ),
+        ):
+            response = AgentccProviderCredentialViewSet().fetch_models(request)
+
+        assert response.status_code == 200
+        assert response.data["result"] == {"models": ["gemini-2.5-pro"]}
+        safe_session.get.assert_called_once_with(
+            "https://models.example.com/v1beta/models",
+            headers={"x-goog-api-key": "valid-gemini-key"},
             timeout=(3.05, 15),
         )

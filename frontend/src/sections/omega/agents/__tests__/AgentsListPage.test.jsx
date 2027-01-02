@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 
 import { createHostedAgentsApi } from "../api/hostedAgentsApi";
@@ -60,7 +61,7 @@ describe("Agents list page", () => {
     expect(screen.getByTestId("omega-tab-agents")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Every agent in this workspace, hosted and local, with its environments and the last day of runs.",
+        "The agents of this workspace, with their environments and the last day of runs.",
       ),
     ).toBeInTheDocument();
   });
@@ -162,6 +163,22 @@ describe("Agents list page", () => {
     expect(row.getByText("prod · Failed")).toBeInTheDocument();
     expect(row.getByText("—")).toBeInTheDocument();
     expect(row.getByText("2 h ago")).toBeInTheDocument();
+  });
+
+  it("has no spend column while no agent in the list can report a spend", async () => {
+    renderAgents(<AgentsListPage />, {
+      hosted: fakeHosted({ list: vi.fn(async () => [invoiceReader]) }),
+      local: fakeLocal({ list: vi.fn(async () => []) }),
+    });
+    const row = await screen.findByTestId("agent-row");
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    expect(headers).toEqual(
+      HEADERS.filter((name) => name !== "Estimated spend (24 h)"),
+    );
+    expect(within(row).getAllByRole("cell")).toHaveLength(headers.length);
+    expect(within(row).queryByText("—")).not.toBeInTheDocument();
   });
 
   it("shows the local source chip and environment for research-assistant", async () => {
@@ -325,7 +342,7 @@ describe("Agents list page", () => {
       expect(within(panel).getByText("No agents yet.")).toBeInTheDocument();
       expect(
         within(panel).getByText(
-          "Agents appear here when you deploy a project or run one with Omega.",
+          "Agents appear here when you deploy a project.",
         ),
       ).toBeInTheDocument();
       await user.click(
@@ -334,6 +351,29 @@ describe("Agents list page", () => {
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/dashboard/deployments/new",
       );
+    });
+
+    it("does not invite a first deployment when the hosted list was refused", async () => {
+      renderAgents(<AgentsListPage />, {
+        hosted: fakeHosted({
+          list: vi.fn(async () => {
+            throw new OmegaError({ state: OMEGA_STATE.REFUSED, status: 403 });
+          }),
+        }),
+        local: disconnectedLocal(),
+      });
+      const status = await screen.findByTestId(
+        "source-status-hosted",
+        {},
+        { timeout: 8000 },
+      );
+      expect(
+        within(status).getByRole("button", { name: "Retry hosted agents" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-empty")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "New deployment" }),
+      ).not.toBeInTheDocument();
     });
 
     it("offers Clear filters when a filter matches nothing", async () => {
@@ -424,11 +464,13 @@ describe("Agents list page", () => {
   });
 
   describe("local server not usable", () => {
-    it("asks to connect an Omega server when none is connected", async () => {
+    it("leads to Studio when none is connected", async () => {
       renderAgents(<AgentsListPage />, { local: disconnectedLocal() });
       const status = await screen.findByTestId("source-status-local");
       expect(
-        within(status).getByText("Connect an Omega server to see local agents"),
+        within(status).getByText(
+          "The agents of an Omega server on your computer are shown in Studio",
+        ),
       ).toBeInTheDocument();
       expect(
         within(status).getByRole("link", { name: "Open Studio" }),
@@ -492,6 +534,16 @@ describe("Agents list page", () => {
       );
       expect(within(cards[0]).getByText("Runs (24 h)")).toBeInTheDocument();
       expect(within(cards[0]).getByText("1,240")).toBeInTheDocument();
+    });
+
+    it("has no spend line on the card of an agent that cannot report one", async () => {
+      renderAgents(<AgentsListPage />, {
+        hosted: fakeHosted({ list: vi.fn(async () => [invoiceReader]) }),
+        local: fakeLocal({ list: vi.fn(async () => []) }),
+      });
+      const card = await screen.findByTestId("agent-card");
+      expect(card).toHaveTextContent("Runs (24 h)");
+      expect(card).not.toHaveTextContent(/spend/i);
     });
   });
 });

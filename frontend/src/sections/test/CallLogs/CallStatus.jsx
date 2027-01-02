@@ -42,7 +42,7 @@ const CallStatus = ({ value }) => {
       status={value}
       label={_.capitalize(value)}
       role={state.role}
-      icon={<SvgColor sx={{ width: 14, height: 14 }} src={state.icon} />}
+      icon={<SvgColor sx={{ width: 13, height: 13 }} src={state.icon} />}
     />
   );
 };

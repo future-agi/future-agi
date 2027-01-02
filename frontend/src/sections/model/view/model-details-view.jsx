@@ -24,42 +24,42 @@ const TABS = [
   {
     value: "overview",
     label: "Overview",
-    icon: <Iconify icon="solar:user-id-bold" width={24} />,
+    icon: <Iconify icon="solar:user-id-bold" width={22} />,
   },
   {
     value: "performance",
     label: "Model Performance",
-    icon: <Iconify icon="solar:bill-list-bold" width={24} />,
+    icon: <Iconify icon="solar:bill-list-bold" width={22} />,
   },
   {
     value: "journey",
     label: "Prediction Journey",
-    icon: <Iconify icon="solar:bill-list-bold" width={24} />,
+    icon: <Iconify icon="solar:bill-list-bold" width={22} />,
   },
   {
     value: "alerts",
     label: "Alerts",
-    icon: <Iconify icon="solar:bill-list-bold" width={24} />,
+    icon: <Iconify icon="solar:bill-list-bold" width={22} />,
   },
   {
     value: "dashboards",
     label: "Dashboards",
-    icon: <Iconify icon="solar:bill-list-bold" width={24} />,
+    icon: <Iconify icon="solar:bill-list-bold" width={22} />,
   },
   // {
   //   value: 'customMetrics',
   //   label: 'Custom Metrics',
-  //   icon: <Iconify icon="solar:share-bold" width={24} />,
+  //   icon: <Iconify icon="solar:share-bold" width={22} />,
   // },
   {
     value: "annotate",
     label: "Annotate",
-    icon: <Iconify icon="solar:share-bold" width={24} />,
+    icon: <Iconify icon="solar:share-bold" width={22} />,
   },
   {
     value: "config",
     label: "Config",
-    icon: <Iconify icon="solar:key-linear" width={24} />,
+    icon: <Iconify icon="solar:key-linear" width={22} />,
   },
 ];
 
@@ -83,7 +83,7 @@ export default function ProductDetailsView() {
         <Button
           component={RouterLink}
           href={paths.dashboard.models.root}
-          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
           sx={{ mt: 3 }}
         >
           Back to List

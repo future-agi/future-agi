@@ -1,8 +1,9 @@
 """Which self-hosted setup this process runs in.
 
-A command handed to an operator differs by setup: ``docker compose exec app``
-in Standalone, ``docker compose exec backend`` in Distributed, ``kubectl exec``
-on Helm. The places that print one ask here rather than guessing.
+A command handed to an operator differs by setup. Standalone uses
+``docker compose exec --user 10001 app``, Distributed uses
+``docker compose exec backend``, and Helm uses ``kubectl exec``. The places
+that print one ask here rather than guessing.
 """
 
 import os
@@ -55,4 +56,5 @@ def manage_py_command(command: str, setup: str | None = None) -> str:
             f"-c backend -- python manage.py {command}"
         )
     service = "app" if setup == STANDALONE else "backend"
-    return f"docker compose exec {service} python manage.py {command}"
+    user = "--user 10001 " if service == "app" else ""
+    return f"docker compose exec {user}{service} python manage.py {command}"

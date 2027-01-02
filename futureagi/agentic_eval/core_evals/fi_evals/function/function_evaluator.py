@@ -1,3 +1,4 @@
+import json
 import time
 
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
@@ -83,6 +84,9 @@ class FunctionEvaluator(BaseEvaluator):
         else:
             return self._function_arguments
 
+    def _invoke_operator(self, operator, **kwargs):
+        return operator(**kwargs, **self._function_arguments)
+
     def _evaluate(self, **kwargs) -> EvalResult:
         """
         Run the Function evaluator.
@@ -92,23 +96,33 @@ class FunctionEvaluator(BaseEvaluator):
         # Validate that correct args were passed
         self.validate_args(**kwargs)
         metrics: list[EvalResultMetric] = []
+        eval_metadata: str | None = None
         try:
             # Evaluate the dataset using Function
             operator = operations.get(self._function_name)
             if (operator is None) or (not callable(operator)):
                 raise ValueError(f"Unsupported function: {self._function_name}")
-            eval_response = operator(**kwargs, **self._function_arguments)
+            eval_response = self._invoke_operator(operator, **kwargs)
             result_value = eval_response["result"]
+            response_status = str(eval_response.get("status", "")).strip().lower()
             if result_value is None:
-                reason = eval_response.get("reason", "Unknown error")
-                raise ValueError(
-                    f"Evaluation failed for '{self._function_name}': {reason}"
+                if response_status in {"skipped", "na", "n/a", "not_applicable"}:
+                    explanation = eval_response.get("reason") or "Skipped (N/A)"
+                    failure = None
+                    eval_metadata = json.dumps({"status": "skipped", "skipped": True})
+                else:
+                    reason = eval_response.get("reason", "Unknown error")
+                    raise ValueError(
+                        f"Evaluation failed for '{self._function_name}': {reason}"
+                    )
+            else:
+                metrics.append(
+                    EvalResultMetric(
+                        id=MetricType.PASSED.value, value=float(result_value)
+                    )
                 )
-            metrics.append(
-                EvalResultMetric(id=MetricType.PASSED.value, value=float(result_value))
-            )
-            explanation = eval_response["reason"]
-            failure = self.is_failure(eval_response)
+                explanation = eval_response["reason"]
+                failure = self.is_failure(eval_response)
         except ValueError:
             raise
         except Exception as e:
@@ -126,7 +140,7 @@ class FunctionEvaluator(BaseEvaluator):
             "reason": explanation,
             "runtime": eval_runtime_ms,
             "model": None,
-            "metadata": None,
+            "metadata": eval_metadata,
             "metrics": metrics,
             "failure": failure,
             "datapoint_field_annotations": None,

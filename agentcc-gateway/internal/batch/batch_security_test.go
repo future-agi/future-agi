@@ -198,7 +198,7 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 					return s.Create(ctx, Meta{ID: keyMarker, Owner: "org-SECRET", Status: "processing", CallerKind: callerKindInternal}, reqs, time.Hour)
 				},
 				"Meta":        func() error { _, err := s.Meta(ctx, keyMarker); return err },
-				"Results":     func() error { _, err := s.Results(ctx, keyMarker); return err },
+				"Results":     func() error { _, _, err := s.Results(ctx, keyMarker, 0, 1); return err },
 				"Started":     func() error { _, err := s.Started(ctx, keyMarker); return err },
 				"Requests":    func() error { _, err := s.Requests(ctx, keyMarker); return err },
 				"Claim":       func() error { _, err := s.Claim(ctx, keyMarker, "replica-x", time.Minute); return err },
@@ -212,6 +212,7 @@ func TestRedisStoreFailureErrorsCarryNoContent(t *testing.T) {
 				"SetResult":   func() error { return s.SetResult(ctx, l, 0, res, time.Hour) },
 				"Cancel":      func() error { _, err := s.Cancel(ctx, keyMarker); return err },
 				"Finish":      func() error { return s.Finish(ctx, l, time.Now(), time.Hour) },
+				"List":        func() error { _, err := s.List(ctx, "org-SECRET"); return err },
 			}
 			for name, call := range calls {
 				err := call()
@@ -243,8 +244,8 @@ func TestDecodeErrorsDoNotQuoteTheDocument(t *testing.T) {
 	if _, err := decodeRequests(garbage); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
 		t.Fatalf("decodeRequests error = %v", err)
 	}
-	if _, err := decodeResult(garbage); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
-		t.Fatalf("decodeResult error = %v", err)
+	if err := new(Summary).add([]byte(garbage)); err == nil || strings.Contains(err.Error(), promptMarker) || strings.Contains(err.Error(), resultMarker) {
+		t.Fatalf("Summary.add error = %v", err)
 	}
 }
 

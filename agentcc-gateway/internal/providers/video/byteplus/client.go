@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
 )
@@ -71,7 +73,10 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, nil, transportError(ctx, e)
 	}
 	defer resp.Body.Close()
-	raw, e := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	raw, e := answer.Read(ctx, resp, maxResponseBytes+1)
+	if errors.Is(e, answer.ErrTooManyEntries) {
+		return nil, resp.Header, &video.SchemaError{Field: "response.size", Cause: e}
+	}
 	if e != nil {
 		return nil, resp.Header, transportError(ctx, e)
 	}
@@ -79,10 +84,11 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, resp.Header, &video.SchemaError{Field: "response.size"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.Header, upstreamError(resp, raw, method == http.MethodPost)
+		redacted := []byte(models.RedactSecrets(string(raw), a.cfg.Provider.APIKey))
+		return nil, resp.Header, upstreamError(resp, redacted, method == http.MethodPost)
 	}
 	if out != nil {
-		if e = json.Unmarshal(raw, out); e != nil {
+		if e = answer.Unmarshal(ctx, raw, out); e != nil {
 			return nil, resp.Header, &video.SchemaError{Field: "response", Cause: e}
 		}
 	}

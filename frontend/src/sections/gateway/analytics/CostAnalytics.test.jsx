@@ -33,14 +33,23 @@ describe("Cost group request links", () => {
     ["Billing mode", "billing_mode", "Own key", "byok"],
     ["Application", "application", "checkout & café", "checkout & café"],
     ["Service", "service", "search/API?version=2", "search/API?version=2"],
-    ["API key", "api_key_id", "gw-key-123", "gw-key-123"],
+    ["API key", "api_key_id", "Shop chat", "gw-key-123"],
     ["User", "user_id", "customer/42 & café", "customer/42 & café"],
   ])(
     "opens the exact %s group in the displayed range",
     (label, key, name, expected) => {
       mockUseAnalyticsCost.mockReturnValue({
         isLoading: false,
-        data: { total_cost: "1", breakdown: [{ name, total_cost: "1" }] },
+        data: {
+          total_cost: "1",
+          breakdown: [
+            {
+              name,
+              total_cost: "1",
+              ...(key === "api_key_id" ? { api_key_id: expected } : {}),
+            },
+          ],
+        },
       });
       render(<CostAnalytics start={start} end={end} gatewayId="gw-1" />);
       if (key !== "model")
@@ -49,6 +58,11 @@ describe("Cost group request links", () => {
         name: `View requests for ${name}`,
       });
       expect(link.tagName).toBe("A");
+      // The row of a key has the key's id, any other one its name (in which the
+      // grid escapes an ampersand).
+      expect(link.closest("[row-id]").getAttribute("row-id")).toBe(
+        (key === "api_key_id" ? expected : name).replace("&", "&amp;"),
+      );
       expect(Object.fromEntries(new URL(link.href).searchParams)).toEqual({
         started_after: start,
         started_before: end,
@@ -108,7 +122,7 @@ describe("Cost group request links", () => {
     render(<CostAnalytics start={start} end={end} />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByText(/spent in this range/)).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Updating Cost");
+    expect(screen.getByRole("status")).toHaveTextContent("Updating cost");
   });
 });
 
@@ -119,12 +133,13 @@ describe("CostAnalytics", () => {
   });
 
   it("uses a safer donut configuration and filters out zero-cost slices", () => {
+    const axisLabel = "checkout & café";
     mockUseAnalyticsCost.mockReturnValue({
       isLoading: false,
       data: {
         total_cost: "125.5",
         breakdown: [
-          { name: "gpt-4o", total_cost: "100" },
+          { name: axisLabel, total_cost: "100" },
           { name: "free-model", total_cost: "0" },
           { name: "gpt-4o-mini", total_cost: "25.5" },
         ],
@@ -146,6 +161,23 @@ describe("CostAnalytics", () => {
     expect(donutCall.options.plotOptions.pie.customScale).toBe(0.9);
     expect(donutCall.options.plotOptions.pie.donut.labels.name.show).toBe(
       false,
+    );
+    const payload = "<img src=x onerror=alert(1)> &'<>";
+    const escaped = "&lt;img src=x onerror=alert(1)&gt; &amp;&#039;&lt;&gt;";
+    const barCall = chartSpy.mock.calls
+      .map(([props]) => props)
+      .find((props) => props.type === "bar");
+    expect(barCall.options.xaxis.categories[0]).toBe(axisLabel);
+    expect(barCall.options.yaxis.labels.formatter).toBeUndefined();
+    expect(barCall.options.tooltip.x.formatter(payload)).toBe(escaped);
+    expect(barCall.options.tooltip.y.title.formatter(payload)).toBe(
+      `${escaped}: `,
+    );
+    expect(donutCall.options.legend.formatter(payload)).toBe(
+      "&lt;img src=x onerror=a…",
+    );
+    expect(donutCall.options.tooltip.y.title.formatter(payload)).toBe(
+      `${escaped}: `,
     );
   });
 

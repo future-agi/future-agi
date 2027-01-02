@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
 
 // ResponseFromCanonical converts an OpenAI ChatCompletionResponse back to
@@ -24,39 +25,43 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 
 		var parts []geminiPart
 
-		// Text content → single text part at the front.
-		if len(msg.Content) > 0 {
-			var textStr string
-			if err := json.Unmarshal(msg.Content, &textStr); err == nil && textStr != "" {
-				parts = append(parts, geminiPart{Text: textStr})
+		ex := models.ExtractContentParts(msg.Content)
+
+		// Thought summary part (from ReasoningContent, Groq Reasoning, or extracted thinking blocks).
+		thought := msg.ReasoningContent
+		if thought == "" {
+			thought = msg.Reasoning
+		}
+		if thought == "" {
+			thought = ex.Reasoning
+		}
+		if thought != "" {
+			parts = append(parts, geminiPart{Thought: true, Text: thought})
+		}
+
+		// Visible text part (handles plain string, multipart array content, and refusal fallback).
+		text := ex.Text
+		if text == "" && msg.Refusal != nil && *msg.Refusal != "" {
+			text = *msg.Refusal
+		}
+		if text != "" {
+			parts = append(parts, geminiPart{Text: text})
+		}
+
+		// Preserve inline data URI binary parts from cached multipart chat responses.
+		for _, rawPart := range ex.NonTextParts {
+			if inline := inlineDataFromOpenAIPart(rawPart); inline != nil {
+				parts = append(parts, geminiPart{InlineData: inline})
 			}
 		}
 
 		// tool_calls → functionCall parts (after any text).
-		for _, tc := range msg.ToolCalls {
-			var args json.RawMessage
-			if tc.Function.Arguments != "" {
-				// Validate / re-marshal the arguments so they're proper JSON.
-				var parsed interface{}
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &parsed); err == nil {
-					args, _ = json.Marshal(parsed)
-				} else {
-					args = json.RawMessage(`{}`)
-				}
-			} else {
-				args = json.RawMessage(`{}`)
-			}
-			parts = append(parts, geminiPart{
-				FunctionCall: &geminiFunctionCall{
-					Name: tc.Function.Name,
-					Args: args,
-				},
-			})
+		finish := mapFinishReasonToGemini(choice.FinishReason)
+		for i, tc := range msg.ToolCalls {
+			parts, finish = addCall(parts, finish, i == len(msg.ToolCalls)-1, tc.ID, tc.Function.Name, tc.Function.Arguments)
 		}
-
-		if len(parts) == 0 {
-			// Ensure at least one part so the response is well-formed.
-			parts = append(parts, geminiPart{Text: ""})
+		if len(parts) == 0 && len(msg.ToolCalls) > 0 {
+			parts = nothingLeft(finish)
 		}
 
 		candidate := geminiCandidate{
@@ -64,21 +69,65 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 				Role:  "model",
 				Parts: parts,
 			},
-			FinishReason: mapFinishReasonToGemini(choice.FinishReason),
+			FinishReason: finish,
 		}
 		gr.Candidates = []geminiCandidate{candidate}
 	}
 
 	if resp.Usage != nil {
-		gr.UsageMetadata = &geminiUsageMetadata{
-			PromptTokenCount:     resp.Usage.PromptTokens,
-			CandidatesTokenCount: resp.Usage.CompletionTokens,
-			TotalTokenCount:      resp.Usage.TotalTokens,
-		}
+		gr.UsageMetadata = usageMetadata(resp.Usage)
 	}
 
 	return json.Marshal(gr)
 }
+
+// addCall adds a call to parts in Gemini's form, with its id, so that the client can answer
+// several calls in any order. A call without arguments has empty ones. One whose arguments
+// are no JSON is left out: Google's own SDK runs every call that it gets, whatever the
+// finishReason says, and empty arguments would be ones that the model did not write. The
+// finishReason says then that the answer was cut, or that the call cannot be read. The last
+// call of an answer that ended at its limit is left out too when nothing of its arguments
+// came: they can be what is missing.
+func addCall(parts []geminiPart, finish string, last bool, id, name, arguments string) ([]geminiPart, string) {
+	args := json.RawMessage(strings.TrimSpace(arguments))
+	if len(args) == 0 && last && finish == finishMaxTokens {
+		return parts, finish
+	}
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	if json.Valid(args) {
+		return append(parts, geminiPart{FunctionCall: &geminiFunctionCall{ID: givenID(id), Name: name, Args: args}}), finish
+	}
+	var read translation.CallArguments
+	switch read.Write(arguments); {
+	case finish != finishStop:
+	case read.CutOff():
+		finish = finishMaxTokens
+	default:
+		finish = finishMalformedCall
+	}
+	return parts, finish
+}
+
+// nothingLeft is the parts of an answer that has none: an empty text, as Google sends it.
+// Without a part the chats of Google's SDKs drop the whole turn from their history, the
+// user's question with it. A blocked answer has none, there too.
+func nothingLeft(finish string) []geminiPart {
+	switch finish {
+	case finishStop, finishMaxTokens, finishMalformedCall:
+		return []geminiPart{{}}
+	}
+	return nil
+}
+
+// The finishReasons of an answer that ended by itself, at its limit, or with a call that
+// nobody can read.
+const (
+	finishStop          = "STOP"
+	finishMaxTokens     = "MAX_TOKENS"
+	finishMalformedCall = "MALFORMED_FUNCTION_CALL"
+)
 
 // mapFinishReasonToGemini reverses the OpenAI→Gemini mapping for finish_reason.
 //
@@ -149,5 +198,51 @@ func mapErrorTypeToGeminiStatus(errType string) string {
 		return "INTERNAL"
 	default:
 		return "UNAVAILABLE"
+	}
+}
+
+// inlineDataFromOpenAIPart extracts inline base64 media from an OpenAI
+// image_url (data URI) or input_audio content part so cached multipart chat
+// answers preserve inline media when translated to Gemini format.
+func inlineDataFromOpenAIPart(raw json.RawMessage) *geminiInlineData {
+	var part struct {
+		Type     string `json:"type"`
+		ImageURL *struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+		InputAudio *struct {
+			Data   string `json:"data"`
+			Format string `json:"format"`
+		} `json:"input_audio"`
+	}
+	if json.Unmarshal(raw, &part) != nil {
+		return nil
+	}
+	switch part.Type {
+	case "image_url":
+		if part.ImageURL == nil || !strings.HasPrefix(part.ImageURL.URL, "data:") {
+			return nil
+		}
+		rest := strings.TrimPrefix(part.ImageURL.URL, "data:")
+		meta, data, ok := strings.Cut(rest, ",")
+		if !ok || data == "" || !strings.HasSuffix(meta, ";base64") {
+			return nil
+		}
+		mime := strings.TrimSuffix(meta, ";base64")
+		if mime == "" {
+			mime = "application/octet-stream"
+		}
+		return &geminiInlineData{MimeType: mime, Data: data}
+	case "input_audio":
+		if part.InputAudio == nil || part.InputAudio.Data == "" {
+			return nil
+		}
+		mime := "audio/wav"
+		if f := strings.ToLower(strings.TrimSpace(part.InputAudio.Format)); f != "" {
+			mime = "audio/" + f
+		}
+		return &geminiInlineData{MimeType: mime, Data: part.InputAudio.Data}
+	default:
+		return nil
 	}
 }

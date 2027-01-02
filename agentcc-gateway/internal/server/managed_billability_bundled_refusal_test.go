@@ -69,10 +69,15 @@ func TestManagedBillabilityBundledRefusalSweep(t *testing.T) {
 	// date. Every other listing left out is refused as not available.
 	cat, now := g.srv.handlers.catalog.Load(), g.srv.handlers.catalog.Now()
 	expired := map[string]string{}
+	shutdownHost := g.srv.handlers.deprecationHost(nil, "openrouter")
 	for _, id := range refused {
 		m, _ := cat.Get("openrouter", id)
-		if cat.ServesManaged("openrouter", id) && m.State != catalog.StateBlocked && !m.Servable(now) {
-			expired[id] = m.ExpirationDate
+		if cat.ServesManaged("openrouter", id) && m.State != catalog.StateBlocked {
+			if d, gone := g.srv.handlers.deprecations.ShutDown(shutdownHost, id, now); gone {
+				expired[id] = d.ShutdownDate
+			} else if !m.Servable(now) {
+				expired[id] = m.ExpirationDate
+			}
 		}
 	}
 
@@ -112,7 +117,7 @@ func TestManagedBillabilityBundledRefusalSweep(t *testing.T) {
 		// offers), not merely a synthetic canonical grouping key.
 		g.ledger.SetMicros("org-m", 1_000_000_000)
 		offered := map[string]bool{}
-		for _, r := range buildCatalogAccess(cat, managedOptIn(), 5, time.Now()).Data {
+		for _, r := range buildCatalogAccess(cat, managedOptIn(), 5, time.Now(), g.srv.handlers).Data {
 			if r.Managed || r.ManagedAvailableOnOptIn {
 				if !advertised[r.ID] {
 					t.Errorf("access advertises noncallable ID %s", r.ID)
@@ -155,8 +160,8 @@ func TestManagedBillabilityBundledRefusalSweep(t *testing.T) {
 					r := runManagedOn(t, install, surface, id, stream, managedGatewayOptions{}, nil, false, nil)
 					// Either way nothing is dispatched or held.
 					if date, ok := expired[id]; ok {
-						if r.status != http.StatusGone || !strings.Contains(r.message, "expired on "+date) {
-							t.Errorf("status %d, message %q; want 410 expired on %s", r.status, r.message, date)
+						if r.status != http.StatusGone || (!strings.Contains(r.message, "expired on "+date) && !strings.Contains(r.message, "shut down on "+date)) {
+							t.Errorf("status %d, message %q; want 410 expired/shut down on %s", r.status, r.message, date)
 						}
 					} else if routerbilling.FamilyMember(id) {
 						if r.status != http.StatusForbidden || r.message != catalog.RouterCreditsUnavailable {

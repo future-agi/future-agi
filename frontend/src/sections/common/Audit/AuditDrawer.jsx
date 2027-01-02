@@ -9,16 +9,17 @@ import {
   Button,
   Collapse,
   Divider,
-  Drawer,
   IconButton,
   MenuItem,
   Select,
   Stack,
   Typography,
 } from "@mui/material";
+import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import {
   fetchAllAudit,
   isAuditLogConfigured,
@@ -27,10 +28,16 @@ import {
 import AccessUnavailableAlert from "src/sections/common/Access/AccessUnavailableState";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { toCsv } from "src/sections/common/export/writers";
+import {
+  formatAuditFieldLabel,
+  formatOrgAuditAction,
+} from "src/api/accounts/organizationAuditLogs";
 import { fToNow } from "src/utils/format-time";
+import AuditAccessNotice from "./AuditAccessNotice";
 import {
   actionChoices,
   AUDIT_CSV_COLUMNS,
+  auditAccessDenial,
   auditCsvName,
   auditCsvRows,
   auditParams,
@@ -56,6 +63,18 @@ function downloadCsvFile(data, name) {
   return blob;
 }
 
+// Drops the scope's cached pages, whatever their filters, and ignores reads
+// under way, so a page that loads later is newer than the refusal. A mounted
+// query is reset, not removed, or the panel would keep its old pages. Neither
+// starts a read.
+function dropAuditPages(queryClient, scope) {
+  const cache = queryClient?.getQueryCache();
+  cache?.findAll({ queryKey: ["audit", { scope }] }).forEach((query) => {
+    if (query.getObserversCount() > 0) query.reset();
+    else cache.remove(query);
+  });
+}
+
 function PanelTitle({ title, onClose }) {
   return (
     <Stack direction="row" alignItems="center" spacing={1}>
@@ -64,7 +83,7 @@ function PanelTitle({ title, onClose }) {
       </Typography>
       {onClose ? (
         <IconButton size="small" aria-label="Close audit log" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       ) : null}
     </Stack>
@@ -110,6 +129,18 @@ Filter.propTypes = {
 function EntryRow({ entry }) {
   const [open, setOpen] = useState(false);
   const rows = diffRows(entry);
+  const displaySentence = entry.action_label
+    ? sentenceOf(entry)
+    : `${entry.actor?.name ?? "Someone"} ${formatOrgAuditAction(entry.action).toLowerCase()}`;
+  const normalizedLabel = String(entry.action_label || entry.action || "")
+    .trim()
+    .toLowerCase();
+  const normalizedSummary = String(entry.summary || "")
+    .trim()
+    .toLowerCase();
+  const showSummary =
+    Boolean(normalizedSummary) && normalizedSummary !== normalizedLabel;
+
   return (
     <Box
       sx={{ borderBottom: 1, borderColor: "divider" }}
@@ -119,27 +150,36 @@ function EntryRow({ entry }) {
         role="button"
         tabIndex={0}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        onKeyDown={(e) =>
-          (e.key === "Enter" || e.key === " ") && setOpen((v) => !v)
-        }
+        onClick={() => rows.length > 0 && setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if ((e.key === "Enter" || e.key === " ") && rows.length > 0) {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
         sx={{
           py: 1,
-          px: 0.5,
+          px: 0.75,
+          borderRadius: 0.75,
           cursor: rows.length ? "pointer" : "default",
           display: "flex",
           gap: 1,
           alignItems: "baseline",
+          "&:hover": rows.length ? { bgcolor: "action.hover" } : undefined,
         }}
       >
         <Iconify
-          icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={14}
+          icon={
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={13}
           sx={{ opacity: rows.length ? 0.7 : 0 }}
         />
         <Typography variant="s2" sx={{ flex: 1 }}>
-          <b>{sentenceOf(entry)}</b>
-          {entry.summary ? ` · ${entry.summary}` : ""}
+          <b>{displaySentence}</b>
+          {showSummary ? ` · ${entry.summary}` : ""}
           {entry.scope?.kind === "experiment" && entry.scope?.name
             ? ` · ${entry.scope.name}`
             : ""}
@@ -172,7 +212,7 @@ function EntryRow({ entry }) {
             {rows.map((r) => (
               <React.Fragment key={r.field}>
                 <Typography variant="s3" color="text.secondary">
-                  {r.field}
+                  {formatAuditFieldLabel(r.field)}
                 </Typography>
                 <Typography variant="s2" sx={{ wordBreak: "break-word" }}>
                   {r.before}
@@ -251,7 +291,27 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
       );
     }
   }, [isAuthDenied]);
-  const pages = isAuthDenied ? [] : (data?.pages?.map((p) => p.data) ?? []);
+  // The last license or plan refusal of this scope, from a read or an export.
+  // An outage says nothing about access: only a newer successful read ends it.
+  const queryClient = useContext(QueryClientContext);
+  const [refusal, setRefusal] = useState(null);
+  const readDenial = isError ? auditAccessDenial(error) : null;
+  if (refusal && refusal.scope !== scope) {
+    // Another scope is open: no name of the refused one stays in its filters.
+    setRefusal(null);
+    setFacets({ groups: [], actors: [] });
+    setGroupKey("all");
+    setActor("anyone");
+  } else if (readDenial) {
+    if (refusal?.code !== readDenial) setRefusal({ scope, code: readDenial });
+  } else if (refusal && isSuccess) {
+    setRefusal(null);
+  }
+  const denial = readDenial ?? refusal?.code;
+  useEffect(() => {
+    if (readDenial) dropAuditPages(queryClient, scope);
+  }, [readDenial, queryClient, scope]);
+  const pages = isAuthDenied ? [] : data?.pages?.map((p) => p.data) ?? [];
   const first = pages[0];
   const incomplete = first?.coverage?.complete === false;
   if (
@@ -280,7 +340,16 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
         `Saved ${name} · ${all.length} entries${incomplete ? " · incomplete history" : ""}`,
         { variant: incomplete ? "warning" : "success" },
       );
-    } catch {
+    } catch (exportError) {
+      const code = auditAccessDenial(exportError);
+      if (code) {
+        // The license ended while the log was open. The notice replaces the
+        // history now, and the new read tells whether access is back.
+        dropAuditPages(queryClient, scope);
+        setRefusal({ scope, code });
+        refetch();
+        return;
+      }
       enqueueSnackbar("Couldn't read the audit log. Try again.", {
         variant: "error",
       });
@@ -297,6 +366,37 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
     { key: "anyone", label: "Anyone" },
     ...facets.actors.map((a) => ({ key: a.id, label: a.name })),
   ];
+
+  const readFailure = isError && !readDenial && (
+    <Alert
+      severity="error"
+      sx={{ mt: 2 }}
+      action={
+        <Button
+          color="inherit"
+          size="small"
+          onClick={() => refetch()}
+          disabled={isFetching}
+        >
+          Retry
+        </Button>
+      }
+    >
+      {"Couldn't load the audit log. Try again."}
+    </Alert>
+  );
+
+  if (denial) {
+    return (
+      <Box sx={{ p: 2 }} data-testid="audit-drawer">
+        <PanelTitle title={title} onClose={onClose} />
+        <Box sx={{ mt: 1.5 }}>
+          <AuditAccessNotice code={denial} testIdPrefix="workspace-audit" />
+        </Box>
+        {readFailure}
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -342,7 +442,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
         {/* W4-7 (§9 W3 B integration, M6): the filtered log as CSV. */}
         <Button
           size="small"
-          startIcon={<Iconify icon="solar:download-linear" width={16} />}
+          startIcon={<Iconify icon="solar:download-linear" width={14} />}
           disabled={!first?.total || exporting || isAuthDenied}
           onClick={exportCsv}
           data-testid="audit-export-csv"
@@ -359,24 +459,7 @@ export function AuditLogPanel({ scope, title, enabled = true, onClose }) {
             testId="audit-unavailable"
           />
         )}
-        {isError && (
-          <Alert
-            severity="error"
-            sx={{ mt: 2 }}
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => refetch()}
-                disabled={isFetching}
-              >
-                Retry
-              </Button>
-            }
-          >
-            {"Couldn't load the audit log. Try again."}
-          </Alert>
-        )}
+        {readFailure}
         {isLoading && (
           <Typography
             role="status"
@@ -438,13 +521,20 @@ AuditLogPanel.propTypes = {
 
 export default function AuditDrawer({ open, onClose, scope, title }) {
   return (
-    <Drawer
+    <SideDrawer
       anchor="right"
       open={open}
       onClose={onClose}
       // Above Dataset settings (a modal), which opens it.
       sx={{ zIndex: (t) => t.zIndex.modal + 1 }}
       PaperProps={{ sx: { width: AUDIT_DRAWER_WIDTH, maxWidth: "100vw" } }}
+      // Keep the page visible behind it, like the dataset side drawers.
+      ModalProps={{
+        BackdropProps: {
+          "data-testid": "audit-drawer-backdrop",
+          style: { backgroundColor: "transparent" },
+        },
+      }}
     >
       <AuditLogPanel
         scope={scope}
@@ -452,7 +542,7 @@ export default function AuditDrawer({ open, onClose, scope, title }) {
         enabled={Boolean(open)}
         onClose={onClose}
       />
-    </Drawer>
+    </SideDrawer>
   );
 }
 

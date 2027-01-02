@@ -63,12 +63,19 @@ vi.mock("src/hooks/use-responsive", () => ({
   useResponsive: (query, key) => query === "down" && key === "sm",
 }));
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("../hooks/useAvailableModels", () => ({
   useAvailableModels: () => [],
 }));
 vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: {} }),
+}));
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
@@ -356,7 +363,9 @@ describe("Logs tools on a phone", () => {
       phase = "failed";
       vi.setSystemTime(now + 1000);
       await user.click(screen.getByRole("button", { name: "Refresh" }));
-      await screen.findByText(/Request logs could not be refreshed/);
+      const logsAlert = (
+        await screen.findByText(/Request logs could not be refreshed/)
+      ).closest('[role="alert"]');
       await screen.findByText(/Request volume could not be refreshed/);
       expect(
         within(list).getByRole("button", { name: /gpt-4o/ }),
@@ -366,7 +375,10 @@ describe("Logs tools on a phone", () => {
       ).toBeVisible();
 
       phase = "recovered";
-      await user.click(screen.getByRole("button", { name: "Try again" }));
+      // The logs notice's one retry refreshes both reads.
+      await user.click(
+        within(logsAlert).getByRole("button", { name: "Try again" }),
+      );
       await within(list).findByRole("button", { name: /fresh-model/ });
       expect(
         await screen.findByRole("img", { name: /5 requests, 1 errors/ }),

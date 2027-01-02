@@ -418,6 +418,62 @@ describe("Hub settings shows what you have before any form", () => {
     expect(alert).not.toHaveTextContent("Network Error");
   });
 
+  it.each([
+    ["displayName", "Display name", "The display name has 1 to 60 characters."],
+    ["website", "Website (https)", "The website is an https address."],
+    ["githubLogin", "GitHub login", "A GitHub login has letters and digits."],
+    ["bio", "Bio", "The bio has at most 160 characters."],
+  ])(
+    "puts a refused %s on its field, until it is changed",
+    async (field, label, message) => {
+      serveSettings({ parts: [] });
+      renderAt(<HubSettingsPage />);
+      const profile = await screen.findByTestId("hub-publisher-profile");
+      fireEvent.click(
+        within(profile).getByRole("button", { name: "Edit profile" }),
+      );
+      axios.patch.mockImplementationOnce(() =>
+        Promise.reject({
+          statusCode: 400,
+          error: {
+            code: "OMEGA_HUB_INVALID",
+            message,
+            fix: "Fix the fields named in the message and send it again.",
+          },
+          field,
+        }),
+      );
+      fireEvent.click(
+        within(profile).getByRole("button", { name: "Save profile" }),
+      );
+      const input = within(profile).getByLabelText(label);
+      await waitFor(() => expect(input).toBeInvalid());
+      expect(input).toHaveAccessibleDescription(message);
+      expect(within(profile).queryByRole("alert")).not.toBeInTheDocument();
+      fireEvent.change(input, { target: { value: "Boats" } });
+      await waitFor(() => expect(input).not.toBeInvalid());
+    },
+  );
+
+  it("says that a request for the badge was declined, and leaves the form to ask again", async () => {
+    const asking = { ...ME.publishers[0], verificationRequested: false };
+    serveSettings({
+      me: {
+        ...ME,
+        publishers: [
+          { ...asking, verificationDeclinedAt: "2026-12-24T10:00:00Z" },
+        ],
+      },
+      parts: [],
+    });
+    renderAt(<HubSettingsPage />);
+    const profile = await screen.findByTestId("hub-publisher-profile");
+    expect(profile).toHaveTextContent(
+      /Your request was declined on .*2026.*\. The email says why\. You can ask again\./,
+    );
+    expect(within(profile).getByLabelText("Evidence")).toBeInTheDocument();
+  });
+
   it("says a timed-out profile save was not saved, never the transport text", async () => {
     serveSettings({ parts: [] });
     renderAt(<HubSettingsPage />);
@@ -561,6 +617,23 @@ describe("Hub tokens", () => {
     expect(screen.queryByRole("button", { name: "Create token" })).toBeNull();
     rerender(<TokenSettings publishers={[{ handle: "c-test" }]} />);
     expect(screen.getByRole("button", { name: "Create token" })).toBeEnabled();
+  });
+
+  it("keeps a new token out of session replay", async () => {
+    const token = "hub-example-token";
+    respond([
+      ["get", TOKENS, []],
+      ["post", TOKENS, { name: "laptop", token }],
+    ]);
+    renderAt(<TokenSettings publishers={[{ handle: "future-agi" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    const created = await screen.findByTestId("hub-token-once");
+    expect(within(created).getByText(token)).toBeInTheDocument();
+    expect(
+      within(created)
+        .getByText(token)
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
   });
 
   it("says the token was not created when the registry gives no reason", async () => {

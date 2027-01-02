@@ -24,6 +24,27 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Purge expired private Skills evidence",
     ),
     ScheduleConfig(
+        schedule_id="record-skill-label-consequences",
+        activity_name="record_skill_label_consequences",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Record outcomes of production and protected skill label moves",
+    ),
+    ScheduleConfig(
+        schedule_id="deliver-skills-webhooks",
+        activity_name="deliver_skills_webhooks",
+        interval_seconds=15,
+        queue="tasks_l",
+        description="Deliver due Skills webhook events with backoff",
+    ),
+    ScheduleConfig(
+        schedule_id="purge-skills-webhook-events",
+        activity_name="purge_skills_webhook_events",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Drain settled Skills webhook events past retention",
+    ),
+    ScheduleConfig(
         schedule_id="eval-evaluation",
         activity_name="execute_evaluation",
         interval_seconds=10,
@@ -97,5 +118,26 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=3600,
         queue="default",
         description="Daily annotation digest at user-local morning",
+    ),
+    ScheduleConfig(
+        schedule_id="annotation-export-cleanup",
+        activity_name="cleanup_expired_export_jobs",
+        interval_seconds=36000,  # 10 hours, like delete-unused-compare-folder
+        queue="default",
+        description="Reclaim finished annotation export jobs past retention",
+    ),
+    ScheduleConfig(
+        schedule_id="dataset-import-preview-sweep",
+        activity_name="sweep_stale_import_previews",
+        interval_seconds=3600,  # 1 hour; previews expire after 24 hours
+        queue="default",
+        description="Delete dataset import previews never committed",
+    ),
+    ScheduleConfig(
+        schedule_id="dispatch-experiment-schedules",
+        activity_name="dispatch_experiment_schedules",
+        interval_seconds=60,  # does nothing while no experiment has a schedule
+        queue="tasks_s",
+        description="Start due scheduled experiment runs and send regression alerts",
     ),
 ]

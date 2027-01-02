@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "costar-cre-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "CoStar CRE Intelligence MCP"
 description: "Analyze commercial office, industrial, and retail lease comps and cap rates via CoStar MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.costar.com/products/costar-suite"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.costar.com/products/costar-suite"

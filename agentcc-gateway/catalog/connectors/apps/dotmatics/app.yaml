@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dotmatics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dotmatics"
 description: "Manage small-molecule compound registration, SAR screening data, and notebooks in Dotmatics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.dotmatics.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dotmatics.com/"

@@ -9,6 +9,9 @@
 set -euo pipefail
 
 export STARTUP_DB_MUTATION_MODE="${STARTUP_DB_MUTATION_MODE:-operator}"
+# Standalone holds the API and workers behind /data/.bootstrap-ok, so running
+# both expand and post-rollout upgrade reconciliation during bootstrap is safe.
+export FI_UPGRADE_RECONCILE_PHASE="${FI_UPGRADE_RECONCILE_PHASE:-all}"
 
 attempt_file="${FI_BOOTSTRAP_ATTEMPT_FILE:-/run/futureagi/bootstrap-failures}"
 status_file="${FI_BOOTSTRAP_STATUS_FILE:-/run/futureagi/status.json}"

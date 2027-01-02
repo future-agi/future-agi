@@ -18,9 +18,11 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import LoadingButton from "@mui/lab/LoadingButton";
 import ConfirmRunEvaluations from "../Common/AddEvaluation/ConfirmRunEvaluations";
 import { ShowComponent } from "src/components/show";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 import { camelCaseToTitleCase } from "src/utils/utils";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const CompareEvaluationListPage = ({
   onClose,
@@ -58,7 +60,7 @@ const CompareEvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
@@ -148,7 +150,7 @@ const CompareEvaluationListPage = ({
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   variant="body2"
                   color="text.secondary"
                 >
@@ -158,7 +160,7 @@ const CompareEvaluationListPage = ({
                   sx={{
                     marginLeft: 0,
                     ".MuiFormControlLabel-label": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                     },
                   }}
@@ -212,7 +214,7 @@ const CompareEvaluationListPage = ({
                   .join(", ")}
                 model={eachUserEval?.model}
                 name={eachUserEval?.name}
-                description={eachUserEval?.description}
+                description={displayEvalDescription(eachUserEval)}
                 setSelectedUserEvalList={setSelectedUserEvalList}
                 selectedUserEvalList={selectedUserEvalList}
                 isCompare={true}

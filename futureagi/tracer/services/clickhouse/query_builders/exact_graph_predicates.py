@@ -26,11 +26,14 @@ from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
+    TRACE_ERROR_STATUS_PREDICATE,
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
+    canonicalize_native_trace_tag_filter,
     normalize_filter_op,
     parse_boolean_meta_filter,
+    trace_status_filter_matches_error,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
@@ -85,6 +88,31 @@ class ExactGraphRowPredicatePlan:
     # trace's root. Until ClickHouse merges them, a re-polled root has several
     # live physical versions, and a raw read must count that call once.
     root_contribution: bool = False
+
+
+def match_condition_terms(
+    groups: tuple[tuple[tuple[int, bool], ...], ...],
+    column_prefix: str,
+) -> tuple[str, ...]:
+    """Render ``match_condition_groups`` as one SQL term per AND group.
+
+    A singleton group is ``<prefix><i> = 0|1``; a larger group is the
+    parenthesised OR of its conditions.
+    """
+
+    return tuple(
+        (
+            f"{column_prefix}{group[0][0]} = {1 if group[0][1] else 0}"
+            if len(group) == 1
+            else "("
+            + " OR ".join(
+                f"{column_prefix}{index} = {1 if required else 0}"
+                for index, required in group
+            )
+            + ")"
+        )
+        for group in groups
+    )
 
 
 def _filter_parts(item: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -268,11 +296,11 @@ def _compile_annotation_filter(
         required = parse_boolean_meta_filter(column_id, filter_value, filter_op)
         if annotation_label_ids is not None:
             if not annotation_label_ids:
-                # Completeness across an authoritative empty label set is
-                # vacuously true.  Keep this as a normal graph predicate so
-                # the existing required-match algebra yields all rows for
-                # ``true`` and no rows for ``false`` without touching Score.
-                return [("1 = 1", required, {})]
+                # A project with no active annotation labels has no annotated
+                # rows.  Keep this as a normal graph predicate so the existing
+                # required-match algebra yields no rows for ``true`` and all
+                # rows for ``false`` without touching Score.
+                return [("0 = 1", required, {})]
             requirements: list[tuple[str, bool, dict[str, Any]]] = []
             for label_id in annotation_label_ids:
                 label_params = {
@@ -556,15 +584,15 @@ def _compile_end_user_filter(
         ClickHouseFilterBuilderV2,
     )
 
-    dimension_column = {
-        "user": "user_id",
-        "user_id": "user_id",
-        "user_id_type": "user_id_type",
-    }[column_id]
+    dimension_column = ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS[column_id]
     filter_type = config.get("filter_type") or config.get("filterType") or "text"
     filter_op = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
     filter_value = config.get("filter_value", config.get("filterValue"))
-    if filter_op in {"is_null", "is_not_null"}:
+    null_op = filter_op in {"is_null", "is_not_null"}
+    optional_column = (
+        dimension_column in ClickHouseFilterBuilderV2._ENDUSER_OPTIONAL_COLUMNS
+    )
+    if null_op and not optional_column:
         has_end_user = (
             f"NOT isNull(end_user_id) AND end_user_id != toUUID('{_ZERO_UUID}')"
         )
@@ -583,12 +611,18 @@ def _compile_end_user_filter(
         score_date_scope=False,
         span_date_scope=False,
     )
-    dimension_condition = builder._build_column_condition(  # noqa: SLF001
-        dimension_column,
-        str(filter_type),
-        positive_op,
-        filter_value,
-    )
+    dimension_condition: str | None
+    if null_op:
+        dimension_condition = ClickHouseFilterBuilderV2._enduser_column_present(
+            dimension_column
+        )
+    else:
+        dimension_condition = builder._build_column_condition(  # noqa: SLF001
+            dimension_column,
+            str(filter_type),
+            positive_op,
+            filter_value,
+        )
     if not dimension_condition:
         raise UnsupportedFilterShapeError(
             f"end-user filter {column_id!r} did not produce a predicate"
@@ -614,12 +648,57 @@ def _compile_end_user_filter(
         "AND eu.is_deleted = 0 "
         f"AND ({dimension_condition}) GROUP BY eu.end_user_id))"
     )
+    if null_op:
+        return membership, filter_op == "is_not_null", params
     if filter_op in negative_to_positive:
         # Required=false makes trace mode compute ``max(membership) = 0`` and
         # span mode apply ``membership = 0``.  Negating the row predicate first
         # would admit a trace merely because one sibling had a different user.
         return membership, False, params
     return membership, True, params
+
+
+def _compile_native_trace_tags_filter(
+    *,
+    item: dict[str, Any],
+    project_id: str,
+) -> tuple[str, bool, dict[str, Any]]:
+    """Compile native trace ``tag``/``tags`` against the traces relation."""
+
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    validated_project_id = _validated_uuid(project_id, field="project_id")
+    canonical = canonicalize_native_trace_tag_filter(item)
+    _, _, config = _filter_parts(canonical)
+    filter_type = config.get("filter_type") or config.get("filterType")
+    filter_op = config.get("filter_op") or config.get("filterOp")
+    filter_value = config.get("filter_value", config.get("filterValue"))
+    builder = ClickHouseFilterBuilderV2(
+        table=_OUTER_SOURCE_SENTINEL,
+        project_id=validated_project_id,
+        query_mode=ClickHouseFilterBuilderV2.QUERY_MODE_SPAN,
+        score_date_scope=False,
+        span_date_scope=False,
+    )
+    try:
+        outer_identity, subquery, negate_membership = (
+            builder._build_native_trace_tags_subquery(  # noqa: SLF001
+                str(filter_type) if filter_type is not None else None,
+                str(filter_op) if filter_op is not None else None,
+                filter_value,
+            )
+        )
+    except UnsupportedFilterShapeError:
+        raise
+    except ValueError as exc:
+        raise UnsupportedFilterShapeError(str(exc)) from exc
+    params: dict[str, Any] = {
+        **builder._params,  # noqa: SLF001
+        "project_id": validated_project_id,
+    }
+    return f"{outer_identity} IN {subquery}", not negate_membership, params
 
 
 def compile_exact_graph_row_predicates(
@@ -745,11 +824,26 @@ def compile_exact_graph_row_predicates(
                     else tuple(annotation_label_ids)
                 ),
             )
-        elif not is_raw_attribute and column_id in {"user", "user_id", "user_id_type"}:
+        elif (
+            not is_raw_attribute
+            and column_id in ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS
+        ):
             relation_predicate, required, relation_params = _compile_end_user_filter(
                 column_id=column_id,
                 config=config,
                 project_id=project_id,
+            )
+            relation_requirements = [(relation_predicate, required, relation_params)]
+        elif (
+            not is_raw_attribute
+            and normalized_col_type in {"", "NORMAL", "SYSTEM_METRIC"}
+            and column_id in {"tag", "tags"}
+        ):
+            relation_predicate, required, relation_params = (
+                _compile_native_trace_tags_filter(
+                    item=original_item,
+                    project_id=project_id,
+                )
             )
             relation_requirements = [(relation_predicate, required, relation_params)]
 
@@ -836,6 +930,7 @@ def compile_exact_graph_row_predicates(
             predicate, predicate_params = compile_span_attribute_row_predicate(
                 item,
                 index=filter_index,
+                project_ids=project_id,
             )
             predicate = rewrite_v1_sql_to_v2(predicate)
             builder = None
@@ -877,12 +972,19 @@ def compile_exact_graph_row_predicates(
 
         # The private conversation-root invariant (voice calls) is a root leaf
         # exactly like the root-only system metrics.
+        is_effective_trace_status = (
+            normalized_observe_type == "trace"
+            and builder is not None
+            and normalized_col_type in {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
+            and column_id == "status"
+        )
         if (
             normalized_observe_type == "trace"
             and builder is not None
             and (
                 (
-                    normalized_col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}
+                    normalized_col_type
+                    in {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
                     and _is_root_only_system_metric(builder, column_id)
                 )
                 or is_internal_trace_root_filter(original_item)
@@ -901,6 +1003,21 @@ def compile_exact_graph_row_predicates(
         if duplicate_params:  # pragma: no cover - namespace invariant
             raise AssertionError(f"duplicate graph bind params: {duplicate_params}")
         bound_params.update(predicate_params)
+        if is_effective_trace_status:
+            root_index = len(predicates)
+            error_index = root_index + 1
+            raw_op = config.get("filter_op") or config.get("filterOp")
+            filter_op = str(raw_op) if raw_op is not None else None
+            matches_error = trace_status_filter_matches_error(filter_op, raw_value)
+            predicates.extend((predicate, TRACE_ERROR_STATUS_PREDICATE))
+            output_window_only.extend((structured_attribute, False))
+            required_matches.extend((True, matches_error))
+            if matches_error:
+                match_condition_groups.append(((root_index, True), (error_index, True)))
+            else:
+                match_condition_groups.append(((root_index, True),))
+                match_condition_groups.append(((error_index, False),))
+            continue
         if normalized_observe_type == "trace" and is_internal_trace_root_filter(
             original_item
         ):
@@ -939,4 +1056,8 @@ def compile_exact_graph_row_predicates(
     )
 
 
-__all__ = ["ExactGraphRowPredicatePlan", "compile_exact_graph_row_predicates"]
+__all__ = [
+    "ExactGraphRowPredicatePlan",
+    "compile_exact_graph_row_predicates",
+    "match_condition_terms",
+]

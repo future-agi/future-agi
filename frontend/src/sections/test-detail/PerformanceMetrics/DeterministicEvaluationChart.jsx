@@ -1,3 +1,4 @@
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 import React from "react";
 import PropTypes from "prop-types";
 import ReactApexChart from "react-apexcharts";
@@ -74,7 +75,7 @@ const DeterministicEvaluationChart = ({ title, data }) => {
       enabled: true,
       formatter: (val) => `${val.toFixed(0)}%`,
       style: {
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 600,
       },
     },
@@ -86,8 +87,10 @@ const DeterministicEvaluationChart = ({ title, data }) => {
       },
     },
     tooltip: {
+      ...escapedTooltip,
       theme: isDark ? "dark" : "light",
       y: {
+        ...escapedTooltip.y,
         formatter: (val) => `${val}%`,
       },
     },

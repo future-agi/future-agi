@@ -8,13 +8,28 @@ instead of raw storage errors on the request path. The fake below speaks the min
 
 from __future__ import annotations
 
+import errno
 import io
+import socket
+import ssl
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 from minio.error import S3Error
+from urllib3 import HTTPConnectionPool
+from urllib3.connection import HTTPConnection
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    MaxRetryError,
+    NameResolutionError,
+    NewConnectionError,
+    ProtocolError,
+    ProxyError,
+    ReadTimeoutError,
+    SSLError,
+)
 
 from omega_hub.errors import HubError
 from omega_hub.models import Submission
@@ -76,10 +91,14 @@ class FakeS3:
         )
         self.buckets[bucket]["rules"] = list(config.rules)
 
-    def put_object(self, bucket, key, data, length, retention=None):
+    def put_object(
+        self, bucket, key, data, length, metadata=None, retention=None, part_size=0
+    ):
         if self.put_error is not None:
             raise self.put_error
         self.writes.append(("put_object", key, retention is not None))
+        self.put_metadata = metadata
+        self.put_part_size = part_size
         return SimpleNamespace(version_id="v-new")
 
     def list_objects(self, bucket, prefix, recursive, include_version):
@@ -93,6 +112,72 @@ class FakeS3:
         self.writes.append(("remove_object", key, version_id))
 
 
+class FailingS3(FakeS3):
+    """Raises `error` for the first `failures` checks of the bucket, then answers."""
+
+    def __init__(self, error: Exception, failures: float, **kwargs):
+        super().__init__(**kwargs)
+        self.error = error
+        self.failures = failures
+        self.attempts = 0
+
+    def bucket_exists(self, bucket):
+        self.attempts += 1
+        if self.attempts <= self.failures:
+            raise self.error
+        return super().bucket_exists(bucket)
+
+
+# The errors the storage client raises, chained the way urllib3 chains them. Neither
+# object connects until it is used.
+POOL = HTTPConnectionPool("storage", 9000)
+CONNECTION = HTTPConnection("storage", 9000)
+
+
+def raised_from(error: Exception, cause: Exception) -> Exception:
+    """`error` as `raise error from cause` leaves it."""
+    error.__cause__ = cause
+    return error
+
+
+def exhausted(reason: Exception) -> Exception:
+    """What a request ends with once the client's own retries are used up."""
+    return raised_from(MaxRetryError(POOL, "/omega-hub", reason), reason)
+
+
+def not_connected(cause: OSError) -> Exception:
+    return raised_from(NewConnectionError(CONNECTION, str(cause)), cause)
+
+
+def refused() -> ConnectionRefusedError:
+    return ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
+
+
+def reset() -> ConnectionResetError:
+    return ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+
+
+def read_timeout() -> Exception:
+    return ReadTimeoutError(POOL, "/omega-hub", "Read timed out.")
+
+
+def connect_timeout() -> Exception:
+    return raised_from(
+        ConnectTimeoutError(CONNECTION, "Connection to storage timed out."),
+        TimeoutError("timed out"),
+    )
+
+
+def unresolved() -> Exception:
+    cause = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    return raised_from(NameResolutionError("storage", CONNECTION, cause), cause)
+
+
+def proxy_refused() -> Exception:
+    cause = not_connected(refused())
+    return raised_from(ProxyError("Unable to connect to proxy", cause), cause)
+
+
 def ready_bucket(**overrides):
     rule = SimpleNamespace(rule_id=storage_provision.RAW_LIFECYCLE_RULE_ID)
     return {
@@ -104,6 +189,15 @@ def ready_bucket(**overrides):
 def s3(monkeypatch):
     monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "minio")
     return FakeS3()
+
+
+@pytest.fixture
+def sleeps(monkeypatch):
+    """The pauses reconcile takes, on a clock that only those pauses move."""
+    taken: list[float] = []
+    clock = SimpleNamespace(monotonic=lambda: float(sum(taken)), sleep=taken.append)
+    monkeypatch.setattr(storage_provision, "time", clock)
+    return taken
 
 
 def test_a_fresh_deploy_gets_a_locked_versioned_bucket(s3):
@@ -165,30 +259,16 @@ def test_reconcile_is_bounded_when_storage_does_not_answer(s3, settings):
     assert "did not answer within 0.3 s" in result["problems"][0]
 
 
-def test_bootstrap_waits_for_storage_that_is_still_starting(s3, settings):
+def test_bootstrap_waits_for_storage_that_is_still_starting(s3, settings, sleeps):
     settings.OMEGA_HUB_STORAGE = "object"
-
-    class Starting(FakeS3):
-        refusals = 2
-
-        def bucket_exists(self, bucket):
-            if Starting.refusals:
-                Starting.refusals -= 1
-                raise ConnectionRefusedError(61, "Connection refused")
-            return super().bucket_exists(bucket)
-
-    client = Starting()
-    assert (
-        storage_provision.reconcile(timeout=20, client=client, wait_for_storage=True)[
-            "ready"
-        ]
-        is True
+    refusals = storage_provision.CHECK_ATTEMPTS + 2
+    client = FailingS3(refused(), refusals)
+    result = storage_provision.reconcile(
+        timeout=20, client=client, wait_for_storage=True
     )
+    assert result["ready"] is True
     assert ("make_bucket", True) in client.writes
-    Starting.refusals = 1
-    assert (
-        storage_provision.reconcile(client=Starting())["ready"] is False
-    )  # the operations check does not wait
+    assert sleeps == [2] * refusals
 
 
 def test_reconcile_reports_a_refused_credential(s3, settings):
@@ -268,6 +348,92 @@ def test_the_operations_check_pages_unprovisioned_storage(world, monkeypatch):
     monkeypatch.setattr(storage_provision, "reconcile", lambda **kw: {"ready": True})
     assert ops.check_and_page()["alerts"] == []
     assert "omega_hub_storage_ready 1" in metrics.prometheus()
+
+
+@pytest.fixture
+def check_storage(world, s3, settings, sleeps, monkeypatch):
+    """Run the operations check against a client, recording its pages and warnings."""
+    from unittest.mock import Mock
+
+    settings.OMEGA_HUB_STORAGE = "object"
+    paged = Mock(return_value=True)
+    warned = Mock()
+    monkeypatch.setattr(ops.notify, "ops_alert", paged)
+    monkeypatch.setattr(storage_provision.logger, "warning", warned)
+
+    def run(client):
+        monkeypatch.setattr(
+            "tfc.utils.storage_client.get_storage_client", lambda: client
+        )
+        return ops.check_and_page()
+
+    return SimpleNamespace(run=run, paged=paged, warned=warned)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(refused(), id="refused"),
+        pytest.param(exhausted(not_connected(refused())), id="client-refused"),
+        pytest.param(
+            exhausted(ProtocolError("Connection aborted.", reset())),
+            id="client-reset",
+        ),
+    ],
+)
+def test_the_operations_check_rides_out_storage_that_is_still_starting(
+    check_storage, sleeps, error
+):
+    client = FailingS3(error, 2, buckets=ready_bucket())
+    result = check_storage.run(client)
+    assert result["storage"]["ready"] is True
+    assert result["alerts"] == []
+    assert storage_provision.known_unready() is False
+    check_storage.paged.assert_not_called()
+    check_storage.warned.assert_not_called()
+    assert client.attempts == 3
+    assert sleeps == [2, 2]
+
+
+@pytest.mark.parametrize(
+    "error, attempts",
+    [
+        pytest.param(refused(), 3, id="still-refusing"),
+        pytest.param(exhausted(not_connected(refused())), 3, id="client-refused"),
+        pytest.param(s3_error("AccessDenied", "Access Denied."), 1, id="denied"),
+        pytest.param(TimeoutError("timed out"), 1, id="timed-out"),
+        pytest.param(read_timeout(), 1, id="read-timeout"),
+        pytest.param(connect_timeout(), 1, id="connect-timeout"),
+        pytest.param(exhausted(read_timeout()), 1, id="client-read-timeout"),
+        pytest.param(exhausted(connect_timeout()), 1, id="client-connect-timeout"),
+        pytest.param(exhausted(unresolved()), 1, id="unresolved-name"),
+        pytest.param(
+            exhausted(SSLError(ssl.SSLError(1, "certificate verify failed"))),
+            1,
+            id="tls",
+        ),
+        pytest.param(exhausted(proxy_refused()), 1, id="proxy-refused"),
+        pytest.param(
+            exhausted(not_connected(OSError(errno.EHOSTUNREACH, "No route to host"))),
+            1,
+            id="no-route",
+        ),
+    ],
+)
+def test_the_operations_check_pages_storage_that_stays_down(
+    check_storage, sleeps, error, attempts
+):
+    client = FailingS3(error, float("inf"), buckets=ready_bucket())
+    result = check_storage.run(client)
+    assert result["storage"]["ready"] is False
+    assert [alert["id"] for alert in result["alerts"]] == [
+        "omega_hub_storage_unprovisioned"
+    ]
+    assert storage_provision.known_unready() is True
+    check_storage.paged.assert_called_once_with(result["alerts"][0])
+    check_storage.warned.assert_called_once()
+    assert client.attempts == attempts
+    assert sleeps == [2] * (attempts - 1)
 
 
 @pytest.mark.parametrize(
@@ -472,3 +638,262 @@ def test_the_operator_status_command_resumes_paused_uploads(world):
     call_command("omega_hub_storage", "status", stdout=io.StringIO())
     assert cache.get(storage_provision.STATUS_CACHE_KEY) is True
     assert storage_provision.known_unready() is False
+
+
+def test_reconcile_warns_once_per_cooldown_and_resets_after_recovery(
+    s3, settings, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from django.core.cache import cache
+
+    cache.clear()
+    settings.OMEGA_HUB_STORAGE = "object"
+    settings.OMEGA_HUB_BUCKET = "omega-hub"
+    s3.buckets = ready_bucket(lock=False)
+    warn = Mock()
+    err = Mock()
+    monkeypatch.setattr(storage_provision.logger, "warning", warn)
+    monkeypatch.setattr(storage_provision.logger, "error", err)
+
+    first = storage_provision.reconcile(client=s3)
+    second = storage_provision.reconcile(client=s3)
+    assert first["ready"] is False
+    assert second["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 1
+    assert warn.call_args.args == ("omega_hub_storage_not_ready",)
+    assert warn.call_args.kwargs["bucket"] == "omega-hub"
+
+    settings.OMEGA_HUB_BUCKET = "omega-hub-eu"
+    s3.buckets["omega-hub-eu"] = {"lock": False, "versioning": True, "rules": []}
+    other = storage_provision.reconcile(client=s3)
+    assert other["ready"] is False
+    assert warn.call_count == 2
+
+    settings.OMEGA_HUB_BUCKET = "omega-hub"
+    s3.buckets = ready_bucket()
+    recovered = storage_provision.reconcile(client=s3)
+    assert recovered["ready"] is True
+
+    s3.buckets = ready_bucket(lock=False)
+    regressed = storage_provision.reconcile(client=s3)
+    assert regressed["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 3
+
+
+def test_reconcile_still_warns_when_cache_is_unreachable(s3, settings, monkeypatch):
+    from unittest.mock import Mock
+
+    from django.core.cache import cache
+
+    settings.OMEGA_HUB_STORAGE = "object"
+    s3.buckets = ready_bucket(lock=False)
+
+    def down(*args, **kwargs):
+        raise ConnectionError("cache is down")
+
+    warn = Mock()
+    err = Mock()
+    monkeypatch.setattr(cache, "add", down)
+    monkeypatch.setattr(storage_provision.logger, "warning", warn)
+    monkeypatch.setattr(storage_provision.logger, "error", err)
+
+    result = storage_provision.reconcile(client=s3)
+    assert result["ready"] is False
+    assert err.call_count == 0
+    assert warn.call_count == 1
+
+
+def test_post_migrate_skips_when_hub_profile_is_disabled(s3, settings, monkeypatch):
+    settings.OMEGA_HUB_STORAGE = "object"
+    settings.OMEGA_HUB_COMPOSE_PROFILES = ""
+    settings.TESTING = False
+    monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", lambda: s3)
+    out = io.StringIO()
+    assert (
+        storage_provision.provision_after_migrate(sender=None, stdout=out, verbosity=1)
+        is None
+    )
+    assert s3.writes == []
+    assert out.getvalue() == ""
+
+
+class BundledS3(FakeS3):
+    """The object store bundled in the Standalone image (VersityGW, posix): no bucket lifecycle
+    (NotImplemented); versioning only when started with a versioning directory; object lock may be
+    added to a bucket whose versioning is on."""
+
+    def __init__(self, *, versioning_dir: bool = True, **kwargs):
+        super().__init__(**kwargs)
+        self.versioning_dir = versioning_dir
+
+    def make_bucket(self, bucket, object_lock=False):
+        self.writes.append(("make_bucket", object_lock))
+        self.buckets[bucket] = {
+            "lock": object_lock,
+            "versioning": object_lock and self.versioning_dir,
+            "rules": [],
+        }
+
+    def set_bucket_versioning(self, bucket, config):
+        if not self.versioning_dir:
+            raise s3_error("VersioningNotConfigured")
+        super().set_bucket_versioning(bucket, config)
+
+    def get_bucket_lifecycle(self, bucket):
+        raise s3_error(
+            "NotImplemented",
+            "A header you provided implies functionality that is not implemented",
+        )
+
+    def set_bucket_lifecycle(self, bucket, config):
+        raise s3_error("NotImplemented")
+
+    def set_object_lock_config(self, bucket, config):
+        if not self.buckets[bucket]["versioning"]:
+            raise s3_error("InvalidBucketState")
+        self.writes.append(("set_object_lock_config", config.mode))
+        self.buckets[bucket]["lock"] = True
+
+
+@pytest.fixture
+def bundled(monkeypatch, settings):
+    settings.OMEGA_HUB_STORAGE = "object"
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "s3")
+    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", True)
+    return BundledS3()
+
+
+def test_the_bundled_store_is_ready_without_lifecycle_and_the_app_runs_the_rule(
+    bundled,
+):
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is True, result
+    assert result["versioning"] is True
+    assert result["objectLock"] is True
+    assert result["rawRetention"] == storage_provision.RETENTION_APP
+    assert bundled.writes == [("make_bucket", True)]
+
+
+def test_a_migrated_bucket_on_the_bundled_store_gets_versioning_and_object_lock(
+    bundled,
+):
+    # The object store migration creates buckets plainly: no versioning, no lock.
+    bucket = storage_provision.conf.bucket()
+    bundled.buckets = {bucket: {"lock": False, "versioning": False, "rules": []}}
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is True, result
+    assert bundled.writes == [
+        ("set_bucket_versioning", "Enabled"),
+        ("set_object_lock_config", None),
+    ]
+
+
+def test_the_bundled_store_without_versioning_is_not_ready(bundled):
+    # Started without --versioning-dir: the bucket has a lock but versioning cannot be turned on.
+    bundled.versioning_dir = False
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is False
+    assert "VersioningNotConfigured" in result["problems"][0]
+    status = storage_provision.status(bundled, storage_provision.conf.bucket())
+    assert status["ready"] is False
+    assert "versioning is not enabled" in status["problems"]
+
+
+def test_an_external_store_without_lifecycle_stays_not_ready(bundled, monkeypatch):
+    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", False)
+    bucket = storage_provision.conf.bucket()
+    bundled.buckets = {bucket: ready_bucket()["omega-hub"]}
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is False
+    assert result["problems"][0].startswith("NotImplemented")
+
+
+def test_an_external_bucket_without_object_lock_is_still_refused(s3):
+    # Only the bundled store gets object lock added to an existing bucket.
+    s3.buckets = ready_bucket(lock=False)
+    s3.set_object_lock_config = lambda *args, **kwargs: s3.writes.append(
+        ("set_object_lock_config",)
+    )
+    with pytest.raises(
+        storage_provision.StorageNotProvisioned, match="without object lock"
+    ):
+        storage_provision.provision(s3, "omega-hub")
+    assert s3.writes == []
+
+
+def version(key, version_id, written, *, latest=False, marker=False):
+    return SimpleNamespace(
+        object_name=key,
+        version_id=version_id,
+        last_modified=written,
+        is_latest="true" if latest else "false",
+        is_delete_marker=marker,
+    )
+
+
+def test_the_raw_sweep_expires_versions_noncurrent_for_a_day(bundled):
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    hours = lambda n: now - timedelta(hours=n)  # noqa: E731
+    bundled.buckets = {"omega-hub": {"lock": True, "versioning": True, "rules": []}}
+    bundled.objects = [
+        # raw/a: v1 noncurrent since v2 was written 72 h ago (expires); v2 noncurrent for 1 h.
+        version("raw/a", "a3", hours(1), latest=True),
+        version("raw/a", "a1", hours(120)),
+        version("raw/a", "a2", hours(72)),
+        # raw/b: erased 48 h ago (a delete marker): its last version expires, the marker stays.
+        version("raw/b", "b-marker", hours(48), latest=True, marker=True),
+        version("raw/b", "b1", hours(96)),
+        # raw/c: current only.
+        version("raw/c", "c1", hours(500), latest=True),
+        # Bundles are never swept.
+        version("bundles/x", "x1", hours(500)),
+    ]
+    store = SimpleNamespace(client=bundled, bucket="omega-hub")
+
+    dry = storage_provision.sweep_raw_versions(store, now=now, dry_run=True)
+    assert dry == {"applies": True, "expired": 2, "failed": 0}
+    assert not any(write[0] == "remove_object" for write in bundled.writes)
+
+    result = storage_provision.sweep_raw_versions(store, now=now)
+    assert result == {"applies": True, "expired": 2, "failed": 0}
+    assert sorted(w for w in bundled.writes if w[0] == "remove_object") == [
+        ("remove_object", "raw/a", "a1"),
+        ("remove_object", "raw/b", "b1"),
+    ]
+
+
+def test_the_raw_sweep_is_a_no_op_where_the_bucket_has_lifecycle(s3):
+    s3.buckets = ready_bucket()
+    s3.objects = [
+        version("raw/a", "a2", datetime(2026, 12, 1, tzinfo=UTC), latest=True),
+        version("raw/a", "a1", datetime(2026, 11, 1, tzinfo=UTC)),
+    ]
+    store = SimpleNamespace(client=s3, bucket="omega-hub")
+    assert storage_provision.sweep_raw_versions(store)["applies"] is False
+    assert s3.writes == []
+
+
+def test_a_locked_bundle_put_carries_a_checksum_header(s3, monkeypatch):
+    # S3 (and the bundled VersityGW) refuse an object lock put without Content-MD5 or a checksum.
+    import base64
+    import hashlib
+
+    monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", lambda: s3)
+    store = storage.ObjectStore("omega-hub")
+    store.put("bundles/a.tgz", io.BytesIO(b"bundle"))
+    assert ("put_object", "bundles/a.tgz", True) in s3.writes
+    assert s3.put_metadata == {
+        "x-amz-checksum-sha256": base64.b64encode(
+            hashlib.sha256(b"bundle").digest()
+        ).decode()
+    }
+    # One PUT, so the checksum covers the whole object, even above the client's part size.
+    big = b"b" * (storage.SINGLE_PUT_MIN_PART + 1)
+    store.put("bundles/big.tgz", io.BytesIO(big))
+    assert s3.put_part_size == len(big)
+    store.put("raw/a.zip", io.BytesIO(b"raw"))
+    assert s3.put_metadata is None
+    assert s3.put_part_size == 0

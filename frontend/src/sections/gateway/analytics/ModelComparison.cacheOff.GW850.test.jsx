@@ -31,21 +31,10 @@ const cacheColumn = () =>
   grid.props.columnDefs.find((column) => column.field === "cache_hit_rate");
 
 describe("GW850-004 Models cache-off placement", () => {
-  it("shows the exact note below the filters and directly above the grid without hover, retaining the tooltip", () => {
+  it("keeps the cache-off note in the column tooltip only: the page's KPI strip already says it", () => {
     render(<ModelComparison cacheOff />);
     expect(cacheColumn().headerTooltip).toBe(CACHE_OFF_NOTE);
-    const note = screen.getByText(CACHE_OFF_NOTE);
-    expect(note).toBeVisible();
-    expect(note.textContent).toBe(CACHE_OFF_NOTE);
-    // The provider explainer sits between the filters and the cache note.
-    const providerNote = note.previousElementSibling;
-    expect(providerNote).toHaveTextContent(/^Provider shows the most common/);
-    expect(providerNote.previousElementSibling).toBe(
-      screen.getByRole("search"),
-    );
-    expect(note.nextElementSibling).toContainElement(
-      screen.getByTestId("ag-grid"),
-    );
+    expect(screen.queryByText(CACHE_OFF_NOTE)).not.toBeInTheDocument();
   });
 
   it("shows neither the note nor the cache-off tooltip while caching is on", () => {

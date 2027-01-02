@@ -79,6 +79,51 @@ describe("useAgentPlaygroundStore", () => {
       expect(nodes[0].data.node_template_id).toBe("tpl-1");
     });
 
+    it("keeps a string response port when only the output format is JSON", () => {
+      const responseSchema = {
+        type: "object",
+        properties: { answer: { type: "string" } },
+      };
+
+      const result = useAgentPlaygroundStore
+        .getState()
+        .addOptimisticNode(
+          NODE_TYPES.LLM_PROMPT,
+          null,
+          null,
+          "tpl-1",
+          "json_prompt",
+          {
+            outputFormat: "json",
+            modelConfig: { responseSchema },
+          },
+        );
+
+      // The node runs as text (response format "text"), and the engine
+      // validates the output against this schema, so it must stay a string.
+      const { nodes } = useAgentPlaygroundStore.getState();
+      expect(nodes[0].data.ports[0].data_schema).toEqual({ type: "string" });
+      expect(result.ports[0].data_schema).toEqual({ type: "string" });
+    });
+
+    it("gives an HTTP step a response port with an empty schema for server template typing", () => {
+      const result = useAgentPlaygroundStore
+        .getState()
+        .addOptimisticNode(NODE_TYPES.HTTP_REQUEST, null, null, "tpl-http");
+
+      // The server types the HTTP step's response port from its node template (#17911).
+      expect(result.ports).toHaveLength(1);
+      expect(result.ports[0]).toMatchObject({
+        key: "response",
+        display_name: "response_1",
+        direction: "output",
+      });
+      expect(result.ports[0].data_schema).toEqual({});
+      const { nodes } = useAgentPlaygroundStore.getState();
+      const [apiNode] = buildVersionPayload(nodes, []).nodes;
+      expect(apiNode.ports[0].data_schema).toEqual({});
+    });
+
     it("is blocked during workflow run", () => {
       useWorkflowRunStore.setState({ isRunning: true });
       const result = useAgentPlaygroundStore
@@ -160,12 +205,68 @@ describe("useAgentPlaygroundStore", () => {
         const [apiNode] = buildVersionPayload([node], []).nodes;
 
         expect(apiNode.prompt_template.response_format).toBe("json");
+        expect(apiNode.prompt_template.output_format).toBe("string");
         expect(apiNode.ports).toHaveLength(1);
         expect(apiNode.ports[0]).toMatchObject({
           key: "response",
           display_name: "response_1",
           data_schema: { type: "object" },
         });
+      });
+    });
+
+    describe("response port of an API node", () => {
+      // The palette adds the node with no name, position or config.
+      function addApiNode() {
+        return useAgentPlaygroundStore
+          .getState()
+          .addOptimisticNode(
+            NODE_TYPES.HTTP_REQUEST,
+            undefined,
+            undefined,
+            "tpl-http",
+          );
+      }
+
+      it("leaves the port schema open for the response object", () => {
+        const result = addApiNode();
+
+        const [node] = useAgentPlaygroundStore.getState().nodes;
+        expect(node.data.ports).toHaveLength(1);
+        expect(node.data.ports[0]).toMatchObject({
+          key: "response",
+          display_name: "response_1",
+          direction: "output",
+        });
+        // toMatchObject would accept any schema for {}.
+        expect(node.data.ports[0].data_schema).toEqual({});
+        // useAddNodeOptimistic sends these ports when it creates the node.
+        expect(result.ports[0].data_schema).toEqual({});
+      });
+
+      it("sends the open port schema in the version payload", () => {
+        addApiNode();
+
+        const { nodes } = useAgentPlaygroundStore.getState();
+        const [apiNode] = buildVersionPayload(nodes, []).nodes;
+        expect(apiNode.node_template_id).toBe("tpl-http");
+        expect(apiNode.ports).toHaveLength(1);
+        expect(apiNode.ports[0]).toMatchObject({
+          key: "response",
+          display_name: "response_1",
+        });
+        expect(apiNode.ports[0].data_schema).toEqual({});
+      });
+
+      it("keeps a string port on a prompt added after it", () => {
+        addApiNode();
+        useAgentPlaygroundStore
+          .getState()
+          .addOptimisticNode(NODE_TYPES.LLM_PROMPT);
+
+        const [, prompt] = useAgentPlaygroundStore.getState().nodes;
+        expect(prompt.data.ports[0].display_name).toBe("response_2");
+        expect(prompt.data.ports[0].data_schema).toEqual({ type: "string" });
       });
     });
   });
@@ -422,6 +523,127 @@ describe("useAgentPlaygroundStore", () => {
         false,
       );
     });
+
+    it("queues overlapping callers and confirms every pending edit", async () => {
+      const order = [];
+      const cancelA = vi.fn();
+      const cancelB = vi.fn();
+      const promiseA = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            order.push("confirmA");
+            resolve(true);
+          },
+          "First prompt message",
+          () => {
+            cancelA();
+            resolve(false);
+          },
+        );
+      });
+      const promiseB = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            order.push("confirmB");
+            resolve(true);
+          },
+          "Second prompt message",
+          () => {
+            cancelB();
+            resolve(false);
+          },
+        );
+      });
+
+      const dialog = useAgentPlaygroundStore.getState().draftConfirmDialog;
+      expect(dialog.open).toBe(true);
+      expect(dialog.message).toBe("First prompt message");
+
+      useAgentPlaygroundStore.getState().confirmDraftDialog();
+
+      await expect(Promise.all([promiseA, promiseB])).resolves.toEqual([
+        true,
+        true,
+      ]);
+      expect(order).toEqual(["confirmA", "confirmB"]);
+      expect(cancelA).not.toHaveBeenCalled();
+      expect(cancelB).not.toHaveBeenCalled();
+      expect(useAgentPlaygroundStore.getState().draftConfirmDialog.open).toBe(
+        false,
+      );
+      expect(
+        useAgentPlaygroundStore.getState().draftConfirmDialog.pending,
+      ).toEqual([]);
+    });
+
+    it("cancels every overlapping caller so all pending edits restore and settle", async () => {
+      const order = [];
+      const confirmA = vi.fn();
+      const confirmB = vi.fn();
+      const promiseA = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            confirmA();
+            resolve(true);
+          },
+          "Discard unsaved edits?",
+          () => {
+            order.push("cancelA");
+            resolve(false);
+          },
+        );
+      });
+      const promiseB = new Promise((resolve) => {
+        useAgentPlaygroundStore.getState().openDraftConfirmDialog(
+          () => {
+            confirmB();
+            resolve(true);
+          },
+          null,
+          () => {
+            order.push("cancelB");
+            resolve(false);
+          },
+        );
+      });
+
+      useAgentPlaygroundStore.getState().closeDraftConfirmDialog();
+
+      await expect(Promise.all([promiseA, promiseB])).resolves.toEqual([
+        false,
+        false,
+      ]);
+      expect(order).toEqual(["cancelA", "cancelB"]);
+      expect(confirmA).not.toHaveBeenCalled();
+      expect(confirmB).not.toHaveBeenCalled();
+      expect(useAgentPlaygroundStore.getState().draftConfirmDialog.open).toBe(
+        false,
+      );
+    });
+
+    it("starts fresh on sequential reuse and settles remaining callers if one throws", () => {
+      const firstConfirm = vi.fn(() => {
+        throw new Error("boom");
+      });
+      const secondConfirm = vi.fn();
+      const laterConfirm = vi.fn();
+
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(firstConfirm);
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(secondConfirm);
+
+      expect(() =>
+        useAgentPlaygroundStore.getState().confirmDraftDialog(),
+      ).toThrow("boom");
+      expect(firstConfirm).toHaveBeenCalledOnce();
+      expect(secondConfirm).toHaveBeenCalledOnce();
+
+      useAgentPlaygroundStore.getState().openDraftConfirmDialog(laterConfirm);
+      useAgentPlaygroundStore.getState().confirmDraftDialog();
+
+      expect(laterConfirm).toHaveBeenCalledOnce();
+      expect(firstConfirm).toHaveBeenCalledOnce();
+      expect(secondConfirm).toHaveBeenCalledOnce();
+    });
   });
 
   describe("loadVersion", () => {
@@ -431,6 +653,7 @@ describe("useAgentPlaygroundStore", () => {
           {
             id: "n1",
             type: "atomic",
+            node_template_name: "llm_prompt",
             name: "Prompt 1",
             config: { model: "gpt-4", messages: [] },
             position: { x: 50, y: 100 },

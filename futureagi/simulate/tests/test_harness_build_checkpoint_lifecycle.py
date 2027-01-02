@@ -100,12 +100,14 @@ def _stub_job(
         run_test_id=None,
         test_execution_id=None,
         environment_version_id=None,
+        schema_version="futureagi.harness-job.v1",
         state=state,
         current_stage=stage,
         scenario_count=scenario_count,
         completed_count=0,
         failed_count=0,
         current_attempt_number=current_attempt_number,
+        credentials_revoked_through=0,
         cancel_requested_at=cancel_requested_at,
         cancel_reason=cancel_reason,
         cancel_confirmed_at=None,
@@ -382,7 +384,9 @@ class TestStopCheckpointOrderAndStage:
         order: list[str] = []
         saved_calls: list[dict] = []
 
-        def fake_request_cancellation(j, reason):
+        def fake_request_cancellation(j, reason, *, unless=None):
+            # A Stop of the job is never outdated by an attempt.
+            assert unless is None
             order.append("request_cancellation")
             j.current_stage = HostedHarnessJob.State.CLEANING_UP
             j.state = HostedHarnessJob.State.CLEANING_UP
@@ -738,6 +742,74 @@ class TestParkBuildForInputLifecycle:
         assert result is canceled_in_lock
         assert result.state == HostedHarnessJob.State.CLEANING_UP
         assert uploaded and removed == uploaded
+
+    @pytest.mark.parametrize(
+        ("key", "removed_with_it"),
+        [
+            ("{root}/{org}/{job}/old.tar.gz", True),
+            ("{root}/{org}/{other}/old.tar.gz", False),
+            ("{root}/{other}/{job}/old.tar.gz", False),
+            ("harness-authoring/{org}/{job}/old.tar.gz", False),
+            ("{root}/{org}/{job}/../{other}/old.tar.gz", False),
+        ],
+    )
+    @pytest.mark.parametrize("step", ["park", "partial_save", "start_over"])
+    def test_a_replaced_checkpoint_is_removed_only_when_stored_for_this_job(
+        self, step, key, removed_with_it
+    ):
+        from simulate.services.harness_build_retry import _prepare_resume_metadata
+
+        job = _stub_job(state=HostedHarnessJob.State.RUNNING)
+        old_key = key.format(
+            root=cp.CHECKPOINT_KEY_ROOT,
+            org=job.organization_id,
+            job=job.id,
+            other=uuid.uuid4(),
+        )
+        job.payload["metadata"][cp.BUILD_CHECKPOINT_KEY] = {
+            "object_key": old_key,
+            "rounds": 1,
+            "attempt_number": 1,
+        }
+        archive = _make_tar_gz({"./contract.json": '{"a": 1}'})
+        removed: list[str] = []
+
+        with (
+            patch.object(
+                HostedHarnessJob, "no_workspace_objects", _mock_job_manager(job)
+            ),
+            patch.object(HostedHarnessConversation, "no_workspace_objects"),
+            patch(
+                "simulate.services.harness_build_checkpoint.transaction.atomic",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "simulate.services.harness_build_checkpoint.transaction.on_commit",
+                side_effect=lambda fn: fn(),
+            ),
+            patch("simulate.services.harness_versioning.archives.put_archive"),
+            patch(
+                "simulate.services.harness_releases._remove",
+                side_effect=removed.append,
+            ),
+        ):
+            if step == "park":
+                parked = cp.park_build_for_input(
+                    job, archive, self._input_request("world"), attempt_number=2
+                )
+                assert parked.state == HostedHarnessJob.State.PARKED
+            elif step == "partial_save":
+                assert cp.save_partial_failure_checkpoint(
+                    job, archive, failed_stage="queued", attempt_number=2
+                )
+            else:
+                payload, orphan = _prepare_resume_metadata(
+                    job, point="start", start_over=True
+                )
+                assert cp.BUILD_CHECKPOINT_KEY not in payload["metadata"]
+                removed.extend([orphan] if orphan else [])
+
+        assert removed == ([old_key] if removed_with_it else [])
 
     def test_park_upload_error_falls_back_to_start_without_raising(self):
         job = _stub_job(state=HostedHarnessJob.State.RUNNING)
@@ -1484,7 +1556,8 @@ class TestPerStageLaunchCommands:
             ),
             patch("simulate.services.hosted_harness_gateway._validate_egress_domains"),
             patch(
-                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains"
+                "simulate.services.hosted_harness_gateway._validate_resolved_egress_domains",
+                side_effect=lambda domains, **_kw: set(domains),
             ),
             patch(
                 "simulate.services.hosted_harness_gateway._plan_observability_export",
@@ -1558,17 +1631,20 @@ class TestPerStageLaunchCommands:
                 "simulate.services.harness_design_review.approved_seed_key",
                 return_value="",
             ),
-            patch("simulate.services.hosted_harness_gateway.ensure_launch_not_stopped"),
+            patch(
+                "simulate.services.hosted_harness_gateway.claim_dispatch",
+                return_value=True,
+            ),
             patch(
                 "simulate.services.hosted_harness_gateway._store_entrypoint_command_id"
             ),
             patch(
-                "simulate.services.hosted_harness_gateway._mark_running_after_submission",
+                "simulate.services.hosted_harness_gateway._claim_stands_after_submission",
                 return_value=True,
             ),
             patch(
-                "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-                side_effect=lambda _j, _a, _u, resume_stage=None: captured[
+                "simulate.services.hosted_harness_gateway._resume_follow_up",
+                side_effect=lambda _a, _u, resume_stage=None: captured[
                     "ask_build"
                 ].append(resume_stage),
             ),
@@ -1855,6 +1931,10 @@ class TestStaleCancelGuardAndSerializeJob:
             ),
             patch(
                 "simulate.services.harness_versioning.read.versioning_flags",
+                return_value={},
+            ),
+            patch(
+                "simulate.services.harness_versioning.upgrade_state.backfill_state",
                 return_value={},
             ),
         ):

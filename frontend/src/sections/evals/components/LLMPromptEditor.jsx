@@ -17,7 +17,9 @@ import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import axios, { endpoints } from "src/utils/axios";
+import EvalModelParams from "./EvalModelParams";
 import { getThrottledMessage } from "src/utils/errorUtils";
+import { judgeModelSupportsParams } from "../utils/judgeModelParams";
 import MessageEditor from "./MessageEditor";
 
 const TEMPLATE_FORMATS = [
@@ -57,6 +59,11 @@ const LLMPromptEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
+  modelParams,
+  onModelParamsChange,
+  reasoningEffort,
+  onReasoningEffortChange,
 }) => {
   const { enqueueSnackbar } = useSnackbar();
   const [aiOpen, setAiOpen] = useState(false);
@@ -179,7 +186,7 @@ const LLMPromptEditor = ({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Generating messages...
             </Typography>
@@ -189,8 +196,8 @@ const LLMPromptEditor = ({
             <SvgColor
               src="/assets/icons/navbar/ic_falcon_ai.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 color: "primary.main",
                 mr: 1,
                 flexShrink: 0,
@@ -209,7 +216,7 @@ const LLMPromptEditor = ({
                 }
                 if (e.key === "Escape") handleClose();
               }}
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             />
             <IconButton
               size="small"
@@ -218,7 +225,7 @@ const LLMPromptEditor = ({
             >
               <Iconify
                 icon="solar:round-arrow-up-linear"
-                width={20}
+                width={18}
                 sx={{
                   color: aiPrompt.trim() ? "primary.main" : "text.disabled",
                 }}
@@ -230,7 +237,7 @@ const LLMPromptEditor = ({
             variant="body2"
             sx={{
               flex: 1,
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.secondary",
               fontStyle: "italic",
             }}
@@ -275,7 +282,7 @@ const LLMPromptEditor = ({
           <IconButton size="small" onClick={handleClose}>
             <Iconify
               icon="solar:close-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
           </IconButton>
@@ -298,7 +305,7 @@ const LLMPromptEditor = ({
               if (e.key === "Escape") handleClose();
             }}
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               borderTop: "1px solid",
               borderColor: "divider",
               pt: 0.75,
@@ -361,7 +368,7 @@ const LLMPromptEditor = ({
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
           </ButtonBase>
@@ -387,7 +394,7 @@ const LLMPromptEditor = ({
               >
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     fontFamily: "monospace",
                     width: 40,
@@ -403,14 +410,14 @@ const LLMPromptEditor = ({
                 <Box>
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "12px", fontWeight: 600 }}
+                    sx={{ fontSize: "11px", fontWeight: 600 }}
                   >
                     {fmt.label}
                   </Typography>
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     {fmt.description}
                   </Typography>
@@ -427,6 +434,22 @@ const LLMPromptEditor = ({
         templateFormat={templateFormat}
         model={model}
         onModelChange={onModelChange}
+        reasoningEffort={
+          reasoningEffort !== undefined
+            ? reasoningEffort
+            : modelParams?.reasoning_effort ?? null
+        }
+        onReasoningEffortChange={
+          onReasoningEffortChange ||
+          (onModelParamsChange
+            ? (nextLevel) => {
+                const next = { ...(modelParams || {}) };
+                if (nextLevel) next.reasoning_effort = nextLevel;
+                else delete next.reasoning_effort;
+                onModelParamsChange(Object.keys(next).length ? next : null);
+              }
+            : undefined)
+        }
         datasetColumns={datasetColumns}
         datasetJsonSchemas={datasetJsonSchemas}
         disabled={disabled}
@@ -434,9 +457,22 @@ const LLMPromptEditor = ({
         openModelMenuSignal={openModelMenuSignal}
         outputType={outputType}
         choiceCount={choiceCount}
+        excludeModels={excludeModels}
         aiBar={aiOpen ? aiBar : null}
         onFalconClick={() => setAiOpen(true)}
         aiOpen={aiOpen}
+        modelParamsSlot={
+          // Built-in and decision judges run with fixed settings, so the
+          // control is only offered where it takes effect.
+          onModelParamsChange && judgeModelSupportsParams(model) ? (
+            <EvalModelParams
+              model={model}
+              value={modelParams}
+              onChange={onModelParamsChange}
+              disabled={modelSelectorDisabled ?? disabled}
+            />
+          ) : null
+        }
       />
     </Box>
   );
@@ -449,11 +485,16 @@ LLMPromptEditor.propTypes = {
   onTemplateFormatChange: PropTypes.func,
   model: PropTypes.string,
   onModelChange: PropTypes.func,
+  modelParams: PropTypes.object,
+  onModelParamsChange: PropTypes.func,
+  reasoningEffort: PropTypes.string,
+  onReasoningEffortChange: PropTypes.func,
   disabled: PropTypes.bool,
   modelSelectorDisabled: PropTypes.bool,
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default LLMPromptEditor;

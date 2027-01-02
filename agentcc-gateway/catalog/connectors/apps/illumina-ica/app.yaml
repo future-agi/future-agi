@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "illumina-ica"
-version: "1.0.0"
+version: "1.0.1"
 name: "Illumina Connected Analytics"
 description: "Process NovaSeq sequencing runs, DRAGEN pipelines, and genomic cohorts in Illumina ICA."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.ica.illumina.com/reference/r-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.ica.illumina.com/reference/r-api"

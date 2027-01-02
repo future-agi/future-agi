@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
@@ -17,6 +18,7 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.views.separate_evals import _get_accessible_eval_template
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.error_codes import get_error_message
 
 
 def _make_org_and_workspaces() -> tuple[Organization, Workspace, Workspace]:
@@ -354,34 +356,63 @@ def test_template_detail_and_versions_hide_other_workspace_template(suffix):
     assert own_resp.status_code == status.HTTP_200_OK
 
 
-@pytest.mark.django_db
-def test_trace_eval_view_hides_other_organization_template(monkeypatch):
-    from model_hub.views.separate_evals import TraceEvalView
-    from tracer.models.trace import Trace
-
-    trace_id = str(uuid.uuid4())
-    # The trace resolves, so only the template lookup can answer 404.
-    monkeypatch.setattr(
-        Trace.objects,
-        "get",
-        lambda **_kw: SimpleNamespace(
-            id=trace_id, input={"input": "Synthetic content"}, output={}
-        ),
+def _make_code_template(org: Organization, workspace: Workspace, name: str):
+    return EvalTemplate.no_workspace_objects.create(
+        name=name,
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="code",
+        config={
+            "code": "def evaluate(**kwargs): return True",
+            "output": "Pass/Fail",
+            "eval_type_id": "CustomCodeEval",
+            "required_keys": ["output"],
+        },
+        visible_ui=True,
     )
+
+
+@pytest.mark.django_db
+def test_eval_playground_run_hides_other_organization_template():
     org, default_ws, _ = _make_org_and_workspaces()
     other_org, other_default_ws, _ = _make_org_and_workspaces()
     member = _make_user(
         org, OrganizationRoles.MEMBER, default_ws, OrganizationRoles.WORKSPACE_MEMBER
     )
-    foreign_tpl = _make_template(other_org, other_default_ws, name="trace-foreign")
-
-    request = SimpleNamespace(
-        data={"trace_id": trace_id, "model": "turing_large"},
-        user=member,
-        organization=org,
-        workspace=default_ws,
+    own_tpl = _make_code_template(org, default_ws, "playground-own-org")
+    foreign_tpl = _make_code_template(
+        other_org, other_default_ws, "playground-foreign-org"
     )
-    response = TraceEvalView().post(request, foreign_tpl.id)
+    missing = get_error_message("MISSING_EVAL_TEMPLATE")
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert "Eval template not found" in str(response.data)
+    def _run(client, template):
+        return client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(template.id),
+                "model": "",
+                "mapping": {"output": "Synthetic content"},
+                "config": {"params": {}},
+            },
+            format="json",
+        )
+
+    client = _client_for(member, default_ws)
+    try:
+        with patch(
+            "model_hub.views.separate_evals.run_eval_func",
+            return_value={"output": {"output": "Passed", "reason": "ok"}},
+        ) as run:
+            foreign_resp = _run(client, foreign_tpl)
+            assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
+            assert missing in str(foreign_resp.data)
+            run.assert_not_called()
+
+            # Control: the same request on the caller's own template gets past
+            # the template lookup, so the refusal above comes from the scope.
+            own_resp = _run(client, own_tpl)
+            assert missing not in str(own_resp.data)
+            run.assert_called_once()
+    finally:
+        client.stop_workspace_injection()

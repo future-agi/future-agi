@@ -1,0 +1,45 @@
+# Hand-curated REST tool overlay for serper/managed (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://serper.dev/playground.
+schema: connector-gen/rest-overlay/v1
+server: https://google.serper.dev
+serverSource: https://serper.dev/playground
+tools:
+  - name: search_google_web
+    title: "Search Google Web via Serper"
+    description: "Retrieve structured organic Google SERP results, knowledge graph, and People Also Ask."
+    operation: { method: POST, path: "/search" }
+    body:
+      fields: ["q", "num", "gl"]
+      required: ["q"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: search_google_news
+    title: "Search Google News via Serper"
+    description: "Query structured Google News articles via Serper POST /news."
+    operation: { method: POST, path: "/news" }
+    body:
+      fields: ["q", "num"]
+      required: ["q"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: search_google_scholar
+    title: "Search Google Scholar via Serper"
+    description: "Search academic papers and citation counts via Serper POST /scholar."
+    operation: { method: POST, path: "/scholar" }
+    body:
+      fields: ["q", "num"]
+      required: ["q"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: search_google_places
+    title: "Search Google Places via Serper"
+    description: "Query local business listings and ratings via Serper POST /places."
+    operation: { method: POST, path: "/places" }
+    body:
+      fields: ["q"]
+      required: ["q"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

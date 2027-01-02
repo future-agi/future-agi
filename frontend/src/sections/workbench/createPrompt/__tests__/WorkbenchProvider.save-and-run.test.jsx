@@ -1,11 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderWithRouter } from "src/utils/test-utils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderWithRouter,
+  userEvent,
+} from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import logger from "src/utils/logger";
 import { usePromptWorkbenchContext } from "../WorkbenchContext";
 import WorkbenchProvider from "../WorkbenchProvider";
+import VariableValuesInline from "../Playground/VariableValuesInline";
 
 const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
@@ -73,9 +80,15 @@ let sockets;
 function Capture() {
   context = usePromptWorkbenchContext();
   navigate = useNavigate();
-  return null;
+  return context.variableData.word ? (
+    <VariableValuesInline
+      names={["word", "who"]}
+      variableData={context.variableData}
+      setVariableData={context.setVariableData}
+    />
+  ) : null;
 }
-async function mount(isDraft = true) {
+async function mount(isDraft = true, overrides = {}) {
   axios.get.mockResolvedValue({
     data: {
       name: "Prompt",
@@ -83,6 +96,7 @@ async function mount(isDraft = true) {
       is_draft: isDraft,
       prompt_config: [config],
       output: ["previous output"],
+      ...overrides,
     },
   });
   const client = new QueryClient({
@@ -151,6 +165,8 @@ async function completeRun(socket) {
 describe("Unit: Workbench save-before-run", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    // Lets Testing Library see the fake clock, so awaiting user-event can finish.
+    vi.stubGlobal("jest", { advanceTimersByTime: vi.advanceTimersByTime });
     vi.clearAllMocks();
     mocks.streamUrl = "ws://test/ws/prompt-stream/";
     sockets = [];
@@ -170,6 +186,270 @@ describe("Unit: Workbench save-before-run", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  describe("inline prompt variables", () => {
+    const original = { word: ["old", "next"], who: ["first", "last"] };
+    const edited = { word: ["hello", "next"], who: ["world", "last"] };
+    const created = { data: { result: [savedVersion("v2", true)] } };
+
+    async function openVariables(isDraft = false) {
+      axios.post.mockReset();
+      const view = await mount(isDraft, {
+        variable_names: original,
+        prompt_config: [
+          {
+            ...config,
+            messages: [
+              {
+                role: "user",
+                content: [{ type: "text", text: "Say {{word}} to {{who}}" }],
+              },
+            ],
+          },
+        ],
+      });
+      return {
+        word: view.getByLabelText("Value of word"),
+        who: view.getByLabelText("Value of who"),
+        unmount: view.unmount,
+      };
+    }
+
+    async function advance(ms) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    const expectFirstEdit = () => {
+      const [, body] = axios.post.mock.calls[0];
+      expect(body.new_prompts[0].variable_names).toEqual({
+        ...original,
+        word: edited.word,
+      });
+    };
+
+    it.each(["before", "after"])(
+      "saves both pastes when creation finishes %s the second timer",
+      async (timing) => {
+        const { word, who } = await openVariables();
+        const draft = deferred();
+        axios.post.mockReturnValueOnce(draft.promise).mockResolvedValue({});
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        await user.click(word);
+        word.select();
+        await user.paste("hello");
+        await user.tab();
+        await advance(350);
+        expect(who).toHaveFocus();
+        who.select();
+        await user.paste("world");
+        expect(axios.post).toHaveBeenCalledTimes(1);
+        expect(axios.post.mock.calls[0][0]).toMatch(/add-new-draft\/$/);
+        expectFirstEdit();
+
+        if (timing === "after") await advance(700);
+        await act(async () => draft.resolve(created));
+        await advance(6000);
+        expect(word).toHaveValue("hello");
+        expect(who).toHaveValue("world");
+        expect(context.variableData).toEqual(edited);
+        expect(axios.post).toHaveBeenCalledTimes(2);
+        expect(axios.post).toHaveBeenLastCalledWith(
+          "/prompts/prompt-1/run_template/",
+          expect.objectContaining({
+            version: "v2",
+            is_run: false,
+            variable_names: edited,
+          }),
+        );
+        await startRun();
+        expect(sentVersions()).toEqual(["v2"]);
+        expect(axios.post).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(["blur", "Enter"])(
+      "commits one edit on %s without duplicating it on blur or timeout",
+      async (trigger) => {
+        const { word } = await openVariables();
+        axios.post.mockResolvedValue(created);
+        fireEvent.change(word, { target: { value: "hello" } });
+        expect(axios.post).not.toHaveBeenCalled();
+        if (trigger === "Enter") {
+          fireEvent.keyDown(word, { key: "Enter" });
+        } else {
+          fireEvent.blur(word);
+        }
+        await advance(0);
+        expectFirstEdit();
+        fireEvent.blur(word);
+        await advance(1500);
+        expect(axios.post).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("waits for the focused edit and its new draft on Run", async () => {
+      const { word, who } = await openVariables();
+      const draft = deferred();
+      const save = deferred();
+      axios.post
+        .mockReturnValueOnce(draft.promise)
+        .mockReturnValueOnce(save.promise);
+      fireEvent.change(word, { target: { value: "hello" } });
+      fireEvent.blur(word);
+      await advance(0);
+      fireEvent.change(who, { target: { value: "world" } });
+      const { run } = await startRun();
+      expect(sockets).toHaveLength(0);
+      await act(async () => draft.resolve(created));
+      await advance(0);
+      expect(axios.post.mock.calls[1][1]).toMatchObject({
+        version: "v2",
+        is_run: false,
+        variable_names: edited,
+      });
+      expect(sockets).toHaveLength(0);
+      await act(async () => {
+        save.resolve({});
+        await run;
+      });
+      expect(sentVersions()).toEqual(["v2"]);
+    });
+
+    it("saves a paste during autosave before the HTTP run", async () => {
+      const { word, who } = await openVariables(true);
+      mocks.streamUrl = null;
+      const save = deferred();
+      axios.post.mockReturnValueOnce(save.promise).mockResolvedValue({});
+      axios.get.mockResolvedValue({
+        data: {
+          result: {
+            status: "completed",
+            executions_result: { output: ["hello world"] },
+          },
+        },
+      });
+      fireEvent.change(word, { target: { value: "hello" } });
+      fireEvent.blur(word);
+      await advance(500);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      const { run } = await startRun(0);
+      fireEvent.change(who, { target: { value: "world" } });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        save.resolve({});
+        await run;
+      });
+      await advance(0);
+      expect(axios.post.mock.calls.map(([, body]) => body)).toMatchObject([
+        { is_run: false, variable_names: { ...original, word: edited.word } },
+        { is_run: false, version: "v1", variable_names: edited },
+        { is_run: "prompt", version: "v1", variable_names: edited },
+      ]);
+    });
+
+    it("keeps a key typed before the row's autosave renders", async () => {
+      const { word } = await openVariables(true);
+      axios.post.mockResolvedValue({});
+      fireEvent.change(word, { target: { value: "hello" } });
+      // Batch the next key with the timer so React has yet to render the save.
+      act(() => {
+        vi.advanceTimersByTime(700);
+        fireEvent.change(word, { target: { value: "hello!" } });
+      });
+      expect(context.variableData.word).toEqual(edited.word);
+      expect(word).toHaveValue("hello!");
+
+      await advance(1500);
+      const saved = axios.post.mock.calls.map(([, req]) => req.variable_names);
+      expect(saved).toEqual([
+        { ...original, word: edited.word },
+        { ...original, word: ["hello!", "next"] },
+      ]);
+    });
+
+    it("lets a drawer edit replace a pending inline edit", async () => {
+      const { word } = await openVariables(true);
+      axios.post.mockResolvedValue({});
+      fireEvent.change(word, { target: { value: "pending" } });
+      act(() => context.setVariableData(edited));
+      expect(word).toHaveValue("hello");
+
+      await advance(1500);
+      expect(context.variableData).toEqual(edited);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post.mock.calls[0][1].variable_names).toEqual(edited);
+    });
+
+    it("merges timers that fire together before the next render", async () => {
+      const { word, who } = await openVariables(true);
+      axios.post.mockResolvedValue({});
+      fireEvent.change(word, { target: { value: "hello" } });
+      fireEvent.change(who, { target: { value: "world" } });
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      await advance(500);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.post.mock.calls[0][1].variable_names).toEqual(edited);
+    });
+
+    it.each([true, false])(
+      "flushes a focused edit once on unmount (existing draft: %s)",
+      async (isDraft) => {
+        const { word, unmount } = await openVariables(isDraft);
+        axios.post.mockResolvedValue(created);
+        fireEvent.change(word, { target: { value: "hello" } });
+        unmount();
+        await advance(1500);
+        expect(axios.post).toHaveBeenCalledTimes(1);
+        const [, body] = axios.post.mock.calls[0];
+        const saved = isDraft ? body : body.new_prompts[0];
+        expect(saved.variable_names).toEqual({
+          ...original,
+          word: edited.word,
+        });
+      },
+    );
+
+    it("saves to the pending draft after unmount", async () => {
+      const { word, who, unmount } = await openVariables();
+      const draft = deferred();
+      axios.post.mockReturnValueOnce(draft.promise).mockResolvedValue({});
+      fireEvent.change(word, { target: { value: "hello" } });
+      fireEvent.blur(word);
+      await advance(0);
+      fireEvent.change(who, { target: { value: "world" } });
+      unmount();
+      await act(async () => draft.resolve(created));
+      await advance(1500);
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(axios.post.mock.calls[1][1]).toMatchObject({
+        version: "v2",
+        is_run: false,
+        variable_names: edited,
+      });
+      expect(sockets).toHaveLength(0);
+    });
+
+    it("retries failed creation before running", async () => {
+      const { word } = await openVariables();
+      axios.post.mockRejectedValueOnce(new Error("Save unavailable"));
+      fireEvent.change(word, { target: { value: "hello" } });
+      fireEvent.blur(word);
+      await advance(0);
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(context.selectedVersions[0].version).toBe("v1");
+      axios.post.mockResolvedValueOnce(created);
+      const { run } = await startRun();
+      await advance(0);
+      await run;
+      expectFirstEdit();
+      expect(axios.post.mock.calls[1][1]).toEqual(axios.post.mock.calls[0][1]);
+      expect(sentVersions()).toEqual(["v2"]);
+    });
   });
 
   it.each([0, undefined])(
@@ -385,6 +665,41 @@ describe("Unit: Workbench save-before-run", () => {
     expect(sentVersions()).toEqual(["v1"]);
   });
 
+  it("keeps the run's session between its rows, so Stop always names it", async () => {
+    await mount(false);
+    await startRun(0);
+    sentVersions();
+    const receive = (message) =>
+      act(async () => {
+        sockets[0].onmessage({
+          data: JSON.stringify({
+            type: "run_prompt",
+            version: "v1",
+            session_uuid: "session-1",
+            num_results: 3,
+            ...message,
+          }),
+        });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    // Before the server answers there is no session, and never a null one.
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+
+    await receive({ streaming_status: "started", result_index: 0 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "completed", result_index: 0 });
+    // Row 1 of 3 is done; the run is not.
+    expect(context.promptGeneratingStatus).toEqual([true]);
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+
+    await receive({ streaming_status: "started", result_index: 1 });
+    await receive({ streaming_status: "completed", result_index: 1 });
+    expect(context.getStreamingIds(["v1"])).toEqual(["session-1"]);
+    await receive({ streaming_status: "all_completed" });
+    expect(context.promptGeneratingStatus).toEqual([false]);
+    expect(context.getStreamingIds(["v1"])).toEqual([]);
+  });
+
   it("Stop on one column during Run all clears every column's spinner", async () => {
     await mount();
     act(() => context.applyCompare([savedVersion("v2", true)]));
@@ -538,6 +853,35 @@ describe("Unit: Workbench save-before-run", () => {
       expect(sentVersions()).toEqual(["v1"]);
     },
   );
+
+  it("runs the stored version over HTTP when the socket is unavailable", async () => {
+    await mount(false);
+    mocks.streamUrl = null;
+    axios.post.mockResolvedValue({});
+    axios.get.mockResolvedValue({
+      data: {
+        result: {
+          status: "completed",
+          executions_result: { output: ["new answer"] },
+        },
+      },
+    });
+    await act(async () => {
+      await context.saveAndRun(0);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(axios.post).toHaveBeenCalledTimes(1);
+    const [url, payload] = axios.post.mock.calls[0];
+    expect(url).toBe("/prompts/prompt-1/run_template/");
+    expect(payload).toMatchObject({ version: "v1", is_run: "prompt" });
+    // Sending the configuration of a committed version would run a new draft.
+    expect(payload).not.toHaveProperty("prompt_config");
+    expect(axios.get).toHaveBeenLastCalledWith(
+      "/prompts/prompt-1/get-run-status/",
+      { params: { template_version: "v1" } },
+    );
+    expect(context.results[0].output[0].text).toBe("new answer");
+  });
 
   it.each([true, false])(
     "does not dispatch or overwrite the newly navigated prompt (save succeeds: %s)",

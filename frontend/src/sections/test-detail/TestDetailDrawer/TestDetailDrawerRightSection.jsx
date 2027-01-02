@@ -267,7 +267,7 @@ const TestDetailDrawerRightSection = ({
                   },
                 }}
                 startIcon={
-                  <SvgColor width={20} src="/assets/icons/ic_compare.svg" />
+                  <SvgColor width={18} src="/assets/icons/ic_compare.svg" />
                 }
                 onClick={() => setCompareReplay(true)}
               >

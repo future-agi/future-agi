@@ -1,5 +1,5 @@
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
-import { Box, Stack, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Box, Typography, useMediaQuery, useTheme } from "@mui/material";
 import React, {
   lazy,
   Suspense,
@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import PropTypes from "prop-types";
 import Actions from "./Actions";
 import { StatusCell, TrendChartCell } from "./AlertCells";
 import FilterChipsRenderer from "../../../../common/EvalsTasks/Renderers/FilterChipsRenderer";
@@ -31,11 +32,9 @@ import ErrorState from "src/components/error-state";
 import { formatNumberWithCommas } from "../../../UsersView/common";
 import _ from "lodash";
 import {
-  EARLIER_RULE_ROW_TEXT,
   getAlertFilterValue,
   isAlertMuted,
   normalizeAlertListRow,
-  usesEarlierRule,
 } from "../../common";
 
 const AlertsSheetView = lazy(
@@ -52,9 +51,8 @@ const PHONE_WIDE = { name: 102, type: 110, status: 88 };
 const PHONE_COMPACT = { name: 78, type: 104, status: 88 };
 const PHONE_MIN_NAME = 64;
 const PHONE_CELL_PX = 6; // each side of the phone Issues/Alert Type/Status cells
-const NAME_LINE = 18;
-const TYPE_LINE = 18;
-const RULE_LINE = 16;
+const NAME_LINE = 16;
+const TYPE_LINE = 16;
 const ROW_PAD = 12;
 
 function phoneColumnWidths({ width, selection }) {
@@ -150,15 +148,15 @@ const matchMedia = (query) =>
     removeListener() {},
   };
 
-export default function AlertsListView() {
+export default function AlertsListView({ isMainPage, projectId }) {
   const queryClient = useQueryClient();
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"), { matchMedia });
   const listRef = useRef(null);
   const {
     handleOpenSheetView,
-    selectedProject: observeId,
-    mainPage,
+    selectedProject: storeObserveId,
+    mainPage: storeMainPage,
     searchQuery,
     setHasData,
     selectedRows,
@@ -168,6 +166,9 @@ export default function AlertsListView() {
     setRefreshFn,
     columns: storeColumns,
   } = useAlertStore();
+  const mainPage = isMainPage ?? storeMainPage;
+  const resolvedObserveId = projectId ?? storeObserveId;
+  const observeId = mainPage ? null : resolvedObserveId;
 
   const debouncedSearchTerm = useDebounce(searchQuery, 300);
   const { activeFilters } = useAlertFilterShallow();
@@ -235,17 +236,25 @@ export default function AlertsListView() {
   }, [refreshFn, setRefreshFn]);
 
   // Fetch data
-  const { data, isLoading, isError, isFetching, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
+    refetch,
+  } = useQuery({
     queryKey: [
       "alerts-list",
       page,
       pageSize,
       debouncedSearchTerm,
       extractedFilterObject,
-      mainPage ? null : observeId,
+      observeId,
       mainPage,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const rawParams = {
         page_number: page,
         page_size: pageSize,
@@ -254,6 +263,7 @@ export default function AlertsListView() {
         ...extractedFilterObject,
       };
       return axios.get(endpoints.project.getMonitorList(), {
+        signal,
         params: rawParams,
         paramsSerializer: (params) => {
           const searchParams = new URLSearchParams();
@@ -281,7 +291,13 @@ export default function AlertsListView() {
     [data],
   );
   const total = data?.metadata?.total_rows ?? 0;
-  const hasEarlierRule = items.some(usesEarlierRule);
+  // A shrinking total (delete, status change, another user's delete seen by
+  // the poll) can leave the page past the end; move back to the last page.
+  // Only on a settled response, so a stale cached total cannot move the user.
+  const lastPage = Math.max(0, (data?.metadata?.total_pages ?? 0) - 1);
+  if (data && !isFetching && page > lastPage) {
+    setPage(lastPage);
+  }
   const viewport = usePhoneAlertGrid(
     listRef,
     isPhone,
@@ -293,37 +309,37 @@ export default function AlertsListView() {
   const nameWidth = phoneWidths.name;
   const typeWidth = phoneWidths.type;
   // DataTable uses one fixed row height for the page. On phones it fits two
-  // name lines, plus a separate budget for the wrapped earlier-rule note,
-  // and the most lines any current Alert Type label wraps to.
+  // name lines and the most lines any current Alert Type label wraps to.
   const phoneRowHeight = useMemo(() => {
     const text = (width) => width - 2 * PHONE_CELL_PX;
     const typeLines = Math.max(
       1,
-      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 12)),
+      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 11)),
     );
-    const ruleLines = hasEarlierRule
-      ? wrappedLines(EARLIER_RULE_ROW_TEXT, text(nameWidth), 11)
-      : 0;
     return Math.max(
       ROW_HEIGHT.twoLine,
-      2 * NAME_LINE + ruleLines * RULE_LINE + ROW_PAD,
+      2 * NAME_LINE + ROW_PAD,
       typeLines * TYPE_LINE + ROW_PAD,
     );
-  }, [items, hasEarlierRule, nameWidth, typeWidth]);
-  const rowHeight = isPhone
-    ? phoneRowHeight
-    : hasEarlierRule
-      ? ROW_HEIGHT.twoLine
-      : ROW_HEIGHT.default;
+  }, [items, typeWidth]);
+  const rowHeight = isPhone ? phoneRowHeight : ROW_HEIGHT.default;
 
   // Sync store state on data change
   useEffect(() => {
     if (data) {
       setTotalRows(total);
       setCurrentPageAlertList(items);
-      setHasData(
-        items.length > 0 || !!debouncedSearchTerm || !!extractedFilterObject,
-      );
+      const nextHasData =
+        total > 0 || !!debouncedSearchTerm || !!extractedFilterObject;
+      // Never unmount the list on a stale cached empty page while a refetch is
+      // in flight, pending on mount, or errored; doing so aborts the active
+      // AbortSignal query or hides the retryable error state behind empty UI.
+      if (
+        nextHasData ||
+        (!isFetching && !isError && (isFetchedAfterMount || !isStale))
+      ) {
+        setHasData(nextHasData);
+      }
       // Set column config from server
       const excludedKeys = ["created_at", "updated_at"];
       const filteredColumns = data?.column_config?.filter(
@@ -339,6 +355,10 @@ export default function AlertsListView() {
     total,
     debouncedSearchTerm,
     extractedFilterObject,
+    isError,
+    isFetching,
+    isFetchedAfterMount,
+    isStale,
     setTotalRows,
     setCurrentPageAlertList,
     setHasData,
@@ -367,7 +387,7 @@ export default function AlertsListView() {
           const isMuted = isAlertMuted(row.original);
           const label = getValue();
           const fullName = typeof label === "string" ? label : undefined;
-          const name = (
+          return (
             <Box
               sx={{
                 display: "flex",
@@ -412,40 +432,14 @@ export default function AlertsListView() {
                 <SvgColor
                   src="/assets/icons/ic_mute.svg"
                   sx={{
-                    height: 14,
-                    width: 14,
+                    height: 13,
+                    width: 13,
                     flexShrink: 0,
                     bgcolor: "status.danger.solid",
                   }}
                 />
               )}
             </Box>
-          );
-          if (!usesEarlierRule(row.original)) return name;
-          return (
-            <Stack
-              sx={{ height: "100%", minWidth: 0, justifyContent: "center" }}
-            >
-              {name}
-              <Typography
-                variant="s3"
-                color="text.secondary"
-                noWrap={!isPhone}
-                sx={
-                  isPhone
-                    ? {
-                        whiteSpace: "normal",
-                        overflowWrap: "anywhere",
-                        minWidth: 0,
-                      }
-                    : undefined
-                }
-                title={EARLIER_RULE_ROW_TEXT}
-                data-alert-row-rule="earlier"
-              >
-                {EARLIER_RULE_ROW_TEXT}
-              </Typography>
-            </Stack>
           );
         },
       },
@@ -478,7 +472,7 @@ export default function AlertsListView() {
               {getValue() || "-"}
             </Typography>
           ) : (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),
@@ -493,19 +487,19 @@ export default function AlertsListView() {
           const val = getValue();
           if (!val || val === "-")
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
           } catch {
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
@@ -519,7 +513,7 @@ export default function AlertsListView() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -535,7 +529,7 @@ export default function AlertsListView() {
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
@@ -640,7 +634,7 @@ export default function AlertsListView() {
           </Typography>
         )}
 
-        {isError && !data ? (
+        {isError && (!data || items.length === 0) ? (
           <ErrorState
             role="alert"
             title="Couldn't load alerts"
@@ -701,3 +695,8 @@ export default function AlertsListView() {
     </>
   );
 }
+
+AlertsListView.propTypes = {
+  isMainPage: PropTypes.bool,
+  projectId: PropTypes.string,
+};

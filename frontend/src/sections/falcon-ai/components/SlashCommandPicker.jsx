@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 
 const SYSTEM_COMMANDS = [
   {
@@ -32,7 +33,7 @@ export default function SlashCommandPicker({
       .map((skill) => ({
         command: `/${skill.slug}`,
         description: skill.description || skill.name,
-        icon: skill.icon || "solar:bolt-linear",
+        icon: skillIcon(skill.icon, "solar:bolt-linear"),
         type: "skill",
         skill,
       })),
@@ -124,7 +125,7 @@ export default function SlashCommandPicker({
               sx={{
                 color: "text.disabled",
                 fontWeight: 600,
-                fontSize: 12,
+                fontSize: 11,
                 textTransform: "none",
                 letterSpacing: 0,
               }}
@@ -154,7 +155,7 @@ export default function SlashCommandPicker({
               sx={{
                 color: "text.disabled",
                 fontWeight: 600,
-                fontSize: 12,
+                fontSize: 11,
                 textTransform: "none",
                 letterSpacing: 0,
               }}
@@ -202,13 +203,13 @@ function CommandRow({ cmd, isSelected, onSelect }) {
     >
       <Iconify
         icon={cmd.icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Typography
         sx={{
           fontFamily: "'SF Mono', 'Fira Code', monospace",
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.primary",
           minWidth: 90,
@@ -219,7 +220,7 @@ function CommandRow({ cmd, isSelected, onSelect }) {
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.secondary",
           whiteSpace: "nowrap",
           overflow: "hidden",

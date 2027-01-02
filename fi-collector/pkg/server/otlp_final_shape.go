@@ -3,20 +3,20 @@ package server
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
 // pricePreparedExport checks the actual post-header/post-auth/post-routing
-// request before it allocates converted rows. Stamping only adds four scalar
-// resource entries (reserved before decoding in price); their strings borrow
-// header/auth backing. This pass reserves their repeated wire representation
-// and conversion/encoding memory, without serializing a second request body.
+// request, already normalized (normalization.Prepare), before it allocates
+// converted rows. Stamping only adds four scalar resource entries (reserved
+// before decoding in price); their strings borrow header/auth backing. This
+// pass reserves their repeated wire representation and conversion/encoding
+// memory, without serializing a second request body.
 // Old-generation attempts never reach conversion and never shrink this lease.
 func (s *Server) pricePreparedExport(ctx context.Context, td ptrace.Traces, held *exportWork) *rejection {
-	normalization.Prepare(td)
 	shape, err := scanPreparedTraces(td)
 	if err != nil {
 		return scanRejection(err, "prepared_shape", -1)
@@ -141,6 +141,11 @@ func (s *otlpShape) pdataAttributes(attrs pcommon.Map, ctx kvContext, rs *rsAccu
 			return false
 		}
 		s.addKV(ctx, kv, rs, sp)
+		if ctx == kvResource && !utf8.ValidString(key) {
+			// The row's map holds a new string for this key, with every
+			// invalid byte as U+FFFD (3 bytes).
+			s.hotCopyBytes += sizeClassBound(3*int64(len(key)), 1)
+		}
 		return true
 	})
 	return err

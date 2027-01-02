@@ -32,7 +32,7 @@ func BuildStaticPool(ctx context.Context, cfg config.MCPConfig, redactor *privac
 		client := NewClient(clientCfg)
 		connectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if err := client.Connect(connectCtx); err != nil {
-			slog.Error("failed to connect to MCP server", "server", id, "error", err)
+			slog.Error("failed to connect to MCP server", "server", id, "error", loggedFailure(err))
 			cancel()
 			continue
 		}

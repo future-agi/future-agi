@@ -14,7 +14,7 @@ failure modes that would silently corrupt a call's data:
      latter destroys the call record and the transcript we are about to fetch.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -103,7 +103,8 @@ def test_speaker_roles_detect_and_map_retell():
 # ---------------------------------------------------------------------------
 # Simulator-only blueprint methods must fail closed and loud for a customer
 # engine — Retell never runs the simulator or the client-matching enrichment.
-# Note this list has seven entries, not Bland's eight: end_call IS supported.
+# Note this list has six entries, not Bland's eight: end_call IS supported and
+# iter_call_logs reads Retell's public call log.
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "call_method",
@@ -114,7 +115,6 @@ def test_speaker_roles_detect_and_map_retell():
         lambda s: s.persist_audio_to_s3(MagicMock()),
         lambda s: s.find_client_call(MagicMock()),
         lambda s: s.get_customer_metrics(MagicMock()),
-        lambda s: s.iter_call_logs("http://x", True),
     ],
 )
 def test_simulator_only_methods_raise_not_implemented(call_method):
@@ -642,3 +642,31 @@ async def test_extract_and_persist_recordings_isolates_a_failing_artifact(
 
     assert result.recording_url is None
     assert result.stereo_recording_url == "https://s3.example/stereo_recording.mp3"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_rerun_meters_its_own_recordings(call_execution):
+    """A rerun reuses the call execution for a new provider call and stores
+    another recording: another event id. A retry of either gives its id again."""
+    service = RetellService(api_key=_KEY)
+    ids = []
+    for call_id in ("run-1", "run-1", "run-2"):
+        call_execution.provider_call_data = {
+            "retell": {**_RETELL_PAYLOAD, "call_id": call_id}
+        }
+        await call_execution.asave(update_fields=["provider_call_data"])
+        with (
+            patch(
+                "simulate.temporal.utils.async_storage."
+                "convert_audio_url_to_s3_async_with_size",
+                new=AsyncMock(return_value=("https://s3.example/rec.mp3", 4096)),
+            ),
+            patch("ee.usage.services.emitter.emit") as mock_emit,
+        ):
+            await service.extract_and_persist_recordings(str(call_execution.id))
+        ids.append([call.args[0].event_id for call in mock_emit.call_args_list])
+
+    first, again, rerun = ids
+    assert first == again
+    assert len(first) == 2
+    assert len({*first, *rerun}) == 4

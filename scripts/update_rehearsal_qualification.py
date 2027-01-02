@@ -115,7 +115,7 @@ def validate_bootstrap_envelope(fields, corpus, target, references):
     return reduced
 
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import os
@@ -168,6 +168,18 @@ print(json.dumps({'bytes': info.st_size, 'allocated': info.st_blocks * 512, 'sha
 """
 
 
+def reference_changes(registry, seeded, before_backup):
+    """What the retained diagnostics say about the reference tables: each one that is not as it was
+    after the seed, with both numbers. Registry names and counts only."""
+    seeded, before_backup = ({(t['engine'], t['table'].split('.')[-1]): t for t in tables}
+                             for tables in (seeded, before_backup))
+    numbers = lambda table: None if table is None else {k: table[k] for k in ('rows', 'bytes')}
+    return [dict(engine=engine, table=name, seeded=numbers(seeded.get((engine, name))),
+                 before_backup=numbers(before_backup.get((engine, name))))
+            for engine, name in ((row['database'], row['table']) for row in registry)
+            if numbers(seeded.get((engine, name))) != numbers(before_backup.get((engine, name)))]
+
+
 class QualificationRehearsal(RestoreMilestone):
     """One authenticated pair, real product operations, and an in-process sink."""
     milestone = 'qualification'
@@ -183,11 +195,26 @@ class QualificationRehearsal(RestoreMilestone):
         self.output.mkdir(mode=0o700)
         self.platform = self.row.platform
         self.source_version = self.row.release.version
+        from deploy.update.manifest import parse_image_ref
+
         source = self.row.release.manifest['components']['standalone']
         target = self.target['components']['standalone']
         self.source_digest, self.target_digest = source['digest'], target['digest']
-        self.source_image = source['image'] + '@' + source['digest']
-        self.target_image = target['image'] + '@' + target['digest']
+
+        def _pin(component):
+            image = component['image']
+            parsed = parse_image_ref(image)
+            if parsed.digest is not None:
+                p.equal(
+                    parsed.digest,
+                    component['digest'],
+                    'manifest component digest mismatch',
+                )
+                return image
+            return image + '@' + component['digest']
+
+        self.source_image = _pin(source)
+        self.target_image = _pin(target)
         self.target_version = self.target['version']
         self.dependencies = tuple(self.row.dependencies)
         self.policy = replace(self.policy, stability_period_seconds=args.budgets.stability_seconds)
@@ -318,12 +345,18 @@ print(json.dumps({'postgres':schema}))
             self.observe_source()
             p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
             tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            if hasattr(self, '_diagnostic_data'):
+                self._diagnostic_data['reference_changes'] = reference_changes(
+                    self.registry, self.sink.reference, tables_before_backup)
             # Identity and row count must match the seed-time measurement. Bytes can move
             # without a write (merges, vacuum), so they are recorded, not compared.
             counted = ('engine', 'table', 'rows')
             p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
                     [{k: t[k] for k in counted} for t in self.sink.reference],
                     'reference tables changed before backup')
+            # From here on this measurement is the reference. The backup holds these sizes, and the
+            # suites, the bootstrap envelope and the captured row compare the bytes with it exactly.
+            self.sink.reference = copy.deepcopy(tables_before_backup)
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
@@ -599,6 +632,8 @@ print(json.dumps({'postgres':schema}))
                 # A failed assertion is still a real failed forward attempt.
                 # Restore through the same shipping handler before keeping it red.
                 self.record('unexpected-forward-failure.json', p.failure_diagnostics(exc, self))
+                if isinstance(exc, Exception):
+                    self.sample_failed_candidate()
                 self.recover(exc)
                 raise
             role_times, helpers = p.VolumeRoleTransfers(), {}
@@ -617,6 +652,18 @@ print(json.dumps({'postgres':schema}))
                 operation_seconds=time.monotonic() - started, helper_seconds=helpers)
             self.restore_assertions('failure_restore')
         self._remember_resources()
+
+    def sample_failed_candidate(self):
+        """One last diagnostics sample of the candidate, at the moment it failed.
+
+        The periodic samples run every 30 s, and the restore replaces the
+        candidate's containers, so without this one the last 30 s before a
+        failure go unseen. Errors only: an interrupt restores at once. Its
+        reads run under the diagnostics' own read supervisors, 15 s each (two
+        in a milestone sample). It cannot raise, so the restore always starts.
+        """
+        with suppress(BaseException):  # the restore must still start
+            self._collect_diagnostics()
 
     def restore_assertions(self, suite):
         self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
@@ -723,8 +770,38 @@ print(json.dumps({'postgres':schema}))
             p.need(time.monotonic() < self.deadline, 'qualification deadline exceeded')
 
 
+def _qualification_suite_statuses(qualification):
+    executed_cases = getattr(qualification, 'executed_cases', None)
+    if (
+        not isinstance(qualification, p.QualificationSession)
+        or executed_cases is None
+    ):
+        return {suite: 'unrun' for suite in p.SUITES}
+    layout = p.topology_profile('standalone', ())
+    cases = getattr(executed_cases, 'cases', {})
+    counts = {suite: len(cases.get(suite, ())) for suite in p.SUITES}
+    failed = getattr(executed_cases, 'failed', None)
+    return {
+        suite: (
+            'failed'
+            if failed and failed[0] == suite
+            else 'passed'
+            if counts[suite] == len(p.required_cases(suite, layout))
+            else 'incomplete'
+            if counts[suite]
+            else 'unrun'
+        )
+        for suite in p.SUITES
+    }
+
+
 def qualification_plan(args):
     from deploy.update.manifest import parse_image_ref
+
+    p.need(
+        isinstance(args.source_ref, str) and isinstance(args.target_ref, str),
+        'qualification requires an exact native amd64 pair',
+    )
     source, target = parse_image_ref(args.source_ref), parse_image_ref(args.target_ref)
     p.need(source.digest is not None and target.digest is not None and args.platform == 'linux/amd64',
            'qualification requires an exact native amd64 pair')
@@ -741,8 +818,17 @@ def run_qualification(args):
     output.mkdir(mode=0o700, parents=True)
     record(output, 'job-plan.json', qualification_plan(args))
     if args.dry_run:
-        record(output, 'milestone.json', label(milestone='qualification', status='planned',
-            executed_stages=[], cleanup_verified=False))
+        record(
+            output,
+            'milestone.json',
+            label(
+                milestone='qualification',
+                status='planned',
+                executed_stages=[],
+                cleanup_verified=False,
+                qualification_suites={suite: 'planned' for suite in p.SUITES},
+            ),
+        )
         return 0
     driver = None
     failure = None
@@ -776,10 +862,22 @@ def run_qualification(args):
             args.qualification.validate_finished()
         except (Exception, Interrupted, KeyboardInterrupt) as exc:
             failure = dict(p.failure_diagnostics(exc, driver), stage='validate_finished')
-    result = label(milestone='qualification', status='failed' if failure else 'passed',
-        executed_stages=[row['phase'] for row in driver._diagnostic_data['phase_timings']
-                         if row['outcome'] == 'passed'] if driver else [],
-        cleanup_verified=driver is not None and driver.cleanup_verified is True, failure=failure)
+    result = label(
+        milestone='qualification',
+        status='failed' if failure else 'passed',
+        executed_stages=[
+            row['phase']
+            for row in driver._diagnostic_data['phase_timings']
+            if row['outcome'] == 'passed'
+        ]
+        if driver
+        else [],
+        cleanup_verified=driver is not None and driver.cleanup_verified is True,
+        qualification_suites=_qualification_suite_statuses(
+            getattr(args, 'qualification', None)
+        ),
+        failure=failure,
+    )
     record(output, 'milestone.json', result)
     if failure:
         record(output, 'failure.json', result)

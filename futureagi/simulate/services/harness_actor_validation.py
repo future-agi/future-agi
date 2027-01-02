@@ -478,21 +478,25 @@ def record_over_by(record: ActorRecord) -> int:
     return max(0, size - ACTOR_RECORD_MAX_CHARS)
 
 
+def _in_scenarios(name: str, using: list[str]) -> str:
+    return f"{name} is in {len(using)} scenario{'' if len(using) == 1 else 's'}"
+
+
+def _take_out(name: str, using: list[str]) -> str:
+    # A name that opens with "The" reads mid-sentence with a lower-case article.
+    named = f"the {name[4:]}" if name.startswith("The ") else name
+    those = "that scenario" if len(using) == 1 else "those scenarios"
+    return f"Take {named} out of {those}"
+
+
 def in_use_problem(name: str, using: list[str]) -> str:
-    """Why an actor cannot be removed while scenarios include it."""
-    many = len(using) != 1
-    return (
-        f"{name} is in {len(using)} scenario{'s' if many else ''} ({', '.join(using)}); take them out of "
-        f"{'those' if many else 'it'} first"
-    )
+    """Why an actor cannot be removed while scenarios include it; the scenarios go out as their own list."""
+    return f"{_in_scenarios(name, using)}. {_take_out(name, using)} first."
 
 
 def joins_fixed_problem(name: str, using: list[str]) -> str:
     """Why an actor's way of joining cannot change while scenarios include it: their triggers were written for it."""
-    return (
-        f"{name} joins {', '.join(using)} as it does now; "
-        "take it out of those scenarios before changing how it joins"
-    )
+    return f"{_in_scenarios(name, using)}. {_take_out(name, using)} before changing how they join."
 
 
 def required_fields(rules: ActorRules, channel: str | None) -> list[str]:

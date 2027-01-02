@@ -24,8 +24,8 @@ from simulate.utils import numeric_scores
 logger = logging.getLogger(__name__)
 
 # Words the read models and call rows judge by, in the order the SQL lists them.
-UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed")
-ERRORED_EVAL_STATUSES = ("error", "failed")
+UNMEASURED_EVAL_STATUSES = ("pending", "skipped", "error", "failed", "timed_out")
+ERRORED_EVAL_STATUSES = ("error", "failed", "timed_out")
 SKIPPED_EVAL_STATUSES = ("skipped",)
 NATIVE_PASSED = ("pass", "passed", "true", "success", "successful")
 NATIVE_FAILED = ("fail", "failed", "false", "failure", "unsuccessful")
@@ -35,6 +35,12 @@ HARNESS_INCONCLUSIVE = ("inconclusive", "unknown", "skipped")
 HARNESS_PASSED = ("passed", "pass", "success", "successful")
 # No pass or fail: sub-goals not applicable or inconclusive, ungraded benchmark trial, and no eval decided.
 HARNESS_NO_SCORE = ("no_score", "ungraded")
+WITHHELD_UNMEASURED_HARNESS_STATUSES = (
+    *HARNESS_PASSED,
+    *HARNESS_NO_SCORE,
+    "inconclusive",
+    "unknown",
+)
 QUEUED_CALL_STATUSES = ("pending", "queued")
 IN_PROGRESS_CALL_STATUSES = ("ongoing", "analyzing")
 ERRORED_CALL_STATUSES = ("failed", "cancelled")
@@ -90,8 +96,14 @@ def resolve_eval_scoring_spec(config: SimulateEvalConfig) -> EvalScoringSpec:
     choice_scores = {}
     if isinstance(choices, dict):
         for label, value in choices.items():
-            if isinstance(value, bool | int | float) and math.isfinite(float(value)):
-                choice_scores[str(label).strip().lower()] = float(value)
+            if not isinstance(value, bool | int | float):
+                continue
+            try:
+                numeric = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(numeric):
+                choice_scores[str(label).strip().lower()] = numeric
     configured_threshold = _binding_setting(
         config, "pass_threshold", getattr(template, "pass_threshold", None)
     )
@@ -280,3 +292,11 @@ def judge_stored_eval(eval_data: Any, spec: EvalScoringSpec) -> EvalJudgement:
         passed = not passed
         score = 1.0 - score
     return EvalJudgement("passed" if passed else "failed", score)
+
+
+def applied_pass_threshold(spec: EvalScoringSpec) -> float | None:
+    if spec.reverse_output or spec.output_type == "pass_fail":
+        return None
+    if spec.output_type == "deterministic" and not spec.choice_scores:
+        return None
+    return spec.threshold

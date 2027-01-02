@@ -2,6 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { draftsKey } from "./versions";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 const sourcesPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/sources/", { id: envId });
@@ -31,15 +37,21 @@ export const sourceCapabilitiesKey = (envId) => [
 export const useEnvironmentSources = (envId) =>
   useQuery({
     queryKey: sourceSummaryKey(envId),
-    queryFn: async () => (await axios.get(sourcesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(sourcesPath(envId), { signal })).data,
     enabled: Boolean(envId),
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
 
 export const useSourceCapabilities = (envId) =>
   useQuery({
     queryKey: sourceCapabilitiesKey(envId),
-    queryFn: async () => (await axios.get(capabilitiesPath(envId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(capabilitiesPath(envId), { signal })).data,
     enabled: Boolean(envId),
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
 
 export const sourceReviewKey = (reviewId) => [
@@ -65,32 +77,69 @@ export function useActiveEnvironmentSourceReview(envId) {
   return { reviewId, setReviewId };
 }
 
-export const useEnvironmentSourceReview = (reviewId) =>
-  useQuery({
+export function useEnvironmentSourceReview(reviewId) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(reviewId);
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW &&
+      event.review_id === String(reviewId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: sourceReviewKey(reviewId) });
+    },
+  });
+
+  return useQuery({
     queryKey: sourceReviewKey(reviewId),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath("/simulate/api/harness-source-reviews/{id}/", {
             id: reviewId,
           }),
+          { signal },
         )
       ).data,
-    enabled: Boolean(reviewId),
+    enabled: isEnabled,
     retryOnMount: false,
     refetchOnMount: (query) => (query.state.status === "error" ? false : "always"),
-    // Reading and accepting run in the background; poll until they finish.
-    refetchInterval: (query) =>
-      ["reading", "accepting"].includes(query.state.data?.state) ? 1000 : false,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const active = ["reading", "accepting"].includes(query.state.data?.state);
+      // With the socket up too: the server gives back a review whose worker was
+      // lost only when it is read.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(query, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${query.state.data?.state ?? ""}|${query.state.data?.updated_at ?? ""}`,
+      });
+    },
   });
+}
 
 export const sourceGenerationPending = (generation) =>
   ["queued", "running"].includes(generation?.state);
 
-export const useEnvironmentSourceGeneration = (reviewId, initial) =>
-  useQuery({
-    queryKey: [...sourceReviewKey(reviewId), "generation"],
-    queryFn: async () =>
+export function useEnvironmentSourceGeneration(reviewId, initial) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(reviewId && initial);
+  const queryKey = [...sourceReviewKey(reviewId), "generation"];
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_GENERATION &&
+      event.review_id === String(reviewId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
+  return useQuery({
+    queryKey,
+    queryFn: async ({ signal }) =>
       (
         await axios.get(
           apiPath(
@@ -99,13 +148,21 @@ export const useEnvironmentSourceGeneration = (reviewId, initial) =>
               id: reviewId,
             },
           ),
+          { signal },
         )
       ).data,
-    enabled: Boolean(reviewId && initial),
+    enabled: isEnabled,
     initialData: initial,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      sourceGenerationPending(query.state.data) ? 1000 : false,
+      fallbackRefetchInterval(query, {
+        active: sourceGenerationPending(query.state.data),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${query.state.data?.state ?? ""}|${query.state.data?.generated_count ?? ""}`,
+      }),
   });
+}
 
 function useSourceReviewMutation(path, afterSuccess) {
   const queryClient = useQueryClient();

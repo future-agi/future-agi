@@ -16,10 +16,14 @@ rewrite and ``_v2_rewrite_exclude`` stays empty.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import (
+    code_sandbox_error_code,
+)
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetail,
     TraceDetailHandler,
@@ -28,9 +32,11 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
-from tracer.services.eval_tiles import build_eval_rollup
+from tracer.services.eval_tiles import build_eval_rollup, latest_row_per_eval
 from tracer.utils.helper import _normalize_eval_output_type
+from tracer.utils.nonfinite_floats import parse_span_content
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -40,6 +46,7 @@ if TYPE_CHECKING:
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import CHSpan, SpanScalarMetrics
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -92,6 +99,20 @@ def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
     return None
 
 
+def _eval_error_fields(row, explanation, *, is_errored: bool) -> dict:
+    """An errored eval's stored error message, and the code of the code
+    sandbox's sentence when the message (or, without one, the explanation)
+    carries one, so the Evals tab names that cause. None for both otherwise."""
+    if not is_errored:
+        return {"error_code": None, "error_message": None}
+    message = row.get("error_message") or None
+    return {
+        "error_code": code_sandbox_error_code(message)
+        or code_sandbox_error_code(explanation),
+        "error_message": message,
+    }
+
+
 def _parse_output_str_list(raw) -> list[str]:
     """Parse a CHOICES eval's ``output_str_list`` (CH JSON string or native list)."""
     import json
@@ -133,6 +154,71 @@ def _cycle_cut_span_ids(parents: dict[str, str | None]) -> set[str]:
             cuts.add(span_id)
         done |= path
     return cuts
+
+
+def link_span_entries(
+    span_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    """Link flat span entries into ``(roots, orphans, cycle_cuts)``.
+
+    A span in a loop of parent links (its own parent, or a ring of spans)
+    would hang under no root and drop out of the tree; one span per loop is
+    cut and placed in ``orphans``.
+    """
+    cycle_cuts = _cycle_cut_span_ids(
+        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
+    )
+    roots: list[dict[str, Any]] = []
+    orphans: list[dict[str, Any]] = []
+    for sid, entry in span_map.items():
+        parent_id = entry["_parent_id"]
+        if parent_id is None:
+            roots.append(entry)
+        elif parent_id in span_map and sid not in cycle_cuts:
+            span_map[parent_id]["children"].append(entry)
+        else:
+            orphans.append(entry)
+    return roots, orphans, cycle_cuts
+
+
+def trace_summary_from_span_dicts(
+    spans: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat span dicts.
+
+    The dicts are shaped like ``CHSpanReader.to_django_dict`` output. Returns
+    ``None`` when any span id appears more than once, matching the drawer's
+    fail-closed behavior (``ambiguous_span_identity``).
+    """
+    if any(n > 1 for n in Counter(s.get("id") for s in spans).values()):
+        return None
+    span_map: dict[str, dict[str, Any]] = {
+        s["id"]: {
+            "observation_span": s,
+            "children": [],
+            "_parent_id": s.get("parent_span_id") or None,
+        }
+        for s in spans
+    }
+    roots, orphans, _ = link_span_entries(span_map)
+    summary, _ = compute_trace_summary_and_graph(roots + orphans)
+    return summary
+
+
+def trace_summary_from_spans(
+    spans: Sequence[CHSpan | SpanScalarMetrics],
+) -> dict[str, Any] | None:
+    """Compute the trace drawer's summary from flat spans.
+
+    Returns ``None`` when any span id appears more than once, matching the
+    drawer's fail-closed behavior (``ambiguous_span_identity``).
+    """
+    return trace_summary_from_span_dicts(
+        [
+            {**vars(s), "span_attributes": getattr(s, "attrs_string", None) or {}}
+            for s in spans
+        ]
+    )
 
 
 # The keys of a span entry that are not a part attached to the span: the span
@@ -200,6 +286,7 @@ def _withhold_trace_recordings(
     unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
+    header_tags: list[Any] | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Serve the trace without recordings where its run keeps none.
 
@@ -246,11 +333,16 @@ def _withhold_trace_recordings(
     whether the trace is withheld, so what is attached to the trace later
     (its Error Feed annotation) is served as the trace is. The Postgres trace
     row, when there is one, is served without them, and with no URL at all,
-    as the shared trace link serves its header. A trace of a run that keeps
-    its recordings is returned as it is, not withheld. A lookup that fails or
-    runs out of time raises ``RecordingLookupUnavailable``, and an evidence
-    read or a candidate probe that fails or runs out of time raises
-    ``TraceDetailReadUnavailable``: the trace is not served either way.
+    as the shared trace link serves its header. For a trace with no Postgres
+    row, ``header_tags`` (the tags its header will show, read outside the span
+    entries) are passed through the same cleaning as the trace row, in place:
+    each tag name is cut as a span's tag is, an object keeps its colour, and an
+    item whose name is cut to empty stays, with the empty name, as it does on
+    the span. A trace of a run that keeps its recordings is returned as it is,
+    not withheld. A lookup that fails or runs out of time raises
+    ``RecordingLookupUnavailable``, and an evidence read or a candidate probe
+    that fails or runs out of time raises ``TraceDetailReadUnavailable``: the
+    trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
         execution_recordings_kept,
@@ -338,7 +430,13 @@ def _withhold_trace_recordings(
         )
     if trace_data is None:
         # A trace with no Postgres row is built from the root span, which is
-        # already served without them.
+        # already served without them. Its header tags are read apart from the
+        # span entries, so they are cleaned here, as the trace row's are.
+        if header_tags is not None:
+            payload: dict[str, Any] = {"tags": list(header_tags)}
+            withhold_span_payload(payload, urls=trace_urls | recording_urls_in(payload))
+            withhold_every_url(payload)
+            header_tags[:] = payload["tags"]
         return None, True
     trace_data = dict(trace_data)
     withhold_span_payload(trace_data, urls=trace_urls | recording_urls_in(trace_data))
@@ -422,13 +520,27 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.models.why import NOT_A_RESCORE_COPY
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        is_clickhouse_query_error,
+        is_read_budget_error,
+    )
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+    from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_SPAN,
+        ENTITY_TRACE,
+    )
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_ANNOTATION_LABELS,
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
+        TraceDetailReadUnavailable,
+        read_saved_tags,
         read_trace_detail,
+        read_trace_row_tags,
     )
     from tracer.views.trace import _project_workspace_scope_q
 
@@ -488,6 +600,7 @@ def retrieve_trace_detail_ch(
     def _resolve_eval_config_ids(selected_project_id: str) -> tuple[str, ...]:
         configs = list(
             CustomEvalConfig.objects.filter(
+                NOT_A_RESCORE_COPY,
                 project_id=selected_project_id,
                 deleted=False,
             ).select_related("eval_template")[: MAX_TRACE_DETAIL_EVAL_CONFIGS + 1]
@@ -538,6 +651,7 @@ def retrieve_trace_detail_ch(
             "project_ids": authorized_project_ids,
             "trace_id": str(trace_id),
             "eval_config_ids_resolver": _resolve_eval_config_ids,
+            "allow_truncated": True,
         }
         if annotation_label_ids_resolver is not None:
             read_kwargs["annotation_label_ids_resolver"] = annotation_label_ids_resolver
@@ -560,6 +674,7 @@ def retrieve_trace_detail_ch(
     )
     project_id = detail_read.project_id
     span_rows = list(detail_read.spans)
+    truncated_span_count = getattr(detail_read, "truncated_span_count", None)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
     # Trace metadata: PG row when present (full fidelity), else synthesized
@@ -574,10 +689,34 @@ def retrieve_trace_detail_ch(
         raise
     trace_data = view.get_serializer(trace).data if trace is not None else None
 
+    # Tags saved through Observe replace the ingested tags, for a trace with a
+    # Postgres row and for a collector-only one alike. An explicit empty saved
+    # list shows no tags.
+    try:
+        saved_trace_tags = read_saved_tags(
+            analytics=analytics,
+            project_id=project_id,
+            entity_type=ENTITY_TRACE,
+            entity_ids=[str(trace_id)],
+        ).get(str(trace_id))
+        saved_span_tags = read_saved_tags(
+            analytics=analytics,
+            project_id=project_id,
+            entity_type=ENTITY_SPAN,
+            entity_ids=[str(row.get("id", "")) for row in span_rows],
+        )
+    except Exception as exc:
+        if is_read_budget_error(exc):
+            raise TraceDetailReadUnavailable("read_budget_exceeded") from None
+        if is_clickhouse_query_error(exc):
+            raise TraceDetailReadUnavailable("clickhouse_query_failed") from None
+        raise
+    if trace_data is not None and saved_trace_tags is not None:
+        trace_data["tags"] = saved_trace_tags
+    ingested_span_tags: dict[str, Any] = {}
+
     # Build span tree
     span_map = {}  # id -> span data
-    root_spans = []
-    orphan_spans = []
 
     import json as _json
 
@@ -590,14 +729,6 @@ def retrieve_trace_detail_ch(
             return _json.loads(val)
         except (ValueError, TypeError):
             return default
-
-    def _parse_content(val):
-        if not isinstance(val, str) or not val:
-            return _parse_json(val)
-        try:
-            return _json.loads(val)
-        except (ValueError, TypeError):
-            return val
 
     for row in span_rows:
         span_id = str(row.get("id", ""))
@@ -613,14 +744,14 @@ def retrieve_trace_detail_ch(
             row.get("span_attributes"),
         )
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         raw_custom_eval_config_id = (
             str(row["custom_eval_config_id"])
             if row.get("custom_eval_config_id")
             else None
         )
+        ingested_span_tags[span_id] = _parse_json(row.get("tags"), default=[])
         span_data = {
             "id": span_id,
             "project": project_id,
@@ -635,8 +766,8 @@ def retrieve_trace_detail_ch(
             "observation_type": row.get("observation_type"),
             "start_time": row.get("start_time"),
             "end_time": row.get("end_time"),
-            "input": _parse_content(row.get("input")),
-            "output": _parse_content(row.get("output")),
+            "input": parse_span_content(row.get("input")),
+            "output": parse_span_content(row.get("output")),
             "model": row.get("model"),
             "model_parameters": _parse_json(row.get("model_parameters")),
             "latency_ms": row.get("latency_ms"),
@@ -655,9 +786,9 @@ def retrieve_trace_detail_ch(
             ),
             "status": row.get("status"),
             "status_message": row.get("status_message"),
-            "tags": _parse_json(row.get("tags"), default=[]),
+            "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None
@@ -725,15 +856,11 @@ def retrieve_trace_detail_ch(
             for config_id, config in authorized_eval_configs.items()
             if config_id in authorized_eval_config_ids
         }
-        # Pivot into per-span map
         for row in eval_rows:
             sid = str(row.get("span_id") or "")
             cid = str(row.get("eval_config_id") or "")
             if not sid or sid not in span_map or cid not in config_lookup:
                 continue
-            if sid not in eval_map:
-                eval_map[sid] = []
-            info = config_lookup[cid]
             rollup_rows.append(
                 {
                     **row,
@@ -741,13 +868,19 @@ def retrieve_trace_detail_ch(
                     "span_name": span_map[sid]["observation_span"].get("name") or sid,
                 }
             )
+        # Pivot into per-span map: one shown row per eval, as the rollup does.
+        for display_row in latest_row_per_eval(rollup_rows):
+            sid = display_row["span_id"]
+            cid = str(display_row.get("eval_config_id") or "")
+            info = config_lookup[cid]
+            eval_map.setdefault(sid, [])
             # Score is type-dependent; the CH mirror coerces unused typed
             # columns to 0, so route by type (choices → str_list, Pass/Fail →
             # bool, percentage → float) instead of trusting a populated column.
-            output_float = row.get("output_float")
-            output_bool = row.get("output_bool")
-            output_str = row.get("output_str")
-            str_list = _parse_output_str_list(row.get("output_str_list"))
+            output_float = display_row.get("output_float")
+            output_bool = display_row.get("output_bool")
+            output_str = display_row.get("output_str")
+            str_list = _parse_output_str_list(display_row.get("output_str_list"))
 
             is_pass_fail = (
                 _normalize_eval_output_type(info.get("output_type")) == "PASS_FAIL"
@@ -766,11 +899,11 @@ def retrieve_trace_detail_ch(
             else:
                 score = None
 
-            explanation = row.get("eval_explanation", "")
+            explanation = display_row.get("eval_explanation", "")
             # Lifecycle status (pending/running/completed/errored/skipped) so the
             # drawer can render a loading / pending / skipped state per eval.
-            status = (row.get("status") or "").lower()
-            skipped_reason = row.get("skipped_reason")
+            status = (display_row.get("status") or "").lower()
+            skipped_reason = display_row.get("skipped_reason")
 
             # An errored or non-terminal row can carry stale/coerced output (the
             # CH mirror stores 0 for a NULL bool), so drop the fabricated
@@ -780,7 +913,9 @@ def retrieve_trace_detail_ch(
             # ``result_value`` — ``result`` is the CH query result in the outer
             # scope and must not be shadowed by this loop.)
             is_errored = (
-                bool(row.get("error")) or output_str == "ERROR" or status == "errored"
+                bool(display_row.get("error"))
+                or output_str == "ERROR"
+                or status == "errored"
             )
             is_non_terminal = status in ("pending", "running", "skipped")
             drop_derived = is_errored or is_non_terminal
@@ -819,9 +954,12 @@ def retrieve_trace_detail_ch(
                     ),
                     "status": status or None,
                     "error": is_errored,
+                    **_eval_error_fields(
+                        display_row, explanation, is_errored=is_errored
+                    ),
                     "skipped": status == "skipped",
                     "skipped_reason": skipped_reason,
-                    "target_type": row.get("target_type"),
+                    "target_type": display_row.get("target_type"),
                 }
             )
     except Exception:
@@ -875,22 +1013,12 @@ def retrieve_trace_detail_ch(
     # Build tree: link children to parents. A span in a loop of parent links
     # (its own parent, or a ring of spans) would hang under no root and drop
     # out of the response; one span per loop is listed with the orphans.
-    cycle_cuts = _cycle_cut_span_ids(
-        {sid: entry["_parent_id"] for sid, entry in span_map.items()}
-    )
+    root_spans, orphan_spans, cycle_cuts = link_span_entries(span_map)
     if cycle_cuts:
         logger.warning(
             "trace_detail: parent-link loop listed as orphan",
             cut_spans=len(cycle_cuts),
         )
-    for sid, entry in span_map.items():
-        parent_id = entry["_parent_id"]
-        if parent_id is None:
-            root_spans.append(entry)
-        elif parent_id in span_map and sid not in cycle_cuts:
-            span_map[parent_id]["children"].append(entry)
-        else:
-            orphan_spans.append(entry)
 
     root_span_id = (
         str(root_spans[0]["observation_span"].get("id") or "") if root_spans else None
@@ -917,6 +1045,27 @@ def retrieve_trace_detail_ch(
     # Run once every part of each span entry is attached (its eval scores,
     # annotations and eval rollup), so none of them serves a recording the
     # span itself is served without.
+    # With FI_SAVED_TAGS_ENABLED on, a collector-only trace shows saved trace
+    # tags, else the root span's ingested tags (never the span's saved tags).
+    # Both are read outside the span entries the step below cleans, so they go
+    # through it as ``header_tags`` and are served cleaned where the trace is
+    # withheld. With it off the header shows the tags of the trace's own row
+    # and, for a trace nobody tagged, the root span's tags.
+    header_tags: list[Any] | None = None
+    if trace_data is None and saved_tags_enabled():
+        header_tags = list(
+            saved_trace_tags
+            if saved_trace_tags is not None
+            else parse_ingested_tags(ingested_span_tags.get(root_span_id or ""))
+        )
+    elif trace_data is None:
+        # Tagged in Observe: the tags the trace list shows for it.
+        header_tags = (
+            read_trace_row_tags(
+                analytics=analytics, project_id=project_id, trace_id=str(trace_id)
+            )
+            or None
+        )
     trace_data, trace_withheld = _withhold_trace_recordings(
         request,
         span_map,
@@ -929,6 +1078,7 @@ def retrieve_trace_detail_ch(
         unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
+        header_tags=header_tags,
     )
 
     # Clean up internal fields. A stack of child iterators visits the entries
@@ -978,7 +1128,9 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": root_obs.get("tags") or [],
+            "tags": (
+                header_tags if header_tags is not None else (root_obs.get("tags") or [])
+            ),
         }
 
     result: TraceDetail = {
@@ -990,6 +1142,9 @@ def retrieve_trace_detail_ch(
     capture = compute_trace_capture_coverage(observation_spans_response)
     if capture is not None:
         result["capture_coverage"] = capture
+    if truncated_span_count is not None:
+        result["spans_truncated"] = True
+        result["trace_span_count"] = truncated_span_count
     if run_scope is None:
         from django.db import DatabaseError
 

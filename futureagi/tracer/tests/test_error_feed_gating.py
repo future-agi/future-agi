@@ -1,9 +1,7 @@
 """Error-feed license gating + opened-gate regressions.
 
-Error feed is the license-reserved feature: the code is public, but the
-API denies (HTTP 402) without an entitlement. Scenarios, optimization
-endpoints, and TTS voice creation ship open — the gates the licensing PR
-added to them must stay out.
+Error feed and prompt optimization require a license. Scenarios, LLM
+judges and TTS voice creation stay open on self-hosted installations.
 """
 
 from __future__ import annotations
@@ -96,6 +94,7 @@ class TestErrorFeedGate:
         from tracer.views.feed.tab_views import (
             FeedDeepAnalysisView,
             FeedOverviewView,
+            FeedRcaTraceView,
             FeedRootCauseView,
             FeedSidebarView,
             FeedTracesView,
@@ -111,6 +110,7 @@ class TestErrorFeedGate:
             FeedTrendsView,
             FeedSidebarView,
             FeedRootCauseView,
+            FeedRcaTraceView,
             FeedDeepAnalysisView,
             CreateLinearIssueView,
             LinearTeamsView,
@@ -138,13 +138,13 @@ class TestTwoTierGating:
 
     @pytest.mark.parametrize(
         "feature",
-        ["optimization", "synthetic_data", "jev_models", "scenarios"],
+        ["synthetic_data", "jev_models", "scenarios"],
     )
     def test_unlocked_paid_features_open_on_oss(self, feature):
         _configure_oss()
         check_ee_feature(feature, org_id="org_1")  # must not raise
 
-    @pytest.mark.parametrize("feature", ["optimization", "agentic_eval", "jev_models"])
+    @pytest.mark.parametrize("feature", ["agentic_eval", "jev_models"])
     def test_unlocked_paid_features_open_on_unlicensed_ee(self, feature):
         _configure_ee(_snapshot(LicenseState.EXPIRED, frozenset()))
         check_ee_feature(feature, org_id="org_1")  # must not raise
@@ -152,11 +152,13 @@ class TestTwoTierGating:
     @pytest.mark.parametrize(
         "feature",
         [
+            "optimization",
             "turing_models",
             "falcon_ai",
             "protect",
             "instant_eval",
             "insights",
+            "topics",
             "fix_my_agent",
             "audit_logs",
             "scim",
@@ -177,16 +179,21 @@ class TestTwoTierGating:
         from tfc.capabilities.registry import OSS_LOCKED_FEATURES, PAID_FEATURES
 
         # Jev is Community (open off-cloud); Error Feed, Instant eval,
-        # Insights, Epoch, managed AI, and Enterprise security/governance/
-        # privacy/retention features are Enterprise-only off-cloud.
+        # Insights, Epoch, optimization, managed AI and Enterprise security,
+        # governance, privacy and retention require a license. Topics is
+        # entitled as part of Insights, so it is Enterprise-only too: unlocked,
+        # it would run free off-cloud while the Insights grant that opens it
+        # stays locked.
         assert OSS_LOCKED_FEATURES == frozenset(
             {
                 "falcon_ai",
+                "optimization",
                 "turing_models",
                 "protect",
                 "error_feed",
                 "instant_eval",
                 "insights",
+                "topics",
                 "fix_my_agent",
                 "audit_logs",
                 "scim",

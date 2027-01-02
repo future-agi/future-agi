@@ -3,9 +3,9 @@ import { Box, Button, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
 import { planData } from "./constant";
-import { HubspotMeetingModalWrapper } from "./HubspotMeetingModalWrapper";
+import { ENTERPRISE_SALES_URL } from "src/sections/settings/PricingV3/salesPlan";
 
-const PlanBreakdown = ({ redirectGrowth, setMeetModalOpen, meetModalOpen }) => {
+const PlanBreakdown = ({ redirectGrowth }) => {
   return (
     <Box display="flex" flexDirection={"column"} gap={6}>
       <Box
@@ -112,9 +112,10 @@ const PlanBreakdown = ({ redirectGrowth, setMeetModalOpen, meetModalOpen }) => {
             variant="contained"
             color="primary"
             size="small"
-            onClick={() => {
-              setMeetModalOpen(true);
-            }}
+            component="a"
+            href={ENTERPRISE_SALES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
           >
             Contact Sales
           </Button>
@@ -156,12 +157,6 @@ const PlanBreakdown = ({ redirectGrowth, setMeetModalOpen, meetModalOpen }) => {
           </Box>
         );
       })}
-      <HubspotMeetingModalWrapper
-        open={meetModalOpen}
-        onClose={() => {
-          setMeetModalOpen(false);
-        }}
-      />
     </Box>
   );
 };
@@ -170,8 +165,6 @@ export default PlanBreakdown;
 
 PlanBreakdown.propTypes = {
   redirectGrowth: PropTypes.func,
-  meetModalOpen: PropTypes.bool,
-  setMeetModalOpen: PropTypes.func,
 };
 
 const RenderValue = ({ value, heading }) => {
@@ -201,8 +194,8 @@ const RenderValue = ({ value, heading }) => {
             // @ts-ignore
             icon={value ? "solar:check-linear" : "solar:close-linear"}
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               color: value ? "status.success.fg" : "status.danger.fg",
             }}
           />

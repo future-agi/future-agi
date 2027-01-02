@@ -1,9 +1,8 @@
-export { default as LogViewer } from "./LogViewer";
+export { default as LogViewer, CopyDebugDetailsButton } from "./LogViewer";
 export { default as LogExcerpt } from "./LogExcerpt";
 export { default as LogsDrawer } from "./LogsDrawer";
 export { default as useLogClock } from "./useLogClock";
 export {
-  LOG_KEPT_DAYS,
   formatClock,
   formatSpan,
   shareOf,
@@ -12,6 +11,9 @@ export {
   firstErrorOf,
   errorExcerptOf,
   errorTurnsOf,
+} from "./sandboxLogUtils";
+export {
+  LOG_KEPT_DAYS,
   logText,
   triggerTextDownload,
-} from "./sandboxLogUtils";
+} from "src/api/simulate-environments/sandboxLogText";

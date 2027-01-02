@@ -1,11 +1,13 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -135,27 +137,29 @@ func inspectionAuthorization(r *http.Request, mode string) string {
 // Middleware-only routes accept every KeyAuth credential form and fall through
 // invalid candidates exactly as KeyAuth does. Other routes authenticate again
 // in their handler, so keep their case-sensitive schemes and precedence intact.
-func inspectionCredential(r *http.Request, mode string, keys *auth.KeyStore) (*auth.APIKey, string) {
+// err wraps auth.ErrAuthStoreUnavailable when the key could not be checked.
+func inspectionCredential(r *http.Request, mode string, keys *auth.KeyStore) (*auth.APIKey, string, error) {
 	if key := auth.ScheduledKey(r.Context()); key != nil {
-		return key, "" // already bound to a current key in-process; never a header
+		return key, "", nil // already bound to a current key in-process; never a header
 	}
 	if mode == inspectionAuthMiddleware || mode == inspectionAuthCatalog {
-		key, raw := middleware.AuthenticateRequestAPIKey(keys, r)
-		return key, "Bearer " + raw
+		key, raw, err := middleware.AuthenticateRequestAPIKey(keys, r)
+		return key, "Bearer " + raw, err
 	}
 	authorization := inspectionAuthorization(r, mode)
 	raw, bearer := strings.CutPrefix(authorization, "Bearer ")
 	if !bearer {
-		return nil, authorization
+		return nil, authorization, nil
 	}
-	return keys.Authenticate(raw), authorization
+	key, err := keys.AuthenticateContext(r.Context(), raw)
+	return key, authorization, err
 }
 
 func (registration RouteInspection) contractFor(r *http.Request) models.InspectionContract {
 	contract := registration.Contract
 	if registration.Discriminator == "genai-action" {
 		modelAction := r.URL.Query().Get("model_action") // router-owned path parameter
-		_, action, _ := strings.Cut(modelAction, ":")
+		_, action, _ := genaifmt.SplitModelAction(modelAction)
 		contract.Operation += "#" + action
 		contract.Reason = "native action does not have complete input and output inspection"
 		for _, variant := range registration.Variants {
@@ -187,8 +191,17 @@ func (rt *Router) configureInspection(engine *pipeline.Engine, keys *auth.KeySto
 		// These are the existing public/separately authenticated surfaces, not
 		// content-capability exemptions. No API-key principal exists on them.
 		_, _, isBatchKey := auth.BatchKeyPrincipal(r.Context())
-		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && !isBatchKey {
-			key, authorization := inspectionCredential(r, registration.Auth, keys)
+		if tuiKey := auth.BundleTUIPrincipal(r.Context()); tuiKey != nil {
+			if orgID := tuiKey.Metadata["org_id"]; orgID != "" {
+				state.BindPrincipal(orgID, tuiKey.ID)
+			}
+		}
+		if keys != nil && registration.Auth != inspectionAuthPublic && registration.Auth != inspectionAuthAdmin && !middleware.IsLicenseAuthorized(r.Context()) && !middleware.IsInternalService(r.Context()) && auth.DelegatedPrincipal(r.Context()) == nil && auth.BundleTUIPrincipal(r.Context()) == nil && !isBatchKey {
+			key, authorization, credErr := inspectionCredential(r, registration.Auth, keys)
+			if key == nil && errors.Is(credErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return
+			}
 			if key == nil {
 				// MCP OAuth access tokens pass KeyAuth without an API key; let the
 				// MCP resource server verify the OAuth JWT itself.

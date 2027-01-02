@@ -1,5 +1,5 @@
 import axios from "src/utils/axios";
-import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 
 const options = (organizationId) => {
   if (!organizationId)
@@ -19,9 +19,15 @@ const result = (data) => {
   return data.result;
 };
 const REVISIONS_API = Object.freeze({
-  list: () => uncontractedApiPath("/agentcc/mcp/revisions/"),
+  list: () => apiPath("/agentcc/mcp/revisions/"),
   decide: (id, action) =>
-    uncontractedApiPath("/agentcc/mcp/revisions/{id}/{action}/", { id, action }),
+    action === "approve"
+      ? apiPath("/agentcc/mcp/revisions/{revision_id}/approve/", {
+          revision_id: id,
+        })
+      : apiPath("/agentcc/mcp/revisions/{revision_id}/reject/", {
+          revision_id: id,
+        }),
 });
 
 export async function listRevisions(

@@ -10,6 +10,8 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SelectionBar from "src/components/selection-bar/SelectionBar";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 
 const DEFAULT_ACTIONS = [
   {
@@ -28,12 +30,26 @@ const DEFAULT_ACTIONS = [
     icon: "solar:clipboard-list-linear",
   },
   {
+    id: "compare",
+    label: "Compare traces",
+    icon: "solar:columns-2-linear",
+    requiresExactCount: 2,
+    prominent: true,
+  },
+  {
     id: "annotate",
     label: "Annotate",
     icon: "solar:pen-new-square-linear",
     requiresSingle: true,
   },
 ];
+
+// The actions that write, which the server refuses a Viewer.
+const VIEWER_OFF_ACTIONS = {
+  dataset: "move rows to a dataset",
+  tags: "add tags",
+  "annotation-queue": "add to an annotation queue",
+};
 
 const BulkActionsBar = ({
   selectedCount,
@@ -46,15 +62,32 @@ const BulkActionsBar = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const anchorRef = useRef(null);
+  const isViewer = !useCanStartRuns();
 
   if (selectedCount <= 0) return null;
 
-  const visibleActions = actions.filter(
-    (a) =>
-      (!a.simulatorOnly || isSimulator) &&
-      (!a.requiresSingle ||
-        (!selectedCountIsLowerBound && selectedCount === 1)),
-  );
+  const visibleActions = actions
+    .filter(
+      (a) =>
+        (!a.simulatorOnly || isSimulator) &&
+        (!a.requiresSingle ||
+          (!selectedCountIsLowerBound &&
+            !allMatching &&
+            selectedCount === 1)) &&
+        (a.requiresExactCount == null ||
+          (!selectedCountIsLowerBound &&
+            !allMatching &&
+            selectedCount === a.requiresExactCount)),
+    )
+    .map((a) =>
+      isViewer && VIEWER_OFF_ACTIONS[a.id]
+        ? {
+            ...a,
+            disabled: true,
+            disabledReason: viewerCant(VIEWER_OFF_ACTIONS[a.id]),
+          }
+        : a,
+    );
 
   const formattedCount = `${selectedCountIsLowerBound ? "≥" : ""}${selectedCount.toLocaleString()}`;
 
@@ -71,7 +104,7 @@ const BulkActionsBar = ({
         size="small"
         variant="text"
         color="inherit"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onClick={() => setMenuOpen(true)}
         sx={{ color: "text.secondary", "&:hover": { color: "text.primary" } }}
       >
@@ -117,10 +150,10 @@ const BulkActionsBar = ({
               }
             >
               <ListItemIcon>
-                <Iconify icon={action.icon} width={16} />
+                <Iconify icon={action.icon} width={14} />
               </ListItemIcon>
               <ListItemText
-                primaryTypographyProps={{ variant: "body2", fontSize: 12 }}
+                primaryTypographyProps={{ variant: "body2", fontSize: 11 }}
               >
                 {action.label}
               </ListItemText>
@@ -158,11 +191,37 @@ const BulkActionsBar = ({
     </>
   );
 
+  const prominentActions = visibleActions
+    .filter((action) => action.prominent && !action.disabled)
+    .map((action) => ({
+      label: action.label,
+      node: (
+        <Button
+          key={action.id}
+          size="small"
+          variant="outlined"
+          color="inherit"
+          data-testid={`bulk-action-${action.id}`}
+          startIcon={<Iconify icon={action.icon} width={16} />}
+          onClick={(event) =>
+            onAction(action.id, { currentTarget: event.currentTarget })
+          }
+          sx={{
+            color: "text.primary",
+            borderColor: "divider",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {action.label}
+        </Button>
+      ),
+    }));
+
   return (
     <SelectionBar
       count={selectedCount}
       label={label}
-      actions={[{ label: "Actions", node: menu }]}
+      actions={[...prominentActions, { label: "Actions", node: menu }]}
       onCancel={onClearSelection}
     />
   );

@@ -1,0 +1,464 @@
+# From a failing simulation run to a shipped fix: the diagnosis, real conversations turned
+# into tests, and Epoch, the automatic fix run.
+
+get_debug_failures:
+  title: Get the failure diagnosis
+  description: >
+    Explain why a finished simulation run failed: the goals that broke, each way they broke
+    with the calls it hit, one-off issues, and example findings with quotes and the layer to
+    fix. Use it before reading calls one by one. Status not_requested means there is no
+    current diagnosis (never started, or calls were re-run); cost then holds the price in
+    credits (100 = $1), and run_debug_failures starts it. A large run lists only some of the
+    calls, with the whole counts beside them. For live traffic, use list_error_clusters if available, or search_traces.
+  keywords: [root cause, diagnose, failure analysis, test run failed, group failures]
+  params:
+    test_execution_id: Run ID (test execution) from list_environment_runs or list_agent_runs.
+
+run_debug_failures:
+  title: Diagnose a failed run
+  description: >
+    Start the failure diagnosis of a finished simulation run; get_debug_failures has the
+    result once its status is completed. A model reads each call, so it may incur usage
+    charges; get_debug_failures shows the price first. Refused for a run with fewer than 15
+    connected calls or no failing call. Run again, it reads only calls whose analysis failed
+    or that were re-run (status not_requested).
+  keywords: [root cause, analyze failures, investigate, group failures]
+  params:
+    test_execution_id: Run ID (test execution) from list_environment_runs or list_agent_runs.
+
+list_evidence_imports:
+  title: List unfinished evidence imports
+  description: >
+    List the evidence imports of one environment that are not finished, newest first, at most
+    50: real conversations or rows on their way to becoming test scenarios. Each has its case
+    counts and a status (waiting, drafting, drafted, partly_added, blocked). Use it to pick up
+    an import again; finished imports and those of an Error Feed issue are not listed.
+  keywords: [half done, resume import, production calls, transcripts, test cases]
+  params:
+    id: Environment ID from list_harness_environments.
+
+create_evidence_import:
+  title: Turn conversations into test cases
+  description: >
+    Turn real sessions, calls, traces, pasted transcripts, dataset rows, Error Feed traces or
+    failing scenarios into cases for new test scenarios of an environment. source_kind decides
+    the fields: session, call, trace take project_id and ids; dataset takes dataset_id,
+    columns, ids; transcript takes transcripts; error_feed takes project_id and picks;
+    failing_case takes run_id and scenario_keys. Another kind's field is refused, even at its
+    default. Nothing is drafted or run yet: draft_evidence_import is next.
+  keywords: [regression test, real conversations, customer chats, production calls, bad calls, never again, tests]
+  params:
+    id: Environment ID from list_harness_environments.
+    source_kind: >-
+      Where the cases come from. session, call (voice) and trace are in an Observe project;
+      dataset is dataset rows; transcript is pasted text; error_feed is traces of an Error
+      Feed issue; failing_case is failing scenarios of a run.
+    project_id: Observe project ID from list_projects. For session, call, trace and error_feed.
+    ids: >-
+      Up to 2,000 IDs: session IDs from list_sessions, trace IDs from search_traces (call and
+      trace), or row IDs from get_dataset. With selected_all_rows they are the rows to leave
+      out. Not together with selection.
+    selection: >-
+      Instead of ids: every session, trace or call a filter matches, at most 2,000. Example:
+      {"mode":"filter","source_type":"trace","project_id":"<project_id>","filter":[]} takes
+      every trace.
+    selection.source_type: trace_session for session; trace for trace and call. The other two are refused here.
+    selection.project_id: The same ID as project_id.
+    selection.filter: >-
+      Example, only failed ones: [{"column_id":"status","filter_config":{"col_type":
+      "SYSTEM_METRIC","filter_type":"text","filter_op":"equals","filter_value":"ERROR"}}].
+      [] matches everything.
+    selection.exclude_ids: IDs to leave out of what the filter matches.
+    selection.is_voice_call: true for source_kind call, else false or left out.
+    selection.cursor: Not used here. Leave it out.
+    selection.remove_simulation_calls: true leaves out calls that Future AGI simulated.
+    dataset_id: Dataset ID from list_datasets. For dataset only.
+    selected_all_rows: dataset only. true takes every row except ids.
+    columns: >-
+      dataset only. The role of each column, by column ID from get_dataset. Example:
+      {"roles":{"<column_id>":"request","<other_column_id>":"expected"}}
+    columns.roles: >-
+      Column ID to role: exactly one request (what the user asks), at most one expected (what
+      should happen); account, persona and record are starting facts; ignore leaves it out.
+    columns.conversation: Older form. Use roles.
+    columns.labels: Older form. Use roles.
+    columns.expected: Older form. Use roles.
+    transcripts: >-
+      transcript only, 1 to 20. Example: [{"name":"Refund call","format":"text","text":"User: I
+      want a refund\nAgent: What is the order number?"}]
+    production: transcript and dataset only. true when the user says they come from real traffic.
+    picks: >-
+      error_feed only. Example: [{"cluster_id":"<cluster_id>","source_id":"<trace_id>",
+      "unit":"trace"}]
+    picks.cluster_id: Issue ID from list_error_clusters.
+    picks.source_id: Trace ID from list_error_cluster_traces, or a session ID when unit is session.
+    picks.unit: What source_id is; default trace.
+    run_id: failing_case only. ID of a completed run (test execution) of this environment, from list_environment_runs.
+    scenario_keys: failing_case only. Keys of scenarios that failed or were flaky in that run. A passing one is refused.
+    variations_per_case: failing_case only. New variations to draft of each scenario, 1 to 5; default 3.
+    reproduce: >-
+      error_feed and failing_case only. true (default) also runs the agent on the drafts once
+      drafting ends, which uses credits; false skips it.
+    goal: >-
+      session, call, trace and transcript only. reproduce (default) drafts the failure,
+      preserve keeps a good conversation as a regression test, variants also drafts two
+      variations of each.
+    starting_data: >-
+      When the source does not record the data the agent started with: synthetic (default)
+      makes it up, conversation tests the conversation only, blocked does not draft the case.
+    suite: Name of the suite the added scenarios join. Leave out for none.
+    tags: 'Labels for the added scenarios, at most 10. Example: ["refunds"]'
+  drop: [topic]
+
+get_evidence_import:
+  title: Get an evidence import
+  description: >
+    Get one evidence import: its cases with ID, status, the name of the drafted scenario and
+    the checks it would add, and a shortened source conversation with personal data replaced.
+    Cases ready to add come first; in a large import each is only its ID, status and names,
+    and cases_left_out counts the rest. After draft_evidence_import, poll it until drafting
+    is false. get_evidence_import_case has the full text of one draft.
+  keywords: [review drafts, show drafted scenarios, look before adding, case ids, import status, test cases]
+  params:
+    id: Environment ID from list_harness_environments.
+    import_id: Import ID from create_evidence_import or list_evidence_imports.
+
+get_evidence_import_case:
+  title: Read one drafted scenario
+  description: >
+    Get one case of an evidence import in full: the drafted test scenario (what the simulated
+    user is told, its goals and starting data), the builder's notes, and the source
+    conversation with personal data replaced. Use it to show drafts to the user before
+    add_evidence_import_cases or run_issue_epoch. draft is null until the case is drafted.
+  keywords: [review drafts, look before adding, show me the test, test case text]
+  params:
+    id: Environment ID from list_harness_environments.
+    import_id: Import ID from list_evidence_imports, or evidence_import.id from get_issue_epoch.
+    case_id: Case ID from get_evidence_import or get_issue_epoch.
+
+draft_evidence_import:
+  title: Draft scenarios from an import
+  description: >
+    Have the environment's builder write one test scenario for each waiting case of an
+    evidence import. Models write them, and for error_feed and failing_case imports the agent
+    then also runs on the drafts, so it may incur usage charges. Nothing joins the test suite
+    yet. Send case_ids or all_pending true, not both, then poll get_evidence_import until
+    drafting is false.
+  keywords: [generate tests, write scenarios, turn sessions into tests, test cases]
+  params:
+    id: Environment ID from list_harness_environments.
+    import_id: Import ID from create_evidence_import or list_evidence_imports.
+    case_ids: IDs of cases with status pending in get_evidence_import. Any other status is refused.
+    all_pending: true drafts every waiting case. Leave out case_ids then.
+    shows: >-
+      Optional. What a case recorded, by case ID: failure, success or partial. Example:
+      {"<case_id>":"failure"}
+
+add_evidence_import_cases:
+  title: Add drafted cases to the suite
+  description: >
+    Add drafted cases of an evidence import to the environment's test suite. saved true in the
+    answer means the suite was saved with them; false means they wait beside other unsaved
+    changes for save_environment_drafts. A draft_changed refusal means the unsaved changes
+    moved: read list_environment_drafts again. For cases of an Error Feed issue's Epoch use
+    run_issue_epoch.
+  keywords: [approve drafts, keep scenarios, regression test, accept]
+  params:
+    id: Environment ID from list_harness_environments.
+    import_id: Import ID from create_evidence_import or list_evidence_imports.
+    case_ids: IDs of cases with status drafted in get_evidence_import. Any other status is refused.
+    expected_drafts: >-
+      The unsaved changes now, from list_environment_drafts. With none:
+      {"environment":{"id":null,"revision":0},"suite":{"id":null,"revision":0}}
+    expected_drafts.environment: id and revision of the environment draft; id null and revision 0 when there is none.
+    expected_drafts.suite: id and revision of the suite draft; id null and revision 0 when there is none.
+    idempotency_key: Any new text, up to 128 characters. Send the same one only to repeat this exact call.
+
+discard_evidence_import:
+  title: Discard an evidence import
+  description: >
+    Delete an unfinished evidence import with its drafts and the stored text of its
+    transcripts. It cannot be undone. Cases already added to the test suite stay. Refused
+    while cases are being drafted.
+  keywords: [throw away, remove transcripts, cancel import, wrong sessions]
+  params:
+    id: Environment ID from list_harness_environments.
+    import_id: Import ID from list_evidence_imports.
+
+get_epoch_launch_options:
+  title: Get Epoch launch options
+  description: >
+    Return what an Epoch (automatic fix run) on a finished simulation run would start with,
+    before anything is spent: suggested scenarios, default budget, time, models and locked
+    paths, limits, how a fix ships, and blocked, why a launch would be refused now. Read it
+    before launch_epoch. It forecasts no cost: the budget is the most an Epoch spends.
+    Credits here are 100 to $1. To start from an Error Feed issue, use
+    get_issue_epoch_plan.
+  keywords: [auto fix, price, cost estimate, can it be fixed, optimizer, repair agent]
+  params:
+    source_run_id: ID of a finished run (test execution) from list_environment_runs or list_agent_runs.
+
+list_epochs:
+  title: List Epochs
+  description: >
+    List Epochs (automatic fix runs of an agent), newest first, for the workspace, one
+    environment or one agent. Each row has its state, budget and spend (100 credits = $1),
+    winning candidate, pull request and failure; get_epoch has the checks and candidates. Use
+    it to find a running Epoch or the result of an earlier one.
+  keywords: [auto fix, fix history, burning credits, still running, optimizer, winner]
+  params:
+    environment_id: Environment ID from list_harness_environments. Leave out for every environment.
+    agent_definition_id: Agent ID from list_agents. Leave out for every agent.
+    search: Part of an environment or agent name.
+    state: >-
+      One or more, comma-separated. Example: queued,running,stopping for those still going.
+      Others: ready (has a fix), no_improvement, not_reproduced, too_few_cases, out_of_budget,
+      out_of_time, stopped, failed.
+    page: Page number, from 1.
+    limit: Rows per page, 1 to 100; default 25.
+
+get_epoch:
+  title: Get an Epoch
+  description: >
+    Get one Epoch (automatic fix run): its state and step, limits, credits spent (100 = $1),
+    each candidate change with the checks it passed or failed, and report.winner_candidate_id
+    when there is a winner. queued, running and stopping are not final: poll about once a
+    minute. retryable true means retry_epoch works; continuable true means a person can add
+    budget or time in Future AGI.
+  keywords: [auto fix, progress, did it work, optimizer, result, which change won]
+  params:
+    id: Epoch ID from launch_epoch or list_epochs. For an ID from start_issue_epoch use get_issue_epoch.
+
+launch_epoch:
+  title: Launch an Epoch
+  description: >
+    Start an Epoch on a finished simulation run: an engine changes the agent to fix the
+    failing scenarios and proves the change with test runs; nothing ships by itself. It spends
+    up to budget_credits (100 = $1) and may incur usage charges. Values come from
+    get_epoch_launch_options; a launch that leaves out one of its defaults.locked_paths is
+    refused. An environment runs one at a time; get_epoch shows its progress.
+  keywords: [auto fix, fix the failures, repair agent, optimizer, improve agent]
+  params:
+    source_run_id: The run ID given to get_epoch_launch_options.
+    target_scenario_keys: The failing scenarios to fix, at least limits.scenarios_min of them. Send all of suggested.target_scenario_keys unless the user names some.
+    protected_scenario_keys: 'Passing scenarios that must keep passing: suggested.protected_scenario_keys. None may also be a target.'
+    surfaces: What the Epoch may change. Use defaults.surfaces; one that the agent does not allow is refused.
+    locked_paths: >-
+      Files it must not change. Send every path in defaults.locked_paths, or the launch is
+      refused; you can add more. [] when there are none.
+    budget_credits: >-
+      Most it may spend, 1 to 50000. 100 is $1 here, so 1500 is $15. Future AGI's own pages
+      count 1 credit as $1: agree the amount in dollars. The agent's own is
+      defaults.budget_credits.
+    max_minutes: Time limit in minutes, 1 to 1440. Left out, the agent's own limit or one sized to its suite.
+    allowed_models: Models the agent may call. Leave out to keep those the run used. If sent, include all of defaults.allowed_models.
+    reply_latency_margin_pct: How much slower replies may get, in percent, 0 to 1000. 10 allows 10% slower. Left out, the agent's default.
+    cost_margin_pct: How much more the agent's model calls may cost per conversation, in percent, 0 to 1000. Left out, the agent's default.
+    cost_limit_usd: Most the agent may spend per conversation, in US dollars, not credits. Leave out for no limit.
+    proposer_model: Model the engine itself uses, one of engine_models. Leave out to let it choose.
+    notify_me: true sends the signed-in user one email when it ends.
+  require: [locked_paths]
+
+stop_epoch:
+  title: Stop an Epoch
+  description: >
+    Stop a queued or running Epoch: its state becomes stopping, then stopped, and the agent
+    and the environment do not change. It is final: a stopped Epoch cannot be retried or
+    continued. One that already ended comes back unchanged. Before an issue's Epoch has
+    launched, use stop_issue_epoch.
+  keywords: [kill, cancel, abort, burning credits]
+  params:
+    id: Epoch ID from list_epochs or launch_epoch.
+
+retry_epoch:
+  title: Retry a failed Epoch
+  description: >
+    Start a failed Epoch again as a new one, with a new ID and the same request. Test runs it
+    finished are reused and not paid twice; the rest may incur usage charges. It works once,
+    and only when get_epoch shows retryable true. After any other ending, launch_epoch starts
+    a fresh one.
+  keywords: [resume, died halfway, sandbox error, start again, rerun]
+  params:
+    id: ID of the failed Epoch, from list_epochs.
+
+get_epoch_coding_agent_brief:
+  title: Get a brief to fix a run yourself
+  description: >
+    Return what a coding agent needs to fix a failed simulation run in code itself, with no
+    Future AGI engine: the failing scenarios with reasons and conversations, the agent's file
+    paths, base_commit, locked paths, attempts used (4 per run), the rules, and blocked, why a
+    submission would be refused now. failures_left_out and files_left_out count what a long
+    brief does not list. Reading it is free. Then submit_epoch_attempt has Future AGI check
+    the change.
+  keywords: [patch locally, my editor, fix it myself, failing cases, own fix]
+  params:
+    source_run_id: ID of a finished run (test execution) from list_environment_runs or list_agent_runs.
+
+submit_epoch_attempt:
+  title: Submit your own fix for checking
+  description: >
+    Send a code change made for a failed run and have Future AGI check it on the run's
+    scenarios, which runs the agent and may incur usage charges. A file not sent stays as it
+    is, and the user's repository does not change. A run takes 4 attempts that get a verdict;
+    text files only, 2 MB at most as a patch. get_epoch_attempt_verdict has the result, by the
+    returned id.
+  keywords: [check my change, validate patch, send my diff, tests pass locally, working tree, before I push]
+  params:
+    source_run_id: The run ID given to get_epoch_coding_agent_brief.
+    summary: What changed and why, up to 2,000 characters.
+    base_commit: base_commit from the brief. Needed for a GitHub agent; leave out when the brief's is blank.
+    files: >-
+      New and changed files, each whole. Example: [{"path":"agent/prompt.md","content":"You
+      handle refunds.\n"}]
+    files.path: Path as the brief lists it in files, or a new one.
+    files.content: The whole new text of the file, not a diff.
+    deleted_paths: Files of the agent to delete, by path as in the brief. A path the agent does not have is refused.
+    locked_paths: Optional. More files that this and later attempts must not change. The brief's locked paths stay locked.
+    budget_credits: Optional limit, 1 to 50000; 100 is $1 here. Leave out to size it to the check. One too small for the check is refused.
+
+get_epoch_attempt_verdict:
+  title: Get the verdict on your fix
+  description: >
+    Tell whether a fix sent with submit_epoch_attempt passed: its state, each check's status,
+    what the target check found, what used to work and now breaks (must_pass_regressions), and
+    changed_files. queued, running and stopping are not final, and a check can take tens of
+    minutes. Only submitted fixes have one; for any other Epoch, and for the candidate ID to
+    ship, use get_epoch.
+  keywords: [did it pass, my patch, my attempt, result, regressed, red]
+  params:
+    id: The id that submit_epoch_attempt returned.
+
+get_epoch_candidate_patch:
+  title: Get a candidate's patch
+  description: >
+    Return the code change of an Epoch's candidate as a git patch, to read or to apply with
+    git apply. It changes nothing. A patch too large for one answer is refused with the list
+    of its files.
+  keywords: [winner, diff, git apply, locally, best attempt, code change, candidate fix]
+  params:
+    id: Epoch ID from list_epochs.
+    candidate_id: Candidate ID from get_epoch, report.winner_candidate_id or candidates[].id.
+
+make_epoch_candidate_default:
+  title: Make a candidate the default
+  description: >
+    Make an Epoch's winning change the environment's default agent version, so later runs use
+    it; a GitHub agent needs open_epoch_candidate_pull_request instead. Outcome validating
+    means a check runs first, which may incur usage charges, and the default moves once it
+    passes. Refused if the default changed since the Epoch started. A candidate its
+    checks refused is shipped only by a person, in Future AGI.
+  keywords: [ship the fix, use the winner, promote, apply fix, deploy]
+  params:
+    id: Epoch ID from list_epochs.
+    candidate_id: report.winner_candidate_id from get_epoch.
+  drop: [override_reason]
+
+open_epoch_candidate_pull_request:
+  title: Open a pull request with the fix
+  description: >
+    Open a pull request with an Epoch's winning change on the agent's GitHub repository and
+    return its URL. Called again, it returns the same one. Refused when the repository is not
+    connected through the Future AGI GitHub App or its branch moved since the run; then use
+    get_epoch_candidate_patch. A candidate its checks refused is shipped only by a person, in
+    Future AGI.
+  keywords: [PR, code review, ship the fix, winner, merge request]
+  params:
+    id: Epoch ID from list_epochs.
+    candidate_id: report.winner_candidate_id from get_epoch.
+  drop: [override_reason]
+
+get_issue_epoch_plan:
+  title: Plan an automatic fix for an issue
+  description: >
+    Show what an automatic fix (Epoch) of an Error Feed issue would start with: the
+    environment, the sample traces picked and why, default limits, and blocked, why a start
+    would be refused now. It is free and starts nothing. open_job_id is set when one is already
+    going: read it with get_issue_epoch. If blocked.code is environment_not_picked, call again
+    with environment_id.
+  keywords: [auto fix issue, can it be fixed, fix the bug, preview, dry run]
+  params:
+    cluster_id: 'Issue ID from list_error_clusters. Example: "S-12AB34CD"'
+    project_id: ID of the project the issue is in, from list_projects.
+    environment_id: Optional. The environment that tests this agent, from list_harness_environments. Left out, the one this project used last.
+
+list_issue_epochs:
+  title: Find fix attempts for issues
+  description: >
+    Tell whether anyone already started an automatic fix (Epoch) for Error Feed issues. For
+    each issue it returns the newest one with its phase, test run and Epoch state; an issue
+    that never had one is left out. Use it before start_issue_epoch.
+  keywords: [already tried, duplicate fix, attempts on issue, fixing runs, someone working]
+  params:
+    cluster_ids: '1 to 100 issue IDs from list_error_clusters, comma-separated. Example: "S-12AB34CD,S-56EF78AB"'
+    project_id: Optional. Only issues of this project.
+
+start_issue_epoch:
+  title: Start a fix from an issue
+  description: >
+    Start an automatic fix (Epoch) from an Error Feed issue: it imports the picked traces and
+    drafts a test scenario from each, which may incur usage charges. It then waits for a
+    review; nothing joins the test suite and no fix runs until run_issue_epoch. An issue has
+    one open at a time, and a refusal names the open one. Poll get_issue_epoch until phase is
+    review.
+  keywords: [auto fix issue, fix the bug, repair agent, root cause fix]
+  params:
+    cluster_id: Issue ID from list_error_clusters.
+    project_id: ID of the project the issue is in.
+    environment_id: environment.id from get_issue_epoch_plan, or another environment that tests this agent.
+    member_ids: 1 to 20 member_id values from sample.picks or sample.alternates in get_issue_epoch_plan.
+    diagnosis_override: Optional. What is wrong and how to fix it, in the user's words, used instead of the stored diagnosis. Up to 4,000 characters.
+
+get_issue_epoch:
+  title: Get a fix started from an issue
+  description: >
+    Get one automatic fix that started from an Error Feed issue: its phase (drafting, review,
+    blocked, measuring, launched, ended), its drafted cases with a shortened conversation and
+    personal data replaced, default limits, and the test run and Epoch once they exist. In
+    phase review, cases with status drafted are the case_ids for run_issue_epoch. In phase
+    launched, follow epoch.id with get_epoch.
+  keywords: [fix status, review drafts, stalled, progress, what came of it]
+  params:
+    id: ID from start_issue_epoch, list_issue_epochs (job.id) or open_job_id of get_issue_epoch_plan. Not an Epoch ID.
+
+run_issue_epoch:
+  title: Run the reviewed issue fix
+  description: >
+    After the review, add the kept drafts to the test suite, run the agent on them, and start
+    the Epoch from that run. It spends up to budget_credits (100 = $1) plus the run, so it may
+    incur usage charges. Works only in phase review of get_issue_epoch, which also shows the
+    progress. Drafts left out of case_ids are discarded for good, and leaving out one of
+    defaults.locked_paths is refused.
+  keywords: [approve drafts, keep cases, start the fix, launch, continue]
+  params:
+    id: ID from start_issue_epoch or list_issue_epochs (job.id). Not an Epoch ID.
+    case_ids: >-
+      Cases to keep, 1 to 20: status drafted in get_issue_epoch, or duplicate when that
+      scenario is already in the suite. Every other draft is discarded.
+    surfaces: What the Epoch may change. Take the id of each entry of defaults.surfaces with allowed true.
+    locked_paths: >-
+      Files it must not change. Send every path in defaults.locked_paths, or the call is
+      refused; you can add more. [] when there are none.
+    budget_credits: >-
+      Most the Epoch may spend, 1 to 50000. 100 is $1 here, so 1500 is $15. Future AGI's own
+      pages count 1 credit as $1: agree the amount in dollars. The agent's own is
+      defaults.budget_credits.
+    max_minutes: Time limit in minutes, 1 to 1440. Left out, the agent's own limit or one sized to its suite.
+    allowed_models: Models the agent may call. Leave out to keep those it uses now.
+    reply_latency_margin_pct: How much slower replies may get, in percent, 0 to 1000. Left out, the agent's default.
+    cost_margin_pct: How much more the agent's model calls may cost per conversation, in percent, 0 to 1000. Left out, the agent's default.
+    cost_limit_usd: Most the agent may spend per conversation, in US dollars, not credits. Leave out for no limit.
+    proposer_model: Model the engine itself uses. Leave out to let it choose; a refused name lists the allowed ones.
+    notify_me: true sends the signed-in user one email when the Epoch ends.
+    diagnosis_override: Optional. New diagnosis in the user's words, up to 4,000 characters. Left out, the one given at the start stays; "" clears it.
+  require: [locked_paths]
+
+stop_issue_epoch:
+  title: Stop a fix started from an issue
+  description: >
+    Stop an automatic fix of an Error Feed issue before its Epoch launches. In phase drafting,
+    review or blocked it deletes the imported cases and their drafts for good. In phase
+    measuring it cancels the test run; scenarios already added stay in the suite. In phase
+    launched it is refused: use stop_epoch with epoch.id.
+  keywords: [abort, kill, call off, wrong issue]
+  params:
+    id: ID from start_issue_epoch or list_issue_epochs (job.id). Not an Epoch ID.

@@ -1,70 +1,100 @@
-schema: "connector-manifest/v1#provider"
-app: "microsoft-todo"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: microsoft-todo
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/microsoft-todo/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/microsoft-todo/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+  - user
 auth:
-  kind: "oauth2"
-  help: "Supply a Microsoft To Do OAuth2 access token."
+  kind: oauth2
+  help: Sign in with a Microsoft account.
   oauth2:
-    authorizeUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-    tokenUrl: "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+    authorizeUrl: https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize
+    tokenUrl: https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token
     scopes:
-      - "Tasks.ReadWrite"
+      - offline_access
+      - Tasks.ReadWrite
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    urlVariables:
+      tenant:
+        description: 'Entra tenant: common for work, school and personal accounts of a multitenant client,
+          organizations for work and school accounts only, or the tenant id of a single-tenant client.'
+        pattern: ^(common|organizations|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$
+        default: common
+        scope: org
+    refresh:
+      supported: true
+      rotates: true
+    registration:
+      - preregistered
+    clientGroup: microsoft
+    clientSources:
+      - org
+      - platform
   verify:
-    tool: "list_task_lists"
+    tool: list_task_lists
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
-    format: "openapi-3"
-    sha256: "c1b056c28fb673deeb38fd603ea15e727190be86428fa9b960f68e79e5143c4a"
-    licence: "Vendor API specification at graph.microsoft.com"
+    url: https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/8c562525694550601a232cb54014e48c6c7f6da0/openapi/v1.0/openapi.yaml
+    format: openapi-3
+    sha256: 533f6d86985584327109ba2c52c0e51454ce1ba2153c11f4d841e898b88c5b1b
+    licence: MIT (microsoftgraph/msgraph-metadata)
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
-    fetchedAt: "2026-12-03"
+  - fact: auth.oauth2.authorizeUrl
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.tokenUrl
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.pkce
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.clientAuth
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.urlVariables.tenant
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.refresh
+    url: https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.scopes
+    url: https://learn.microsoft.com/en-us/graph/permissions-reference
+    fetchedAt: '2026-12-31'
+  - fact: upstream.spec
+    url: https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/8c562525694550601a232cb54014e48c6c7f6da0/openapi/v1.0/openapi.yaml
+    fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+      - connect
+      - list_tools
+      - invoke

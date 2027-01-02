@@ -14,6 +14,7 @@ import useConnectedAccountModels, {
   parseConnectedModelKey,
   testConnectedModel,
 } from "../useConnectedAccountModels";
+import { useAccountPoolModels } from "../useAccountPools";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: api }));
@@ -40,18 +41,31 @@ const POOLS = {
   ],
   policy: { strategy: "least_utilized" },
 };
-const MODELS = {
-  models: [
-    {
-      id: "gpt-5",
-      provider: "openai",
-      account_count: 2,
-      active_accounts: 2,
-      headroom_pct: 70,
-    },
-    { id: "xai/grok-4", provider: "xai", account_count: 1, active_accounts: 1 },
-  ],
-};
+// The gateway's answer, which Django passes on (agentcc-gateway
+// internal/accountpool: ListModels in handlers.go, PoolModelSummary).
+const POOL_MODELS = [
+  {
+    id: "gpt-5",
+    provider: "openai",
+    account_count: 2,
+    active_accounts: 2,
+    cooling_accounts: 0,
+    headroom_pct: 70,
+    scopes: ["workspace_pool"],
+    auth_types: ["oauth"],
+  },
+  {
+    id: "xai/grok-4",
+    provider: "xai",
+    account_count: 1,
+    active_accounts: 1,
+    cooling_accounts: 0,
+    headroom_pct: 100,
+    scopes: ["personal"],
+    auth_types: ["oauth2"],
+  },
+];
+const MODELS = { object: "list", models: POOL_MODELS, data: POOL_MODELS };
 
 function wrapper({ children }) {
   const client = new QueryClient({
@@ -136,20 +150,53 @@ describe("normalizers never throw on foreign payloads", () => {
 describe("useConnectedAccountModels", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("loads connected accounts and models silently (no session-refresh path)", async () => {
+  it("loads connected accounts and their pooled models silently", async () => {
     api.get.mockImplementation((url) =>
       Promise.resolve({ data: url.endsWith("/models") ? MODELS : POOLS }),
     );
     const { result } = renderHook(() => useConnectedAccountModels(), {
       wrapper,
     });
-    await waitFor(() => expect(result.current.connectedModels).toHaveLength(3));
+    // Two models the accounts declare, and one only the pooled list has.
+    await waitFor(() =>
+      expect(result.current.connectedModels.map((m) => m.id)).toEqual([
+        "pool:openai/gpt-5",
+        "pool:openai/gpt-5-mini",
+        "pool:xai/grok-4",
+      ]),
+    );
     expect(result.current.hasConnectedAccounts).toBe(true);
     expect(result.current.strategy).toBe("least_utilized");
     expect(result.current.groupedByProvider[0].providerLabel).toBe("OpenAI");
     expect(typeof result.current.testConnectedModel).toBe("function");
+    expect(api.get.mock.calls.map(([url]) => url).sort()).toEqual([
+      "/agentcc/account-pools",
+      "/agentcc/account-pools/models",
+    ]);
     for (const [, config] of api.get.mock.calls)
       expect(config._retry).toBe(true);
+  });
+
+  it("reads the pooled models list only while enabled", async () => {
+    api.get.mockResolvedValue({ data: MODELS });
+    renderHook(() => useAccountPoolModels({ enabled: false }), { wrapper });
+    expect(api.get).not.toHaveBeenCalled();
+    const { result } = renderHook(() => useAccountPoolModels(), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(MODELS));
+    expect(api.get.mock.calls.map(([url]) => url)).toEqual([
+      "/agentcc/account-pools/models",
+    ]);
+  });
+
+  it("queries /agentcc/account-pools/models when useAccountPoolModels is enabled", async () => {
+    api.get.mockResolvedValue({ data: MODELS });
+    renderHook(() => useAccountPoolModels({ enabled: true }), { wrapper });
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith(
+        "/agentcc/account-pools/models",
+        expect.any(Object),
+      ),
+    );
   });
 
   it("is empty, not an error, when the gateway refuses or is missing", async () => {
@@ -296,5 +343,88 @@ describe("testConnectedModel", () => {
       (await testConnectedModel({ modelId: "gpt-5", prompt: "  " })).status,
     ).toBe("error");
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("order, quota and refused runs", () => {
+  it("keeps the server's model order inside a provider", () => {
+    const ids = ["gpt-5.4", "gpt-5.3-codex", "gpt-5.1-codex-mini"];
+    const models = normalizeConnectedModels({
+      models: [
+        { provider: "xai", id: "grok-4" },
+        ...ids.map((id) => ({
+          provider: "openai",
+          id,
+          models_verified: false,
+        })),
+      ],
+    });
+    expect(models.map((m) => m.modelId)).toEqual([...ids, "grok-4"]);
+    expect(models[0].modelsVerified).toBe(false);
+    expect(models[3].modelsVerified).toBeNull();
+  });
+
+  it("takes a model's quota from the account with the most headroom, else the first to recover", () => {
+    const account = (id, status, quota) => ({
+      id,
+      provider: "openai",
+      status,
+      models: ["gpt-5"],
+      quota,
+    });
+    const quotaOf = (...accounts) =>
+      normalizeConnectedModels(
+        null,
+        normalizeConnectedAccounts({ accounts }),
+      )[0].quota;
+    const low = account("a", "active", { headroom_pct: 10 });
+    const high = account("b", "active", { headroom_pct: 60 });
+    const late = account("c", "cooling", {
+      cooldown_until: "2030-01-02T00:00:00Z",
+    });
+    const soon = account("d", "cooling", {
+      cooldown_until: "2030-01-01T00:00:00Z",
+    });
+    expect(quotaOf(low, late, high)).toBe(high.quota);
+    expect(quotaOf(late, soon)).toBe(soon.quota);
+  });
+
+  it("says why a run was refused and when the limit resets", async () => {
+    api.post.mockRejectedValueOnce({
+      statusCode: 429,
+      provider_error_type: "usage_limit_reached",
+      retry_after_seconds: 90,
+      quota: { windows: [{ name: "5h", reset_at: "2030-01-01T00:00:00Z" }] },
+      error: { code: "upstream_error", message: "Limit reached" },
+    });
+    const result = await testConnectedModel({ modelId: "gpt-5", prompt: "hi" });
+    expect(result).toMatchObject({
+      status: "error",
+      errorType: "usage_limit_reached",
+      retryAfterSec: 90,
+      resetsAt: "2030-01-01T00:00:00Z",
+    });
+  });
+});
+
+describe("modelsForAccount", () => {
+  const ids = (extra) =>
+    modelsForAccount({ id: "a", provider: "openai", ...extra }).map(
+      (m) => m.modelId,
+    );
+
+  it.each([[["*"]], [[]], [undefined]])(
+    "offers what was discovered when the account lists %j",
+    (models) => {
+      expect(
+        ids({ models, discovered_models: ["gpt-5", "gpt-5-mini"] }),
+      ).toEqual(["gpt-5", "gpt-5-mini"]);
+    },
+  );
+
+  it("keeps to the account's own list when it has one", () => {
+    expect(ids({ models: ["gpt-5"], discovered_models: ["o9"] })).toEqual([
+      "gpt-5",
+    ]);
   });
 });

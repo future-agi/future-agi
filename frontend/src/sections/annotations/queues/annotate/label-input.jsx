@@ -29,6 +29,29 @@ import {
   isSameLabelValue,
 } from "src/sections/annotations/queues/utils/label-value";
 
+// Prevent modifier-key combos (such as Ctrl/Cmd+Enter submit or Ctrl/Cmd+Space)
+// from toggling focused choice controls while keeping plain Enter/Space intact.
+const hasActivationModifier = (event) =>
+  Boolean(event?.ctrlKey || event?.metaKey || event?.altKey);
+
+const isActivationKey = (key) =>
+  key === "Enter" || key === " " || key === "Spacebar";
+
+const isModifiedKeyActivation = (event) =>
+  hasActivationModifier(event) &&
+  (event.type === "keydown" || event.type === "keyup" || event.detail === 0);
+
+const preventModifiedKeyActivation = (event) => {
+  if (hasActivationModifier(event) && isActivationKey(event.key)) {
+    event.preventDefault();
+  }
+};
+
+const handleOptionClick = (callback) => (event) => {
+  if (isModifiedKeyActivation(event)) return;
+  callback(event);
+};
+
 const LABEL_COLORS = {
   // eslint-disable-next-line no-restricted-syntax -- ds: encoding (annotation label type)
   star: "#d26464",
@@ -56,7 +79,7 @@ const Kbd = ({ children }) => (
       bgcolor: "action.hover",
       border: "1px solid",
       borderColor: "divider",
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       fontFamily: "inherit",
       color: "text.secondary",
@@ -175,7 +198,7 @@ export default function LabelInput({
               borderColor: "border.default",
               bgcolor: "background.neutral",
               color: "text.secondary",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               flexShrink: 0,
             }}
@@ -361,7 +384,7 @@ const DebouncedTextInput = forwardRef(function DebouncedTextInput(
       sx={{
         "& .MuiOutlinedInput-root": {
           bgcolor: "background.paper",
-          fontSize: 12,
+          fontSize: 11,
         },
       }}
     />
@@ -394,9 +417,11 @@ function StarInput({ value, settings, onChange, focused }) {
             <ButtonBase
               component="div"
               key={starVal}
-              onClick={() =>
-                onChange({ rating: starVal === current ? 0 : starVal })
-              }
+              onKeyDown={preventModifiedKeyActivation}
+              onKeyUp={preventModifiedKeyActivation}
+              onClick={handleOptionClick(() =>
+                onChange({ rating: starVal === current ? 0 : starVal }),
+              )}
               sx={{
                 textAlign: "left",
                 position: "relative",
@@ -416,7 +441,7 @@ function StarInput({ value, settings, onChange, focused }) {
             >
               <Iconify
                 icon={isActive ? "solar:star-bold" : "solar:star-line-duotone"}
-                width={20}
+                width={18}
                 sx={{
                   color: isActive ? "status.danger.fg" : "text.disabled",
                   transition: "color 0.12s",
@@ -427,7 +452,7 @@ function StarInput({ value, settings, onChange, focused }) {
                   sx={{
                     position: "absolute",
                     bottom: -1,
-                    fontSize: 11,
+                    fontSize: 10,
                     fontWeight: 600,
                     color: "text.disabled",
                     lineHeight: 1,
@@ -449,11 +474,11 @@ function StarInput({ value, settings, onChange, focused }) {
             color: "text.secondary",
           }}
         >
-          <Typography variant="caption" sx={{ fontSize: 12 }}>
+          <Typography variant="caption" sx={{ fontSize: 11 }}>
             Press
           </Typography>
           <Kbd>0</Kbd>
-          <Typography variant="caption" sx={{ fontSize: 12 }}>
+          <Typography variant="caption" sx={{ fontSize: 11 }}>
             for 10
           </Typography>
         </Box>
@@ -480,7 +505,11 @@ function ThumbsInput({ value, onChange, focused }) {
     <Stack direction="row" spacing={1}>
       <ButtonBase
         component="div"
-        onClick={() => onChange({ value: isUp ? null : "up" })}
+        onKeyDown={preventModifiedKeyActivation}
+        onKeyUp={preventModifiedKeyActivation}
+        onClick={handleOptionClick(() =>
+          onChange({ value: isUp ? null : "up" }),
+        )}
         sx={{
           justifyContent: "flex-start",
           textAlign: "left",
@@ -503,7 +532,7 @@ function ThumbsInput({ value, onChange, focused }) {
       >
         <Iconify
           icon="solar:like-bold"
-          width={20}
+          width={18}
           sx={{ color: isUp ? "status.success.fg" : "text.secondary" }}
         />
         <Typography
@@ -517,7 +546,11 @@ function ThumbsInput({ value, onChange, focused }) {
       </ButtonBase>
       <ButtonBase
         component="div"
-        onClick={() => onChange({ value: isDown ? null : "down" })}
+        onKeyDown={preventModifiedKeyActivation}
+        onKeyUp={preventModifiedKeyActivation}
+        onClick={handleOptionClick(() =>
+          onChange({ value: isDown ? null : "down" }),
+        )}
         sx={{
           justifyContent: "flex-start",
           textAlign: "left",
@@ -540,7 +573,7 @@ function ThumbsInput({ value, onChange, focused }) {
       >
         <Iconify
           icon="solar:dislike-bold"
-          width={20}
+          width={18}
           sx={{ color: isDown ? "status.danger.fg" : "text.secondary" }}
         />
         <Typography
@@ -589,12 +622,14 @@ function CategoricalInput({ settings, value, onChange, focused }) {
           <ButtonBase
             component="div"
             key={opt}
-            onClick={() => {
+            onKeyDown={preventModifiedKeyActivation}
+            onKeyUp={preventModifiedKeyActivation}
+            onClick={handleOptionClick(() => {
               const next = value.includes(opt)
                 ? value.filter((v) => v !== opt)
                 : [...value, opt];
               onChange(next);
-            }}
+            })}
             sx={{
               textAlign: "left",
               display: "flex",
@@ -641,8 +676,10 @@ function CategoricalInput({ settings, value, onChange, focused }) {
           <ButtonBase
             component="div"
             key={opt}
+            onKeyDown={preventModifiedKeyActivation}
+            onKeyUp={preventModifiedKeyActivation}
             // Clicking an already-selected option deselects it (sends empty array) — intentional
-            onClick={() => onChange(isSelected ? [] : [opt])}
+            onClick={handleOptionClick(() => onChange(isSelected ? [] : [opt]))}
             sx={{
               textAlign: "left",
               display: "flex",
@@ -738,7 +775,9 @@ function NumericInput({
                 size="small"
                 variant={selected ? "contained" : "outlined"}
                 color="primary"
-                onClick={() => onChange(option)}
+                onKeyDown={preventModifiedKeyActivation}
+                onKeyUp={preventModifiedKeyActivation}
+                onClick={handleOptionClick(() => onChange(option))}
                 sx={{
                   minWidth: 42,
                 }}
@@ -759,7 +798,7 @@ function NumericInput({
           inputProps={{ min, max, step, "aria-label": name }}
           sx={{
             width: 96,
-            "& .MuiOutlinedInput-root": { fontSize: 12, color: "text.primary" },
+            "& .MuiOutlinedInput-root": { fontSize: 11, color: "text.primary" },
             "& input": { textAlign: "center", px: 0.5 },
           }}
         />
@@ -804,7 +843,7 @@ function NumericInput({
           inputProps={{ min, max, step, "aria-label": name }}
           sx={{
             width: 64,
-            "& .MuiOutlinedInput-root": { fontSize: 12, color: "text.primary" },
+            "& .MuiOutlinedInput-root": { fontSize: 11, color: "text.primary" },
             "& input": { textAlign: "center", px: 0.5 },
           }}
         />

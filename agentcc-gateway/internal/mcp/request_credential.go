@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/tls"
 	"net/http"
+	"slices"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 )
 
 // requestCredential is intentionally not a HeaderSource. Once constructed it
@@ -11,10 +14,11 @@ import (
 // HTTP and SSE receive a transport capability, never a reusable bearer.
 // AuthConfig's public fields remain inputs for ordinary legacy clients only.
 type requestCredential struct {
-	bearerHeaders http.Header
-	legacy        AuthConfig
-	authorize     func(context.Context) error
-	check         func(context.Context) error
+	bearerHeaders     http.Header
+	legacy            AuthConfig
+	authorize         func(context.Context) error
+	check             func(context.Context) error
+	disableKeepAlives bool
 }
 
 func (c *requestCredential) verify(ctx context.Context) error {
@@ -48,10 +52,18 @@ func (*requestCredential) GoString() string { return "[sealed request credential
 // that exact grant's lifetime/epoch; GuardClientAuth adds the entry admission.
 // Copying the headers prevents a caller from replacing the pinned credential.
 func PinnedClientAuth(headers http.Header, check func(context.Context) error) AuthConfig {
+	return governedClientAuth(headers, check, true)
+}
+
+func GovernedClientAuth(headers http.Header, check func(context.Context) error, disableKeepAlives bool) AuthConfig {
+	return governedClientAuth(headers, check, disableKeepAlives)
+}
+
+func governedClientAuth(headers http.Header, check func(context.Context) error, disableKeepAlives bool) AuthConfig {
 	if check == nil {
 		check = func(context.Context) error { return CredentialUnavailable() }
 	}
-	return AuthConfig{requestCredential: &requestCredential{bearerHeaders: headers.Clone(), check: check}}
+	return AuthConfig{requestCredential: &requestCredential{bearerHeaders: headers.Clone(), check: check, disableKeepAlives: disableKeepAlives}}
 }
 
 // GuardClientAuth seals all authentication inputs behind authorize. Tenancy
@@ -70,6 +82,44 @@ func GuardClientAuth(auth AuthConfig, authorize func(context.Context) error) Aut
 	return AuthConfig{requestCredential: &requestCredential{legacy: auth, authorize: authorize}}
 }
 
+// sensitiveHeaders returns header names the egress guard should strip on
+// redirects and redact in logs (always including Authorization). Lives inside
+// request_credential.go so sealed requestCredential payloads stay private.
+func (a AuthConfig) sensitiveHeaders() []string {
+	out := []string{"Authorization"}
+	add := func(name string) {
+		if name == "" {
+			return
+		}
+		canon := http.CanonicalHeaderKey(name)
+		if !slices.Contains(out, canon) {
+			out = append(out, canon)
+		}
+	}
+	var collect func(AuthConfig)
+	collect = func(cfg AuthConfig) {
+		add(cfg.Header)
+		if cfg.Template != nil {
+			for _, name := range cfg.Template.HeaderNames() {
+				add(name)
+			}
+		}
+		if sh, ok := cfg.Source.(SensitiveHeaderSource); ok {
+			for _, name := range sh.SensitiveHeaders() {
+				add(name)
+			}
+		}
+		if cfg.requestCredential != nil {
+			for name := range cfg.requestCredential.bearerHeaders {
+				add(name)
+			}
+			collect(cfg.requestCredential.legacy)
+		}
+	}
+	collect(a)
+	return out
+}
+
 // installRequestCredential is called only by upstreamHTTPClient, shared by
 // HTTP POSTs, notification streams and legacy SSE GET/POSTs. Redials call the
 // same builder with the same opaque capability, not a cached authorization.
@@ -81,9 +131,11 @@ func installRequestCredential(client *http.Client, auth AuthConfig) {
 			// credentials so a replay cannot reuse an already-attached bearer. MCP
 			// streams remain long-lived; protocol reconnects re-enter this boundary.
 			transport = transport.Clone()
-			transport.DisableKeepAlives = true
-			transport.ForceAttemptHTTP2 = false
-			transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+			transport.DisableKeepAlives = sealed.disableKeepAlives
+			if sealed.disableKeepAlives {
+				transport.ForceAttemptHTTP2 = false
+				transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
+			}
 			client.Transport = transport
 		}
 		client.Transport = credentialTransport{next: client.Transport, sealed: sealed}
@@ -132,13 +184,23 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 			cloned.Header.Set(auth.Header, auth.Key)
 		}
 	}
+	var sourceTpl *credtemplate.Template
 	if auth.Source != nil {
-		headers, err := auth.Source.Header(req.Context())
-		if err != nil {
-			return rejectCredentialRequest(req, err)
-		}
-		for name, values := range headers {
-			cloned.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+		if ts, ok := auth.Source.(RequestTemplateSource); ok {
+			var err error
+			sourceTpl, err = ts.Template(req.Context(), cloned.URL.String())
+			if err != nil {
+				return rejectCredentialRequest(req, err)
+			}
+			recordTemplateScrubber(req.Context(), sourceTpl)
+		} else {
+			headers, err := auth.Source.Header(req.Context())
+			if err != nil {
+				return rejectCredentialRequest(req, err)
+			}
+			for name, values := range headers {
+				cloned.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
+			}
 		}
 	}
 	for name, values := range t.sealed.bearerHeaders {
@@ -146,10 +208,14 @@ func (t credentialTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	// Recheck after a possibly slow source refresh or template placement and
 	// immediately before the underlying transport. Redirects enter here anew.
-	next := credentialDispatch{next: t.next, check: t.sealed.verify}
+	var next http.RoundTripper = credentialDispatch{next: t.next, check: t.sealed.verify}
+	if sourceTpl != nil {
+		next = sourceTpl.RoundTripper(next)
+	}
 	var resp *http.Response
 	var err error
 	if auth.Template != nil {
+		recordTemplateScrubber(req.Context(), auth.Template)
 		resp, err = auth.Template.RoundTripper(next).RoundTrip(cloned)
 	} else {
 		resp, err = next.RoundTrip(cloned)

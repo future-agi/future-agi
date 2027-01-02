@@ -1198,22 +1198,44 @@ export function isValidUrl(str) {
   }
 }
 
+const SAFE_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,[a-z0-9+/=\s]+$/i;
+
+/**
+ * Return a trimmed, renderable image src (http/https URL or safe raster base64 data URI),
+ * or null when the string is empty or not a safe image source.
+ * @param {string} str - The candidate image source
+ * @returns {string|null} Safe image src or null
+ */
+export function getValidImageSrc(str) {
+  if (typeof str !== "string") return null;
+  const trimmed = str.trim();
+  if (!trimmed) return null;
+  if (isValidUrl(trimmed)) return trimmed;
+  if (SAFE_IMAGE_DATA_URL_RE.test(trimmed)) {
+    return trimmed.replace(/\s+/g, "");
+  }
+  return null;
+}
+
 /**
  * Check if a string is an image URL or base64 image data.
  * @param {string} str - The string to check
  * @returns {boolean} True if the string is an image URL or base64 image
  */
 export function isImageContent(str) {
-  if (typeof str !== "string" || !str) return false;
+  if (typeof str !== "string") return false;
+  const trimmed = str.trim();
+  if (!trimmed) return false;
 
   // Check for base64 image data URL
-  if (str.startsWith("data:image/")) {
+  if (SAFE_IMAGE_DATA_URL_RE.test(trimmed)) {
     return true;
   }
 
   // Check for common image URL patterns
   const imageExtensions = /\.(jpg|jpeg|png|gif|webp|svg|bmp|ico)(\?.*)?$/i;
-  if (imageExtensions.test(str)) {
+  if (imageExtensions.test(trimmed)) {
     return true;
   }
 
@@ -1225,7 +1247,7 @@ export function isImageContent(str) {
     /^https?:\/\/.*stability\.ai/i, // Stability AI URLs
   ];
 
-  return imageUrlPatterns.some((pattern) => pattern.test(str));
+  return imageUrlPatterns.some((pattern) => pattern.test(trimmed));
 }
 
 /**

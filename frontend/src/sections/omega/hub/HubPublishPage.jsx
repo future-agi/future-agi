@@ -70,7 +70,7 @@ function Code({ children }) {
   return (
     <Box
       component="code"
-      sx={{ fontFamily: "monospace", fontSize: 12, color: "text.primary" }}
+      sx={{ fontFamily: "monospace", fontSize: 11, color: "text.primary" }}
     >
       {children}
     </Box>
@@ -200,7 +200,7 @@ function Step({ number, title, children }) {
           typography="s1"
           fontWeight="fontWeightSemiBold"
           color="text.primary"
-          sx={{ lineHeight: "24px" }}
+          sx={{ lineHeight: "22px" }}
         >
           {title}
         </Typography>
@@ -311,8 +311,8 @@ function ManifestFields({ stacked = false }) {
               component="dt"
               sx={{
                 fontFamily: "monospace",
-                fontSize: 12,
-                lineHeight: "18px",
+                fontSize: 11,
+                lineHeight: "16px",
                 color: "text.primary",
                 mt: { xs: 1, [wide]: 0 },
               }}

@@ -259,3 +259,129 @@ def test_management_command_revokes_mcp_oauth_grants(mcp_user_setup):
         async_to_sync(provider.load_refresh_token)(CLIENT, tokens.refresh_token) is None
     )
     assert async_to_sync(provider.load_access_token)(tokens.access_token) is None
+
+
+@pytest.mark.django_db
+def test_pre_deactivation_sdk_code_without_connection_rejected_after_reactivate(
+    mcp_user_setup,
+):
+    fx = mcp_user_setup
+    MCPConnection.no_workspace_objects.filter(user=fx["user"]).delete()
+    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    async_to_sync(provider.register_client)(CLIENT)
+
+    code_str = f"code-{uuid.uuid4().hex}"
+    auth_code = FutureAGIAuthorizationCode(
+        code=code_str,
+        scopes=["read"],
+        expires_at=time.time() + 300,
+        client_id=CLIENT.client_id,
+        code_challenge="challenge",
+        redirect_uri="https://client.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=str(fx["user"].id),
+        organization_id=str(fx["org"].id),
+        workspace_id=str(fx["ws"].id),
+        session_hash=fx["user"].get_session_auth_hash(),
+        issued_at=time.time() - 5,
+    )
+    cache.set(f"{CODE_PREFIX}{code_str}", auth_code.model_dump(mode="json"), 300)
+
+    fx["user"].is_active = False
+    fx["user"].save(update_fields=["is_active"])
+    fx["user"].is_active = True
+    fx["user"].save(update_fields=["is_active"])
+
+    with pytest.raises(TokenError):
+        async_to_sync(provider.exchange_authorization_code)(CLIENT, auth_code)
+
+
+@pytest.mark.django_db
+def test_unbound_bearer_token_stays_revoked_after_deactivate_and_reactivate(
+    mcp_user_setup,
+):
+    from mcp_server.mcp_app import _authenticate_via_oauth
+    from mcp_server.oauth_provider import access_token_is_revoked
+    from mcp_server.oauth_utils import generate_oauth_token
+
+    fx = mcp_user_setup
+    before_token, _ = generate_oauth_token(
+        user_id=fx["user"].id,
+        org_id=fx["org"].id,
+        workspace_id=fx["ws"].id,
+        client_id="unbound-client",
+        scope=["read"],
+        session_hash=fx["user"].get_session_auth_hash(),
+    )
+
+    fx["user"].is_active = False
+    fx["user"].save(update_fields=["is_active"])
+    fx["user"].is_active = True
+    fx["user"].save(update_fields=["is_active"])
+
+    assert access_token_is_revoked(before_token) is True
+    assert _authenticate_via_oauth(before_token) is None
+
+    # A token issued strictly after deactivation is accepted once reactivated.
+    time.sleep(0.02)
+    after_token, _ = generate_oauth_token(
+        user_id=fx["user"].id,
+        org_id=fx["org"].id,
+        workspace_id=fx["ws"].id,
+        client_id="unbound-client",
+        scope=["read"],
+        session_hash=fx["user"].get_session_auth_hash(),
+    )
+    assert access_token_is_revoked(after_token) is False
+    assert _authenticate_via_oauth(after_token) is not None
+
+
+@pytest.mark.django_db
+def test_user_and_membership_deactivation_succeed_when_cache_is_down(
+    mcp_user_setup, monkeypatch
+):
+    from mcp_server import oauth_revocation
+
+    fx = mcp_user_setup
+    conn = fx["conn"]
+    initial_gen = conn.oauth_generation
+    conn.oauth_token_encrypted = "enc-access"
+    conn.oauth_refresh_token_encrypted = "enc-refresh"
+    conn.save(update_fields=["oauth_token_encrypted", "oauth_refresh_token_encrypted"])
+
+    def _boom(*args, **kwargs):
+        raise ConnectionError("redis unavailable")
+
+    monkeypatch.setattr(oauth_revocation.cache, "get", _boom)
+    monkeypatch.setattr(oauth_revocation.cache, "set", _boom)
+    monkeypatch.setattr(oauth_provider.cache, "get", _boom)
+    monkeypatch.setattr(oauth_provider.cache, "delete", _boom)
+
+    # User deactivation must succeed and commit DB revocation despite cache outage.
+    fx["user"].is_active = False
+    fx["user"].save(update_fields=["is_active"])
+
+    fx["user"].refresh_from_db()
+    assert fx["user"].is_active is False
+    conn.refresh_from_db()
+    assert conn.oauth_generation == initial_gen + 1
+    assert conn.oauth_disabled_at is not None
+    assert conn.oauth_token_encrypted is None
+    assert conn.oauth_refresh_token_encrypted is None
+    assert oauth_revocation.get_connection_generation(conn.pk) == str(
+        conn.oauth_generation
+    )
+
+    # Membership deactivation must also succeed cleanly when cache is down.
+    fx["user"].is_active = True
+    fx["user"].save(update_fields=["is_active"])
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=fx["user"], organization=fx["org"]
+    )
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+
+    membership.refresh_from_db()
+    assert membership.is_active is False
+    conn.refresh_from_db()
+    assert conn.oauth_generation == initial_gen + 2

@@ -167,7 +167,13 @@ func (s *Server) AdminStatus(orgID string) (*gatewayadmin.MCPAdminStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
+	accessDefault := "deny"
+	if v.snapshot != nil {
+		if d := v.snapshot.MCPAccess().Default; d == "allow" || d == "deny" {
+			accessDefault = d
+		}
+	}
+	out := &gatewayadmin.MCPAdminStatus{Enabled: true, OrgEnabled: v.orgEnabled, AccessDefault: accessDefault, Servers: []*gatewayadmin.MCPAdminServerStatus{}}
 	for _, ps := range v.pool.Servers() {
 		row := &gatewayadmin.MCPAdminServerStatus{
 			ServerID: ps.ID, Era: strPtr(ps.Era), Transport: strPtr(ps.Transport),
@@ -221,18 +227,25 @@ func (s *Server) AdminTools(orgID, vs string) (*gatewayadmin.MCPAdminTools, erro
 	return out, nil
 }
 
-// AdminResource is one item of GET /-/mcp/resources?org_id=.
+// AdminResource is one item of GET /-/mcp/resources?org_id=. Ref is what
+// POST /-/mcp/resources/read takes to read this one, also when another server
+// lists the same URI.
 type AdminResource struct {
 	URI         string `json:"uri"`
+	Ref         string `json:"ref"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	MIMEType    string `json:"mimeType,omitempty"`
 	ServerID    string `json:"server_id"`
 }
 
-// AdminPrompt is one item of GET /-/mcp/prompts?org_id=.
+// AdminPrompt is one item of GET /-/mcp/prompts?org_id=. Ref is what
+// POST /-/mcp/prompts/get takes to render this one, also when another server
+// lists a prompt of the same name. For an org that is served the operator's
+// registry it is the prompt's own name, which that registry does not know.
 type AdminPrompt struct {
 	Name        string           `json:"name"`
+	Ref         string           `json:"ref"`
 	Description string           `json:"description,omitempty"`
 	Arguments   []PromptArgument `json:"arguments,omitempty"`
 	ServerID    string           `json:"server_id"`
@@ -247,7 +260,11 @@ func (s *Server) AdminResources(orgID string) ([]AdminResource, error) {
 	out := []AdminResource{}
 	for _, ps := range v.pool.Servers() {
 		for _, r := range ps.Resources {
-			out = append(out, AdminResource{URI: r.URI, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType, ServerID: ps.ID})
+			ref := r.URI
+			if v.vsNames {
+				ref = resourceName(ps.ID, r.URI)
+			}
+			out = append(out, AdminResource{URI: r.URI, Ref: ref, Name: r.Name, Description: r.Description, MIMEType: r.MIMEType, ServerID: ps.ID})
 		}
 	}
 	return out, nil
@@ -260,9 +277,21 @@ func (s *Server) AdminPrompts(orgID string) ([]AdminPrompt, error) {
 		return nil, err
 	}
 	out := []AdminPrompt{}
+	times := map[string]int{}
 	for _, ps := range v.pool.Servers() {
 		for _, p := range ps.Prompts {
-			out = append(out, AdminPrompt{Name: p.Name, Description: p.Description, Arguments: p.Arguments, ServerID: ps.ID})
+			times[vserver.EncodePrefixed(ps.ID, p.Name)]++
+		}
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			ref := p.Name
+			if v.vsNames {
+				if ref = vserver.EncodePrefixed(ps.ID, p.Name); times[ref] > 1 {
+					ref = exactRef(ps.ID, p.Name)
+				}
+			}
+			out = append(out, AdminPrompt{Name: p.Name, Ref: ref, Description: p.Description, Arguments: p.Arguments, ServerID: ps.ID})
 		}
 	}
 	return out, nil
@@ -283,6 +312,14 @@ type TestToolResult struct {
 	// (tool_denied: access.default, access.rules[N], key.allowed, header,
 	// policy:<id>, ...), so a caller can say why without reading Error.
 	Rule string `json:"rule,omitempty"`
+	// Attribution is the cause of an upstream failure from the denial's
+	// metadata.attribution ("timeout", "network", or "upstream"), so a
+	// caller can tell a timeout apart from a network or upstream error.
+	Attribution string `json:"attribution,omitempty"`
+	// Dispatched is true when the call's bytes were sent to the upstream
+	// transport (the tool may have run). False on an upstream_error means
+	// nothing was sent to the server.
+	Dispatched bool `json:"dispatched,omitempty"`
 }
 
 // TestTool runs a tool of the server's own registry, the route setup's
@@ -346,6 +383,20 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 	return result
 }
 
+type testRunKey struct{}
+
+// WithTestRun marks an admin's request as a person's test run (the console's
+// Try a tool), which a virtual server's limits do not count. Only the admin
+// route sets it, for a request that asks for it; its other calls stay limited.
+func WithTestRun(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), testRunKey{}, true))
+}
+
+func isTestRun(cc *CallContext) bool {
+	marked, _ := cc.Context().Value(testRunKey{}).(bool)
+	return marked && cc.Principal.Kind == PrincipalAdmin
+}
+
 // AdminTestTool is POST /-/mcp/test {org_id, vs?, name, arguments}: it runs
 // the full tools/call chain as principal admin:<org>, set before the chain
 // runs. The admin may call every org tool (the key ACL is lifted); every
@@ -360,6 +411,8 @@ func (s *Server) TestTool(ctx context.Context, toolName string, arguments map[st
 // org's virtual servers (else ErrUnknownVirtualServer), and the name is
 // resolved among its members' servers only, so a virtual server without the
 // tool's server answers tool not found before the chain runs.
+//
+// The route's optional test_run marks the request with WithTestRun first.
 func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args json.RawMessage) (TestToolResult, error) {
 	if vs != "" && !s.virtualServersEnabled {
 		return TestToolResult{}, ErrUnknownVirtualServer
@@ -373,7 +426,7 @@ func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args jso
 		return TestToolResult{}, err
 	}
 	skipped := TestToolResult{GuardrailPre: "skipped", GuardrailPost: "skipped"}
-	serverID, msg := s.resolvePoolTool(v.vsNames, servers, name)
+	item, msg := s.resolvePoolTool(v.vsNames, servers, name)
 	if msg != "" {
 		skipped.Error = msg
 		return skipped, nil
@@ -386,22 +439,19 @@ func (s *Server) AdminTestTool(r *http.Request, orgID, vs, name string, args jso
 		return TestToolResult{}, err
 	}
 	call := &Message{JSONRPC: "2.0", ID: json.RawMessage(`"admin-test"`), Method: MethodToolsCall, Params: params}
-	req := withoutCredentials(r)
-	if vs != "" {
-		req = WithVirtualServer(req, vs)
-	}
-	cc := s.newCallContext(req, call, nil)
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
 	cc.VirtualServer = vs
 	cc.Tool.ExposedName = name
 	cc.Args = args
+	cc.legacy.listed = &item
 	if err := decodeArgs(args, &cc.legacy.arguments); err != nil {
 		skipped.Error = err.Error()
 		return skipped, nil
 	}
 	s.runChain(cc, toolsCallChain)
-	return s.testResult(cc, serverID), nil
+	return s.testResult(cc, item.server), nil
 }
 
 // withoutCredentials is the admin request as the chain sees it: the admin
@@ -414,29 +464,45 @@ func withoutCredentials(r *http.Request) *http.Request {
 	return c
 }
 
-// resolvePoolTool finds the server of an exposed name among servers; ""
-// and a message when no tool, or more than one, has that name.
-func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string) (string, string) {
+// adminRequest is the admin's request addressed to the virtual server vs, or to
+// the org's default with none.
+func adminRequest(r *http.Request, vs string) *http.Request {
+	if r = withoutCredentials(r); vs != "" {
+		r = WithVirtualServer(r, vs)
+	}
+	return r
+}
+
+// resolvePoolTool finds the tool of an exposed name among servers; a message
+// when no tool, or more than one, has that name.
+func (s *Server) resolvePoolTool(vsNames bool, servers []PoolServer, name string) (item listedItem, msg string) {
 	var found []string
 	for _, ps := range servers {
 		for _, tool := range ps.Tools {
 			if s.adminToolName(vsNames, ps.ID, tool.Name) == name {
 				found = append(found, ps.ID)
+				item = listedItem{server: ps.ID, name: tool.Name}
 			}
 		}
 	}
 	switch len(found) {
 	case 0:
-		return "", "tool not found: " + name
+		return listedItem{}, "tool not found: " + name
 	case 1:
-		return found[0], ""
+		return item, ""
 	}
-	return "", fmt.Sprintf("tool name %q is ambiguous: it names a tool of each of %s", name, strings.Join(found, ", "))
+	return listedItem{}, fmt.Sprintf("tool name %q is ambiguous: it names a tool of each of %s", name, strings.Join(found, ", "))
 }
 
 // testResult is the playground's view of a finished chain.
 func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
-	out := TestToolResult{Server: serverID, ServerID: serverID, GuardrailPre: "skipped", GuardrailPost: "skipped"}
+	out := TestToolResult{
+		Server:        serverID,
+		ServerID:      serverID,
+		GuardrailPre:  "skipped",
+		GuardrailPost: "skipped",
+		Dispatched:    cc.Dispatched,
+	}
 	if cc.Upstream.ServerID != "" {
 		out.Server, out.ServerID = cc.Upstream.ServerID, cc.Upstream.ServerID
 	}
@@ -451,8 +517,9 @@ func (s *Server) testResult(cc *CallContext, serverID string) TestToolResult {
 	}
 	if d := cc.Decision; d != nil {
 		out.Error, out.Code, out.IsError = d.Error(), d.Code, cc.Executed || d.Code == "upstream_error"
+		out.Rule = adminRule(d)
 		if meta, ok := d.Metadata.(map[string]any); ok {
-			out.Rule, _ = meta["rule"].(string)
+			out.Attribution, _ = meta["attribution"].(string)
 		}
 		switch d.Code {
 		case "tool_call_blocked":
@@ -546,4 +613,124 @@ func strPtr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// AdminReadResourceResult is the admin hub's view of an org-scoped resources/read call.
+type AdminReadResourceResult struct {
+	Contents   []ResourceContent `json:"contents,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	ServerID   string            `json:"server_id,omitempty"`
+	Code       string            `json:"code,omitempty"`
+	DurationMs float64           `json:"duration_ms"`
+	// Rule is the access rule behind Code, as in TestToolResult, or a setting
+	// of the virtual server that leaves the item out (admin_items.go).
+	Rule string `json:"rule,omitempty"`
+}
+
+// AdminGetPromptResult is the admin hub's view of an org-scoped prompts/get call.
+type AdminGetPromptResult struct {
+	Description string          `json:"description,omitempty"`
+	Messages    []PromptMessage `json:"messages,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	ServerID    string          `json:"server_id,omitempty"`
+	Code        string          `json:"code,omitempty"`
+	DurationMs  float64         `json:"duration_ms"`
+	// Rule is as in AdminReadResourceResult.
+	Rule string `json:"rule,omitempty"`
+}
+
+// adminRule is the rule in a refusal's metadata, or "".
+func adminRule(d *Denial) string {
+	meta, _ := d.Metadata.(map[string]any)
+	rule, _ := meta["rule"].(string)
+	return rule
+}
+
+// AdminReadResource reads one MCP resource for orgID through the standard
+// resources/read chain, answering with its contents or the chain's denial. uri
+// is a listed resource's ref or its own URI. With vs set the read runs through
+// that virtual server, as AdminTestTool's call does.
+func (s *Server) AdminReadResource(r *http.Request, orgID, vs, uri string) (AdminReadResourceResult, error) {
+	item, resolvedURI, err := s.listedResource(orgID, vs, uri)
+	if err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	params, err := json.Marshal(ReadResourceParams{URI: resolvedURI})
+	if err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-resource-read"`),
+		Method:  MethodResourcesRead,
+		Params:  params,
+	}
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.VirtualServer = vs
+	cc.legacy.listed = item
+	cc.legacy.resourceURI = resolvedURI
+	start := time.Now()
+	s.runChain(cc, resourcesReadChain)
+	out := AdminReadResourceResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.resource != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.resource.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code, out.Error, out.Rule = d.Code, d.Error(), adminRule(d)
+		return out, nil
+	}
+	if cc.legacy.readResult != nil {
+		out.Contents = cc.legacy.readResult.Contents
+	}
+	return out, nil
+}
+
+// AdminGetPrompt renders one MCP prompt for orgID through the standard
+// prompts/get chain, answering with its messages or the chain's denial. name is
+// a listed prompt's ref or its own name, and vs is as for AdminReadResource.
+func (s *Server) AdminGetPrompt(r *http.Request, orgID, vs, name string, args map[string]string) (AdminGetPromptResult, error) {
+	item, resolvedName, err := s.listedPrompt(orgID, vs, name)
+	if err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	params, err := json.Marshal(GetPromptParams{Name: resolvedName, Arguments: args})
+	if err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-prompt-get"`),
+		Method:  MethodPromptsGet,
+		Params:  params,
+	}
+	cc := s.newCallContext(adminRequest(r, vs), call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.VirtualServer = vs
+	cc.legacy.listed = item
+	cc.legacy.promptName = resolvedName
+	cc.legacy.promptArgs = args
+	start := time.Now()
+	s.runChain(cc, promptsGetChain)
+	out := AdminGetPromptResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.prompt != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.prompt.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code, out.Error, out.Rule = d.Code, d.Error(), adminRule(d)
+		return out, nil
+	}
+	if cc.legacy.promptResult != nil {
+		out.Description = cc.legacy.promptResult.Description
+		out.Messages = cc.legacy.promptResult.Messages
+	}
+	return out, nil
 }

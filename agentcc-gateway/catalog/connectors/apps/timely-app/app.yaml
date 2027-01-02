@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "timely-app"
-version: "1.0.0"
+version: "1.0.1"
 name: "Timely"
 description: "Automatic AI time tracking, planned hours, and billable utilization analytics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.timelyapp.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.timelyapp.com"

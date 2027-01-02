@@ -34,7 +34,7 @@ const CustomStepIcon = ({ step, isFailedStep }) => {
         />
       ) : (
         <SvgColor
-          sx={{ color: iconColor, width: 14 }}
+          sx={{ color: iconColor, width: 13 }}
           src={
             isFailedStep
               ? "/assets/icons/ic_failed.svg"

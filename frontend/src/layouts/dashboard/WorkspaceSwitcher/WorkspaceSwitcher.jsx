@@ -1,5 +1,6 @@
 import {
   Box,
+  ButtonBase,
   Popover,
   Typography,
   Button,
@@ -19,6 +20,7 @@ import {
   useCreateOrganizationModal,
 } from "../states";
 import { useAuthContext } from "src/auth/hooks";
+import { signOutToSignIn } from "src/auth/sign-out";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
@@ -32,9 +34,50 @@ const AllActionForm = lazyWithRetry(
   () => import("src/pages/dashboard/settings/UserManagementV2/AllActionForm"),
 );
 
+const focusVisibleSx = {
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "primary.main",
+  },
+};
+
+// A button shrinks to its content, so the rows set their width: the menu's,
+// less the 4px margin on each side.
+const rowSx = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "flex-start",
+  gap: 1,
+  px: 1.5,
+  py: 0.5,
+  mx: 0.5,
+  width: (theme) => `calc(100% - ${theme.spacing(1)})`,
+  textAlign: "left",
+  borderRadius: "6px",
+  "&:hover": { backgroundColor: "action.hover" },
+  ...focusVisibleSx,
+};
+
+// ArrowRight opens a row's submenu, as in a desktop menu.
+const onArrowRight = (openSubmenu) => (event) => {
+  if (event.key !== "ArrowRight") return;
+  event.preventDefault();
+  openSubmenu(event);
+};
+
+// MUI mounts a submenu one render after it opens, and a focus request made
+// before that finds nothing to focus. This turns true one render later.
+const useSubmenuAutoFocus = (open, pinned) => {
+  const [autoFocus, setAutoFocus] = useState(false);
+  useEffect(() => {
+    setAutoFocus(open && pinned);
+  }, [open, pinned]);
+  return autoFocus;
+};
+
 // --- Section header with optional + button -----------------------------------
 
-const SectionHeader = ({ label, onAdd }) => (
+const SectionHeader = ({ label, onAdd, addLabel }) => (
   <Box
     sx={{
       display: "flex",
@@ -48,8 +91,8 @@ const SectionHeader = ({ label, onAdd }) => (
     {/* Sentence-case section label, like the sidebar's group labels. */}
     <Typography
       sx={{
-        fontSize: 12,
-        lineHeight: "16px",
+        fontSize: 11,
+        lineHeight: "14px",
         fontWeight: 500,
         textTransform: "none",
         letterSpacing: 0,
@@ -59,25 +102,29 @@ const SectionHeader = ({ label, onAdd }) => (
       {label}
     </Typography>
     {onAdd && (
-      <Box
+      <ButtonBase
+        component="button"
+        type="button"
+        disableRipple
+        aria-label={addLabel}
         onClick={(e) => {
           e.stopPropagation();
           onAdd();
         }}
         sx={{
-          cursor: "pointer",
           display: "flex",
           alignItems: "center",
           borderRadius: "4px",
           p: 0.25,
           "&:hover": { backgroundColor: "action.hover" },
+          ...focusVisibleSx,
         }}
       >
         <Iconify
           icon="solar:add-linear"
-          sx={{ width: 16, height: 16, color: "text.disabled" }}
+          sx={{ width: 14, height: 14, color: "text.disabled" }}
         />
-      </Box>
+      </ButtonBase>
     )}
   </Box>
 );
@@ -85,6 +132,7 @@ const SectionHeader = ({ label, onAdd }) => (
 SectionHeader.propTypes = {
   label: PropTypes.string.isRequired,
   onAdd: PropTypes.func,
+  addLabel: PropTypes.string,
 };
 
 // --- Clickable menu row -------------------------------------------------------
@@ -95,28 +143,28 @@ const MenuRow = ({
   onClick,
   onMouseEnter,
   onMouseLeave,
+  onKeyDown,
   hasSubmenu,
+  expanded,
   active,
 }) => (
-  <Box
+  <ButtonBase
+    component="button"
+    type="button"
+    disableRipple
+    aria-expanded={hasSubmenu ? Boolean(expanded) : undefined}
     onClick={onClick}
     onMouseEnter={onMouseEnter}
     onMouseLeave={onMouseLeave}
+    onKeyDown={onKeyDown}
     sx={{
-      display: "flex",
-      alignItems: "center",
-      gap: 1,
-      px: 1.5,
-      py: 0.5,
-      cursor: "pointer",
-      borderRadius: "6px",
-      mx: 0.5,
+      ...rowSx,
       backgroundColor: active ? "action.selected" : "transparent",
-      "&:hover": { backgroundColor: "action.hover" },
     }}
   >
     {icon}
     <Typography
+      component="span"
       fontWeight={400}
       color="text.primary"
       typography="s2_1"
@@ -127,10 +175,10 @@ const MenuRow = ({
     {hasSubmenu && (
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        sx={{ width: 16, height: 16, color: "text.secondary" }}
+        sx={{ width: 14, height: 14, color: "text.secondary" }}
       />
     )}
-  </Box>
+  </ButtonBase>
 );
 
 MenuRow.propTypes = {
@@ -139,43 +187,47 @@ MenuRow.propTypes = {
   onClick: PropTypes.func,
   onMouseEnter: PropTypes.func,
   onMouseLeave: PropTypes.func,
+  onKeyDown: PropTypes.func,
   hasSubmenu: PropTypes.bool,
+  expanded: PropTypes.bool,
   active: PropTypes.bool,
 };
 
 // --- Avatar row (workspace / org current) ------------------------------------
 
 const AvatarRow = React.forwardRef(
-  ({ letter, label, onMouseEnter, onMouseLeave, onClick }, _ref) => (
-    <Box
+  (
+    { letter, label, expanded, onMouseEnter, onMouseLeave, onKeyDown, onClick },
+    ref,
+  ) => (
+    <ButtonBase
+      ref={ref}
+      component="button"
+      type="button"
+      disableRipple
+      aria-expanded={Boolean(expanded)}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onKeyDown={onKeyDown}
       onClick={onClick}
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        gap: 1,
-        px: 1.5,
-        py: 0.5,
-        cursor: "pointer",
-        borderRadius: "6px",
-        mx: 0.5,
-        "&:hover": { backgroundColor: "action.hover" },
-      }}
+      sx={rowSx}
     >
       <Avatar
+        component="span"
+        aria-hidden
         variant="rounded"
         sx={{
           width: 20,
           height: 20,
           borderRadius: "4px",
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 600,
         }}
       >
         {letter}
       </Avatar>
       <Typography
+        component="span"
         fontWeight={400}
         color="text.primary"
         typography="s2_1"
@@ -190,9 +242,9 @@ const AvatarRow = React.forwardRef(
       </Typography>
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        sx={{ width: 16, height: 16, color: "text.secondary" }}
+        sx={{ width: 14, height: 14, color: "text.secondary" }}
       />
-    </Box>
+    </ButtonBase>
   ),
 );
 
@@ -200,8 +252,10 @@ AvatarRow.displayName = "AvatarRow";
 AvatarRow.propTypes = {
   letter: PropTypes.string,
   label: PropTypes.string,
+  expanded: PropTypes.bool,
   onMouseEnter: PropTypes.func,
   onMouseLeave: PropTypes.func,
+  onKeyDown: PropTypes.func,
   onClick: PropTypes.func,
   color: PropTypes.string,
 };
@@ -216,6 +270,14 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [orgPopperAnchorEl, setOrgPopperAnchorEl] = useState(null);
   const [themePopperOpen, setThemePopperOpen] = useState(false);
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
+  // Opened by a click or a key, a submenu takes focus and stays open when the
+  // pointer leaves. Opened by hover, it does neither.
+  const [wsPinned, setWsPinned] = useState(false);
+  const [orgPinned, setOrgPinned] = useState(false);
+  const [themePinned, setThemePinned] = useState(false);
+  const wsAutoFocus = useSubmenuAutoFocus(wsPopperOpen, wsPinned);
+  const orgAutoFocus = useSubmenuAutoFocus(orgPopperOpen, orgPinned);
+  const themeAutoFocus = useSubmenuAutoFocus(themePopperOpen, themePinned);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
   const [inviteFormMounted, setInviteFormMounted] = useState(false);
@@ -253,9 +315,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     ) || allowedToInvite.includes(currentOrganizationRole);
 
   const onLogoutClick = () => {
-    logout();
     trackEvent(Events.logoutConfirmed, { [PropertyName.click]: "click" });
-    navigate("/", { replace: true });
+    signOutToSignIn(logout, navigate);
   };
 
   // Close all sub-poppers
@@ -264,6 +325,99 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     setOrgPopperOpen(false);
     setThemePopperOpen(false);
   };
+
+  const submenuOpen = wsPopperOpen || orgPopperOpen || themePopperOpen;
+  const openSubmenuRow =
+    (wsPopperOpen && wsPopperAnchorEl) ||
+    (orgPopperOpen && orgPopperAnchorEl) ||
+    (themePopperOpen && themePopperAnchorEl) ||
+    null;
+
+  // Hovering another row closes a pinned submenu. Give its focus back to its
+  // own row first, so it is not lost with the submenu.
+  const releasePinnedFocus = (nextRow) => {
+    if (!(wsPinned || orgPinned || themePinned)) return;
+    if (openSubmenuRow !== nextRow) openSubmenuRow?.focus();
+  };
+
+  const cancelClose = (timeoutRef) => {
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+  };
+
+  const showWorkspaces = (row) => {
+    cancelClose(wsPopperTimeoutRef);
+    setWsPopperAnchorEl(row);
+    setWsPopperOpen(true);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  };
+  const pinWorkspaces = (e) => {
+    showWorkspaces(e.currentTarget);
+    setWsPinned(true);
+  };
+
+  const showOrganizations = (row) => {
+    cancelClose(orgPopperTimeoutRef);
+    setOrgPopperAnchorEl(row);
+    setOrgPopperOpen(true);
+    setWsPopperOpen(false);
+    setThemePopperOpen(false);
+  };
+  const pinOrganizations = (e) => {
+    showOrganizations(e.currentTarget);
+    setOrgPinned(true);
+  };
+
+  const showThemes = (row) => {
+    cancelClose(themePopperTimeoutRef);
+    setThemePopperAnchorEl(row);
+    setThemePopperOpen(true);
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+  };
+  const pinThemes = (e) => {
+    showThemes(e.currentTarget);
+    setThemePinned(true);
+  };
+
+  // The submenus render outside the menu, and its focus trap is off while one
+  // is open. Tab past either end goes back to the submenu's row, not to the
+  // page behind the menu. The submenu closes when it loses focus.
+  const onSubmenuKeyDown = (e) => {
+    if (e.key !== "Tab") return;
+    const panel = e.target.closest('[role="group"]');
+    const stops = Array.from(
+      panel?.querySelectorAll("input, button:not(:disabled)") || [],
+    );
+    const index = stops.indexOf(e.target);
+    const staysInside = e.shiftKey ? index > 0 : index < stops.length - 1;
+    if (staysInside) return;
+    e.preventDefault();
+    openSubmenuRow?.focus();
+  };
+
+  useEffect(() => {
+    if (!wsPopperOpen) setWsPinned(false);
+  }, [wsPopperOpen]);
+
+  useEffect(() => {
+    if (!orgPopperOpen) setOrgPinned(false);
+  }, [orgPopperOpen]);
+
+  useEffect(() => {
+    if (!themePopperOpen) setThemePinned(false);
+  }, [themePopperOpen]);
+
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -284,29 +438,39 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   return (
     <Box sx={{ px: 0.5, width: collapsed ? "48px" : "auto" }}>
       {/* ---- Trigger button ---- */}
-      <Box
+      <ButtonBase
+        component="button"
+        type="button"
+        disableRipple
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${wsDisplayLabel}, workspace menu`}
         sx={{
-          cursor: "pointer",
+          display: "flex",
+          textAlign: "left",
           borderRadius: "6px",
           width: "100%",
           "&:hover": { backgroundColor: "action.hover" },
+          ...focusVisibleSx,
         }}
         onClick={() => setOpen(!open)}
       >
         <Box
+          component="span"
           sx={{
             display: "flex",
             alignItems: "center",
             gap: 1,
             borderRadius: "6px",
             px: 0.75,
-            height: 32,
+            height: 28,
             width: "100%",
             justifyContent: collapsed ? "center" : "space-between",
           }}
           ref={anchorEl}
         >
           <Avatar
+            component="span"
             variant="rounded"
             sx={{
               width: 20,
@@ -314,15 +478,21 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               borderRadius: "4px",
             }}
           >
-            <Typography fontSize={11} fontWeight={600} color="text.primary">
+            <Typography
+              component="span"
+              fontSize={10}
+              fontWeight={600}
+              color="text.primary"
+            >
               {wsDisplayLabel?.slice(0, 1)}
             </Typography>
           </Avatar>
 
           {!collapsed && (
             <Typography
-              fontSize={12}
-              lineHeight="20px"
+              component="span"
+              fontSize={11}
+              lineHeight="18px"
               color="text.primary"
               sx={{
                 overflow: "hidden",
@@ -342,11 +512,14 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             />
           )}
         </Box>
-      </Box>
+      </ButtonBase>
 
       {/* ---- Popover dropdown ---- */}
       <Popover
         open={open}
+        // An open submenu renders outside this menu. Without this, the focus
+        // trap would pull focus straight back out of it.
+        disableEnforceFocus={submenuOpen}
         onClose={() => {
           setOpen(false);
           closeAllPoppers();
@@ -368,6 +541,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         {/* ============ WORKSPACE section ============ */}
         <SectionHeader
           label="Workspace"
+          addLabel="Create workspace"
           onAdd={
             user?.ws_enabled &&
             (user?.organization_role === "Owner" ||
@@ -388,17 +562,15 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           <AvatarRow
             letter={wsDisplayLabel?.slice(0, 1)}
             label={wsDisplayLabel}
+            expanded={wsPopperOpen}
+            onClick={pinWorkspaces}
+            onKeyDown={onArrowRight(pinWorkspaces)}
             onMouseEnter={(e) => {
-              if (wsPopperTimeoutRef.current) {
-                clearTimeout(wsPopperTimeoutRef.current);
-                wsPopperTimeoutRef.current = null;
-              }
-              setWsPopperAnchorEl(e.currentTarget);
-              setWsPopperOpen(true);
-              setOrgPopperOpen(false);
-              setThemePopperOpen(false);
+              releasePinnedFocus(e.currentTarget);
+              showWorkspaces(e.currentTarget);
             }}
             onMouseLeave={() => {
+              if (wsPinned) return;
               wsPopperTimeoutRef.current = setTimeout(
                 () => setWsPopperOpen(false),
                 100,
@@ -413,7 +585,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             icon={
               <Iconify
                 icon="solar:add-linear"
-                sx={{ width: 16, height: 16, color: "text.secondary" }}
+                sx={{ width: 14, height: 14, color: "text.secondary" }}
               />
             }
             title="Invite members"
@@ -433,7 +605,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:settings-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Workspace settings"
@@ -461,6 +633,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         {/* ============ ORGANIZATION section ============ */}
         <SectionHeader
           label="Organization"
+          addLabel="Create organization"
           onAdd={() => {
             setOpen(false);
             useCreateOrganizationModal.getState().setOpen(true);
@@ -473,17 +646,15 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           label={orgDisplayLabel}
           // eslint-disable-next-line no-restricted-syntax -- ds: avatar (organisation)
           color="#b8a068"
+          expanded={orgPopperOpen}
+          onClick={pinOrganizations}
+          onKeyDown={onArrowRight(pinOrganizations)}
           onMouseEnter={(e) => {
-            if (orgPopperTimeoutRef.current) {
-              clearTimeout(orgPopperTimeoutRef.current);
-              orgPopperTimeoutRef.current = null;
-            }
-            setOrgPopperAnchorEl(e.currentTarget);
-            setOrgPopperOpen(true);
-            setWsPopperOpen(false);
-            setThemePopperOpen(false);
+            releasePinnedFocus(e.currentTarget);
+            showOrganizations(e.currentTarget);
           }}
           onMouseLeave={() => {
+            if (orgPinned) return;
             orgPopperTimeoutRef.current = setTimeout(
               () => setOrgPopperOpen(false),
               100,
@@ -496,7 +667,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:settings-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Organization settings"
@@ -517,8 +688,12 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         <SectionHeader label="Account" />
 
         {/* User info */}
-        <Box
+        <ButtonBase
+          component="button"
+          type="button"
+          disableRipple
           onMouseEnter={() => {
+            releasePinnedFocus(null);
             closeAllPoppers();
           }}
           onClick={() => {
@@ -526,34 +701,28 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             closeAllPoppers();
             navigate("/dashboard/settings/profile-settings");
           }}
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            px: 1.5,
-            py: 0.5,
-            mx: 0.5,
-            cursor: "pointer",
-            borderRadius: "6px",
-            "&:hover": { backgroundColor: "action.hover" },
-          }}
+          sx={rowSx}
         >
           <Avatar
+            component="span"
+            aria-hidden
             sx={{
               width: 24,
               height: 24,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
             }}
           >
             {(user?.name || user?.email || "U")?.slice(0, 1).toUpperCase()}
           </Avatar>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
             <Typography
+              component="span"
               fontWeight={500}
               color="text.primary"
               typography="s2_1"
               sx={{
+                display: "block",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
@@ -562,6 +731,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               {user?.name || "User"}
             </Typography>
             <Typography
+              component="span"
               variant="caption"
               color="text.secondary"
               sx={{
@@ -574,39 +744,27 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               {user?.email}
             </Typography>
           </Box>
-        </Box>
+        </ButtonBase>
 
         {/* Theme */}
         <MenuRow
           icon={
             <Iconify
               icon="solar:monitor-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Theme"
           hasSubmenu
-          onClick={(e) => {
-            if (themePopperTimeoutRef.current) {
-              clearTimeout(themePopperTimeoutRef.current);
-              themePopperTimeoutRef.current = null;
-            }
-            setThemePopperAnchorEl(e.currentTarget);
-            setThemePopperOpen(true);
-            setWsPopperOpen(false);
-            setOrgPopperOpen(false);
-          }}
+          expanded={themePopperOpen}
+          onClick={pinThemes}
+          onKeyDown={onArrowRight(pinThemes)}
           onMouseEnter={(e) => {
-            if (themePopperTimeoutRef.current) {
-              clearTimeout(themePopperTimeoutRef.current);
-              themePopperTimeoutRef.current = null;
-            }
-            setThemePopperAnchorEl(e.currentTarget);
-            setThemePopperOpen(true);
-            setWsPopperOpen(false);
-            setOrgPopperOpen(false);
+            releasePinnedFocus(e.currentTarget);
+            showThemes(e.currentTarget);
           }}
           onMouseLeave={() => {
+            if (themePinned) return;
             themePopperTimeoutRef.current = setTimeout(
               () => setThemePopperOpen(false),
               100,
@@ -619,7 +777,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           icon={
             <Iconify
               icon="solar:logout-linear"
-              sx={{ width: 16, height: 16, color: "text.secondary" }}
+              sx={{ width: 14, height: 14, color: "text.secondary" }}
             />
           }
           title="Log out"
@@ -634,24 +792,34 @@ const WorkspaceSwitcher = ({ collapsed }) => {
       </Popover>
 
       {/* ---- Sub-poppers ---- */}
-      <SelectWorkspace
-        open={wsPopperOpen}
-        anchorEl={wsPopperAnchorEl}
-        setOpen={setWsPopperOpen}
-        ref={wsPopperTimeoutRef}
-      />
-      <SelectOrganization
-        open={orgPopperOpen}
-        anchorEl={orgPopperAnchorEl}
-        setOpen={setOrgPopperOpen}
-        ref={orgPopperTimeoutRef}
-      />
-      <ThemeSelector
-        open={themePopperOpen}
-        anchorEl={themePopperAnchorEl}
-        setOpen={setThemePopperOpen}
-        ref={themePopperTimeoutRef}
-      />
+      <Box
+        role="presentation"
+        onKeyDown={onSubmenuKeyDown}
+        sx={{ display: "contents" }}
+      >
+        <SelectWorkspace
+          open={wsPopperOpen}
+          anchorEl={wsPopperAnchorEl}
+          setOpen={setWsPopperOpen}
+          autoFocus={wsAutoFocus}
+          ref={wsPopperTimeoutRef}
+        />
+        <SelectOrganization
+          open={orgPopperOpen}
+          anchorEl={orgPopperAnchorEl}
+          setOpen={setOrgPopperOpen}
+          autoFocus={orgAutoFocus}
+          ref={orgPopperTimeoutRef}
+        />
+        <ThemeSelector
+          open={themePopperOpen}
+          anchorEl={themePopperAnchorEl}
+          setOpen={setThemePopperOpen}
+          autoFocus={themeAutoFocus}
+          pinned={themePinned}
+          ref={themePopperTimeoutRef}
+        />
+      </Box>
 
       {/* ---- Modals ---- */}
       <ConfirmDialog

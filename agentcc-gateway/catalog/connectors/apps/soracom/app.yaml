@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "soracom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Soracom"
 description: "Operate global IoT SIM subscribers, Soracom Beam proxy groups, and Harvest telemetry stores."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.soracom.io/en/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.soracom.io/en/api/"

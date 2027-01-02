@@ -78,7 +78,7 @@ const MCPConfigTab = ({ mcp, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:plug-circle-linear" width={24} />
+        <Icon icon="solar:plug-circle-linear" width={22} />
         <Typography variant="h6">MCP Configuration</Typography>
       </Stack>
 
@@ -103,7 +103,7 @@ const MCPConfigTab = ({ mcp, onChange }) => {
               spacing={1}
               sx={{ mb: 1 }}
             >
-              <Icon icon="solar:server-linear" width={20} />
+              <Icon icon="solar:server-linear" width={18} />
               <Typography variant="subtitle1" fontWeight="600">
                 MCP Servers
               </Typography>
@@ -177,7 +177,7 @@ const MCPConfigTab = ({ mcp, onChange }) => {
                         size="small"
                         onClick={() => removeServer(id)}
                       >
-                        <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                        <Icon icon="solar:trash-bin-trash-linear" width={16} />
                       </IconButton>
                     </Stack>
                   </Section>

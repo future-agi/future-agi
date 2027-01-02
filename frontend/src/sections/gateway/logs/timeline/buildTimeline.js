@@ -14,6 +14,7 @@ import {
 } from "../explorerLabels";
 import { providerLabel } from "../../utils/providerLabel";
 import { callEndOf } from "../callEnd";
+import { isAttemptBilled, isAttemptCostPending } from "../logCost";
 
 const ms = (value) => {
   const n = Number(value);
@@ -138,6 +139,8 @@ export function buildTimeline(log) {
       durationMs: duration,
       tone: ended ? "warning" : attemptTone(attempt),
       billable: Boolean(attempt.billable),
+      billed: isAttemptBilled(attempt, log, callEnd),
+      costPending: isAttemptCostPending(attempt, log),
     });
   });
 
@@ -179,7 +182,13 @@ export function buildTimeline(log) {
       durationMs: null,
       tone: toneOfStatus(status),
     });
-  } else if (attempts.length === 0 && !confirmedNoAttempts) {
+  } else if (
+    // An answer with no attempts field at all does not carry them for any
+    // request, so there is nothing to report about this one.
+    Array.isArray(log.attempts) &&
+    attempts.length === 0 &&
+    !confirmedNoAttempts
+  ) {
     events.push({
       kind: "missing-attempts",
       label: "Attempt details not recorded",

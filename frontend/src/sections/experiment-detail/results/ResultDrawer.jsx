@@ -25,6 +25,7 @@ import RunChip from "src/sections/common/Runs/RunChip";
 import useValueViewMode from "src/sections/common/ValueViewer/useValueViewMode";
 import { useResultRow } from "src/api/develop/run-results";
 import { useRunConfigs } from "src/api/develop/r2";
+import { usePairwise } from "src/api/develop/pairwise";
 import { isInGrid, isTextInput } from "src/utils/keyboard-guards";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import { flattenTrace } from "src/sections/common/Align/normalize";
@@ -209,6 +210,10 @@ const ResultDrawer = ({
   baselineId,
   summary,
   readOnly,
+  // The experiment and the runs of the grid's Human preference column, in its
+  // order; absent where that column is not shown either.
+  experimentId,
+  voteRunIds,
   url,
   mode,
   grid,
@@ -234,6 +239,9 @@ const ResultDrawer = ({
   const moreMenu = useContextMenu();
   const [format, setFormat] = useValueViewMode();
   const open = !!url.row;
+  // The read and the count of that column (one cache entry for both), kept
+  // while the drawer is closed so a vote being saved still reaches the column.
+  const pairwise = usePairwise(experimentId, voteRunIds);
   const overlayTop = useOverlayTop(rootRef, open);
   // OME-146 R1: the element that opened the drawer (the grid cell), read as
   // the drawer opens; on close (Escape or Close) focus goes back to it.
@@ -716,9 +724,10 @@ const ResultDrawer = ({
       },
   );
   const rowVersion = runsById[baselineId]?.dataset_version?.number;
+  // The dataset opens by its own row id, which is never the example's id.
   const openInDataset = () =>
     navigate(
-      `/dashboard/develop/${datasetId}?tab=data&row=${row.example_id}${rowVersion ? `&version=${rowVersion}` : ""}`,
+      `/dashboard/develop/${datasetId}?tab=data&row=${row.legacy_row_id ?? row.example_id}${rowVersion ? `&version=${rowVersion}` : ""}`,
     );
 
   // IT-R5 G3 (P5): the row id lives in ⋯ (`Copy ID`), not in the header.
@@ -733,26 +742,26 @@ const ResultDrawer = ({
     {
       id: "copy-id",
       label: "Copy ID",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       run: copyRowId,
     },
     {
       id: "dataset",
       label: "Open in dataset",
-      icon: "mdi:arrow-top-right",
+      icon: "solar:arrow-right-up-linear",
       run: openInDataset,
     },
     {
       id: "link",
       label: "Copy link to this row",
-      icon: "mdi:link-variant",
+      icon: "solar:link-linear",
       shortcut: "copyLink",
       run: copyLink,
     },
     {
       id: "keys",
       label: "Keyboard shortcuts",
-      icon: "mdi:keyboard-outline",
+      icon: "solar:keyboard-linear",
       shortcut: "help",
       run: () => setHelp(true),
     },
@@ -765,14 +774,14 @@ const ResultDrawer = ({
             id: "drawer.openInDataset",
             label: "Open in dataset",
             keywords: ["row", "dataset", "edit row"],
-            icon: "mdi:arrow-top-right",
+            icon: "solar:arrow-right-up-linear",
             run: openInDataset,
           },
           {
             id: "drawer.copyLink",
             label: "Copy link to this row",
             keywords: ["share", "url"],
-            icon: "mdi:link-variant",
+            icon: "solar:link-linear",
             shortcut: "copyLink",
             run: copyLink,
           },
@@ -827,7 +836,7 @@ const ResultDrawer = ({
               size="small"
               variant="outlined"
               onClick={openSideBySide}
-              startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               sx={{ typography: "s2", whiteSpace: "nowrap", mr: 0.5 }}
               data-testid="drawer-side-by-side"
             >
@@ -846,7 +855,7 @@ const ResultDrawer = ({
             sx={{ p: 0.5, color: "text.secondary" }}
             data-testid="drawer-more"
           >
-            <Iconify icon="mdi:dots-horizontal" width={18} />
+            <Iconify icon="solar:menu-dots-linear" width={16} />
           </IconButton>
         </KeyHintTooltip>
         <ContextMenu {...moreMenu.menuProps} />
@@ -855,7 +864,7 @@ const ResultDrawer = ({
           hintTitle={full ? "Back to the side panel" : "Expand to full width"}
           action="full"
           label={full ? "Restore" : "Expand"}
-          icon={full ? "mdi:arrow-collapse" : "mdi:arrow-expand"}
+          icon={full ? "solar:minimize-square-linear" : "solar:maximize-square-linear"}
           onClick={toggleFull}
         />
       </Stack>
@@ -872,8 +881,8 @@ const ResultDrawer = ({
           sx={{ minWidth: 0, flexBasis: "100%" }}
         >
           <Iconify
-            icon="mdi:eye-off-outline"
-            width={18}
+            icon="solar:eye-closed-linear"
+            width={16}
             sx={{ color: "text.secondary" }}
           />
           <Typography typography="s1" fontWeight="fontWeightMedium">
@@ -904,10 +913,10 @@ const ResultDrawer = ({
               <Iconify
                 icon={
                   why.tone === "pass"
-                    ? "mdi:check-circle"
+                    ? "solar:check-circle-bold"
                     : why.tone === "flaky"
-                      ? "mdi:circle-half-full"
-                      : "mdi:close-circle"
+                      ? "solar:pie-chart-2-linear"
+                      : "solar:close-circle-bold"
                 }
                 width={18}
                 sx={{
@@ -1160,6 +1169,7 @@ const ResultDrawer = ({
                   onFocusRun={focusRun}
                   onOpenTab={(v, extra = {}) => pickTab(v, extra)}
                   readOnly={readOnly}
+                  pairwise={{ ...pairwise, runIds: voteRunIds }}
                   mode={mode}
                   link={link}
                   focusedRun={focusedRun}
@@ -1190,6 +1200,8 @@ ResultDrawer.propTypes = {
   baselineId: PropTypes.string,
   summary: PropTypes.object,
   readOnly: PropTypes.bool,
+  experimentId: PropTypes.string,
+  voteRunIds: PropTypes.arrayOf(PropTypes.string),
   url: PropTypes.object.isRequired,
   mode: PropTypes.string,
   grid: PropTypes.node.isRequired,

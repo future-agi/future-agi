@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: secondsight
+version: 1.0.0
+name: SecondSight
+description: Hyperliquid daily loss lock for AI trading, plus crypto backtests and paper trading with real costs
+vendor:
+  name: SecondSight
+  domains:
+  - secondsight-trading.com
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://secondsight-trading.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://secondsight-trading.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

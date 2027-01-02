@@ -88,12 +88,12 @@ const CallDetailCellRenderer = (props) => {
                 bgcolor: "status.info.bg",
                 cursor: "pointer",
                 color: "status.info.fg",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 "&:hover": { bgcolor: "status.info.bg", opacity: 0.8 },
               }}
             >
-              <Iconify icon="solar:headphones-round-linear" width={14} />
+              <Iconify icon="solar:headphones-round-linear" width={13} />
               Listen
             </Box>
           )}

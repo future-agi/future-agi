@@ -31,10 +31,8 @@ from tracer.services.clickhouse.v2.schema_topology import (
 
 
 def _schema_topology_from_options(opts: dict) -> SchemaTopology:
-    environment = os.environ.get(
-        "ENV_TYPE",
-        str(getattr(settings, "ENV_TYPE", "")),
-    )
+    # Not settings.ENV_TYPE: that says "local" when nobody set one.
+    environment = os.environ.get("ENV_TYPE", "")
     cloud_deployment = os.environ.get(
         "CLOUD_DEPLOYMENT",
         str(getattr(settings, "CLOUD_DEPLOYMENT", "")),

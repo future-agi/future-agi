@@ -338,13 +338,28 @@ def _own_endpoints() -> list[tuple[str, frozenset[tuple[str, int]]]]:
     return endpoints
 
 
-def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
+def _storage_endpoint_addresses(
+    deadline: float | None = None,
+) -> set[tuple[_Address | None, int]]:
+    effective_deadline = (
+        _monotonic() + _DEFAULT_TIMEOUT_SECONDS if deadline is None else deadline
+    )
     addresses: set[tuple[_Address | None, int]] = set()
     for host, listeners in _own_endpoints():
         if _shared_provider_host(host):
             continue
         try:
-            answers = socket.getaddrinfo(host.strip("[]"), None)
+            answers = run_before_deadline(
+                socket.getaddrinfo,
+                (host.strip("[]"), None),
+                effective_deadline,
+            )
+        except TimeoutError:
+            if deadline is not None:
+                raise
+            # Fail closed when a direct storage-endpoint lookup times out.
+            addresses.update((None, port) for _, port in listeners)
+            continue
         except (OSError, UnicodeError):
             # Fail closed when a configured storage endpoint cannot be resolved:
             # record a wildcard sentinel for its listener ports so outbound
@@ -359,21 +374,37 @@ def _storage_endpoint_addresses() -> set[tuple[_Address | None, int]]:
     return addresses
 
 
-def storage_endpoint_address(address: str, port: int) -> bool:
+def storage_endpoint_address(
+    address: str, port: int, *, deadline: float | None = None
+) -> bool:
     """Whether ``(address, port)`` is a configured storage endpoint listener."""
     value = _address_value(address)
     if value is None:
         return False
-    endpoints = _storage_endpoint_addresses()
+    endpoints = _storage_endpoint_addresses(deadline=deadline)
     return (value, port) in endpoints or (None, port) in endpoints
 
 
 def _refusing(
     refuse_address: Callable[[str, int], bool] | None,
     port: int,
+    deadline: float | None = None,
 ) -> Callable[[str], bool] | None:
     if refuse_address is None:
         return None
+    if refuse_address is storage_endpoint_address:
+        # Resolve storage-endpoint listeners once per hop on the caller thread
+        # before entering the resolver pool so lookups stay deadline-bounded
+        # without nesting inside _RESOLVER_SLOTS.
+        endpoints = _storage_endpoint_addresses(deadline=deadline)
+
+        def _refuse_storage(address: str) -> bool:
+            value = _address_value(address)
+            if value is None:
+                return False
+            return (value, port) in endpoints or (None, port) in endpoints
+
+        return _refuse_storage
     return lambda address: refuse_address(address, port)
 
 
@@ -824,7 +855,7 @@ def safe_fetch(
         pinned_ip = _resolve_before_deadline(
             host,
             effective_deadline,
-            _refusing(refuse_address, port),
+            _refusing(refuse_address, port, effective_deadline),
         )
         hop_timeout = _effective_timeout(timeout, _remaining(effective_deadline))
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coder-workspaces"
-version: "1.0.0"
+version: "1.0.1"
 name: "Coder"
 description: "Provision Coder self-hosted cloud development workspaces, Terraform templates, and workspace builds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://coder.com/docs/reference/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://coder.com/docs/reference/api"

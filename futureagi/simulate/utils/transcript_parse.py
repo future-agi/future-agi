@@ -31,6 +31,50 @@ _TEXT_COLUMNS = ("text", "content", "message")
 # A speaker label: one word, a colon, then a space or the line's end, so a line
 # that starts with a link (https://…) or a time (10:30) is not one.
 _SPEAKER = re.compile(r"([A-Za-z]{1,20}):(?:[ \t](.*))?$")
+# Numbered speaker labels (e.g. "Caller 2:", "Speaker 1:") matched only when
+# the leading word is a speaker/participant role, so structured labels like
+# "Step 1: ..." or "Option 2: ..." remain mid-turn continuations.
+_NUMBERED_SPEAKER = re.compile(r"(([A-Za-z]{1,20})[ \t]+\d{1,3}):(?:[ \t](.*))?$")
+# Optional leading timestamps before a speaker prefix (e.g. [10:31], [10:31:05],
+# (10:31), 10:31 AM, 10:31:05 PM). Linear-time regex with no nested quantifiers.
+_LEADING_TIMESTAMP = re.compile(
+    r"^[ \t]*(?:"
+    r"\[\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?\]"
+    r"|\(\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?\)"
+    r"|\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?"
+    r")(?:[ \t]+(?:[-|][ \t]+)?|[ \t]*)"
+)
+_KNOWN_SPEAKERS = _USER | _AGENT | _LEFT_OUT
+# Participant roles that are neither the user nor the agent (nor left-out
+# system/tool roles): rejected as unknown speakers even mid-turn so
+# multi-party transcripts are never silently merged into an open turn.
+_UNKNOWN_SPEAKER_ROLES = frozenset(
+    {
+        "speaker",
+        "participant",
+        "person",
+        "manager",
+        "supervisor",
+        "boss",
+        "rep",
+        "representative",
+        "operator",
+        "support",
+        "host",
+        "guest",
+        "interviewer",
+        "candidate",
+        "moderator",
+        "reviewer",
+        "admin",
+        "staff",
+        "advisor",
+        "specialist",
+        "doctor",
+        "nurse",
+    }
+)
+_NUMBERED_SPEAKER_BASES = _KNOWN_SPEAKERS | _UNKNOWN_SPEAKER_ROLES
 _JSON_GAP = " \t\r\n,"
 # An unknown speaker is named in the refusal, cut to this: a role cell can hold
 # anything, and the refusal should not repeat a transcript back.
@@ -117,8 +161,12 @@ def _json(text: str) -> tuple[list[ParsedTurn], int]:
 
 def _content(message: dict, line: int | None) -> str | None:
     """A message's text; None for an agent message holding only tool calls."""
-    key = next((key for key in _TEXT_COLUMNS if key in message), None)
-    value = message[key] if key else None
+    value = next(
+        (message[key] for key in _TEXT_COLUMNS if message.get(key) is not None),
+        None,
+    )
+    if value is None and "parts" in message:
+        value = message["parts"]
     if value is None:
         if message.get("tool_calls"):
             return None
@@ -126,13 +174,19 @@ def _content(message: dict, line: int | None) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, list):
-        # Content parts: their text, without images or audio.
-        return "\n".join(
-            part if isinstance(part, str) else str(part.get("text") or "")
-            for part in value
-            if isinstance(part, str)
-            or (isinstance(part, dict) and part.get("type") == "text")
-        )
+        # Content parts: OpenAI/Anthropic typed text blocks and Gemini {"text": ...}
+        # parts, without images, audio, or non-text blocks.
+        pieces: list[str] = []
+        for part in value:
+            if isinstance(part, str):
+                pieces.append(part)
+            elif isinstance(part, dict):
+                if "type" in part:
+                    if part.get("type") == "text":
+                        pieces.append(str(part.get("text") or ""))
+                elif isinstance(part.get("text"), str):
+                    pieces.append(part["text"])
+        return "\n".join(pieces)
     raise TranscriptError("A message's content must be text.", line)
 
 
@@ -164,21 +218,65 @@ def _message_lines(text: str, messages: list, *, top_level: bool) -> list[int | 
     return lines
 
 
+def _match_speaker(line: str) -> tuple[str, str, bool, bool] | None:
+    """Match a speaker prefix, ignoring an optional leading timestamp.
+
+    Returns ``(speaker, rest, has_timestamp, is_numbered)`` or ``None``.
+    """
+    candidate, subs = _LEADING_TIMESTAMP.subn("", line, count=1)
+    has_timestamp = subs > 0
+    if found := _SPEAKER.match(candidate):
+        return found.group(1), found.group(2) or "", has_timestamp, False
+    if (numbered := _NUMBERED_SPEAKER.match(candidate)) and numbered.group(
+        2
+    ).lower() in _NUMBERED_SPEAKER_BASES:
+        return numbered.group(1), numbered.group(3) or "", has_timestamp, True
+    return None
+
+
+def _is_mid_turn_continuation_label(
+    speaker: str,
+    *,
+    has_timestamp: bool,
+    is_numbered: bool,
+    has_open_turn: bool,
+) -> bool:
+    """True when a colon-prefixed line inside an open turn is message text
+    (e.g. ``Note: ...``, ``Order: 123``, ``Question: ...``, ``Symptom: ...``)
+    rather than an unknown speaker label (e.g. ``Manager: ...``,
+    ``Caller 2: ...``, or a timestamped speaker line)."""
+    if has_timestamp or is_numbered or not has_open_turn:
+        return False
+    return speaker.strip().lower() not in _UNKNOWN_SPEAKER_ROLES
+
+
 def _text(text: str) -> tuple[list[ParsedTurn], int]:
     turns: list[tuple[Role, list[str]]] = []
     left_out = 0
     # The lines of the turn being read; None inside a message that is left out.
     current: list[str] | None = None
     for number, line in enumerate(text.splitlines(), start=1):
-        found = _SPEAKER.match(line)
-        if found:
-            role = _role(found.group(1), number)
-            if role is None:
-                left_out += 1
-                current = None
+        matched = _match_speaker(line)
+        if matched is not None:
+            speaker, rest, has_timestamp, is_numbered = matched
+            if speaker.strip().lower() in _KNOWN_SPEAKERS:
+                role = _role(speaker, number)
+                if role is None:
+                    left_out += 1
+                    current = None
+                else:
+                    current = [rest]
+                    turns.append((role, current))
+            elif _is_mid_turn_continuation_label(
+                speaker,
+                has_timestamp=has_timestamp,
+                is_numbered=is_numbered,
+                has_open_turn=bool(turns or left_out),
+            ):
+                if current is not None:
+                    current.append(line)
             else:
-                current = [found.group(2) or ""]
-                turns.append((role, current))
+                _role(speaker, number)
         elif current is not None:
             current.append(line)
         elif line.strip() and not turns and not left_out:

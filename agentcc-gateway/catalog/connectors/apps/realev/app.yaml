@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: realev
+version: 1.0.0
+name: Realev
+description: Compare Nassau County, NY home assessments with nearby sales. Sign in through a supported assistant.
+vendor:
+  name: Realev
+  domains:
+  - realev.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://realev.ai/integrations
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://realev.ai/integrations
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

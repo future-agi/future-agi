@@ -24,6 +24,9 @@ import (
 const (
 	billingManaged = "managed"
 	billingBYOK    = "byok"
+	// billingBYOS is what a client is told of a call on a connected account
+	// (servedBillingMode); a request's own billing_mode is byok then.
+	billingBYOS = "byos"
 )
 
 // ManagedSettings is what the server needs to offer managed models.
@@ -42,6 +45,9 @@ func (s *Server) EnableManaged(ms ManagedSettings) {
 	s.handlers.orgLedger = ms.Ledger
 	s.handlers.requireManagedCredits = ms.RequireCredits
 	s.handlers.managedUpstreamKeyMode = s.cfg.Managed.UpstreamKeyMode
+	if s.handlers.videoService != nil {
+		s.handlers.videoService.SetManagedCredits(ms.Ledger, ms.RequireCredits, int(math.Round(ms.MarkupPercent*100)))
+	}
 	overrides := ConvertModelOverrides(s.cfg.ModelDatabase.Overrides)
 	s.handlers.modelOverrides.Store(&overrides)
 }
@@ -59,6 +65,21 @@ func ManagedCatalogSources(registry *providers.Registry) []catalog.Source {
 
 func (h *Handlers) catalogHas(providerID, model string) bool {
 	return h.catalog.Load().Has(providerID, model)
+}
+
+// ManagedContextLength is a catalog model's context in tokens, 0 when unknown.
+func (h *Handlers) ManagedContextLength(providerID, model string) int {
+	if m, ok := h.catalog.Load().Get(providerID, model); ok {
+		return m.ContextLength
+	}
+	return 0
+}
+
+// ManagedNoFiles reports whether the catalog lists a model's inputs, and a file is
+// none of them.
+func (h *Handlers) ManagedNoFiles(providerID, model string) bool {
+	m, ok := h.catalog.Load().Get(providerID, model)
+	return ok && len(m.InputModalities) > 0 && !m.Accepts("file")
 }
 
 func roundPrice(f float64) float64 { return math.Round(f*1e6) / 1e6 }
@@ -101,8 +122,11 @@ var (
 // refreshed or bundled), the managed providers' catalogs, and config.yaml's
 // overrides on top.
 func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store) *modeldb.ModelDB {
+	return buildModelDB(overrides, cat.Load())
+}
+
+func buildModelDB(overrides map[string]modeldb.ModelOverride, c *catalog.Catalog) *modeldb.ModelDB {
 	bundled := modeldb.BaseModels()
-	c := cat.Load()
 	if c == nil {
 		return modeldb.New(bundled, overrides)
 	}
@@ -128,7 +152,7 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 		}
 		buildModelDBMu.Unlock()
 
-		db := modeldb.New(modeldb.WithExtra(bundled, c.ModelInfos()), nil)
+		db := modeldb.NewWithExtra(bundled, c.ModelInfos(), nil)
 
 		buildModelDBMu.Lock()
 		if len(buildModelDBCache) >= 8 {
@@ -138,22 +162,33 @@ func BuildModelDB(overrides map[string]modeldb.ModelOverride, cat *catalog.Store
 		buildModelDBMu.Unlock()
 		return db
 	}
-	bundled = modeldb.WithExtra(bundled, c.ModelInfos())
-	return modeldb.New(bundled, overrides)
+	return modeldb.NewWithExtra(bundled, c.ModelInfos(), overrides)
 }
 
 // RefreshModelDB rebuilds the model database after a catalog refresh, keeping
-// the overrides of the config last loaded.
+// the last fetched price list and the overrides of the config last loaded.
 func (s *Server) RefreshModelDB() {
-	h := s.handlers
+	s.handlers.refreshModelDB(s.handlers.catalog.Load)
+}
+
+// refreshModelDB is RefreshModelDB with the managed catalog that load returns.
+// It calls load with modelDBMu held: a catalog that it read before another
+// refresh published must not be published after that one.
+func (h *Handlers) refreshModelDB(load func() *catalog.Catalog) {
 	if h.modelDB == nil {
+		return
+	}
+	h.modelDBMu.Lock()
+	defer h.modelDBMu.Unlock()
+	if h.catalogue != nil {
+		h.catalogue.SetManaged(load().ModelInfos())
 		return
 	}
 	var overrides map[string]modeldb.ModelOverride
 	if ov := h.modelOverrides.Load(); ov != nil {
 		overrides = *ov
 	}
-	h.modelDB.Store(BuildModelDB(overrides, h.catalog))
+	h.modelDB.Store(buildModelDB(overrides, load()))
 }
 
 // errDeferredRunUnavailable refuses a deferred run (async, scheduled) to a key

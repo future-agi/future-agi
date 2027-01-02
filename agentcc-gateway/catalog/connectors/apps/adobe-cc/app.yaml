@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adobe-cc"
-version: "1.0.0"
+version: "1.0.1"
 name: "Adobe Creative Cloud"
 description: "Manage Adobe Creative Cloud libraries, brand swatches, graphic elements, and renditions."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.adobe.com/creative-cloud-libraries/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.adobe.com/creative-cloud-libraries/"

@@ -23,20 +23,20 @@ import DirectionIcon from "src/sections/common/Metrics/DirectionIcon";
 import { isMenuKey } from "src/sections/common/ux/oneview/HeaderMenu";
 
 const ICON = {
-  output: { icon: "material-symbols:notes", color: "text.secondary" },
+  output: { icon: "solar:document-text-linear", color: "text.secondary" },
   eval: {
-    icon: "material-symbols:check-circle-outline",
+    icon: "solar:check-circle-linear",
     color: "info.success",
   },
-  human: { icon: "jam:write", color: "text.secondary" },
-  preference: { icon: "mdi:scale-balance", color: "text.secondary" },
-  system: { icon: "mdi:timer-outline", color: "text.secondary" },
+  human: { icon: "solar:pen-2-linear", color: "text.secondary" },
+  preference: { icon: "solar:scale-linear", color: "text.secondary" },
+  system: { icon: "solar:stopwatch-linear", color: "text.secondary" },
 };
 
 const SYSTEM_ICON = {
-  "ops:cost": "mdi:currency-usd",
-  "ops:tokens": "mdi:counter",
-  "agent:steps": "mdi:source-branch",
+  "ops:cost": "solar:dollar-linear",
+  "ops:tokens": "solar:hashtag-linear",
+  "agent:steps": "solar:branching-paths-up-linear",
 };
 
 // Open on hover or focus, and on activation so touch users need not hold.
@@ -106,9 +106,16 @@ export function versionsDifferText(versions, runLabels) {
  * icon · name · direction · eval version · amber dot when the runs used
  * different eval versions · ⋮ menu. Rendered by CustomExperimentGroupHeader.
  */
-const ResultGroupHeader = ({ group }) => {
+const ResultGroupHeader = ({ group, onMenu }) => {
   const [anchor, setAnchor] = useState(null);
   const [point, setPoint] = useState(null);
+  // The grid keeps this header while its menu is open.
+  const menuOpen = !!anchor || !!point;
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    onMenu?.(true);
+    return () => onMenu?.(false);
+  }, [menuOpen, onMenu]);
   const btnRef = useRef(null);
   const rootRef = useRef(null);
   const hasItems = (group.menuItems ?? []).length > 0;
@@ -188,7 +195,7 @@ const ResultGroupHeader = ({ group }) => {
       {!boardRun && (
         <Iconify
           icon={icon.icon}
-          width={18}
+          width={16}
           sx={{ color: icon.color, flexShrink: 0 }}
         />
       )}
@@ -209,11 +216,11 @@ const ResultGroupHeader = ({ group }) => {
         }
       >
         <Typography
-          fontWeight={700}
-          fontSize="13px"
+          fontWeight={600}
+          fontSize="12px"
           color="text.secondary"
           sx={{
-            lineHeight: "16px",
+            lineHeight: "14px",
             ...(boardRun
               ? {
                   // Accessory controls get their own line instead of
@@ -352,14 +359,14 @@ const ResultGroupHeader = ({ group }) => {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="mdi:dots-vertical" width={18} />
+          <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
         </IconButton>
       )}
       <Menu
         anchorEl={point ? undefined : anchor}
         anchorReference={point ? "anchorPosition" : "anchorEl"}
         anchorPosition={point ?? undefined}
-        open={!!anchor || !!point}
+        open={menuOpen}
         onClose={() => {
           setAnchor(null);
           setPoint(null);
@@ -398,7 +405,7 @@ const ResultGroupHeader = ({ group }) => {
               }}
             >
               <ListItemIcon sx={{ minWidth: 28 }}>
-                {item.icon && <Iconify icon={item.icon} width={16} />}
+                {item.icon && <Iconify icon={item.icon} width={14} />}
               </ListItemIcon>
               <ListItemText
                 primary={item.label}
@@ -411,8 +418,8 @@ const ResultGroupHeader = ({ group }) => {
               />
               {item.selected && (
                 <Iconify
-                  icon="mdi:check"
-                  width={16}
+                  icon="solar:check-linear"
+                  width={14}
                   sx={{ color: "primary.main", ml: 1 }}
                 />
               )}
@@ -425,6 +432,8 @@ const ResultGroupHeader = ({ group }) => {
 };
 
 ResultGroupHeader.propTypes = {
+  /** Told when the header's own menu opens (true) and closes (false). */
+  onMenu: PropTypes.func,
   group: PropTypes.shape({
     key: PropTypes.string,
     kind: PropTypes.string,

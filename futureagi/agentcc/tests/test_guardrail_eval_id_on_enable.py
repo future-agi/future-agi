@@ -10,6 +10,7 @@ from django.db.models import QuerySet
 from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services.config_push import _build_payload, _transform_guardrails
 
@@ -27,10 +28,33 @@ MESSAGE = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _inherited_fi_system_key(organization: Organization) -> None:
+    OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        api_key="fi-system-key",
+        secret_key="fi-system-secret",
+        type="system",
+        enabled=True,
+    )
+
+
 def _seed(organization: Organization, guardrails: dict) -> None:
     AgentccOrgConfig.no_workspace_objects.create(
         organization=organization, version=1, is_active=True, guardrails=guardrails
     )
+
+
+def _own_inline_keys(organization: Organization, payload: dict) -> None:
+    guardrails = payload.get("guardrails", {})
+    for field in ("key_policies", "keyPolicies"):
+        for policy in guardrails.get(field, []):
+            for ref in policy.get("key_ids", policy.get("keyIds", [])):
+                AgentccAPIKey.no_workspace_objects.get_or_create(
+                    organization=organization,
+                    gateway_key_id=ref,
+                    defaults={"name": ref},
+                )
 
 
 def _post(
@@ -41,6 +65,7 @@ def _post(
     *,
     error_at: str | None = None,
 ) -> None:
+    _own_inline_keys(organization, payload)
     versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
     boundary = ORG_PUSH if url == ORG else "agentcc.views.gateway.push_org_config"
     with patch(boundary, return_value=True) as push:

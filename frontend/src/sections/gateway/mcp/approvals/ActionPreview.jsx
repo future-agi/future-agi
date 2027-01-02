@@ -7,6 +7,7 @@ import {
   graphqlArgument,
   literalStyle,
 } from "./actionPreview";
+import { GATEWAY_MONO } from "../../utils/fonts";
 
 export default function ActionPreview({ approvalId, tool, fields }) {
   const { headline, notice, lines } = useMemo(
@@ -17,7 +18,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
   );
   return (
     <Box component="section" aria-label="Action preview">
-      <Typography typography="s1" sx={{ fontWeight: 600, ...literalStyle }}>
+      <Typography typography="title_xs" sx={literalStyle}>
         {headline}
       </Typography>
       {notice && (
@@ -26,7 +27,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
         </Typography>
       )}
       {fields.some((field) => field.non_ascii === true) && (
-        <Typography typography="caption" color="warning.main">
+        <Typography typography="s3" color="status.warning.fg">
           Check the exact arguments for non-ASCII characters.
         </Typography>
       )}
@@ -38,9 +39,9 @@ export default function ActionPreview({ approvalId, tool, fields }) {
             <Box key={`${label}-${index}`}>
               <Typography
                 component="dt"
-                typography="s2"
+                typography="title_xs"
                 color="text.secondary"
-                sx={{ ...literalStyle, fontWeight: 600 }}
+                sx={literalStyle}
               >
                 {label}
               </Typography>
@@ -50,7 +51,7 @@ export default function ActionPreview({ approvalId, tool, fields }) {
                 sx={{
                   m: 0,
                   ...literalStyle,
-                  ...(code && { fontFamily: "monospace" }),
+                  ...(code && { fontFamily: GATEWAY_MONO }),
                 }}
               >
                 {values.map((value, valueIndex) => (
@@ -100,13 +101,13 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
     <Box component="details" sx={{ mt: 1 }}>
       <Typography
         component="summary"
-        typography="s2"
-        sx={{ cursor: "pointer", fontWeight: 600 }}
+        typography="title_xs"
+        sx={{ cursor: "pointer" }}
       >
         Exact arguments
       </Typography>
       <Box sx={{ mt: 1 }}>
-        <Typography typography="s2" sx={{ fontWeight: 600 }}>
+        <Typography typography="title_xs">
           {pending ? TITLE : "Arguments"}
         </Typography>
         {pending && (
@@ -115,7 +116,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
           </Typography>
         )}
         {fields.length === 0 && (
-          <Typography typography="s2" sx={{ fontFamily: "monospace" }}>
+          <Typography typography="s2" sx={{ fontFamily: GATEWAY_MONO }}>
             {"{}"}
           </Typography>
         )}
@@ -135,7 +136,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 color="text.secondary"
                 dir="ltr"
                 style={LITERAL_STYLE}
-                sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+                sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
               >
                 {escapeHidden(field.name)}
               </Typography>
@@ -145,7 +146,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 typography="s2"
                 dir="ltr"
                 style={LITERAL_STYLE}
-                sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+                sx={{ fontFamily: GATEWAY_MONO, wordBreak: "break-all" }}
               >
                 {escapeHidden(field.value)}
               </Typography>
@@ -157,7 +158,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                   dir="ltr"
                   style={LITERAL_STYLE}
                   sx={{
-                    fontFamily: "monospace",
+                    fontFamily: GATEWAY_MONO,
                     wordBreak: "break-all",
                     mt: 0.5,
                   }}
@@ -166,7 +167,7 @@ export function ExactApprovalArguments({ tool, fields, pending, willSend }) {
                 </Typography>
               )}
               {field.non_ascii === true && (
-                <Typography typography="caption" color="warning.main">
+                <Typography typography="s3" color="status.warning.fg">
                   Contains non-ASCII characters
                 </Typography>
               )}

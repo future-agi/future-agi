@@ -15,17 +15,21 @@ import Typography from "@mui/material/Typography";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
+import { replayBlockProps } from "src/utils/replay-block";
 import { Glyph } from "../settings/ui";
 
 import RecordedOnly from "../settings/ui/RecordedOnly";
+import NotificationFilters from "../notification-filters/NotificationFilters";
+import { cleanFilters } from "../notification-filters/filterModel";
 import {
   WEBHOOK_EVENTS,
   offeredWebhookEvents,
   onlyUnproduced,
 } from "./webhookEvents";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 const HTTP_WARNING =
-  "This URL uses HTTP, so deliveries are not encrypted. Webhook payloads can include event data from your organization. Use an HTTPS URL to protect payloads in transit.";
+  "This URL uses HTTP, so payloads with your organization's event data travel unencrypted. Use an HTTPS URL.";
 
 // The server's rule for a webhook name (futureagi/agentcc/validators.py),
 // checked on the trimmed name: it refuses any other name with a 400.
@@ -39,6 +43,7 @@ const EMPTY_FORM = {
   events: [],
   description: "",
   is_active: true,
+  filters: {},
 };
 
 // A new webhook offers every event the gateway produces, including guardrail
@@ -112,6 +117,7 @@ const CreateEditWebhookDialog = ({
         events: webhook.events || [],
         description: webhook.description || "",
         is_active: webhook.is_active !== false,
+        filters: webhook.filters || {},
       });
       const entries = Object.entries(webhook.headers || {});
       setHeaderEntries(
@@ -184,6 +190,7 @@ const CreateEditWebhookDialog = ({
       name: trimmedName,
       url: trimmedUrl,
       headers,
+      filters: cleanFilters(form.filters),
     };
     if (isEdit) payload.id = editId;
     if (!payload.secret) delete payload.secret;
@@ -225,12 +232,10 @@ const CreateEditWebhookDialog = ({
       open={open}
       onClose={onClose}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEdit ? "Edit webhook" : "Create webhook"}
-      </DialogTitle>
+      <DialogTitle>{isEdit ? "Edit webhook" : "Create webhook"}</DialogTitle>
       <DialogContent
         dividers
         sx={{
@@ -255,6 +260,7 @@ const CreateEditWebhookDialog = ({
             )}
           />
           <TextField
+            {...replayBlockProps()}
             label="URL"
             value={form.url}
             onChange={field("url")}
@@ -300,6 +306,9 @@ const CreateEditWebhookDialog = ({
           <Box>
             <Typography typography="s1" fontWeight={500} sx={{ mb: 0.5 }}>
               Events
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
             </Typography>
             <Stack>
               {offered.map((event) => (
@@ -353,6 +362,14 @@ const CreateEditWebhookDialog = ({
             )}
           </Box>
 
+          <NotificationFilters
+            key={`${editId ?? "new"}-${open}`}
+            value={form.filters}
+            onChange={(filters) => setForm((f) => ({ ...f, filters }))}
+            subject="this webhook's events"
+            statusNote="Narrows Error occurred only. Each delivery names the request's API key, application, service and status class."
+          />
+
           <Box>
             <Stack
               direction="row"
@@ -370,6 +387,7 @@ const CreateEditWebhookDialog = ({
                 </Typography>
               </Box>
               <Button
+                variant="outlined"
                 startIcon={<Glyph name="add" />}
                 sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                 onClick={() =>
@@ -393,6 +411,7 @@ const CreateEditWebhookDialog = ({
                   sx={{ flex: 1 }}
                 />
                 <TextField
+                  {...replayBlockProps()}
                   size="small"
                   placeholder="Value"
                   value={entry.value}
@@ -413,7 +432,7 @@ const CreateEditWebhookDialog = ({
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     aria-hidden
-                    sx={{ width: 16, height: 16 }}
+                    sx={{ width: 14, height: 14 }}
                   />
                 </IconButton>
               </Stack>

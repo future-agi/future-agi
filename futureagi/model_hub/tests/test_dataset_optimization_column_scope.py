@@ -8,6 +8,9 @@ from model_hub.services.optimization_service import (
     ServiceError,
     create_optimization_run,
 )
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 
 
 @pytest.mark.django_db
@@ -102,6 +105,7 @@ class TestDatasetOptimizationColumnScope:
         assert "deleted_col" not in resolved
         assert f"{{{{{col_deleted.id}}}}}" in resolved
 
+    @pytest.mark.usefixtures("optimization_license")
     def test_optimization_service_scopes_column_to_org_and_workspace(self):
         org_a, _, ws_a_default, ws_a_other = self._create_tenant("svc-a")
         org_b, _, ws_b_default, _ = self._create_tenant("svc-b")

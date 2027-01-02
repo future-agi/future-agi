@@ -1494,15 +1494,19 @@ class TestPromptTemplateDataSerializer:
                 }
             ]
         }
-        for fmt in ("text", "json", "json_schema"):
+        for fmt in ("text", "json", "json_object"):
             data = {**base, "response_format": fmt}
             s = PromptTemplateDataSerializer(data=data)
             assert s.is_valid(), s.errors
+            assert s.validated_data["response_format"] == fmt
 
-        data = {**base, "response_format": "xml"}
-        s = PromptTemplateDataSerializer(data=data)
-        assert not s.is_valid()
-        assert "response_format" in s.errors
+        # "string" is sent to the model as JSON, and "json_schema" says nothing
+        # without its schema.
+        for fmt in ("xml", "string", "json_schema"):
+            data = {**base, "response_format": fmt}
+            s = PromptTemplateDataSerializer(data=data)
+            assert not s.is_valid()
+            assert "response_format" in s.errors
 
     def test_response_format_rejects_uuid_string(self):
         """Test that response_format rejects UUID strings (not supported for execution)."""
@@ -2065,6 +2069,54 @@ class TestCreateNodeSerializer:
         assert s.is_valid(), s.errors
         assert len(s.validated_data["ports"]) == 1
 
+    def test_config_defaults_to_empty_dict(self):
+        data = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "My Node",
+            "node_template_id": str(uuid.uuid4()),
+        }
+        s = CreateNodeSerializer(data=data)
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == {}
+
+    def test_config_accepts_object(self):
+        data = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "My Node",
+            "node_template_id": str(uuid.uuid4()),
+            "config": {"param1": "value"},
+        }
+        s = CreateNodeSerializer(data=data)
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == {"param1": "value"}
+
+    def test_config_rejects_list(self):
+        data = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "My Node",
+            "node_template_id": str(uuid.uuid4()),
+            "config": [1, 2],
+        }
+        s = CreateNodeSerializer(data=data)
+        assert not s.is_valid()
+        assert s.errors["config"] == ["config must be an object"]
+
+    def test_config_accepts_non_string_values(self):
+        config = {"max_tokens": 100, "nested": {"a": [1, 2]}, "stop": ["\n", "END"]}
+        data = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "My Node",
+            "node_template_id": str(uuid.uuid4()),
+            "config": config,
+        }
+        s = CreateNodeSerializer(data=data)
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == config
+
 
 @pytest.mark.unit
 class TestUpdateNodeSerializer:
@@ -2148,6 +2200,32 @@ class TestUpdateNodeSerializer:
         assert pt["variable_names"] == {"input": []}
         assert pt["metadata"]["source"] == "test"
         assert pt["commit_message"] == "test commit"
+
+    def test_config_absent_not_in_validated_data(self):
+        s = UpdateNodeSerializer(data={"name": "New Name"})
+        assert s.is_valid(), s.errors
+        assert "config" not in s.validated_data
+
+    def test_config_accepts_object(self):
+        s = UpdateNodeSerializer(data={"config": {"param1": "x"}})
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == {"param1": "x"}
+
+    def test_config_null_clears_to_empty_object(self):
+        s = UpdateNodeSerializer(data={"config": None})
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == {}
+
+    def test_config_rejects_list(self):
+        s = UpdateNodeSerializer(data={"config": [1, 2]})
+        assert not s.is_valid()
+        assert s.errors["config"] == ["config must be an object"]
+
+    def test_config_accepts_non_string_values(self):
+        config = {"max_tokens": 100, "nested": {"a": [1, 2]}, "stop": ["\n", "END"]}
+        s = UpdateNodeSerializer(data={"config": config})
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == config
 
 
 @pytest.mark.unit

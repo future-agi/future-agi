@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_marqeta_cardholders",
-      "title": "List Marqeta marqeta cardholders",
+      "title": "List Marqeta cardholders",
       "description": "Retrieve a paginated list of marqeta cardholders from Marqeta.",
       "annotations": {
         "readOnlyHint": true,
@@ -43,8 +43,8 @@
     },
     {
       "name": "get_marqeta_cardholder",
-      "title": "Get Marqeta marqeta cardholder",
-      "description": "Fetch full details for one Marqeta marqeta cardholder by marqeta_cardholder_id.",
+      "title": "Get Marqeta cardholder",
+      "description": "Fetch full details for one Marqeta cardholder by marqeta_cardholder_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -80,7 +80,7 @@
     },
     {
       "name": "create_marqeta_cardholder",
-      "title": "Create Marqeta marqeta cardholder",
+      "title": "Create Marqeta cardholder",
       "description": "Create a new marqeta cardholder record in Marqeta.",
       "annotations": {
         "readOnlyHint": false,
@@ -126,8 +126,8 @@
     },
     {
       "name": "update_marqeta_cardholder",
-      "title": "Update Marqeta marqeta cardholder",
-      "description": "Update fields on an existing Marqeta marqeta cardholder.",
+      "title": "Update Marqeta cardholder",
+      "description": "Update fields on an existing Marqeta cardholder.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -175,7 +175,7 @@
     },
     {
       "name": "list_marqeta_cards",
-      "title": "List Marqeta marqeta cards",
+      "title": "List Marqeta cards",
       "description": "Retrieve a paginated list of marqeta cards from Marqeta.",
       "annotations": {
         "readOnlyHint": true,
@@ -211,8 +211,8 @@
     },
     {
       "name": "get_marqeta_card",
-      "title": "Get Marqeta marqeta card",
-      "description": "Fetch full details for one Marqeta marqeta card by marqeta_card_id.",
+      "title": "Get Marqeta card",
+      "description": "Fetch full details for one Marqeta card by marqeta_card_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -248,7 +248,7 @@
     },
     {
       "name": "create_marqeta_card",
-      "title": "Create Marqeta marqeta card",
+      "title": "Create Marqeta card",
       "description": "Create a new marqeta card record in Marqeta.",
       "annotations": {
         "readOnlyHint": false,
@@ -290,8 +290,8 @@
     },
     {
       "name": "update_marqeta_card",
-      "title": "Update Marqeta marqeta card",
-      "description": "Update fields on an existing Marqeta marqeta card.",
+      "title": "Update Marqeta card",
+      "description": "Update fields on an existing Marqeta card.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -335,7 +335,7 @@
     },
     {
       "name": "list_marqeta_vel_controls",
-      "title": "List Marqeta marqeta vel controls",
+      "title": "List Marqeta vel controls",
       "description": "Retrieve a paginated list of marqeta vel controls from Marqeta.",
       "annotations": {
         "readOnlyHint": true,
@@ -371,8 +371,8 @@
     },
     {
       "name": "get_marqeta_vel_control",
-      "title": "Get Marqeta marqeta vel control",
-      "description": "Fetch full details for one Marqeta marqeta vel control by marqeta_vel_control_id.",
+      "title": "Get Marqeta vel control",
+      "description": "Fetch full details for one Marqeta vel control by marqeta_vel_control_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -408,7 +408,7 @@
     },
     {
       "name": "create_marqeta_vel_control",
-      "title": "Create Marqeta marqeta vel control",
+      "title": "Create Marqeta vel control",
       "description": "Create a new marqeta vel control record in Marqeta.",
       "annotations": {
         "readOnlyHint": false,
@@ -455,8 +455,8 @@
     },
     {
       "name": "update_marqeta_vel_control",
-      "title": "Update Marqeta marqeta vel control",
-      "description": "Update fields on an existing Marqeta marqeta vel control.",
+      "title": "Update Marqeta vel control",
+      "description": "Update fields on an existing Marqeta vel control.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -504,7 +504,7 @@
     },
     {
       "name": "list_marqeta_gpa_orders",
-      "title": "List Marqeta marqeta gpa orders",
+      "title": "List Marqeta gpa orders",
       "description": "Retrieve a paginated list of marqeta gpa orders from Marqeta.",
       "annotations": {
         "readOnlyHint": true,
@@ -540,8 +540,8 @@
     },
     {
       "name": "get_marqeta_gpa_order",
-      "title": "Get Marqeta marqeta gpa order",
-      "description": "Fetch full details for one Marqeta marqeta gpa order by marqeta_gpa_order_id.",
+      "title": "Get Marqeta gpa order",
+      "description": "Fetch full details for one Marqeta gpa order by marqeta_gpa_order_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -577,8 +577,8 @@
     },
     {
       "name": "search_marqeta_gpa_orders",
-      "title": "Search Marqeta marqeta gpa orders",
-      "description": "Search and filter Marqeta marqeta gpa orders by query criteria.",
+      "title": "Search Marqeta gpa orders",
+      "description": "Search and filter Marqeta gpa orders by query criteria.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,

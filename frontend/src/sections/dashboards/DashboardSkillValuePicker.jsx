@@ -518,7 +518,7 @@ function SkillValueSearch({ filter, lookup, reselect, timeRange, onAdd }) {
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

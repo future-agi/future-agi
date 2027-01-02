@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "signrequest"
-version: "1.0.0"
+version: "1.0.1"
 name: "SignRequest"
 description: "Lightweight European e-signature API providing rapid document execution and signing audit logs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://signrequest.com/api/v1/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://signrequest.com/api/v1/docs/"

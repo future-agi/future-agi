@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: decisions
+version: 1.0.0
+name: Gateway Architect
+description: Your coding agent reads your team's architectural decisions and what happened when they shipped.
+vendor:
+  name: Gateway Architect
+  domains:
+  - gatewayarchitect.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.gatewayarchitect.com/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gatewayarchitect.com/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

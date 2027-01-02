@@ -103,7 +103,14 @@ def _row(flag):
     ],
 )
 def test_latest_value_replays_select_one_resource_flag_and_no_resource_text(sql):
-    text = sql.format(candidate_predicate="1", resource_mark=_PATH_SQL)
+    # The statement as it runs with the trajectory store off: no trajectory
+    # fields in the replay.
+    text = sql.format(
+        candidate_predicate="1",
+        resource_mark=_PATH_SQL,
+        trajectory_tuple="",
+        trajectory_select="",
+    )
 
     # Any stored version of the span having the mark counts.
     assert f"max({_PATH_SQL}) AS has_resource_mark" in text
@@ -203,7 +210,9 @@ def test_catalog_source_flag_starts_the_evidence_read_in_an_org_without_calls(
     # Only the source statement is sent; the evidence statements go through the
     # counted read.
     assert len(sent) == 1
-    assert f"max({_PATH_SQL}) AS sv_resource_mark" in sent[0]
+    # Marked per span, then over every stored span of the trace.
+    assert f"max({_PATH_SQL}) AS sv_span_mark" in sent[0]
+    assert "max(sv_span_mark) AS sv_resource_mark" in sent[0]
     assert "toJSONString(resource_attrs)" not in sent[0]
 
 

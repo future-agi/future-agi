@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -123,7 +124,12 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 			models.WriteError(w, middleware.ErrGatewayStarting())
 			return
 		}
-		apiKey = rh.keyStore.Snapshot(rh.keyStore.Authenticate(rawKey))
+		authed, authErr := rh.keyStore.AuthenticateContext(r.Context(), rawKey)
+		if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+			models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+			return
+		}
+		apiKey = rh.keyStore.Snapshot(authed)
 		if apiKey == nil {
 			http.Error(w, `{"error":{"message":"Invalid API key","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
@@ -134,6 +140,15 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		}
 		if id, ok := apiKey.Metadata["org_id"]; ok && id != "" {
 			orgID = id
+		}
+		if apiKey.Metadata[metaBundleTier] != "" {
+			models.WriteError(w, &models.APIError{
+				Status:  http.StatusForbidden,
+				Type:    models.ErrTypePermission,
+				Code:    "bundle_endpoint_excluded",
+				Message: "Realtime audio sessions are excluded from bundle funding",
+			})
+			return
 		}
 		// The org-confinement guard chat applies (Handlers.orgProvidersOnly):
 		// a key limited to its org's providers never gets the gateway's own
@@ -166,7 +181,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf(`{"error":{"message":"No provider for model %q","type":"not_found_error"}}`, model), http.StatusNotFound)
 		return
 	}
-	if apiKey != nil && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(provider.ID()) {
+	if apiKey != nil && !apiKey.CanAccessProvider(provider.ID()) {
 		rh.tracker.Release(orgID)
 		models.WriteError(w, errKeyProviderDenied(provider.ID()))
 		return
@@ -212,7 +227,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 	providerConn, _, err := dialer.DialContext(r.Context(), providerURL, providerHeaders)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		safeErr := models.RedactCredentials(err.Error())
+		safeErr := models.RedactForCaller(err.Error())
 		closeMsg := websocket.FormatCloseMessage(4502, "Unable to connect to upstream provider: "+safeErr)
 		clientConn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(2*time.Second))
 		clientConn.Close()
@@ -277,7 +292,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		"input_tokens", usage.InputTokens,
 		"output_tokens", usage.OutputTokens,
 		"messages", usage.TotalMessages,
-		"close_reason", session.CloseReason,
+		"close_reason", session.Reason(),
 	)
 
 	rh.tracker.Release(orgID)

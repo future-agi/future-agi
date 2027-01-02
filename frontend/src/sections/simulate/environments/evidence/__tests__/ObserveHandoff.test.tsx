@@ -107,6 +107,23 @@ describe("ObserveHandoff", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("takes along the name of a report's topic and its days", async () => {
+    const days = {
+      start: "2026-12-07T00:00:00Z",
+      end: "2026-12-14T00:00:00Z",
+    };
+    handOff([{ id: "env-a", name: "Refunds" }], {
+      topic: { name: "Track an order" },
+      window: days,
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(navigate.mock.calls[0][1].state).toMatchObject({
+      ids: ["s1", "s2"],
+      topic: { name: "Track an order" },
+      window: days,
+    });
+  });
+
   it("asks once which environment when several are linked, and sends a select-all as its filter", async () => {
     const selection = observeSelection(
       "trace",
@@ -269,7 +286,7 @@ describe("ObserveHandoff", () => {
     );
   });
 
-  it("only closes when no code agent can take the project", async () => {
+  it("offers to build an environment when no code agent can take the project, with Close as the secondary action", async () => {
     serve(axios, {
       [`GET ${LIST}`]: { results: [] },
     });
@@ -289,11 +306,23 @@ describe("ObserveHandoff", () => {
         "No agent with an environment can take this project yet.",
       ),
     ).toBeInTheDocument();
-    // The footer's Close, not the corner icon: it is the only action.
+    expect(
+      screen.getByText(
+        "Build an environment for a code agent first, then link this project to that agent.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Build environment" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments?build=1");
     expect(
       screen.queryByRole("button", { name: "Link and continue" }),
     ).toBeNull();
-    fireEvent.click(screen.getByText("Close", { selector: "button" }));
+    // The footer's Close, not the corner icon: secondary, not the purple
+    // main action.
+    const close = screen.getByText("Close", { selector: "button" });
+    expect(close).toHaveClass("MuiButton-outlinedInherit");
+    expect(close).not.toHaveClass("MuiButton-containedPrimary");
+    fireEvent.click(close);
     expect(onClose).toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -303,12 +332,14 @@ describe("ObserveHandoff", () => {
       [`GET ${LIST}`]: { results: [] },
     });
     const onClose = vi.fn();
+    const onLeave = vi.fn();
     const { client } = renderWithQuery(
       <ObserveHandoff
         anchorEl={document.body}
         projectId={PROJECT}
         kind="trace"
         ids={["t1", "t2"]}
+        onLeave={onLeave}
         onClose={onClose}
       />,
     );
@@ -336,6 +367,8 @@ describe("ObserveHandoff", () => {
     fireEvent.click(buildButton);
 
     expect(onClose).toHaveBeenCalled();
+    // The page that waits for it keeps a way back, before it is left.
+    expect(onLeave).toHaveBeenCalledWith("new-environment", true);
     expect(navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments?build=agent:agent-a",
     );

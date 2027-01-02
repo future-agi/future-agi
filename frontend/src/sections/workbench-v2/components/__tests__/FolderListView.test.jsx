@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
+  act,
   render,
   screen,
   waitFor,
@@ -60,7 +61,12 @@ vi.mock("../../../workbench/SelectedPromptTemplateDrawer", () => ({
 }));
 
 vi.mock("src/components/empty-state", () => ({
-  default: () => <div data-testid="empty-layout" />,
+  default: ({ title, action }) => (
+    <div data-testid="empty-layout">
+      {title}
+      {action}
+    </div>
+  ),
 }));
 
 // ---- Helpers ----
@@ -124,5 +130,70 @@ describe("FolderListView — pagination (TH-4245)", () => {
     expect(await screen.findByText("Page 1 of 1")).toBeInTheDocument();
     expect(screen.queryByText("Page 1 of 5")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /next page/i })).toBeDisabled();
+  });
+});
+
+describe("FolderListView — search", () => {
+  const requests = (axios) => axios.get.mock.calls.map(([, o]) => o.params);
+  const search = (searchQuery) =>
+    act(() => usePromptStore.setState({ searchQuery }));
+  let axios;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    usePromptStore.setState({ searchQuery: "", newPromptModal: false });
+    axios = (await import("src/utils/axios")).default;
+    axios.get.mockImplementation((_url, { params }) =>
+      Promise.resolve(
+        buildResponse({
+          pageSize: params.page_size,
+          totalCount: params.name === "zzz" ? 0 : 43,
+        }),
+      ),
+    );
+  });
+
+  it("says a search matched nothing and clears it", async () => {
+    renderView();
+    await screen.findByText("Page 1 of 5");
+
+    search("zzz");
+
+    expect(
+      await screen.findByText("No prompts match 'zzz'"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(usePromptStore.getState().searchQuery).toBe("");
+    expect(await screen.findByText("Page 1 of 5")).toBeInTheDocument();
+    expect(screen.queryByText("No prompts match 'zzz'")).toBeNull();
+  });
+
+  it("starts a new search at page 1 without asking for the old page", async () => {
+    renderView();
+    await screen.findByText("Page 1 of 5");
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(await screen.findByText("Page 2 of 5")).toBeInTheDocument();
+
+    search("greeting");
+
+    expect(await screen.findByText("Page 1 of 5")).toBeInTheDocument();
+    const searched = requests(axios).filter((p) => p.name === "greeting");
+    expect(searched.map((p) => p.page)).toEqual([1]);
+  });
+
+  it("does not call a failed search one without matches", async () => {
+    renderView();
+    await screen.findByText("Page 1 of 5");
+    axios.get.mockRejectedValue(new Error("Network Error"));
+
+    search("greeting");
+
+    await waitFor(() =>
+      expect(requests(axios).some((p) => p.name === "greeting")).toBe(true),
+    );
+    await waitFor(() =>
+      expect(screen.queryAllByTestId("prompt-item-loading")).toHaveLength(0),
+    );
+    expect(screen.queryByText(/No prompts match/)).toBeNull();
   });
 });

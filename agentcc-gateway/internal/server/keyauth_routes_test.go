@@ -118,13 +118,18 @@ func TestKeyAuthGuardsEveryRegisteredRoute(t *testing.T) {
 			response := serveRouteTest(srv, method, path, key)
 			// The line's gate says what is wrong with the key (none sent, or
 			// not recognized) in place of dev's "Invalid or missing API key".
-			if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), `"type":"authentication_error"`) {
+			// The native Google API says it in Google's error shape.
+			want := `"type":"authentication_error"`
+			if strings.HasPrefix(path, "/v1beta/") {
+				want = `"status":"UNAUTHENTICATED"`
+			}
+			if response.Code != http.StatusUnauthorized || !strings.Contains(response.Body.String(), want) {
 				t.Errorf("%s %s with key %q: got %d %s", method, path, key, response.Code, response.Body.String())
 			}
 		}
 	}
 	// The routes that skipped KeyAuth before it failed closed must be in the walk.
-	for _, want := range []string{"POST /v1/connectors/probe/proxy", "POST /mcp", "GET /mcp", "POST /a2a", "POST /v1beta/models/probe", "POST /v1beta/models/probe/probe"} {
+	for _, want := range []string{"POST /v1/connectors/probe/proxy", "POST /mcp", "GET /mcp", "POST /a2a", "POST /v1beta/models/probe", "POST /v1beta/models/probe/probe/sub"} {
 		if !guarded[want] {
 			t.Errorf("route %s was not registered or not checked", want)
 		}

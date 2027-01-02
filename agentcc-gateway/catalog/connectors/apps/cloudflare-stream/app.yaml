@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cloudflare-stream"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cloudflare Stream"
 description: "Ingest, encode, sign, and globally broadcast VOD and WebRTC live streams on Cloudflare Stream."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.cloudflare.com/stream/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.cloudflare.com/stream/"

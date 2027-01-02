@@ -86,6 +86,7 @@ const FeedbackSummaryCard = () => {
   if (summary.isError) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="guardrails"
         title="Feedback could not be loaded"
         description="The feedback service did not answer. Reviews already given are kept."
@@ -102,7 +103,7 @@ const FeedbackSummaryCard = () => {
         title="No feedback recorded"
         description="Open a matched request in Logs and mark whether the rule was right. Accuracy per check appears here."
         actionLabel="Open logs"
-        onAction={() => navigate(paths.dashboard.gateway.logs)}
+        onAction={() => navigate(paths.dashboard.gateway.guardrails.logs)}
       />
     );
   }
@@ -110,9 +111,8 @@ const FeedbackSummaryCard = () => {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       <Typography typography="s2" color="text.secondary">
-        Reviewers mark each match as correct, a false positive, a false negative
-        or unsure from the request&apos;s detail in Logs. Each reviewer has one
-        answer per check on each request: an edited answer counts once.
+        Reviews are given from a request&apos;s detail in Logs; each reviewer
+        counts once per check on each request.
       </Typography>
       {stacked && !rows ? (
         <StackedCardsSkeleton />

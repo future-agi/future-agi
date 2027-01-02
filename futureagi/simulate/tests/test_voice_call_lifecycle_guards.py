@@ -257,6 +257,37 @@ def test_alk_result_ingestion_preserves_bound_livekit_workflow_id(organization):
     assert call.provider_call_data["livekit"]["bridge_room_sid"] == "RM_bound"
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("keyed_by_provider", [True, False])
+def test_alk_result_ingestion_cannot_mark_a_call_as_an_outbound_phone_call(
+    organization, keyed_by_provider
+):
+    """Only the platform's phone dispatch writes livekit.outbound_sip, which
+    result verification trusts; a result payload cannot introduce it."""
+    call = _make_voice_call_execution(organization, workflow_id="wf-bound-original")
+    livekit = {"outbound_sip": True, "room_name": "call_of_another_run"}
+
+    ingest_alk_sim_result(
+        call_execution=call,
+        organization=organization,
+        payload={
+            "status": "completed",
+            "ended_reason": "call_completed",
+            "duration_seconds": 30,
+            "transcript": [],
+            "provider_call_data": (
+                {"livekit": livekit} if keyed_by_provider else livekit
+            ),
+        },
+    )
+
+    call.refresh_from_db()
+    assert call.provider_call_data["livekit"] == {
+        "room_name": "call_of_another_run",
+        "workflow_id": "wf-bound-original",
+    }
+
+
 @pytest.mark.django_db(transaction=True)
 def test_room_finished_webhook_uses_trusted_room_timing_for_call_ended(organization):
     """_handle_room_finished computes call_ended duration from
@@ -285,6 +316,59 @@ def test_room_finished_webhook_uses_trusted_room_timing_for_call_ended(organizat
     assert 35 <= signaled_duration <= 60, (
         f"expected trusted room duration ~42s, got {signaled_duration}s"
     )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_room_finished_webhook_retry_preserves_first_completion(organization):
+    """Redelivered room_finished webhooks keep the first completion timestamps
+    and duration without sending a duplicate Temporal signal."""
+    call = _make_voice_call_execution(organization, workflow_id="wf-retry-guard")
+    created_at = datetime.now(tz=UTC) - timedelta(seconds=30)
+    event = SimpleNamespace(
+        room=SimpleNamespace(
+            name=f"call_{call.id}",
+            sid="RM_retry_1",
+            creation_time=int(created_at.timestamp()),
+        )
+    )
+
+    with patch(
+        "simulate.views.livekit_api._signal_temporal",
+        new_callable=AsyncMock,
+    ) as signal_mock:
+        asyncio.run(_handle_room_finished(event))
+        call.refresh_from_db()
+        first_completed_at = call.completed_at
+        first_ended_at = call.ended_at
+        first_duration = call.duration_seconds
+        first_started_at = call.started_at
+        assert first_completed_at is not None
+        assert first_ended_at is not None
+
+        later = first_completed_at + timedelta(minutes=5)
+        with patch("simulate.views.livekit_api.datetime") as mock_dt:
+            mock_dt.now.return_value = later
+            mock_dt.fromtimestamp.side_effect = datetime.fromtimestamp
+            asyncio.run(_handle_room_finished(event))
+
+        concurrent_updated = asyncio.run(
+            CallExecutionRepository.update_lifecycle(
+                call.id,
+                completed_at=later,
+                ended_at=later,
+                duration_seconds=999,
+                skip_if_room_finished=True,
+                room_finished_sid="RM_retry_1",
+            )
+        )
+
+    assert concurrent_updated is False
+    signal_mock.assert_awaited_once()
+    call.refresh_from_db()
+    assert call.completed_at == first_completed_at
+    assert call.ended_at == first_ended_at
+    assert call.duration_seconds == first_duration
+    assert call.started_at == first_started_at
 
 
 def test_calculate_call_costs_handles_malformed_usage_safely():

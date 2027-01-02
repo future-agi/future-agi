@@ -1,11 +1,18 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { resetRunAnalysis } from "src/api/simulate-environments/resetRunAnalysis";
 import axios, { endpoints } from "src/utils/axios";
 
 export const useRerunTest = (executionId, options) => {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: async (data) =>
       axios.post(endpoints.testExecutions.rerunExecution(executionId), data),
     ...options,
+    onSuccess: (response, data, ...rest) => {
+      if (data.rerun_type === "call_and_eval")
+        resetRunAnalysis(client, executionId);
+      return options?.onSuccess?.(response, data, ...rest);
+    },
   });
 };
 

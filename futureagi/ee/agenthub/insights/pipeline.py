@@ -29,6 +29,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from functools import partial
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -36,7 +37,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from ee.agenthub.insights import agent as insight_agent
-from ee.agenthub.insights import billing, clustering, report
+from ee.agenthub.insights import billing, clustering, contrast, report
 from ee.agenthub.insights.agent import InsightEngineMismatch
 from ee.agenthub.insights.facets import clean_attributes, extract, included, lens_for
 from ee.agenthub.insights.llm import (
@@ -50,6 +51,7 @@ from ee.agenthub.insights.llm import (
     model_for,
 )
 from ee.agenthub.insights.stats import compare_runs, measure
+from ee.agenthub.insights.summary import UNMATCHED
 from ee.agenthub.insights.units import load_units
 from tracer.services.analysis_retention import (
     EXPIRED_MESSAGE,
@@ -64,6 +66,9 @@ from tracer.services.analysis_retention import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Why a call of a run could not be read (units.load_calls marks each).
+UNREAD_REASONS = ("not_found", "refused", "store_failed")
 
 MAX_SAMPLE = 1000
 EXTRACT_WORKERS = 8
@@ -324,6 +329,8 @@ def create_run(
             project=config.project,
             organization=config.organization,
             workspace=config.workspace,
+            # The one writer of the column: a report is of its config's run.
+            test_execution_id=config.test_execution_id,
             created_by=user,
             unit=config.unit,
             scope=scope or {},
@@ -366,6 +373,9 @@ def create_run(
                     unit_id=str(entry["id"]),
                     user_id=str(entry.get("user_id") or "")[:255],
                     time=_parse_time(entry.get("time")),
+                    # The group of a report that compares two (its split's
+                    # side), kept through the read (``prepare``).
+                    metrics=contrast.group_metrics(entry.get("group")),
                 )
                 for entry in sampled
             ]
@@ -404,7 +414,7 @@ def prepare(run_id: str) -> list[int]:
     # A v2 unit is read whole by the agent: one whose root has no input or
     # output of its own may still hold everything in its spans.
     v2 = insight_agent.is_v2(engine)
-    read_options = {}
+    read_options: dict[str, Any] = {}
     if v2:
         from ee.agenthub.insights.evidence import version_of
 
@@ -413,6 +423,8 @@ def prepare(run_id: str) -> list[int]:
             "read_steps": False,
             "version_cutoff": version_of(run.created_at),
         }
+    if run.test_execution_id:
+        read_options["test_execution_id"] = str(run.test_execution_id)
     loaded = {}
     ids = [u.unit_id for u in units]
     for start in range(0, len(ids), 200):
@@ -428,9 +440,19 @@ def prepare(run_id: str) -> list[int]:
         )
     ready = []
     source_times = []
+    unread = 0
+    unread_reasons = dict.fromkeys(UNREAD_REASONS, 0)
     for unit in units:
         text = loaded.get(unit.unit_id)
-        if text is None or not (v2 or text.content.strip()):
+        if text is not None and (text.metrics or {}).get("unreadable"):
+            # A call that could not be read is not one with no transcript:
+            # it is kept apart and counted on its own.
+            unit.status = "unread"
+            unit.error = "This call could not be read."
+            unread += 1
+            reason = str(text.metrics["unreadable"])
+            unread_reasons[reason] = unread_reasons.get(reason, 0) + 1
+        elif text is None or not (v2 or text.content.strip()):
             unit.status = "skipped"
             unit.error = "No readable input or output."
         else:
@@ -443,8 +465,20 @@ def prepare(run_id: str) -> list[int]:
             unit.session_id = (text.session_id or "")[:255]
             unit.time = _aware(text.time) or unit.time
             source_times.append(_aware(text.source_created_at))
-            unit.metrics = text.metrics
+            unit.metrics = {
+                **(text.metrics or {}),
+                **contrast.group_metrics(contrast.unit_group(unit.metrics)),
+            }
             ready.append(unit.pk)
+    if run.unit == "calls":
+        # The unit keeps only a generic sentence, so the reason a call could
+        # not be read is logged here, counted, without any call text.
+        logger.info(
+            "insight_calls_unread",
+            run_id=str(run.id),
+            unread=unread,
+            **unread_reasons,
+        )
     earliest = oldest_source(run.source_created_at, *source_times)
     if ready:
         # An unknown source timestamp cannot establish finite-retention eligibility.
@@ -496,7 +530,9 @@ def prepare(run_id: str) -> list[int]:
     except AnalysisSourceExpired as exc:
         retire_insight_runs([run_id], organization_id=run.organization_id)
         raise InsightRunNotRunning() from exc
-    set_progress(run, "summarising", 0, len(ready))
+    set_progress(
+        run, "summarising", 0, len(ready), **({"unread": unread} if unread else {})
+    )
     return ready
 
 
@@ -894,7 +930,15 @@ def organise(run_id: str) -> dict:
 def _organise(run, items, context, spend, audit):
     """(tops, subs, parent of each sub, sub of each item, info)."""
     info: dict = {}
-    taxonomy = (run.settings or {}).get("taxonomy") or {}
+    s = run.settings or {}
+    taxonomy = s.get("taxonomy") or {}
+    lens, question = _asks(s.get("lens", "usage"), s.get("question"))
+    found_by = {
+        "namer": _namer(run, spend, audit),
+        "question": question,
+        # Only units that show a failure are grouped by it (``included``).
+        "silence": lens != "failures",
+    }
     if run.taxonomy_mode == "classify" and taxonomy.get("subs"):
         assigned = clustering.classify(
             items, taxonomy["subs"], context=context, spend=spend
@@ -905,11 +949,8 @@ def _organise(run, items, context, spend, audit):
         leftovers = [i for i in items if assigned.get(i.key) == clustering.NONE]
         sub_of = {k: v for k, v in assigned.items() if v != clustering.NONE}
         if len(leftovers) >= max(5, 0.08 * len(items)):
-            new_tops, new_subs, info = clustering.discover(
-                leftovers,
-                context=context,
-                spend=spend,
-                namer=_namer(run, spend, audit),
+            _, new_subs, info = clustering.discover(
+                leftovers, context=context, spend=spend, **found_by
             )
             emerging = {
                 "id": clustering._new_id(),
@@ -927,30 +968,6 @@ def _organise(run, items, context, spend, audit):
                 parent_of[node.id] = emerging["id"]
                 for key in node.members:
                     sub_of[key] = node.id
-        else:
-            unmatched = {
-                "id": "unmatched",
-                "name": "Didn't fit a category",
-                "description": "Items that matched none of the saved categories.",
-                "level": 2,
-                "parent_id": None,
-                "status": "unmatched",
-            }
-            if leftovers:
-                other_top = {
-                    "id": "unmatched-top",
-                    "name": "Other",
-                    "description": "Items outside the saved categories.",
-                    "level": 1,
-                    "parent_id": None,
-                    "status": "unmatched",
-                }
-                unmatched["parent_id"] = other_top["id"]
-                tops.append(other_top)
-                subs.append(unmatched)
-                parent_of["unmatched"] = other_top["id"]
-                for item in leftovers:
-                    sub_of[item.key] = "unmatched"
         info.update({"mode": "classify", "leftovers": len(leftovers)})
     else:
         # A run with no categories to sort into (one from before runs kept
@@ -958,13 +975,37 @@ def _organise(run, items, context, spend, audit):
         # classified with the last one.
         run.taxonomy_mode = "discover"
         top_nodes, sub_nodes, info = clustering.discover(
-            items, context=context, spend=spend, namer=_namer(run, spend, audit)
+            items, context=context, spend=spend, **found_by
         )
         tops = [t.as_dict() for t in top_nodes]
         subs = [s.as_dict() for s in sub_nodes]
         parent_of = {s.id: s.parent_id for s in sub_nodes}
         sub_of = {key: s.id for s in sub_nodes for key in s.members}
         info["mode"] = "discover"
+    unmatched = [item.key for item in items if item.key not in sub_of]
+    if unmatched:
+        tops.append(
+            {
+                "id": "unmatched-top",
+                "name": "Other",
+                "description": "Items outside the categories.",
+                "level": 1,
+                "parent_id": None,
+                "status": UNMATCHED,
+            }
+        )
+        subs.append(
+            {
+                "id": "unmatched",
+                "name": "Didn't fit a category",
+                "description": "Items that matched none of the categories.",
+                "level": 2,
+                "parent_id": "unmatched-top",
+                "status": UNMATCHED,
+            }
+        )
+        parent_of["unmatched"] = "unmatched-top"
+        sub_of.update(dict.fromkeys(unmatched, "unmatched"))
     return tops, subs, parent_of, sub_of, info
 
 
@@ -1011,7 +1052,7 @@ def _previous_result(run) -> dict | None:
     }
 
 
-def _asks(lens: str, question: str) -> tuple[str, str]:
+def _asks(lens: str, question: str | None) -> tuple[str, str]:
     """What a report asks: its lens, and its question or the lens's own."""
     return lens, question or lens_for(lens).title
 
@@ -1064,9 +1105,12 @@ def _settle_written(run, taxonomy) -> None:
             and _asks(config.lens, config.question)
             == _asks(s.get("lens", "usage"), s.get("question"))
         ):
+            found = {
+                level: [n for n in taxonomy[level] if n.get("status") != UNMATCHED]
+                for level in ("tops", "subs")
+            }
             config.taxonomy = {
-                "tops": taxonomy["tops"],
-                "subs": taxonomy["subs"],
+                **found,
                 "source_run_id": str(current.id),
                 "frozen_at": timezone.now().isoformat(),
             }
@@ -1154,6 +1198,20 @@ def finish(run_id: str) -> dict:
         )
     )
     contents = {str(k): v or "" for k, v in contents.items()}
+    # A report that compares two groups says what differs between them, from
+    # both groups' units. The agent writes on its own models, so its runs
+    # keep the statements the numbers write.
+    compared = contrast.compare_of(run.scope)
+    if compared is not None:
+        result["contrast"] = contrast.contrast(
+            run,
+            result,
+            units,
+            contents,
+            spend,
+            compared,
+            use_model=not insight_agent.is_omega(insight_agent.pinned(run.settings)),
+        )
     if not run.settings.get("question"):
         run.settings = {
             **run.settings,
@@ -1176,6 +1234,10 @@ def finish(run_id: str) -> dict:
             # A verifier may complete after rejecting every claim. A title
             # and empty lists are not a successfully written summary.
             summary.update(status="failed", error="empty")
+        elif (summary.get("checks") or {}).get("status") == "failed":
+            # Nothing the writer said of an example could be checked: what is
+            # left of it is what the categories count.
+            summary["status"] = "unverified"
         else:
             summary["status"] = "complete"
         result["summary"] = summary

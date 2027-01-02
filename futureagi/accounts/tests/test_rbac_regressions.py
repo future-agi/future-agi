@@ -36,6 +36,7 @@ READ_POST_PATHS = (
     # Chart data for an ad-hoc query and for a saved widget.
     "/tracer/dashboard/query/",
     f"{_WIDGET_ROUTE}query/",
+    "/tracer/bulk-exports/",
 )
 
 
@@ -60,7 +61,8 @@ def reader_auth(monkeypatch):
     monkeypatch.setattr(auth, "_resolve_organization", lambda *_: organization)
     monkeypatch.setattr(auth, "_get_requested_workspace", lambda *_: workspace)
     monkeypatch.setattr(
-        "accounts.authentication.decode_token", lambda _: (user, "fixture-token", None)
+        "accounts.authentication.decode_token",
+        lambda _, **kwargs: (user, "fixture-token", None),
     )
     monkeypatch.setattr(
         "accounts.middleware.require_2fa.enforce_org_2fa_for_request",
@@ -124,6 +126,7 @@ def test_reader_real_authentication_get_post_parity(reader_auth, path):
         ("PATCH", _WIDGET_ROUTE),
         ("DELETE", _WIDGET_ROUTE),
         ("POST", f"{_WIDGET_ROUTE}duplicate/"),
+        ("POST", "/tracer/export-schedules/"),
     ],
 )
 def test_reader_mutating_routes_still_denied(reader_auth, method, path):

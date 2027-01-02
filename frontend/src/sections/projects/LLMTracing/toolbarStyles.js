@@ -1,7 +1,7 @@
 export const pillSx = {
   textTransform: "none",
   fontWeight: 500,
-  fontSize: 12,
+  fontSize: 11,
   fontFamily: "'IBM Plex Sans', sans-serif",
   height: 26,
   border: "1px solid",
@@ -12,6 +12,9 @@ export const pillSx = {
   px: 1,
   "&:hover": { bgcolor: "background.neutral", borderColor: "text.disabled" },
 };
+
+// The pill with an icon alone: its name is in the tooltip and aria-label.
+export const pillIconSx = { ...pillSx, minWidth: 26, width: 26, px: 0 };
 
 export const pillFilledSx = {
   ...pillSx,

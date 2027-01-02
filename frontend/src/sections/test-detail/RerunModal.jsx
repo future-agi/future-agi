@@ -13,10 +13,11 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { RerunTestOptions } from "./common";
+import { selectAllRerunCalls } from "./rerunSelectAll";
 import { useRerunTest } from "src/api/tests/testDetails";
 import { AGENT_TYPES } from "../agents/constants";
 
@@ -26,6 +27,7 @@ const RerunModal = ({
   selectedNodes,
   selectAll,
   selectedCount,
+  getView,
   executionId,
   agentType,
 }) => {
@@ -40,15 +42,67 @@ const RerunModal = ({
     {
       onSuccess: (response) => {
         const dispatchError = response?.data?.dispatch_error;
+        // The server answers 200 even when it did not rerun some calls.
+        const failedReruns = response?.data?.failed_reruns ?? [];
         if (dispatchError) {
           enqueueSnackbar(response?.data?.message || dispatchError, {
             variant: "error",
           });
+        } else if (failedReruns.length) {
+          enqueueSnackbar(
+            `${failedReruns.length} not rerun: ${failedReruns[0].error}`,
+            { variant: "error" },
+          );
         }
         onClose();
       },
     },
   );
+
+  const [isReadingCalls, setIsReadingCalls] = useState(false);
+  // Closing the window while the calls are read cancels the rerun.
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+    return () => {
+      openRef.current = false;
+    };
+  }, [open]);
+
+  const handleRun = async () => {
+    let calls = { select_all: false, call_execution_ids: selectedNodes };
+    if (selectAll) {
+      setIsReadingCalls(true);
+      try {
+        calls = await selectAllRerunCalls({
+          executionId,
+          view: getView?.(),
+          excludedIds: selectedNodes,
+          count: selectedCount,
+        });
+      } catch {
+        if (openRef.current) {
+          enqueueSnackbar(
+            "Couldn't read the selected calls. Nothing was rerun. Try again.",
+            { variant: "error" },
+          );
+        }
+        return;
+      } finally {
+        setIsReadingCalls(false);
+      }
+      if (!openRef.current) return;
+      if (!calls) {
+        enqueueSnackbar(
+          "The calls in the table changed. Nothing was rerun. Select them again.",
+          { variant: "warning" },
+        );
+        onClose();
+        return;
+      }
+    }
+    rerunTest({ ...calls, rerun_type: rerunType });
+  };
 
   return (
     <Dialog
@@ -78,7 +132,7 @@ const RerunModal = ({
           }}
           size="small"
         >
-          <Iconify icon="solar:close-linear" width={16} height={16} />
+          <Iconify icon="solar:close-linear" width={14} height={14} />
         </IconButton>
       </DialogTitle>
       <DialogContent
@@ -136,14 +190,8 @@ const RerunModal = ({
             size="small"
             variant="contained"
             color="primary"
-            loading={isRerunPending}
-            onClick={() => {
-              rerunTest({
-                select_all: selectAll,
-                rerun_type: rerunType,
-                call_execution_ids: selectedNodes,
-              });
-            }}
+            loading={isReadingCalls || isRerunPending}
+            onClick={handleRun}
           >
             Run
           </LoadingButton>
@@ -159,6 +207,8 @@ RerunModal.propTypes = {
   selectedNodes: PropTypes.array.isRequired,
   selectAll: PropTypes.bool.isRequired,
   selectedCount: PropTypes.number.isRequired,
+  // The search, filters and total the table was last read with.
+  getView: PropTypes.func,
   executionId: PropTypes.string.isRequired,
   agentType: PropTypes.string,
 };

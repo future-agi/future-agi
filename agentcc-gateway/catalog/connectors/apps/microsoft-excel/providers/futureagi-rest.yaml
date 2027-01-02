@@ -1,8 +1,9 @@
 schema: connector-manifest/v1#provider
 app: microsoft-excel
 id: futureagi-rest
-version: 1.0.1
+version: 1.1.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga
@@ -39,6 +40,7 @@ auth:
     registration:
       - preregistered
     clientGroup: microsoft
+    clientSources: [org, platform]
     review:
       program: microsoft_publisher_verification
       leadTime: P1W
@@ -110,3 +112,8 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

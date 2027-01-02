@@ -88,6 +88,8 @@ def worker_command(command_lifecycle, monkeypatch):
         fatal=False,
         starts=0,
         exits=exits,
+        handlers=handlers,
+        client=None,
         outage=(RPCStatusCode.UNAVAILABLE, "synthetic persistence outage"),
     )
 
@@ -107,6 +109,7 @@ def worker_command(command_lifecycle, monkeypatch):
         namespace="default",
         workflow_service=SimpleNamespace(describe_namespace=describe),
     )
+    namespace.client = client
     monkeypatch.setattr(
         "temporalio.client.Client.connect", AsyncMock(return_value=client)
     )
@@ -211,6 +214,25 @@ def test_queued_product_events_are_flushed_before_the_forced_exit(
     assert namespace.exits == [0]
 
 
+@pytest.mark.parametrize("error", [None, RuntimeError("synthetic")])
+def test_waiting_usage_is_sent_before_the_forced_exit(
+    worker_command, monkeypatch, error
+):
+    """os._exit skips atexit, where the queue is closed elsewhere."""
+    namespace, run = worker_command
+    exits_seen = []
+
+    def close():
+        exits_seen.append(list(namespace.exits))
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr("ee.usage.services.emitter.close_unsent_usage", close)
+    run()
+    assert exits_seen == [[]]
+    assert namespace.exits == [0]
+
+
 def test_a_failed_flush_neither_blocks_exit_nor_hides_the_worker_error(
     worker_command, monkeypatch
 ):
@@ -304,3 +326,67 @@ def test_worker_process_status_reports_fatal_failure(mode, expected):
     assert "handle() returned without exiting" not in output
     assert ("worker_error" in output) == (mode == "fatal"), output[-3000:]
     assert result.returncode == expected, output[-3000:]
+
+
+def test_worker_retries_transient_client_connect_runtime_error_and_starts(
+    worker_command, monkeypatch
+):
+    namespace, run = worker_command
+    connect_calls = 0
+
+    async def flaky_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        if connect_calls < 3:
+            raise RuntimeError("Failed client connect: transport error")
+        return namespace.client
+
+    monkeypatch.setattr("temporalio.client.Client.connect", flaky_connect)
+    run()
+    assert connect_calls == 3
+    assert namespace.starts == 1
+    assert namespace.exits == [0]
+
+
+def test_shutdown_during_client_connect_outage_exits_cleanly(
+    worker_command, monkeypatch
+):
+    namespace, run = worker_command
+    connect_calls = 0
+
+    async def failing_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        namespace.handlers[signal.SIGTERM](signal.SIGTERM, None)
+        raise RuntimeError("Failed client connect: connection refused")
+
+    monkeypatch.setattr("temporalio.client.Client.connect", failing_connect)
+    run()
+    assert connect_calls == 1
+    assert namespace.starts == 0
+    assert namespace.exits == [0]
+
+
+def test_non_connect_runtime_error_fails_without_retrying(worker_command, monkeypatch):
+    namespace, run = worker_command
+    connect_calls = 0
+
+    async def bad_config_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        raise RuntimeError("invalid TLS client certificate")
+
+    monkeypatch.setattr("temporalio.client.Client.connect", bad_config_connect)
+    with pytest.raises(RuntimeError, match="invalid TLS client certificate"):
+        run()
+    assert connect_calls == 1
+    assert namespace.starts == 0
+    assert namespace.exits == [1]
+
+
+def test_signal_handler_after_runner_close_does_not_raise_runtime_error(worker_command):
+    namespace, run = worker_command
+    run()
+    assert namespace.exits == [0]
+    # A second SIGTERM after runner.close() must not raise RuntimeError.
+    namespace.handlers[signal.SIGTERM](signal.SIGTERM, None)

@@ -46,18 +46,20 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "1000:1000",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
+        # Root is a documented exception: bin/start hands /data to uid 10001
+        # and drops to it before any program runs.
         "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        # :latest for a build from the newest release's tag; a release
-        # passes digests.
+        # :latest, which stays on v1.68; local builds pass their own images
+        # and a release passes digests.
         "floating": {
             "BACKEND_IMAGE",
             "FRONTEND_IMAGE",
@@ -67,7 +69,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "101:101",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
@@ -97,7 +99,7 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.
@@ -478,8 +480,12 @@ VARIANT_ARGS = (
     "NLTK_DATA_PROFILE",
 )
 # The groups that were base dependencies before the image-size split, so the
-# default variant ships what earlier releases did, and pii (Presidio).
-STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii"
+# default variant ships what earlier releases did, pii (Presidio), and
+# prompt-opt (Optuna, GEPA).
+STANDARD_EXTRAS = "sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii,prompt-opt"
+# Slim keeps only the lightweight prompt-opt group so Standalone supports all
+# prompt optimization algorithms out of the box.
+SLIM_EXTRAS = "prompt-opt"
 
 
 def resolve_variant(**env: str) -> subprocess.CompletedProcess:
@@ -533,7 +539,7 @@ class BackendVariants(unittest.TestCase):
             resolved(IMAGE_VARIANT="slim"),
             {
                 "IMAGE_VARIANT": "slim",
-                "EXTRAS": "",
+                "EXTRAS": SLIM_EXTRAS,
                 "FFMPEG_FLAVOR": "minimal",
                 "WITH_GIT": "false",
                 "WITH_UV": "false",
@@ -547,6 +553,7 @@ class BackendVariants(unittest.TestCase):
         got = resolved(IMAGE_VARIANT="slim", EXTRAS="sandbox", WITH_GIT="true")
         self.assertEqual((got["EXTRAS"], got["WITH_GIT"]), ("sandbox", "true"))
         self.assertEqual(got["WITH_UV"], "false")  # the rest keep slim's value
+        self.assertEqual(resolved(IMAGE_VARIANT="slim", EXTRAS="none")["EXTRAS"], "")
         got = resolved(EXTRAS="none", WITH_UV="false", FFMPEG_FLAVOR="none")
         self.assertEqual(
             (got["EXTRAS"], got["WITH_UV"], got["FFMPEG_FLAVOR"]), ("", "false", "none")
@@ -613,6 +620,25 @@ class BackendVariants(unittest.TestCase):
             imported = {name.strip() for name in probe.split(",")}
             with self.subTest(path=path.name):
                 self.assertLessEqual(set(smoke.EXTRA_MODULES["pii"]), imported)
+
+    def test_every_image_check_imports_prompt_opt_packages(self):
+        smoke = _load_module(ROOT / "futureagi" / "docker" / "runtime_smoke.py")
+        prompt_opt = set(smoke.EXTRA_MODULES["prompt-opt"])
+        self.assertEqual(prompt_opt, {"optuna", "gepa"})
+        self.assertLessEqual(
+            set(SLIM_EXTRAS.split(",")), set(STANDARD_EXTRAS.split(","))
+        )
+        for path in (
+            WORKFLOWS / "release-images.yml",
+            ROOT / "scripts" / "verify-image-contents.sh",
+        ):
+            text = path.read_text(encoding="utf-8")
+            (standard_probe,) = re.findall(r'"import (daytona, [a-z0-9_, ]+)"', text)
+            (slim_probe,) = re.findall(r'"import (optuna, [a-z0-9_, ]+)"', text)
+            for variant, probe in (("standard", standard_probe), ("slim", slim_probe)):
+                imported = {name.strip() for name in probe.split(",")}
+                with self.subTest(path=path.name, variant=variant):
+                    self.assertLessEqual(prompt_opt, imported)
 
     def test_ffmpeg_stages_match_the_variant_defaults(self):
         # FROM picks the ffmpeg stage before any RUN could source the script.
@@ -1148,7 +1174,7 @@ class RuntimeSmoke(unittest.TestCase):
         extras = {m for group in self.smoke.EXTRA_MODULES.values() for m in group}
 
         code, out = self.run_smoke(
-            resolved(IMAGE_VARIANT="slim"),
+            resolved(IMAGE_VARIANT="slim", EXTRAS="none"),
             missing={*extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
         )
 
@@ -1157,6 +1183,36 @@ class RuntimeSmoke(unittest.TestCase):
             self.docs, ["servicecontrol.v1", "cloudcommerceprocurement.v1"]
         )
         self.assertEqual(self.resources, list(self.smoke.NLTK_RESOURCES))
+
+    def test_a_slim_runtime_requires_only_prompt_opt_extra(self):
+        self.tool("ffprobe")
+        self.tool("ffmpeg", MP3_ENCODERS)
+        slim_groups = set(SLIM_EXTRAS.split(","))
+        non_slim_extras = {
+            m
+            for group, modules in self.smoke.EXTRA_MODULES.items()
+            if group not in slim_groups
+            for m in modules
+        }
+
+        code, out = self.run_smoke(
+            resolved(IMAGE_VARIANT="slim"),
+            missing={*non_slim_extras, *self.smoke.NLTK_FULL_RESOURCES, "drive.v3"},
+        )
+
+        self.assertEqual((code, out), (0, "runtime smoke test: OK\n"))
+        self.assertEqual(
+            self.docs, ["servicecontrol.v1", "cloudcommerceprocurement.v1"]
+        )
+        self.assertEqual(self.resources, list(self.smoke.NLTK_RESOURCES))
+        for variant in ("standard", "slim"):
+            with self.subTest(variant=variant):
+                code, _ = self.run_smoke(
+                    resolved(IMAGE_VARIANT=variant),
+                    missing={"optuna", "gepa"},
+                )
+                self.assertIn("import optuna: ModuleNotFoundError", code)
+                self.assertIn("import gepa: ModuleNotFoundError", code)
 
     def test_every_missing_piece_is_reported_and_fails_the_build(self):
         self.tool("git")
@@ -1351,6 +1407,27 @@ class NonRootBackend(unittest.TestCase):
                 if path.startswith("tfc/"):
                     self.assertIn(path, mkdir.split())
 
+    def test_the_code_directories_stay_root_owned(self):
+        # Python imports from the project root, so only the paths above may be
+        # appuser's: never /app or the project root, where the app could add
+        # a module that a later process imports.
+        runs = [rest for keyword, rest in final_stage(BACKEND) if keyword == "RUN"]
+        # Any spelling: options before the owner, and the user by name or uid.
+        owner = r"(?:appuser|1000)(?::(?:appuser|1000)?)?"
+        chowns = [
+            targets.split()
+            for run in runs
+            for targets in re.findall(
+                rf"\bchown\s+(?:-{{1,2}}[A-Za-z-]+\s+)*{owner}\s+([^&;|]+)", run
+            )
+        ]
+        code_dirs = (".", "./", "/app", "/app/", "/app/backend", "/app/backend/")
+        self.assertTrue(chowns)
+        for targets in chowns:
+            with self.subTest(targets=targets):
+                for code_dir in code_dirs:
+                    self.assertNotIn(code_dir, targets)
+
 
 class VerifyImageContents(unittest.TestCase):
     """scripts/verify-image-contents.sh picks its checks by variant; a fake
@@ -1485,6 +1562,7 @@ fi
 case "$*" in
   *"org.opencontainers.image.version"*) printf '%s|\n' "${FAKE_LABEL+version=$FAKE_LABEL}"; exit 0 ;;
   *presidio_analyzer*) [ "$FAKE_VARIANT" = standard ] && [ "${MISSING_PII:-}" != yes ]; exit $? ;;
+  *"import optuna, gepa"*) [ "${MISSING_PROMPT_OPT:-}" != yes ]; exit $? ;;
   *"command -v uv"*|*"command -v git"*|*"git --version"*|*"import daytona"*|*omw-1.4*|*get_static_doc*)
     [ "$FAKE_VARIANT" = standard ]; exit $? ;;
   *'test "$SERVICE_VERSION"'*) [ "$FAKE_VERSION" = "${13}" ]; exit $? ;;
@@ -1743,7 +1821,17 @@ exit 0
                 self.assertEqual(proc.returncode, 0, proc.stdout)
                 self.assertIn("(slim variant)", proc.stdout)
                 self.assertIn("PASS: No uv in the runtime image", proc.stdout)
+                self.assertIn("PASS: Has prompt optimization packages", proc.stdout)
                 self.assertNotIn("Has uv", proc.stdout)
+
+    def test_a_slim_tag_without_prompt_opt_fails(self):
+        proc = self.run_script(
+            "futureagi/future-agi:v2.0.0-slim",
+            version="v2.0.0",
+            MISSING_PROMPT_OPT="yes",
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL: Has prompt optimization packages", proc.stdout)
 
     def test_a_slim_image_checked_as_standard_fails(self):
         proc = self.run_script(
@@ -1815,7 +1903,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1865,13 +1953,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -1896,8 +1984,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1932,6 +2022,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (
@@ -2336,10 +2444,87 @@ class FrontendEntrypoint(unittest.TestCase):
             "FRONTEND_TLS_KEY_FILE": str(key_file),
         }
 
+    def port_start(self, directory, value):
+        """PATH with a `cat` that reads this ip_unprivileged_port_start."""
+        cat = Path(directory) / "cat"
+        cat.write_text(
+            '#!/bin/sh\n[ "$1" = /proc/sys/net/ipv4/ip_unprivileged_port_start ] '
+            f'|| exec /bin/cat "$@"\n{value}\n'
+        )
+        cat.chmod(0o755)
+        return {"PATH": f"{directory}{os.pathsep}{os.environ['PATH']}"}
+
     def test_default_listener_is_http_only(self):
-        result, listen = self.run_entrypoint()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+        # Low ports need root (Linux's default), or the runtime does not say.
+        for value in ("echo 1024", "exit 1"):
+            with (
+                self.subTest(value=value),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                result, listen = self.run_entrypoint(
+                    **self.port_start(directory, value)
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
+
+    def test_answers_on_port_80_too_where_any_uid_may_bind_it(self):
+        """Compose files up to v1.68 publish container port 80."""
+        with tempfile.TemporaryDirectory() as directory:
+            docker = self.port_start(directory, "echo 0")
+            tls = self.tls_files(directory)
+            both = "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n"
+            result, listen = self.run_entrypoint(**docker)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(listen, both)
+            result, listen = self.run_entrypoint(**docker, **tls)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(listen.startswith(both + "listen 8443 ssl;\n"), listen)
+            # Never twice, never plain HTTP on the TLS port or with HTTP off.
+            for settings, port_80 in (
+                ({"FRONTEND_HTTP_PORT": "80"}, ["listen 80;"]),
+                ({"FRONTEND_HTTP_PORT": "080"}, ["listen 080;"]),
+                ({**tls, "FRONTEND_TLS_PORT": "80"}, ["listen 80 ssl;"]),
+                ({**tls, "FRONTEND_HTTP_ENABLED": "false"}, []),
+            ):
+                with self.subTest(settings=settings):
+                    result, listen = self.run_entrypoint(**docker, **settings)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        re.findall(r"(?m)^listen 0*80\b.*$", listen), port_80
+                    )
+
+    def test_the_ports_of_an_older_override_are_a_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tls = self.tls_files(directory)
+            result, listen = self.run_entrypoint(
+                **tls, FRONTEND_HTTP_PORT="80", FRONTEND_TLS_PORT="443"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("listen 443 ssl;", listen)
+            self.assertIn("warning: FRONTEND_HTTP_PORT is 80, but", result.stderr)
+            self.assertIn("warning: FRONTEND_TLS_PORT is 443, but", result.stderr)
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("_PORT is", result.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_key_the_image_user_cannot_read_says_who_must_own_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tls = self.tls_files(directory)
+            key = Path(tls["FRONTEND_TLS_KEY_FILE"])
+            key.chmod(0)
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(
+                f"[entrypoint] TLS file missing, empty or unreadable: {key}\n"
+                f"[entrypoint] this image runs as uid {os.geteuid()}, no longer as root: "
+                f"on the host, make the file mounted at {key} readable to that uid",
+                result.stderr,
+            )
+            key.unlink()
+            result, _ = self.run_entrypoint(**tls)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("chown", result.stderr)
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2365,19 +2550,31 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
+            VITE_WHY_EXPLAINER="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
+            VITE_WHY_EXPLAINER=tricky_hub,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2385,7 +2582,19 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_WHY_EXPLAINER: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2406,6 +2615,9 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
+            self.assertEqual(values["VITE_WHY_EXPLAINER"], tricky_hub)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
@@ -2453,7 +2665,7 @@ class FrontendEntrypoint(unittest.TestCase):
                 FRONTEND_TLS_RELOAD_INTERVAL="1",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
+            self.assertNotIn("listen 8080;", listen)
             self.assertIn("listen 8443 ssl;", listen)
             self.assertIn("listen [::]:8443 ssl;", listen)
             self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)
@@ -2734,11 +2946,24 @@ class NginxAccessLog(unittest.TestCase):
             self.assertIn("$futureagi_log_uri", formats[name])
         mapping = nginx_blocks(text, "map")
         self.assertEqual(len(mapping), 1)
-        for page in ("verify", "invitation/accept", "invitation/set-password"):
+        for page in (
+            "verify",
+            "invitation/accept",
+            "invitation/accept-existing",
+            "invitation/set-password",
+        ):
             self.assertIn(page, mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertIn("/review/", mapping[0])
+        self.assertEqual(mapping[0].count('"$1:token"'), 4)
         self.assertIn("default $uri;", mapping[0])
+        rules = re.findall(r'"~([^"]+)"\s+"\$1:token";', mapping[0])
+        sample = "/auth/jwt/invitation/accept-existing/secret-invite-token"
+        rewritten = next(
+            (re.sub(pattern, r"\1:token", sample) for pattern in rules if re.search(pattern, sample)),
+            sample,
+        )
+        self.assertEqual(rewritten, "/auth/jwt/invitation/accept-existing/:token")
 
 
 class NginxCaching(unittest.TestCase):
@@ -2818,6 +3043,10 @@ class Workflows(unittest.TestCase):
         self.assertEqual(
             manifest["uses"], "./.github/workflows/release-update-manifest.yml"
         )
+        # OME-1646: the release gate runs the full backend suite at the tag
+        # (test_image_release_backend_gate.py); it builds no image.
+        gate = jobs.pop("backend_tests")
+        self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
         for name, job in jobs.items():
             if "uses" in job:
                 with self.subTest(job=name):
@@ -2852,6 +3081,7 @@ class Workflows(unittest.TestCase):
             "test_image_standards.py",
             "test_image_size_budget.py",
             "test_image_scan.py",
+            "test_image_release_backend_gate.py",
         ):
             self.assertIn(f"-p '{module}'", runs)
         self.assertIn("PyYAML", runs)
@@ -2945,6 +3175,7 @@ class Workflows(unittest.TestCase):
             [
                 "guard",
                 "approve",
+                "backend_tests",
                 "build",
                 "serving-gpu",
                 "code-executor-base",
@@ -3057,7 +3288,7 @@ class Workflows(unittest.TestCase):
         for job in (default, slim):
             self.assertEqual(job["image"], "futureagi/future-agi")
             self.assertEqual(job["dockerfile"], "./futureagi/Dockerfile.oss")
-            self.assertTrue(job["push-latest"])
+            self.assertIn("outputs.move_latest == 'true'", job["push-latest"])
         # The default tags stay the feature-complete variant that the EE and
         # cloud images `uv pip install` on top of.
         self.assertNotIn("IMAGE_VARIANT", default.get("build-args", ""))
@@ -3066,10 +3297,11 @@ class Workflows(unittest.TestCase):
             self.assertIn(probe, default["verify-command"])
         self.assertEqual(slim["tag-suffix"], "-slim")
         self.assertEqual(slim["build-args"].split(), ["IMAGE_VARIANT=slim"])
+        self.assertIn("import optuna, gepa", slim["verify-command"])
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],
-            ["guard", "approve", "build", "backend-slim"],
+            ["guard", "approve", "backend_tests", "build", "backend-slim"],
         )
         pin = jobs["standalone-inputs"]["steps"][-1]["run"]
         self.assertIn('pin BACKEND_IMAGE futureagi/future-agi "${VERSION}-slim"', pin)
@@ -3470,8 +3702,8 @@ class Workflows(unittest.TestCase):
                     guard("workflow_dispatch", tag, "v9.9.9", component)[::3],
                     (0, []),
                 )
-        # A build moves `latest` and the minor alias, so only the newest
-        # release is built; 9.10 is newer than 9.9.
+        # A build moves the minor alias, so only the newest release is built;
+        # 9.10 is newer than 9.9.
         for component in ("serving", "ee", "helm-chart"):
             with self.subTest(component=component):
                 code, _, out, urls = guard(

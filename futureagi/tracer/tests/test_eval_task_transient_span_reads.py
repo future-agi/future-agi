@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from django.conf import settings
 from django.utils import timezone
 
 from tracer.models.observation_span import EvalEntryStatus
@@ -134,6 +135,32 @@ def test_forced_heavy_child_span_read_is_retryable_and_closes_reader(monkeypatch
 
     assert isinstance(caught.value.__cause__, TimeoutError)
     assert reader.closed is True
+
+
+def test_unforced_child_span_read_falls_back_to_postgres_on_transport_failure(
+    monkeypatch,
+):
+    """With the ClickHouse source set globally (not forced), a transport
+    failure still falls back to Postgres in the project."""
+    from tracer.models.observation_span import ObservationSpan
+
+    pg_reads = []
+
+    def _pg_filter(**kwargs):
+        pg_reads.append(kwargs)
+        return ["pg-span"]
+
+    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
+    monkeypatch.setattr(ObservationSpan, "objects", SimpleNamespace(filter=_pg_filter))
+
+    failing = _FailingReader()
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: failing)
+    spans = filter_observation_spans_by_trace("trace-1", project_id="project-1")
+    assert spans == ["pg-span"]
+    assert [(r["trace_id"], r["project_id"]) for r in pg_reads] == [
+        ("trace-1", "project-1")
+    ]
+    assert failing.closed is True
 
 
 def test_forced_session_read_preserves_transient_failure(monkeypatch):

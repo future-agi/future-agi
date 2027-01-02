@@ -6,15 +6,17 @@ package ratelimit_test
 //
 //   - counted: chat completions, completions, Responses, Anthropic Messages
 //     (its count_tokens too, when an Anthropic-format provider serves it)
-//     and Gemini (/v1beta), the routes whose handler stamps the org's limits
-//     (applyOrgRateLimitOverrides) and runs the pipeline;
-//   - not counted or limited: embeddings (/v1/embeddings), images, audio,
-//     rerank, search, OCR, Assistants, video, realtime and scheduled
-//     requests, whose handlers do not stamp them (Assistants stamps them
-//     but never runs the pipeline);
+//     and Gemini (/v1beta), the routes whose handler runs the pipeline under
+//     counted endpoints;
+//   - embeddings (/v1/embeddings): counted by the limits that are set for a
+//     team, a key, a user, a model or a provider, per second and for requests
+//     at the same time; not by the fields of the tab, which are from before;
+//   - not counted or limited: images, audio, rerank, search, OCR, Assistants,
+//     video, realtime and scheduled requests;
 //   - per_user_rpm's user: on chat completions x-agentcc-user-id (or
 //     metadata.agent.user_id), else the body's user; on completions and
-//     Responses the body's user; on Messages and Gemini none;
+//     Responses the body's user; on Messages and Gemini none. Beside a limit
+//     that is set for users every route reads the header (or x-agentcc-user);
 //   - a cached answer is neither counted nor refused (the cache plugin, at
 //     priority 35, answers before the rate limit plugin, at 80).
 //
@@ -156,12 +158,33 @@ func TestR7RoutesAnthropicCountTokensCounted(t *testing.T) {
 	r7Refused(t, rt, "count_tokens org-a key2", g.post(g.h.AnthropicCountTokens, "/v1/messages/count_tokens", g.keys[1], body, nil), "global_rpm")
 }
 
-// Each counted route: global_tpm=1000 counts the 2000 tokens the upstream
-// reports for the first call, and refuses the next.
+// A count uses none of global_tpm=100, though its prompt (about 800 tokens) is
+// larger: the org's next chat request still fits. Once that request has spent
+// the minute's tokens, a count is refused as any other request.
+func TestR7RoutesAnthropicCountTokensUsesNoTokens(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 100}, 1, r7WithAnthropic())
+	count := func() *httptest.ResponseRecorder {
+		body := `{"model":"` + r7AnthropicModel + `","messages":[{"role":"user","content":"` + strings.Repeat("word ", 640) + `"}]}`
+		return g.post(g.h.AnthropicCountTokens, "/v1/messages/count_tokens", g.keys[0], body, nil)
+	}
+	for i := 0; i < 3; i++ {
+		w := count()
+		r7OK(t, "count_tokens", w)
+		if got := w.Header().Get("x-ratelimit-remaining-tokens"); got != "100" {
+			t.Errorf("x-ratelimit-remaining-tokens after a count = %q, want 100", got)
+		}
+	}
+	r7OK(t, "chat after the counts", g.chat(g.keys[0], `,"max_tokens":50`, nil))
+	r7Refused(t, r7Route{nativeError: "rate_limit_error"}, "count_tokens with the minute's tokens spent", count(), "global_tpm")
+}
+
+// Each counted route: global_tpm=1000 (with default_output_tokens=500 so the
+// first call fits under strict pre-request TPM admission) settles to the 2000
+// tokens the upstream reports for the first call, and refuses the next.
 func TestR7RoutesOrgTPMCounted(t *testing.T) {
 	for _, rt := range r7CountedRoutes {
 		t.Run(rt.name, func(t *testing.T) {
-			g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000}, 2)
+			g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, GlobalTPM: 1000, DefaultOutputTokens: 500}, 2)
 			r7OK(t, rt.name+" org-a key1", rt.send(g, g.keys[0], "", nil))
 			r7Refused(t, rt, rt.name+" org-a key2", rt.send(g, g.keys[1], "", nil), "global_tpm")
 		})
@@ -224,6 +247,62 @@ func TestR7RoutesPerUserRPM(t *testing.T) {
 				r7OK(t, c.name+" naming u1", rt.send(g, g.keys[0], c.extra, header))
 			}
 		})
+	}
+}
+
+// Beside a limit that is set for users, each counted route reads the user from the
+// request's headers too, and per_user_rpm with it.
+func TestR7RoutesUserOfTheHeaderWithALimitOfUsers(t *testing.T) {
+	u1, u2 := map[string]string{"x-agentcc-user-id": "u1"}, map[string]string{"x-agentcc-user-id": "u2"}
+	for _, rt := range r7CountedRoutes {
+		for name, rl := range map[string]tenant.RateLimitConfig{
+			"for each":       {Defaults: &tenant.RateLimitDefaults{User: &tenant.RateLimitBucket{RPM: 1}}},
+			"for one":        {Users: map[string]*tenant.RateLimitBucket{"u1": {RPM: 1}}},
+			"for one, lower": {PerUserRPM: 9, Users: map[string]*tenant.RateLimitBucket{"u1": {RPM: 1}}},
+		} {
+			t.Run(rt.name+", "+name, func(t *testing.T) {
+				rl.Enabled = true
+				g := newR7Gateway(t, &rl, 2)
+				r7OK(t, "u1 via key1", rt.send(g, g.keys[0], "", u1))
+				r7Refused(t, rt, "u1 via key2", rt.send(g, g.keys[1], "", u1), "per_user_rpm")
+				r7OK(t, "u2", rt.send(g, g.keys[0], "", u2))
+				r7OK(t, "no user", rt.send(g, g.keys[0], "", nil))
+			})
+		}
+	}
+}
+
+// Embeddings count toward the limits that came when they were first counted, and leave
+// those from before to the chats (TestR7RoutesNotCounted).
+func TestR7RoutesEmbeddingsHaveTheNewLimits(t *testing.T) {
+	embeddings := r7UncountedRoutes[0]
+	for field, rl := range map[string]tenant.RateLimitConfig{
+		"per_model_rpm": {Models: map[string]*tenant.RateLimitBucket{r7Model: {RPM: 1}}},
+		"per_key_rpm":   {Defaults: &tenant.RateLimitDefaults{Key: &tenant.RateLimitBucket{RPM: 1}}},
+		"per_key_tpm":   {Defaults: &tenant.RateLimitDefaults{Key: &tenant.RateLimitBucket{TPM: 1000}}}, // one uses 2000
+		"provider_rpm":  {Providers: map[string]*tenant.RateLimitBucket{"openai": {RPM: 1}}},
+	} {
+		t.Run(field, func(t *testing.T) {
+			rl.Enabled, rl.GlobalRPM = true, 1 // which is not theirs
+			g := newR7Gateway(t, &rl, 1)
+			r7OK(t, "first", embeddings.send(g, g.keys[0], "", nil))
+			r7Want(t, "second", embeddings.send(g, g.keys[0], "", nil), http.StatusTooManyRequests, field)
+		})
+	}
+}
+
+// A limit that is set for users counts an embeddings request under the body's user, and
+// under the user of the header when it has one. The key's owner is no user here.
+func TestR7RoutesEmbeddingsNameTheirUser(t *testing.T) {
+	g := newR7Gateway(t, &tenant.RateLimitConfig{Enabled: true, Defaults: &tenant.RateLimitDefaults{User: &tenant.RateLimitBucket{RPM: 1}}}, 2)
+	send := func(key int, user string, hdr map[string]string) *httptest.ResponseRecorder {
+		return g.post(g.h.CreateEmbedding, "/v1/embeddings", g.keys[key], `{"model":"`+r7Model+`","input":"embed me"`+user+`}`, hdr)
+	}
+	r7OK(t, "u1 via key1", send(0, `,"user":"u1"`, nil))
+	r7Want(t, "u1 via key2", send(1, `,"user":"u1"`, nil), http.StatusTooManyRequests, "per_user_rpm")
+	r7OK(t, "u2 of the header", send(0, `,"user":"u1"`, map[string]string{"x-agentcc-user-id": "u2"}))
+	for range 3 {
+		r7OK(t, "no user", send(0, "", nil))
 	}
 }
 

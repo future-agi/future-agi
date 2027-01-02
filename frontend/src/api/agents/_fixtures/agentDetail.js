@@ -85,6 +85,7 @@ export const CODE_AGENT_DETAIL = {
   agent_kind: "source",
   source: "github",
   environment_count: 1,
+  tested_by_environment: true,
   observability_enabled: false,
   observe_project: null,
 };
@@ -173,6 +174,7 @@ export const STORED_AGENT = {
         transitions: [],
       },
     ],
+    flow_entry: "main",
     tools: [
       {
         name: "create_guest_rider",

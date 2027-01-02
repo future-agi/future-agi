@@ -1035,17 +1035,63 @@ describe("TraceTable — eval cells without a score", () => {
     },
   );
 
-  it.each([
-    ["cancelled", "Not evaluated: the call was cancelled"],
-    ["failed", "Not evaluated: the call failed"],
-  ])(
-    "says a %s call was never evaluated, instead of N/A",
-    async (executionStatus, tip) => {
-      renderCell({ evalResults: [], executionStatus });
-      expect(within(evalCell()).queryByText("N/A")).toBeNull();
-      expect(await hoverText("-")).toHaveTextContent(tip);
-    },
-  );
+  it("says a cancelled call was never evaluated, instead of N/A", async () => {
+    renderCell({
+      evalResults: [],
+      status: "cancelled",
+      executionStatus: "cancelled",
+    });
+    expect(within(evalCell()).queryByText("N/A")).toBeNull();
+    expect(await hoverText("-")).toHaveTextContent(
+      "Not evaluated: the call was cancelled",
+    );
+  });
+
+  it("explains an errored call's empty cell with its reason, though its lifecycle completed", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "completed",
+      outcomeReason: "Teardown timed out",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Teardown timed out");
+    expect(tip).not.toHaveTextContent("Not applicable to this scenario");
+  });
+
+  it("names an errored call with no reason by its outcome label", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "completed",
+      outcomeReason: null,
+    });
+    expect((await hoverText("-")).textContent).toBe("Error");
+  });
+
+  it("never says a graded failed call failed to run", async () => {
+    renderCell({
+      evalResults: [],
+      status: "failed",
+      executionStatus: "completed",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Not applicable to this scenario");
+    expect(tip).not.toHaveTextContent("the call failed");
+  });
+
+  it("keeps a usage-refused call's tooltip, without the raw usage code", async () => {
+    renderCell({
+      evalResults: [],
+      status: "error",
+      executionStatus: "failed",
+      failureCode: "usage_exhausted",
+      outcomeReason: "usage_exhausted: workspace limit reached",
+    });
+    const tip = await hoverText("-");
+    expect(tip).toHaveTextContent("Not evaluated: the call failed");
+    expect(tip).not.toHaveTextContent("usage_exhausted");
+  });
 
   it("marks a failed eval Couldn't score and explains it with its reason", async () => {
     renderCell({
@@ -1620,5 +1666,55 @@ describe("TraceTable — pinned Run details column", () => {
     expect(window.getComputedStyle(titleEl.parentElement).flexDirection).toBe(
       "column",
     );
+  });
+
+  it("caps numeric metric columns to fixed right-aligned widths and keeps grader minimum widths", () => {
+    render(
+      table({
+        activeCallId: "a1",
+        columns: new Set(["callDetails", "turns", "latency", "tokens"]),
+        evals: [
+          { id: "task_success", name: "Task success" },
+          { id: "policy_adherence", name: "Policy adherence" },
+        ],
+      }),
+    );
+
+    const headCells = within(
+      document.querySelector("thead tr:last-of-type"),
+    ).getAllByRole("columnheader");
+    const groupCells = [
+      ...screen.getAllByTestId("trace-group-label-cell")[0].closest("tr")
+        .children,
+    ];
+    const callCells = [...activeRow().children];
+
+    const expectedMetrics = [
+      [1, "92px"],
+      [2, "96px"],
+      [3, "120px"],
+    ];
+    for (const [colIdx, expectedWidth] of expectedMetrics) {
+      for (const cell of [
+        headCells[colIdx],
+        groupCells[colIdx],
+        callCells[colIdx],
+      ]) {
+        const style = window.getComputedStyle(cell);
+        expect(style.width).toBe(expectedWidth);
+        expect(style.minWidth).toBe(expectedWidth);
+        expect(style.maxWidth).toBe(expectedWidth);
+        expect(style.textAlign).toBe("right");
+      }
+    }
+
+    for (const evalIdx of [4, 5]) {
+      expect(window.getComputedStyle(headCells[evalIdx]).minWidth).toBe(
+        "150px",
+      );
+      expect(window.getComputedStyle(callCells[evalIdx]).minWidth).toBe(
+        "150px",
+      );
+    }
   });
 });

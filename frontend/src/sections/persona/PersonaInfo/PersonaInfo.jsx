@@ -1,132 +1,137 @@
-import { Box, Button, Divider, Typography } from "@mui/material";
-import Iconify from "src/components/iconify";
 import React from "react";
-import PersonaBasicInfo from "./PersonaBasicInfo";
-import PersonaBehaviouralInfo from "./PersonaBehaviouralInfo";
-import PersonaConversationInfo from "./PersonaConversationInfo";
-import { FormProvider, useForm } from "react-hook-form";
-import {
-  getPersonaDefaultValues,
-  PersonCreateValidationSchema,
-} from "../PersonaCreateEdit/common";
-import { zodResolver } from "@hookform/resolvers/zod";
-import PrintFormValues from "src/utils/PrintFormValues";
 import PropTypes from "prop-types";
-import { ShowComponent } from "src/components/show";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import PersonaChatSettingsInfo from "./PersonaChatInfo";
+import PersonaInfoPanel from "./PersonaInfoPanel";
+import {
+  getBasicInfoRows,
+  getBehaviourRows,
+  getChatRows,
+  getConversationRows,
+} from "./personaInfoRows";
 
-const PersonaInfo = ({
-  onSuccess: _onSuccess,
-  onCancel: _onCancel,
-  editPersona,
-  persona,
-  onUseInEnvironment,
-}) => {
-  const _isEditMode = Boolean(editPersona);
-  const form = useForm({
-    defaultValues: getPersonaDefaultValues(editPersona),
-    resolver: zodResolver(PersonCreateValidationSchema),
-  });
-
-  // const onSubmit = (data) => {
-  //   if (isEditMode) {
-  //     const updatePayload = {
-  //       ...data,
-  //       languages: data?.language,
-  //     };
-  //     delete updatePayload?.language;
-  //   } else {
-  //     // createPersona(data);
-  //   }
-  // };
+const PersonaInfo = ({ persona, onClose, onUseInEnvironment }) => {
+  const isChat = persona?.simulationType === AGENT_TYPES.CHAT;
+  const isVoice = persona?.simulationType === AGENT_TYPES.VOICE;
+  const basicInfoRows = getBasicInfoRows(persona);
 
   return (
-    <FormProvider {...form}>
+    <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1}
+        sx={{
+          pl: 2,
+          pr: onClose ? 2 : 6,
+          py: 1.5,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography
+          component="h2"
+          typography="m1"
+          fontWeight="fontWeightSemiBold"
+          color="text.primary"
+          sx={{ flex: 1 }}
+        >
+          Persona info
+        </Typography>
+        {onClose ? (
+          <IconButton size="small" aria-label="Close" onClick={onClose}>
+            <Iconify icon="solar:close-linear" width={16} />
+          </IconButton>
+        ) : null}
+      </Stack>
+
       <Box
         sx={{
-          padding: 2,
+          flex: 1,
+          minHeight: 0,
+          overflowY: "auto",
+          p: 2,
           display: "flex",
           flexDirection: "column",
           gap: 2,
-          height: "100%",
         }}
-        component="form"
-        // onSubmit={form.handleSubmit(onSubmit)}
       >
-        <PrintFormValues control={form.control} />
-        <Box>
-          <Typography typography="m2" fontWeight="fontWeightSemiBold">
-            Persona Info
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+          <Typography
+            typography="m3"
+            fontWeight="fontWeightMedium"
+            color="text.primary"
+          >
+            {persona?.name}
           </Typography>
+          {persona?.description ? (
+            <Typography typography="s1" color="text.secondary">
+              {persona.description}
+            </Typography>
+          ) : null}
         </Box>
-        <Divider flexItem orientation="horizontal" />
-        <Box
+
+        {basicInfoRows.length > 0 ? (
+          <PersonaInfoPanel
+            title="Basic info"
+            rows={basicInfoRows}
+            testId="persona-info-basic"
+          />
+        ) : null}
+        <PersonaInfoPanel
+          title="Behavioural settings"
+          rows={getBehaviourRows(persona)}
+          emptyText="None added"
+          testId="persona-info-behaviour"
+        />
+        {isVoice ? (
+          <PersonaInfoPanel
+            title="Conversation settings"
+            rows={getConversationRows(persona)}
+            emptyText="None added"
+            testId="persona-info-conversation"
+          />
+        ) : null}
+        {isChat ? (
+          <PersonaInfoPanel
+            title="Chat settings"
+            rows={getChatRows(persona)}
+            emptyText="None added"
+            testId="persona-info-chat"
+          />
+        ) : null}
+      </Box>
+
+      {onUseInEnvironment && persona?.id ? (
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
           sx={{
-            flex: 1,
-            overflowY: "auto",
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
+            px: 2,
+            py: 1.5,
+            borderTop: "1px solid",
+            borderColor: "divider",
           }}
         >
-          <PersonaBasicInfo persona={persona} />
-          <PersonaBehaviouralInfo persona={persona} />
-          <ShowComponent
-            condition={persona?.simulationType === AGENT_TYPES.VOICE}
-          >
-            <PersonaConversationInfo persona={persona} />
-          </ShowComponent>
-          <ShowComponent
-            condition={persona?.simulationType === AGENT_TYPES.CHAT}
-          >
-            <PersonaChatSettingsInfo persona={persona} />
-          </ShowComponent>
-        </Box>
-        {onUseInEnvironment && persona?.id ? (
-          <Box sx={{ pt: 1, borderTop: "1px solid", borderColor: "divider" }}>
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              fullWidth
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
-              onClick={() => onUseInEnvironment(persona)}
-            >
-              Use in environment
-            </Button>
-          </Box>
-        ) : null}
-        {/* <Box sx={{ display: "flex", gap: 2 }}>
           <Button
-            variant="outlined"
-            color="primary"
-            size="small"
-            fullWidth
-            onClick={onCancel}
-          >
-            Cancel
-          </Button>
-          <LoadingButton
             variant="contained"
             color="primary"
             size="small"
-            fullWidth
-            type="submit"
+            startIcon={<Iconify icon="solar:play-linear" width={16} />}
+            onClick={() => onUseInEnvironment(persona)}
           >
-            {isEditMode ? "Update" : "Add"}
-          </LoadingButton>
-        </Box> */}
-      </Box>
-    </FormProvider>
+            Use in environment
+          </Button>
+        </Stack>
+      ) : null}
+    </Box>
   );
 };
 
 PersonaInfo.propTypes = {
-  onSuccess: PropTypes.func,
-  onCancel: PropTypes.func,
-  editPersona: PropTypes.object,
   persona: PropTypes.object,
+  onClose: PropTypes.func,
   onUseInEnvironment: PropTypes.func,
 };
 

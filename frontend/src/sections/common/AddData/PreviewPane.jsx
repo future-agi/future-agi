@@ -29,21 +29,45 @@ const EMPTY_TEXT = {
   queue: "No completed items in this queue yet.",
 };
 
-/** `chat-1052` for a session item; `Trace 7e00…4006` (session in the tooltip) for a trace. */
+/** Renders the session or trace ID on every preview row (full ID in tooltip). */
 const ItemLabel = ({ item }) => {
-  const traceId = item.source?.kind === "trace" ? item.source?.trace_id : null;
-  const text = traceId
-    ? `Trace ${traceId.slice(0, 4)}…${traceId.slice(-4)}`
-    : item.label ?? item.source?.session_name ?? null;
+  const rawTraceId =
+    item.source?.trace_id ?? item.trace_id ?? item.cells?.trace_id ?? null;
+  const rawSessionId =
+    item.source?.session_id ??
+    item.source?.session_name ??
+    item.session_id ??
+    item.cells?.session_id ??
+    null;
+  const traceId = rawTraceId ? String(rawTraceId) : null;
+  const sessionId = rawSessionId ? String(rawSessionId) : null;
+  const isTrace =
+    item.source?.kind === "trace" || (Boolean(traceId) && !sessionId);
+  const shortTrace =
+    traceId && traceId.length > 12
+      ? `${traceId.slice(0, 4)}…${traceId.slice(-4)}`
+      : traceId;
+  const shortSession =
+    sessionId && sessionId.length > 24
+      ? `${sessionId.slice(0, 12)}…${sessionId.slice(-4)}`
+      : sessionId;
+  const text = isTrace
+    ? shortTrace
+      ? `Trace ${shortTrace}`
+      : item.label ?? null
+    : shortSession
+      ? `Session ${shortSession}`
+      : item.label ?? null;
   if (!text) return null;
-  const tip = traceId
-    ? `${traceId}${item.source?.session_name ? ` · ${item.source.session_name}` : ""}`
-    : text;
+  const tip = isTrace
+    ? `${traceId ?? text}${sessionId ? ` · ${sessionId}` : ""}`
+    : sessionId ?? text;
   return (
     <CustomTooltip show title={tip} size="small" arrow>
       <Typography
         typography="s2"
         fontWeight={500}
+        data-testid="add-data-preview-row-id"
         sx={{ fontFamily: "monospace", minWidth: 0 }}
         noWrap
       >
@@ -66,8 +90,15 @@ const formatDuplicate = (text, targetName) => {
 
 // IT-R5 G5 P4: name where the matches already live, from the dedupe result
 // (`Already in <dataset>`), so the sentence never claims the wrong dataset.
-export const allDuplicatesSentence = (items, targetName, item = "session") => {
-  const n = items.length;
+// The served route lists no duplicates: it checks the target dataset only, so
+// `count` is how many it skipped and they are all in this dataset.
+export const allDuplicatesSentence = (
+  items,
+  targetName,
+  item = "session",
+  count = items.length,
+) => {
+  const n = count;
   const noun = n === 1 ? `${item} is` : `${item}s are`;
   const lead = n === 1 ? "The matching" : `All ${n} matching`;
   const names = new Set(
@@ -77,7 +108,7 @@ export const allDuplicatesSentence = (items, targetName, item = "session") => {
         .trim(),
     ),
   );
-  if (names.size === 1) {
+  if (names.size <= 1) {
     const [name] = names;
     if (!name || name === targetName)
       return `${lead} ${noun} already in this dataset.`;
@@ -193,10 +224,10 @@ const ItemCard = ({
               label={checked ? "Adding again" : "Duplicate"}
               data-testid="add-data-dup-chip"
               sx={{
-                                typography: "s3",
+                typography: "s3",
                 bgcolor: "action.hover",
                 color: "text.secondary",
-                                "& .MuiChip-label": { px: 0.75 },
+                "& .MuiChip-label": { px: 0.75 },
               }}
             />
           </CustomTooltip>
@@ -212,7 +243,7 @@ const ItemCard = ({
                 color: dark ? "warning.light" : "warning.dark",
               }}
             >
-              <Iconify icon="mdi:alert-outline" width={16} />
+              <Iconify icon="solar:danger-triangle-linear" width={14} />
             </Box>
           </CustomTooltip>
         ))}
@@ -221,7 +252,7 @@ const ItemCard = ({
             size="small"
             label="Edited"
             sx={{
-                            typography: "s3",
+              typography: "s3",
               bgcolor: alpha(theme.palette.warning.main, 0.12),
               color: dark ? "warning.light" : "warning.dark",
               "& .MuiChip-label": { px: 0.75 },
@@ -247,8 +278,8 @@ const ItemCard = ({
                 sx={{ p: 0.25 }}
               >
                 <Iconify
-                  icon={editing ? "mdi:check" : "mdi:pencil-outline"}
-                  width={16}
+                  icon={editing ? "solar:check-linear" : "solar:pen-2-linear"}
+                  width={14}
                 />
               </IconButton>
             </span>
@@ -359,7 +390,9 @@ const PreviewPane = ({
   const draftCount =
     paged && counts?.needsReview != null ? counts.needsReview : listedDrafts;
   const parts = counts ? summaryParts(counts) : [];
-  const empty = !firstLoad && !error && items.length === 0;
+  // Every match already imported is not an empty window: the notice says so.
+  const empty =
+    !firstLoad && !error && items.length === 0 && !allMatchingDuplicates;
   return (
     <Stack sx={{ height: "100%", minHeight: 0 }}>
       <Stack spacing={0.5} sx={{ px: 2, pt: 1.5, pb: 1 }}>
@@ -400,7 +433,7 @@ const PreviewPane = ({
                     px: 0.25,
                     py: 0,
                     typography: "s2",
-                                        color: filter === p.key ? "primary.main" : "text.primary",
+                    color: filter === p.key ? "primary.main" : "text.primary",
                     textDecoration: filter === p.key ? "underline" : "none",
                   }}
                 >
@@ -455,7 +488,12 @@ const PreviewPane = ({
             }}
           >
             <Typography typography="s3" color="text.secondary">
-              {allDuplicatesSentence(items, targetName, itemNoun)}
+              {allDuplicatesSentence(
+                items,
+                targetName,
+                itemNoun,
+                items.length || counts?.skip,
+              )}
             </Typography>
             <Stack direction="row" flexWrap="wrap" gap={0.5}>
               {onShowDuplicates && (
@@ -564,8 +602,8 @@ const PreviewPane = ({
             sx={{ py: 3, alignItems: "center", textAlign: "center" }}
           >
             <Iconify
-              icon="mdi:tray-remove"
-              width={28}
+              icon="solar:inbox-linear"
+              width={25}
               sx={{ color: "text.disabled" }}
             />
             <Typography

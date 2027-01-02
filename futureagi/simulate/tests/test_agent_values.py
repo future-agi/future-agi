@@ -24,6 +24,7 @@ from simulate.services.harness_agent_versions import (
     credential_set,
     missing_required_choices,
     values_gate,
+    values_to_warn_of,
     version_credential_names,
 )
 from simulate.services.harness_versioning import hashing
@@ -156,6 +157,54 @@ def test_names_to_remove_belong_to_a_values_change_only(auth_client, agent, prod
     response = _change(auth_client, agent, kind="sync", remove_names=["A"])
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.parametrize(
+    "body, field",
+    [
+        (
+            {"kind": "credentials", "secret_values": {"DB_URL": "pg://x"}},
+            "from_version_id",
+        ),
+        ({"kind": "sync"}, "source_version_id"),
+    ],
+)
+def test_a_change_from_a_named_version_takes_only_a_values_changes_fields(
+    auth_client, agent, production, body, field
+):
+    named = str(production.id)
+    extra = {"from_version_id": named} if field == "from_version_id" else {}
+
+    response = _change(auth_client, agent, source_version_id=named, **body, **extra)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert field in response.json()["details"]
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+
+
+def test_a_change_from_another_agents_version_is_not_found(
+    auth_client, organization, workspace, agent, production
+):
+    other = AgentDefinition.objects.create(
+        agent_name="billing",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    theirs = _connect(other)
+
+    response = _change(
+        auth_client,
+        agent,
+        kind="credentials",
+        source_version_id=str(theirs.id),
+        secret_values={"DB_URL": "pg://x"},
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.json()["code"] == "version_not_found"
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
 
 
 def _retargeted(version, connector, kind=None):
@@ -377,6 +426,21 @@ def test_a_change_with_every_required_value_names_none(auth_client, agent, produ
     body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
 
     assert body["missing_required_names"] == []
+
+
+def test_a_value_production_has_and_a_version_lacks_is_named(
+    auth_client, agent, production
+):
+    saved = {"DB_URL": "pg://x", "GIT_SHA": "a" * 40, "NODE_OPTIONS": "--no-warnings"}
+    first = _set(auth_client, agent, secret_values=saved)
+    _passed(first["version"]["id"])
+    second = _set(auth_client, agent, remove_names=["GIT_SHA", "NODE_OPTIONS"])
+    held, lacking = (
+        HarnessAgentVersionRuntime.objects.get(agent_version_id=one["version"]["id"])
+        for one in (first, second)
+    )
+
+    assert values_to_warn_of(lacking, held) == ["GIT_SHA", "NODE_OPTIONS"]
 
 
 # --- the gate before a build, rebuild or run -------------------------------------------
@@ -754,7 +818,7 @@ def test_a_build_of_a_browser_agent_is_refused_before_any_job(
     assert response.status_code == 409, response.content
     body = response.json()
     assert body["error"] == "agent_type_unsupported"
-    assert "aren't supported yet" in body["message"]
+    assert "browser sandbox" in body["message"].lower()
     assert body["environment_needs"] == ["browser"]
     assert HostedHarnessJob.no_workspace_objects.count() == before
     start.assert_not_called()
@@ -762,20 +826,129 @@ def test_a_build_of_a_browser_agent_is_refused_before_any_job(
 
 
 def test_the_browser_gate_lets_through_what_it_cannot_judge(agent, production):
-    browser_gate(None)
+    browser_gate(None, payload=None)
     # Not read yet, then read with a contract that needs no browser.
-    browser_gate(_side_row(production.id))
+    browser_gate(_side_row(production.id), payload=None)
     _read_as(production, ["network"])
-    browser_gate(_side_row(production.id))
+    browser_gate(_side_row(production.id), payload=None)
 
 
-def _job_of(organization, workspace, version, state):
+_BROWSER_RUNTIME_PAYLOADS = [
+    pytest.param(
+        {
+            "metadata": {
+                "surface_works_by": "page",
+                "browser_viewport": {"width": 1280, "height": 800},
+                "browser_local_world": True,
+                "browser_read_only_writes": True,
+            }
+        },
+        id="page-local-world",
+    ),
+    pytest.param(
+        {
+            "browser": {"allowed_sites": ["shop.example.com"]},
+            "metadata": {"surface_works_by": "page", "browser_local_world": False},
+        },
+        id="page-allowed-sites",
+    ),
+    pytest.param(
+        {
+            "metadata": {
+                "surface_works_by": "screen",
+                "desktop_environment": {"width": 1280, "height": 800},
+                "browser_local_world": False,
+            }
+        },
+        id="screen-desktop-only",
+    ),
+]
+
+
+@pytest.mark.parametrize("surface_patch", _BROWSER_RUNTIME_PAYLOADS)
+def test_a_build_of_a_browser_agent_with_browser_sandbox_passes_gate(
+    auth_client, agent, production, workspace, surface_patch
+):
+    from simulate.tests.test_harness_provider import _v1_payload
+
+    _read_as(production, ["browser"])
+    payload = _v1_payload()
+    payload["agent"]["secret_refs"] = {}
+    payload["artifacts"] = {"level": "traces-and-recordings"}
+    payload["metadata"] = {
+        "agent_definition_id": str(agent.id),
+        **surface_patch.get("metadata", {}),
+    }
+    if "browser" in surface_patch:
+        payload["browser"] = surface_patch["browser"]
+
+    with (
+        patch(
+            "simulate.services.agent_contracts.stored_version_contract",
+            return_value={"modality": "chat", "environment_needs": ["browser"]},
+        ),
+        patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"),
+        patch("simulate.services.harness_usage.require_harness_run_usage") as usage,
+    ):
+        response = auth_client.post(
+            "/simulate/api/harness-jobs/",
+            payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"browser-sandbox-{uuid.uuid4().hex}",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    body = response.content.decode()
+    assert "agent_type_unsupported" not in body, body
+    assert "browser_environment_required" not in body, body
+    # Past both browser gates, the next thing a build asks is whether it may spend.
+    usage.assert_called_once()
+
+
+def test_browser_gate_detects_how_it_runs_and_case_insensitive_browser_need(
+    agent, production
+):
+    from simulate.services.agent_setup import store_agent
+    from simulate.tests.test_agent_setup_service import source_agent
+
+    contract = {
+        "modality": "chat",
+        "how_it_runs": {"environment_needs": ["Browser"]},
+    }
+    assert store_agent(
+        agent_version_id=production.id,
+        agent=source_agent(extension={"contract": contract}),
+        sdk_version="0.2.3",
+    )
+    with pytest.raises(HostedHarnessError) as refused:
+        browser_gate(_side_row(production.id), payload={"metadata": {}})
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    browser_gate(
+        _side_row(production.id),
+        payload={"metadata": {"browser_local_world": True}},
+    )
+
+
+def _job_of(organization, workspace, version, state, *, surface_patch=None):
     from simulate.services.hosted_harness import create_hosted_job
     from simulate.tests.test_harness_provider import _v1_payload
 
+    payload = _v1_payload(scenario_count=3)
+    if surface_patch:
+        payload = {
+            **payload,
+            **{k: v for k, v in surface_patch.items() if k != "metadata"},
+            "metadata": {
+                **(payload.get("metadata") or {}),
+                **(surface_patch.get("metadata") or {}),
+            },
+        }
     job, _ = create_hosted_job(
         organization,
-        _v1_payload(scenario_count=3),
+        payload,
         idempotency_key=uuid.uuid4().hex,
         workspace=workspace,
         state=state,
@@ -785,6 +958,189 @@ def _job_of(organization, workspace, version, state):
     )
     job.refresh_from_db()
     return job
+
+
+@pytest.mark.parametrize("surface_patch", _BROWSER_RUNTIME_PAYLOADS)
+def test_approving_the_design_of_a_browser_agent_with_sandbox_starts_build(
+    user, organization, workspace, production, surface_patch
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_design_review import (
+        approve,
+        create_design_review,
+        review_revision,
+        stored_review,
+    )
+    from simulate.tests.test_harness_design_review import CONTRACT
+
+    job = _job_of(
+        organization,
+        workspace,
+        production,
+        HostedHarnessJob.State.RECEIVED,
+        surface_patch=surface_patch,
+    )
+    create_design_review(job, SimpleNamespace(agent_version_id=None), CONTRACT)
+    _read_as(production, ["browser"])
+    revision = review_revision(stored_review(job))
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        approve(job, user=user, base_url="https://x.test", revision=revision)
+
+    job.refresh_from_db()
+    start.assert_called_once()
+    assert job.state == HostedHarnessJob.State.QUEUED
+
+
+def test_approving_browser_agent_in_page_mode_without_local_world_or_sites_is_refused(
+    user, organization, workspace, production
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_design_review import (
+        AWAITING_APPROVAL,
+        approve,
+        create_design_review,
+        review_revision,
+        stored_review,
+    )
+    from simulate.tests.test_harness_design_review import CONTRACT
+
+    job = _job_of(
+        organization,
+        workspace,
+        production,
+        HostedHarnessJob.State.RECEIVED,
+        surface_patch={
+            "metadata": {
+                "surface_works_by": "page",
+                "browser_local_world": False,
+            }
+        },
+    )
+    create_design_review(job, SimpleNamespace(agent_version_id=None), CONTRACT)
+    _read_as(production, ["browser"])
+    revision = review_revision(stored_review(job))
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+        pytest.raises(HostedHarnessError) as refused,
+    ):
+        approve(job, user=user, base_url="https://x.test", revision=revision)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "agent_type_unsupported",
+        409,
+    )
+    start.assert_not_called()
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.RECEIVED
+    assert stored_review(job)["status"] == AWAITING_APPROVAL
+
+
+@pytest.mark.parametrize("surface_patch", _BROWSER_RUNTIME_PAYLOADS)
+def test_retrying_a_failed_build_of_a_browser_agent_with_sandbox_starts_build(
+    user, organization, workspace, production, surface_patch
+):
+    from django.utils import timezone
+
+    from simulate.services.harness_build_retry import retry_failed_build
+
+    job = _job_of(
+        organization,
+        workspace,
+        production,
+        HostedHarnessJob.State.FAILED,
+        surface_patch=surface_patch,
+    )
+    job.current_stage = "failed"
+    job.terminal_at = timezone.now()
+    job.failure = {"domain": "agent", "code": "agent_type_unsupported"}
+    job.save()
+    _read_as(production, ["browser"])
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        retry_failed_build(job, user=user, base_url="https://x.test")
+
+    job.refresh_from_db()
+    start.assert_called_once()
+    assert job.state == HostedHarnessJob.State.QUEUED
+
+
+@pytest.mark.parametrize(
+    "surface_patch,should_allow",
+    [
+        (None, False),
+        (
+            {"metadata": {"surface_works_by": "page", "browser_local_world": True}},
+            True,
+        ),
+    ],
+)
+def test_resuming_a_browser_agent_build_respects_browser_sandbox(
+    user, organization, workspace, production, surface_patch, should_allow
+):
+    from simulate.services.harness_build_retry import resume_build_with_inputs
+
+    job = _job_of(
+        organization,
+        workspace,
+        production,
+        HostedHarnessJob.State.FAILED,
+        surface_patch=surface_patch,
+    )
+    _read_as(production, ["browser"])
+
+    with (
+        patch("simulate.services.harness_usage.require_harness_authoring"),
+        patch("simulate.services.harness_build_retry.fail_stale_reading") as fail_stale,
+        patch("simulate.services.harness_build_retry._require_retryable_job"),
+        patch("simulate.services.harness_build_retry._refuse_while_workflow_exits"),
+        patch(
+            "simulate.services.harness_build_inputs.validate_build_inputs",
+            side_effect=RuntimeError("reached-input-validation"),
+        ),
+    ):
+        if should_allow:
+            with pytest.raises(RuntimeError, match="reached-input-validation"):
+                resume_build_with_inputs(
+                    job,
+                    inputs={},
+                    user=user,
+                    base_url="https://x.test",
+                )
+            fail_stale.assert_called_once()
+        else:
+            with pytest.raises(HostedHarnessError) as refused:
+                resume_build_with_inputs(
+                    job,
+                    inputs={},
+                    user=user,
+                    base_url="https://x.test",
+                )
+            assert (refused.value.code, refused.value.status_code) == (
+                "agent_type_unsupported",
+                409,
+            )
+            fail_stale.assert_not_called()
 
 
 @pytest.mark.parametrize("needs", [["browser"], []])

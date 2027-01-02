@@ -474,7 +474,8 @@ def test_redaction_off_stores_the_payload_unchanged(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     assert response.status_code == 207, response.content
-    # The batch ingest path's identity: name, trace type, organization, workspace.
+    # The batch ingest path's lookup, sent as that path sends it; the trace type
+    # does not narrow it.
     lookup.assert_called_once_with(
         {(PROJECT_NAME, "observe")}, str(organization.id), workspace.id
     )
@@ -496,6 +497,103 @@ def test_redaction_off_stores_the_payload_unchanged(
     assert scores[0].eval_explanation == SCORE_COMMENT
     assert scores[0].output_str == SCORE_STRING
     assert TOKEN not in _stored_text(traces, spans)
+
+
+@pytest.mark.parametrize("redact", [False, True])
+@override_settings(ID_TOKEN_SECRET="")
+def test_update_in_a_later_request_keeps_the_stored_fields(
+    monkeypatch, api_client, organization, workspace, redact
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    _project(organization, workspace, redact=redact)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    update["body"]["usage"] = {"input": 5, "output": 3}
+
+    first = _post(client, [trace_event, create])
+    traces, spans = _stored(organization)
+    stored_input = next(s for s in spans if s.id == "obs-1").input
+    second = _post(client, [update])
+
+    assert (first.status_code, second.status_code) == (207, 207)
+    traces, spans = _stored(organization)
+    trace = traces[0]
+    assert trace.name == "support-chat"
+    assert trace.input is not None
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert (obs.name, obs.model) == ("llm-call", "gpt-4o")
+    assert obs.input == stored_input is not None
+    assert obs.start_time is not None
+    assert obs.output is not None
+    assert (obs.prompt_tokens, obs.completion_tokens) == (5, 3)
+    # The legacy ``usage`` is priced with the stored model, as in one request.
+    assert obs.cost > 0
+    assert obs.span_attributes["fi.cost.kind"] == "estimated"
+    assert obs.latency_ms == 1000
+    assert obs.span_attributes["llm.model_name"] == "gpt-4o"
+    root = next(s for s in spans if s.id == "root-trace-1")
+    assert root.name == "support-chat"
+    if not redact:
+        assert (trace.input, obs.input, obs.output) == (
+            TRACE_INPUT,
+            OBS_INPUT,
+            OBS_OUTPUT,
+        )
+
+
+def _session_trace_event(session_id: str | None) -> dict:
+    return {
+        "id": "trace-1-session",
+        "type": "trace-create",
+        "body": {"id": "trace-1", "sessionId": session_id},
+    }
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_session_dropped_by_redaction_is_cleared_from_stored_spans(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    trace_event["body"]["sessionId"] = f"sess-{EMAIL}"
+    assert _post(client, [trace_event, create]).status_code == 207
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert obs.span_attributes["session.id"] == f"sess-{EMAIL}"
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is not None
+
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+    response = _post(client, [_session_trace_event(f"sess-{EMAIL}"), update])
+
+    assert response.status_code == 207, response.content
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert "session.id" not in obs.span_attributes
+    assert "session.id" not in obs.eval_attributes
+    assert obs.name == "llm-call"
+    # The trace drops its session together with its spans.
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is None
+
+
+def test_a_null_session_id_keeps_the_stored_session(
+    monkeypatch, api_client, organization, workspace
+):
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    trace_event, create, update = _trace_events("trace-1", "obs-1")[:3]
+    trace_event["body"]["sessionId"] = "sess-42"
+    assert _post(client, [trace_event, create]).status_code == 207
+
+    response = _post(client, [_session_trace_event(None), update])
+
+    assert response.status_code == 207, response.content
+    obs = ObservationSpan.no_workspace_objects.get(id="obs-1")
+    assert obs.span_attributes["session.id"] == "sess-42"
+    assert Trace.no_workspace_objects.get(pk=obs.trace_id).session_id is not None
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +667,25 @@ def test_unreadable_project_metadata_redacts():
     with mock.patch.object(langfuse_upsert, "get_pii_settings_for_projects") as lookup:
         assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
     lookup.assert_not_called()
+
+
+def test_a_project_without_a_workspace_is_read_among_projects_without_one():
+    project = SimpleNamespace(
+        name=PROJECT_NAME,
+        trace_type="observe",
+        organization_id="org1",
+        workspace_id=None,
+        metadata={},
+    )
+    with mock.patch.object(
+        langfuse_upsert,
+        "get_pii_settings_for_projects",
+        return_value={PROJECT_NAME: True},
+    ) as lookup:
+        assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
+    lookup.assert_called_once_with(
+        {(PROJECT_NAME, "observe")}, "org1", pii_settings.NULL_WORKSPACE
+    )
 
 
 def test_redact_langfuse_traces_drops_the_cause():
@@ -1433,3 +1550,26 @@ def test_plain_repeat_ingestion_clears_previous_end_user_id(
         * 2
     )
     assert EMAIL not in json.dumps(logs, default=str)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_a_later_observation_batch_keeps_a_dropped_end_user_unlinked(
+    monkeypatch, api_client, organization, workspace
+):
+    """A generation sent after its trace, whose end user redaction dropped,
+    stays without an end user."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _trace_events("trace-1", "obs-1")
+    first[0]["body"]["userId"] = EMAIL
+    assert _post(client, first).status_code == 207
+
+    later = _trace_events("trace-1", "obs-2")[1:3]
+    response = _post(client, later)
+
+    assert response.status_code == 207, response.content
+    _traces, spans = _stored(organization)
+    assert {s.id for s in spans} == {"obs-1", "obs-2", "root-trace-1"}
+    assert [s.end_user_id for s in spans] == [None] * 3

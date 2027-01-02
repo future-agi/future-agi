@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -23,6 +22,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 )
 
 // Why a probe's ok is false (mcp-probe-v1's error).
@@ -770,13 +770,13 @@ func (p *prober) post(ctx context.Context, method string, params map[string]any,
 	r := reply{status: resp.StatusCode, header: resp.Header}
 	body := io.LimitReader(resp.Body, probeMaxReply)
 	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		events := newSSEReader(body)
+		events := wire.NewReader(body, probeMaxReply)
 		for {
-			ev, err := events.next()
+			ev, err := events.Next()
 			if err != nil {
 				return r, nil
 			}
-			if m := responseTo(ev.data, id); m != nil {
+			if m := responseTo(ev.Data, id); m != nil {
 				r.msg = m
 				return r, nil
 			}
@@ -1110,12 +1110,13 @@ func (p *prober) httpSSE(ctx context.Context) ProbeResult {
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		return probeFailed(ProbeErrNotMCP)
 	}
-	events := newSSEReader(resp.Body)
-	first, err := events.next()
-	if err != nil || first.event != "endpoint" {
+	// The stream stays open for the whole probe, so the bound is on each event.
+	events := wire.NewReader(resp.Body, probeMaxReply)
+	first, err := events.Next()
+	if err != nil || first.Name != "endpoint" {
 		return probeFailed(ProbeErrNotMCP)
 	}
-	endpoint, err := p.base.Parse(strings.TrimSpace(string(first.data)))
+	endpoint, err := p.base.Parse(strings.TrimSpace(string(first.Data)))
 	if err != nil || endpoint.Scheme != p.base.Scheme || endpoint.Host != p.base.Host {
 		return probeFailed(ProbeErrNotMCP)
 	}
@@ -1123,15 +1124,15 @@ func (p *prober) httpSSE(ctx context.Context) ProbeResult {
 	go func() {
 		defer close(stream)
 		for {
-			ev, err := events.next()
+			ev, err := events.Next()
 			if err != nil {
 				return
 			}
-			if ev.event != "" && ev.event != "message" {
+			if ev.Name != "" && ev.Name != "message" {
 				continue
 			}
 			select {
-			case stream <- ev.data:
+			case stream <- ev.Data:
 			case <-ctx.Done():
 				return
 			}
@@ -1172,49 +1173,6 @@ func (p *prober) httpSSE(ctx context.Context) ProbeResult {
 	}
 	p.notify(ctx, endpoint.String(), "notifications/initialized", nil)
 	return p.listResult(ctx, call, era, info)
-}
-
-// sseEvent is one server-sent event.
-type sseEvent struct {
-	event string
-	data  []byte
-}
-
-// sseReader reads server-sent events (event and data fields; id, retry and
-// comments are skipped).
-type sseReader struct{ sc *bufio.Scanner }
-
-func newSSEReader(r io.Reader) *sseReader {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), probeMaxReply)
-	return &sseReader{sc: sc}
-}
-
-func (s *sseReader) next() (sseEvent, error) {
-	var ev sseEvent
-	var data [][]byte
-	for s.sc.Scan() {
-		line := bytes.TrimSuffix(s.sc.Bytes(), []byte("\r"))
-		if len(line) == 0 {
-			if data != nil || ev.event != "" {
-				ev.data = bytes.Join(data, []byte("\n"))
-				return ev, nil
-			}
-			continue
-		}
-		field, value, _ := bytes.Cut(line, []byte(":"))
-		value = bytes.TrimPrefix(value, []byte(" "))
-		switch string(field) {
-		case "event":
-			ev.event = string(value)
-		case "data":
-			data = append(data, append([]byte(nil), value...))
-		}
-	}
-	if err := s.sc.Err(); err != nil {
-		return ev, err
-	}
-	return ev, io.EOF
 }
 
 // probeToolFields are the definition fields ToolsHash covers.

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { runDocker } from './docker-command';
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -47,10 +47,10 @@ export interface ErrorFeedContainer {
 }
 
 export function managedErrorFeedBackend(): ErrorFeedContainer {
-  const ids = execFileSync('docker', ['ps', '-q', '--filter', 'label=com.docker.compose.project=futureagi-th8613-e2e',
-    '--filter', 'label=com.docker.compose.service=backend'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+  const ids = runDocker('Find Error Feed backend container', ['ps', '-q', '--filter', 'label=com.docker.compose.project=futureagi-th8613-e2e',
+    '--filter', 'label=com.docker.compose.service=backend'], { timeout: 30_000 }).trim().split('\n').filter(Boolean);
   if (ids.length !== 1) throw new Error('STOP: Error Feed profile needs exactly one running managed backend');
-  const container: ErrorFeedContainer = JSON.parse(execFileSync('docker', ['inspect', ids[0]], { encoding: 'utf8' }))[0];
+  const container: ErrorFeedContainer = JSON.parse(runDocker(`Inspect Error Feed backend ${ids[0]}`, ['inspect', ids[0]], { timeout: 30_000, privateDiagnostics: true }))[0];
   const env = Object.fromEntries(container.Config.Env.map(item => {
     const separator = item.indexOf('='); return [item.slice(0, separator), item.slice(separator + 1)];
   }));
@@ -78,11 +78,11 @@ export class ErrorFeedHarness {
     // Colima intentionally shares only /private/tmp: refresh this test-only
     // mounted script from the reviewed worktree, not any production module.
     if (realpathSync(driver) !== realpathSync(mounted.Source)) copyFileSync(driver, mounted.Source);
-    const copied = execFileSync('docker', ['exec', this.container.Id, 'sha256sum', '/opt/e2e/error_feed_driver.py'], { encoding: 'utf8' }).split(/\s/)[0];
+    const copied = runDocker(`Check error_feed_driver.py in ${this.container.Id}`, ['exec', this.container.Id, 'sha256sum', '/opt/e2e/error_feed_driver.py'], { timeout: 30_000 }).split(/\s/)[0];
     if (copied !== digest(readFileSync(driver))) throw new Error('STOP: Error Feed profile driver digest differs');
     for (const module of ['tracer/services/feed_escalation.py', 'tracer/services/feed_escalation_policy.py',
       'tracer/services/feed_escalation_inputs.py', 'tracer/services/feed_escalation_publication.py']) {
-      const actual = execFileSync('docker', ['exec', this.container.Id, 'sha256sum', `/app/backend/${module}`], { encoding: 'utf8' }).split(/\s/)[0];
+      const actual = runDocker(`Check ${module} in ${this.container.Id}`, ['exec', this.container.Id, 'sha256sum', `/app/backend/${module}`], { timeout: 30_000 }).split(/\s/)[0];
       if (actual !== digest(readFileSync(`${root}futureagi/${module}`))) throw new Error('STOP: Error Feed profile backend is stale');
     }
   }
@@ -94,8 +94,9 @@ export class ErrorFeedHarness {
     const actor = this.scopes.ownerA;
     const input = { ...values, prefix: this.scopes.prefix, operation, now: this.at(minutes),
       project_id: project.id, workspace_id: actor.workspaceId, organization_id: actor.organizationId };
-    const stdout = execFileSync('docker', ['exec', '-i', this.container.Id, 'python', '/opt/e2e/error_feed_driver.py'],
-      { input: JSON.stringify(input), encoding: 'utf8', timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
+    const stdout = runDocker(`Run error_feed_driver.py (${operation}) in ${this.container.Id}`,
+      ['exec', '-i', this.container.Id, 'python', '/opt/e2e/error_feed_driver.py'],
+      { input: JSON.stringify(input), timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
     const lines = stdout.split('\n').filter(line => line.startsWith('TH8613_RECEIPT='));
     if (lines.length !== 1) throw new Error('Private source driver did not return exactly one publication receipt');
     const receipt = JSON.parse(lines[0].slice('TH8613_RECEIPT='.length)) as T;

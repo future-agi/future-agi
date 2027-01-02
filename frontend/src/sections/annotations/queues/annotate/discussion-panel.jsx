@@ -1003,7 +1003,7 @@ function CommentComposer({
                         sx={{
                           width: 24,
                           height: 24,
-                          fontSize: 12,
+                          fontSize: 11,
                         }}
                       >
                         {memberInitial(option)}
@@ -1022,7 +1022,7 @@ function CommentComposer({
                         : option.email
                     }
                     primaryTypographyProps={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 500,
                       noWrap: true,
                     }}
@@ -1082,7 +1082,7 @@ function CommentComposer({
           loading={Boolean(isPending)}
           loadingPosition="start"
           disabled={!canSubmit}
-          startIcon={<Iconify icon="solar:send-square-linear" width={16} />}
+          startIcon={<Iconify icon="solar:send-square-linear" width={14} />}
           sx={{
             ml: { xs: 0, sm: "auto" },
             flexShrink: 0,
@@ -1337,7 +1337,7 @@ function ReactionBar({ comment, onReact, disabled = false }) {
           >
             {emoji}
             {count ? (
-              <Box component="span" sx={{ ml: 0.5, fontSize: 12 }}>
+              <Box component="span" sx={{ ml: 0.5, fontSize: 11 }}>
                 {count}
               </Box>
             ) : null}
@@ -1364,7 +1364,7 @@ function ReactionBar({ comment, onReact, disabled = false }) {
             {isUpdating ? (
               <CircularProgress size={14} color="inherit" />
             ) : (
-              <Iconify icon="solar:smile-circle-outline" width={16} />
+              <Iconify icon="solar:smile-circle-outline" width={14} />
             )}
           </IconButton>
         </span>
@@ -1390,6 +1390,7 @@ function ThreadComment({
   queueId,
   itemId,
   labels = [],
+  members = [],
   onFocusScope,
   onReact,
   isReacting,
@@ -1408,12 +1409,21 @@ function ThreadComment({
 
   const handleSaveEdit = () => {
     if (!canSaveEdit) return;
+    const trimmedComment = editDraft.trim();
+    const mentionableMembers = uniqueMembers([
+      ...(members || []),
+      ...(comment?.mentioned_users || []),
+    ]);
     updateComment(
       {
         queueId,
         itemId,
         commentId: comment.id,
-        comment: editDraft.trim(),
+        comment: trimmedComment,
+        mentionedUserIds: mentionedIdsFromDraft(
+          trimmedComment,
+          mentionableMembers,
+        ),
       },
       { onSuccess: () => setIsEditing(false) },
     );
@@ -1441,7 +1451,7 @@ function ThreadComment({
           sx={{
             width: 28,
             height: 28,
-            fontSize: 12,
+            fontSize: 11,
           }}
         >
           {commentAuthor(comment).slice(0, 1).toUpperCase()}
@@ -1495,7 +1505,7 @@ function ThreadComment({
                         setIsEditing(true);
                       }}
                     >
-                      <Iconify icon="solar:pen-bold" width={14} />
+                      <Iconify icon="solar:pen-bold" width={13} />
                     </IconButton>
                   </Tooltip>
                 )}
@@ -1511,7 +1521,7 @@ function ThreadComment({
                       {isDeleting ? (
                         <CircularProgress size={12} color="inherit" />
                       ) : (
-                        <Iconify icon="solar:trash-bin-trash-bold" width={14} />
+                        <Iconify icon="solar:trash-bin-trash-bold" width={13} />
                       )}
                     </IconButton>
                   </Tooltip>
@@ -1575,6 +1585,7 @@ ThreadComment.propTypes = {
   queueId: PropTypes.string,
   itemId: PropTypes.string,
   labels: PropTypes.array,
+  members: PropTypes.array,
   onFocusScope: PropTypes.func,
   onReact: PropTypes.func,
   isReacting: PropTypes.bool,
@@ -1654,7 +1665,7 @@ function DiscussionThreadCard({
             status={threadStatus(thread)}
             label={meta.label}
             role={meta.role}
-            icon={<Iconify icon={meta.icon} width={12} />}
+            icon={<Iconify icon={meta.icon} width={11} />}
             sx={{ ml: "auto" }}
           />
         </Stack>
@@ -1689,6 +1700,7 @@ function DiscussionThreadCard({
               queueId={queueId}
               itemId={itemId}
               labels={labels}
+              members={members}
               onFocusScope={onFocusScope}
               onReact={(targetComment, emoji) =>
                 onReact?.({
@@ -1723,7 +1735,7 @@ function DiscussionThreadCard({
             color="inherit"
             disabled={actionsDisabled}
             onClick={() => setReplyOpen((value) => !value)}
-            startIcon={<Iconify icon="solar:reply-bold" width={16} />}
+            startIcon={<Iconify icon="solar:reply-bold" width={14} />}
             sx={{
               color: "text.secondary",
               "&:hover": {
@@ -1747,7 +1759,7 @@ function DiscussionThreadCard({
                 loading={Boolean(isReopening)}
                 loadingPosition="start"
                 disabled={actionsDisabled || isReopening}
-                startIcon={<Iconify icon="solar:restart-bold" width={16} />}
+                startIcon={<Iconify icon="solar:restart-bold" width={14} />}
                 sx={actionButtonSx("warning")}
               >
                 {isReopening ? "Reopening..." : "Reopen thread"}
@@ -1767,7 +1779,7 @@ function DiscussionThreadCard({
                 loadingPosition="start"
                 disabled={actionsDisabled || isResolving}
                 startIcon={
-                  <Iconify icon="solar:check-circle-bold" width={16} />
+                  <Iconify icon="solar:check-circle-bold" width={14} />
                 }
                 sx={actionButtonSx("success")}
               >
@@ -1950,7 +1962,7 @@ export function CollaborationDrawer({
               border: (theme) => `1px solid ${neutralBorder(theme, 0.1)}`,
             }}
           >
-            <Iconify icon="solar:chat-round-dots-bold" width={16} />
+            <Iconify icon="solar:chat-round-dots-bold" width={14} />
           </Box>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography variant="subtitle1" noWrap>
@@ -1977,7 +1989,7 @@ export function CollaborationDrawer({
               onClick={onClose}
               aria-label="Close comments"
             >
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -2316,7 +2328,7 @@ export default function DiscussionPanel({
         sx={{ px: 1.5, py: 1.25 }}
       >
         <Stack direction="row" alignItems="center" spacing={0.75}>
-          <Iconify icon="solar:chat-round-dots-bold" width={20} />
+          <Iconify icon="solar:chat-round-dots-bold" width={18} />
           <Typography variant="subtitle2">Discussion</Typography>
         </Stack>
         <Chip
@@ -2630,7 +2642,7 @@ export default function DiscussionPanel({
                       sx={{ py: 0.75 }}
                     >
                       <ListItemAvatar sx={{ minWidth: 36 }}>
-                        <Avatar sx={{ width: 26, height: 26, fontSize: 12 }}>
+                        <Avatar sx={{ width: 26, height: 26, fontSize: 11 }}>
                           {memberInitial(member)}
                         </Avatar>
                       </ListItemAvatar>
@@ -2684,7 +2696,7 @@ export default function DiscussionPanel({
           loading={Boolean(isPending)}
           loadingPosition="start"
           disabled={!canSubmit}
-          startIcon={<Iconify icon="solar:send-square-linear" width={16} />}
+          startIcon={<Iconify icon="solar:send-square-linear" width={14} />}
         >
           Add comment
         </LoadingButton>

@@ -74,9 +74,11 @@ class SyntheticTaskManager:
                 )
                 return False
 
-        except Exception as e:
-            logger.error(
-                f"Failed to {op} regenerate key for dataset {dataset_id}: {str(e)}"
+        except Exception:
+            logger.exception(
+                "synthetic_regenerate_key_failed",
+                operation=op,
+                dataset_id=dataset_id,
             )
             return False
 
@@ -342,7 +344,7 @@ class SyntheticTaskManager:
                 return task_data
             return None
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - cache lookup failure falls back to None
             logger.error(f"Failed to get task info for dataset {dataset_id}: {str(e)}")
             return None
 

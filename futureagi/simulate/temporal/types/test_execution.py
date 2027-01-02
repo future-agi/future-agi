@@ -38,6 +38,9 @@ class TestExecutionState:
     # which calls still need a start. None means a checkpoint written before
     # this field existed; the workflow then falls back to the DB lookup.
     pending_call_ids: list[str] | None = None
+    paged_launch: bool = False
+    last_fetched_call_id: str | None = None
+    has_more_calls: bool = False
 
 
 @dataclass

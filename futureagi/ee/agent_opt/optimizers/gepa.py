@@ -4,18 +4,21 @@ from typing import Any, Dict, List, Optional, Callable, Union
 
 import litellm
 
+# Optional: importing this package must work without the `prompt-opt` extra.
 try:
-    import gepa.optimize_anything as oa
-    from gepa.optimize_anything import (
-        optimize_anything,
-        GEPAConfig,
-        EngineConfig,
-        ReflectionConfig,
-    )
+    import gepa.optimize_anything as _oa
 except ImportError:
-    raise ImportError(
-        "To use GEPAOptimizer, please install the 'gepa' library (>=0.1.1) with: pip install 'gepa>=0.1.1'"
-    )
+    oa: Any = None
+    optimize_anything: Any = None
+    GEPAConfig: Any = None
+    EngineConfig: Any = None
+    ReflectionConfig: Any = None
+else:
+    oa = _oa
+    optimize_anything = _oa.optimize_anything
+    GEPAConfig = _oa.GEPAConfig
+    EngineConfig = _oa.EngineConfig
+    ReflectionConfig = _oa.ReflectionConfig
 
 from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
@@ -26,9 +29,10 @@ from ..utils.template_variables import (
     validate_template_variables,
     repair_template_variables,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
-from tfc.utils.optimiser_errors import error_log_fields
+from tfc.utils.optimiser_errors import error_log_fields, missing_prompt_opt_error
 
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -47,6 +51,12 @@ class GEPAOptimizer(BaseOptimizer):
          reflection LM sees *why* the candidate failed, not just that it did.
     """
 
+    @staticmethod
+    def ensure_dependencies() -> None:
+        """Raise an ImportError naming `gepa` when it is not installed."""
+        if oa is None:
+            raise missing_prompt_opt_error("gepa")
+
     def __init__(self, reflection_model: str, generator_model: str = "gpt-4o-mini"):
         self.reflection_model = reflection_model
         self.generator_model = generator_model
@@ -63,12 +73,16 @@ class GEPAOptimizer(BaseOptimizer):
         """Fail fast on a rejected key: gepa swallows reflection errors mid-run,
         which would burn the metric budget and return the seed prompt as success."""
         try:
-            litellm.completion(
-                messages=[{"role": "user", "content": "ping"}],
-                max_tokens=1,
-                drop_params=True,
-                **self._llm_kwargs,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                litellm.completion(
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
         except (litellm.AuthenticationError, litellm.PermissionDeniedError) as e:
             logger.error(
                 "Reflection model rejected credentials", extra=error_log_fields(e)
@@ -107,11 +121,15 @@ class GEPAOptimizer(BaseOptimizer):
                 if isinstance(prompt, list)
                 else [{"role": "user", "content": prompt}]
             )
-            response = litellm.completion(
-                messages=messages,
-                drop_params=True,
-                **self._llm_kwargs,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                response = litellm.completion(
+                    messages=messages,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
             return response.choices[0].message.content or ""
 
         return _reflection_lm
@@ -129,6 +147,7 @@ class GEPAOptimizer(BaseOptimizer):
         task_description: str = "",
         **kwargs: Any,
     ) -> OptimizationResult:
+        self.ensure_dependencies()
         opt_start = time.time()
         logger.info("--- Starting GEPA Prompt Optimization (optimize_anything) ---")
 

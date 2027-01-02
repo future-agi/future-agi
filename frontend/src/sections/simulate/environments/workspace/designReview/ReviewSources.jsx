@@ -109,7 +109,7 @@ function SourcesSummary({ rows, applying, open, onToggle }) {
     >
       <Iconify
         icon="solar:alt-arrow-right-linear"
-        width={16}
+        width={14}
         sx={{
           color: "text.tertiary",
           flexShrink: 0,

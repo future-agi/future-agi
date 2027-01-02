@@ -13,6 +13,7 @@ import {
   uploadTitleFor,
 } from "src/sections/agent-playground/connect/uploadKind";
 import ConnectSection from "../ConnectSection";
+import { connectNoteFor } from "../buildDrawerCatalog";
 import { PANEL_SX } from "../drawerStyles";
 
 export const READY_CONNECT_PARAM = "connectReady";
@@ -118,7 +119,7 @@ export default function ReadyAgentConnectSidebar({
             color="inherit"
             disabled={busy}
             onClick={() => changeSource("new")}
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
           >
             Back
           </Button>
@@ -137,7 +138,7 @@ export default function ReadyAgentConnectSidebar({
           }}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Box>
@@ -166,6 +167,7 @@ export default function ReadyAgentConnectSidebar({
             <ConnectSection
               head={false}
               items={items}
+              channelNote={connectNoteFor(modality)}
               onPick={(item) => changeSource(item.id)}
               availabilityNote={
                 isPending
@@ -177,7 +179,7 @@ export default function ReadyAgentConnectSidebar({
                       : null
               }
               uploadSlot={({ item, onPick }) => (
-                <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
+                <Button variant="outlined" sx={{ m: 2 }} onClick={() => onPick(item)}>
                   Upload a folder
                 </Button>
               )}

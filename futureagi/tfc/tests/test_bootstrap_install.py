@@ -1,9 +1,10 @@
 """``manage.py bootstrap_install``: the Helm chart's bootstrap Job, whose
 steps the Standalone install's deploy/standalone/bin/bootstrap.py runs too.
 
-No datastore is contacted: every step that would reach Postgres, ClickHouse,
-Redis or Temporal is replaced, and the tests pin the order, the authorization
-contract and the failure behaviour both install paths rely on.
+Every step that would reach Postgres, ClickHouse, Redis or Temporal is
+replaced, and the tests pin the order, the authorization contract and the
+failure behaviour both install paths rely on. Only the tests of the bundled
+Postgres's limit on idle transactions use a datastore: the test database.
 """
 
 from __future__ import annotations
@@ -144,6 +145,115 @@ def test_the_standalone_bootstrap_runs_the_same_steps_in_the_same_order(
     assert recorded_steps == job
 
 
+def test_the_bundled_postgres_limit_follows_the_migrations(
+    local_operator, recorded_steps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        command,
+        "bundled_postgres_idle_limit",
+        lambda log: recorded_steps.append("idle limit"),
+    )
+
+    call_command("bootstrap_install")
+
+    assert recorded_steps[2:5] == ["migrate", "idle limit", "clickhouse 600"]
+
+
+def _database_idle_limit() -> str | None:
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT item FROM pg_db_role_setting s, unnest(s.setconfig) AS item"
+            " WHERE s.setrole = 0 AND item LIKE 'idle%%transaction%%'"
+            " AND s.setdatabase = (SELECT oid FROM pg_database"
+            " WHERE datname = current_database())"
+        )
+        row = cursor.fetchone()
+    return row and row[0]
+
+
+def _set_database_idle_limit(value: str) -> None:
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'ALTER DATABASE "{connection.settings_dict["NAME"]}"'
+            f" SET idle_in_transaction_session_timeout = '{value}'"
+        )
+
+
+def _bundled_idle_limit(mode: str) -> list[str]:
+    logs: list[str] = []
+    command.bundled_postgres_idle_limit(
+        logs.append, env={"FI_BUNDLED_POSTGRES_IDLE_LIMIT": mode}
+    )
+    return logs
+
+
+@pytest.mark.django_db
+def test_bundled_postgres_gets_the_idle_limit_once() -> None:
+    first = _bundled_idle_limit("database")
+
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=60s"
+    assert first == ["Postgres idle_in_transaction_session_timeout: 60s"]
+    assert _bundled_idle_limit("database") == []
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=60s"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["database", "server"])
+def test_a_limit_set_on_the_database_by_hand_stays(mode: str) -> None:
+    _set_database_idle_limit("5min")
+
+    assert _bundled_idle_limit(mode) == []
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=5min"
+
+
+@pytest.mark.django_db
+def test_a_server_parameter_takes_over_from_the_databases_limit() -> None:
+    _bundled_idle_limit("database")
+
+    logs = _bundled_idle_limit("server")
+
+    assert _database_idle_limit() is None
+    assert logs == ["Postgres idle_in_transaction_session_timeout: the server's own"]
+    assert _bundled_idle_limit("server") == []
+
+
+@pytest.mark.parametrize("env", [{}, {"FI_BUNDLED_POSTGRES_IDLE_LIMIT": ""}])
+def test_a_postgres_of_your_own_is_never_asked(env: dict[str, str]) -> None:
+    # No database mark: pytest-django refuses any query here.
+    logs: list[str] = []
+
+    command.bundled_postgres_idle_limit(logs.append, env=env)
+
+    assert logs == []
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        ("OperationalError", "must be owner of database futureagi"),
+        ("InterfaceError", "the connection is closed"),
+    ],
+)
+def test_an_idle_limit_that_cannot_be_set_never_stops_the_bootstrap(
+    monkeypatch: pytest.MonkeyPatch, error: str, reason: str
+) -> None:
+    from django import db
+
+    def refused(*_args, **_kwargs):
+        raise getattr(db, error)(reason)
+
+    monkeypatch.setattr(db.connection, "cursor", refused)
+
+    assert _bundled_idle_limit("database") == [
+        "Postgres idle_in_transaction_session_timeout not changed (continuing): "
+        + reason
+    ]
+
+
 def test_property_catalog_can_be_skipped(local_operator, recorded_steps) -> None:
     call_command("bootstrap_install", "--skip-property-catalog")
 
@@ -236,6 +346,7 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
             raise RuntimeError("cache table exists in another schema")
         ran.append((name, options))
 
+    monkeypatch.setattr(command, "ensure_known_migrations", lambda _log: [])
     monkeypatch.setattr("django.core.management.call_command", fake_call_command)
     monkeypatch.setattr(
         "django.db.models.signals.post_migrate.connect",
@@ -243,12 +354,15 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     )
     logged: list[str] = []
 
-    command.migrate_and_seed(logged.append)
+    failed = command.migrate_and_seed(logged.append)
 
-    # createcachetable failing is logged and does not stop the bootstrap.
+    # createcachetable failing is logged and does not stop the bootstrap,
+    # nor does it ask the caller to run migrate again.
+    assert failed == []
     assert [name for name, _ in ran] == [
         "migrate",
         "seed_system_evals",
+        "seed_system_personas",
         "seed_ready_environments",
     ]
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
@@ -265,11 +379,48 @@ def test_ready_environments_failure_never_stops_the_bootstrap(
     monkeypatch.setattr(command, "call", failing)
     logged: list[str] = []
 
-    command.ready_environments(logged.append)
+    assert command.ready_environments(logged.append) is False
 
     assert logged == [
         "seed_ready_environments failed (continuing): "
         "2 ready environment(s) were not registered"
+    ]
+
+
+def test_migrate_and_seed_reports_a_failed_ready_environments_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Standalone bootstrap skips migrate and seeds while its fingerprint is
+    # unchanged; this return value is how it knows to run them again.
+    def call(name, log, **options):
+        if name == "seed_ready_environments":
+            raise CommandError("1 ready environment(s) were not registered")
+
+    monkeypatch.setattr(command, "call", call)
+
+    assert command.migrate_and_seed(lambda _: None) == ["seed_ready_environments"]
+
+
+def test_migrate_and_seed_stops_when_seed_system_personas_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+
+    def call(name, log, **options):
+        ran.append(name)
+        if name == "seed_system_personas":
+            raise CommandError("0 of 5 system personas present")
+
+    monkeypatch.setattr(command, "call", call)
+
+    with pytest.raises(CommandError, match="0 of 5 system personas present"):
+        command.migrate_and_seed(lambda _: None)
+
+    assert ran == [
+        "createcachetable",
+        "migrate",
+        "seed_system_evals",
+        "seed_system_personas",
     ]
 
 
@@ -1228,3 +1379,128 @@ def test_a_password_the_validators_reject_fails_the_job_with_guidance() -> None:
             lambda line: None, env={**ADMIN_ENV, "FAGI_ADMIN_PASSWORD": "password"}
         )
     assert not User.objects.filter(email__iexact="owner@example.com").exists()
+
+
+def test_clickhouse_native_schema_failure_hint_covers_schema_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracer.services.clickhouse import oss_cdc_install
+
+    monkeypatch.setattr(oss_cdc_install, "main", lambda _argv: 1)
+
+    with pytest.raises(command.BootstrapError) as caught:
+        command.clickhouse_native_schema(lambda _: None, 42)
+
+    message = str(caught.value)
+    assert "ClickHouse native schema" in message
+    assert "table-creation permissions" in message
+    assert "schema mismatch" in message
+
+
+@pytest.mark.django_db
+def test_migration_guard_refuses_unknown_applied_migration_before_migrate(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+
+    with pytest.raises(command.BootstrapError) as caught:
+        command.migrate_and_seed(lambda _msg: None)
+
+    message = str(caught.value)
+    assert "model_hub/9999_ghost_future_migration" in message
+    assert command.ALLOW_UNKNOWN_MIGRATIONS in message
+    assert "migrate" not in ran
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_explicit_env_override(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.setenv(command.ALLOW_UNKNOWN_MIGRATIONS, "true")
+    logs: list[str] = []
+
+    command.migrate_and_seed(logs.append)
+
+    assert "migrate" in ran
+    assert any(
+        command.ALLOW_UNKNOWN_MIGRATIONS in line
+        and "model_hub/9999_ghost_future_migration" in line
+        for line in logs
+    )
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_known_rename_0113_to_0114(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    logs: list[str] = []
+    assert command.ensure_known_migrations(logs.append) == []
+    assert logs == []
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="0113_backfill_eval_version_is_default"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+
+    command.migrate_and_seed(logs.append)
+
+    assert "migrate" in ran
+    assert not any("WARNING:" in line for line in logs)
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_historical_v167_v168_accounts_migrations(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0039_launch_waitlist"
+    )
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0044_merge_0039_launch_waitlist_and_0043"
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+    logs: list[str] = []
+
+    assert command.unknown_applied_migrations() == []
+    assert command.ensure_known_migrations(logs.append) == []
+    assert logs == []
+
+    # Unallowlisted missing migrations are still refused alongside historical rows.
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    with pytest.raises(command.BootstrapError) as caught:
+        command.ensure_known_migrations(logs.append)
+    message = str(caught.value)
+    assert "model_hub/9999_ghost_future_migration" in message
+    assert "0039_launch_waitlist" not in message
+    assert "0044_merge_0039_launch_waitlist_and_0043" not in message

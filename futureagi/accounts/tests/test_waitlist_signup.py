@@ -228,7 +228,7 @@ def test_post_registration_paths_write_no_seed_intent_for_a_gated_org(
     user = _signup(_email(), self_serve=True)
     org_id = user.organization_id
     with patch("tfc.temporal.drop_in.start_activity") as start:
-        process_post_registration(user.id, "pw", organization_id=org_id)
+        process_post_registration(user.id, organization_id=org_id)
     assert start.call_args.args[0] == "run_post_registration_activity"
     with (
         patch.dict(os.environ, {"ENV_TYPE": "staging"}),
@@ -237,7 +237,7 @@ def test_post_registration_paths_write_no_seed_intent_for_a_gated_org(
         patch("accounts.utils.send_slack_notification") as slack,
         patch("accounts.utils._dispatch_demo_seeding") as seed,
     ):
-        _run_post_registration(user.id, "pw")
+        _run_post_registration(user.id)
     mail.assert_called_once()
     slack.assert_called_once()
     seed.assert_not_called()
@@ -428,7 +428,17 @@ def test_github_primary_verified_address_is_exempt(waitlist_on, providers, monke
     def get(url, **kwargs):
         providers.calls.append(("GET", url))
         if url == f"{GITHUB_API}/user":
-            return _Reply(200, {"email": None, "name": "Synthetic", "login": "s"})
+            import zlib
+
+            return _Reply(
+                200,
+                {
+                    "id": zlib.crc32(email.encode()) + 1,
+                    "email": None,
+                    "name": "Synthetic",
+                    "login": "s",
+                },
+            )
         if url == f"{GITHUB_API}/user/emails":
             return _Reply(200, [{"email": email, "primary": True, "verified": True}])
         return original(url, **kwargs)

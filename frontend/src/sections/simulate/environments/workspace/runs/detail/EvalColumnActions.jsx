@@ -13,12 +13,10 @@ import {
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace.constants";
 
-// Set on the item, not the icon: MenuItem's own 36px icon slot outranks an
-// icon-level sx. 16px matches the Columns picker's checkbox-to-label gap.
 const ITEM_SX = {
   typography: "s2",
   alignItems: "flex-start",
-  "& .MuiListItemIcon-root": { minWidth: 0, mr: 2, mt: 0.25 },
+  "& .MuiListItemIcon-root": { mt: 0.25 },
 };
 
 /**
@@ -103,7 +101,7 @@ export default function EvalColumnActions({
       sx={ITEM_SX}
     >
       <ListItemIcon>
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       {/* A disabled menu item can't take focus, so its reason is written
           under it rather than hidden in a tooltip. */}

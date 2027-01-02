@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dotdigital"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dotdigital"
 description: "Omnichannel marketing automation platform for address books, programs, email, and SMS campaigns."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dotdigital.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dotdigital.com/"

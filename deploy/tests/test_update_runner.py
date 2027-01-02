@@ -112,6 +112,32 @@ class LocalExitTests(RunnerCase):
         self.discovery_factory.assert_not_called()
         self.installation_factory.assert_not_called()
 
+    def test_successful_check_anchors_next_check_to_cron_tick_start(self):
+        from deploy.update.schedule import cron_tick_start, successful_check_deadline
+
+        # Cron fires 2s after the 5-minute grid boundary; discovery takes 4s.
+        self.now = NOW + timedelta(seconds=2)
+
+        def slow_discover(**kwargs):
+            self.now += timedelta(seconds=4)
+            self.monotonic += 4
+            return self.discovery
+
+        self.discoverer.discover.side_effect = slow_discover
+        runner = self.runner()
+        result = runner.tick()
+        self.assertEqual(result.disposition, 'available')
+        state = self.store.read_state()
+        expected_anchor = cron_tick_start(NOW + timedelta(seconds=2))
+        self.assertEqual(expected_anchor, NOW)
+        self.assertEqual(state.last_successful_check_at, NOW + timedelta(seconds=6))
+        self.assertEqual(
+            state.next_check_at,
+            successful_check_deadline(
+                runner.policy, expected_anchor, self.store.selection_hash
+            ),
+        )
+
     def test_pause_expires_at_exact_edge(self):
         self.store.change_control('pause', NOW, until=NOW + timedelta(seconds=10))
         self.now += timedelta(seconds=9)

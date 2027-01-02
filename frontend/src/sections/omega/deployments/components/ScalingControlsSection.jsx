@@ -3,67 +3,29 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import ButtonGroup from "@mui/material/ButtonGroup";
 import Chip from "@mui/material/Chip";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { alpha } from "@mui/material/styles";
 
+import { replicaFilesNote } from "../lib/replicaFiles";
 import {
-  DEFAULT_SCALING,
-  IDLE_TIMEOUT_PRESETS,
-  PLAN_MAX_REPLICAS,
-  capacityRateSummary,
+  DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+  clampReplicaCountToCap,
+  defaultScalingFor,
+  effectiveReplicaCap,
+  isGrandfatheredReplicaCap,
+  isUnlimitedReplicaCap,
   normalizeScaling,
+  replicaCapOf,
   scalingProblems,
-  warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { noWayBack } from "../lib/lowerMaximum";
 
-const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
-
-/**
- * Stripe/Modal-grade Autoscaling & Concurrency control card.
- * Reused in Create Deployment Step 2 (inline) and Deployment Detail Settings (live PATCH).
- */
-export default function ScalingControlsSection({
-  value,
-  onChange,
-  plan = "team",
-  problems: externalProblems,
-  onSave,
-  saving = false,
-  dirty = false,
-  savedNotice = "",
-  saveError = "",
-  disabled = false,
-  testId = "scaling-controls-section",
-  editableReplicaPolicy = true,
-}) {
-  const scaling = normalizeScaling(value || DEFAULT_SCALING);
-  const planCap = PLAN_MAX_REPLICAS[plan] || PLAN_MAX_REPLICAS.team;
-  const problems =
-    externalProblems || scalingProblems(scaling, { planCap });
-  const isScaleToZero = scaling.minReplicas === 0;
-  const hasProblems = Object.keys(problems).length > 0;
-
-  const update = (patch) => {
-    const next = { ...scaling, ...patch };
-    if (next.minReplicas > next.maxReplicas) {
-      next.maxReplicas = Math.min(planCap, next.minReplicas);
-    }
-    onChange(next);
-  };
-
-  const setNumeric = (field, raw) => {
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      update({ [field]: 0 });
-      return;
-    }
-    update({ [field]: parsed });
-  };
-
+function Card({ testId, children }) {
   return (
     <Box
       data-testid={testId}
@@ -79,7 +41,138 @@ export default function ScalingControlsSection({
         minWidth: 0,
       }}
     >
-      {/* Header */}
+      {children}
+    </Box>
+  );
+}
+
+Card.propTypes = { testId: PropTypes.string, children: PropTypes.node };
+
+const Heading = () => (
+  <Typography typography="s1" fontWeight={600} color="text.primary">
+    Scaling
+  </Typography>
+);
+
+/** An empty or half typed box stays as typed; `scalingProblems` names it. */
+const numberFrom = (raw) => (raw.trim() === "" ? NaN : Number(raw));
+const shown = (value) => (Number.isFinite(value) ? value : "");
+
+/** Only the first replica has the threads and sessions of these. */
+const FIRST_REPLICA_COPY =
+  "Several replicas help new threads and runs of Studio's API (/studio/v1) only. LangGraph clients, A2A, MCP, hooks, channels and your own routes always use the first replica, because it keeps their threads and sessions.";
+
+/** What the person may set as the maximum, and who says so. */
+function maxReplicasHint(
+  { cap, from },
+  { grandfatheredMaxReplicas, isRunning, usualMaxReplicas },
+) {
+  if (cap === null)
+    return `${
+      usualMaxReplicas > 0 && !(grandfatheredMaxReplicas > usualMaxReplicas)
+        ? `Usually up to ${usualMaxReplicas} for this workspace. `
+        : ""
+    }The server checks this number when you send it.`;
+  if (isUnlimitedReplicaCap(cap))
+    return "Unlimited replicas for this workspace";
+  const isAbove = isGrandfatheredReplicaCap(cap, grandfatheredMaxReplicas);
+  if (from !== "plan") {
+    const allows = `${from === "server" ? "This server allows" : "This deployment may have"} up to ${cap}`;
+    return isAbove && isRunning
+      ? `${allows}. The saved maximum is still ${grandfatheredMaxReplicas}.`
+      : allows;
+  }
+  if (isAbove)
+    return `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${cap}). You can keep or lower this limit.`;
+  return `Up to ${cap} replicas for this workspace`;
+}
+
+/**
+ * The replica limits of a deployment: in the New deployment form (inline) and
+ * in the settings of a running one (with its own Save).
+ *
+ * `limit` is what the server allows (lib/useDeploymentLimits.js): a number,
+ * null when scaling is not set up there, undefined when it does not say;
+ * `limitedBy` is whose limit that is, "server" or "plan".
+ * `plan` is the workspace's plan, or null when it has none to read. It sets a
+ * limit where the server names none. `usualMaxReplicas` only tells the person
+ * what the plan has, and the server decides.
+ * `savedMinReplicas` is the minimum a running deployment has: with
+ * `grandfatheredMaxReplicas` it tells limits that stay as they are from changed
+ * ones, which must fit what the server allows.
+ * `refusal` is why the server did not take the maximum in the box.
+ * `replicaFiles` is what the server says about files (lib/replicaFiles.js).
+ * `hostOnly`: without a public address nothing spreads the calls over replicas.
+ */
+export default function ScalingControlsSection({
+  value,
+  onChange,
+  plan = DEFAULT_UNKNOWN_DEPLOYMENT_PLAN,
+  limit = undefined,
+  limitedBy = undefined,
+  usualMaxReplicas = undefined,
+  grandfatheredMaxReplicas = undefined,
+  savedMinReplicas = undefined,
+  replicaFiles = undefined,
+  hostOnly = false,
+  problems: externalProblems,
+  onSave,
+  saving = false,
+  dirty = false,
+  savedNotice = "",
+  refusal = "",
+  saveError = "",
+  saveConflict = false,
+  saveDisabled = false,
+  scaleMissing = false,
+  onRefresh = undefined,
+  disabled = false,
+  testId = "scaling-controls-section",
+}) {
+  const replicaCap = replicaCapOf({ limit, limitedBy, plan });
+  if (replicaCap.off)
+    return (
+      <Card testId={testId}>
+        <Box data-testid="scaling-off">
+          <Heading />
+          <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
+            Scaling is not set up on this server. A deployment runs as one
+            replica that stays on.
+          </Typography>
+        </Box>
+      </Card>
+    );
+
+  const { cap } = replicaCap;
+  const current = value || defaultScalingFor(replicaCap);
+  const scaling = normalizeScaling(current);
+  const highest = effectiveReplicaCap(cap, grandfatheredMaxReplicas);
+  const max =
+    highest === null || isUnlimitedReplicaCap(highest) ? {} : { max: highest };
+  const problems =
+    externalProblems ||
+    scalingProblems(current, {
+      planCap: cap,
+      capFrom: replicaCap.from,
+      existingMaxReplicas: grandfatheredMaxReplicas,
+      existingMinReplicas: savedMinReplicas,
+    });
+  const isScaleToZero = (current.minReplicas ?? scaling.minReplicas) === 0;
+  const maximum = current.maxReplicas ?? scaling.maxReplicas;
+  const lowered = maximum >= 1 && maximum < grandfatheredMaxReplicas;
+  const filesNote = replicaFilesNote(maximum, replicaFiles);
+  const closed = noWayBack(replicaCap, grandfatheredMaxReplicas);
+
+  const update = (patch) => {
+    const next = { ...scaling, ...current, ...patch };
+    // More replicas always on than may run at most: the maximum goes along.
+    if ("minReplicas" in patch && next.minReplicas > next.maxReplicas)
+      next.maxReplicas = clampReplicaCountToCap(next.minReplicas, highest);
+    onChange(next);
+  };
+
+  return (
+    <Card testId={testId}>
       <Box
         sx={{
           display: "flex",
@@ -90,21 +183,16 @@ export default function ScalingControlsSection({
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography
-            typography="s1"
-            fontWeight={600}
-            color="text.primary"
-          >
-            Scaling &amp; Concurrency
-          </Typography>
+          <Heading />
           <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
-            Scale cleanly from zero idle cost to burst concurrency with per-replica caps.
+            How many copies (replicas) of the project may run. More start when
+            it gets busy and stop again when it is quiet.
           </Typography>
         </Box>
         <Chip
           size="small"
           data-testid="scaling-mode-badge"
-          label={isScaleToZero ? "Scale-to-Zero · $0 idle" : `Always-Warm · ${scaling.minReplicas} min`}
+          label={isScaleToZero ? "Scales to zero" : "Always on"}
           sx={(theme) => ({
             fontWeight: 600,
             fontVariantNumeric: "tabular-nums",
@@ -119,52 +207,51 @@ export default function ScalingControlsSection({
         />
       </Box>
 
-      {/* Mode segmented toggle: Scale-to-Zero vs Always-Warm */}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
         <Typography typography="s3" fontWeight={600} color="text.secondary">
-          Minimum replicas mode
+          When nobody calls it
         </Typography>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
-          <ButtonGroup
+        <Box>
+          <ToggleButtonGroup
+            exclusive
             size="small"
-            variant="outlined"
+            value={isScaleToZero ? "zero" : "warm"}
             disabled={disabled}
             aria-label="Minimum replica mode"
+            onChange={(_e, next) => {
+              if (next === "zero") update({ minReplicas: 0 });
+              if (next === "warm") update({ minReplicas: 1 });
+            }}
           >
-            <Button
-              data-testid="scaling-mode-zero"
-              variant={isScaleToZero ? "contained" : "outlined"}
-              color={isScaleToZero ? "primary" : "inherit"}
-              onClick={() => update({ minReplicas: 0 })}
-            >
-              Scale to zero ($0 idle)
-            </Button>
-            <Button
-              data-testid="scaling-mode-warm"
-              variant={!isScaleToZero ? "contained" : "outlined"}
-              color={!isScaleToZero ? "primary" : "inherit"}
-              onClick={() =>
-                update({
-                  minReplicas: Math.max(1, scaling.minReplicas || 1),
-                  maxReplicas: Math.max(scaling.maxReplicas, 1),
-                })
-              }
-            >
-              Always warm (1+)
-            </Button>
-          </ButtonGroup>
+            <ToggleButton value="zero" data-testid="scaling-mode-zero">
+              Scale to zero
+            </ToggleButton>
+            <ToggleButton value="warm" data-testid="scaling-mode-warm">
+              Always on
+            </ToggleButton>
+          </ToggleButtonGroup>
         </Box>
         <Typography
           typography="s3"
           color="text.secondary"
-          data-testid="scaling-warm-estimate"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
+          data-testid="scaling-mode-note"
         >
-          {warmReplicaEstimateCopy(scaling.minReplicas)}
+          {isScaleToZero
+            ? "It stops after a quiet time. The next call starts it again and waits until it is up."
+            : "The minimum keeps running, so a call never waits for a start."}
         </Typography>
       </Box>
 
-      {/* Numeric controls grid */}
+      {!hostOnly && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-first-replica-note"
+        >
+          {FIRST_REPLICA_COPY}
+        </Typography>
+      )}
+
       <Box
         sx={{
           display: "grid",
@@ -172,212 +259,110 @@ export default function ScalingControlsSection({
           gap: 2,
         }}
       >
-        {/* Min replicas */}
         <TextField
           size="small"
           type="number"
           label="Min replicas"
           disabled={disabled}
-          value={scaling.minReplicas}
-          onChange={(e) => setNumeric("minReplicas", e.target.value)}
+          value={shown(current.minReplicas ?? scaling.minReplicas)}
+          onChange={(e) => update({ minReplicas: numberFrom(e.target.value) })}
           error={Boolean(problems.minReplicas)}
           helperText={
             problems.minReplicas ||
-            (isScaleToZero
-              ? "0 = spins down when idle ($0 idle)"
-              : `Pinned warm replicas (~$${scaling.minReplicas * 28}/mo)`)
+            (isScaleToZero ? "None while nobody calls it" : "Always running")
           }
           inputProps={{
             min: 0,
-            max: planCap,
+            ...max,
             step: 1,
             "aria-label": "Min replicas",
             "data-testid": "scaling-min-replicas",
           }}
           sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
         />
-
-        {/* Max replicas */}
         <TextField
           size="small"
           type="number"
           label="Max replicas"
           disabled={disabled}
-          value={scaling.maxReplicas}
-          onChange={(e) => setNumeric("maxReplicas", e.target.value)}
-          error={Boolean(problems.maxReplicas)}
+          value={shown(current.maxReplicas ?? scaling.maxReplicas)}
+          onChange={(e) => update({ maxReplicas: numberFrom(e.target.value) })}
+          error={Boolean(problems.maxReplicas || refusal)}
           helperText={
             problems.maxReplicas ||
-            `Up to ${planCap} replicas for this workspace`
+            (refusal ? (
+              // Said aloud when it comes: the focus is on Save, not in the box.
+              <span role="alert">{refusal}</span>
+            ) : (
+              maxReplicasHint(replicaCap, {
+                grandfatheredMaxReplicas,
+                isRunning: savedMinReplicas !== undefined,
+                usualMaxReplicas,
+              })
+            ))
           }
           inputProps={{
-            min: Math.max(1, scaling.minReplicas),
-            max: planCap,
+            min: 1,
+            ...max,
             step: 1,
             "aria-label": "Max replicas",
             "data-testid": "scaling-max-replicas",
           }}
           sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
         />
-
-        {/* Concurrency per replica */}
-        {editableReplicaPolicy ? (
-          <TextField
-            size="small"
-            type="number"
-            label="Concurrency per replica"
-            disabled={disabled}
-            value={scaling.concurrencyPerReplica}
-            onChange={(e) => setNumeric("concurrencyPerReplica", e.target.value)}
-            error={Boolean(problems.concurrencyPerReplica)}
-            helperText={
-              problems.concurrencyPerReplica ||
-              "Simultaneous in-flight calls per replica (1–100)"
-            }
-            inputProps={{
-              min: 1,
-              max: 100,
-              step: 1,
-              "aria-label": "Concurrency per replica",
-              "data-testid": "scaling-concurrency",
-            }}
-            sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
-          />
-        ) : (
-          <Box
-            data-testid="scaling-concurrency-default"
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.default",
-            }}
-          >
-            <Typography typography="s3" color="text.secondary">
-              Concurrency per replica (server default)
-            </Typography>
-            <Typography
-              typography="s1"
-              fontWeight={600}
-              sx={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              {DEFAULT_SCALING.concurrencyPerReplica} concurrent calls / replica
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              Managed by the deployment runtime; replica min/max is submitted on create.
-            </Typography>
-          </Box>
-        )}
-
-        {/* Idle scale-to-zero timeout (shown when minReplicas === 0) */}
-        {isScaleToZero &&
-          (editableReplicaPolicy ? (
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-              <TextField
-                size="small"
-                type="number"
-                label="Idle scale-to-zero (seconds)"
-                disabled={disabled}
-                value={scaling.idleScaleToZeroSeconds}
-                onChange={(e) =>
-                  setNumeric("idleScaleToZeroSeconds", e.target.value)
-                }
-                error={Boolean(problems.idleScaleToZeroSeconds)}
-                helperText={
-                  problems.idleScaleToZeroSeconds ||
-                  "Seconds with zero traffic before scaling to 0"
-                }
-                inputProps={{
-                  min: 30,
-                  max: 3600,
-                  step: 30,
-                  "aria-label": "Idle scale-to-zero seconds",
-                  "data-testid": "scaling-idle-seconds",
-                }}
-                sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
-              />
-              <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
-                {IDLE_TIMEOUT_PRESETS.map((sec) => {
-                  const active = scaling.idleScaleToZeroSeconds === sec;
-                  return (
-                    <Chip
-                      key={sec}
-                      size="small"
-                      variant={active ? "filled" : "outlined"}
-                      color={active ? "primary" : "default"}
-                      label={`${sec}s`}
-                      disabled={disabled}
-                      onClick={() => update({ idleScaleToZeroSeconds: sec })}
-                      sx={{
-                        cursor: "pointer",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    />
-                  );
-                })}
-              </Box>
-            </Box>
-          ) : (
-            <Box
-              data-testid="scaling-idle-default"
-              sx={{
-                px: 1.5,
-                py: 1,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-              }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Idle scale-to-zero (server default)
-              </Typography>
-              <Typography
-                typography="s1"
-                fontWeight={600}
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {DEFAULT_SCALING.idleScaleToZeroSeconds}s idle shutdown
-              </Typography>
-              <Typography typography="s3" color="text.secondary">
-                Applies automatically when min replicas is 0.
-              </Typography>
-            </Box>
-          ))}
       </Box>
 
-      {/* Live Capacity & Rate Preview Strip */}
-      <Box
-        data-testid="scaling-capacity-strip"
-        sx={(theme) => ({
-          px: 1.5,
-          py: 1.125,
-          borderRadius: 1,
-          border: "1px solid",
-          borderColor: "divider",
-          bgcolor:
-            theme.palette.mode === "dark"
-              ? alpha(theme.palette.common.white, 0.03)
-              : alpha(theme.palette.common.black, 0.025),
-        })}
-      >
+      {lowered && (
         <Typography
           typography="s3"
-          color="text.primary"
-          sx={{
-            fontFamily: MONO,
-            fontSize: 12,
-            fontVariantNumeric: "tabular-nums",
-            overflowWrap: "anywhere",
-          }}
+          color="text.secondary"
+          data-testid="scaling-lower-note"
         >
-          {capacityRateSummary(scaling)}
+          Replicas above {maximum} will be switched off. Conversations and runs
+          stored on them cannot be opened while they are off.
+          {closed ? ` ${closed}.` : ""}
         </Typography>
-      </Box>
+      )}
+      {filesNote && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-own-disk-note"
+        >
+          {filesNote}
+        </Typography>
+      )}
 
-      {saveError && <Alert severity="error">{saveError}</Alert>}
+      {scaleMissing && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="scaling-unavailable-note"
+        >
+          Current scaling policy was not reported; saving is disabled.
+        </Typography>
+      )}
+
+      {saveError && (
+        <Alert
+          severity="error"
+          data-testid="scaling-save-error"
+          action={
+            saveConflict && onRefresh ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={onRefresh}
+                data-testid="scaling-refresh-btn"
+              >
+                Refresh
+              </Button>
+            ) : undefined
+          }
+        >
+          {saveError}
+        </Alert>
+      )}
       {savedNotice && <Alert severity="success">{savedNotice}</Alert>}
 
       {onSave && (
@@ -386,7 +371,12 @@ export default function ScalingControlsSection({
             size="small"
             variant="contained"
             loading={saving}
-            disabled={disabled || !dirty || hasProblems}
+            disabled={
+              disabled ||
+              saveDisabled ||
+              !dirty ||
+              Object.keys(problems).length > 0
+            }
             onClick={() => onSave(scaling)}
             data-testid="scaling-save-btn"
           >
@@ -394,7 +384,7 @@ export default function ScalingControlsSection({
           </LoadingButton>
         </Box>
       )}
-    </Box>
+    </Card>
   );
 }
 
@@ -402,18 +392,27 @@ ScalingControlsSection.propTypes = {
   value: PropTypes.shape({
     minReplicas: PropTypes.number,
     maxReplicas: PropTypes.number,
-    concurrencyPerReplica: PropTypes.number,
-    idleScaleToZeroSeconds: PropTypes.number,
   }),
   onChange: PropTypes.func.isRequired,
-  plan: PropTypes.oneOf(["dev", "team", "business", "enterprise"]),
+  plan: PropTypes.string,
+  limit: PropTypes.number,
+  limitedBy: PropTypes.string,
+  usualMaxReplicas: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  grandfatheredMaxReplicas: PropTypes.number,
+  savedMinReplicas: PropTypes.number,
+  replicaFiles: PropTypes.shape({ note: PropTypes.string }),
+  hostOnly: PropTypes.bool,
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,
   dirty: PropTypes.bool,
   savedNotice: PropTypes.string,
+  refusal: PropTypes.string,
   saveError: PropTypes.string,
+  saveConflict: PropTypes.bool,
+  saveDisabled: PropTypes.bool,
+  scaleMissing: PropTypes.bool,
+  onRefresh: PropTypes.func,
   disabled: PropTypes.bool,
   testId: PropTypes.string,
-  editableReplicaPolicy: PropTypes.bool,
 };

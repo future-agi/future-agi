@@ -1,13 +1,15 @@
 """Unified alert API; each alert kind retains its own persistence and evaluator."""
 
+from typing import Any
+
 from django.db import transaction
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from tfc.ee_gating import EEResource, check_ee_can_create
+from accounts.permissions import RefusesSupportSession
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.email_fields import IDNAEmailField
@@ -26,6 +28,7 @@ from tracer.services.feed_alerts.rules import (
     test_rule,
     update_rule,
 )
+from tracer.utils.monitor import check_monitor_limit
 from tracer.validators import validate_slack_webhook_url
 
 
@@ -108,6 +111,14 @@ def _metric_write(request, organization, workspace, monitor=None):
     serializer = UserAlertMonitorSerializer(
         monitor, data=data, partial=monitor is not None
     )
+    project_field = serializer.fields["project"]
+    if isinstance(project_field, serializers.PrimaryKeyRelatedField):
+        project_field.queryset = Project.no_workspace_objects.filter(
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+            deleted=False,
+        )
     if not serializer.is_valid():
         raise FeedAlertError(serializer.errors)
     with transaction.atomic():
@@ -299,6 +310,12 @@ class AlertDeletedResponseSerializer(serializers.Serializer):
 class AlertView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @validated_request(
         query_serializer=AlertListQuerySerializer,
         responses={200: AlertListResponseSerializer},
@@ -307,7 +324,7 @@ class AlertView(APIView):
         try:
             organization, workspace = _scope(request)
             kind = request.validated_query_data.get("kind")
-            alerts = []
+            alerts: list[dict[str, Any]] = []
             if kind in (None, "metric"):
                 alerts.extend(
                     _metric_data(item)
@@ -345,13 +362,7 @@ class AlertView(APIView):
                     user=request.user,
                 )
             elif kind == "metric":
-                check_ee_can_create(
-                    EEResource.MONITORS,
-                    org_id=str(organization.id),
-                    current_count=UserAlertMonitor.no_workspace_objects.filter(
-                        organization=organization, deleted=False
-                    ).count(),
-                )
+                check_monitor_limit(organization)
                 result = _metric_write(request, organization, workspace)
             else:
                 raise FeedAlertError("Unknown alert kind.")
@@ -403,6 +414,12 @@ class AlertOptionsView(APIView):
 
 class AlertDetailView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _get_metric(self, alert_id, organization, workspace):
         monitor = _metric_queryset(organization, workspace).filter(pk=alert_id).first()
@@ -485,6 +502,12 @@ class ErrorFeedAlertTestRateThrottle(UserRateThrottle):
 class ErrorFeedAlertTestView(APIView):
     permission_classes = [IsAuthenticated]
     throttle_classes = [ErrorFeedAlertTestRateThrottle]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         AlertTestRequestSerializer,

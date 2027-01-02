@@ -42,13 +42,55 @@ const LIVE_PAYLOAD = {
     active_connectors: 2,
   },
   buckets: [
-    { label: "Dec 04", total_calls: 4, success_calls: 4, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 05", total_calls: 6, success_calls: 6, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 06", total_calls: 5, success_calls: 5, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 07", total_calls: 8, success_calls: 7, errors: 1, guardrail_blocks: 0 },
-    { label: "Dec 08", total_calls: 7, success_calls: 7, errors: 0, guardrail_blocks: 0 },
-    { label: "Dec 09", total_calls: 6, success_calls: 5, errors: 0, guardrail_blocks: 1 },
-    { label: "Dec 10", total_calls: 6, success_calls: 6, errors: 0, guardrail_blocks: 0 },
+    {
+      label: "Dec 04",
+      total_calls: 4,
+      success_calls: 4,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 05",
+      total_calls: 6,
+      success_calls: 6,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 06",
+      total_calls: 5,
+      success_calls: 5,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 07",
+      total_calls: 8,
+      success_calls: 7,
+      errors: 1,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 08",
+      total_calls: 7,
+      success_calls: 7,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
+    {
+      label: "Dec 09",
+      total_calls: 6,
+      success_calls: 5,
+      errors: 1,
+      guardrail_blocks: 1,
+    },
+    {
+      label: "Dec 10",
+      total_calls: 6,
+      success_calls: 6,
+      errors: 0,
+      guardrail_blocks: 0,
+    },
   ],
   apps: [
     {
@@ -156,14 +198,48 @@ describe("mcpAnalyticsData helpers", () => {
   });
 });
 
+const role = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("../../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
+}));
+
+// The status read tells the page if the deployment has the Call log on.
+const answerWith = (callLog) => (url) =>
+  Promise.resolve({
+    data: {
+      result: url.includes("mcp-status")
+        ? { enabled: true, features: { tool_call_explorer: callLog } }
+        : LIVE_PAYLOAD,
+    },
+  });
+
 describe("McpAnalyticsDashboard", () => {
   beforeEach(() => {
     api.get.mockReset();
   });
 
+  it("shows no way to the Call log when the deployment has it off", async () => {
+    api.get.mockImplementation(answerWith(false));
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    await screen.findByTestId("mcp-analytics-app-row-slack");
+    const noCallLog = () => {
+      expect(screen.queryByText("Open call log")).toBeNull();
+      expect(screen.queryByText("View call logs")).toBeNull();
+      expect(
+        screen.queryByRole("columnheader", { name: "Call logs" }),
+      ).toBeNull();
+    };
+    noCallLog();
+    for (const breakdown of ["user", "api_key", "recent"]) {
+      fireEvent.click(screen.getByTestId(`mcp-analytics-subtab-${breakdown}`));
+      expect(await screen.findByRole("table")).toBeInTheDocument();
+      noCallLog();
+    }
+  });
+
   it("renders live analytics KPIs, attribution sub-tabs, and View Call Logs drilldowns", async () => {
     const onViewCallLogs = vi.fn();
-    api.get.mockResolvedValue({ data: { result: LIVE_PAYLOAD } });
+    api.get.mockImplementation(answerWith(true));
 
     renderMcp(
       <McpAnalyticsDashboard
@@ -177,12 +253,20 @@ describe("McpAnalyticsDashboard", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("mcp-kpi-total-calls")).toHaveTextContent("42");
     expect(screen.getByTestId("mcp-kpi-latency")).toHaveTextContent("88 ms");
-    expect(screen.getByTestId("mcp-kpi-p95-latency")).toHaveTextContent("210 ms");
+    expect(screen.getByTestId("mcp-kpi-p95-latency")).toHaveTextContent(
+      "210 ms",
+    );
     expect(screen.getByTestId("mcp-kpi-guardrails")).toHaveTextContent("1");
     expect(screen.getByTestId("mcp-kpi-actors")).toHaveTextContent(
       "3 users · 2 keys",
     );
-    expect(screen.getByTestId("mcp-analytics-trend-chart")).toBeInTheDocument();
+    expect(JSON.parse(screen.getByTestId("chart").textContent)).toEqual([
+      { name: "Successful calls", data: [4, 6, 5, 7, 7, 5, 6] },
+      { name: "Errors & blocks", data: [0, 0, 0, 1, 0, 1, 0] },
+    ]);
+    expect(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    ).toBeInTheDocument();
     expect(
       screen.getByTestId("mcp-analytics-app-row-slack"),
     ).toBeInTheDocument();
@@ -194,7 +278,11 @@ describe("McpAnalyticsDashboard", () => {
     fireEvent.click(
       screen.getByTestId("mcp-analytics-view-logs-connector-slack"),
     );
-    expect(onViewCallLogs).toHaveBeenCalledWith({ connectorId: "slack" });
+    expect(onViewCallLogs).toHaveBeenCalledWith({
+      connectorId: "slack",
+      range: "7d",
+      scope: "all",
+    });
 
     // Switch to By User tab & click View Call Logs
     fireEvent.click(screen.getByTestId("mcp-analytics-subtab-user"));
@@ -206,6 +294,8 @@ describe("McpAnalyticsDashboard", () => {
       connectorId: "slack",
       userId: "usr_1",
       apiKeyId: undefined,
+      range: "7d",
+      scope: "all",
     });
 
     // Switch to By API Key tab & click View Call Logs
@@ -220,6 +310,8 @@ describe("McpAnalyticsDashboard", () => {
       connectorId: "slack",
       userId: undefined,
       apiKeyId: "key_1",
+      range: "7d",
+      scope: "all",
     });
 
     // Switch to Recent Calls tab
@@ -235,6 +327,41 @@ describe("McpAnalyticsDashboard", () => {
       expect(api.get).toHaveBeenCalledWith(GW_URL, {
         params: { range: "30d", scope: "workspace" },
       }),
+    );
+  });
+
+  it("tells a Member with no calls that the page counts only their own", async () => {
+    role.canEdit = false;
+    try {
+      api.get.mockResolvedValue({ data: buildEmptyMcpAnalytics("7d", "all") });
+      renderMcp(<McpAnalyticsDashboard />);
+      expect(
+        await screen.findByText(
+          "No tool call is recorded for you in the selected range. Only an organization Owner or Admin sees other people's calls.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      role.canEdit = true;
+    }
+  });
+
+  it("shows a call that waits for an approval as held, not as an error", async () => {
+    const [call] = LIVE_PAYLOAD.recent_calls;
+    const recent_calls = [
+      { ...call, id: 1, outcome: undefined, status: "held_for_approval" },
+      { ...call, id: 2, outcome: undefined, status: "denied" },
+    ];
+    api.get.mockResolvedValue({
+      data: { result: { ...LIVE_PAYLOAD, recent_calls } },
+    });
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+    fireEvent.click(await screen.findByTestId("mcp-analytics-subtab-recent"));
+
+    const chip = (label) => screen.getByText(label).parentElement;
+    expect(chip("Held for approval")).toBeVisible();
+    // Another tone than a refusal: the chip's style is another one.
+    expect(chip("Held for approval").className).not.toBe(
+      chip("Denied").className,
     );
   });
 
@@ -264,5 +391,20 @@ describe("McpAnalyticsDashboard", () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId("mcp-analytics-retry-btn")).toBeInTheDocument();
     expect(screen.queryByText(/Slack|HubSpot|4,210/)).toBeNull();
+  });
+
+  it("asks for a shorter time range when the query took too long", async () => {
+    const detail = "This took too long. Choose a shorter time range.";
+    api.get.mockRejectedValue({
+      statusCode: 400,
+      code: "query_timeout",
+      detail,
+    });
+
+    renderMcp(<McpAnalyticsDashboard gatewayId="gw-1" />);
+
+    expect(await screen.findByTestId("mcp-analytics-error")).toHaveTextContent(
+      detail,
+    );
   });
 });

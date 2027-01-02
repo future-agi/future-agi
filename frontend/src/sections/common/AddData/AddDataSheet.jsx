@@ -6,7 +6,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -22,10 +21,11 @@ import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 import { v4 as uuid } from "uuid";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   useDevelopDatasetList,
@@ -36,7 +36,10 @@ import {
   useCreateSplit,
   useDatasetSplits,
 } from "src/api/develop/dataset-splits";
-import { useImportCommit, useImportPreview } from "src/api/develop/r2";
+import {
+  useImportCommit,
+  useImportPreview,
+} from "src/api/develop/r2";
 import { useAnnotationQueuesList } from "src/api/annotation-queues/annotation-queues";
 import { datasetKindOf } from "src/sections/common/Datasets/datasetKind";
 import { plural } from "src/sections/common/vocab";
@@ -68,7 +71,11 @@ import {
   realCommitBody,
   realImportBody,
   realImportProblem,
+  REAL_IMPORT_DEFAULT_WINDOW,
+  realPreviewKey,
   realSavedSourceBody,
+  realWindowOf,
+  servedMatchCount,
   importDescription,
   includeEstimate,
   cappedText,
@@ -97,6 +104,7 @@ import {
   shapesFor,
 } from "./shapes";
 import RunOnRowsButton from "src/sections/common/RunSources/RunOnRowsButton"; // R4-F frozen line
+import { usesClassicDatasetWrites } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { revealNewRows } from "src/sections/develop-detail/DataTab/DataGrid/newRowsReveal";
 import {
   gridWritesClassic,
@@ -126,9 +134,7 @@ const KindChip = ({ kind }) =>
       size="small"
       label={KIND_LABEL[kind]}
       sx={{
-        height: 20,
         typography: "s3",
-        fontWeight: 500,
         bgcolor: "action.hover",
         color: "text.secondary",
       }}
@@ -155,7 +161,7 @@ function useSourceCount(request, enabled) {
   return useQuery({
     queryKey: ["add-data", "count", body],
     queryFn: () =>
-      axios.post(uncontractedApiPath("/tracer/dataset/preview_sources/"), body),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), body),
     select: (res) => ({
       count: sourceCountOf(res?.data?.result, request.sourceKind),
       // The served import reads these when the filter is Resolution = Fail.
@@ -191,14 +197,17 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [traceIds, setTraceIds] = useState(
     kind0 === "traces" && !selectAll ? src0.trace_ids ?? [] : [],
   );
-  const [resolution, setResolution] = useState(selectAll ? "any" : "Fail");
+  const [resolution, setResolution] = useState(
+    src0.resolution ?? (src0.failures_only ? "Fail" : "any"),
+  );
   const [queueId, setQueueId] = useState(src0.queue_id ?? null);
   const [completedOnly, setCompletedOnly] = useState(true);
   const [target, setTarget] = useState(() => {
     const t = normaliseTarget(initial.target);
-    // The served route adds to an existing dataset only (a file upload
-    // still creates one).
-    return real && kind0 !== "file" && t?.new ? null : t;
+    // Served imports create new datasets for files, sessions, and traces.
+    return real && !["file", "sessions", "traces"].includes(kind0) && t?.new
+      ? null
+      : t;
   });
   const [shapeId, setShapeId] = useState(
     ["task", "conversation"].includes(initial.shape) ? initial.shape : null,
@@ -224,8 +233,10 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [widenSessions, setWidenSessions] = useState(false);
   // W3-5: the window the user picked (null = the sheet's default).
   const [windowId, setWindowId] = useState(null);
-  // The served route reads the newest 7 days only.
-  const effWindow = real ? "7d" : windowId ?? (widenSessions ? "30d" : "7d");
+  // The served route reads one of its own windows (7 days by default).
+  const effWindow = real
+    ? realWindowOf(windowId)
+    : windowId ?? (widenSessions ? "30d" : "7d");
   const windowLabel =
     typeof effWindow === "object"
       ? `from ${windowChipLabel(effWindow)}`
@@ -319,12 +330,23 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const pinnedSessions = sourceKind === "sessions" ? sessionIds.length : 0;
   const pinnedTraces = sourceKind === "traces" ? traceIds.length : 0;
   // Source counts (live; never flash 0 while re-counting).
+  const countWindow = real ? effWindow : undefined;
   const sessionsCountQ = useSourceCount(
-    { sourceKind: "sessions", projectId: effProjectId, resolution },
+    {
+      sourceKind: "sessions",
+      projectId: effProjectId,
+      resolution,
+      window: countWindow,
+    },
     Boolean(effProjectId) && !pinnedSessions,
   );
   const tracesCountQ = useSourceCount(
-    { sourceKind: "traces", projectId: effProjectId, resolution },
+    {
+      sourceKind: "traces",
+      projectId: effProjectId,
+      resolution,
+      window: countWindow,
+    },
     Boolean(effProjectId) && !pinnedTraces,
   );
   // The served route has no filter, so Resolution = Fail imports the ids
@@ -334,12 +356,18 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     sourceKind,
     projectId: effProjectId,
     datasetId: isNew ? null : datasetId,
+    isNew,
+    // A new dataset goes through the same route as Add rows: one row per
+    // session or trace, the same preview, the same duplicate check.
+    target: isNew ? { new: { name: target.new.name, kind: newKind } } : target,
+    window: effWindow,
     sessionIds,
     traceIds,
     resolution,
     failing: countQ.isPlaceholderData ? undefined : countQ.data?.ids,
     overrides,
     expected,
+    dedupe,
   };
   const realBody = real ? realImportBody(realState) : null;
   const tBody = useMemo(
@@ -413,7 +441,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       isNew ? { ...body, target: { new: { name: "", kind: newKind } } } : body,
     [body, isNew, newKind],
   );
-  const bodyKey = JSON.stringify(real ? realBody : previewBody);
 
   // ---------------------------------------------------------- preview
   const previewM = useImportPreview();
@@ -421,9 +448,24 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     data: null,
     error: null,
     loading: false,
-    // The body that produced `data`: a served commit replays it exactly.
+    // The body that produced `data`: a served commit replays it (a new
+    // dataset under the name typed since).
     body: null,
   });
+  // A served preview reads nothing by the new dataset's name, so typing one
+  // previews again only after a refused preview (a name that is taken).
+  const realBodyRef = useRef(realBody);
+  realBodyRef.current = realBody;
+  const previewRefused = useRef(false);
+  previewRefused.current = Boolean(preview.error);
+  const [renamed, setRenamed] = useState(0);
+  const typedName = isNew ? target.new.name : null;
+  useEffect(() => {
+    if (previewRefused.current) setRenamed((n) => n + 1);
+  }, [typedName]);
+  const bodyKey = real
+    ? `${renamed}:${realPreviewKey(realBody)}`
+    : JSON.stringify(previewBody);
   const identity = JSON.stringify([
     sourceKind,
     effShape,
@@ -434,6 +476,8 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     resolution,
     queueId,
     completedOnly,
+    // A served window reads other sessions or traces: their ticks start over.
+    real ? effWindow : null,
   ]);
   const lastIdentity = useRef(identity);
   useEffect(() => {
@@ -457,7 +501,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     }
     setPreview((p) => ({ ...p, loading: true }));
     const t = setTimeout(() => {
-      const sent = JSON.parse(bodyKey);
+      const sent = real ? realBodyRef.current : JSON.parse(bodyKey);
       previewM.mutate(sent, {
         onSuccess: (data) =>
           setPreview({ data, error: null, loading: false, body: sent }),
@@ -480,13 +524,19 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     : null;
   // `first 200 of 1,240 matching` when the import stops at its cap.
   const capped = cappedText(preview.data) ?? pagedText(preview.data);
-  const matching = preview.data?.matching ?? total;
-  // L7b G8: every source whose matches can all be imported already.
+  // The served route leaves the duplicates out of its list, so what matched
+  // is what it adds plus what it skips.
+  const matching = real
+    ? servedMatchCount(preview.data)
+    : preview.data?.matching ?? total;
+  // L7b G8: every source whose matches can all be imported already. The
+  // served route lists none of them: it only counts the ones it skipped.
   const allMatchingDuplicates = Boolean(
     ["sessions", "traces", "queue"].includes(sourceKind) &&
-      items.length > 0 &&
       counts?.add === 0 &&
-      items.every((item) => item.status === "duplicate"),
+      (items.length > 0
+        ? items.every((item) => item.status === "duplicate")
+        : real && counts.skip > 0),
   );
   const firstLoad = importable && !preview.data && !preview.error;
   useEffect(() => {
@@ -528,10 +578,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const failNamesQ = useQuery({
     queryKey: ["add-data", "fail-sessions", failBody],
     queryFn: () =>
-      axios.post(
-        uncontractedApiPath("/tracer/dataset/preview_sources/"),
-        failBody,
-      ),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), failBody),
     select: (res) =>
       new Set(
         (res?.data?.result?.items ?? [])
@@ -680,8 +727,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     !pinnedSessions &&
     !pinnedTraces &&
     // A served source saves traces only, and its refresh reads the newest
-    // week unfiltered, so it keeps only an unfiltered import.
-    (!real || (sourceKind === "traces" && resolution === "any"));
+    // week unfiltered, so it keeps only an unfiltered import of that week.
+    (!real ||
+      (sourceKind === "traces" &&
+        resolution === "any" &&
+        effWindow === REAL_IMPORT_DEFAULT_WINDOW));
   const sourceNoun = sourceKind === "traces" ? "traces" : "sessions";
   const notImportable = {
     file: "Choose a file above; the upload adds the rows.",
@@ -728,6 +778,19 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   // destination's pages stale and tells an open grid to read them again
   // (useProductionImportRefresh).
   const finishRealCommit = async (res) => {
+    if (isNew) {
+      // The import created the dataset: its id comes back with the result.
+      const createdId = res?.dataset_id;
+      queryClient.invalidateQueries({ queryKey: ["develop"] });
+      if (createdId) notifyProductionImport(createdId);
+      onClose();
+      if (createdId) navigate(`/dashboard/develop/${createdId}?tab=data`);
+      enqueueSnackbar(
+        `Created "${newName}" with ${plural(res?.added ?? addCount, "row")}`,
+        { variant: "success" },
+      );
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["develop"] });
     queryClient.invalidateQueries({ queryKey: ["dataset-detail", datasetId] });
     notifyProductionImport(datasetId);
@@ -852,7 +915,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <Button
               size="small"
               color="inherit"
-              sx={{ fontWeight: 600 }}
               onClick={() => {
                 closeSnackbar(key);
                 useVersionDialogs.getState().openSave(datasetId);
@@ -881,7 +943,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     const previewId = preview.data?.preview_id;
     const key = commitKeys.current.get(previewId) ?? uuid();
     commitKeys.current.set(previewId, key);
-    return realCommitBody(preview.body, {
+    // A new dataset is created under the name as it reads now.
+    const previewed = isNew
+      ? { ...preview.body, target: realBody.target }
+      : preview.body;
+    return realCommitBody(previewed, {
       previewId,
       idempotencyKey: key,
       tempIds: includedTempIds(items, unchecked, addAgain),
@@ -891,6 +957,12 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     setCommitError(null);
     commitM.mutate(real ? realCommit() : commitBody, {
       onSuccess: (res) => {
+        // A served new dataset is written in the request itself: its job
+        // comes back done, with the result.
+        if (res?.job_id && res.state === "done" && res.result) {
+          finishCommit(res.result);
+          return;
+        }
         // W3-5: above 1,000 rows IM1 answers `{job_id, total}`, and the
         // served route always answers 202 `{job_id, state}`; the sheet
         // follows the job and finishes when it is done.
@@ -906,7 +978,12 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         finishCommit(res);
       },
       onError: (e) =>
-        setCommitError(getRequestErrorMessage(e, "Couldn't add the rows.")),
+        setCommitError(
+          getRequestErrorMessage(
+            e,
+            isNew ? "Couldn't create the dataset." : "Couldn't add the rows.",
+          ),
+        ),
     });
   };
   const job = jobQ.data ?? null;
@@ -960,9 +1037,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       : `Add ${plural(addCount, "row")} to pending changes`;
 
   // ---------------------------------------------------------- render
-  // The served imports route fills existing datasets only; a file upload
-  // can still create one.
-  const realNoNew = real && sourceKind !== "file";
+  // Served imports create new datasets for files, sessions, and traces.
+  const realNoNew =
+    real && !["file", "sessions", "traces"].includes(sourceKind);
   const targetPicker = (
     <Stack spacing={1}>
       <TextField
@@ -990,7 +1067,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           disabled={realNoNew}
           sx={{ typography: "s2", gap: 1 }}
         >
-          <Iconify icon="mdi:plus" width={16} />
+          <Iconify icon="solar:add-linear" width={14} />
           {realNoNew ? "New dataset (not available here yet)" : "New dataset"}
         </MenuItem>
         {datasets.map((d) => (
@@ -1119,9 +1196,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 variant="outlined"
                 size="small"
                 disabled={!target}
-                startIcon={
-                  <Iconify icon="mdi:file-upload-outline" width={16} />
-                }
+                startIcon={<Iconify icon="solar:upload-linear" width={14} />}
                 onClick={() => setFileOpen(true)}
               >
                 Choose a file
@@ -1136,7 +1211,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           sourceKind={sourceKind}
           rangeDays={sourceKind === "sessions" && widenSessions ? 30 : 7}
           windowId={effWindow}
-          onWindow={real ? undefined : setWindowId}
+          onWindow={setWindowId}
+          // The served routes read their own windows, not a custom range.
+          customRange={!real}
           projects={projects}
           projectId={effProjectId}
           onProject={setProjectId}
@@ -1192,7 +1269,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             onDedupeChange={setDedupe}
           />
         )}
-        {importable && (
+        {/* With every match already imported and none listed, there is no
+            row to map: an empty mapping would read as a warning. */}
+        {importable && !(allMatchingDuplicates && items.length === 0) && (
           <MappingPane
             rows={rows}
             line={firstLoad ? "Mapping columns…" : line}
@@ -1227,7 +1306,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                     size="small"
                     label="expected_source = human_correction"
                     sx={{
-                      height: 20,
                       typography: "s3",
                       fontFamily: "monospace",
                       bgcolor: "action.hover",
@@ -1289,7 +1367,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+          startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
           onClick={() => setReviewDrafts(false)}
           sx={{ typography: "s2", px: 0.5 }}
         >
@@ -1378,8 +1456,8 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       sx={{ py: 4, alignItems: "center", textAlign: "center" }}
     >
       <Iconify
-        icon="mdi:eye-off-outline"
-        width={28}
+        icon="solar:eye-closed-linear"
+        width={25}
         sx={{ color: "text.disabled" }}
       />
       <Typography typography="s2" color="text.secondary" sx={{ maxWidth: 300 }}>
@@ -1413,7 +1491,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           onClick={() => onClose(true)}
           size="small"
         >
-          <Iconify icon="mingcute:close-line" color="text.primary" />
+          <Iconify icon="solar:close-linear" color="text.primary" />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
@@ -1526,9 +1604,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <RowUploadFileModal
           open={fileOpen}
           onClose={() => setFileOpen(false)}
-          refreshGrid={() =>
-            queryClient.invalidateQueries({ queryKey: ["develop"] })
-          }
+          refreshGrid={() => {
+            queryClient.invalidateQueries({ queryKey: ["develop"] });
+            // This sheet is outside the dataset page: tell its open grid.
+            notifyProductionImport(datasetId);
+          }}
           datasetId={datasetId}
           closeDrawer={() => onClose()}
         />
@@ -1554,13 +1634,40 @@ SheetBody.propTypes = {
   setDirty: PropTypes.func.isRequired,
 };
 
+/**
+ * A file as the source: the row upload of Add rows, or the New dataset upload
+ * without a target. Both add the rows at once.
+ */
+const FileRowsUpload = ({ datasetId, onClose }) => {
+  const queryClient = useQueryClient();
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["develop"] });
+    if (datasetId) notifyProductionImport(datasetId);
+  };
+  return datasetId ? (
+    <RowUploadFileModal
+      open
+      onClose={onClose}
+      refreshGrid={refresh}
+      datasetId={datasetId}
+    />
+  ) : (
+    <NewDatasetUploadFileModal open onClose={onClose} refreshGrid={refresh} />
+  );
+};
+
+FileRowsUpload.propTypes = {
+  datasetId: PropTypes.string,
+  onClose: PropTypes.func.isRequired,
+};
+
 let openSeq = 0;
 
 /**
  * The Add-data sheet (R2-SPEC P5): import sessions, traces, annotation
  * queue items or simulation runs into a dataset; preview, map, commit to
- * pending changes. Mounted ONCE inside DashboardLayout
- * (routes/sections/dashboard.jsx); opened only through openAddData(...).
+ * pending changes. Opened only through openAddData(...); AddDataSheetHost in
+ * the dashboard layout mounts it once.
  *
  * Props (frozen, R2 manifest row 25): none; it reads useAddDataStore
  * `{open, source, target, shape, close}`.
@@ -1606,19 +1713,38 @@ const AddDataSheet = () => {
     }
   };
 
-  const Body = gridWritesClassic() ? ProductionDataSheet : SheetBody;
+  // The grid's own write mode: the staged body adds pending changes, which
+  // only a grid that saves versions can keep.
+  const writesNow = usesClassicDatasetWrites(gridWritesClassic(), endpoints);
+  const Body = writesNow ? ProductionDataSheet : SheetBody;
+  if (writesNow && snap.current?.source?.kind === "file")
+    return open ? (
+      <FileRowsUpload
+        key={snap.current.key}
+        datasetId={target?.dataset_id ?? null}
+        onClose={close}
+      />
+    ) : null;
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         onClose={() => requestClose(false, true)}
+        size="lg"
         PaperProps={{
           sx: {
             width: narrow ? "100%" : SHEET_WIDTH,
             maxWidth: "100%",
             height: "100vh",
             backgroundColor: "background.paper",
+          },
+        }}
+        // Like the other dataset drawers (Add rows, New dataset): the page
+        // stays visible behind the sheet, not dimmed.
+        ModalProps={{
+          BackdropProps: {
+            "data-testid": "add-data-sheet-backdrop",
+            style: { backgroundColor: "transparent" },
           },
         }}
       >
@@ -1633,7 +1759,7 @@ const AddDataSheet = () => {
             }}
           />
         ) : null}
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}

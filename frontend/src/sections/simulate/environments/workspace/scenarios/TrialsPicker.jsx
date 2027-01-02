@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Box,
+  ButtonBase,
   Stack,
   Typography,
   Button,
@@ -27,6 +28,21 @@ import {
 // extracted so the environment header can share the identical control.
 const TRIAL_PRESETS = [1, 3, 5, 8];
 const DEFAULT_TRIALS_LABEL = 1;
+
+const optionSx = {
+  display: "flex",
+  justifyContent: "flex-start",
+  // A button starts from the browser's own font and centred text.
+  font: "inherit",
+  letterSpacing: "inherit",
+  textAlign: "left",
+  gap: 1,
+  width: 1,
+  px: 1.5,
+  minHeight: 30,
+  borderRadius: 1,
+  "&:hover": { bgcolor: "action.hover" },
+};
 
 export default function TrialsPicker({
   trials,
@@ -70,8 +86,8 @@ export default function TrialsPicker({
           variant="outlined"
           color="inherit"
           onClick={(e) => setAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
-          startIcon={<Iconify icon="solar:repeat-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
+          startIcon={<Iconify icon="solar:repeat-linear" width={13} />}
           sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
         >
           Repeats: {k}
@@ -132,21 +148,15 @@ export default function TrialsPicker({
         {TRIAL_PRESETS.map((v) => {
           const active = v === k;
           return (
-            <Box
+            <ButtonBase
               key={v}
               role="menuitemradio"
+              disableRipple
               aria-checked={active}
               onClick={() => apply(v)}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.5,
-                minHeight: 30,
-                borderRadius: 1,
-                cursor: "pointer",
+                ...optionSx,
                 bgcolor: active ? "action.selected" : "transparent",
-                "&:hover": { bgcolor: "action.hover" },
               }}
             >
               <Box
@@ -172,11 +182,11 @@ export default function TrialsPicker({
               {active && (
                 <Iconify
                   icon="solar:check-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.primary" }}
                 />
               )}
-            </Box>
+            </ButtonBase>
           );
         })}
         <Box
@@ -188,25 +198,19 @@ export default function TrialsPicker({
           }}
         >
           <Collapse in={!customOpen} timeout={motion} unmountOnExit>
-            <Box
+            <ButtonBase
               role="menuitemradio"
+              disableRipple
               aria-checked={isCustom}
               onClick={() => setCustomOpen(true)}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.5,
-                minHeight: 30,
-                borderRadius: 1,
-                cursor: "pointer",
+                ...optionSx,
                 bgcolor: isCustom ? "action.selected" : "transparent",
-                "&:hover": { bgcolor: "action.hover" },
               }}
             >
               <Iconify
                 icon="solar:pen-2-linear"
-                width={13}
+                width={12}
                 sx={{ color: "text.subtitle" }}
               />
               <Typography
@@ -236,11 +240,11 @@ export default function TrialsPicker({
               {isCustom && (
                 <Iconify
                   icon="solar:check-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.primary" }}
                 />
               )}
-            </Box>
+            </ButtonBase>
           </Collapse>
           <Collapse in={customOpen} timeout={motion} unmountOnExit>
             <Stack

@@ -137,7 +137,7 @@ const TestRunHeader = () => {
             <InputAdornment position="start">
               <SvgColor
                 src={`/assets/icons/custom/search.svg`}
-                sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                sx={{ width: "18px", height: "18px", color: "text.disabled" }}
               />
             </InputAdornment>
           ),
@@ -173,7 +173,7 @@ const TestRunHeader = () => {
             ref={scenarioPopoverRef}
             sx={{ whiteSpace: "nowrap", minWidth: "fit-content" }}
             startIcon={
-              <SvgColor width={16} src="/assets/icons/navbar/ic_sessions.svg" />
+              <SvgColor width={14} src="/assets/icons/navbar/ic_sessions.svg" />
             }
           >
             Scenarios ({selectedScenarios.length})
@@ -202,7 +202,7 @@ const TestRunHeader = () => {
                 startIcon={
                   <SvgColor
                     src="/icons/datasets/calendar.svg"
-                    sx={{ width: "16px", height: "16px" }}
+                    sx={{ width: "14px", height: "14px" }}
                   />
                 }
                 disabled
@@ -225,7 +225,7 @@ const TestRunHeader = () => {
                 startIcon={
                   <SvgColor
                     src="/assets/icons/app/ic_github_grey.svg"
-                    sx={{ width: "16px", height: "16px" }}
+                    sx={{ width: "14px", height: "14px" }}
                   />
                 }
                 disabled

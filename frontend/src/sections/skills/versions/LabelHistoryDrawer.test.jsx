@@ -3,9 +3,23 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, renderWithRouter, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { endpoints } from "src/api/skills/endpoints";
-import LabelHistoryDrawer, { howItWentHref } from "./LabelHistoryDrawer";
+import LabelHistoryDrawer, { howItWentHref, rollbackRows } from "./LabelHistoryDrawer";
 import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 
+const rollback = vi.hoisted(() => ({ available: vi.fn(() => false), preview: vi.fn() }));
+vi.mock("src/api/skills/endpoints", async (importOriginal) => ({
+  ...(await importOriginal()),
+  labelRollbackAvailable: rollback.available,
+}));
+vi.mock("src/api/skills/rollback", () => ({
+  useLabelRollbackPreview: rollback.preview,
+  useRollbackLabel: () => ({ mutateAsync: vi.fn(), reset: vi.fn(), isPending: false, error: null }),
+  useCheckRollbackOutcome: () => ({ mutateAsync: vi.fn(), reset: vi.fn(), isPending: false, error: null }),
+  useRollbackSubmission: () => ({ read: () => null, keep: vi.fn(), clear: vi.fn() }),
+}));
+vi.mock("src/api/skills/review-authoring", () => ({
+  useReviewOptions: () => ({ data: { recipients: [{ id: "reviewer-2", name: "Sam Rivera" }] }, isLoading: false, error: null, refetch: vi.fn() }),
+}));
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ authenticated: true, user: { id: "reviewer" } }) }));
 vi.mock("src/contexts/OrganizationContext", () => ({ useOrganization: () => ({ currentOrganizationId: "org-a", isReady: true }) }));
@@ -27,6 +41,7 @@ function show(props = {}, route = "/") {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  rollback.available.mockReturnValue(false);
   axios.get.mockResolvedValue(response());
 });
 
@@ -98,6 +113,80 @@ describe("LabelHistoryDrawer", () => {
     view.update({ open: false, label: "staging" });
     view.update({ open: true, label: "staging" });
     await screen.findByText("Page 1 of 2");
+  });
+
+  it("shows the recorded outcome on any watched label's move, including a protected canary", async () => {
+    const consequence = (outcome, windowComplete = true) => ({
+      outcome, verdict: outcome === "regressed" ? "worse" : "no_change", window_hours: 24, window_complete: windowComplete,
+      trigger: null, evidence: { before_traces: 40, after_traces: 35, agents: 2, truncated: false }, evaluated_at: "2026-11-04T12:00:00Z",
+    });
+    axios.get.mockResolvedValue(response([
+      { event_id: "event-c", label: "canary", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-03T12:00:00Z", consequence: consequence("regressed") },
+      { event_id: "event-p", label: "production", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-02T12:00:00Z", consequence: consequence("held") },
+      { event_id: "event-s", label: "staging", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-01T12:00:00Z", consequence: null },
+    ]));
+    show();
+    expect(await screen.findByText("canary: v1 → v2")).toBeInTheDocument();
+    expect(screen.getByText("Recorded: worse after the move")).toBeInTheDocument();
+    expect(screen.getByText("Recorded: held after the move")).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-line="consequence"]')).toHaveLength(2);
+  });
+
+  describe("rolling back from a history row", () => {
+    const regressed = { outcome: "regressed", verdict: "worse", window_hours: 24, window_complete: true, trigger: null, evidence: { before_traces: 40, after_traces: 35, agents: 2, truncated: false }, evaluated_at: "2026-11-04T12:00:00Z" };
+    const CANARY_PREVIEW = {
+      eventId: "event-c",
+      label: "canary",
+      isProtected: true,
+      path: "release_request",
+      from: { version: 2, versionId: "v2", digest: `sha256:${"2".repeat(64)}` },
+      to: { version: 1, versionId: "v1", digest: `sha256:${"1".repeat(64)}` },
+      expectedVersion: 2,
+      releaseRevision: 9,
+      consequence: { outcome: "regressed", windowComplete: true },
+      canRollback: true,
+      reason: null,
+      release: { packet: { subject_id: "skill-1", transition: { label: "canary", version: 1, expected_version: 2 } }, fingerprint: `sha256:${"f".repeat(64)}` },
+    };
+
+    it("opens a previewed rollback of a regressed protected canary move, sent for review", async () => {
+      rollback.available.mockReturnValue(true);
+      rollback.preview.mockReturnValue({ data: CANARY_PREVIEW, isPending: false, isError: false, fetchStatus: "idle", error: null, refetch: vi.fn() });
+      axios.get.mockResolvedValue(response([
+        { event_id: "event-c", label: "canary", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-03T12:00:00Z", consequence: regressed },
+        { event_id: "event-p", label: "production", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-02T12:00:00Z", consequence: { ...regressed, outcome: "held", verdict: "no_change" } },
+      ]));
+      show();
+      // Only the regressed canary move offers it; the held production move does not.
+      const actions = await screen.findAllByRole("button", { name: "Roll back to v1" });
+      expect(actions).toHaveLength(1);
+      fireEvent.click(actions[0]);
+      expect(rollback.preview).toHaveBeenLastCalledWith("skill-1", { label: "canary", eventId: "event-c" });
+      expect(await screen.findByText("Canary points to v2. Rolling back points it to v1 again.")).toBeInTheDocument();
+      expect(screen.getByText(/Canary is protected\. This sends a rollback request/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Request rollback to v1" })).toBeInTheDocument();
+    });
+
+    it("offers nothing before the server serves the rollback route", async () => {
+      axios.get.mockResolvedValue(response([
+        { event_id: "event-c", label: "canary", from_version: 1, to_version: 2, actor: null, note: "", created_at: "2026-11-03T12:00:00Z", consequence: regressed },
+      ]));
+      show();
+      await screen.findByText("canary: v1 → v2");
+      expect(screen.queryByRole("button", { name: /Roll back/ })).toBeNull();
+    });
+
+    it("offers only each label's newest move, and only on the first page", () => {
+      const move = (eventId, label, from, to, outcome) => ({ eventId, label, fromVersion: from, toVersion: to, consequence: outcome ? { outcome } : null });
+      const rows = [
+        move("c3", "canary", 2, 3, null),
+        move("c2", "canary", 1, 2, "regressed"),
+        move("p2", "production", 1, 2, "regressed"),
+        move("s2", "staging", null, 1, "regressed"),
+      ];
+      expect(rollbackRows(rows, 1)).toEqual(new Set(["p2"]));
+      expect(rollbackRows(rows, 2)).toEqual(new Set());
+    });
   });
 
   it.each(["loading", "error", "empty"])("shows the %s preview", (state) => {

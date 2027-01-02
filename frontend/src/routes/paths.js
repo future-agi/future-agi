@@ -37,6 +37,7 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
+      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -45,7 +46,13 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      deploymentSlack: `${ROOTS.DASHBOARD}/settings/integrations/deployment-slack`,
+      webhookEndpoint: (id) =>
+        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
+      workspaceWebhookEndpoint: (workspaceId, id) =>
+        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      keys: `${ROOTS.DASHBOARD}/settings/keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -55,6 +62,7 @@ export const paths = {
       pricing: `${ROOTS.DASHBOARD}/settings/pricing`,
       eeLicenses: `${ROOTS.DASHBOARD}/settings/ee-licenses`,
       updates: `${ROOTS.DASHBOARD}/settings/updates`,
+      deploymentHealth: `${ROOTS.DASHBOARD}/settings/deployment-health`,
     },
     performance: `${ROOTS.DASHBOARD}/performance`,
     data: `${ROOTS.DASHBOARD}/data`,
@@ -71,9 +79,11 @@ export const paths = {
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
+    leaderboards: `${ROOTS.DASHBOARD}/develop/leaderboards`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
+      new: `${ROOTS.DASHBOARD}/skills/new`,
       detail: (id) => `${ROOTS.DASHBOARD}/skills/${id}`,
       edit: (id) => `${ROOTS.DASHBOARD}/skills/${id}/edit`,
       compare: (id) => `${ROOTS.DASHBOARD}/skills/${id}/compare`,
@@ -84,6 +94,7 @@ export const paths = {
       reviews: `${ROOTS.DASHBOARD}/skills/reviews`,
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
+      webhooks: `${ROOTS.DASHBOARD}/skills/webhooks`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
       contextRollout: (id) =>
         `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
@@ -105,6 +116,17 @@ export const paths = {
     knowledge_base: `${ROOTS.DASHBOARD}/knowledge`,
     // observe: `${ROOTS.DASHBOARD}/projects/observe`,
     observe: `${ROOTS.DASHBOARD}/observe`,
+    observeSessions: (projectId) =>
+      `${ROOTS.DASHBOARD}/observe/${projectId}/sessions`,
+    // One session's own address, at one of its turns: that of the trace
+    // `traceId`. `turn`, its number, only saves looking for its page.
+    observeSession: (projectId, sessionId, { traceId, turn } = {}) => {
+      const at = new URLSearchParams({
+        ...(traceId ? { trace: traceId } : {}),
+        ...(turn ? { turn: String(turn) } : {}),
+      }).toString();
+      return `${ROOTS.DASHBOARD}/observe/${projectId}/session/${encodeURIComponent(sessionId)}${at ? `?${at}` : ""}`;
+    },
     alerts: `${ROOTS.DASHBOARD}/alerts`,
     simulate: {
       root: `${ROOTS.DASHBOARD}/simulate`,
@@ -134,6 +156,8 @@ export const paths = {
       },
       // Every Epoch across the workspace's environments.
       epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
+      // Every RL training run across the workspace's environments.
+      rlTraining: `${ROOTS.DASHBOARD}/simulate/rl-training`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
@@ -144,6 +168,7 @@ export const paths = {
     // The Insights hub (behind the insightsHub flag). Not the Observe
     // project's Insights tab, which stays at observe/:observeId/insights.
     insightsHub: {
+      overview: (id) => `${ROOTS.DASHBOARD}/insights/${id}/topics`,
       root: `${ROOTS.DASHBOARD}/insights`,
       // A tab of one project, or the tab's "pick a project" page without one.
       tab: (id, t) =>
@@ -152,6 +177,12 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+      // A project's saved change explanations, under Reports (whyExplainer
+      // flag).
+      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
+      // One saved change explanation, under Reports (whyExplainer flag).
+      why: (id, explanationId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {
@@ -167,6 +198,7 @@ export const paths = {
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
       accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
       connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      connectorDetail: (appId) => `${ROOTS.DASHBOARD}/gateway/connectors/${encodeURIComponent(appId)}`,
       integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
       models: `${ROOTS.DASHBOARD}/gateway/models`,
       playground: `${ROOTS.DASHBOARD}/gateway/playground`,
@@ -206,7 +238,6 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
-      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
@@ -239,6 +270,9 @@ export const paths = {
     },
     console: {
       root: `${ROOTS.DASHBOARD}/console`,
+      // A new chat with one of the workspace's skills ready to run.
+      chatWithSkill: ({ id, name }) =>
+        `${ROOTS.DASHBOARD}/console/chat?platformSkill=${encodeURIComponent(id)}&skillName=${encodeURIComponent(name)}`,
     },
     omegaLanding: `${ROOTS.DASHBOARD}/home`,
     hub: {

@@ -1,7 +1,7 @@
 import uuid
 
 import structlog
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -19,16 +19,18 @@ from model_hub.serializers.develop_dataset import DatasetSerializer
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreateStartedResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.validators.dataset_validators import (
     validate_dataset_name_unique,
 )
 from model_hub.views.utils.dataset_limit import dataset_add_refusal
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_resource_request
@@ -57,9 +59,9 @@ class CreateEmptyDatasetView(APIView):
             data = request.validated_data
             dataset_name = data.get("new_dataset_name")
             model_type = data.get("model_type")
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             is_sdk = data.get("is_sdk", False)
 
             try:

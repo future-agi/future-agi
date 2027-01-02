@@ -71,6 +71,9 @@ vi.mock("../../LLMTracing/GraphSection/PrimaryGraph", () => ({
 vi.mock("../UsersEmptyScreen", () => ({
   default: () => <div>Confirmed empty users</div>,
 }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "u-1" } }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "test-workspace" }),
 }));
@@ -82,9 +85,13 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   return { useUrlState: (_key, initial) => useState(initial) };
 });
 vi.mock("src/api/project/saved-views", () => ({
+  classifySavedViewError: () => ({ kind: "unknown" }),
+  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetWorkspaceSavedViews: () => ({ data: { custom_views: [] } }),
+  useRefreshSavedViews: () => vi.fn(),
   useUpdateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
-  useGetWorkspaceSavedViews: () => ({ data: { custom_views: [] } }),
+  useSetProjectDefaultView: () => vi.fn(),
 }));
 vi.mock("../../LLMTracing/useLLMTracingFilters", async () => {
   const filters = [];

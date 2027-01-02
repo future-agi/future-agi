@@ -1,15 +1,15 @@
 import { Box, Button, IconButton, Typography } from "@mui/material";
+import { letterBadgeSx } from "src/sections/experiment-detail-classic/ExperimentData/letterBadgeSx";
 import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show/ShowComponent";
 import SvgColor from "src/components/svg-color";
-import { getUniqueColorPalette } from "src/utils/utils";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import { useRerunColumnInExperimentStoreShallow } from "./states";
 import { EXPERIMENT_COLUMN_STATUS } from "./constants";
 import { ScoredBeforeEditChip } from "./ScoredBeforeEdit";
 
-const COLUMN_RERUN_SHOWN = false;
 const iconStyle = {
   color: "text.secondary",
 };
@@ -26,40 +26,51 @@ export const CustomExperimentColumnHeader = (props) => {
   const setSelectedSourceId = useRerunColumnInExperimentStoreShallow(
     (state) => state?.setSelectedSourceId,
   );
+  // Offered by the view that mounts the confirm, for its reader.
+  const canRerun = useRerunColumnInExperimentStoreShallow((state) =>
+    Boolean(state?.rerunSourceIds?.includes(col?.source_id)),
+  );
   const renderIcon = () => {
     if (props?.isGrouped) {
-      const color = getUniqueColorPalette(index ? index - 1 : 0);
+      if (!head) return null;
+      // The column's letter: an 18px tinted square with the letter in the
+      // column colour (was a ~28px solid block with white text, louder
+      // than the column name beside it).
       return (
         <Box
+          data-testid="experiment-column-letter"
           sx={{
-            px: head ? "9px" : "0",
-            py: head ? "3px" : "0",
-            borderRadius: "4px",
-            marginRight: head ? "9px" : "0",
-            backgroundColor: color?.tagBackground,
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            minWidth: 18,
+            height: 18,
+            px: head.length > 1 ? 0.5 : 0,
+            borderRadius: 0.5,
+            mr: 1,
+            ...letterBadgeSx(index ? index - 1 : 0),
+            typography: "s3",
+            fontWeight: "fontWeightSemiBold",
+            lineHeight: 1,
           }}
         >
-          <Typography
-            variant="s2_1"
-            color={color?.tagForeground}
-            fontWeight={"fontWeightMedium"}
-          >
-            {head}
-          </Typography>
+          {head}
         </Box>
       );
     } else if (originType === "run_prompt") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (originType === "evaluation") {
       return (
-        <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="info.success"
         />
       );
     } else if (
@@ -69,39 +80,37 @@ export const CustomExperimentColumnHeader = (props) => {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (originType === "annotation_label") {
-      return <Iconify icon="jam:write" sx={iconStyle} />;
+      return <Iconify icon="solar:pen-linear" sx={iconStyle} />;
     } else if (dataType === "text") {
-      return <Iconify icon="material-symbols:notes" sx={iconStyle} />;
+      return <Iconify icon="solar:notes-linear" sx={iconStyle} />;
     } else if (dataType === "array") {
-      return <Iconify icon="material-symbols:data-array" sx={iconStyle} />;
+      return <Iconify icon="solar:brackets-linear" sx={iconStyle} />;
     } else if (dataType === "integer") {
-      return <Iconify icon="material-symbols:tag" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
-      return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
-      );
+      return <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />;
     } else if (dataType === "datetime") {
-      return <Iconify icon="tabler:calendar" sx={iconStyle} />;
+      return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
     } else if (dataType === "json") {
-      return <Iconify icon="material-symbols:data-object" sx={iconStyle} />;
+      return <Iconify icon="solar:braces-linear" sx={iconStyle} />;
     } else if (dataType === "image") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -131,8 +140,8 @@ export const CustomExperimentColumnHeader = (props) => {
       >
         {renderIcon()}
         <Typography
-          fontWeight={700}
-          fontSize="13px"
+          fontWeight={600}
+          fontSize="12px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",
@@ -145,14 +154,10 @@ export const CustomExperimentColumnHeader = (props) => {
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>
-          <Iconify icon="mdi:dots-vertical" />
+          <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
-      {/* L3: dev's column-level Re run dialog (rerun-cells source_ids) is not
-          walked for the launch and stays hidden (post-launch item). */}
-      <ShowComponent
-        condition={COLUMN_RERUN_SHOWN && originType === "experiment"}
-      >
+      <ShowComponent condition={canRerun && originType === "experiment"}>
         <Button
           className="rerun-button"
           startIcon={<SvgColor src="/assets/icons/navbar/ic_evaluate.svg" />}
@@ -169,9 +174,12 @@ export const CustomExperimentColumnHeader = (props) => {
           ].includes(col?.status)}
           sx={{
             display: "none",
+            flexShrink: 0,
             ":hover ": {
               display: "flex",
             },
+            // A touch screen has no hover.
+            "@media (hover: none)": { display: "flex" },
           }}
         >
           Re run

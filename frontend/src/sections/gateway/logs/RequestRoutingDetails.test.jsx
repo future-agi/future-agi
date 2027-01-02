@@ -170,7 +170,7 @@ describe("AutoRoutingSection", () => {
     const model = // The label, not the ranking table's Model header.
       screen.getByText("Model", { selector: "p" }).parentElement;
     expect(model).toHaveTextContent(
-      "auto anthropic/claude-sonnet-5.5 via openrouter",
+      "auto routed to anthropic/claude-sonnet-5.5 via OpenRouter",
     );
     expect(screen.getByText("Task").parentElement).toHaveTextContent(
       "complex (complexity 34)",
@@ -296,6 +296,12 @@ describe("BillingSection unpriced model alert (OME-1479)", () => {
     expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
       /cost_source=unpriced/i,
     );
+    expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
+      /blocking budgets.*counted conservatively/i,
+    );
+    expect(screen.getByTestId("unpriced-cost-alert")).not.toHaveTextContent(
+      /Spend isn't metered/i,
+    );
 
     rerender(
       <BillingSection
@@ -309,6 +315,41 @@ describe("BillingSection unpriced model alert (OME-1479)", () => {
     );
     expect(screen.getByTestId("unpriced-cost-alert")).toHaveTextContent(
       /not billed/i,
+    );
+  });
+});
+
+describe("BillingSection for a cost that is not in the log yet", () => {
+  const waiting = (mode, cost_pending = true) => ({
+    cost: "0.000000",
+    billing: { mode, cost_source: "unpriced" },
+    metadata: { billing_mode: mode, cost_source: "unpriced", cost_pending },
+  });
+
+  it.each([
+    ["managed", / Your credits may already have been charged for it\.$/],
+    ["byok", /not in this log yet\.$/],
+  ])(
+    "says so for a %s request, and not that no price was found",
+    (mode, end) => {
+      render(<BillingSection log={waiting(mode)} />);
+      const note = screen.getByRole("alert");
+      expect(note).toHaveTextContent(
+        /^This stream ended before its cost was known, and the cost is not in this log yet\./,
+      );
+      expect(note).toHaveTextContent(end);
+      expect(screen.getByText("Price source").parentElement).toHaveTextContent(
+        "Cost not known yet",
+      );
+      expect(screen.queryByText(/No price (was )?found/)).toBeNull();
+      expect(screen.queryByText("$0.00")).toBeNull();
+    },
+  );
+
+  it("keeps the warning when the mark is not a real true", () => {
+    render(<BillingSection log={waiting("managed", "true")} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No price was found for this model, so this request was not billed.",
     );
   });
 });

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dialog360"
-version: "1.0.0"
+version: "1.0.1"
 name: "360dialog"
 description: "Official WhatsApp Business Solution Provider API offering direct WABA messaging and media."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.360dialog.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.360dialog.com/"

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: machinemail
+version: 1.0.0
+name: MachineMail
+description: Email inboxes for AI agents. Send, receive, and read email with a trust report on every message.
+vendor:
+  name: MachineMail
+  domains:
+  - machinemail.dev
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://machinemail.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://machinemail.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

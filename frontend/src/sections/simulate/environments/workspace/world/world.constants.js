@@ -283,6 +283,8 @@ export const WORLD_CARD_COPY = {
   head: ["", "Table", "Rows", "Columns", "Tools that use it"],
   noTable: "No table",
   noToolUsesIt: "No tool uses it",
+  // No tool of this version says which tables it uses.
+  notRecorded: "Not recorded",
   primaryKey: "Primary key",
   changesThis: (desc) =>
     [desc, "changes this table"].filter(Boolean).join(" · "),
@@ -319,7 +321,9 @@ export const TOOL_DRAWER_COPY = {
   removeNamed: (tool) => `Remove ${tool} from the world`,
   removeTitle: (name) => `Remove ${name}?`,
   removeContent:
-    "This asks the builder to remove the tool from the environment. It lands as a draft that you save as a new environment version, and the scenarios that call it are checked again.",
+    "The tool is removed in your unsaved changes until you save them as a new environment version. The scenarios that call it are checked again.",
+  edit: "Edit",
+  editNamed: (tool) => `Edit ${tool}`,
   removeConfirm: "Remove tool",
   arguments: "Arguments",
   returns: "Returns",

@@ -106,7 +106,7 @@ def test_environment_faults_are_reported_apart_from_agent_grades():
 def test_a_passed_receipt_whose_call_has_no_score_is_counted_but_not_scored():
     fields = outcome_fields(
         status="completed",
-        receipts=_tally({"passed": 3}, {"passed": 3}),
+        receipts=_tally({"no_score": 3}, {"no_score": 3}),
         calls=None,
     )
 
@@ -156,7 +156,7 @@ def test_a_summary_row_without_receipts_has_no_verdict_and_no_rate(status):
         # An ordinary error is a graded failure, unlike a proven environment fault.
         ({"passed": 1, "error": 1}, 0, {"passed": 1, "failed": 1}, {}),
         ({"passed": 1, "inconclusive": 1}, 0, {"passed": 1, "skipped": 1}, {}),
-        ({"no_score": 2}, 0, {"passed": 2}, {"passed": 2}),
+        ({"no_score": 2}, 0, {"no_score": 2}, {"no_score": 2}),
         ({"passed": 1, "failed": 1}, 0, {"passed": 1, "failed": 1}, {}),
     ],
 )
@@ -177,3 +177,344 @@ def test_the_analytics_and_runs_list_mappers_agree_on_a_run(
     )
 
     assert from_calls == from_receipts
+
+
+def test_receipt_outcome_with_evals_reflects_required_eval_verdicts():
+    from types import SimpleNamespace
+
+    from simulate.services.run_outcome import NO_SCORE, receipt_outcome_with_evals
+    from simulate.services.run_results_v3_scoring import (
+        EvalScoringSpec,
+        LiveEval,
+    )
+
+    req_spec = EvalScoringSpec("percentage", 0.7, False, {})
+    required_evals = {"req": LiveEval(SimpleNamespace(id="req"), req_spec)}
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={"req": {"status": "completed", "output": 0.4}},
+            required_evals=required_evals,
+        )
+        == "failed"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome=NO_SCORE,
+            call_status="completed",
+            eval_outputs={"req": {"status": "completed", "output": 0.2}},
+            required_evals=required_evals,
+        )
+        == "failed"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={
+                "req": {"status": "completed", "output": 0.9},
+                "opt": {"status": "completed", "output": "Failed"},
+            },
+            required_evals=required_evals,
+        )
+        == "passed"
+    )
+
+    for status_value in ("failed", "error", "skipped"):
+        assert (
+            receipt_outcome_with_evals(
+                outcome="passed",
+                call_status="completed",
+                eval_outputs={"req": {"status": status_value, "output": None}},
+                required_evals=required_evals,
+            )
+            == "skipped"
+        )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome=NO_SCORE,
+            call_status="completed",
+            eval_outputs={"req": {"status": "completed", "output": 0.9}},
+            required_evals=required_evals,
+            withheld=True,
+        )
+        == "skipped"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={"opt": {"status": "completed", "output": "Failed"}},
+            required_evals={},
+        )
+        == "passed"
+    )
+
+    assert (
+        receipt_outcome_with_evals(
+            outcome="passed",
+            call_status="completed",
+            eval_outputs={
+                "req": {
+                    "status": "completed",
+                    "output": 0.1,
+                    "subject": "worker:lookup",
+                }
+            },
+            required_evals=required_evals,
+        )
+        == "passed"
+    )
+
+
+@pytest.mark.django_db
+def test_run_summaries_and_executions_list_reflect_required_eval_failures(
+    settings, auth_client, organization, workspace
+):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessAttempt,
+        HostedHarnessExecution,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        Scenarios,
+        SimulateEvalConfig,
+    )
+    from simulate.services.harness_environment import run_summaries
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+    )
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    agent = _agent(organization, workspace, "Policy Agent")
+    environment = _environment(agent, 1)
+    execution = _execution(environment.run_test, 10)
+    job = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    scenario = Scenarios.objects.create(
+        name="Refund policy",
+        source="seed",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+    req_template = EvalTemplate.objects.create(
+        name="Required Policy",
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized="pass_fail",
+        config={"output": "Pass/Fail"},
+    )
+    opt_template = EvalTemplate.objects.create(
+        name="Optional Tone",
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized="pass_fail",
+        config={"output": "Pass/Fail"},
+    )
+    req_cfg = SimulateEvalConfig.objects.create(
+        name="Required Policy",
+        run_test=environment.run_test,
+        eval_template=req_template,
+        config={"required": True},
+        mapping={"conversation": "transcript"},
+    )
+    opt_cfg = SimulateEvalConfig.objects.create(
+        name="Optional Tone",
+        run_test=environment.run_test,
+        eval_template=opt_template,
+        config={"required": False},
+        mapping={"conversation": "transcript"},
+    )
+
+    eval_cases = [
+        ("case-pass", "Passed", "Failed"),
+        ("case-fail-1", "Failed", "Passed"),
+        ("case-fail-2", "Failed", "Passed"),
+    ]
+    for idx, (key, req_out, opt_out) in enumerate(eval_cases, start=1):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={"harness_outcome_status": "passed"},
+            eval_outputs={
+                str(req_cfg.id): {
+                    "status": "completed",
+                    "output_type": "Pass/Fail",
+                    "output": req_out,
+                },
+                str(opt_cfg.id): {
+                    "status": "completed",
+                    "output_type": "Pass/Fail",
+                    "output": opt_out,
+                },
+            },
+        )
+        reg = HostedHarnessScenario.objects.create(
+            job=job, scenario_key=key, number=idx
+        )
+        alloc = HostedHarnessExecution.objects.create(
+            job=job,
+            source_scenario=reg,
+            execution_key=key,
+            trial_index=1,
+            call_execution=call,
+        )
+        HostedHarnessReceipt.objects.create(
+            job=job,
+            attempt=attempt,
+            scenario=reg,
+            execution=alloc,
+            attempt_number=1,
+            digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            status="passed",
+            body={"status": "passed"},
+        )
+
+    summary = run_summaries([execution])[execution.id]
+    assert summary["graded_passed"] == 1
+    assert summary["graded_measured"] == 3
+    assert summary["outcome_passed"] == 1
+    assert summary["outcome_failed"] == 2
+    assert summary["outcome_status"] == "failed"
+    assert summary["pass_rate"] == 33
+    assert summary["scored"] == 3
+
+    listed_resp = auth_client.get(
+        f"/simulate/run-tests/{environment.run_test_id}/executions/",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert listed_resp.status_code == 200, listed_resp.content
+    [row] = listed_resp.json()["results"]
+    assert row["graded_passed"] == 1
+    assert row["graded_measured"] == 3
+    assert row["outcome_passed"] == 1
+    assert row["outcome_failed"] == 2
+    assert row["outcome_status"] == "failed"
+    assert row["pass_rate"] == 33
+    assert row["scored"] == 3
+
+
+@pytest.mark.django_db
+def test_receipt_outcome_counts_leaves_optional_only_runs_unchanged(
+    settings, organization, workspace
+):
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.utils import timezone
+
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessAttempt,
+        HostedHarnessExecution,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        Scenarios,
+        SimulateEvalConfig,
+    )
+    from simulate.services.run_outcome import receipt_outcome_counts
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+    )
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    agent = _agent(organization, workspace, "Optional Only Agent")
+    environment = _environment(agent, 1)
+    execution = _execution(environment.run_test, 10)
+    job = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    attempt = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=1,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    scenario = Scenarios.objects.create(
+        name="Optional tone check",
+        source="seed",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+    opt_template = EvalTemplate.objects.create(
+        name="Optional Tone Only",
+        organization=organization,
+        workspace=workspace,
+        output_type_normalized="pass_fail",
+        config={"output": "Pass/Fail"},
+    )
+    opt_cfg = SimulateEvalConfig.objects.create(
+        name="Optional Tone Only",
+        run_test=environment.run_test,
+        eval_template=opt_template,
+        config={"required": False},
+        mapping={"conversation": "transcript"},
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        call_metadata={"harness_outcome_status": "passed"},
+        eval_outputs={
+            str(opt_cfg.id): {
+                "status": "completed",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            }
+        },
+    )
+    reg = HostedHarnessScenario.objects.create(job=job, scenario_key="opt-1", number=1)
+    alloc = HostedHarnessExecution.objects.create(
+        job=job,
+        source_scenario=reg,
+        execution_key="opt-1",
+        trial_index=1,
+        call_execution=call,
+    )
+    HostedHarnessReceipt.objects.create(
+        job=job,
+        attempt=attempt,
+        scenario=reg,
+        execution=alloc,
+        attempt_number=1,
+        digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+        status="passed",
+        body={"status": "passed"},
+    )
+
+    tally = receipt_outcome_counts([job.pk], jobs=[job])[job.pk]
+    assert tally["by_status"] == {"passed": 1}
+    assert tally["no_score_by_status"] == {}

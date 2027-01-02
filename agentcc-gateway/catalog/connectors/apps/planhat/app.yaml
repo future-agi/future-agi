@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "planhat"
-version: "1.0.0"
+version: "1.0.1"
 name: "Planhat"
 description: "Customer platform unifying customer success portals, health metrics, and B2B revenue workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.planhat.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.planhat.com/"

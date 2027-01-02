@@ -4,7 +4,7 @@ import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import CurrentPlanButon from "./CurrentPlanButon";
-import { HubspotMeetingModalWrapper } from "./HubspotMeetingModalWrapper";
+import { ENTERPRISE_SALES_URL } from "src/sections/settings/PricingV3/salesPlan";
 
 const offers = [
   "Unlimited everything",
@@ -16,12 +16,7 @@ const offers = [
   "SLA guarantees (private slack channel)",
 ];
 
-const EnterPrisePricingCard = ({
-  currentPlan,
-  _redirect,
-  meetModalOpen,
-  setMeetModalOpen,
-}) => {
+const EnterPrisePricingCard = ({ currentPlan }) => {
   return (
     <Box
       flex={1}
@@ -52,8 +47,8 @@ const EnterPrisePricingCard = ({
             // @ts-ignore
             icon="solar:buildings-2-linear"
             sx={{
-              width: 24,
-              height: 24,
+              width: 22,
+              height: 22,
               color: "primary.contrastText",
             }}
           />
@@ -93,7 +88,7 @@ const EnterPrisePricingCard = ({
                   <SvgColor
                     // @ts-ignore
                     src="/icons/settings/pricing-list-enterprise.svg"
-                    sx={{ width: "20px", color: "status.success.fg" }}
+                    sx={{ width: "18px", color: "status.success.fg" }}
                   />
                 </Box>
                 <Typography
@@ -131,16 +126,15 @@ const EnterPrisePricingCard = ({
                 color: "text.primary",
               },
             }}
-            onClick={() => setMeetModalOpen(true)}
+            component="a"
+            href={ENTERPRISE_SALES_URL}
+            target="_blank"
+            rel="noopener noreferrer"
           >
             Let{"'"}s talk business →
           </Button>
         </Box>
       </Box>
-      <HubspotMeetingModalWrapper
-        open={meetModalOpen}
-        onClose={() => setMeetModalOpen(false)}
-      />
     </Box>
   );
 };
@@ -148,8 +142,5 @@ const EnterPrisePricingCard = ({
 export default EnterPrisePricingCard;
 
 EnterPrisePricingCard.propTypes = {
-  _redirect: PropTypes.func,
   currentPlan: PropTypes.bool,
-  meetModalOpen: PropTypes.bool,
-  setMeetModalOpen: PropTypes.func,
 };

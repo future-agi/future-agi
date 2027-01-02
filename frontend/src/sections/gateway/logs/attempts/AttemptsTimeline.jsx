@@ -1,8 +1,20 @@
 import React from "react";
 import PropTypes from "prop-types";
+import StatusBadge from "src/components/status-badge";
 import { Box, Chip, Stack, Typography } from "@mui/material";
-import { formatLatency, formatTokens } from "../../utils/formatters";
-import { formatLogCost } from "../logCost";
+import {
+  COST_PENDING,
+  EMPTY,
+  formatLatency,
+  formatTokens,
+} from "../../utils/formatters";
+import { callEndOf } from "../callEnd";
+import {
+  formatLogCost,
+  isAttemptBilled,
+  isAttemptCostOnRequest,
+  isAttemptCostPending,
+} from "../logCost";
 import {
   ATTEMPT_KINDS,
   ATTEMPT_OUTCOMES,
@@ -101,20 +113,36 @@ LatencyBar.propTypes = {
   maxLatency: PropTypes.number.isRequired,
 };
 
-function BillingMark({ attempt }) {
-  if (attempt.outcome === "skipped") {
-    return <Chip size="small" variant="outlined" label="Not sent" />;
-  }
-  return attempt.billable ? (
-    <Chip size="small" variant="outlined" color="success" label="Billed" />
-  ) : (
-    <Chip size="small" variant="outlined" label="Not billed" />
+function billingLabel(attempt, log) {
+  if (attempt.outcome === "skipped") return "Not sent";
+  if (isAttemptCostPending(attempt, log)) return COST_PENDING;
+  return isAttemptBilled(attempt, log, callEndOf(log))
+    ? "Billed"
+    : "Not billed";
+}
+
+function BillingMark({ attempt, log }) {
+  return (
+    <Typography component="span" typography="s2" color="text.secondary">
+      {billingLabel(attempt, log)}
+    </Typography>
   );
 }
 
-BillingMark.propTypes = { attempt: PropTypes.object.isRequired };
+// The outcome colours (success, error, warning) as status roles.
+const OUTCOME_ROLE = {
+  success: "success",
+  error: "danger",
+  warning: "warning",
+  info: "info",
+};
 
-function AttemptRow({ attempt, maxLatency }) {
+BillingMark.propTypes = {
+  attempt: PropTypes.object.isRequired,
+  log: PropTypes.object,
+};
+
+function AttemptRow({ attempt, log, maxLatency }) {
   const kind = text(attempt.kind);
   const outcome = text(attempt.outcome);
   const provider = text(attempt.provider);
@@ -133,11 +161,9 @@ function AttemptRow({ attempt, maxLatency }) {
       component="li"
       data-outcome={outcome}
       sx={{
-        p: 1.5,
-        border: 1,
+        py: 1,
+        borderBottom: 1,
         borderColor: "divider",
-        borderStyle: setAside ? "dashed" : "solid",
-        borderRadius: 1,
         opacity: setAside ? 0.75 : 1,
       }}
     >
@@ -149,7 +175,7 @@ function AttemptRow({ attempt, maxLatency }) {
           flexWrap="wrap"
           useFlexGap
         >
-          <Typography variant="caption" color="text.secondary">
+          <Typography typography="s3" color="text.secondary">
             #{attempt.index}
           </Typography>
           {kind && (
@@ -161,20 +187,23 @@ function AttemptRow({ attempt, maxLatency }) {
             />
           )}
           <Typography
-            variant="body2"
-            sx={{ fontFamily: GATEWAY_MONO, fontSize: "0.8rem", flex: 1 }}
+            typography="s1"
+            sx={{ fontFamily: GATEWAY_MONO, flex: 1 }}
           >
             {[provider, model].filter(Boolean).join(" / ") || "—"}
           </Typography>
           {outcome && (
-            <Chip
-              size="small"
-              variant="outlined"
+            <StatusBadge
+              role={
+                OUTCOME_ROLE[colorOf(ATTEMPT_OUTCOMES, outcome)] || "neutral"
+              }
+              variant="badge"
               label={labelOf(ATTEMPT_OUTCOMES, outcome)}
-              color={colorOf(ATTEMPT_OUTCOMES, outcome)}
+              size="sm"
+              dot={false}
             />
           )}
-          <BillingMark attempt={attempt} />
+          <BillingMark attempt={attempt} log={log} />
         </Stack>
 
         <Stack
@@ -185,11 +214,9 @@ function AttemptRow({ attempt, maxLatency }) {
           useFlexGap
         >
           {credential && (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={labelOf(CREDENTIAL_TYPES, credential)}
-            />
+            <Typography typography="s3" color="text.secondary">
+              {labelOf(CREDENTIAL_TYPES, credential)}
+            </Typography>
           )}
           {status > 0 && (
             <Typography variant="caption" color="text.secondary">
@@ -237,7 +264,10 @@ function AttemptRow({ attempt, maxLatency }) {
           <TokenSummary attempt={attempt} />
           {sent && (
             <Typography variant="caption" color="text.secondary">
-              Cost {formatLogCost(paidCostMicros(attempt) / MICROS_PER_USD)}
+              Cost{" "}
+              {isAttemptCostOnRequest(attempt, log)
+                ? EMPTY
+                : formatLogCost(paidCostMicros(attempt) / MICROS_PER_USD)}
             </Typography>
           )}
           {attempt.usage_estimated && (
@@ -253,10 +283,11 @@ function AttemptRow({ attempt, maxLatency }) {
 
 AttemptRow.propTypes = {
   attempt: PropTypes.object.isRequired,
+  log: PropTypes.object,
   maxLatency: PropTypes.number.isRequired,
 };
 
-export function AttemptsTimeline({ attempts }) {
+export function AttemptsTimeline({ attempts, log = null }) {
   if (!Array.isArray(attempts) || attempts.length === 0) return null;
 
   const ordered = [...attempts].sort((a, b) => count(a.index) - count(b.index));
@@ -282,6 +313,7 @@ export function AttemptsTimeline({ attempts }) {
           <AttemptRow
             key={attempt.attempt_id || attempt.index}
             attempt={attempt}
+            log={log}
             maxLatency={maxLatency}
           />
         ))}
@@ -292,6 +324,7 @@ export function AttemptsTimeline({ attempts }) {
 
 AttemptsTimeline.propTypes = {
   attempts: PropTypes.arrayOf(PropTypes.object),
+  log: PropTypes.object,
 };
 
 export default AttemptsTimeline;

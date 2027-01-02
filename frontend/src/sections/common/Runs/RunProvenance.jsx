@@ -208,8 +208,8 @@ function Rows({ rows }) {
             {r.note ? (
               <CustomTooltip show size="small" title={r.note}>
                 <Iconify
-                  icon="mdi:information-outline"
-                  width={14}
+                  icon="solar:info-circle-linear"
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
               </CustomTooltip>
@@ -366,8 +366,8 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                     title="Has side effects (changes a real system)"
                   >
                     <Iconify
-                      icon="mdi:alert-octagon-outline"
-                      width={13}
+                      icon="solar:danger-circle-linear"
+                      width={12}
                       sx={{ color: "warning.main" }}
                     />
                   </CustomTooltip>
@@ -444,7 +444,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                     <Button
                       size="small"
                       disabled
-                      sx={{ minWidth: 0, px: 0.5, height: 22 }}
+                      sx={{ minWidth: 0, px: 0.5 }}
                     >
                       Open
                     </Button>
@@ -658,7 +658,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
               size="small"
               label={version.text}
               variant="outlined"
-              sx={{ height: 20, typography: "s3" }}
+              sx={{ typography: "s3" }}
             />
           ) : null}
         </Stack>
@@ -704,10 +704,10 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mdi:restart" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={14} />}
                 onClick={rerun}
                 disabled={!runId}
-                sx={{ whiteSpace: "nowrap", flexShrink: 0, height: 28 }}
+                sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               >
                 {VOCAB.RERUN_WITH_CHANGES}
               </Button>
@@ -731,8 +731,8 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
             size="small"
             component={RouterLink}
             to={`/dashboard/observe/${traceProject}/llm-tracing`}
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
-            sx={{ height: 28, whiteSpace: "nowrap", flexShrink: 0 }}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
+            sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
           >
             Trace project
           </Button>
@@ -851,7 +851,6 @@ export default function RunProvenance({
               }
               label={c.text}
               sx={{
-                height: 22,
                 typography: "s3",
                 maxWidth: 200,
                 flexShrink: i === 0 ? 0 : 1,
@@ -868,7 +867,7 @@ export default function RunProvenance({
             onClick={open}
             label={`+${rest}`}
             aria-label={`${rest} more: open what this run used`}
-            sx={{ height: 22, typography: "s3", flexShrink: 0 }}
+            sx={{ typography: "s3", flexShrink: 0 }}
           />
         ) : null}
         {popover}

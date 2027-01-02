@@ -164,6 +164,12 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
 
   await test.step('UI: the eval result shows on the span in Observe', async () => {
     await page.goto(`/dashboard/observe/${projectId}/llm-tracing?selectedTab=spans`);
+    // This is the context's first page load: the app boots cold and the tab is
+    // a lazy chunk, shown as a "Loading…" status until it arrives. On a busy
+    // runner that alone can take most of 30 s, so wait for the tab's toolbar
+    // and for the loader to go before the span click gets its own 30 s.
+    await expect(page.getByRole('group', { name: 'Group traces by' })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('status', { name: 'Loading', exact: true })).toHaveCount(0, { timeout: 60_000 });
     await page.getByText('e2e.llm-call').first().click({ timeout: 30_000 });
     await page.getByRole('tab', { name: 'Evals' }).click();
     await expect(page.getByText(evalName)).toBeVisible({ timeout: 15_000 });

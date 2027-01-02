@@ -14,10 +14,13 @@ Comprehensive tests for workspace_management.py endpoints:
 """
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock
 
 import pytest
+from django.db import connection, connections
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -53,6 +56,13 @@ def admin_user(db, organization, workspace):
         organization=organization,
         organization_role=OrganizationRoles.ADMIN,
     )
+    OrganizationMembership.no_workspace_objects.create(
+        user=admin,
+        organization=organization,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
         user=admin,
@@ -71,6 +81,13 @@ def member_user(db, organization, workspace):
         name="Member User",
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
     )
     WorkspaceMembership.no_workspace_objects.create(
         workspace=workspace,
@@ -229,6 +246,99 @@ def _has_active_ws_row(target, workspace):
     return WorkspaceMembership._base_manager.filter(
         workspace=workspace, user=target, is_active=True, deleted=False
     ).exists()
+
+
+def _active_org_member(organization, email):
+    member = User.objects.create_user(
+        email=email,
+        password="orgmemberpassword123",
+        name="Org Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    return member
+
+
+def _add_viewer_seat(member, workspace, deleted=False):
+    return WorkspaceMembership._base_manager.create(
+        workspace=workspace,
+        user=member,
+        role=OrganizationRoles.WORKSPACE_VIEWER,
+        level=Level.WORKSPACE_VIEWER,
+        is_active=not deleted,
+        deleted=deleted,
+        deleted_at=datetime.now(UTC) if deleted else None,
+    )
+
+
+def _seat_values(member, workspace):
+    """Every seat row the member has in the workspace, removed ones included."""
+    return list(
+        WorkspaceMembership._base_manager.filter(
+            workspace=workspace, user=member
+        ).values("id", "role", "level", "is_active", "deleted", "invited_by_id")
+    )
+
+
+def _selects_naming(queries, model, account, *, lock):
+    """Positions of the captured SELECTs on ``model``'s own table that name
+    ``account``, with the row lock clause ``lock`` or, for None, without one."""
+    prefix = f'SELECT "{model._meta.db_table}".'
+    positions = []
+    for i, query in enumerate(queries.captured_queries):
+        sql = query["sql"]
+        names_account = account.pk.hex in sql.replace("-", "")
+        has_lock = "UPDATE" not in sql if lock is None else lock in sql
+        if sql.startswith(prefix) and names_account and has_lock:
+            positions.append(i)
+    return positions
+
+
+def _change_before_the_locks(monkeypatch, change):
+    """Run ``change`` after the invite's first checks and just before its row
+    locks, as a change that commits in between does."""
+    import accounts.views.workspace_management as wm
+
+    lock_rows = wm.lock_accounts_memberships_and_seats
+
+    def lock_after_change(*args, **kwargs):
+        change()
+        return lock_rows(*args, **kwargs)
+
+    monkeypatch.setattr(wm, "lock_accounts_memberships_and_seats", lock_after_change)
+
+
+def _deactivate_on_another_connection(account, source):
+    """Deactivate ``account`` in a thread, which commits on its own connection.
+
+    A row lock the request still holds makes this fail instead of waiting."""
+
+    def deactivate():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '5s'")
+            assert account.deactivate_account(source)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(deactivate).result()
+
+
+@pytest.fixture
+def invite_mail(monkeypatch):
+    import accounts.views.workspace_management as wm
+
+    mail = Mock()
+    monkeypatch.setattr(wm, "email_helper", mail)
+    return mail
 
 
 @pytest.fixture
@@ -951,6 +1061,426 @@ class TestWorkspaceInviteAPIView:
         )
         assert row.is_active is True
         assert row.level == Level.MEMBER
+
+    def test_workspace_admin_cannot_invite_a_new_user_as_workspace_admin(
+        self, ws_admin_client, organization, workspace, invite_mail
+    ):
+        """Only organization owners and admins give the Workspace Admin role."""
+        email = "newwsadmin@futureagi.com"
+
+        response = _workspace_invite(
+            ws_admin_client, email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert not User.objects.filter(email__iexact=email).exists()
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email__iexact=email
+        ).exists()
+        invite_mail.assert_not_called()
+
+    @pytest.mark.parametrize("seat", ["none", "active", "removed"])
+    def test_workspace_admin_cannot_make_a_member_workspace_admin(
+        self, seat, ws_admin_client, organization, workspace
+    ):
+        """The member's seat, or the lack of one, stays as it was."""
+        member = _active_org_member(organization, "raisemember@futureagi.com")
+        if seat != "none":
+            _add_viewer_seat(member, workspace, deleted=seat == "removed")
+        before = _seat_values(member, workspace)
+
+        response = _workspace_invite(
+            ws_admin_client,
+            member.email,
+            workspace,
+            OrganizationRoles.WORKSPACE_ADMIN,
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert _seat_values(member, workspace) == before
+
+    @pytest.mark.parametrize("client_fixture", ["auth_client", "admin_client"])
+    def test_org_owner_and_admin_invite_a_new_user_as_workspace_admin(
+        self, client_fixture, request, organization, workspace, invite_mail
+    ):
+        client = request.getfixturevalue(client_fixture)
+        client.set_workspace(workspace)
+        email = "orginvitedwsadmin@futureagi.com"
+
+        response = _workspace_invite(
+            client, email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        invitee = User.objects.get(email=email)
+        seat = WorkspaceMembership._base_manager.get(workspace=workspace, user=invitee)
+        assert seat.role == OrganizationRoles.WORKSPACE_ADMIN
+        assert seat.level_or_legacy == Level.WORKSPACE_ADMIN
+        invite = OrganizationInvite.objects.get(
+            organization=organization, target_email=email, status=InviteStatus.PENDING
+        )
+        assert invite.workspace_access == [
+            {"workspace_id": str(workspace.id), "level": Level.WORKSPACE_ADMIN}
+        ]
+        invite_mail.assert_called_once()
+
+    @pytest.mark.parametrize("client_fixture", ["auth_client", "admin_client"])
+    def test_org_owner_and_admin_make_a_member_workspace_admin(
+        self, client_fixture, request, organization, workspace
+    ):
+        client = request.getfixturevalue(client_fixture)
+        client.set_workspace(workspace)
+        member = _active_org_member(organization, "raisedbyorg@futureagi.com")
+        seat = _add_viewer_seat(member, workspace)
+
+        response = _workspace_invite(
+            client, member.email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        seat = WorkspaceMembership._base_manager.get(pk=seat.pk)
+        assert seat.role == OrganizationRoles.WORKSPACE_ADMIN
+        assert seat.level == Level.WORKSPACE_ADMIN
+
+    def test_org_role_is_read_again_before_giving_workspace_admin(
+        self, admin_client, admin_user, organization, workspace, monkeypatch
+    ):
+        """An org Admin made a Member while the request runs gives no seat."""
+        admin_client.set_workspace(workspace)
+        member = _active_org_member(organization, "rolereadagain@futureagi.com")
+        _add_viewer_seat(member, workspace)
+        before = _seat_values(member, workspace)
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: OrganizationMembership.no_workspace_objects.filter(
+                user=admin_user, organization=organization
+            ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER),
+        )
+
+        response = _workspace_invite(
+            admin_client, member.email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert _seat_values(member, workspace) == before
+
+    def test_org_role_is_read_again_before_inviting_a_new_user_as_workspace_admin(
+        self,
+        admin_client,
+        admin_user,
+        organization,
+        workspace,
+        monkeypatch,
+        invite_mail,
+    ):
+        """The same role change leaves no account, invite or email behind."""
+        admin_client.set_workspace(workspace)
+        email = "rolereadagainnew@futureagi.com"
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: OrganizationMembership.no_workspace_objects.filter(
+                user=admin_user, organization=organization
+            ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER),
+        )
+
+        response = _workspace_invite(
+            admin_client, email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert not User.objects.filter(email__iexact=email).exists()
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email__iexact=email
+        ).exists()
+        invite_mail.assert_not_called()
+
+    def test_account_org_role_is_read_again_before_giving_workspace_admin(
+        self, admin_client, admin_user, organization, workspace, monkeypatch
+    ):
+        """An Admin with no membership row holds the role on the account."""
+        OrganizationMembership._base_manager.filter(
+            user=admin_user, organization=organization
+        ).delete()
+        admin_client.set_workspace(workspace)
+        member = _active_org_member(organization, "accountrole@futureagi.com")
+        _add_viewer_seat(member, workspace)
+        before = _seat_values(member, workspace)
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: User.objects.filter(pk=admin_user.pk).update(
+                organization_role=OrganizationRoles.MEMBER
+            ),
+        )
+
+        response = _workspace_invite(
+            admin_client, member.email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert get_error_message("WS_ROLE_ASSIGN_FORBIDDEN") in str(response.json())
+        assert _seat_values(member, workspace) == before
+
+    @pytest.mark.parametrize("invitee", ["member", "elsewhere", "new"])
+    def test_workspace_admin_grant_locks_the_caller_before_reading_their_role(
+        self,
+        invitee,
+        admin_client,
+        admin_user,
+        organization,
+        workspace,
+        invite_mail,
+    ):
+        """The caller's account and membership rows are locked, in that order,
+        then the role is read, then the first seat is written."""
+        admin_client.set_workspace(workspace)
+        email = f"lockedcaller-{invitee}@futureagi.com"
+        account = None
+        if invitee == "member":
+            account = _active_org_member(organization, email)
+            _add_viewer_seat(account, workspace)
+        elif invitee == "elsewhere":
+            account = _active_org_member(
+                Organization.objects.create(name="Elsewhere Org"), email
+            )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = _workspace_invite(
+                admin_client, email, workspace, OrganizationRoles.WORKSPACE_ADMIN
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        sql = [query["sql"] for query in queries.captured_queries]
+        account_locks = _selects_naming(
+            queries, User, admin_user, lock="FOR NO KEY UPDATE"
+        )
+        membership_locks = _selects_naming(
+            queries, OrganizationMembership, admin_user, lock="FOR UPDATE"
+        )
+        assert account_locks, sql
+        assert membership_locks, sql
+        role_reads = [
+            i
+            for i in _selects_naming(
+                queries, OrganizationMembership, admin_user, lock=None
+            )
+            if i > membership_locks[0]
+        ]
+        seat_table = f'"{WorkspaceMembership._meta.db_table}"'
+        write_prefixes = (f"INSERT INTO {seat_table}", f"UPDATE {seat_table}")
+        seat_writes = [
+            i for i, text in enumerate(sql) if text.startswith(write_prefixes)
+        ]
+        assert role_reads, sql
+        assert seat_writes, sql
+        assert (
+            account_locks[0] < membership_locks[0] < role_reads[0] < seat_writes[0]
+        ), sql
+        if account is not None:
+            # One ordered statement takes both accounts, so two callers who
+            # invite each other cannot wait on each other's rows.
+            assert account.pk.hex in sql[account_locks[0]].replace("-", ""), sql
+
+    @pytest.mark.django_db(transaction=True)
+    def test_invite_gives_a_seat_without_a_surrounding_transaction(
+        self, auth_client, organization, workspace
+    ):
+        """The account locks are taken in a transaction the view opens itself."""
+        member = _active_org_member(organization, "autocommit@futureagi.com")
+
+        response = _workspace_invite(
+            auth_client, member.email, workspace, OrganizationRoles.WORKSPACE_MEMBER
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _has_active_ws_row(member, workspace)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deactivated_account_is_refused_without_a_surrounding_transaction(
+        self, auth_client, organization, workspace
+    ):
+        member = _active_org_member(organization, "autocommitoff@futureagi.com")
+        assert member.deactivate_account(organization.pk)
+
+        response = _workspace_invite(
+            auth_client, member.email, workspace, OrganizationRoles.WORKSPACE_MEMBER
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        assert _seat_values(member, workspace) == []
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("seat", ["none", "active", "removed"])
+    def test_account_is_read_again_under_the_locks(
+        self, seat, auth_client, organization, workspace, monkeypatch
+    ):
+        """A member deactivated while the request runs gets no seat, and nor
+        does anyone else in the same request. The deactivation commits on
+        another connection, so the first check must have released its locks."""
+        member = _active_org_member(
+            organization, f"accountreadagain-{seat}@futureagi.com"
+        )
+        other = _active_org_member(organization, f"samerequest-{seat}@futureagi.com")
+        if seat != "none":
+            _add_viewer_seat(member, workspace, deleted=seat == "removed")
+        before = _seat_values(member, workspace)
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(member, organization.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [other.email, member.email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        member.refresh_from_db()
+        assert member.is_deactivated
+        assert _seat_values(member, workspace) == before
+        assert _seat_values(other, workspace) == []
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        "role",
+        [OrganizationRoles.WORKSPACE_MEMBER, OrganizationRoles.WORKSPACE_ADMIN],
+    )
+    @pytest.mark.parametrize("invitee", ["member", "new"])
+    def test_account_elsewhere_is_read_again_under_the_locks(
+        self,
+        invitee,
+        role,
+        auth_client,
+        organization,
+        workspace,
+        monkeypatch,
+        invite_mail,
+    ):
+        """An account of another organization deactivated while the request runs
+        refuses the whole request: the address ahead of it gets nothing too."""
+        tag = uuid.uuid4().hex[:8]
+        first_email = f"aheadofit-{tag}@futureagi.com"
+        member = None
+        if invitee == "member":
+            member = _active_org_member(organization, first_email)
+        home = Organization.objects.create(name="Elsewhere Org")
+        elsewhere = _active_org_member(home, f"elsewhere-{tag}@futureagi.com")
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(elsewhere, home.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [first_email, elsewhere.email],
+                "role": role,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        elsewhere.refresh_from_db()
+        assert elsewhere.is_deactivated
+        assert not OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).exists()
+        assert not OrganizationMembership._base_manager.filter(
+            organization=organization, user=elsewhere
+        ).exists()
+        assert _seat_values(elsewhere, workspace) == []
+        if member is None:
+            assert not User.objects.filter(email__iexact=first_email).exists()
+        else:
+            assert _seat_values(member, workspace) == []
+        invite_mail.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_accounts_differing_in_letter_case_are_all_read_again(
+        self, auth_client, organization, workspace, monkeypatch
+    ):
+        """The submitted spelling is one account and its lowercase another. The
+        second, deactivated while the request runs, refuses the request too."""
+        tag = uuid.uuid4().hex[:8]
+        member = _active_org_member(organization, f"aheadofit-{tag}@futureagi.com")
+        home = Organization.objects.create(name="Elsewhere Org")
+        submitted = _active_org_member(home, f"Elsewhere-{tag}@futureagi.com")
+        lowercase = _active_org_member(home, submitted.email.lower())
+        assert submitted.email != lowercase.email
+        _change_before_the_locks(
+            monkeypatch,
+            lambda: _deactivate_on_another_connection(lowercase, home.pk),
+        )
+
+        response = auth_client.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [member.email, submitted.email],
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "workspace_ids": [str(workspace.id)],
+                "select_all": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert get_error_message("CANNOT_INVITE_ADDRESS") in str(response.json())
+        assert not OrganizationInvite._base_manager.filter(
+            organization=organization
+        ).exists()
+        assert _seat_values(member, workspace) == []
+
+    def test_accounts_here_and_elsewhere_are_locked_in_one_ordered_statement(
+        self, auth_client, organization, workspace
+    ):
+        """Every invited account row is locked in primary-key order, ahead of
+        the membership rows."""
+        member = _active_org_member(organization, "lockedhere@futureagi.com")
+        elsewhere = _active_org_member(
+            Organization.objects.create(name="Elsewhere Org"),
+            "lockedelsewhere@futureagi.com",
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [elsewhere.email, member.email],
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "workspace_ids": [str(workspace.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        sql = [query["sql"] for query in queries.captured_queries]
+        member_locks = _selects_naming(queries, User, member, lock="FOR NO KEY UPDATE")
+        elsewhere_locks = _selects_naming(
+            queries, User, elsewhere, lock="FOR NO KEY UPDATE"
+        )
+        membership_locks = _selects_naming(
+            queries, OrganizationMembership, member, lock="FOR UPDATE"
+        )
+        assert member_locks, sql
+        assert elsewhere_locks, sql
+        assert membership_locks, sql
+        assert member_locks[0] == elsewhere_locks[0] < membership_locks[0], sql
+        assert f'ORDER BY "{User._meta.db_table}"."id"' in sql[member_locks[0]], sql
 
 
 # =============================================================================
@@ -1863,10 +2393,11 @@ class TestUserRoleUpdateSetsLevel:
             User.objects.get(id=target.id).organization_role == OrganizationRoles.MEMBER
         )
 
-    def test_legacy_account_promotion_records_org_level(
+    def test_fk_only_target_without_membership_is_refused(
         self, auth_client, organization, second_workspace
     ):
-        # An account with no membership row, read from the legacy user fields.
+        # An account linked only by User.organization with no membership row
+        # must not be granted an active membership via role update.
         target = User.objects.create_user(
             email="legacy-target@futureagi.com",
             password="memberpassword123",
@@ -1879,11 +2410,13 @@ class TestUserRoleUpdateSetsLevel:
             auth_client, target, OrganizationRoles.ADMIN, second_workspace
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        assert _org_level(target, organization) == Level.ADMIN
-        assert _ws_membership(target, second_workspace).level == Level.WORKSPACE_ADMIN
-        refreshed = User.objects.get(id=target.id)
-        assert refreshed.get_membership_level(organization) == Level.ADMIN
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not OrganizationMembership.all_objects.filter(
+            user=target, organization=organization
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=target, workspace=second_workspace
+        ).exists()
 
     @pytest.mark.parametrize("target_org_level", [Level.ADMIN, Level.OWNER])
     def test_org_demotion_leaves_no_workspace_admin_row_in_any_workspace(
@@ -2325,15 +2858,15 @@ class TestUserRoleUpdateSetsLevel:
         )
         assert response.status_code == status.HTTP_200_OK
 
-        # Current cancel behaviour for an account active elsewhere: the org
-        # row is soft-deleted and the workspace rows are left in place,
-        # inactive. A separate change will tighten the cancel path; until
-        # then, the rows this endpoint wrote must not be active.
+        # For an account active elsewhere that is not a member here, cancel
+        # soft-deletes the org row and this organization's workspace rows,
+        # including the one this endpoint wrote. Its rows in the other
+        # organization are kept.
         assert not OrganizationMembership._base_manager.filter(
             user=target, organization=organization, deleted=False
         ).exists()
         remaining = _ws_membership(target, second_workspace)
-        assert remaining.deleted is False
+        assert remaining.deleted is True
         assert remaining.is_active is False
         assert not WorkspaceMembership._base_manager.filter(
             user=target, workspace__organization=organization, is_active=True
@@ -3464,3 +3997,193 @@ class TestManageTeamViewDelete:
             user=member_user, workspace=workspace
         )
         assert ws_membership.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestShownWorkspaceName:
+    """A rename in the page changes only display_name: mails and messages use
+    it, and a row without one keeps its stored name."""
+
+    @pytest.fixture(params=["Research", ""], ids=["renamed", "no-display-name"])
+    def shown(self, request, workspace):
+        Workspace.objects.filter(pk=workspace.pk).update(display_name=request.param)
+        # The signed-in client works in this same object.
+        workspace.display_name = request.param
+        return request.param or workspace.name
+
+    @pytest.fixture
+    def mails(self, monkeypatch):
+        import accounts.views.workspace_management as wm
+
+        sent = []
+        monkeypatch.setattr(
+            wm,
+            "email_helper",
+            lambda subject, template, context, to: sent.append(
+                (subject, context["workspace_name"])
+            ),
+        )
+        return sent
+
+    def test_workspace_invitation(self, auth_client, workspace, shown, mails):
+        response = _workspace_invite(
+            auth_client,
+            "shownname@futureagi.com",
+            workspace,
+            OrganizationRoles.WORKSPACE_MEMBER,
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert [name for _subject, name in mails] == [shown]
+
+    def test_resent_invitation(
+        self, auth_client, organization, inactive_user, shown, mails
+    ):
+        OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.MEMBER,
+            status=InviteStatus.PENDING,
+        )
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert mails == [
+            (
+                f"You are invited to join {organization.name} - {shown} - Future AGI",
+                shown,
+            )
+        ]
+
+    def test_onboarding_invitation(self, auth_client, workspace, shown, mails):
+        response = auth_client.post(
+            "/accounts/team/users/",
+            {
+                "members": [
+                    {
+                        "email": "shownteam@futureagi.com",
+                        "name": "Shown Team",
+                        "organization_role": OrganizationRoles.MEMBER,
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        assert [name for _subject, name in mails] == [shown]
+
+    def test_removed_from_the_current_workspace(
+        self, auth_client, member_user, organization, shown
+    ):
+        kept = Workspace.objects.create(name="Kept", organization=organization)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=kept
+        )
+        response = auth_client.post(
+            "/accounts/user/delete/", {"user_id": str(member_user.id)}, format="json"
+        )
+        assert response.json()["result"]["message"] == (
+            f"User removed from workspace '{shown}' successfully"
+        )
+
+    @pytest.mark.parametrize("invited", [False, True], ids=["member", "invited"])
+    def test_removed_from_one_workspace(
+        self, auth_client, member_user, organization, workspace, shown, invited
+    ):
+        kept = Workspace.objects.create(name="Kept", organization=organization)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=kept
+        )
+        if invited:
+            member_user.organization = Organization.objects.create(name="Home")
+            member_user.save()
+        url = f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"
+        noun = "Invited member" if invited else "Member"
+
+        removed = auth_client.delete(url)
+        again = auth_client.delete(url)
+
+        assert removed.json()["result"]["message"] == (
+            f"{noun} removed from workspace '{shown}' successfully."
+        )
+        assert again.status_code == status.HTTP_400_BAD_REQUEST
+        assert again.json()["result"] == f"{noun} is not part of workspace '{shown}'"
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOnboardingFindsTheWorkspace:
+    """POST /accounts/team/users/ with a workspace name updates the workspace
+    of that name and creates one only when there is none."""
+
+    @pytest.fixture
+    def beta(self, organization, user):
+        return Workspace.objects.create(name="Beta", organization=organization)
+
+    def _post(self, client, **workspace):
+        response = client.post(
+            "/accounts/team/users/", {"workspace": workspace}, format="json"
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        return response.json()["result"]["workspace"]
+
+    @pytest.mark.parametrize("name", ["Research", "Beta"], ids=["shown", "stored"])
+    def test_renamed_workspace_is_found_and_keeps_its_name(
+        self, auth_client, organization, beta, name
+    ):
+        Workspace.objects.filter(pk=beta.pk).update(display_name="Research")
+        count = Workspace.objects.filter(organization=organization).count()
+
+        found = self._post(auth_client, name=name)
+
+        assert found == {
+            "id": str(beta.id),
+            "name": "Beta",
+            "display_name": "Research",
+        }
+        assert Workspace.objects.filter(organization=organization).count() == count
+        # A display name in the request still renames it.
+        assert (
+            self._post(auth_client, name=name, display_name="Lab")["display_name"]
+            == "Lab"
+        )
+
+    def test_row_without_a_display_name_is_found(self, auth_client, beta):
+        Workspace.objects.filter(pk=beta.pk).update(display_name="")
+        assert self._post(auth_client, name="Beta")["id"] == str(beta.id)
+
+    @pytest.mark.parametrize("name", ["Research", "Beta"], ids=["shown", "stored"])
+    def test_found_workspace_keeps_its_description(self, auth_client, beta, name):
+        """Only a description in the request replaces the stored one."""
+        Workspace.objects.filter(pk=beta.pk).update(
+            display_name="Research", description="Kept"
+        )
+        self._post(auth_client, name=name)
+        beta.refresh_from_db()
+        assert beta.description == "Kept"
+
+        self._post(auth_client, name=name, description="New")
+        beta.refresh_from_db()
+        assert beta.description == "New"
+
+        self._post(auth_client, name=name, description="")
+        beta.refresh_from_db()
+        assert beta.description == ""
+
+    def test_stored_name_is_found_before_a_shown_one(
+        self, auth_client, organization, beta
+    ):
+        """A request that found a workspace before renames counted still does."""
+        Workspace.objects.filter(pk=beta.pk).update(display_name="Research")
+        Workspace.objects.create(
+            name="Other", display_name="Beta", organization=organization
+        )
+        assert self._post(auth_client, name="Beta")["id"] == str(beta.id)
+
+    def test_unknown_name_creates_a_workspace(self, auth_client, organization, beta):
+        created = self._post(auth_client, name="Gamma")
+        assert created["id"] != str(beta.id)
+        assert (created["name"], created["display_name"]) == ("Gamma", "Gamma")

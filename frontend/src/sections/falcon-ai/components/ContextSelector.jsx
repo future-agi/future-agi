@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PropTypes from "prop-types";
 import ButtonBase from "@mui/material/ButtonBase";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -26,11 +27,14 @@ const CONTEXT_OPTIONS = [
   { value: "prompts", label: "Prompts", icon: "solar:notes-linear" },
 ];
 
-export default function ContextSelector() {
+// The pick belongs to the chat it sits in: `store` is that chat's own store.
+export default function ContextSelector({
+  store: useChatStore = useFalconStore,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
 
-  const selectedContext = useFalconStore((s) => s.selectedContext);
-  const setSelectedContext = useFalconStore((s) => s.setSelectedContext);
+  const selectedContext = useChatStore((s) => s.selectedContext);
+  const setSelectedContext = useChatStore((s) => s.setSelectedContext);
 
   const open = Boolean(anchorEl);
   const current =
@@ -69,12 +73,12 @@ export default function ContextSelector() {
       >
         <Iconify
           icon={current.icon}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: "text.secondary",
             lineHeight: 1,
@@ -85,7 +89,7 @@ export default function ContextSelector() {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", ml: -0.25 }}
         />
       </ButtonBase>
@@ -125,18 +129,18 @@ export default function ContextSelector() {
             <ListItemIcon sx={{ minWidth: 28 }}>
               <Iconify
                 icon={option.icon}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </ListItemIcon>
             <ListItemText
               primary={option.label}
-              primaryTypographyProps={{ fontSize: 12 }}
+              primaryTypographyProps={{ fontSize: 11 }}
             />
             {selectedContext === option.value && (
               <Iconify
                 icon="solar:check-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main", ml: 1 }}
               />
             )}
@@ -146,3 +150,7 @@ export default function ContextSelector() {
     </>
   );
 }
+
+ContextSelector.propTypes = {
+  store: PropTypes.func,
+};

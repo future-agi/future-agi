@@ -11,6 +11,10 @@ from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.run_prompt import PromptVersion, RunPrompter
+from model_hub.services.dataset_config_copy import (
+    active_file_import_refusal,
+    copy_dataset_config,
+)
 from model_hub.services.derived_variable_service import (
     cleanup_derived_variables_for_column,
 )
@@ -28,14 +32,13 @@ class ServiceError:
 def _check_resource_limit(organization, workspace, api_call_type, config=None):
     """Check resource limits. Returns True if allowed, False if limit reached."""
     try:
-        from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+        from tfc.constants.api_calls import APICallStatusChoices
 
         try:
-            from ee.usage.utils import log_and_deduct_cost_for_resource_request
+            from ee.usage.utils.usage_entries import (
+                log_and_deduct_cost_for_resource_request,
+            )
         except ImportError:
-            log_and_deduct_cost_for_resource_request = None
-
-        if log_and_deduct_cost_for_resource_request is None:
             return True
 
         call_log = log_and_deduct_cost_for_resource_request(
@@ -622,6 +625,10 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
     except Dataset.DoesNotExist:
         return ServiceError(f"Dataset {source_dataset_id} not found.", "NOT_FOUND")
 
+    refusal = active_file_import_refusal(source)
+    if refusal is not None:
+        return ServiceError(refusal.data["message"], "CONFLICT")
+
     # Resource limit checks
     if not _check_resource_limit(organization, workspace, "dataset_add"):
         return ServiceError("Dataset creation limit reached.", "RESOURCE_LIMIT")
@@ -653,7 +660,7 @@ def clone_dataset(*, source_dataset_id, new_name, organization, workspace, user)
         organization=organization,
         workspace=workspace,
         model_type=source.model_type,
-        dataset_config=source.dataset_config,
+        dataset_config=copy_dataset_config(source.dataset_config),
         user=user,
     )
 
@@ -780,7 +787,7 @@ def delete_datasets(*, dataset_ids, organization):
         organization=organization,
     )
 
-    found_ids = set(str(d) for d in datasets.values_list("id", flat=True))
+    found_ids = {str(d) for d in datasets.values_list("id", flat=True)}
     missing_ids = [did for did in dataset_ids if did not in found_ids]
     if missing_ids:
         return ServiceError(
@@ -903,6 +910,10 @@ def duplicate_dataset(*, dataset_id, name, row_ids, organization, workspace, use
 
     if not name or not name.strip():
         return ServiceError("Dataset name is required.", "VALIDATION_ERROR")
+
+    refusal = active_file_import_refusal(source_dataset)
+    if refusal is not None:
+        return ServiceError(refusal.data["message"], "CONFLICT")
 
     # Dataset creation limit
     if not _check_resource_limit(organization, workspace, "dataset_add"):
@@ -1437,9 +1448,12 @@ def create_dataset_from_file(
 
     # Upload to Minio
     file_obj.seek(0)
-    from model_hub.views.datasets.create.file_upload import upload_file_to_minio
+    from model_hub.views.datasets.create.file_upload import (
+        dataset_file_key,
+        upload_file_to_minio,
+    )
 
-    file_key = f"datasets/{organization.id}/{uuid.uuid4()}/{file_name}"
+    file_key = dataset_file_key(organization.id, file_name)
     file_url = upload_file_to_minio(file_obj, file_key, org_id=str(organization.id))
 
     # Create dataset
@@ -1464,9 +1478,27 @@ def create_dataset_from_file(
     )
 
     # Start background processing
+    from model_hub.services.file_import_state import (
+        IMPORT_DISPATCH_ERROR_MESSAGE,
+        mark_file_import_failed,
+        record_file_import_workflow_id,
+    )
     from model_hub.views.datasets.create.file_upload import process_dataset_from_file
 
-    process_dataset_from_file.delay(str(dataset.id), file_url, file_name)
+    try:
+        task_result = process_dataset_from_file.delay(
+            str(dataset.id), file_url, file_name
+        )
+    except Exception:
+        mark_file_import_failed(
+            dataset.id,
+            error_message=IMPORT_DISPATCH_ERROR_MESSAGE,
+            expected_attempt_id=None,
+            require_unset_workflow_id=True,
+            only_if_active=True,
+        )
+        raise
+    record_file_import_workflow_id(dataset.id, getattr(task_result, "id", None))
 
     return {
         "dataset_id": str(dataset.id),
@@ -1552,10 +1584,18 @@ def create_dataset_from_huggingface(
     # Get dataset info from HuggingFace
     import requests
 
-    from tfc.settings.settings import HUGGINGFACE_API_TOKEN
+    from model_hub.services.huggingface_access import (
+        HubAccessTokenNeeded,
+        hub_headers,
+        needs_access_token,
+        organization_hub_token,
+    )
 
+    hf_token = None
     try:
-        headers = {"Authorization": f"Bearer {HUGGINGFACE_API_TOKEN}"}
+        # The organization's own saved Hugging Face key, or no token.
+        hf_token = organization_hub_token(organization.id)
+        headers = hub_headers(hf_token)
         api_url = (
             f"https://datasets-server.huggingface.co/size?dataset={hf_dataset_name}"
         )
@@ -1573,6 +1613,8 @@ def create_dataset_from_huggingface(
             )
         rows_in_dataset = num_rows if num_rows else int(split_info.get("num_rows", 0))
     except requests.exceptions.HTTPError as e:
+        if needs_access_token(e, hf_token):
+            return ServiceError(str(HubAccessTokenNeeded()), "VALIDATION_ERROR")
         if e.response and e.response.status_code == 501:
             return ServiceError(
                 "Dataset contains arbitrary code and cannot be loaded.",
@@ -1597,6 +1639,8 @@ def create_dataset_from_huggingface(
             return ServiceError(
                 "Failed to preview dataset from HuggingFace.", "VALIDATION_ERROR"
             )
+    except HubAccessTokenNeeded as e:
+        return ServiceError(str(e), "VALIDATION_ERROR")
     except Exception as e:
         return ServiceError(
             f"Failed to preview dataset from HuggingFace: {e}", "VALIDATION_ERROR"

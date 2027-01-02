@@ -1,5 +1,7 @@
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
+from agent_playground.models.choices import GraphVersionStatus
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.graph_version import (
@@ -7,6 +9,21 @@ from agent_playground.serializers.graph_version import (
     GraphVersionListSerializer,
     prefetch_version_detail,
 )
+from tfc.temporal.agent_playground.types import (
+    MAX_CONCURRENT_NODES_ERROR,
+    MAX_CONCURRENT_NODES_LIMIT,
+    MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+)
+
+
+def max_concurrent_nodes_error_message(errors) -> str:
+    """Message for a refused ``max_concurrent_nodes`` value in ``errors``."""
+    codes = {
+        getattr(detail, "code", None) for detail in errors.get("max_concurrent_nodes")
+    }
+    if "max_value" in codes:
+        return MAX_CONCURRENT_NODES_TOO_LARGE_ERROR
+    return MAX_CONCURRENT_NODES_ERROR
 
 
 class UserBriefSerializer(serializers.Serializer):
@@ -17,13 +34,34 @@ class UserBriefSerializer(serializers.Serializer):
     email = serializers.EmailField(read_only=True)
 
 
-def _get_latest_version(graph):
-    """Get the latest version (highest version_number) for a graph."""
-    return (
-        GraphVersion.no_workspace_objects.filter(graph=graph)
-        .order_by("-version_number")
-        .first()
+def _get_active_version(graph):
+    """Get the version that runs when the graph runs, or None."""
+    return GraphVersion.no_workspace_objects.filter(
+        graph=graph, status=GraphVersionStatus.ACTIVE
+    ).first()
+
+
+def _get_current_version(graph):
+    """Get the version to open for a graph: the active one, or the draft on top of it.
+
+    Activating a version is the last write to its row, so ``updated_at`` of the
+    active version is the time it was activated or restored. A draft created
+    after that is unsaved work and opens first. Any other version, with a higher
+    number or not, was left behind when the active one was restored. A graph
+    with no active version opens its latest version.
+    """
+    versions = GraphVersion.no_workspace_objects.filter(graph=graph).order_by(
+        "-version_number"
     )
+    active = _get_active_version(graph)
+    if active is None:
+        return versions.first()
+    draft = versions.filter(
+        status=GraphVersionStatus.DRAFT,
+        version_number__gt=active.version_number,
+        created_at__gt=active.updated_at,
+    ).first()
+    return draft or active
 
 
 class GraphListSerializer(serializers.ModelSerializer):
@@ -52,6 +90,7 @@ class GraphListSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "created_by",
@@ -77,6 +116,7 @@ class GraphCreateResponseSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "created_by",
@@ -87,7 +127,7 @@ class GraphCreateResponseSerializer(serializers.ModelSerializer):
 
     def get_active_version(self, obj):
         """Get the current version with full nested structure (including nodes/edges)."""
-        version = _get_latest_version(obj)
+        version = _get_current_version(obj)
         if version:
             version = prefetch_version_detail(version)
             return GraphVersionDetailSerializer(version).data
@@ -95,9 +135,16 @@ class GraphCreateResponseSerializer(serializers.ModelSerializer):
 
 
 class GraphDetailSerializer(serializers.ModelSerializer):
-    """Full detail serializer for graphs with current version expanded."""
+    """Full detail serializer for graphs with current version expanded.
+
+    ``active_version`` is the version to open (see ``_get_current_version``),
+    which can be a draft on top of the active version. ``active_version_id`` and
+    ``active_version_number`` always name the version that runs, as in the list.
+    """
 
     active_version = serializers.SerializerMethodField()
+    active_version_id = serializers.SerializerMethodField()
+    active_version_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Graph
@@ -106,16 +153,29 @@ class GraphDetailSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "is_template",
+            "max_concurrent_nodes",
             "created_at",
             "updated_at",
             "active_version",
+            "active_version_id",
+            "active_version_number",
         ]
 
         read_only_fields = fields
 
+    @swagger_serializer_method(serializers.UUIDField(allow_null=True))
+    def get_active_version_id(self, obj):
+        version = _get_active_version(obj)
+        return str(version.id) if version else None
+
+    @swagger_serializer_method(serializers.IntegerField(allow_null=True))
+    def get_active_version_number(self, obj):
+        version = _get_active_version(obj)
+        return version.version_number if version else None
+
     def get_active_version(self, obj):
-        """Get the latest version (highest version_number) with full nested structure."""
-        version = _get_latest_version(obj)
+        """Get the version to open with full nested structure."""
+        version = _get_current_version(obj)
         if version:
             version = prefetch_version_detail(version)
             return GraphVersionDetailSerializer(version).data
@@ -129,6 +189,16 @@ class GraphCreateSerializer(serializers.Serializer):
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=None
     )
+    max_concurrent_nodes = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=MAX_CONCURRENT_NODES_LIMIT,
+        error_messages={
+            "min_value": MAX_CONCURRENT_NODES_ERROR,
+            "max_value": MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+            "invalid": MAX_CONCURRENT_NODES_ERROR,
+        },
+    )
 
 
 class GraphUpdateSerializer(serializers.Serializer):
@@ -137,6 +207,16 @@ class GraphUpdateSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
+    )
+    max_concurrent_nodes = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=MAX_CONCURRENT_NODES_LIMIT,
+        error_messages={
+            "min_value": MAX_CONCURRENT_NODES_ERROR,
+            "max_value": MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+            "invalid": MAX_CONCURRENT_NODES_ERROR,
+        },
     )
 
 

@@ -86,6 +86,7 @@ func (p *GuardrailPlugin) resolveKeyPolicies(orgID, keyID string, cfg *tenant.Gu
 // applies to Enforce Block while Monitor remains observation-only. Neither the
 // policy config nor any request/provider content is included in the error.
 type unavailableKeyPolicyCheck struct {
+	redactStandIn
 	name       string
 	stage      Stage
 	stageKnown bool
@@ -152,19 +153,13 @@ func (g unsupportedRouteCheck) Check(context.Context, *CheckInput) *CheckResult 
 	return &CheckResult{Err: errors.New(g.code + ": " + g.reason)}
 }
 
-func keyPolicyRouteCheck(rc *models.RequestContext, c orgCheck) orgCheck {
-	stage := selectedCheckStage(rc, c.g)
-	_, code, reason := inspectionCapability(rc, stage, true)
-	if reason != "" {
-		c.g = unsupportedRouteCheck{name: c.name, code: code, reason: reason, stage: stage}
-	}
-	return c
-}
-
 func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, unsupported unsupportedRouteCheck) pipeline.PluginResult {
 	message := unsupported.code + ": " + unsupported.reason
 	result := &PipelineResult{Blocked: true}
 	p.recordKeyOutcome(result, rc, pol, c, &CheckResult{Message: message}, false)
+	for i := range result.Triggered {
+		result.Triggered[i].Action, result.Triggered[i].Outcome = ActionBlock, "blocked"
+	}
 	storeGuardrailResults(rc, result)
 	rc.Flags.GuardrailTriggered = true
 	rc.Flags.GuardrailRefused = true
@@ -188,8 +183,8 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 	}
 	resolved := keyPolicyResolutionFromContext(ctx, orgID, keyID)
 	if resolved == nil {
-		// The request's snapshot of the org, as everywhere key policies are read.
-		cfg := p.orgSnapshotFor(rc, orgID).guardrailConfig()
+		// Keep the key-policy selection pinned to this request.
+		_, _, cfg := p.selectedConfig(rc)
 		if cfg == nil {
 			return pipeline.ResultContinue()
 		}

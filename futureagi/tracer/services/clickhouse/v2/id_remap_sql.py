@@ -98,6 +98,107 @@ def bounded_survivor_map_subquery(
     )
 
 
+def seeded_survivor_map_subquery(
+    remap_table: str,
+    *,
+    seed_cte: str,
+    seed_column: str,
+) -> str:
+    """Return the global survivor map's rows for every id of a seed CTE.
+
+    For every id ``x`` the seed holds, the row this map returns for ``x`` is
+    the row :func:`survivor_map_subquery` returns for it (or both return
+    none). ``FINAL`` leaves ``x`` the ``old_id`` of at most one group (found by
+    the inner ``old_id IN`` read, on the sorting key) and the ``new_id`` of at
+    most one group (found by the outer ``new_id IN``). Each touched group is
+    read whole, so its survivor ``argMin(old_id, toString(old_id))`` is the
+    global one, and the outer ``min(survivor_id)`` is the global map's
+    aggregator over the same candidates. Ids outside the seed may be missing
+    or extra: callers probe the map only with seeded ids.
+
+    Both ``new_id`` filters are non-key filters under ``FINAL``: they are exact
+    only while they run after the merge (``optimize_move_to_prewhere_if_final
+    = 0``, no hand-written PREWHERE). ``seed_cte`` and ``seed_column`` are
+    trusted builder-owned identifiers, never request SQL.
+    """
+
+    for name in (seed_cte, seed_column):
+        if not name or not name.replace("_", "").isalnum():
+            raise ValueError("seed remap CTE or column name is invalid")
+    seed = f"SELECT {seed_column} FROM {seed_cte}"
+    return (
+        "SELECT any_id, min(survivor_id) AS survivor_id FROM ("
+        "SELECT "
+        "arrayJoin(arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))) "
+        "AS any_id, "
+        "argMin(old_id, toString(old_id)) AS survivor_id "
+        f"FROM {remap_table} FINAL "
+        f"WHERE new_id IN (SELECT new_id FROM {remap_table} FINAL "
+        f"WHERE old_id IN ({seed})) "
+        f"OR new_id IN ({seed}) "
+        "GROUP BY new_id"
+        ") GROUP BY any_id"
+    )
+
+
+def single_seed_survivor_map_subquery(
+    remap_table: str,
+    *,
+    seed_cte: str,
+    seed_column: str,
+) -> str:
+    """:func:`seeded_survivor_map_subquery`, reading its seed CTE only once.
+
+    ClickHouse inlines a CTE at every reference, and the seeded map names its
+    seed twice (``old_id IN`` and ``new_id IN``), so a seed with a spans arm
+    scans spans twice per map. This shape names it once: the inner read
+    ``ARRAY JOIN``s each latest remap row into its ``old_id`` and its
+    ``new_id`` and keeps the row's ``new_id`` when either is a seeded id.
+
+    It touches the same groups. The seeded map keeps a group ``n`` when some
+    latest row with ``new_id = n`` has its ``old_id`` seeded, or when ``n``
+    itself is seeded; this inner read keeps ``n`` exactly when some latest row
+    with ``new_id = n`` has its ``old_id`` or its ``new_id`` (``n``) seeded.
+    Each touched group is then read whole and aggregated as the seeded map
+    does, so every row is that map's row. The inner filter reads an
+    ``ARRAY JOIN`` column, which ClickHouse cannot move into PREWHERE; the
+    outer ``new_id IN`` keeps the seeded map's requirement
+    (``optimize_move_to_prewhere_if_final = 0``). ``seed_cte`` and
+    ``seed_column`` are trusted builder-owned identifiers, never request SQL.
+    """
+
+    for name in (seed_cte, seed_column):
+        if not name or not name.replace("_", "").isalnum():
+            raise ValueError("seed remap CTE or column name is invalid")
+    return (
+        "SELECT any_id, min(survivor_id) AS survivor_id FROM ("
+        "SELECT "
+        "arrayJoin(arrayDistinct(arrayConcat(groupArray(old_id), [new_id]))) "
+        "AS any_id, "
+        "argMin(old_id, toString(old_id)) AS survivor_id "
+        f"FROM {remap_table} FINAL "
+        f"WHERE new_id IN (SELECT new_id FROM {remap_table} FINAL "
+        "ARRAY JOIN [old_id, new_id] AS seed_probe_id "
+        f"WHERE seed_probe_id IN (SELECT {seed_column} FROM {seed_cte})) "
+        "GROUP BY new_id"
+        ") GROUP BY any_id"
+    )
+
+
+def empty_survivor_map_subquery() -> str:
+    """A survivor map with no rows and the UUID columns of every other map.
+
+    A probe of it finds nothing, so :func:`resolved_id_expr` keeps the span's
+    own id, exactly as for an id no other map holds. The column types are
+    stated: an empty parameter array would bind as ``Array(Nothing)``.
+    """
+
+    return (
+        "SELECT any_id, any_id AS survivor_id "
+        "FROM (SELECT arrayJoin(CAST([], 'Array(UUID)')) AS any_id)"
+    )
+
+
 def literal_survivor_map_subquery(
     *,
     any_ids_param: str,
@@ -152,8 +253,11 @@ def remap_left_join(
 __all__ = [
     "REMAP_ALIAS",
     "bounded_survivor_map_subquery",
+    "empty_survivor_map_subquery",
     "literal_survivor_map_subquery",
     "resolved_id_expr",
     "remap_left_join",
+    "seeded_survivor_map_subquery",
+    "single_seed_survivor_map_subquery",
     "survivor_map_subquery",
 ]

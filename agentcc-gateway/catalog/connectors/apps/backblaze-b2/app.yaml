@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "backblaze-b2"
-version: "1.0.0"
+version: "1.0.1"
 name: "Backblaze B2"
 description: "Manage Backblaze B2 Cloud Storage buckets, application keys, file versions, and Object Lock rules."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.backblaze.com/apidocs/introduction-to-the-b2-native-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.backblaze.com/apidocs/introduction-to-the-b2-native-api"

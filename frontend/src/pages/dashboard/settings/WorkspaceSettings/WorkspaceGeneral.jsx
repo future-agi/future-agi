@@ -15,6 +15,7 @@ import PageHeader from "src/components/page-header";
 import { RouterLink } from "src/routes/components";
 import { dsTypography } from "src/theme/ds-tokens";
 import axiosInstance, { endpoints } from "src/utils/axios";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { isPrototypeMode } from "src/utils/prototype";
 import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
@@ -24,7 +25,7 @@ import { wsLevelToString } from "../UserManagementV2/constant";
 
 // A prototype build has no Members page (the Settings menu leaves it out).
 const PROTOTYPE_BUILD = isPrototypeMode();
-const ORG_ROLES = ["Owner", "Admin", "Member", "Viewer"];
+const ORG_ROLES = ["Owner", "Admin", "Member", "Operator", "Viewer"];
 const ORG_ADMIN_ROLES = ["Owner", "Admin"];
 
 // The card and rows of the sibling Settings pages (Organization settings,
@@ -78,6 +79,7 @@ function describeAccess({ orgRole, wsLevel, isOrgAdminPlus }) {
   let workspaceRole = null;
   if (isOrgAdminPlus || level >= 8) workspaceRole = wsLevelToString[8];
   else if (level >= 3) workspaceRole = wsLevelToString[3];
+  else if (level >= 2) workspaceRole = wsLevelToString[2];
   else if (level >= 1) workspaceRole = wsLevelToString[1];
   if (workspaceRole) {
     return {
@@ -145,9 +147,12 @@ export default function WorkspaceGeneral() {
       // Directory pages stay fresh indefinitely unless explicitly invalidated.
       queryClient.invalidateQueries({ queryKey: workspaceDirectoryKey });
     },
+    meta: { errorHandled: true },
     onError: (err) => {
+      const fallback = "Failed to update workspace";
+      // Only an answer from the server carries a reason worth showing.
       enqueueSnackbar(
-        err?.response?.data?.message || "Failed to update workspace",
+        err?.statusCode ? getRequestErrorMessage(err, fallback) : fallback,
         { variant: "error" },
       );
     },
@@ -335,7 +340,7 @@ export default function WorkspaceGeneral() {
                   size="small"
                   onClick={handleCopy}
                   aria-label="Copy workspace ID"
-                  startIcon={<Iconify icon="solar:copy-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:copy-linear" width={14} />}
                   sx={{ flexShrink: 0 }}
                 >
                   Copy

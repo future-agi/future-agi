@@ -8,6 +8,25 @@ export const GATEWAY_ADMIN_ONLY = "Owner or Admin only";
 // only, so there is no page a Member could be sent to instead.
 export const GATEWAY_ADMIN_ASK = "Ask an Owner or Admin of this organization.";
 export const GATEWAY_ADMIN_NOTICE = `Only an Owner or Admin can make changes here. ${GATEWAY_ADMIN_ASK}`;
+// Why a Viewer's Create key on Gateway keys is disabled: the server refuses a
+// gateway key write below the organization Member level.
+export const GATEWAY_VIEWER_KEY_REASON =
+  "Viewers have read-only access and cannot create gateway keys. Ask an Owner or Admin of this organization for the Member role.";
+// The same for the other gateway writes the server takes from a Member and
+// refuses a Viewer (useGatewayReadOnly).
+export const GATEWAY_VIEWER_ALERTS_REASON =
+  "Viewers have read-only access and cannot change email alerts. Ask an Owner or Admin of this organization for the Member role.";
+export const GATEWAY_VIEWER_POLICIES_REASON =
+  "Viewers have read-only access and cannot change policies. Ask an Owner or Admin of this organization for the Member role.";
+export const GATEWAY_VIEWER_TRY_REASON =
+  "Viewers have read-only access and cannot run a model here. Ask an Owner or Admin of this organization for the Member role.";
+export const GATEWAY_VIEWER_ACCOUNTS_REASON =
+  "Viewers have read-only access and cannot connect an account. Ask an Owner or Admin of this organization for the Member role.";
+// The line under Gateway settings on its General tab. A Member changes the
+// email alerts there, so it names what stays with an Owner or Admin.
+export const GATEWAY_GENERAL_NOTICE = `Only an Owner or Admin can run Health check and Reload config. ${GATEWAY_ADMIN_ASK}`;
+// The same for Connected accounts, where a Member connects their own.
+export const GATEWAY_ACCOUNTS_NOTICE = `Only an Owner or Admin can change balancing and shared accounts. ${GATEWAY_ADMIN_ASK}`;
 
 // The same reason for one locked setting on a card or in a footer: what it
 // is (`action`), where an Owner or Admin changes it (`place`), and the same

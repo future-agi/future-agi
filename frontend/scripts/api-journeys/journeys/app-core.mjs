@@ -1082,7 +1082,6 @@ export const appCoreJourneys = [
           metadata: { api_journey: "PRT-API-003", run_id: runId, phase: "put" },
           config,
           session_config: sessionConfig,
-          tags: [],
         },
       );
       assert(put.id === projectId, "Project PUT response id mismatch.");

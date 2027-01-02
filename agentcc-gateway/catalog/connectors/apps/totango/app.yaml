@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "totango"
-version: "1.0.0"
+version: "1.0.1"
 name: "Totango"
 description: "Composable customer success platform powering SuccessBLOCs, touchpoints, and renewal health."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.totango.com/hc/en-us/sections/200315235-API-Documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.totango.com/hc/en-us/sections/200315235-API-Documentation"

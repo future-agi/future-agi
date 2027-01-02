@@ -263,6 +263,46 @@ def test_failed_comparison_reports_typed_verdict_not_an_empty_or_successful_fore
     assert lines[-1]["complete"] is False
 
 
+def test_inventory_classifies_keys_by_the_adapter_overflow_rule(monkeypatch):
+    project = uuid.uuid4()
+    policy = {
+        "mode": "closed",
+        "sampling_unit": "span",
+        "strata": [],
+        "group_by": [
+            {"source": "span", "key": "llm.prompt_template.version"},
+            {"source": "span", "key": "llm.prompt.0.role"},
+        ],
+    }
+    task = SimpleNamespace(
+        pk=uuid.uuid4(),
+        project_id=project,
+        row_type="spans",
+        status="pending",
+        run_type="historical",
+    )
+    subject = audit.Subject(task, policy, "one-seed", timezone.now(), None, 2, 0)
+    monkeypatch.setattr(audit, "preflight", lambda reads: (subject.snapshot, {}))
+    monkeypatch.setattr(audit, "inventory", lambda *args: ([subject], []))
+    monkeypatch.setattr(audit, "scan_residency", lambda *args: {0: set()})
+    monkeypatch.setattr(audit, "check_statement_sizes", lambda *args: None)
+    monkeypatch.setattr(
+        audit, "compare", Mock(side_effect=SamplingReadCeilingExceeded("stop"))
+    )
+    out = io.StringIO()
+    with pytest.raises(CommandError, match="Incomplete audit"):
+        call_command(
+            "eval_sampling_overflow_audit", "--project-id", str(project), stdout=out
+        )
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    [inventory] = [line for line in lines if line["kind"] == "inventory"]
+    classes = {key["key"]: key["class"] for key in inventory["keys"]}
+    assert classes == {
+        "llm.prompt_template.version": "POSSIBLE_OVERFLOW",
+        "llm.prompt.0.role": "FORCED_OVERFLOW",
+    }
+
+
 def test_slice_bounds_do_not_sum_non_additive_selection_or_spend(monkeypatch):
     lo = timezone.now() - 3 * audit.DAY
     subject = SimpleNamespace(

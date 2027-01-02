@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "routable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Routable"
 description: "B2B payables and mass payout automation with two-way NetSuite and Xero ledger synchronization."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.routable.com/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.routable.com/docs"

@@ -27,7 +27,7 @@ From `futureagi/`: `VOICE_BASELINE_RECORD=1 DJANGO_SETTINGS_MODULE=tfc.settings.
 ## Facts the files show
 
 - The span's `start_time` is the call's `createdAt`, not its `startedAt`.
-- The row's `provider` column is `openai`, because `gen_ai.provider.name` outranks `gen_ai.system`. The detail shows that value as `observation_span[0].provider`; both readers still process the call as Vapi.
+- The input's model cost item names `openai`, but the export does not copy it into `gen_ai.provider.name` (which would outrank `gen_ai.system`), so the row's `provider` column is `vapi`. The detail shows `vapi` as `observation_span[0].provider`, resolved by the same voice-provider rule the voice list and its simulator check use, and both readers process the call as Vapi.
 - The detail names the root `conversation` rather than using the span name. Its `call_metadata` is `{}`.
 - The drawer reads `span_attributes.rawLog` and `.callLogs` in camelCase. The endpoint returns `raw_log` as a JSON string, and no client middleware renames keys, so those reads find nothing and the drawer falls back to `call_summary`.
 
@@ -71,7 +71,7 @@ Paths below are under `frontend/src/components/VoiceDetailDrawerV2/`. In the "fr
 | observation_span[i].parent_span_id | VoiceRightPanel.jsx:67 | `null` in the list row's stub, then absent | list, then detail |
 | observation_span[i].observation_type | VoiceRightPanel.jsx:67 | `"conversation"` | list, then detail |
 | root `.id` | VoiceRightPanel.jsx:314 | `"eadf51448abc5d54"` | list, then detail |
-| root `.span_attributes` | VoiceRightPanel.jsx:331 | object, 89 keys | detail (absent from the stub) |
+| root `.span_attributes` | VoiceRightPanel.jsx:331 | object, 88 keys | detail (absent from the stub) |
 | root `.evals_metrics` | VoiceRightPanel.jsx:206 | absent | |
 | root `.span_attributes.rawLog` (`.id`, `.summary`, `.artifact.performanceMetrics`, `.costBreakdown`) | VoiceRightPanel.jsx:94, 181-196 | absent | |
 | root `.span_attributes.callLogs` | VoiceRightPanel.jsx:95 | absent | |

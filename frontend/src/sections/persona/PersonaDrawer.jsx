@@ -53,6 +53,7 @@ const PersonaListContent = ({
       }}
     >
       <IconButton
+        aria-label="Close"
         onClick={onClose}
         sx={{
           position: "absolute",
@@ -61,7 +62,7 @@ const PersonaListContent = ({
           color: "text.primary",
         }}
       >
-        <Iconify icon="solar:close-linear" width={20} />
+        <Iconify icon="solar:close-linear" width={18} />
       </IconButton>
       <Box
         sx={{
@@ -135,6 +136,7 @@ const PersonaCreateContent = ({ onCancel, type }) => {
   return (
     <Box sx={{ width: "700px", height: "100vh" }}>
       <IconButton
+        aria-label="Close"
         onClick={onCancel}
         sx={{
           position: "absolute",

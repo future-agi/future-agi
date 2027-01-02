@@ -55,6 +55,42 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
+{{/* Pod label of the backend, the workers and the collector: the pod reads
+API keys and credentials encrypted at rest. Releases up to v1.68 have pods
+without it, which is how the post-upgrade Job sees that one still runs. Never
+in a Deployment's selector (immutable on upgrade). */}}
+{{- define "futureagi.rollout.label" -}}
+futureagi.com/reads-sealed-keys: "true"
+{{- end -}}
+
+{{/* The components with that label that run at least one pod, as a JSON list:
+the Deployments of templates/backend, fi-collector and worker. */}}
+{{- define "futureagi.rollout.components" -}}
+{{- $w := .Values.worker -}}
+{{- $components := list -}}
+{{- range $name, $spec := dict "backend" .Values.backend "fi-collector" .Values.fiCollector "worker" $w.allQueues -}}
+{{- if and (or (ne $name "worker") $spec.enabled) (or (dig "autoscaling" "enabled" false $spec) (gt (int $spec.replicas) 0)) -}}
+{{- $components = append $components $name -}}
+{{- end -}}
+{{- end -}}
+{{- if $w.exactAggregation.enabled -}}
+{{- $components = append $components "worker-exact-aggregation" -}}
+{{- end -}}
+{{- $components = append $components "worker-sql-workbench" -}}
+{{- range $q := $w.queues -}}
+{{- $components = append $components (printf "worker-%s" (include "futureagi.queueSlug" (toString $q.name))) -}}
+{{- end -}}
+{{- toJson ($components | uniq) -}}
+{{- end -}}
+
+{{/* Name of a Service of templates/post-upgrade-gate.yaml: dict "root" $
+"component" <component, or "" for every pod of this release>. */}}
+{{- define "futureagi.rollout.service" -}}
+{{- $suffix := "current" -}}
+{{- if .component -}}{{- $suffix = .component | sha256sum | trunc 10 -}}{{- end -}}
+{{- include "futureagi.component" (dict "root" .root "component" (printf "rollout-%s" $suffix)) -}}
+{{- end -}}
+
 {{/* Pod labels of a bundled datastore: no chart or app version, so a chart
 upgrade does not restart it. dict "root" $ "component" "postgres". */}}
 {{- define "futureagi.datastorePodLabels" -}}
@@ -211,10 +247,42 @@ every run until the key is added. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where FI_COLLECTOR_ADMIN_TOKEN lives, as a futureagi.secretEnv dict in JSON:
+the chart's Secret when generated or set in secrets.extra, else
+secrets.existingSecret (optional so existing Secrets without it keep starting
+while /metrics stays closed with 401 and /healthz stays minimal). */}}
+{{- define "futureagi.collectorAdminTokenRef" -}}
+{{- if or (hasKey (.Values.secrets.extra | default dict) "FI_COLLECTOR_ADMIN_TOKEN") (not .Values.secrets.existingSecret) -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" (include "futureagi.secretName" .) "key" "FI_COLLECTOR_ADMIN_TOKEN" | toJson -}}
+{{- else -}}
+{{- dict "name" "FI_COLLECTOR_ADMIN_TOKEN" "secret" .Values.secrets.existingSecret "key" "FI_COLLECTOR_ADMIN_TOKEN" "optional" true | toJson -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
 inline, else with the application keys. */}}
 {{- define "futureagi.gatewayPoolSecretName" -}}
 {{- if .Values.secrets.gatewayPoolMasterKey -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPER lives: the chart's Secret when it is given
+inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPepperSecretName" -}}
+{{- if or .Values.secrets.apiSecretPepper (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Where FI_API_SECRET_PEPPERS_RETIRED lives: the chart's Secret when it
+is given inline (or via secrets.extra), else with the application keys. */}}
+{{- define "futureagi.apiSecretPeppersRetiredSecretName" -}}
+{{- if or .Values.secrets.apiSecretPeppersRetired (hasKey (.Values.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
 {{- include "futureagi.secretName" . -}}
 {{- else -}}
 {{- include "futureagi.appSecretName" . -}}
@@ -247,6 +315,30 @@ Datastore endpoints
 
 {{- define "futureagi.postgres.port" -}}
 {{- if eq .Values.postgres.mode "bundled" -}}5432{{- else -}}{{ .Values.postgres.external.port }}{{- end -}}
+{{- end -}}
+
+{{/* Who limits transactions that sit idle: "database" (bundled: the bootstrap
+job sets the limit on the database, which needs no restart), "server"
+(bundled, and postgres.bundled.parameters names the setting), or empty (a
+PostgreSQL of your own: never changed). PostgreSQL reads "-" as "_". */}}
+{{- define "futureagi.postgres.idleLimit" -}}
+{{- if eq .Values.postgres.mode "bundled" -}}
+{{- $by := "database" -}}
+{{- range $name, $_ := .Values.postgres.bundled.parameters -}}
+{{- if eq ($name | lower | replace "-" "_") "idle_in_transaction_session_timeout" }}{{ $by = "server" }}{{ end -}}
+{{- end -}}
+{{- $by -}}
+{{- end -}}
+{{- end -}}
+
+{{/* PGOPTIONS of the chart's jobs, as YAML: a migration or a data step may keep
+its transaction open past the limit the chart sets, up to the job's own
+deadline. A limit from postgres.bundled.parameters, and a PGOPTIONS from
+config.extraEnv, apply to the jobs as they are. */}}
+{{- define "futureagi.postgres.jobEnv" -}}
+{{- if and (eq (include "futureagi.postgres.idleLimit" .) "database") (not (hasKey (.Values.config.extraEnv | default dict) "PGOPTIONS")) -}}
+PGOPTIONS: "-c idle_in_transaction_session_timeout={{ int .Values.bootstrap.activeDeadlineSeconds }}s"
+{{- end -}}
 {{- end -}}
 
 {{/* dict "root" $ "name" <env name> */}}
@@ -319,6 +411,25 @@ REDIS_PASSWORD variable defined earlier in the same env list. */}}
 {{- $scheme := ternary "rediss" "redis" (and (eq $root.Values.redis.mode "external") $root.Values.redis.external.tls) -}}
 {{- $auth := ternary ":$(REDIS_PASSWORD)@" "" (eq (include "futureagi.redis.auth" $root) "true") -}}
 {{- printf "%s://%s%s:%s/%d" $scheme $auth (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root) (int .db) -}}
+{{- end -}}
+
+{{/* "true" when the workers and the backend count usage: their
+USAGE_EVENTS_ENABLED, which extraEnv can set over config.usageEvents. */}}
+{{- define "futureagi.usageEvents" -}}
+{{- $v := .Values -}}
+{{- $set := merge (dict) ($v.worker.extraEnv | default dict) ($v.backend.extraEnv | default dict) ($v.config.extraEnv | default dict) (dict "USAGE_EVENTS_ENABLED" $v.config.usageEvents) -}}
+{{- has (get $set "USAGE_EVENTS_ENABLED" | toString | trim | lower) (list "true" "1" "yes" "on") -}}
+{{- end -}}
+
+{{/* The Redis URL of usage events, counters and pauses: the REDIS_URL that the
+workers and the backend run with. fi-collector and the gateway follow it. */}}
+{{- define "futureagi.redis.usageUrl" -}}
+{{- $v := .Values -}}
+{{- $url := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $url }}{{- $url = include "futureagi.redis.url" (dict "root" . "db" 0) -}}{{- end -}}
+{{- $url -}}
 {{- end -}}
 
 {{- define "futureagi.temporal.address" -}}

@@ -64,7 +64,7 @@ function CardMenu({ row, canEdit, onEdit, onRemove, budgetEditorHref }) {
         aria-haspopup="menu"
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} aria-hidden />
+        <Iconify icon="solar:menu-dots-bold" width={14} aria-hidden />
       </IconButton>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>
         {items}

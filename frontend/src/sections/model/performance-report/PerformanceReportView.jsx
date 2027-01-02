@@ -37,7 +37,7 @@ const PerformanceReportView = () => {
 
   const { data, isLoading, fetchNextPage, isFetchingNextPage } =
     useInfiniteQuery({
-      queryKey: ["performance-report-list", debouncedSearchQuery],
+      queryKey: ["performance-report-list", id, debouncedSearchQuery],
       queryFn: ({ pageParam }) =>
         axios.get(endpoints.performanceReport.list(id), {
           params: { search_query: debouncedSearchQuery, page: pageParam },
@@ -57,7 +57,9 @@ const PerformanceReportView = () => {
     mutationFn: (reportId) =>
       axios.delete(endpoints.performanceReport.delete(id, reportId)),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["performance-report-list"] });
+      queryClient.invalidateQueries({
+        queryKey: ["performance-report-list", id],
+      });
       enqueueSnackbar("Report deleted successfully", { variant: "success" });
     },
   });
@@ -86,7 +88,7 @@ const PerformanceReportView = () => {
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="solar:magnifier-linear" width={16} />
+                <Iconify icon="solar:magnifier-linear" width={14} />
               </InputAdornment>
             ),
           }}

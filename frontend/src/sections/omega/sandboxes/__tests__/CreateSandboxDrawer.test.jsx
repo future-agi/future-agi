@@ -26,7 +26,7 @@ function open(caps = CAPS, api = fakeApi(), onCreated = vi.fn()) {
 }
 
 describe("Create sandbox drawer", () => {
-  it("keeps the network off by default and explains what a policy can allow", () => {
+  it("keeps the network off by default and explains what can be reached", () => {
     open();
     const toggle = screen.getByTestId("create-network-toggle");
     expect(toggle).not.toBeChecked();
@@ -34,7 +34,7 @@ describe("Create sandbox drawer", () => {
     // Explain the policy choices rather than repeat the legacy provider reason.
     const egress = screen.getByTestId("create-egress-reason").textContent;
     expect(egress).toBe(
-      "A policy can allow all public hosts, or only listed IPv4 address ranges, optionally limited to TCP or UDP and then to specific ports. This deployment sets the widest mode you can use. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked in every mode.",
+      "Choose all public addresses, or only the IPv4 addresses you list. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked either way.",
     );
     expect(egress).not.toContain(CAPS.egressAllowList.reason);
     expect(egress).not.toMatch(/provider|operator/i);
@@ -43,7 +43,7 @@ describe("Create sandbox drawer", () => {
     );
   });
 
-  it("describes deployment network controls when networking is selected", () => {
+  it("says what a sandbox with the network on can reach", () => {
     open();
     const toggle = screen.getByTestId("create-network-toggle");
     expect(toggle).not.toBeDisabled();
@@ -51,14 +51,11 @@ describe("Create sandbox drawer", () => {
     fireEvent.click(toggle);
     expect(toggle).toBeChecked();
     expect(screen.getByTestId("create-network-explain").textContent).toBe(
-      "With networking selected, outbound access depends on this deployment's network controls. Where per-sandbox network policy is enabled, sandboxes created here start with outbound IP traffic blocked until you set an allowed policy through the Sandboxes API.",
+      "Programs in the sandbox can reach every public address.",
     );
     expect(screen.getByTestId("create-egress-reason").textContent).toBe(
-      "A policy can allow all public hosts, or only listed IPv4 address ranges, optionally limited to TCP or UDP and then to specific ports. This deployment sets the widest mode you can use. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked in every mode.",
+      "Choose all public addresses, or only the IPv4 addresses you list. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked either way.",
     );
-    const drawerText = screen.getByTestId("create-sandbox-drawer").textContent;
-    expect(drawerText).not.toContain("can reach the internet");
-    expect(drawerText).not.toContain("open outbound access");
   });
 
   it("greys out the network when the provider offers none", () => {
@@ -71,7 +68,7 @@ describe("Create sandbox drawer", () => {
     ).toBeInTheDocument();
   });
 
-  it("says network on cannot run on this deployment when EE names a host reason, in Future AGI's words", () => {
+  it("names gVisor when EE says the sandbox host lacks it, in Future AGI's words", () => {
     // EE's safe defaults: on a sandbox host without gVisor, caps leave `full`
     // out with a reason code and a reason written for whoever runs the deployment.
     const reason =
@@ -87,7 +84,7 @@ describe("Create sandbox drawer", () => {
     expect(toggle).not.toBeChecked();
     const explain = screen.getByTestId("create-network-explain").textContent;
     expect(explain).toBe(
-      "Sandboxes with the network on can't run on this deployment right now, so new sandboxes here start with the network off: no network interface besides loopback.",
+      "Sandboxes with the network on need the gVisor runtime, which this deployment's sandbox host doesn't have, so new sandboxes here start with the network off: no network interface besides loopback.",
     );
     // Not the workspace-settings sentence: this workspace's settings allow it.
     expect(explain).not.toMatch(/This workspace offers/);

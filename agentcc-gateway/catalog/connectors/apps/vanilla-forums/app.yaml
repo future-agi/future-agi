@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vanilla-forums"
-version: "1.0.0"
+version: "1.0.1"
 name: "Higher Logic Vanilla"
 description: "Enterprise community forum platform managing discussions, Q&A, ideation, and member ranks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://success.vanillaforums.com/kb/articles/41-api-v2-overview"

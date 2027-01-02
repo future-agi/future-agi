@@ -1,7 +1,6 @@
 package requestview
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,6 +61,19 @@ func (p *CompletionPrompt) ChatRequest(context.Context) (*models.ChatCompletionR
 	return nil, "the gateway cannot read this request: prompt is neither a string nor a list of strings"
 }
 
+// Body returns the serialized completion request so key-policy projection
+// verification can inspect the prompt and suffix sent to the provider.
+func (p *CompletionPrompt) Body() []byte {
+	if p.req == nil {
+		return nil
+	}
+	b, err := json.Marshal(p.req)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 // ApplyChecks writes a check's rewrite of the chat request's message into
 // the prompt: a prompt string becomes the rewritten text, and a list of
 // prompts, which the chat request holds joined with newlines, gets each its
@@ -75,7 +87,7 @@ func (p *CompletionPrompt) ApplyChecks() error {
 	}
 	var suffix *string
 	if p.messages == 2 {
-		if content := p.chat.Messages[1].Content; !bytes.Equal(content, p.suffix) {
+		if content := p.chat.Messages[1].Content; !sameContent(content, p.suffix) {
 			rewritten, ok := contentText(content)
 			if !ok {
 				return errors.New("a check rewrote the suffix into content that is not text")
@@ -97,7 +109,7 @@ func (p *CompletionPrompt) ApplyChecks() error {
 // prompt (ApplyChecks).
 func (p *CompletionPrompt) applyPrompt() error {
 	content := p.chat.Messages[0].Content
-	if bytes.Equal(content, p.read) {
+	if sameContent(content, p.read) {
 		return nil
 	}
 	rewritten, ok := contentText(content)

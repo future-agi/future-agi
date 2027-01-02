@@ -2,8 +2,11 @@ from datetime import timedelta
 
 import humanize
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import Http404
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -225,9 +228,11 @@ class TraceErrorAnalysisView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
+        except Exception:
+            logger.exception("trace_error_analysis_failed", trace_id=str(trace_id))
             return self._gm.bad_request(
-                f"Error fetching trace error analysis: {str(e)}"
+                "The error analysis of this trace could not be loaded. "
+                "Check the trace ID and try again."
             )
 
 
@@ -398,11 +403,9 @@ class ErrorClusterFeedView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
+        except Exception:
             logger.exception("feed_api_error")
-            return self._gm.internal_server_error_response(
-                f"Failed to fetch clusters: {str(e)}"
-            )
+            return self._gm.internal_server_error_response("Failed to fetch clusters")
 
 
 class ErrorClusterDetailView(APIView):
@@ -501,10 +504,10 @@ class ErrorClusterDetailView(APIView):
 
         except ValueError:
             return self._gm.bad_request("Invalid trend_days parameter")
-        except Exception as e:
-            logger.exception(f"Error fetching cluster data: {str(e)}")
+        except Exception:
+            logger.exception("error_cluster_detail_failed", cluster_id=cluster_id)
             return self._gm.internal_server_error_response(
-                f"Failed to fetch cluster data: {str(e)}"
+                "Failed to fetch cluster data"
             )
 
 
@@ -573,7 +576,7 @@ class TraceErrorTaskView(APIView):
         try:
             try:
                 project = projects_for_config_request(request).get(id=project_id)
-            except Project.DoesNotExist:
+            except (Project.DoesNotExist, DjangoValidationError, ValueError):
                 return self._gm.not_found("Project not found")
 
             task, created = self.db.get_or_create_task_for_project(project)
@@ -593,8 +596,13 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except (Http404, APIException):
+            raise
+        except Exception:
+            logger.exception("trace_error_task_load_failed", project_id=str(project_id))
+            return self._gm.internal_server_error_response(
+                "The error analysis settings of this project could not be loaded"
+            )
 
     @validated_request(
         request_serializer=TraceErrorTaskUpdateRequestSerializer,
@@ -617,7 +625,7 @@ class TraceErrorTaskView(APIView):
             status = data.get("status")
             try:
                 project = projects_for_config_request(request).get(id=project_id)
-            except Project.DoesNotExist:
+            except (Project.DoesNotExist, DjangoValidationError, ValueError):
                 return self._gm.not_found("Project not found")
 
             task, _created = self.db.get_or_create_task_for_project(project)
@@ -632,6 +640,28 @@ class TraceErrorTaskView(APIView):
                 update_fields.append("status")
 
             task.save(update_fields=update_fields)
+            if sampling_rate != old_rate and project.organization_id:
+                from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+
+                actor = (
+                    request.user
+                    if getattr(request.user, "is_authenticated", False)
+                    else None
+                )
+                AuditLog.objects.create(
+                    organization_id=project.organization_id,
+                    actor=actor,
+                    action=AuditAction.EVAL_TASK_SAMPLING_UPDATED,
+                    scope=AuditScope.WORKSPACE,
+                    target_id=task.id,
+                    metadata={
+                        "task_id": str(task.id),
+                        "project_id": str(project.id),
+                        "project_name": project.name,
+                        "old_sampling_rate": old_rate,
+                        "new_sampling_rate": task.sampling_rate,
+                    },
+                )
 
             # Determine what will happen
             action_message = ""
@@ -655,5 +685,12 @@ class TraceErrorTaskView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            return self._gm.internal_server_error_response(str(e))
+        except (Http404, APIException):
+            raise
+        except Exception:
+            logger.exception(
+                "trace_error_task_update_failed", project_id=str(project_id)
+            )
+            return self._gm.internal_server_error_response(
+                "The error analysis settings of this project could not be updated"
+            )

@@ -1,3 +1,5 @@
+from typing import cast
+
 from agentic_eval.core_evals.fi_evals import FunctionEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import FunctionEvalTypeId
 
@@ -558,13 +560,29 @@ class OneLine(FunctionEvaluator):
 
 
 class CustomCodeEval(FunctionEvaluator):
-    def __init__(self, code: str, display_name: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        display_name: str | None = None,
+        *,
+        language: str | None = None,
+        code_provenance: str | None = None,
+        pass_threshold: float | None = None,
+    ):
         """
         Initialize the Custom code evaluator.
 
         Args:
             code (str): The custom code to be executed.
+            display_name (str | None): Optional display name.
+            language (str | None): Explicit language ('python' or 'javascript').
+            code_provenance (str | None): Selected-code provenance.
+            pass_threshold (float | None): The lowest score that passes, for a
+                Pass/Fail evaluation. None: any score above 0 passes.
         """
+        self._language = language
+        self._code_provenance = code_provenance
+        self._pass_threshold = pass_threshold
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -572,6 +590,44 @@ class CustomCodeEval(FunctionEvaluator):
             },
             display_name=display_name,
         )
+
+    def _invoke_operator(self, operator, **kwargs):
+        from .functions import custom_code_eval
+
+        if operator is custom_code_eval:
+            from agentic_eval.core_evals.fi_utils.sandbox import CODE_PROVENANCE_SYSTEM
+
+            from .internal_service_code import (
+                builtin_for_internal_service_code,
+                refuse_internal_service_code,
+            )
+
+            code = self._function_arguments["code"]
+            if self._code_provenance == CODE_PROVENANCE_SYSTEM:
+                # Our own code that needs model serving: the backend can reach
+                # it, the sandbox cannot. User code always runs as written.
+                builtin = builtin_for_internal_service_code(code)
+                if builtin is not None:
+                    from .embedding_evals import score_builtin
+
+                    return score_builtin(builtin, kwargs)
+            else:
+                refuse_internal_service_code(code)
+            return operator(
+                code=code,
+                language=self._language,
+                _code_provenance=self._code_provenance,
+                _input_data=kwargs,
+            )
+        return super()._invoke_operator(operator, **kwargs)
+
+    def is_failure(self, eval_response) -> bool | None:
+        # The sandbox turns True and False into 1.0 and 0.0. 0 fails at every
+        # threshold, so a returned False never passes, even at threshold 0.
+        failure = super().is_failure(eval_response)
+        if failure is False and self._pass_threshold is not None:
+            return bool(eval_response["result"] < self._pass_threshold)
+        return failure
 
 
 class JsonSchema(FunctionEvaluator):
@@ -767,6 +823,45 @@ class ToolCallAccuracy(FunctionEvaluator):
             function_arguments={},
             display_name=display_name,
         )
+
+
+class ToolCallLoopRepetition(FunctionEvaluator):
+    """Diagnostic evaluation of completed calls, never live Gateway stopping."""
+
+    def __init__(
+        self,
+        min_repeats: int = 3,
+        max_cycle_length: int = 4,
+        near_duplicate_threshold: float = 0.92,
+        also_compare_results: bool = True,
+        display_name: str | None = None,
+        window_size: int = 100,
+    ):
+        self._loop_parameters = {
+            "window_size": window_size,
+            "min_repeats": min_repeats,
+            "max_cycle_length": max_cycle_length,
+            "near_duplicate_threshold": near_duplicate_threshold,
+            "also_compare_results": also_compare_results,
+        }
+        super().__init__(
+            function_name=FunctionEvalTypeId.TOOL_CALL_LOOP_REPETITION.value,
+            function_arguments={},
+            display_name=display_name,
+        )
+
+    def to_config(self) -> dict:
+        # These constructor settings are merged at run time rather than held in
+        # _function_arguments, but still belong in the exported configuration.
+        return dict(self._loop_parameters)
+
+    def _evaluate(self, **kwargs):
+        # API execution supplies schema parameters again at run time. Merge
+        # them once rather than passing duplicate keywords to the operation.
+        return super()._evaluate(**{**self._loop_parameters, **kwargs})
+
+    def is_failure(self, eval_response) -> bool:
+        return cast(float, eval_response["result"]) < 0.5
 
 
 class Ssim(FunctionEvaluator):

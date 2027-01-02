@@ -172,22 +172,25 @@ func TestOpenAICompatibleUpstreamIsProviderDependent(t *testing.T) {
 func TestAdapterFeaturesFollowTranslation(t *testing.T) {
 	m := Build(Inputs{Providers: builtinProviders(t), Audience: AudienceAdmin, Now: time.Now()})
 	chat := func(p string) Features { return cellOf(t, m, EndpointChat, p).Features }
-	// Anthropic and Bedrock drop input_audio; Gemini maps it.
+	// Anthropic refuses input_audio (400 unsupported_content) and leaves it out of a tool
+	// result (input_audio_unsupported); Bedrock drops it; Gemini maps it.
 	if chat("anthropic").AudioInput || chat("bedrock").AudioInput || !chat("gemini").AudioInput {
 		t.Errorf("audio_input: anthropic %v, bedrock %v, gemini %v", chat("anthropic").AudioInput, chat("bedrock").AudioInput, chat("gemini").AudioInput)
 	}
-	// Cohere degrades json_schema to json_object and translates no images.
-	if c := chat("cohere"); c.JSONSchema || c.Vision || !c.Tools {
+	// Cohere takes a schema of the answer and no images.
+	if c := chat("cohere"); !c.JSONSchema || c.Vision || !c.Tools {
 		t.Errorf("cohere chat features = %+v", c)
 	}
-	// Anthropic: no cache_control on chat (the prompt-caching option adds it), but the native
-	// Messages passthrough carries it.
-	if chat("anthropic").PromptCaching || !cellOf(t, m, EndpointMessages, "anthropic").Features.PromptCaching {
-		t.Error("anthropic prompt_caching must be false on chat.completions and true on native messages")
+	// Anthropic carries cache_control on both chat.completions and native Messages passthrough.
+	if !chat("anthropic").PromptCaching || !cellOf(t, m, EndpointMessages, "anthropic").Features.PromptCaching {
+		t.Error("anthropic prompt_caching must be true on both chat.completions and native messages")
 	}
-	// Messages translated for a non-Anthropic adapter keeps tools and images only.
-	if f := cellOf(t, m, EndpointMessages, "gemini").Features; f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {
+	// Messages translated for a non-Anthropic adapter keeps tools, images and the answer's schema.
+	if f := cellOf(t, m, EndpointMessages, "gemini").Features; !f.JSONSchema || f.Reasoning || f.PromptCaching || !f.Tools || !f.Vision {
 		t.Errorf("translated messages features = %+v", f)
+	}
+	if f := cellOf(t, m, EndpointMessages, "bedrock").Features; f.JSONSchema || !f.Tools || !chat("bedrock").JSONSchema {
+		t.Errorf("translated messages features of Bedrock = %+v", f)
 	}
 	// Non-generation endpoints carry no generation features.
 	if f := cellOf(t, m, EndpointEmbeddings, "openai").Features; f != (Features{}) {
@@ -310,7 +313,8 @@ func TestAudienceGates(t *testing.T) {
 		want     string
 	}{
 		{admin, EndpointBatch, StatusSupported},
-		{global, EndpointBatch, StatusUnsupported},    // admin-token route
+		{global, EndpointBatch, StatusSupported},
+		{org, EndpointBatch, StatusSupported},
 		{admin, EndpointScheduled, StatusUnsupported}, // routing.scheduled off
 		{global, EndpointScheduled, StatusSupported},
 		{org, EndpointScheduled, StatusUnsupported}, // refused to org-only keys
@@ -407,7 +411,7 @@ func TestUnsupportedError(t *testing.T) {
 	}
 	meta := e.Metadata.(UnsupportedMeta)
 	if meta.Endpoint != EndpointResponses || meta.Provider != "anthropic" ||
-		!reflect.DeepEqual(meta.SupportedProviders, []string{"openai", "openrouter"}) {
+		!reflect.DeepEqual(meta.SupportedProviders, []string{"azure", "openai", "openrouter"}) {
 		t.Errorf("metadata = %+v", meta)
 	}
 	if _, ok := m.Lookup(EndpointResponses, "anthropic"); !ok {

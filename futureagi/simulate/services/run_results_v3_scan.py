@@ -8,7 +8,9 @@ Python, including PostgreSQL's JSON text and NULL semantics, so its rows equal
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import math
 import re
 import uuid
@@ -18,6 +20,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, TypedDict, cast
 
+from django.core.cache import cache
 from django.db import connections, router
 from django.db.models import TextField
 from django.db.models.fields.json import KeyTextTransform
@@ -31,6 +34,7 @@ from simulate.models.hosted_harness import (
     HostedHarnessScenario,
 )
 from simulate.models.scenarios import Scenarios
+from simulate.selectors.live_run_status import is_machine_scenario_name
 from simulate.services.harness_scenarios import (
     AuthoredPick,
     authored_candidates,
@@ -39,14 +43,17 @@ from simulate.services.harness_scenarios import (
 from simulate.services.run_reliability_v3 import (
     ScenarioCounts,
     TrialPass,
+    rollup_trial_outcome,
     run_ended,
     scenario_counts,
     scenario_result,
+    stopped_skip,
     trial_number,
     trial_pass_from,
 )
 from simulate.services.run_results_v3 import _row_dimensions
 from simulate.services.run_results_v3_expressions import (
+    LABEL_SPACE_CLASS,
     NUMERIC_JSON_PATTERN,
     NUMERIC_TEXT_PATTERN,
     score_text_in_range,
@@ -68,6 +75,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
     judged_by_required_evals,
@@ -77,13 +85,26 @@ from simulate.services.run_results_v3_scoring import (
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_sql
 from simulate.types import WORKER_SUBJECT_PREFIX
-from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.processing_outcomes import (
+    REASON_INPUT_MISSING,
+    is_concurrency_limit_failure,
+)
 
 # The orderings the scan reproduces, as ``apply_run_call_query`` writes them.
 ORDERINGS = {
     "-started_at": "ce.started_at DESC, ce.id ASC",
     "started_at": "ce.started_at ASC, ce.id ASC",
 }
+
+# Terminal statuses are cached at the page/watermark layer in ``run_results_v3_page``;
+# incremental per-call MVCC polling applies only to active/live runs.
+_TERMINAL_EXECUTION_STATUSES = frozenset(
+    {
+        TestExecution.ExecutionStatus.COMPLETED,
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    }
+)
 
 
 class _Number(str):
@@ -248,8 +269,7 @@ def _not_scored(evals: Any, eval_id: str) -> Truth:
 
 _NUMERIC_TEXT = re.compile(NUMERIC_TEXT_PATTERN)
 _JSON_NUMBER_TEXT = re.compile(NUMERIC_JSON_PATTERN)
-# ``[[:space:]]`` under prod's en_US.UTF8 (PG 16); U+180E varies by glibc version.
-_SPACE = "[ \t\n\r\f\v\u1680\u180e\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]*"
+_SPACE = LABEL_SPACE_CLASS + "*"
 
 
 def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
@@ -267,7 +287,7 @@ def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
 
 
 def _safe_float(text: str | None) -> float | None:
-    """``_safe_json_float``."""
+    """``safe_json_float``."""
     return (
         float(text) if text is not None and _JSON_NUMBER_TEXT.fullmatch(text) else None
     )
@@ -501,6 +521,7 @@ _HARNESS_FAILED = frozenset(HARNESS_FAILED)
 _HARNESS_INCONCLUSIVE = frozenset(HARNESS_INCONCLUSIVE)
 _HARNESS_PASSED = frozenset(HARNESS_PASSED)
 _HARNESS_NO_SCORE = frozenset(HARNESS_NO_SCORE)
+_WITHHELD_UNMEASURED_HARNESS_STATUSES = frozenset(WITHHELD_UNMEASURED_HARNESS_STATUSES)
 
 
 def _outcome(
@@ -515,6 +536,8 @@ def _outcome(
     *,
     agent_failed: bool = False,
     by_required: bool = False,
+    withheld: bool = False,
+    concurrency_limit_error: bool = False,
 ) -> str:
     """The ``result_outcome`` CASE, in its order."""
     if status in QUEUED_CALL_STATUSES:
@@ -528,6 +551,8 @@ def _outcome(
         return "failed"
     if harness_status in _HARNESS_ERROR or status in ERRORED_CALL_STATUSES:
         return "error"
+    if concurrency_limit_error:
+        return "error"
     if status != "completed":
         return "inconclusive"
     if by_required:
@@ -539,9 +564,12 @@ def _outcome(
             failed_required,
             errored_required,
             skipped_required,
+            withheld=withheld,
         )
     if harness_status in _HARNESS_FAILED or failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE and passed is not True:
         return "no_score"
     if errored is True or harness_status in _HARNESS_INCONCLUSIVE:
@@ -559,6 +587,8 @@ def _outcome_by_required(
     failed_required: Truth,
     errored_required: Truth,
     skipped_required: Truth,
+    *,
+    withheld: bool = False,
 ) -> str:
     if harness_status in _HARNESS_FAILED:
         return "failed"
@@ -568,6 +598,12 @@ def _outcome_by_required(
         or harness_status in _HARNESS_PASSED
     ):
         return "failed"
+    if withheld and (
+        harness_status in _HARNESS_NO_SCORE
+        or harness_status in _HARNESS_INCONCLUSIVE
+        or harness_status in _HARNESS_PASSED
+    ):
+        return "inconclusive"
     if harness_status in _HARNESS_NO_SCORE:
         return "no_score"
     if harness_status in _HARNESS_INCONCLUSIVE:
@@ -580,6 +616,8 @@ def _outcome_by_required(
         )
     if failed is True:
         return "failed"
+    if withheld:
+        return "inconclusive"
     if errored is True or skipped_required is True:
         return "inconclusive"
     if passed is True:
@@ -789,6 +827,31 @@ class _Judge:
 # entry, keyed and separated by control characters that JSON text escapes.
 _ENTRIES_START, _ENTRY_SEPARATOR, _KEY_SEPARATOR = "\x1d", "\x1e", "\x1f"
 _SCAN_BATCH_SIZE = 1000
+_LIVE_ROW_CACHE_VERSION = "simulate:v3:live-scan:v2"
+_LIVE_ROW_CACHE_TIMEOUT = 5 * 60
+logger = logging.getLogger(__name__)
+_VERSION_SCAN_SQL = """
+SELECT ce.id,
+  ce.xmin::text || ':' || ce.cmin::text || ':' || ce.ctid::text
+    || ':' || s.xmin::text || ':' || s.cmin::text || ':' || s.ctid::text
+FROM {calls_table} ce
+JOIN {scenarios_table} s ON s.id = ce.scenario_id
+WHERE ce.test_execution_id = %s AND NOT ce.deleted
+ORDER BY {ordering}
+"""
+_HOSTED_LINKS_FP_SQL = """
+SELECT
+  (SELECT count(*)::text || ':' || COALESCE(
+      sum(hashtext(id::text || ':' || xmin::text || ':' || cmin::text || ':' || ctid::text)::bigint), 0
+    )::text
+   FROM {scenario_reg_table}
+   WHERE job_id = ANY(%s::uuid[])),
+  (SELECT count(*)::text || ':' || COALESCE(
+      sum(hashtext(id::text || ':' || xmin::text || ':' || cmin::text || ':' || ctid::text)::bigint), 0
+    )::text
+   FROM {harness_exec_table}
+   WHERE job_id = ANY(%s::uuid[]))
+"""
 _SCAN_SQL = """
 SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   ce.avg_agent_latency_ms::float8, ce.customer_cost_cents::float8,
@@ -799,6 +862,7 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   COALESCE(
     (ce.call_metadata -> 'alk_visual_artifacts') ?| ARRAY['rlds_trajectory', 'timeline'],
     false
@@ -834,13 +898,20 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
     WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
   ELSE ce.eval_outputs::text END,
-  NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
+  ce.ended_reason, ce.error_message,
+  (ce.eval_outputs IS NULL OR ce.eval_outputs = '{{}}'::jsonb),
+  NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''),
+  s.name, s.scenario_type, s.dataset_id,
+  ce.ce_xmin::text || ':' || ce.ce_cmin::text || ':' || ce.ce_ctid::text
+    || ':' || s.xmin::text || ':' || s.cmin::text || ':' || s.ctid::text,
   {scoring}
 FROM (
-  SELECT id, status, surface_measurement_status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
+  SELECT id, xmin AS ce_xmin, cmin AS ce_cmin, ctid AS ce_ctid,
+    status, surface_measurement_status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
     avg_stop_time_after_interruption_ms, ai_interruption_count, row_id,
     scenario_id, started_at, conversation_metrics_data,
     created_at, completed_at, ended_at, overall_score,
+    ended_reason, error_message,
     -- Decompress each large JSON column once per row, not once per reference.
     jsonb_path_query_first(call_metadata, '$') AS call_metadata,
     jsonb_path_query_first(eval_outputs, '$') AS eval_outputs
@@ -920,6 +991,15 @@ _SCENARIO_FIELDS = (
 )
 
 
+def _keeps_own_name(name: str, scenario_type: str, dataset_id: Any) -> bool:
+    return bool(
+        scenario_type != Scenarios.ScenarioTypes.DATASET
+        and dataset_id is None
+        and name
+        and not is_machine_scenario_name(name)
+    )
+
+
 def _level(value: str | None) -> str:
     return UNGROUPED if value is None or value == "" else value
 
@@ -939,49 +1019,103 @@ def _entries(text: str, keys: dict[str, str]) -> dict[str, str]:
     return entries
 
 
-def scan_call_values(
+def _live_scan_cache_key(
     execution: TestExecution,
     columns: list[dict[str, str]],
-    ordering: str = "-started_at",
-    *,
-    live_evals: LiveEvals | None = None,
-    call_ids: list[str] | None = None,
-    scoring: bool = True,
-) -> list[dict[str, Any]]:
-    """``_call_values`` over ``run_calls_queryset(execution)``, in ``ordering``.
-
-    ``call_ids`` narrows the scan to those of the run's calls. ``scoring=False``
-    leaves out the scoring state, for a caller that reads no scoring field.
-    """
-    if ordering not in ORDERINGS:
-        raise ValueError(
-            f"Unknown ordering {ordering!r}; expected one of {sorted(ORDERINGS)}"
+    live_evals: LiveEvals,
+    required: frozenset[str],
+    jobs: list[tuple[Any, ...]],
+) -> str:
+    """Cache key for incremental per-call MVCC row reuse on active runs."""
+    eval_specs = sorted(
+        (
+            eval_id,
+            live.spec.output_type,
+            live.spec.threshold,
+            live.spec.reverse_output,
+            sorted(live.spec.choice_scores.items()),
+            eval_id in required,
         )
-    if live_evals is None:
-        live_evals = live_eval_specs(execution.run_test_id)
-    live_evals.warn_invalid_thresholds()
-    by_required = judged_by_required_evals(live_evals.required_ids())
-    judge = _Judge(
-        {eval_id: live.spec for eval_id, live in live_evals.items()},
-        [str(column["id"]) for column in columns],
-        live_evals.required_ids(),
+        for eval_id, live in live_evals.items()
     )
-    jobs = list(
-        HostedHarnessJob.all_objects.filter(test_execution_id=execution.id)
-        .order_by("-created_at", "-id")
-        .values_list("id", "environment_id", "suite_version_id", "deleted")
+    job_specs = [
+        (
+            str(job_id),
+            None if env_id is None else str(env_id),
+            None if suite_id is None else str(suite_id),
+            bool(deleted),
+        )
+        for job_id, env_id, suite_id, deleted in jobs
+    ]
+    payload = {
+        "execution_status": str(execution.status),
+        "columns": [str(column["id"]) for column in columns],
+        "evals": eval_specs,
+        "jobs": job_specs,
+    }
+    digest = hashlib.sha1(
+        json.dumps(payload, sort_keys=True, default=str).encode()
+    ).hexdigest()
+    return f"{_LIVE_ROW_CACHE_VERSION}:{execution.id}:{digest}"
+
+
+def _hosted_links_fingerprint(
+    cursor: Any,
+    scenario_jobs: Collection[Any],
+    live_jobs: Sequence[str],
+) -> tuple[str, str]:
+    """MVCC fingerprint of hosted scenario/execution links for a run's jobs."""
+    if not scenario_jobs and not live_jobs:
+        return "", ""
+    cursor.execute(
+        _HOSTED_LINKS_FP_SQL.format(
+            scenario_reg_table=HostedHarnessScenario._meta.db_table,
+            harness_exec_table=HostedHarnessExecution._meta.db_table,
+        ),
+        [[str(job_id) for job_id in scenario_jobs], list(live_jobs)],
     )
-    own_jobs = {job_id for job_id, *_ in jobs}
-    scenario_jobs = own_jobs | {env_id for _, env_id, *_ in jobs if env_id}
-    # A run pinned to a suite version shows that version's content; a deleted run job
-    # pins nothing, as in the SQL read model.
-    pinned_suite_id = next(
-        (suite for _, _, suite, deleted in jobs if suite and not deleted), None
+    row = cursor.fetchone()
+    return (str(row[0]), str(row[1])) if row else ("", "")
+
+
+def _cell_fingerprint(cursor: Any, cell_row_ids: Sequence[str]) -> str:
+    """MVCC fingerprint of dataset cells referenced by pending_goals fallbacks."""
+    if not cell_row_ids:
+        return ""
+    from model_hub.models.develop_dataset import Cell
+
+    cursor.execute(
+        f"SELECT count(*)::text || ':' || COALESCE("
+        f"sum(hashtext(id::text || ':' || xmin::text || ':' || cmin::text"
+        f" || ':' || ctid::text)::bigint), 0)::text"
+        f" FROM {Cell._meta.db_table} WHERE row_id = ANY(%s::uuid[])",
+        [list(cell_row_ids)],
     )
-    live_jobs = [str(job_id) for job_id, _, _, deleted in jobs if not deleted]
+    row = cursor.fetchone()
+    return str(row[0]) if row else ""
+
+
+def _scan_rows_from_db(
+    execution: TestExecution,
+    ordering: str,
+    *,
+    judge: _Judge,
+    by_required: bool,
+    own_jobs: set[Any],
+    scenario_jobs: set[Any],
+    pinned_suite_id: Any,
+    live_jobs: list[str],
+    call_ids: list[str] | None,
+    scoring: bool,
+) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
+    """Run ``_SCAN_SQL`` for ``call_ids`` (or all calls if None).
+
+    Returns ``(rows, row_versions_by_call_id, cell_row_id_by_call_id)``.
+    """
     params: list[Any] = [live_jobs, live_jobs, str(execution.id)]
     if call_ids is not None:
         params.append([str(uuid.UUID(str(call_id))) for call_id in call_ids])
+    row_versions: dict[str, str] = {}
     with connections[router.db_for_read(CallExecution)].cursor() as cursor:
         cursor.execute(
             _SCAN_SQL.format(
@@ -1018,6 +1152,7 @@ def scan_call_values(
                     trial_index,
                     actors_text,
                     harness_status,
+                    withheld,
                     has_step_trajectory,
                     failure_domain,
                     hosted,
@@ -1029,12 +1164,19 @@ def scan_call_values(
                     metric_tokens,
                     metric_csat,
                     eval_text,
+                    ended_reason,
+                    error_message,
+                    has_no_eval_outputs,
                     scenario_use_case,
                     scenario_goal,
                     scenario_name,
+                    scenario_type,
+                    scenario_dataset_id,
+                    row_version,
                 ),
                 scoring_state,
             ) in ((one[:-_SCORING_COLUMNS], one[-_SCORING_COLUMNS:]) for one in calls):
+                row_versions[str(call_id)] = str(row_version)
                 (
                     scores,
                     failed,
@@ -1063,6 +1205,11 @@ def scan_call_values(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
+                    concurrency_limit_error=bool(
+                        has_no_eval_outputs
+                        and is_concurrency_limit_failure(ended_reason, error_message)
+                    ),
                 )
                 row = {
                     "id": str(call_id),
@@ -1088,14 +1235,20 @@ def scan_call_values(
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
                     "result_outcome": outcome,
+                    "result_failure_domain": failure_domain or None,
                     "result_environment_error": bool(
                         hosted
                         and outcome == "error"
                         and harness_status in _HARNESS_ERROR
                         and failure_domain != "agent"
                     ),
+                    # Twin: run_reliability_v3.stopped_skip_expression.
+                    "result_stopped_skip": stopped_skip(
+                        outcome, harness_status, execution.status
+                    ),
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",
+                    "result_shown_scenario": scenario_name,
                     "result_situation": "",
                     # Twin: the same fields in ``_call_values``; change both.
                     "result_scenario_ref": str(
@@ -1106,7 +1259,15 @@ def scan_call_values(
                         None if actors_text is None else json.loads(actors_text)
                     ),
                     "surface_measurement_status": surface_measurement_status,
-                    "result_harness_passed": harness_status in _HARNESS_PASSED,
+                    "result_harness_passed": (
+                        not bool(withheld) and harness_status in _HARNESS_PASSED
+                    ),
+                    "result_harness_failed": harness_status in _HARNESS_FAILED,
+                    "result_verdict_withheld": bool(withheld),
+                    "result_withheld_unmeasured": (
+                        bool(withheld)
+                        and harness_status in _WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
                     "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }
@@ -1133,7 +1294,10 @@ def scan_call_values(
                         scenario_key,
                         metadata_goals,
                         row_id,
-                        (scenario_use_case, scenario_goal, scenario_name),
+                        (scenario_use_case, scenario_goal),
+                        _keeps_own_name(
+                            scenario_name, scenario_type, scenario_dataset_id
+                        ),
                     )
                 )
                 rows.append(row)
@@ -1182,7 +1346,8 @@ def scan_call_values(
 
     # Rows still without a goal, with their dataset row and scenario fallbacks.
     pending_goals = []
-    for (row, _, scenario_key, metadata_goals, row_id, fallbacks), scenario in picks:
+    for entry, scenario in picks:
+        row, _, scenario_key, metadata_goals, row_id, fallbacks, own_name = entry
         key = member_key(scenario_key, scenario)
         values = (
             _member_values(members[key])
@@ -1204,26 +1369,18 @@ def scan_call_values(
             # Twin: the same fields in ``run_calls_queryset``; change both.
             row["result_persona_name"] = _level(values["persona_name"])
             row["result_scenario_name"] = values["name"] or ""
+            if not own_name:
+                row["result_shown_scenario"] = (
+                    _not_empty(values["name"])
+                    or values.get("scenario_key", key)
+                    or row["result_shown_scenario"]
+                )
             row["result_situation"] = values["instruction"] or ""
         # Twin: ``result_goal``'s Coalesce in run_results_v3_queries; change both.
         meta_use_case, meta_call_cat, meta_scen_cat, has_visual, *meta_tail = (
             metadata_goals
         )
-        visual_name = (
-            next(
-                (
-                    v
-                    for v in (
-                        None if values is None else _not_empty(values["name"]),
-                        _not_empty(fallbacks[2]),
-                    )
-                    if v is not None
-                ),
-                None,
-            )
-            if has_visual
-            else None
-        )
+        visual_name = _not_empty(row["result_shown_scenario"]) if has_visual else None
         row["result_goal"] = next(
             (
                 value
@@ -1249,15 +1406,253 @@ def scan_call_values(
         [],
         {str(row_id) for _, row_id, _ in pending_goals if row_id},
         names=("use_case", "goal"),
+        execution=execution,
     )
+    cell_row_id_by_call: dict[str, str] = {}
     for row, row_id, fallbacks in pending_goals:
+        if row_id:
+            cell_row_id_by_call[row["id"]] = str(row_id)
         cells = dimensions.get(str(row_id), {})
         # ``dataset_goal`` takes the use_case cell even when its value is NULL.
         dataset_goal = cells["use_case"] if "use_case" in cells else cells.get("goal")
         row["result_goal"] = next(
             (value for value in (dataset_goal, *fallbacks) if value is not None),
-            None,
+            row["result_shown_scenario"],
         )
+    return rows, row_versions, cell_row_id_by_call
+
+
+def scan_call_values(
+    execution: TestExecution,
+    columns: list[dict[str, str]],
+    ordering: str = "-started_at",
+    *,
+    live_evals: LiveEvals | None = None,
+    call_ids: list[str] | None = None,
+    scoring: bool = True,
+) -> list[dict[str, Any]]:
+    """``_call_values`` over ``run_calls_queryset(execution)``, in ``ordering``.
+
+    ``call_ids`` narrows the scan to those of the run's calls. ``scoring=False``
+    leaves out the scoring state, for a caller that reads no scoring field.
+
+    For active (non-completed) whole-run scans, per-call rows are reused across
+    polls keyed by PostgreSQL MVCC tuple versions (``xmin``, ``cmin``, ``ctid``)
+    of each ``CallExecution`` and its ``Scenarios`` row, so unchanged calls are
+    never detoasted or re-judged while any column write (even those skipping
+    ``updated_at``) is observed immediately.
+    """
+    if ordering not in ORDERINGS:
+        raise ValueError(
+            f"Unknown ordering {ordering!r}; expected one of {sorted(ORDERINGS)}"
+        )
+    if live_evals is None:
+        live_evals = live_eval_specs(execution.run_test_id)
+    live_evals.warn_invalid_thresholds()
+    required = live_evals.required_ids()
+    by_required = judged_by_required_evals(required)
+    judge = _Judge(
+        {eval_id: live.spec for eval_id, live in live_evals.items()},
+        [str(column["id"]) for column in columns],
+        required,
+    )
+    jobs = list(
+        HostedHarnessJob.all_objects.filter(test_execution_id=execution.id)
+        .order_by("-created_at", "-id")
+        .values_list("id", "environment_id", "suite_version_id", "deleted")
+    )
+    own_jobs = {job_id for job_id, *_ in jobs}
+    scenario_jobs = own_jobs | {env_id for _, env_id, *_ in jobs if env_id}
+    # A run pinned to a suite version shows that version's content; a deleted run job
+    # pins nothing, as in the SQL read model.
+    pinned_suite_id = next(
+        (suite for _, _, suite, deleted in jobs if suite and not deleted), None
+    )
+    live_jobs = [str(job_id) for job_id, _, _, deleted in jobs if not deleted]
+
+    use_incremental = (
+        call_ids is None
+        and scoring
+        and execution.status not in _TERMINAL_EXECUTION_STATUSES
+    )
+    cache_key: str | None = None
+    cached_payload: dict[str, Any] | None = None
+    if use_incremental:
+        cache_key = _live_scan_cache_key(execution, columns, live_evals, required, jobs)
+        try:
+            raw_cached = cache.get(cache_key)
+        except Exception:  # noqa: BLE001 - fail open on cache outage
+            logger.warning(
+                "Could not read incremental scan cache for run %s",
+                execution.id,
+                exc_info=True,
+            )
+            raw_cached = None
+        if isinstance(raw_cached, dict) and isinstance(raw_cached.get("rows"), dict):
+            cached_payload = raw_cached
+
+    if use_incremental and cached_payload is not None and cache_key is not None:
+        with connections[router.db_for_read(CallExecution)].cursor() as cursor:
+            cursor.execute(
+                _VERSION_SCAN_SQL.format(
+                    calls_table=_CALLS_TABLE,
+                    scenarios_table=Scenarios._meta.db_table,
+                    ordering=ORDERINGS[ordering],
+                ),
+                [str(execution.id)],
+            )
+            live_entries = [
+                (str(cid), str(version)) for cid, version in cursor.fetchall()
+            ]
+            current_hosted_fp = _hosted_links_fingerprint(
+                cursor, scenario_jobs, live_jobs
+            )
+            raw_cached_cells = cached_payload.get("cell_row_ids")
+            cached_cells: dict[str, str] = (
+                raw_cached_cells if isinstance(raw_cached_cells, dict) else {}
+            )
+            cell_ids_to_check = sorted(
+                {row_id for cid, _ in live_entries if (row_id := cached_cells.get(cid))}
+            )
+            current_cell_fp = _cell_fingerprint(cursor, cell_ids_to_check)
+
+        side_tables_valid = current_hosted_fp == cached_payload.get("hosted_fp") and (
+            not cell_ids_to_check or current_cell_fp == cached_payload.get("cell_fp")
+        )
+        cached_rows_map: dict[str, tuple[str, dict[str, Any]]] = (
+            cached_payload["rows"] if side_tables_valid else {}
+        )
+        dirty_ids = [
+            cid
+            for cid, ver in live_entries
+            if cid not in cached_rows_map or cached_rows_map[cid][0] != ver
+        ]
+        if not dirty_ids:
+            live_id_set = {cid for cid, _ in live_entries}
+            if len(cached_rows_map) != len(live_id_set):
+                pruned_rows = {
+                    cid: cached_rows_map[cid]
+                    for cid, _ in live_entries
+                    if cid in cached_rows_map
+                }
+                pruned_cells = {
+                    cid: row_id
+                    for cid, row_id in cached_cells.items()
+                    if cid in live_id_set
+                }
+                try:
+                    cache.set(
+                        cache_key,
+                        {
+                            "rows": pruned_rows,
+                            "hosted_fp": current_hosted_fp,
+                            "cell_row_ids": pruned_cells,
+                            "cell_fp": current_cell_fp,
+                        },
+                        timeout=_LIVE_ROW_CACHE_TIMEOUT,
+                    )
+                except Exception:  # noqa: BLE001 - fail open on cache write failure
+                    logger.warning(
+                        "Could not prune incremental scan cache for run %s",
+                        execution.id,
+                        exc_info=True,
+                    )
+            return [dict(cached_rows_map[cid][1]) for cid, _ in live_entries]
+
+        scanned_rows, scanned_versions, scanned_cells = _scan_rows_from_db(
+            execution,
+            ordering,
+            judge=judge,
+            by_required=by_required,
+            own_jobs=own_jobs,
+            scenario_jobs=scenario_jobs,
+            pinned_suite_id=pinned_suite_id,
+            live_jobs=live_jobs,
+            call_ids=dirty_ids,
+            scoring=scoring,
+        )
+        merged_rows: dict[str, tuple[str, dict[str, Any]]] = {
+            cid: cached_rows_map[cid]
+            for cid, ver in live_entries
+            if cid in cached_rows_map and cached_rows_map[cid][0] == ver
+        }
+        merged_cells: dict[str, str] = {
+            cid: cached_cells[cid] for cid in merged_rows if cid in cached_cells
+        }
+        for row in scanned_rows:
+            cid = row["id"]
+            merged_rows[cid] = (scanned_versions[cid], row)
+            if cid in scanned_cells:
+                merged_cells[cid] = scanned_cells[cid]
+            else:
+                merged_cells.pop(cid, None)
+
+        all_cell_ids = sorted(set(merged_cells.values()))
+        if all_cell_ids:
+            with connections[router.db_for_read(CallExecution)].cursor() as cursor:
+                updated_cell_fp = _cell_fingerprint(cursor, all_cell_ids)
+        else:
+            updated_cell_fp = ""
+
+        try:
+            cache.set(
+                cache_key,
+                {
+                    "rows": merged_rows,
+                    "hosted_fp": current_hosted_fp,
+                    "cell_row_ids": merged_cells,
+                    "cell_fp": updated_cell_fp,
+                },
+                timeout=_LIVE_ROW_CACHE_TIMEOUT,
+            )
+        except Exception:  # noqa: BLE001 - fail open on cache write failure
+            logger.warning(
+                "Could not update incremental scan cache for run %s",
+                execution.id,
+                exc_info=True,
+            )
+        return [
+            dict(merged_rows[cid][1]) for cid, _ in live_entries if cid in merged_rows
+        ]
+
+    rows, row_versions, cell_row_id_by_call = _scan_rows_from_db(
+        execution,
+        ordering,
+        judge=judge,
+        by_required=by_required,
+        own_jobs=own_jobs,
+        scenario_jobs=scenario_jobs,
+        pinned_suite_id=pinned_suite_id,
+        live_jobs=live_jobs,
+        call_ids=call_ids,
+        scoring=scoring,
+    )
+    if use_incremental and cache_key is not None:
+        hosted_fp = ("", "")
+        cell_fp = ""
+        if scenario_jobs or live_jobs or cell_row_id_by_call:
+            with connections[router.db_for_read(CallExecution)].cursor() as cursor:
+                hosted_fp = _hosted_links_fingerprint(cursor, scenario_jobs, live_jobs)
+                cell_fp = _cell_fingerprint(
+                    cursor, sorted(set(cell_row_id_by_call.values()))
+                )
+        try:
+            cache.set(
+                cache_key,
+                {
+                    "rows": {row["id"]: (row_versions[row["id"]], row) for row in rows},
+                    "hosted_fp": hosted_fp,
+                    "cell_row_ids": cell_row_id_by_call,
+                    "cell_fp": cell_fp,
+                },
+                timeout=_LIVE_ROW_CACHE_TIMEOUT,
+            )
+        except Exception:  # noqa: BLE001 - fail open on cache write failure
+            logger.warning(
+                "Could not populate incremental scan cache for run %s",
+                execution.id,
+                exc_info=True,
+            )
     return rows
 
 
@@ -1269,6 +1664,7 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
   NULLIF(ce.call_metadata #>> '{{hosted_harness_receipt,scenario_key}}', ''),
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(ce.call_metadata -> 'harness_verdict_withheld' = 'true'::jsonb, false),
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
   ce.call_metadata #>> '{{{trial_state_key},start,state}}',
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
@@ -1301,9 +1697,12 @@ SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
     FROM jsonb_each(ce.eval_outputs) e
     -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
     WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
-  ELSE ce.eval_outputs::text END
+  ELSE ce.eval_outputs::text END,
+  ce.ended_reason, ce.error_message, ce.has_no_eval_outputs
 FROM (
   SELECT id, test_execution_id, status, row_id, scenario_id,
+    ended_reason, error_message,
+    (eval_outputs IS NULL OR eval_outputs = '{{}}'::jsonb) AS has_no_eval_outputs,
     -- Decompress each large JSON column once per row, not once per reference.
     jsonb_path_query_first(call_metadata, '$') AS call_metadata,
     CASE WHEN status = 'completed'
@@ -1322,6 +1721,7 @@ class RunVerdictRollup(TypedDict):
 
     trial_pass: TrialPass
     scenario_outcomes: dict[str, list[str]]
+    scenario_rollup_outcomes: dict[str, list[str]]
     scenario_counts: ScenarioCounts
     graded_passed: int
     graded_measured: int
@@ -1373,6 +1773,9 @@ def scan_run_verdicts(
     by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
         lambda: defaultdict(list)
     )
+    by_scenario_rollup: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     env_errors: dict[uuid.UUID, int] = defaultdict(int)
 
@@ -1409,10 +1812,14 @@ def scan_run_verdicts(
                 scenario_key,
                 receipt_key,
                 harness_status,
+                withheld,
                 failure_domain,
                 start_state,
                 hosted,
                 eval_text,
+                ended_reason,
+                error_message,
+                has_no_eval_outputs,
             ) in batch:
                 exec_uuid = (
                     exec_id
@@ -1452,14 +1859,20 @@ def scan_run_verdicts(
                     skipped_required,
                     agent_failed=failure_domain == "agent",
                     by_required=by_required,
+                    withheld=bool(withheld),
+                    concurrency_limit_error=bool(
+                        has_no_eval_outputs
+                        and is_concurrency_limit_failure(ended_reason, error_message)
+                    ),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
-                if (
+                is_env_error = (
                     hosted
                     and outcome == "error"
                     and harness_status in _HARNESS_ERROR
                     and failure_domain != "agent"
-                ):
+                )
+                if is_env_error:
                     env_errors[exec_uuid] += 1
                 if start_state in _NOT_COMPARABLE_STATES:
                     excluded_not_comparable[exec_uuid] += 1
@@ -1477,11 +1890,21 @@ def scan_run_verdicts(
                 else:
                     ref = str(call_id)
                 by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario_rollup[exec_uuid][ref].append(
+                    rollup_trial_outcome(
+                        outcome,
+                        environment_error=is_env_error,
+                        stopped_skip=stopped_skip(
+                            outcome, harness_status, execution.status
+                        ),
+                    )
+                )
 
     rollups: dict[Any, RunVerdictRollup] = {}
     for exec_uuid, execution in exec_by_uuid.items():
         ended = run_ended(execution)
         scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        rollup_map = dict(by_scenario_rollup.get(exec_uuid) or {})
         outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
         passed_count = outcomes_counter["passed"]
         graded_failed = outcomes_counter["failed"] + max(
@@ -1494,8 +1917,9 @@ def scan_run_verdicts(
                 excluded_not_comparable.get(exec_uuid, 0),
             ),
             "scenario_outcomes": scenarios_map,
+            "scenario_rollup_outcomes": rollup_map,
             "scenario_counts": scenario_counts(
-                scenario_result(one, ended=ended) for one in scenarios_map.values()
+                scenario_result(one, ended=ended) for one in rollup_map.values()
             ),
             "graded_passed": passed_count,
             "graded_measured": measured,

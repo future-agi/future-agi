@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "paylocity"
-version: "1.0.0"
+version: "1.0.1"
 name: "Paylocity"
 description: "Modern cloud payroll, HRIS employee records, pay entries, and onboarding."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.paylocity.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.paylocity.com"

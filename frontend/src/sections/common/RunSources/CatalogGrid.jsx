@@ -227,8 +227,8 @@ export default function CatalogGrid({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
-                  width={18}
+                  icon="solar:magnifer-linear"
+                  width={16}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>

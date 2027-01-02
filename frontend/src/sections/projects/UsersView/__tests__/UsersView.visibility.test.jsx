@@ -73,6 +73,9 @@ vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
 vi.mock("../UsersEmptyScreen", () => ({
   default: () => <div>Confirmed empty users</div>,
 }));
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({ user: { id: "u-1" } }),
+}));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "test-workspace" }),
 }));
@@ -84,6 +87,12 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
   return { useUrlState: (_key, initial) => useState(initial) };
 });
 vi.mock("src/api/project/saved-views", () => ({
+  useGetSavedViews: () => ({ data: undefined }),
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
+  resolveExpectedRevision: vi.fn(),
+
   useUpdateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
 }));
@@ -117,7 +126,7 @@ vi.mock(
 
 import UsersView, { getDateLabel } from "../UsersView";
 import useUsersStore from "../Store/usersStore";
-import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 
 const emptyUsersResponse = () => ({

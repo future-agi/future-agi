@@ -17,7 +17,7 @@ export function slider(theme) {
           opacity: 0.32,
         },
         markLabel: {
-          fontSize: 12,
+          fontSize: 11,
           color: theme.palette.text.disabled,
         },
         valueLabel: {

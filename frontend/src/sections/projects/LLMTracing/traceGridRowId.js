@@ -41,3 +41,40 @@ const traceIdFromGridRowId = (rowId) => {
 export const traceIdsFromGridRowIds = (rowIds = []) => [
   ...new Set((rowIds || []).map(traceIdFromGridRowId).filter(nonEmptyString)),
 ];
+
+/**
+ * Decode grid row ids while preserving each row's project scope.
+ * Copies of one trace id across different projects remain distinct entries.
+ */
+export const traceRefsFromGridRowIds = (
+  rowIds = [],
+  defaultProjectId = null,
+) => {
+  const fallbackProject = nonEmptyString(defaultProjectId)
+    ? defaultProjectId
+    : null;
+  const seen = new Set();
+  const refs = [];
+  for (const rowId of rowIds || []) {
+    if (!nonEmptyString(rowId)) continue;
+    let projectId = fallbackProject;
+    let traceId = rowId;
+    try {
+      const parts = JSON.parse(rowId);
+      if (
+        Array.isArray(parts) &&
+        parts.length === 2 &&
+        parts.every(nonEmptyString)
+      ) {
+        [projectId, traceId] = parts;
+      }
+    } catch {
+      // A bare trace id.
+    }
+    const key = JSON.stringify([projectId || "", traceId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ traceId, projectId });
+  }
+  return refs;
+};

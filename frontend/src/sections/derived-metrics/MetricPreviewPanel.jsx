@@ -16,7 +16,13 @@ import {
 import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import MetricOutcomeBadge from "./MetricOutcomeBadge";
-import { DEFAULT_LABELS, isBooleanMetric } from "./builderSpec";
+import {
+  DEFAULT_LABELS,
+  LEVEL_LABELS,
+  isBooleanMetric,
+  previewUnavailableMessage,
+  supportsLivePreview,
+} from "./builderSpec";
 import { formatMetricValue } from "./formatMetricValue";
 import { inputLabel, previewNeeds, unitInputs } from "./metricPresentation";
 import RecipeSentence from "./MetricSentence";
@@ -133,6 +139,11 @@ export default function MetricPreviewPanel({
     Number.isFinite(point.denominator);
   const loading = ["loading", "busy_retrying"].includes(state);
   const failed = !["idle", "loading", "busy_retrying", "ready"].includes(state);
+  const previewSupported = supportsLivePreview(form.level);
+  const retryDisabled = !previewSupported || preview.error?.retryable === false;
+  const levelCaption = LEVEL_LABELS[form.level]
+    ? `${LEVEL_LABELS[form.level].charAt(0).toUpperCase()}${LEVEL_LABELS[form.level].slice(1)}`
+    : "Preview not supported";
   const hasSentence = Boolean(form.inputs?.length);
   const samples = data?.sample_units?.slice(0, 20) || [];
   return (
@@ -147,8 +158,9 @@ export default function MetricPreviewPanel({
           Live preview
         </Typography>
         <Typography variant="caption" color="text.secondary">
-          Last 7 days ·{" "}
-          {form.level === "span" ? "spans" : "finished conversations"}
+          {previewSupported
+            ? `Last 7 days · ${form.level === "span" ? "spans" : "finished conversations"}`
+            : levelCaption}
         </Typography>
       </Stack>
       <Box
@@ -182,11 +194,14 @@ export default function MetricPreviewPanel({
           >
             <Iconify
               icon="solar:graph-up-linear"
-              width={16}
+              width={14}
               sx={{ flexShrink: 0 }}
             />
             <Typography variant="body2" color="text.secondary">
-              {idleMessage || previewNeeds(form, labelFor)}
+              {idleMessage ||
+                (!previewSupported
+                  ? previewUnavailableMessage(form.level)
+                  : previewNeeds(form, labelFor))}
             </Typography>
           </Stack>
         )}
@@ -204,16 +219,20 @@ export default function MetricPreviewPanel({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={retry}>
-                Retry
-              </Button>
+              retryDisabled ? undefined : (
+                <Button color="inherit" onClick={retry}>
+                  Retry
+                </Button>
+              )
             }
           >
             {state === "busy"
               ? "Preview busy. Try again shortly."
               : state === "superseded"
                 ? "Preview was superseded. Retry this definition."
-                : "Preview unavailable. Your definition has not been changed."}
+                : retryDisabled
+                  ? previewUnavailableMessage(form.level)
+                  : "Preview unavailable. Your definition has not been changed."}
           </Alert>
         )}
         {state === "ready" && (
@@ -363,13 +382,17 @@ export default function MetricPreviewPanel({
       <Stack direction="row" gap={0.75} alignItems="flex-start">
         <Iconify
           icon="solar:info-circle-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", mt: "1px", flexShrink: 0 }}
         />
         <Typography variant="caption" color="text.secondary">
-          {mode === "edit"
-            ? "This preview is not saved. Saving queues a recalculation; the active version stays visible until its replacement is ready."
-            : "This preview is not saved. Saving starts the metric’s first calculation; its values appear on the metric page when it finishes."}
+          {!previewSupported
+            ? mode === "edit"
+              ? "Saving queues a recalculation; the active version stays visible until its replacement is ready."
+              : "Saving starts the metric’s first calculation; its values appear on the metric page when it finishes."
+            : mode === "edit"
+              ? "This preview is not saved. Saving queues a recalculation; the active version stays visible until its replacement is ready."
+              : "This preview is not saved. Saving starts the metric’s first calculation; its values appear on the metric page when it finishes."}
         </Typography>
       </Stack>
     </Stack>

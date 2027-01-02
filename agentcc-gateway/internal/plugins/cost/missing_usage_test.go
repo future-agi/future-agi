@@ -161,7 +161,7 @@ func TestProcessResponse_MissingUsageWithOrgCustomPricing(t *testing.T) {
 		}
 	})
 
-	t.Run("org zero-rate custom pricing with present usage keeps cost_source unset", func(t *testing.T) {
+	t.Run("org zero-rate custom pricing with present usage records org_custom zero cost", func(t *testing.T) {
 		t.Parallel()
 		rc := &models.RequestContext{
 			Model:        "org-zero-model",
@@ -175,11 +175,11 @@ func TestProcessResponse_MissingUsageWithOrgCustomPricing(t *testing.T) {
 
 		p.ProcessResponse(context.Background(), rc)
 
-		if _, ok := rc.Metadata["cost"]; ok {
-			t.Fatalf("Metadata[cost] = %q, want unset", rc.Metadata["cost"])
+		if got := rc.Metadata["cost"]; got != "0.000000" {
+			t.Fatalf("Metadata[cost] = %q, want %q", got, "0.000000")
 		}
-		if got := rc.Metadata["cost_source"]; got != "" {
-			t.Fatalf("Metadata[cost_source] = %q, want empty", got)
+		if got := rc.Metadata["cost_source"]; got != string(models.CostSourceOrgCustom) {
+			t.Fatalf("Metadata[cost_source] = %q, want %q", got, string(models.CostSourceOrgCustom))
 		}
 	})
 }

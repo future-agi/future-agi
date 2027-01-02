@@ -20,6 +20,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from model_hub.models.develop_dataset import Cell, Column, Row
+from model_hub.utils.remote_address import shortened_config
 from simulate.models.agent_definition import AgentDefinition
 from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
@@ -87,6 +88,13 @@ def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None
                 is_cloud_billing_active,
             )
 
+            if not is_cloud_billing_active() and not (
+                TestExecution.no_workspace_objects.filter(
+                    id=test_execution_id,
+                    execution_metadata__has_key=NATIVE_RUN_BUDGET_KEY,
+                ).exists()
+            ):
+                return
             with transaction.atomic():
                 execution = (
                     TestExecution.no_workspace_objects.select_for_update()
@@ -151,6 +159,16 @@ def _numeric_group_key(key: object, *, integer: bool) -> int | float | None:
         return milliseconds if Decimal(str(key)) == milliseconds else None
     except (ValueError, OverflowError, InvalidOperation):
         return None
+
+
+def scenario_name_q(lookup: str, value: Any) -> models.Q:
+    return (
+        models.Q(**{f"scenario__name__{lookup}": value})
+        | models.Q(
+            **{f"hosted_harness_execution__source_scenario__name__{lookup}": value}
+        )
+        | models.Q(**{f"hosted_registration__name__{lookup}": value})
+    )
 
 
 def _unique_matching_calls(call_executions):
@@ -679,19 +697,19 @@ class TestExecutionUtils:
                     if filter_type in ["text", "string", "categorical"]:
                         if filter_op == "equals":
                             call_executions = call_executions.filter(
-                                scenario__name=filter_value
+                                scenario_name_q("exact", filter_value)
                             )
                         elif filter_op == "not_equals":
                             call_executions = call_executions.filter(
-                                ~models.Q(scenario__name=filter_value)
+                                ~scenario_name_q("exact", filter_value)
                             )
                         elif filter_op == "contains":
                             call_executions = call_executions.filter(
-                                scenario__name__icontains=filter_value
+                                scenario_name_q("icontains", filter_value)
                             )
                         elif filter_op == "not_contains":
                             call_executions = call_executions.filter(
-                                ~models.Q(scenario__name__icontains=filter_value)
+                                ~scenario_name_q("icontains", filter_value)
                             )
 
                 elif column_id in scenario_dataset_columns or (
@@ -1359,7 +1377,7 @@ class TestExecutionUtils:
         # Build search query for multiple fields
         search_conditions = models.Q(
             models.Q(phone_number__regex=pattern)
-            | models.Q(scenario__name__regex=pattern)
+            | scenario_name_q("regex", pattern)
             | models.Q(customer_number__regex=pattern)
             | models.Q(call_summary__regex=pattern)
         )
@@ -1660,17 +1678,35 @@ def eval_template_visible_to_organization(
     return str(template_org_id) == str(organization_id)
 
 
-def build_eval_column(eval_config, *, organization_id=None):
+def _eval_template_config_visible(
+    eval_template: Any,
+    organization_id: Any,
+    visible_template_ids: set[str] | None,
+) -> bool:
+    if not eval_template_visible_to_organization(eval_template, organization_id):
+        return False
+    if visible_template_ids is None:
+        return True
+    template_id = getattr(eval_template, "id", None)
+    return template_id is not None and str(template_id) in visible_template_ids
+
+
+def build_eval_column(eval_config, *, organization_id=None, visible_template_ids=None):
     column: dict[str, Any] = {
         "column_name": eval_config.name,
         "id": str(eval_config.id),
         "visible": True,
         "type": "evaluation",
     }
-    if eval_template_visible_to_organization(
-        getattr(eval_config, "eval_template", None), organization_id
+    eval_template = getattr(eval_config, "eval_template", None)
+    if eval_template is not None and _eval_template_config_visible(
+        eval_template, organization_id, visible_template_ids
     ):
-        column["eval_config"] = eval_config.eval_template.config
+        column["eval_config"] = shortened_config(eval_template.config)
+    elif visible_template_ids is not None and eval_template_visible_to_organization(
+        eval_template, organization_id
+    ):
+        column["eval_config"] = {}
     return column
 
 
@@ -1681,6 +1717,7 @@ def reconcile_eval_column_order(
     evaluated_eval_ids,
     harness_eval_outputs=None,
     organization_id=None,
+    visible_template_ids=None,
 ):
     """Keep the evaluation columns backed by ``eval_configs`` whose template
     has no organization or matches ``organization_id``, refresh their names +
@@ -1727,8 +1764,17 @@ def reconcile_eval_column_order(
         if col.get("column_name") != ec.name:
             col["column_name"] = ec.name
             changed = True
-        if col.get("eval_config") != ec.eval_template.config:
-            col["eval_config"] = ec.eval_template.config
+        expected_config = (
+            shortened_config(ec.eval_template.config)
+            if _eval_template_config_visible(
+                getattr(ec, "eval_template", None),
+                organization_id,
+                visible_template_ids,
+            )
+            else {}
+        )
+        if col.get("eval_config") != expected_config:
+            col["eval_config"] = expected_config
             changed = True
         reconciled.append(col)
     preserved = {
@@ -1741,7 +1787,11 @@ def reconcile_eval_column_order(
         if ec_id in preserved or ec_id not in evaluated_eval_ids:
             continue
         reconciled.append(
-            build_eval_column(eval_config, organization_id=organization_id)
+            build_eval_column(
+                eval_config,
+                organization_id=organization_id,
+                visible_template_ids=visible_template_ids,
+            )
         )
         changed = True
     for eval_id, eval_output in harness_eval_outputs.items():
@@ -1824,6 +1874,7 @@ def repair_execution_column_order(
     evaluated_eval_ids: set[str],
     harness_eval_outputs: dict[str, dict[str, Any]],
     organization_id: Any = None,
+    visible_template_ids: set[str] | None = None,
 ) -> bool:
     """Repair ``test_execution.execution_metadata["column_order"]`` in memory.
 
@@ -1878,7 +1929,11 @@ def repair_execution_column_order(
 
         for eval_config in eval_configs:
             default_columns.append(
-                build_eval_column(eval_config, organization_id=organization_id)
+                build_eval_column(
+                    eval_config,
+                    organization_id=organization_id,
+                    visible_template_ids=visible_template_ids,
+                )
             )
 
         default_column_ids = {
@@ -1942,6 +1997,7 @@ def repair_execution_column_order(
         evaluated_eval_ids=evaluated_eval_ids,
         harness_eval_outputs=harness_eval_outputs,
         organization_id=organization_id,
+        visible_template_ids=visible_template_ids,
     )
     if eval_columns_changed:
         test_execution.execution_metadata["column_order"] = column_order
@@ -2089,19 +2145,16 @@ def build_call_detail_page_context(
     """
     from simulate.models.scenario_graph import ScenarioGraph
     from simulate.models.test_execution import CallExecutionSnapshot
+    from simulate.utils.owned_relations import owned_call_scenario_map
 
     calls = [ce for ce in (call_executions or ()) if ce is not None]
 
     row_ids: set[str] = set()
-    scenario_ids: set[str] = set()
     call_ids: list[str] = []
     for call_execution in calls:
         ce_id = getattr(call_execution, "id", None)
         if ce_id is not None:
             call_ids.append(str(ce_id))
-        scenario_id = getattr(call_execution, "scenario_id", None)
-        if scenario_id is not None:
-            scenario_ids.add(str(scenario_id))
         row_id = getattr(call_execution, "row_id", None)
         if (
             not row_id
@@ -2175,10 +2228,16 @@ def build_call_detail_page_context(
                 snapshots_by_call[ce_id] = []
             snapshots_by_call[ce_id].append(snapshot)
 
+    # Each call's scenario, read once for the page and only where the
+    # scenario belongs to the call's own run tenant; a call without an entry
+    # serves no scenario. Graphs are read only for those scenarios.
+    owned_call_scenarios = owned_call_scenario_map(call_ids)
+    scenario_ids: set[str] = {entry["id"] for entry in owned_call_scenarios.values()}
     scenario_graphs_by_scenario: dict[str, Any] = dict.fromkeys(scenario_ids)
     if scenario_ids:
         for graph in ScenarioGraph.objects.filter(
             scenario_id__in=list(scenario_ids),
+            organization_id=F("scenario__organization_id"),
             is_active=True,
         ).order_by("scenario_id", "-created_at"):
             sid = str(graph.scenario_id)
@@ -2191,6 +2250,7 @@ def build_call_detail_page_context(
         "cells_by_row": cells_by_row,
         "snapshots_by_call": snapshots_by_call,
         "scenario_graphs_by_scenario": scenario_graphs_by_scenario,
+        "owned_call_scenarios": owned_call_scenarios,
     }
     if include_row_session_ids:
         context["row_session_id_map"] = row_session_id_map

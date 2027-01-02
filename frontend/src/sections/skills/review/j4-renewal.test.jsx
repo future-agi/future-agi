@@ -195,3 +195,20 @@ it('explains a restored policy only when its values and moved revision are repor
   expect(screen.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
 });
+
+it.each(['changes_requested', 'superseded'])(
+  'renders a read-only closed notice when packet detail is unavailable (%s)',
+  (closedStatus) => {
+    render(
+      <ReleaseRequestPanel
+        scopeKey="org:ws:author"
+        state="ready"
+        request={{ id: 'request', revision: 2, status: closedStatus }}
+        permissions={{ canDecide: false, canExecute: false }}
+      />,
+    );
+    expect(screen.getByText('Closed release request (read-only)')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Renew request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve release' })).not.toBeInTheDocument();
+  },
+);

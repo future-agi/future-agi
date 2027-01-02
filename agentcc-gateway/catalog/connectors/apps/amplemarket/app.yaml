@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "amplemarket"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amplemarket"
 description: "AI-powered sales platform uniting B2B lead intelligence, buying signals, and outbound sequences."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.amplemarket.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.amplemarket.com/"

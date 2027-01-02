@@ -9,7 +9,7 @@ const ActionButton = ({ action, primary }) => {
     size: "small",
     variant: primary ? "contained" : "outlined",
     color: primary ? "primary" : "inherit",
-    startIcon: action.icon ? <Iconify icon={action.icon} width={16} /> : null,
+    startIcon: action.icon ? <Iconify icon={action.icon} width={14} /> : null,
     disabled: action.disabled,
     // A label that quotes the search ("Create dataset named …") can be wider
     // than a phone; let it wrap inside the button instead of being cut off.
@@ -29,7 +29,7 @@ ActionButton.propTypes = { action: PropTypes.object, primary: PropTypes.bool };
 
 /**
  * EmptyState — an empty or filtered-out view that teaches: icon, `s1`
- * title, one sentence (≤ 25 words), ≤ 2 actions (the first is primary),
+ * title, one sentence (≤ 25 words), ≤ 3 actions (the first is primary),
  * an optional docs link and the active filter chips with `Clear all`.
  *
  * Props (frozen):
@@ -74,7 +74,7 @@ export default function EmptyState({
           mb: 0.5,
         }}
       >
-        <Iconify icon={icon} width={22} />
+        <Iconify icon={icon} width={20} />
       </Box>
       <Typography
         typography="s1"
@@ -126,7 +126,7 @@ export default function EmptyState({
           gap={1}
           sx={{ mt: 1, maxWidth: "100%" }}
         >
-          {actions.slice(0, 2).map((a, i) => (
+          {actions.slice(0, 3).map((a, i) => (
             <ActionButton key={a.label} action={a} primary={i === 0} />
           ))}
           {docsHref && (

@@ -22,6 +22,8 @@ import { camelCaseToTitleCase } from "src/utils/utils";
 import DeleteEval from "../Common/AddEvaluation/DeleteEval";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const EvaluationListPage = ({
   onClose,
@@ -65,7 +67,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
@@ -88,7 +90,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
@@ -201,7 +203,7 @@ const EvaluationListPage = ({
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   variant="body2"
                   color="text.secondary"
                 >
@@ -211,7 +213,7 @@ const EvaluationListPage = ({
                   sx={{
                     marginLeft: 0,
                     ".MuiFormControlLabel-label": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                     },
                   }}
@@ -265,7 +267,7 @@ const EvaluationListPage = ({
                   .join(", ")}
                 model={eachUserEval?.model}
                 name={eachUserEval?.name}
-                description={eachUserEval?.description}
+                description={displayEvalDescription(eachUserEval)}
                 setSelectedUserEvalList={setSelectedUserEvalList}
                 selectedUserEvalList={selectedUserEvalList}
                 selected={Boolean(

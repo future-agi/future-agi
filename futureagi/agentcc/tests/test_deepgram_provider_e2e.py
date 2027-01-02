@@ -8,7 +8,11 @@ import requests as http_requests
 
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
-from agentcc.services.config_push import rendered_org_payload
+from agentcc.services.config_push import (
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
+    rendered_org_payload,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
 
@@ -109,6 +113,7 @@ def test_deepgram_provider_lifecycle_discovery_save_config_push_and_edit_redisco
         assert invalid_response.json()["result"] == {
             "models": [],
             "error": "Failed to fetch models from provider",
+            "code": "provider_authentication_failed",
         }
         assert _INVALID_KEY not in invalid_response.content.decode()
         assert [call["url"] for call in recorded_calls] == [
@@ -142,22 +147,26 @@ def test_deepgram_provider_lifecycle_discovery_save_config_push_and_edit_redisco
             for call in recorded_calls
         )
 
-        save_response = auth_client.post(
-            _UPDATE_PROVIDER_URL,
-            {
-                "name": _DEEPGRAM_PROVIDER,
-                "config": {
-                    "base_url": _DEEPGRAM_BASE_URL,
-                    "api_format": _DEEPGRAM_API_FORMAT,
-                    "api_key": _VALID_KEY,
-                    "models": _SELECTED_MODELS,
-                    "default_timeout": 60,
-                    "max_concurrent": 100,
-                    "conn_pool_size": 100,
+        remember_last_bulk_sync([organization.id])
+        try:
+            save_response = auth_client.post(
+                _UPDATE_PROVIDER_URL,
+                {
+                    "name": _DEEPGRAM_PROVIDER,
+                    "config": {
+                        "base_url": _DEEPGRAM_BASE_URL,
+                        "api_format": _DEEPGRAM_API_FORMAT,
+                        "api_key": _VALID_KEY,
+                        "models": _SELECTED_MODELS,
+                        "default_timeout": 60,
+                        "max_concurrent": 100,
+                        "conn_pool_size": 100,
+                    },
                 },
-            },
-            format="json",
-        )
+                format="json",
+            )
+        finally:
+            clear_last_bulk_sync()
         assert save_response.status_code == 200, save_response.json()
         assert save_response.json()["result"]["gateway_synced"] is True
         assert _VALID_KEY not in save_response.content.decode()
@@ -292,6 +301,7 @@ def test_deepgram_fetch_models_accepts_usage_only_key_with_403_on_projects(
         assert invalid_key_response.json()["result"] == {
             "models": [],
             "error": "Failed to fetch models from provider",
+            "code": "provider_authentication_failed",
         }
         assert [call["url"] for call in recorded_calls] == [
             f"{_DEEPGRAM_BASE_URL}/v1/projects"

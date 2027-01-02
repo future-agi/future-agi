@@ -22,27 +22,29 @@ func TestStampClearsProducerVersionStamp(t *testing.T) {
 // every version it is asked to create.
 type fakeVersionResolver struct {
 	typedRecordingResolver
-	versions map[projectVersionKey]string
+	versions map[ProjectVersionKey]string
+	evalTags map[ProjectVersionKey][]EvalTagInput
 	reads    int                       // FindProjectVersions calls
-	read     map[projectVersionKey]int // times each key was read
-	creates  []projectVersionKey
+	read     map[ProjectVersionKey]int // times each key was read
+	creates  []ProjectVersionKey
 	onRead   func()
 }
 
 func newFakeVersionResolver() *fakeVersionResolver {
 	return &fakeVersionResolver{
 		typedRecordingResolver: typedRecordingResolver{known: map[string]ResolvedProject{"p": {ID: "id-p", TraceType: "experiment"}}},
-		versions:               map[projectVersionKey]string{},
-		read:                   map[projectVersionKey]int{},
+		versions:               map[ProjectVersionKey]string{},
+		evalTags:               map[ProjectVersionKey][]EvalTagInput{},
+		read:                   map[ProjectVersionKey]int{},
 	}
 }
 
-func (r *fakeVersionResolver) FindProjectVersions(_ context.Context, _, _, _ string, keys []projectVersionKey) (map[projectVersionKey]string, int, error) {
+func (r *fakeVersionResolver) FindProjectVersions(_ context.Context, _, _, _ string, keys []ProjectVersionKey) (map[ProjectVersionKey]string, int, error) {
 	r.reads++
 	if r.onRead != nil {
 		r.onRead()
 	}
-	found := map[projectVersionKey]string{}
+	found := map[ProjectVersionKey]string{}
 	for _, k := range keys {
 		r.read[k]++
 		if v, ok := r.versions[k]; ok {
@@ -53,14 +55,24 @@ func (r *fakeVersionResolver) FindProjectVersions(_ context.Context, _, _, _ str
 }
 
 func (r *fakeVersionResolver) GetOrCreateProjectVersion(_ context.Context, _, _, project, id, name string) (string, error) {
-	k := projectVersionKey{project: project, id: id, name: name}
+	v, _, err := r.GetOrCreateProjectVersionWithEvalTags(context.Background(), "", "", project, id, name, nil)
+	return v, err
+}
+
+func (r *fakeVersionResolver) GetOrCreateProjectVersionWithEvalTags(_ context.Context, _, _, project, id, name string, evalTags []EvalTagInput) (string, int, error) {
+	k := ProjectVersionKey{Project: project, ID: id, Name: name}
 	r.creates = append(r.creates, k)
+	if len(evalTags) > 0 {
+		copied := make([]EvalTagInput, len(evalTags))
+		copy(copied, evalTags)
+		r.evalTags[k] = copied
+	}
 	if v, ok := r.versions[k]; ok {
-		return v, nil
+		return v, 0, nil
 	}
 	v := fmt.Sprintf("00000000-0000-4000-8000-%012d", len(r.versions)+1)
 	r.versions[k] = v
-	return v, nil
+	return v, 0, nil
 }
 
 // versionRequest is one request with a resource per version name, all in project "p".
@@ -80,7 +92,7 @@ func versionRequest(names ...string) ptrace.Traces {
 // own version's id.
 func TestStampResolvesEachProjectVersionOncePerRequest(t *testing.T) {
 	resolver := newFakeVersionResolver()
-	existing := projectVersionKey{project: "id-p", name: "existing"}
+	existing := ProjectVersionKey{Project: "id-p", Name: "existing"}
 	resolver.versions[existing] = "00000000-0000-4000-8000-00000000e815"
 	a, result, key := newTypedAuth(resolver)
 
@@ -100,12 +112,12 @@ func TestStampResolvesEachProjectVersionOncePerRequest(t *testing.T) {
 			t.Errorf("%+v read %d times, want once", k, n)
 		}
 	}
-	if len(resolver.creates) != 2 || resolver.creates[0].name != "a" || resolver.creates[1].name != "b" {
+	if len(resolver.creates) != 2 || resolver.creates[0].Name != "a" || resolver.creates[1].Name != "b" {
 		t.Errorf("creates = %+v, want a then b only", resolver.creates)
 	}
 	for i := 0; i < td.ResourceSpans().Len(); i++ {
 		attrs := td.ResourceSpans().At(i).Resource().Attributes()
-		k := projectVersionKey{project: "id-p", name: names[i]}
+		k := ProjectVersionKey{Project: "id-p", Name: names[i]}
 		if got := getStrAttr(attrs, "fi.project_version_id"); got == "" || got != resolver.versions[k] {
 			t.Fatalf("resource %d (%s) stamped %q, want %q", i, names[i], got, resolver.versions[k])
 		}
@@ -140,7 +152,7 @@ func TestStampCreatesAtMostMaxNewProjectVersionsPerRequest(t *testing.T) {
 			t.Fatalf("attempt %d: a refused request was stamped", attempt)
 		}
 	}
-	if resolver.creates[0].name != "version-00" || resolver.creates[MaxNewProjectVersionsPerRequest].name != fmt.Sprintf("version-%02d", MaxNewProjectVersionsPerRequest) {
+	if resolver.creates[0].Name != "version-00" || resolver.creates[MaxNewProjectVersionsPerRequest].Name != fmt.Sprintf("version-%02d", MaxNewProjectVersionsPerRequest) {
 		t.Errorf("versions created out of key order: %+v", resolver.creates)
 	}
 	if dropped, err := StampResourceAttrs(context.Background(), a, key, td, result); err != nil || dropped != 0 {
@@ -190,7 +202,7 @@ func TestStampLeavesKeysPastTheCapUnversionedUnread(t *testing.T) {
 		t.Fatalf("%d keys read and %d created over two attempts, want the same 5", len(resolver.read), len(resolver.versions))
 	}
 	for k := range resolver.read {
-		if k.name >= "version-05" {
+		if k.Name >= "version-05" {
 			t.Errorf("key past the cap was read: %+v", k)
 		}
 	}
@@ -233,7 +245,7 @@ func TestStampInvalidVersionIDsDoNotCountTowardTheCap(t *testing.T) {
 		t.Errorf("%d keys read, want only the %d valid ones", len(resolver.read), len(valid))
 	}
 	for k := range resolver.read {
-		if !valid[k.id] {
+		if !valid[k.ID] {
 			t.Errorf("invalid key was read: %+v", k)
 		}
 	}

@@ -8,10 +8,6 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
-from tfc.utils.base_viewset import no_workspace_q
-
-logger = structlog.get_logger(__name__)
 from model_hub.models.choices import SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -21,17 +17,32 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.dataset_append_lock import lock_dataset_for_append
+from model_hub.services.dataset_job_writes import save_from_job
+from model_hub.services.dataset_schema import unchecked_rows_refusal
+from model_hub.services.dataset_updated_time import mark_dataset_updated
+from model_hub.services.huggingface_access import HubAccessTokenNeeded
+from model_hub.services.huggingface_capability import (
+    HUGGINGFACE_IMPORT_UNAVAILABLE,
+    huggingface_import_available,
+)
+from model_hub.services.huggingface_revision import (
+    RevisionImportError,
+    import_revision,
+)
 from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
-from model_hub.views.utils.hugginface import process_huggingface_dataset
+from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -42,9 +53,11 @@ except ImportError:
     ROW_LIMIT_REACHED_MESSAGE = None
     log_and_deduct_cost_for_resource_request = None
 
+logger = structlog.get_logger(__name__)
+
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -67,9 +80,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -94,6 +110,7 @@ class AddRowsFromHuggingFaceView(APIView):
             dataset_name = data.get("huggingface_dataset_name")
             config_name = data.get("huggingface_dataset_config")
             split = data.get("huggingface_dataset_split")
+            revision = data.get("revision")
 
             # Validate required fields (matching UI Zod schema)
             if not config_name or not str(config_name).strip():
@@ -105,19 +122,43 @@ class AddRowsFromHuggingFaceView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
+
+            # The rows are read by a background job, after this answer.
+            schema_refusal = unchecked_rows_refusal(dataset)
+            if schema_refusal is not None:
+                return schema_refusal
+
+            if revision and not huggingface_import_available():
+                return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
 
             try:
+                if revision:
+                    # Check the subset and split, and size the import, at the
+                    # commit the configuration answer pinned.
+                    revision, config_name, num_rows = import_revision(
+                        dataset_name,
+                        config_name,
+                        split,
+                        organization.id,
+                        revision,
+                        num_rows,
+                    )
                 first_row = load_hf_dataset_with_retries(
                     dataset_name,
                     config_name,
                     split,
                     str(organization.id),
                     streaming=False,
+                    **({"revision": revision} if revision else {}),
                 )
                 if not first_row:
                     return self._gm.bad_request(
                         get_error_message("FAILED_TO_PREVIEW_DATASET")
                     )
+            except (HubAccessTokenNeeded, RevisionImportError) as e:
+                return self._gm.bad_request(str(e))
             except Exception as e:
                 logger.exception(
                     f"huggingface: Error in previewing the dataset: {str(e)}"
@@ -143,7 +184,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 if num_rows
                 else int(
                     CreateDatasetFromHuggingFaceView()
-                    .get_huggingface_dataset_info(dataset_name, split)
+                    .get_huggingface_dataset_info(dataset_name, split, organization.id)
                     .get("num_rows", 0)
                 )
             )
@@ -169,81 +210,96 @@ class AddRowsFromHuggingFaceView(APIView):
 
             # data.reset_index()
 
-            column_order = dataset.column_order
-            column_config = dataset.column_config or {}
-            # Process Columns, Rows, and Cells
-            for column_info in first_row["features"]:
-                column_name = column_info["name"].strip()
-                data_type = get_data_type_huggingface(column_info)
-                try:
-                    column = Column.objects.get(
-                        name=column_name,
-                        dataset=dataset,
-                    )
-                    column.status = StatusType.RUNNING.value
-                    column.save()
+            with transaction.atomic():
+                dataset = lock_dataset_for_append(
+                    _request_dataset_queryset(request), dataset_id
+                )
+                if not dataset:
+                    return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
-                except Column.DoesNotExist:
-                    column = Column.objects.create(
-                        id=uuid.uuid4(),
-                        name=column_name,
-                        data_type=data_type,
-                        source=SourceChoices.OTHERS.value,
-                        dataset=dataset,
-                        status=StatusType.RUNNING.value,
-                    )
+                column_order = dataset.column_order
+                column_config = dataset.column_config or {}
+                # Process Columns, Rows, and Cells
+                for column_info in first_row["features"]:
+                    column_name = column_info["name"].strip()
+                    data_type = get_data_type_huggingface(column_info)
+                    try:
+                        column = Column.objects.get(
+                            name=column_name,
+                            dataset=dataset,
+                        )
+                        column.status = StatusType.RUNNING.value
+                        column.save()
 
-                    column_order.append(str(column.id))
-
-                    column_config[str(column.id)] = {
-                        "is_visible": True,
-                        "is_frozen": None,
-                    }
-
-                    rows = Row.objects.filter(dataset=dataset, deleted=False)
-
-                    batch_size = 1000
-                    batch = []
-
-                    for row in rows:
-                        batch.append(
-                            Cell(
-                                id=uuid.uuid4(),
-                                dataset=dataset,
-                                column=column,
-                                row=row,
-                                value="",
-                            )
+                    except Column.DoesNotExist:
+                        column = Column.objects.create(
+                            id=uuid.uuid4(),
+                            name=column_name,
+                            data_type=data_type,
+                            source=SourceChoices.OTHERS.value,
+                            dataset=dataset,
+                            status=StatusType.RUNNING.value,
                         )
 
-                        if len(batch) >= batch_size:
+                        column_order.append(str(column.id))
+
+                        column_config[str(column.id)] = {
+                            "is_visible": True,
+                            "is_frozen": None,
+                        }
+
+                        rows = Row.objects.filter(dataset=dataset, deleted=False)
+
+                        batch_size = 1000
+                        batch = []
+
+                        for row in rows:
+                            batch.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=dataset,
+                                    column=column,
+                                    row=row,
+                                    value="",
+                                )
+                            )
+
+                            if len(batch) >= batch_size:
+                                with transaction.atomic():
+                                    Cell.objects.bulk_create(batch)
+                                batch = []
+
+                        if batch:
                             with transaction.atomic():
                                 Cell.objects.bulk_create(batch)
-                            batch = []
 
-                    if batch:
-                        with transaction.atomic():
-                            Cell.objects.bulk_create(batch)
+                        saved = save_from_job(
+                            dataset.id,
+                            column_order=column_order,
+                            column_config=column_config,
+                        )
+                        if saved is None:
+                            return self._gm.not_found(
+                                get_error_message("DATASET_NOT_FOUND")
+                            )
 
-                    dataset.column_order = column_order
-                    dataset.column_config = column_config
-                    dataset.save()
+                # columns = Column.objects.filter(dataset=dataset)
 
-            # columns = Column.objects.filter(dataset=dataset)
-
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-order").first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
-
-            rows = {}
-            for index in range(int(new_rows_count)):
-                rows[index] = str(
-                    Row.objects.create(dataset=dataset, order=max_order + 1 + index).id
+                last_row = (
+                    Row.all_objects.filter(dataset=dataset).order_by("-order").first()
                 )
+                if last_row:
+                    max_order = last_row.order
+                else:
+                    max_order = -1
+
+                new_rows = [
+                    Row(dataset=dataset, order=max_order + 1 + index)
+                    for index in range(int(new_rows_count))
+                ]
+                Row.objects.bulk_create(new_rows, batch_size=1000)
+            new_row_ids = {index: str(row.id) for index, row in enumerate(new_rows)}
+            mark_dataset_updated(dataset.pk)
 
             # Start processing using Temporal
             # Import the activity to register it
@@ -260,7 +316,8 @@ class AddRowsFromHuggingFaceView(APIView):
                     str(organization.id),
                     new_rows_count,
                     column_order,
-                    rows,
+                    new_row_ids,
+                    *([revision] if revision else []),
                 ),
                 queue="tasks_l",
             )
@@ -289,6 +346,8 @@ class AddRowsFromHuggingFaceView(APIView):
                 {"message": f"{new_rows_count} Row(s) imported Succesfully"}
             )
 
+        except HubAccessTokenNeeded as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             traceback.print_exc()
             logger.exception(

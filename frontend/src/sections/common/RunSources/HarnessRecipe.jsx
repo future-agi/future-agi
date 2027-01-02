@@ -91,10 +91,10 @@ function CaptureChip({ recordKey }) {
             <Iconify
               icon={
                 c.key === "transcript"
-                  ? "mdi:format-list-checks"
-                  : "mdi:swap-horizontal"
+                  ? "solar:checklist-minimalistic-linear"
+                  : "solar:transfer-horizontal-linear"
               }
-              width={14}
+              width={13}
             />
           }
           label={c.label}
@@ -314,13 +314,13 @@ export default function HarnessRecipe({
               sx={{ minWidth: 0, px: 0.5, typography: "s3" }}
               aria-label="Remove the helper model"
             >
-              <Iconify icon="mdi:close" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </Button>
           </Stack>
         ) : (
           <Button
             size="small"
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={13} />}
             onClick={() => update({ ...recipe, subCallModel: p.subCall.model })}
             sx={{ typography: "s2", minWidth: 0, px: 0.75 }}
             data-testid="add-subcall"
@@ -436,7 +436,7 @@ export default function HarnessRecipe({
   ) : null;
 
   const widening = notice.line ? (
-    <AmberLine icon="mdi:shield-account-outline">
+    <AmberLine icon="solar:shield-user-linear">
       <span data-testid="widening-notice">{notice.line}</span>
       {` ${wideningReasonText(notice.reasons)}.`}
     </AmberLine>

@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 from webauthn import (
     generate_authentication_options,
@@ -151,12 +152,18 @@ def verify_registration(user, credential_response, expected_challenge, name=""):
     return credential
 
 
-def get_authentication_options(user=None):
+def get_authentication_options(
+    user=None, require_user_verification=None, session_token_id=None
+):
     """Generate WebAuthn authentication options.
     If user provided: include their credential IDs as allowCredentials.
     If None (passwordless): empty allowCredentials for discoverable credentials.
+    require_user_verification: None means required only when user is None.
+    session_token_id: optional AuthToken id binding the challenge to one session.
     Returns: (options_json_dict, challenge_bytes)
     """
+    if require_user_verification is None:
+        require_user_verification = user is None
     allow_credentials = []
     if user:
         existing_creds = WebAuthnCredential.objects.filter(user=user)
@@ -170,15 +177,15 @@ def get_authentication_options(user=None):
             except Exception:
                 pass
 
-    # Passwordless sign-in has no other factor, so the authenticator must
-    # verify the person (PIN or biometric). As a second factor after the
-    # password, a touch-only security key is still enough.
+    # Passwordless sign-in and step-up have no other factor, so the
+    # authenticator must verify the person (PIN or biometric). As a second
+    # factor after the password, a touch-only security key is still enough.
     options = generate_authentication_options(
         rp_id=_get_rp_id(),
         allow_credentials=allow_credentials if allow_credentials else None,
         user_verification=(
             UserVerificationRequirement.REQUIRED
-            if user is None
+            if require_user_verification
             else UserVerificationRequirement.PREFERRED
         ),
     )
@@ -191,6 +198,8 @@ def get_authentication_options(user=None):
         "challenge": bytes_to_base64url(options.challenge),
         "user_id": str(user.id) if user else None,
     }
+    if session_token_id is not None:
+        challenge_data["token_id"] = str(session_token_id)
     cache.set(
         f"webauthn_auth_challenge:{session_id}",
         json.dumps(challenge_data),
@@ -205,17 +214,25 @@ def get_authentication_options(user=None):
     return options_json, options.challenge
 
 
-def verify_authentication(credential_response, expected_challenge, user=None):
+@transaction.atomic
+def verify_authentication(
+    credential_response, expected_challenge, user=None, require_user_verification=None
+):
     """Verify the WebAuthn authentication response.
+    require_user_verification: None means required only when user is None.
+    The credential row stays locked from lookup to save, so sign-ins with one
+    passkey, and its removal, run one after the other.
     Returns: (user, credential)
     """
+    if require_user_verification is None:
+        require_user_verification = user is None
     # Look up credential by credential_id from response
     raw_id = credential_response.get("rawId") or credential_response.get("id", "")
 
     lookup = {"credential_id": raw_id}
     if user is not None:
         lookup["user"] = user
-    credential = WebAuthnCredential.objects.get(**lookup)
+    credential = WebAuthnCredential.objects.select_for_update().get(**lookup)
 
     verification = verify_authentication_response(
         credential=credential_response,
@@ -224,8 +241,8 @@ def verify_authentication(credential_response, expected_challenge, user=None):
         expected_origin=_get_allowed_origins(),
         credential_public_key=base64url_to_bytes(credential.public_key),
         credential_current_sign_count=credential.sign_count,
-        # Passwordless sign-in (no user given) must carry the verified flag.
-        require_user_verification=user is None,
+        # Passwordless sign-in and step-up must carry the verified flag.
+        require_user_verification=require_user_verification,
     )
 
     # Update sign count and last used

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: emelia
+version: 1.0.0
+name: Emelia
+description: Run Emelia cold email and LinkedIn campaigns, lists, enrichment and your Emelia inbox from AI.
+vendor:
+  name: Emelia
+  domains:
+  - emelia.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://docs.emelia.io/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.emelia.io/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,4 +1,3 @@
-import gc
 import json
 import time
 from typing import Any
@@ -17,6 +16,7 @@ from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from agentic_eval.core_evals.fi_evals.eval_type import FutureAgiEvalTypeId
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from agentic_eval.core_evals.fi_utils.fi_model import Model
 
 logger = structlog.get_logger(__name__)
@@ -272,7 +272,7 @@ class DeterministicEvaluator(LLM):
 
         # Validate deterministic rubric inputs.
         if not self.rule_prompt:
-            raise ValueError("Required arguments are missing rule_prompt")
+            raise EvalConfigError("Required arguments are missing rule_prompt")
         if not self.choices:
             self.choices = ["0.0", "0.2", "0.4", "0.6", "0.8", "1.0"]
             self.rule_prompt = f"{self.rule_prompt} "
@@ -348,12 +348,15 @@ class DeterministicEvaluator(LLM):
         self._validate_protect_input_types()
 
         metric = self._resolve_protect_metric(eval_name, call_type)
+        # The request's organization: audio in the platform's own bucket is
+        # read for it only.
         self.llm = LLM(
             is_judge=True,
             model_name=metric,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
             provider=call_type,
+            org_id=self.kwargs.get("organization_id"),
         )
         protect_result = self.llm._get_completion_content(chat_history)
         if isinstance(protect_result, dict):
@@ -537,11 +540,16 @@ class DeterministicEvaluator(LLM):
                     "completion_tokens", 0
                 )
                 self.token_usage["total_tokens"] += agent_usage.get("total_tokens", 0)
-                agent_cost = agent.cost
-                self.cost["prompt_cost"] += agent_cost.get("prompt_cost", 0.0)
-                self.cost["completion_cost"] += agent_cost.get("completion_cost", 0.0)
-                self.cost["total_cost"] += agent_cost.get("total_cost", 0.0)
-        gc.collect()
+                agent_cost = agent.cost or {}
+                self.cost["prompt_cost"] = (self.cost.get("prompt_cost") or 0.0) + (
+                    agent_cost.get("prompt_cost") or 0.0
+                )
+                self.cost["completion_cost"] = (
+                    self.cost.get("completion_cost") or 0.0
+                ) + (agent_cost.get("completion_cost") or 0.0)
+                self.cost["total_cost"] = (self.cost.get("total_cost") or 0.0) + (
+                    agent_cost.get("total_cost") or 0.0
+                )
 
         end_time = time.time()
         eval_runtime_ms = int((end_time - start_time) * 1000)

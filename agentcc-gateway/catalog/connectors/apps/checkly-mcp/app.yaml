@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "checkly-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Checkly Synthetics MCP"
 description: "Remote MCP server for inspecting Checkly Playwright browser checks, API monitors, and alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.checklyhq.com/docs/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.checklyhq.com/docs/api/"

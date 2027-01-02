@@ -42,6 +42,18 @@ function uploadForm(files) {
   return form;
 }
 
+// Show lock metadata next to the skill identity, including for duplicate names.
+function previewRow(bundle) {
+  const { checks } = bundle;
+  const lock = checks.items.find((item) => item.code === "langfuse_lock");
+  if (!lock) return bundle;
+  return {
+    ...bundle,
+    lockNote: lock.message,
+    checks: { ...checks, items: checks.items.filter((item) => item !== lock) },
+  };
+}
+
 function ImportReleaseReview({ bundle, label, snapshot, onReview }) {
   const detail = useSkill(bundle.skillId);
   useEffect(() => {
@@ -90,12 +102,62 @@ ImportReleaseReview.propTypes = {
   onReview: PropTypes.func.isRequired,
 };
 
+function uploadDisabledReason({
+  result,
+  seedLoading,
+  seedError,
+  preview,
+  filesCount,
+  selectedBundles,
+  hasWarnings,
+  acknowledged,
+  label,
+  canImport,
+  releaseSnapshots,
+}) {
+  if (result) return "";
+  if (seedLoading) return "Loading skill files from the uploaded archive…";
+  if (seedError && filesCount === 0) {
+    return "Retry loading skill files or choose files to upload";
+  }
+  if (!preview) {
+    return filesCount > 0 ? "" : "Choose a file or folder first";
+  }
+  if (selectedBundles.length === 0) {
+    return "Select at least one skill to import";
+  }
+  if (
+    selectedBundles.some(
+      (bundle) =>
+        bundle.status === "invalid" || bundle.checks.summary.errors > 0,
+    )
+  ) {
+    return "Fix the errors in the selected skills to continue";
+  }
+  if (hasWarnings && !acknowledged) {
+    return "Review the warnings to continue";
+  }
+  if (label && !canImport) {
+    const blockedProtected = selectedBundles.some(
+      (bundle) =>
+        bundle.skillId &&
+        releaseSnapshots[bundle.key]?.label === label &&
+        !releaseSnapshots[bundle.key]?.canMove,
+    );
+    return blockedProtected
+      ? "Import without a label to continue"
+      : `Checking who can move ${label}…`;
+  }
+  return "";
+}
+
 function ImportSkillsDialogContent({
   open,
   onClose,
   initialTab,
   reopenPlanIds,
   initialGithubSource,
+  initialUploadSeed,
 }) {
   const navigate = useNavigate();
   const [tab, setTab] = useState(initialTab || "upload");
@@ -104,6 +166,8 @@ function ImportSkillsDialogContent({
   const limits = effectiveLimits(useSkillsLimits().data);
   const folderInput = useRef(null);
   const [files, setFiles] = useState([]);
+  const [userPickedFiles, setUserPickedFiles] = useState(false);
+  const autoPreviewedSeedRef = useRef(null);
   const [releaseSnapshots, setReleaseSnapshots] = useState({});
   const reviewRelease = useCallback(
     (key, value) =>
@@ -121,8 +185,87 @@ function ImportSkillsDialogContent({
   const [migrationConsequence, setMigrationConsequence] = useState(
     "Review the source items before importing. Production labels don’t change.",
   );
+
+  const usingUploadSeed = Boolean(initialUploadSeed) && !userPickedFiles;
+  const seedLoading = usingUploadSeed && Boolean(initialUploadSeed.isLoading);
+  const seedError = usingUploadSeed ? initialUploadSeed.error || "" : "";
+  const seedFiles = usingUploadSeed ? initialUploadSeed.files || [] : [];
+  const seedSkipped = usingUploadSeed ? initialUploadSeed.skipped || [] : [];
+  const seedSignature =
+    usingUploadSeed && seedFiles.length > 0
+      ? `${initialUploadSeed.sourceLabel || ""}:${seedFiles
+          .map(
+            (file) =>
+              `${file.webkitRelativePath || file.path || file.name}:${file.size}`,
+          )
+          .join("|")}`
+      : "";
+  const effectiveFiles = userPickedFiles
+    ? files
+    : seedFiles.length > 0
+      ? seedFiles
+      : files;
+
   const busy =
-    migrationBusy || previewMutation.isPending || importMutation.isPending;
+    migrationBusy ||
+    seedLoading ||
+    previewMutation.isPending ||
+    importMutation.isPending;
+
+  const { mutateAsync: previewMutateAsync } = previewMutation;
+  const seedFilesRef = useRef(seedFiles);
+  seedFilesRef.current = seedFiles;
+
+  useEffect(() => {
+    if (seedLoading) {
+      autoPreviewedSeedRef.current = null;
+      return undefined;
+    }
+    if (
+      !usingUploadSeed ||
+      tab !== "upload" ||
+      seedError ||
+      !seedSignature ||
+      autoPreviewedSeedRef.current === seedSignature
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    previewMutateAsync(uploadForm(seedFilesRef.current))
+      .then((next) => {
+        if (cancelled) return;
+        autoPreviewedSeedRef.current = seedSignature;
+        setError("");
+        setPreview({ ...next, bundles: next.bundles.map(previewRow) });
+        setSelected(
+          next.bundles
+            .filter(
+              (bundle) =>
+                bundle.status !== "invalid" &&
+                bundle.checks.summary.errors === 0,
+            )
+            .map((bundle) => bundle.key),
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        autoPreviewedSeedRef.current = seedSignature;
+        setError(
+          "Couldn't preview these files. Check the upload limits and file paths, then try again.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    usingUploadSeed,
+    tab,
+    seedLoading,
+    seedError,
+    seedSignature,
+    previewMutateAsync,
+  ]);
+
   const selectedBundles = preview
     ? preview.bundles.filter((bundle) => selected.includes(bundle.key))
     : [];
@@ -146,6 +289,7 @@ function ImportSkillsDialogContent({
 
   const chooseFiles = (nextFiles) => {
     if (busy) return;
+    setUserPickedFiles(true);
     setFiles(Array.from(nextFiles));
     setPreview(null);
     setReleaseSnapshots({});
@@ -164,9 +308,11 @@ function ImportSkillsDialogContent({
     setError("");
     try {
       if (!preview) {
-        if (!files.length) return;
-        const next = await previewMutation.mutateAsync(uploadForm(files));
-        setPreview(next);
+        if (!effectiveFiles.length) return;
+        const next = await previewMutation.mutateAsync(
+          uploadForm(effectiveFiles),
+        );
+        setPreview({ ...next, bundles: next.bundles.map(previewRow) });
         setSelected(
           next.bundles
             .filter(
@@ -179,7 +325,7 @@ function ImportSkillsDialogContent({
         return;
       }
       if (!canImport) return;
-      const form = uploadForm(files);
+      const form = uploadForm(effectiveFiles);
       form.append("selected", JSON.stringify(selected));
       if (label)
         form.append(
@@ -206,31 +352,19 @@ function ImportSkillsDialogContent({
   };
 
   // The footer is the same on every tab; each tab supplies only its body and its enabled state and reason.
-  const uploadReason = result
-    ? ""
-    : !preview
-      ? files.length
-        ? ""
-        : "Choose a file or folder first"
-      : selectedBundles.length === 0
-        ? "Select at least one skill to import"
-        : selectedBundles.some(
-              (bundle) =>
-                bundle.status === "invalid" || bundle.checks.summary.errors > 0,
-            )
-          ? "Fix the errors in the selected skills to continue"
-          : hasWarnings && !acknowledged
-            ? "Review the warnings to continue"
-            : label && !canImport
-              ? selectedBundles.some(
-                  (bundle) =>
-                    bundle.skillId &&
-                    releaseSnapshots[bundle.key]?.label === label &&
-                    !releaseSnapshots[bundle.key]?.canMove,
-                )
-                ? "Import without a label to continue"
-                : `Checking who can move ${label}…`
-              : "";
+  const uploadReason = uploadDisabledReason({
+    result,
+    seedLoading,
+    seedError,
+    preview,
+    filesCount: effectiveFiles.length,
+    selectedBundles,
+    hasWarnings,
+    acknowledged,
+    label,
+    canImport,
+    releaseSnapshots,
+  });
 
   return (
     <ModalWrapper
@@ -287,11 +421,52 @@ function ImportSkillsDialogContent({
       ) : (
         <Stack spacing={2} sx={{ minWidth: 0, overflowY: "auto" }}>
           {error && <Alert severity="error">{error}</Alert>}
+          {seedError && (
+            <Alert
+              severity="error"
+              action={
+                initialUploadSeed?.onRetry ? (
+                  <Button
+                    size="small"
+                    color="inherit"
+                    onClick={initialUploadSeed.onRetry}
+                  >
+                    Retry
+                  </Button>
+                ) : undefined
+              }
+            >
+              {seedError}
+            </Alert>
+          )}
           {!result && (
             <>
+              {usingUploadSeed &&
+                !seedLoading &&
+                !seedError &&
+                seedFiles.length > 0 && (
+                  <Alert severity="info">
+                    Loaded {seedFiles.length}{" "}
+                    {seedFiles.length === 1 ? "file" : "files"} from{" "}
+                    {initialUploadSeed.sourceLabel || "uploaded archive"}.
+                  </Alert>
+                )}
+              {seedSkipped.length > 0 && !seedLoading && (
+                <Alert severity="warning">
+                  {seedSkipped.map((entry, index) => (
+                    <Typography
+                      variant="s3"
+                      component="div"
+                      key={`${entry.path}-${index}`}
+                    >
+                      {entry.path}: {entry.reason}
+                    </Typography>
+                  ))}
+                </Alert>
+              )}
               <Upload
                 multiple
-                files={files}
+                files={effectiveFiles}
                 disabled={busy}
                 showIllustration={false}
                 hidePreview
@@ -328,11 +503,24 @@ function ImportSkillsDialogContent({
                   }}
                 />
                 <Typography variant="s3" color="text.secondary">
-                  {files.length
-                    ? `${files.length} ${files.length === 1 ? "file" : "files"} selected`
+                  {effectiveFiles.length
+                    ? `${effectiveFiles.length} ${effectiveFiles.length === 1 ? "file" : "files"} selected`
                     : "Folder paths are preserved."}
                 </Typography>
               </Stack>
+              {!preview && !seedLoading && (
+                <Typography variant="s3" color="text.secondary">
+                  For Langfuse, include langfuse-skills.lock at the install
+                  root.
+                </Typography>
+              )}
+              {seedLoading && (
+                <ContentSkeleton
+                  variant="rows"
+                  rows={3}
+                  label="Loading skill files from uploaded archive"
+                />
+              )}
               {previewMutation.isPending && (
                 <ContentSkeleton
                   variant="rows"
@@ -489,7 +677,10 @@ function ImportSkillsDialogContent({
       {tab === "upload" && (
         <ImportFooter
           label={result ? "Done" : preview ? "Import" : "Preview import"}
-          enabled={Boolean(result) || (preview ? canImport : files.length > 0)}
+          enabled={
+            Boolean(result) ||
+            (!seedLoading && (preview ? canImport : effectiveFiles.length > 0))
+          }
           reason={uploadReason}
           busy={busy}
           onPrimary={submit}
@@ -520,12 +711,26 @@ ImportSkillsDialog.propTypes = {
     path: PropTypes.string,
     ref: PropTypes.string,
   }),
+  initialUploadSeed: PropTypes.shape({
+    sourceLabel: PropTypes.string,
+    files: PropTypes.arrayOf(PropTypes.any),
+    skipped: PropTypes.arrayOf(
+      PropTypes.shape({
+        path: PropTypes.string.isRequired,
+        reason: PropTypes.string.isRequired,
+      }),
+    ),
+    isLoading: PropTypes.bool,
+    error: PropTypes.string,
+    onRetry: PropTypes.func,
+  }),
 };
 
 export default function ImportSkillsDialog(props) {
   const { identity } = useSkillV11Scope();
+  const seedKey = props.initialUploadSeed?.sourceLabel || "";
   return props.open ? (
-    <ImportSkillsDialogContent key={identity} {...props} />
+    <ImportSkillsDialogContent key={`${identity}:${seedKey}`} {...props} />
   ) : null;
 }
 ImportSkillsDialogContent.propTypes = ImportSkillsDialog.propTypes;

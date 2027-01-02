@@ -1,0 +1,45 @@
+run_sql:
+  title: Run scoped SQL
+  description: >
+    Count, sum, rank or group trace data with one read-only ClickHouse SELECT: cost by model,
+    latency percentiles, errors per day, eval pass rates, spend per customer. Returns the first 100
+    rows. For more rows, or when a query needs more than about 12 seconds and only its job id comes
+    back, call get_sql_result with that id and the project_id, through run_read_tool if it is not in
+    your list. Each user can run one query at a time, for at most 30 seconds. Error texts, tags and
+    true/false attributes are not in these tables: use search_traces and get_span for them, and to
+    read what was said.
+  keywords: [totals, how many, average, p95, slowest, analytics, breakdown, cost by model]
+  params:
+    project_id: 'ID of an observe project from list_projects.'
+    sql: >-
+      One SELECT or UNION; CTEs, joins and window functions work. Tables: spans (id, trace_id, session_id, user_id, name, start_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number), eval_results (span_id, trace_id, config_id, score, passed), traces, sessions, users, annotations. user_id and attributes such as attrs_string['plan_tier'] are often only on a trace's first span, so cost per user or attribute takes them from the whole trace. The user ID of your own app is users.external_id, joined on users.id = spans.user_id. Evals join on spans.id = eval_results.span_id; trace_id is String in spans, UUID elsewhere. An alias equal to a column name breaks ORDER BY. Example by attribute: SELECT plan, sum(cost) AS total_cost FROM (SELECT cost, max(attrs_string['plan_tier']) OVER (PARTITION BY trace_id) AS plan FROM spans) GROUP BY plan ORDER BY total_cost DESC. Or by model: SELECT model, count() AS n, sum(cost) AS total_cost FROM spans GROUP BY model ORDER BY total_cost DESC
+    start: 'Inclusive ISO 8601 start, for example 2026-12-24T00:00:00Z. Every table holds only rows from start to end. For sessions or users active then, count distinct session_id or user_id in spans; first_seen in sessions and users can be later than the real start.'
+    end: 'Exclusive end, at most 31 days after start.'
+    reuse: 'false runs an identical query anew; true returns its result again for 60 seconds.'
+
+get_sql_result:
+  title: Read SQL result
+  description: >
+    Read a query started by run_sql: its state, and up to 100 rows per page. queued and running mean it is not finished; failed has the reason in error; cancelled has no rows. When result.has_more is true, pass result.next_offset as offset. Results are kept for 24 hours.
+  keywords: [poll query, SQL rows, job status, result page]
+  params:
+    id: Job id returned by run_sql.
+    project_id: The project_id used in run_sql.
+    offset: First row to return, default 0; result.next_offset gives the next page.
+    limit: Rows per page, 1 to 100, default 100. Fewer or shorter columns help when previewed is true, which means long text was cut.
+cancel_sql:
+  title: Cancel SQL job
+  description: Stop your own queued or running run_sql query and free your query slot. It changes no project data; a query also stops by itself after 30 seconds.
+  keywords: [stop query, abort SQL, free query slot]
+  params:
+    id: Job id returned by run_sql.
+    project_id: The project_id used in run_sql.
+get_sql_catalog:
+  title: List SQL datasets
+  description: >
+    List every table and column that run_sql can read in a project, with tested example queries.
+    Useful for eval sampling, annotations and saved metrics, or after an unknown table or column
+    error. query_execution_available false means SQL is not set up on this installation.
+  keywords: [tables, columns, SQL schema, query examples]
+  params:
+    project_id: 'ID of an observe project from list_projects.'

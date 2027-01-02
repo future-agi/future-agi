@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: nerdit
+version: 1.0.0
+name: Nerdit
+description: Deploy, run and share the apps you build with Claude, on your own machines or a Nerdit box.
+vendor:
+  name: Nerdit
+  domains:
+  - nerdit.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://nerdit.ai/?utm_source=mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nerdit.ai/?utm_source=mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

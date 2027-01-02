@@ -72,6 +72,14 @@ export function keyReferenceName(key) {
     : UNNAMED_KEY_LABEL;
 }
 
+/**
+ * Whose key this is, to read: its Owner label, else the person it belongs to
+ * (`user_name`). Edit and Rotate send the label only, never this name.
+ */
+export function keyOwnerName(key) {
+  return String(key?.owner ?? "").trim() || String(key?.user_name ?? "").trim();
+}
+
 export function accessLabel(list, everything) {
   return list?.length ? list.join(", ") : everything;
 }
@@ -82,6 +90,18 @@ export function accessCount(list, noun) {
   const count = list?.length ?? 0;
   if (!count) return "All";
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+// A key past its expires_at is expired even before the API marks it so.
+export function effectiveKeyStatus(key) {
+  if (!key) return "unknown";
+  if (key.status === "revoked" || key.status === "expired") return key.status;
+  const expiresAt = key.expiresAt ?? key.expires_at;
+  if (expiresAt) {
+    const ts = Date.parse(expiresAt);
+    if (!Number.isNaN(ts) && ts <= Date.now()) return "expired";
+  }
+  return key.status || "unknown";
 }
 
 // Keys that can still call the gateway come first (active, pending or failed),
@@ -96,7 +116,7 @@ const STATUS_RANK = {
 };
 
 export function liveKeysFirst(keys) {
-  const rank = (key) => STATUS_RANK[key.status] ?? 1;
+  const rank = (key) => STATUS_RANK[effectiveKeyStatus(key)] ?? 1;
   return [...keys].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -114,7 +134,7 @@ export function keyCountSummary(keys, shown) {
   if (shown !== total) return `${shown} of ${total} ${noun} · ${zone}`;
   const counts = new Map(STATUS_ORDER.map((status) => [status, 0]));
   keys.forEach((key) => {
-    const status = key.status || "unknown";
+    const status = effectiveKeyStatus(key);
     counts.set(status, (counts.get(status) || 0) + 1);
   });
   const byStatus = [...counts]
@@ -126,7 +146,7 @@ export function keyCountSummary(keys, shown) {
 export function matchesKeySearch(key, query) {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [keyDisplayName(key), key.owner, key.keyPrefix]
+  return [keyDisplayName(key), keyOwnerName(key), key.keyPrefix]
     .filter(Boolean)
     .some((text) => String(text).toLowerCase().includes(q));
 }

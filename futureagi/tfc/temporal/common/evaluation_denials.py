@@ -10,6 +10,11 @@ def terminal_evaluation_denial(denial):
     )
 
 
+def terminal_missing_package(exc: ImportError) -> ApplicationError:
+    """Name the missing optional package; a retry would not find it either."""
+    return ApplicationError(str(exc), type="FeatureUnavailable", non_retryable=True)
+
+
 def evaluation_denial_message(error):
     """Recover the actionable refusal rather than persisting 'Activity task failed'."""
     if isinstance(error, ActivityError):
@@ -17,4 +22,9 @@ def evaluation_denial_message(error):
     if isinstance(error, ApplicationError) and error.type == "EvaluationDenied":
         denial = error.details[0]
         return f"{denial['code']}: {denial['message']}"
+    if isinstance(error, ApplicationError) and error.type in (
+        "FeatureUnavailable",
+        "CapabilityDenied",
+    ):
+        return error.message
     return None

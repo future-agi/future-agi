@@ -11,6 +11,11 @@ from model_hub.models.choices import DatasetSourceChoices, StatusType
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.tasks.optimisation_runner import process_optimization
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
+
+pytestmark = pytest.mark.usefixtures("optimization_license")
 
 RUNNER = "model_hub.tasks.optimisation_runner"
 

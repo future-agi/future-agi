@@ -327,7 +327,7 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       const since = Date.now(); await selectCategory(category);
       const search = page.getByPlaceholder(mode === 'metric' ? 'Search metrics...' : mode === 'filter' ? 'Search filter attributes...' : 'Search breakdown attributes...');
       await search.fill(''); await search.fill(property.display_name);
-      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
+      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric', dashboard_query: true } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
         isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since);
@@ -687,7 +687,7 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
         for (const method of new Set(receipts.filter(r => r.path === path && r.startedAt >= since && ['PATCH', 'PUT'].includes(r.method)).map(r => r.method))) {
           const named = await readNative<unknown>(path, undefined, since, method); expect(named.input).toMatchObject({ name: dashboardName });
         }
-        await page.getByRole('button', { name: /^add widget$/i }).first().click();
+        await page.getByTestId('empty-dashboard-custom-chart-card').click();
         await page.getByText('Untitled widget', { exact: true }).click(); await page.getByPlaceholder('Untitled widget').fill(widgetName);
         await page.getByPlaceholder('Untitled widget').press('Enter');
         await page.getByRole('combobox').filter({ hasText: 'Line' }).click();

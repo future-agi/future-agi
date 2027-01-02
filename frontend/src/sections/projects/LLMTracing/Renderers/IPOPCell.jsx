@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import React, { memo, useMemo } from "react";
 import _ from "lodash";
 import { RenderJSONString } from "../../../../components/custom-json-viewer/CustomJsonViewer";
+import { formatMediaRefsForSummary } from "../../../../components/traceDetail/mediaRefUtils";
 import { safeParse } from "../../../../utils/utils";
 
 // Custom comparison function - compare normalized string values
@@ -25,7 +26,7 @@ const arePropsEqual = (prevProps, nextProps) => {
 
 // Show JSON payloads as JSON text ({"city":"Accra"}), the same text the trace
 // drawer's preview shows, rather than a JS-object-like rendering.
-const toJsonText = (val) => JSON.stringify(val);
+const toJsonText = (val) => formatMediaRefsForSummary(JSON.stringify(val));
 
 const IPOPCell = memo(({ value }) => {
   // valueGetter normalizes objects to JSON strings, so we need to parse them back
@@ -55,7 +56,9 @@ const IPOPCell = memo(({ value }) => {
     if (isObject) {
       return <RenderJSONString val={parsedValue} format={toJsonText} />;
     }
-    return parsedValue;
+    return typeof parsedValue === "string"
+      ? formatMediaRefsForSummary(parsedValue)
+      : parsedValue;
   }, [isObject, parsedValue]);
 
   // Early return for null/undefined

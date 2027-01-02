@@ -50,7 +50,7 @@ func capAdmissionGuard(store *tenant.Store, maxBody int64, next http.Handler) ht
 		// buffering. The handler sees exactly the original bytes on every pass.
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 		if err != nil {
-			models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+			models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 			return
 		}
 		r.Body.Close()
@@ -83,7 +83,7 @@ func capPublicDiscovery(method, path string) bool {
 		return false
 	}
 	switch path {
-	case "/v1/models", "/v1/tools", "/v1/key", "/v1/.well-known/agent.json", "/v1/agents":
+	case "/v1/models", "/v1/tools", "/v1/key", "/v1/bundle/usage", "/v1/.well-known/agent.json", "/v1/agents":
 		return true
 	}
 	return false
@@ -136,4 +136,12 @@ func bindCapChat(r *http.Request, rc *models.RequestContext, cfg *tenant.OrgConf
 		return capbudget.CapUnenforceable("authenticated org conflicts with admission")
 	}
 	return nil
+}
+
+// capPrices is the price lookup a strict cap quotes rc from.
+func (h *Handlers) capPrices(rc *models.RequestContext) models.PriceLookup {
+	if rc.Metadata["billing_mode"] == billingManaged {
+		return h.Deps().Prices
+	}
+	return h.OwnKeyPrice
 }

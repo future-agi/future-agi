@@ -1,10 +1,9 @@
-import { localProviderLogo } from "src/utils/localProviderLogo";
-import { Box, InputAdornment, TextField } from "@mui/material";
+import { InputAdornment, TextField } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { forwardRef, useCallback, useRef } from "react";
 import Iconify from "../iconify";
 import { useCombinedRefs } from "src/hooks/use-combined-refs";
-import { isBlackBackgroundLogo } from "./common";
+import ProviderLogo from "src/components/provider-logo";
 
 const SearchField = forwardRef(
   (
@@ -50,25 +49,24 @@ const SearchField = forwardRef(
 
     const handleOnBlur = useCallback(() => {
       blurTimeoutRef.current = setTimeout(() => {
-        !multiple && setIsFocus(false);
+        if (!multiple) {
+          setIsFocus(false);
+          rest?.onBlur?.();
+        }
         blurTimeoutRef.current = null;
-        !multiple && rest?.onBlur?.();
       }, 300);
     }, [multiple, rest, setIsFocus]);
 
     const handleOnClear = useCallback(
       (e) => {
         e.stopPropagation();
-
         if (blurTimeoutRef.current) {
           clearTimeout(blurTimeoutRef.current);
           blurTimeoutRef.current = null;
         }
-
         setSearchedValue("");
-
         setIsFocus(true);
-        ref.current?.focus();
+        ref?.current?.focus();
       },
       [ref, setIsFocus, setSearchedValue],
     );
@@ -88,7 +86,7 @@ const SearchField = forwardRef(
           handleOnBlur();
         } else {
           handleOnFocus();
-          ref.current?.focus();
+          ref?.current?.focus();
         }
       },
       [rest?.disabled, isFocus, handleOnBlur, handleOnFocus, ref],
@@ -102,7 +100,6 @@ const SearchField = forwardRef(
         inputRef={combinedRef}
         type="text"
         label={label}
-        // hiddenLabel
         onClick={() => {
           setOpenDropdown(true);
           onClick?.();
@@ -116,7 +113,6 @@ const SearchField = forwardRef(
         sx={{
           input: { color: "text.secondary" },
           textarea: { color: "text.secondary" },
-
           "& .MuiOutlinedInput-root": {
             "& fieldset": {
               borderColor: "divider",
@@ -137,11 +133,11 @@ const SearchField = forwardRef(
             opacity: 0.7,
           },
           "& .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline": {
-            borderColor: rest?.error ? "status.danger.border" : "divider", // Or any color you want
+            borderColor: rest?.error ? "status.danger.border" : "divider",
           },
           "& .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline":
             {
-              borderColor: rest?.error ? "status.danger.border" : "divider", // Or any color you want
+              borderColor: rest?.error ? "status.danger.border" : "divider",
             },
           ...sx,
         }}
@@ -155,21 +151,9 @@ const SearchField = forwardRef(
         InputProps={{
           ...rest.InputProps,
           startAdornment:
-            showIcon && logoUrl && !isFocus ? (
+            showIcon && (logoUrl || provider || getValue) && !isFocus ? (
               <InputAdornment position="start">
-                <Box
-                  component="img"
-                  sx={(theme) => ({
-                    width: theme.spacing(2.5),
-                    objectFit: "cover",
-                    ...(theme.palette.mode === "dark" &&
-                      isBlackBackgroundLogo(localProviderLogo(provider)) && {
-                        filter: "invert(1) brightness(2)",
-                      }),
-                  })}
-                  src={localProviderLogo(provider)}
-                  alt="icon"
-                />
+                <ProviderLogo provider={provider} model={getValue} size={18} />
               </InputAdornment>
             ) : undefined,
           endAdornment: (
@@ -177,34 +161,25 @@ const SearchField = forwardRef(
               {isFocus && searchedValue ? (
                 <Iconify
                   icon="solar:close-linear"
-                  sx={{
-                    cursor: "pointer",
-                    color: "text.primary",
-                    width: 20,
-                    height: 20,
-                  }}
+                  width={16}
+                  sx={{ cursor: "pointer", color: "text.primary" }}
                   onClick={handleOnClear}
                 />
               ) : !isFocus && getValue && !rest.disabled ? (
                 <Iconify
                   icon="solar:close-linear"
-                  sx={{
-                    cursor: "pointer",
-                    color: "text.primary",
-                    width: 20,
-                    height: 20,
-                  }}
+                  width={16}
+                  sx={{ cursor: "pointer", color: "text.primary" }}
                   onClick={(e) => onChange(e, true)}
                 />
               ) : (
                 <Iconify
-                  icon="solar:alt-arrow-up-linear"
+                  icon="solar:alt-arrow-down-linear"
+                  width={16}
                   sx={{
                     cursor: rest?.disabled ? "not-allowed" : "pointer",
                     color: "text.primary",
-                    width: 20,
-                    height: 20,
-                    transform: `rotateX(${openDropdown ? 0 : -180}deg)`,
+                    transform: openDropdown ? "rotate(180deg)" : "none",
                     transition: "transform 0.2s",
                   }}
                   onClick={handleDropdownIconClick}

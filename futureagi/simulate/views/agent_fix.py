@@ -1,5 +1,6 @@
 """HTTP surface of "Fix my agent": the user's runs, and the engine's calls from its sandbox."""
 
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -12,7 +13,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -42,6 +43,7 @@ from simulate.selectors.agent_fix_outside import (
     cases_readable,
     coding_agent_brief,
     epoch_cases,
+    fix_runs_for_verdict,
     hidden_launch_options,
     run_held_back,
 )
@@ -53,6 +55,7 @@ from simulate.selectors.agent_fix_verify import (
     verify_chain,
     verify_options,
 )
+from simulate.selectors.agent_fix_wording import changes_line, stored_files
 from simulate.selectors.held_back import coding_agent_key, coding_agent_reader
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_fix import (
@@ -117,7 +120,12 @@ from simulate.services.harness_provider import (
 )
 from simulate.services.harness_usage import usage_limit_error
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.sandbox_logs import build_epoch_sandbox_logs
+from simulate.views import epoch_agent_answers
 from simulate.views.sandbox_logs import (
     filters_from_request,
     refuse_coding_agent_logs,
@@ -131,6 +139,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.async_views import AsyncAPIView
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -183,6 +192,29 @@ def _tree_too_large(limit: int) -> HostedHarnessError:
     )
 
 
+def _needs_person() -> HostedHarnessError:
+    return HostedHarnessError(
+        "fix_override_needs_person",
+        "A person decides whether to ship a candidate its checks refused. Open"
+        " the Epoch in Future AGI to ship it.",
+        status_code=403,
+    )
+
+
+@contextmanager
+def _asks_no_agent_for_a_reason(request):
+    """A refused candidate ships on a person's reason. An agent has none to give
+    (_override_reason), so it is told who decides, not asked for one."""
+    try:
+        yield
+    except HostedHarnessError as exc:
+        if exc.code == "fix_override_reason_required" and (
+            epoch_agent_answers.from_agent(request)
+        ):
+            raise _needs_person() from exc
+        raise
+
+
 class _FixRunPages(ExtendedPageNumberPagination):
     page_size = 25
 
@@ -221,7 +253,7 @@ def _expand_non_browser_suggested_targets(
     return [key for key in full_suggested if key not in protected]
 
 
-class AgentFixRunViewSet(viewsets.ViewSet):
+class AgentFixRunViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
     """A user's epochs: start one from a finished run, follow it, stop it,
     and ship its winner: the environment's default, or a GitHub pull request."""
 
@@ -290,12 +322,31 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         that cannot read every case, only an attempt sent by its own kind of caller.
         Another caller's attempt holds back other cases, or none, so its verdict can
         name a case this one may not read."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         fix_runs = AgentFixRun.no_workspace_objects.filter(
-            id=pk, environment__in=self._jobs(request)
+            id=run_id, environment__in=self._jobs(request)
         )
         if same_reader and (reader := coding_agent_reader(request)) is not None:
             fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
         return fix_runs_for_read(fix_runs).select_related("environment").first()
+
+    def _fix_run_for_verdict(self, request, pk):
+        """Slim lookup for the verdict poll: enforces the same environment and reader
+        scope as ``_fix_run(..., same_reader=True)`` without loading spend, check runs,
+        or full Epoch annotations."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
+        fix_runs = AgentFixRun.no_workspace_objects.filter(
+            id=run_id, environment__in=self._jobs(request)
+        )
+        if (reader := coding_agent_reader(request)) is not None:
+            fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
+        return fix_runs_for_verdict(fix_runs).first()
 
     def _hiding(self, request) -> dict:
         """How an Epoch read hides held-back cases for this caller. A person's session
@@ -393,6 +444,9 @@ class AgentFixRunViewSet(viewsets.ViewSet):
                 },
             ).data
         )
+        if epoch_agent_answers.from_agent(request):
+            response.data = epoch_agent_answers.epoch_page(response.data)
+            return response
         counts = epoch_counts(fixes, {fix.environment_id for fix in page_items})
         response.data["environment_counts"] = {
             str(env_id): n for env_id, n in counts.items()
@@ -527,16 +581,17 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         )
         if source_run is None:
             return _not_found()
-        return Response(
-            AgentFixCodingAgentBriefSerializer(
-                coding_agent_brief(source_run, reader=coding_agent_reader(request))
-            ).data
-        )
+        mcp = epoch_agent_answers.from_agent(request)
+        brief = AgentFixCodingAgentBriefSerializer(
+            coding_agent_brief(source_run, reader=coding_agent_reader(request), mcp=mcp)
+        ).data
+        return Response(epoch_agent_answers.coding_agent_brief(brief) if mcp else brief)
 
     @validated_request(
         request_serializer=AgentFixCodingAgentAttemptSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(
         detail=False,
@@ -562,6 +617,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixCodingAgentChangesSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(
         detail=False,
@@ -611,7 +667,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     def verdict(self, request, pk=None):
         """An outside attempt's verdict: each tier's status, the static and target tiers'
         detail, and its must-pass regressions, none on a held-back case."""
-        fix_run = self._fix_run(request, pk, same_reader=True)
+        fix_run = self._fix_run_for_verdict(request, pk)
         if fix_run is None:
             return _not_found()
         return Response(AgentFixAttemptVerdictSerializer(attempt_verdict(fix_run)).data)
@@ -620,6 +676,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixLaunchSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     def create(self, request):
         data = request.validated_data
@@ -641,7 +698,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             protected_scenario_keys=data["protected_scenario_keys"],
             surfaces=data["surfaces"],
             locked_paths=data["locked_paths"],
-            budget_usd=data["budget_credits"] / 100,
+            budget_usd=float(data["budget_credits"]),
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
@@ -715,6 +772,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         request_serializer=AgentFixContinueSerializer,
         responses={201: AgentFixRunSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):
@@ -778,6 +836,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return None
+        try:
+            candidate_uuid = UUID(str(candidate_id))
+        except (TypeError, ValueError):
+            return None
         chain_ids = (
             [run.id for run in verify_chain(fix_run)]
             if is_verify_mode(fix_run)
@@ -785,7 +847,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         )
         return (
             AgentFixCandidate.no_workspace_objects.filter(
-                fix_run_id__in=chain_ids, id=candidate_id
+                fix_run_id__in=chain_ids, id=candidate_uuid
             )
             .select_related(
                 "fix_run__environment", "fix_run__base_agent_version", "agent_version"
@@ -799,12 +861,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         in Future AGI: an API key, the CLI or MCP is refused."""
         reason: str = request.validated_data["override_reason"]
         if reason and not is_browser_session(request):
-            raise HostedHarnessError(
-                "fix_override_needs_person",
-                "A person decides whether to ship a candidate its checks refused. Open"
-                " the Epoch in Future AGI to ship it.",
-                status_code=403,
-            )
+            raise _needs_person()
         return reason
 
     @validated_request(
@@ -822,9 +879,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         candidate = self._candidate(request, pk, candidate_id)
         if candidate is None:
             return _not_found()
-        outcome = make_candidate_default(
-            candidate, user=request.user, override_reason=reason
-        )
+        with _asks_no_agent_for_a_reason(request):
+            outcome = make_candidate_default(
+                candidate, user=request.user, override_reason=reason
+            )
         return Response({"outcome": outcome})
 
     @validated_request(
@@ -844,7 +902,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         candidate = self._candidate(request, pk, candidate_id)
         if candidate is None:
             return _not_found()
-        url = open_pull_request(candidate, user=request.user, override_reason=reason)
+        with _asks_no_agent_for_a_reason(request):
+            url = open_pull_request(
+                candidate, user=request.user, override_reason=reason
+            )
         return Response({"pull_request_url": url})
 
     @swagger_auto_schema(
@@ -867,6 +928,18 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         if candidate is None:
             return _not_found()
         body = agent_fix_engine.verified_candidate_patch(candidate)
+        if epoch_agent_answers.from_agent(
+            request
+        ) and not epoch_agent_answers.fits_an_answer(body):
+            # Cut to fit, a patch would not apply.
+            files = stored_files(candidate)
+            raise HostedHarnessError(
+                "fix_patch_too_large",
+                f"This patch is {len(body) // 1024} KB, more than an MCP answer holds."
+                f"{f' {changes_line(files)}' if files else ''} Open the Epoch in Future"
+                " AGI to download it.",
+                status_code=413,
+            )
         response = HttpResponse(body, content_type="text/x-diff")
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
@@ -926,11 +999,30 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
     def brief(self, request, pk=None):
         return Response(engine_brief(self._fix_run).model_dump(mode="json"))
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the fix run's base source tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            )
+        },
+    )
     @action(detail=True, methods=["get"])
     def source(self, request, pk=None):
         body = agent_fix_engine.source_archive(self._fix_run)
         return HttpResponse(body, content_type="application/gzip")
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the submitted candidate tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            ),
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=["get"])
     def submitted(self, request, pk=None):
         """The tree an outside attempt verifies, `source/`-rooted like ``source``."""
@@ -976,10 +1068,14 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})",
     )
     def check_run(self, request, pk=None, run_id=None):
+        try:
+            check_run_id = UUID(str(run_id))
+        except (TypeError, ValueError):
+            return _not_found()
         # A retry reads the check runs the fixes it retries finished, as its own.
         run = (
             HostedHarnessJob.no_workspace_objects.filter(
-                id=run_id, fix_run_id__in=fix_lineage(self._fix_run)
+                id=check_run_id, fix_run_id__in=fix_lineage(self._fix_run)
             )
             .select_related("fix_run")
             .first()

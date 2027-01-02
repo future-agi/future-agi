@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: aard
+version: 1.0.0
+name: Aard
+description: Official statistics from 170+ publishers, resolved from natural language with provenance.
+vendor:
+  name: Aard
+  domains:
+  - aard.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://aard.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://aard.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

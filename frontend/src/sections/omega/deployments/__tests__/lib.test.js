@@ -24,7 +24,7 @@ import {
   referenceableSecrets,
   settingsProblems,
 } from "../lib/settingsForm";
-import { ID, detailView } from "./helpers";
+import { ID, TOKEN_OWNER, clearSignIn, detailView, signInAs } from "./helpers";
 
 const bundle = {
   archive: new Uint8Array([31, 139, 8, 0, 1, 2, 3]),
@@ -71,6 +71,7 @@ describe("deployments client", () => {
       "env",
       "secretRefs",
       "serve",
+      "observe",
       "scale",
     ]);
 
@@ -102,6 +103,10 @@ describe("deployments client", () => {
     expect(bodyDefault.scale).toEqual({ min: 0, max: 5 });
     expect(Object.keys(bodyDefault.scale).sort()).toEqual(["max", "min"]);
     expect(bodyDefault.env).toEqual({ OMEGA_DOGFOOD_STAGE: "w18-canary-v1" });
+    expect(bodyDefault.observe).toEqual({
+      enabled: false,
+      captureContent: false,
+    });
 
     const bodyWithTracing = createBody({
       name: "w18-omega-canary-agent",
@@ -126,12 +131,45 @@ describe("deployments client", () => {
     expect(bodyWithTracing).not.toHaveProperty("scaling");
     expect(bodyWithTracing).not.toHaveProperty("tracing");
     expect(bodyWithTracing.scale).toEqual({ min: 1, max: 4 });
+    expect(bodyWithTracing.observe).toEqual({
+      enabled: true,
+      captureContent: true,
+    });
+    // EE wires the traces itself; the project gets only its own variables.
     expect(bodyWithTracing.env).toEqual({
       OMEGA_DOGFOOD_STAGE: "w18-canary-v1",
-      FI_TRACING_ENABLED: "true",
-      FI_PROJECT_NAME: "Prod Observe",
-      FI_SAMPLE_RATE: "0.1",
     });
+  });
+
+  it("serializes create-time observe strictly and never captures content while tracing is off", () => {
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        tracing: { enabled: true, captureContent: false },
+      }).observe,
+    ).toEqual({ enabled: true, captureContent: false });
+
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        tracing: { enabled: false, captureContent: true },
+      }).observe,
+    ).toEqual({ enabled: false, captureContent: false });
+
+    expect(
+      createBody({
+        name: "x",
+        bundle,
+        observe: { enabled: false, captureContent: true, extra: "ignored" },
+      }).observe,
+    ).toEqual({ enabled: false, captureContent: false });
+
+    expect(createBody({ name: "x", bundle })).not.toHaveProperty("observe");
+    expect(createBody({ name: "x", bundle, tracing: null })).not.toHaveProperty(
+      "observe",
+    );
   });
 
   it("only addresses real deployment ids", () => {
@@ -200,12 +238,15 @@ describe("deployments client", () => {
 describe("access tokens", () => {
   it("are taken out of the detail and held in memory only", () => {
     resetAccessTokensForTests();
-    const stripped = keepAccessToken({
-      ...detailView(),
-      accessToken: "t".repeat(43),
-    });
+    signInAs();
+    const stripped = keepAccessToken(
+      { ...detailView(), accessToken: "t".repeat(43) },
+      TOKEN_OWNER,
+    );
     expect(stripped).not.toHaveProperty("accessToken");
-    expect(heldAccessToken(ID)).toBe("t".repeat(43));
+    expect(heldAccessToken(ID, TOKEN_OWNER)).toBe("t".repeat(43));
+    resetAccessTokensForTests();
+    clearSignIn();
     expect(JSON.stringify(stripped)).not.toContain("t".repeat(43));
   });
 
@@ -257,6 +298,20 @@ describe("settings form", () => {
     expect(nameProblem("greeter-2")).toBeNull();
     expect(nameProblem("Greeter")).toMatch(/lowercase/);
     expect(nameProblem("2fast")).toMatch(/starting with a letter/);
+  });
+
+  // variable-names.ts and env/index.ts of the server.
+  it.each([
+    "OMEGA_SERVE_TOKEN",
+    "OMEGA_DEPLOY_PUBLIC_ORIGIN",
+    "OMEGA_PLATFORM_CREDENTIAL_DIGEST",
+    "OMEGA_REVISION_CONTROL_DIGEST",
+    "OMEGA_SERVE_RUN_SHARE",
+    "OMEGA_HOSTED_POSTGRES_CA_PATH",
+  ])("refuses %s, which the server sets itself", (key) => {
+    expect(envFromRows([{ key, value: "x" }]).problems[0]).toBe(
+      `${key} is set by the deployment itself.`,
+    );
   });
 
   it("refuses reserved, repeated and doubly-declared variables", () => {

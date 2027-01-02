@@ -20,7 +20,7 @@ import {
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { useDebounce } from "src/hooks/use-debounce";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { getSimulatorAgentColumnDefs } from "./common";
 import { simulatorAgentEventFields } from "./simulatorAgentEventFields";
@@ -272,7 +272,7 @@ function SimulatorAgent() {
                     }}
                     startIcon={
                       <Iconify
-                        width={20}
+                        width={18}
                         icon="solar:add-linear"
                         color="background.paper"
                       />
@@ -331,7 +331,7 @@ function SimulatorAgent() {
                     }}
                     startIcon={
                       <Iconify
-                        width={20}
+                        width={18}
                         icon="solar:add-linear"
                         color="background.paper"
                       />

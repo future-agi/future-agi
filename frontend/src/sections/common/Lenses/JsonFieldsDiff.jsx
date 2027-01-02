@@ -31,7 +31,7 @@ function Cell({ cell, against }) {
     return (
       <Stack direction="row" gap={0.5} alignItems="center">
         {cell.match === false ? (
-          <Iconify icon="mdi:close" width={14} sx={{ color: "error.main" }} />
+          <Iconify icon="solar:close-linear" width={13} sx={{ color: "error.main" }} />
         ) : null}
         <Typography typography="s2" color="text.disabled">
           Missing
@@ -44,23 +44,23 @@ function Cell({ cell, against }) {
     against !== "expected" ? (
       cell.match === false ? (
         <Iconify
-          icon="mdi:not-equal-variant"
-          width={14}
+          icon="solar:danger-circle-linear"
+          width={13}
           sx={{ color: "warning.dark", flexShrink: 0, mt: 0.25 }}
           aria-label="Differs from the baseline"
         />
       ) : null
     ) : cell.match === true ? (
       <Iconify
-        icon="mdi:check"
-        width={14}
+        icon="solar:check-linear"
+        width={13}
         sx={{ color: "success.main", flexShrink: 0, mt: 0.25 }}
         aria-label="Matches"
       />
     ) : cell.match === false ? (
       <Iconify
-        icon="mdi:close"
-        width={14}
+        icon="solar:close-linear"
+        width={13}
         sx={{ color: "error.main", flexShrink: 0, mt: 0.25 }}
         aria-label="Does not match"
       />
@@ -150,7 +150,7 @@ export default function JsonFieldsDiff({ table, lanes, raw, onRawChange }) {
               <Stack key={l.runId} gap={0.5}>
                 <Stack direction="row" gap={0.5} alignItems="center">
                   <LaneLabel lane={lanes[baseIdx]} dense />
-                  <Iconify icon="mdi:arrow-right" width={14} />
+                  <Iconify icon="solar:arrow-right-linear" width={13} />
                   <LaneLabel lane={l} dense />
                 </Stack>
                 <JsonDiffView from={lanes[baseIdx].value} to={l.value} />

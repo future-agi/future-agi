@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { paramsSerializer } from "src/utils/utils";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { OBSERVE_LINK_FILTER_PARAM } from "src/sections/projects/LLMTracing/common";
@@ -16,6 +17,7 @@ import {
   tabForUnit,
 } from "../askLinks";
 import {
+  activeTime,
   dayGroup,
   facetLine,
   formatElapsed,
@@ -30,6 +32,7 @@ import {
   parseSampleSize,
   sampleSizeProblem,
   sampleSizes,
+  topicRefusal,
   withSampleChoice,
 } from "../askPopulation";
 import {
@@ -41,13 +44,14 @@ import {
   filterParams,
   mergeFilters,
   sampleEstimate,
+  sampleReadWords,
   wilson,
   answeredSplit,
   boundWords,
   unansweredBounds,
   UNANSWERED_BOUND_SHARE,
 } from "../askFilter";
-import { rerunScope, seedScope } from "../askScope";
+import { rerunScope, seedScope, seedTopic } from "../askScope";
 import { presetWindow, windowItem } from "src/sections/projects/observeScope";
 
 const C1 = "config-1";
@@ -305,9 +309,26 @@ describe("a sample's estimate for the whole view", () => {
       "≈ 38% No (95% CI 35–41%)",
     );
     expect(sampleEstimate(run, question, "Yes").label).toBe("Yes");
+    // Where Yes is the bad answer, that leads.
+    const refund = { ...question, problemAnswer: "Yes" };
+    expect(sampleEstimate(run, refund, null).label).toBe("Yes");
     expect(
       sampleEstimate({ ...run, sample: { is_sample: false } }, question),
     ).toBeNull();
+  });
+
+  it("says a sample's rows are read only once they are", () => {
+    const run = {
+      answered: 98,
+      failed: 2,
+      sample: { read: 1000, population: 12480 },
+    };
+    expect(sampleReadWords(run, "sessions")).toBe(
+      "100 of the 1,000 picked at random have been read, out of 12,480 sessions",
+    );
+    expect(sampleReadWords({ ...run, answered: 998 }, "sessions")).toBe(
+      "1,000 of 12,480 sessions read, picked at random",
+    );
   });
 
   it("gives a category question's three most common answers", () => {
@@ -445,14 +466,14 @@ describe("how much of a view to read", () => {
     ).toBeNull();
   });
 
-  it("prints credits whole from 10 up and to a tenth below", () => {
-    expect(creditCount(0.72)).toBe("0.7 credits");
-    expect(creditCount(1.04)).toBe("1 credit");
-    expect(creditCount(0)).toBe("0 credits");
-    expect(creditCount(9.96)).toBe("10 credits");
-    expect(creditCount(6000)).toBe("6,000 credits");
-    expect(creditWords(0.06)).toBe("about 0.1 credits");
-    expect(creditWords(60)).toBe("about 60 credits");
+  it("prints server credit-cents in US dollars", () => {
+    expect(creditCount(0.72)).toBe("<$0.01");
+    expect(creditCount(1.04)).toBe("$0.01");
+    expect(creditCount(0)).toBe("$0.00");
+    expect(creditCount(9.96)).toBe("$0.10");
+    expect(creditCount(6000)).toBe("$60.00");
+    expect(creditWords(0.06)).toBe("under $0.01");
+    expect(creditWords(60)).toBe("about $0.60");
   });
 
   it("reads the rows handed over by id", () => {
@@ -466,7 +487,26 @@ describe("how much of a view to read", () => {
 });
 
 describe("links keep the tab bar on the view the rows came from", () => {
+  afterEach(() => {
+    setInsightsHubOverride(null);
+  });
+
   it("opens the Ask page with the hand-off and the source tab", () => {
+    const hubLink = askLink("p1", {
+      unit: "sessions",
+      label: "Past 7D",
+      filters: [{ column_id: "status" }],
+    });
+    const hubUrl = new URL(hubLink, "http://app.test");
+    expect(hubUrl.pathname).toBe("/dashboard/insights/p1/ask");
+    expect(hubUrl.searchParams.get("new")).toBe("1");
+    expect(hubUrl.searchParams.get("unit")).toBe("sessions");
+    expect(readHandoff(hubUrl.searchParams.get("seed"))).toMatchObject({
+      unit: "sessions",
+      label: "Past 7D",
+    });
+
+    setInsightsHubOverride(false);
     const link = askLink("p1", {
       unit: "sessions",
       label: "Past 7D",
@@ -606,6 +646,75 @@ describe("a new question's scope", () => {
     expect(scope.ids).toEqual(["s1", "s2"]);
     expect(scope.label).toBe("2 selected sessions");
   });
+
+  it("asks about every session of a topic in the hand-over's dates, named for it", () => {
+    const window = ["2026-10-01T00:00:00.000Z", "2026-10-31T00:00:00.000Z"];
+    const scope = seedScope(
+      {
+        unit: "sessions",
+        topic: {
+          lens: "want",
+          topicId: "topic-1",
+          name: "Refund status",
+          total: 12480,
+        },
+        dateOption: "Custom",
+        window,
+        label: "Refund status",
+        source: "Topics",
+      },
+      "sessions",
+      NOW,
+    );
+    expect(scope.topic).toEqual({
+      lens: "want",
+      topic_id: "topic-1",
+      name: "Refund status",
+      total: 12480,
+    });
+    expect(scope.label).toBe("Refund status");
+    // Read by the server, so nothing is handed over by id.
+    expect(scope.ids).toBeUndefined();
+    expect(scope).toMatchObject({ dateOption: "Custom", window, filters: [] });
+
+    // A preset is read up to now.
+    const week = seedScope(
+      {
+        unit: "sessions",
+        topic: { lens: "want", topicId: "topic-1", name: "Refund status" },
+        dateOption: "7D",
+        window,
+      },
+      "sessions",
+      NOW,
+    );
+    expect(week).toMatchObject({
+      dateOption: "7D",
+      window: presetWindow("7D", NOW),
+      label: "Refund status",
+      topic: { topic_id: "topic-1", total: null },
+    });
+  });
+
+  it("keeps a topic over ids handed over with it", () => {
+    const scope = seedScope(
+      {
+        unit: "sessions",
+        topic: { lens: "short", topicId: "topic-2", name: "Card declined" },
+        population: [{ id: "s1" }],
+      },
+      "sessions",
+      NOW,
+    );
+    expect(scope.topic.topic_id).toBe("topic-2");
+    expect(scope.ids).toBeUndefined();
+  });
+
+  it("reads a hand-over without a whole topic as before", () => {
+    expect(seedTopic({ topic: { name: "No id" } })).toBeNull();
+    expect(seedTopic({ topic: { topicId: "t1" } })).toBeNull();
+    expect(seedTopic(null)).toBeNull();
+  });
 });
 
 describe("a run's scope asked again", () => {
@@ -631,6 +740,37 @@ describe("a run's scope asked again", () => {
     });
   });
 
+  // The design re-asks the same rows: a sample's order is fixed, so the
+  // same window and filters pick the same sample.
+  it("asks a random sample again on its own window in the hub, named for its dates", () => {
+    const sampled = {
+      filters: [windowItem(OLD), STATUS],
+      date_preset: "7D",
+      sample_size: 1000,
+      label: "Past 7D · 1 filter",
+    };
+    expect(rerunScope(sampled, {}, NOW, { sameRows: true })).toEqual({
+      filters: [STATUS, windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Custom range · 1 filter",
+    });
+    // Elsewhere its preset still moves to now.
+    expect(rerunScope(sampled, {}, NOW)).toMatchObject({
+      window: presetWindow("7D", NOW),
+      datePreset: "7D",
+    });
+    // A run with no window of its own keeps the one it read.
+    expect(
+      rerunScope(
+        { filters: [STATUS], sample_size: 500 },
+        { window: OLD },
+        NOW,
+        { sameRows: true },
+      ),
+    ).toMatchObject({ filters: [STATUS, windowItem(OLD)], window: OLD });
+  });
+
   it("keeps a custom range, an older run's window and rows by id", () => {
     const filters = [STATUS, windowItem(OLD)];
     expect(
@@ -653,6 +793,68 @@ describe("a run's scope asked again", () => {
     expect(
       rerunScope({ filters, ids: ["u1"], label: "1 selected user" }, {}, NOW),
     ).toMatchObject({ filters, label: "1 selected user" });
+  });
+
+  it("asks a topic again by its topic, its preset moved to now", () => {
+    const topic = { lens: "want", topic_id: "topic-1", name: "Refund status" };
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          ids: null,
+          topic,
+        },
+        {},
+        NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(presetWindow("7D", NOW))],
+      window: presetWindow("7D", NOW),
+      datePreset: "7D",
+      label: "Refund status",
+      topic,
+    });
+    // A custom range is read again as it was.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "Custom",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
+    // In the hub a topic keeps its own window, as the same rows are asked.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+        { sameRows: true },
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
   });
 });
 
@@ -743,6 +945,30 @@ describe("how long a run took", () => {
     // A summary without the split: the wall time since it started.
     expect(runTime({ elapsedMs: 21000, summary: {} }, " in ")).toBe(" in 21 s");
   });
+
+  it("ticks between reads while it runs and never goes back", () => {
+    // 60 s answered when the server's value last changed, 45 s ago: 1 min
+    // 45 s, with seconds.
+    const live = {
+      activeS: 60,
+      changedAt: 1_000_000,
+      now: 1_045_000,
+      live: true,
+    };
+    expect(activeTime(live)).toBe(105_000);
+    // No more than the minute the server's step stands for.
+    expect(activeTime({ ...live, now: 1_200_000 })).toBe(120_000);
+    expect(
+      runTime({ activeMs: 105_000, summary: { active_s: 60 } }, "running "),
+    ).toBe("running 1 min 45 s");
+    // A read that says less than was already shown keeps what was shown.
+    expect(activeTime({ ...live, now: 1_000_000, floor: 105_000 })).toBe(
+      105_000,
+    );
+    // Not live: the server's own time, and nothing before it says.
+    expect(activeTime({ ...live, live: false })).toBe(60_000);
+    expect(activeTime({ ...live, activeS: undefined })).toBeNull();
+  });
 });
 
 describe("a sample size typed in", () => {
@@ -826,5 +1052,44 @@ describe("a sample size typed in", () => {
     // The fixed sizes the menu offers stay as they were.
     expect(sampleSizes(estimate)).toEqual([1000]);
     expect(withSampleChoice(estimate, { size: null })).toBe(estimate);
+  });
+});
+
+describe("a topic the server won't count", () => {
+  it("is said in the server's words for its topic refusals only", () => {
+    // As the app's axios rejects: the error envelope, with its status.
+    expect(
+      topicRefusal({
+        code: "topic_unit_mismatch",
+        message: "This topic counts calls; ask about calls.",
+        statusCode: 400,
+      }),
+    ).toBe("This topic counts calls; ask about calls.");
+    expect(
+      topicRefusal({
+        code: "topics_off",
+        result: "Topics isn't on.",
+        statusCode: 404,
+      }),
+    ).toBe("Topics isn't on.");
+    // A raw Axios error carries the envelope under its response.
+    expect(
+      topicRefusal({
+        response: {
+          status: 404,
+          data: {
+            code: "topic_not_found",
+            message: "That topic isn't in this project.",
+          },
+        },
+      }),
+    ).toBe("That topic isn't in this project.");
+    // Any other failure keeps the page's own words, and its retry.
+    expect(
+      topicRefusal({ code: "not_found", message: "Project not found" }),
+    ).toBeNull();
+    expect(topicRefusal(new Error("count failed"))).toBeNull();
+    expect(topicRefusal(undefined)).toBeNull();
+    expect(topicRefusal({ code: "topics_off" })).toBeNull();
   });
 });

@@ -1,13 +1,13 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://api.orthanc-server.com/",
+    "url": "https://api.orthanc-server.com/openapi.json",
     "sha256": "1123ea959c98f94a4dd6a6c937791b0f190fc32a28ce6762dffb1f5e0b81357a"
   },
   "tools": [
     {
       "name": "list_dicom_studies",
-      "title": "List Orthanc DICOM dicom studies",
+      "title": "List Orthanc DICOM studies",
       "description": "Retrieve a paginated list of dicom studies from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_dicom_study",
-      "title": "Get Orthanc DICOM dicom study",
-      "description": "Fetch full details for one Orthanc DICOM dicom study by study_id.",
+      "title": "Get Orthanc DICOM study",
+      "description": "Fetch full details for one Orthanc DICOM study by study_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,7 +72,7 @@
     },
     {
       "name": "delete_dicom_study",
-      "title": "Delete Orthanc DICOM dicom study",
+      "title": "Delete Orthanc DICOM study",
       "description": "Permanently delete a dicom study from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": false,
@@ -105,7 +105,7 @@
     },
     {
       "name": "list_dicom_series",
-      "title": "List Orthanc DICOM dicom series",
+      "title": "List Orthanc DICOM series",
       "description": "Retrieve a paginated list of dicom series from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": true,
@@ -137,8 +137,8 @@
     },
     {
       "name": "get_dicom_series_item",
-      "title": "Get Orthanc DICOM dicom series item",
-      "description": "Fetch full details for one Orthanc DICOM dicom series item by series_id.",
+      "title": "Get Orthanc DICOM series item",
+      "description": "Fetch full details for one Orthanc DICOM series item by series_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -170,7 +170,7 @@
     },
     {
       "name": "delete_dicom_series_item",
-      "title": "Delete Orthanc DICOM dicom series item",
+      "title": "Delete Orthanc DICOM series item",
       "description": "Permanently delete a dicom series item from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": false,
@@ -203,7 +203,7 @@
     },
     {
       "name": "list_dicom_instances",
-      "title": "List Orthanc DICOM dicom instances",
+      "title": "List Orthanc DICOM instances",
       "description": "Retrieve a paginated list of dicom instances from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": true,
@@ -235,8 +235,8 @@
     },
     {
       "name": "get_dicom_instance",
-      "title": "Get Orthanc DICOM dicom instance",
-      "description": "Fetch full details for one Orthanc DICOM dicom instance by instance_id.",
+      "title": "Get Orthanc DICOM instance",
+      "description": "Fetch full details for one Orthanc DICOM instance by instance_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -268,7 +268,7 @@
     },
     {
       "name": "create_dicom_instance",
-      "title": "Create Orthanc DICOM dicom instance",
+      "title": "Create Orthanc DICOM instance",
       "description": "Create a new dicom instance record in Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": false,
@@ -301,7 +301,7 @@
     },
     {
       "name": "delete_dicom_instance",
-      "title": "Delete Orthanc DICOM dicom instance",
+      "title": "Delete Orthanc DICOM instance",
       "description": "Permanently delete a dicom instance from Orthanc DICOM.",
       "annotations": {
         "readOnlyHint": false,

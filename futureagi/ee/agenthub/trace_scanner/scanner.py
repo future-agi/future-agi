@@ -1,7 +1,7 @@
 """
 Trace Scanner V7.2 — Lightweight AI trace error scanner.
 
-Gemini 3.6 Flash (Vertex) via agentcc gateway, 1 trace per LLM call.
+Gemini 3.8 Flash (Vertex) via agentcc gateway, 1 trace per LLM call.
 Outputs: issues[] + key_moments[] + meta{}
 """
 
@@ -13,11 +13,7 @@ from typing import Any
 
 import structlog
 
-from agentic_eval.core.utils.model_config import (
-    LiteLlmProvider,
-    ModelConfig,
-    ModelConfigs,
-)
+from agentic_eval.core.utils.model_config import LiteLlmProvider, ModelConfig
 from ee.agenthub.trace_scanner.compress import (
     _OK_STATUS,
     SCANNER_TRUNCATION_MARK,
@@ -27,6 +23,7 @@ from ee.agenthub.trace_scanner.compress import (
     build_trace_payload,
     extract_programmatic_metadata,
     flatten_spans,
+    is_provider_sentinel,
     recover_verbatim,
     structural_prefilter_with_ids,
     unwrap_output,
@@ -93,7 +90,8 @@ def _trace_has_captured_content(trace) -> bool:
         span = stack.pop()
         attrs = span.get("span_attributes") or {}
         for key in ("input.value", "output.value"):
-            if str(attrs.get(key) or "").strip():
+            val = str(attrs.get(key) or "").strip()
+            if val and not is_provider_sentinel(val):
                 return True
         stack.extend(span.get("child_spans") or [])
     return False
@@ -723,16 +721,12 @@ def _collapse_same_event(failed: set, dims: dict) -> set:
 _MAX_BRIEF_CHARS = 110
 SCAN_VERSION = "v7.2"
 
-# Prefer the registry entry; fall back to an inline config so this module
-# keeps working in deployments whose `ModelConfigs` hasn't picked up the
-# new entry yet (e.g. ee landing before the agentic_eval bump).
-_DEFAULT_SCANNER_MODEL: ModelConfig = getattr(
-    ModelConfigs, "VERTEX_GEMINI_3_6_FLASH", None
-) or ModelConfig(
+_DEFAULT_SCANNER_MODEL: ModelConfig = ModelConfig(
     provider=LiteLlmProvider.VERTEX_AI.value,
-    model_name="vertex_ai/gemini-3.6-flash",
+    model_name="vertex_ai/gemini-3.8-flash",
     temperature=0.2,
     max_tokens=8100,
+    vertex_location="global",
 )
 
 

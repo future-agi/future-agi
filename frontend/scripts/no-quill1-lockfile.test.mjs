@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const yarnLockPath = path.resolve(scriptsDir, "../yarn.lock");
+const npmLockPath = path.resolve(scriptsDir, "../package-lock.json");
 
 // yarn v1 entries: an unindented header of comma-separated specs ending in
 // ":", then an indented `version "x.y.z"` line. Headers can list several
@@ -107,43 +108,9 @@ test("frontend/yarn.lock has no quill 1, react-quill or quill-delta 3 entry", ()
   assert.deepEqual(findForbidden(text), []);
 });
 
-// npm's lockfile is not used to build, but dependency scanners read it, so it
-// must not keep the removed packages either.
-const npmLockPath = path.resolve(scriptsDir, "../package-lock.json");
-
-function npmForbidden(lock) {
-  return Object.entries(lock.packages || {})
-    .filter(([key, entry]) => {
-      const name = key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length);
-      if (!key) return false;
-      if (name === "react-quill") return true;
-      if (name === "quill") return major(entry.version) === "1";
-      if (name === "quill-delta") return major(entry.version) === "3";
-      return false;
-    })
-    .map(([key, entry]) => `${key}@${entry.version}`);
-}
-
-test("the npm matcher flags nested and top-level quill 1 and react-quill", () => {
-  const sample = {
-    packages: {
-      "": { dependencies: { quill: "^2.0.3" } },
-      "node_modules/quill": { version: "2.0.3" },
-      "node_modules/@types/quill": { version: "1.3.10" },
-      "node_modules/react-quill": { version: "2.0.0" },
-      "node_modules/react-quill/node_modules/quill": { version: "1.3.7" },
-      "node_modules/x/node_modules/quill-delta": { version: "3.6.3" },
-    },
-  };
-  assert.deepEqual(npmForbidden(sample), [
-    "node_modules/react-quill@2.0.0",
-    "node_modules/react-quill/node_modules/quill@1.3.7",
-    "node_modules/x/node_modules/quill-delta@3.6.3",
-  ]);
-});
-
-test("frontend/package-lock.json has no quill 1, react-quill or quill-delta 3 package", () => {
-  const lock = JSON.parse(fs.readFileSync(npmLockPath, "utf8"));
-  assert.deepEqual(npmForbidden(lock), []);
-  assert.equal(lock.packages[""].dependencies?.["react-quill"], undefined);
+// The frontend installs from yarn.lock only (Dockerfile, Dockerfile.base, CI).
+// A second, npm lockfile drifted from it and kept removed packages alive for
+// dependency scanners, so it must not come back.
+test("frontend has no npm package-lock.json next to yarn.lock", () => {
+  assert.equal(fs.existsSync(path.resolve(scriptsDir, "../package-lock.json")), false);
 });

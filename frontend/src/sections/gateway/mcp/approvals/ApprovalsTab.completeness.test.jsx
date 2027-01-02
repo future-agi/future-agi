@@ -79,7 +79,7 @@ describe("approval call summary completeness", () => {
     const link = within(el).getByRole("link", {
       name: "See the full arguments in Tool calls",
     });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=77$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=77$/);
   });
 
   it("puts what is not shown first, and the recipients after it", () => {

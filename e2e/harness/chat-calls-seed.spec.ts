@@ -48,7 +48,9 @@ test('a seeded run of chat calls is finished, carries each transcript and can be
 
   await page.goto(`/dashboard/simulate/environments/${seeded.environmentId}/runs/${seeded.runTestId}`
     + `/${seeded.testExecutionId}`);
-  // RunTraceTable.jsx groups calls by goal, every group closed; Expand all shows the calls.
+  // RunTraceTable.jsx groups calls by goal, every group closed; Expand all shows the calls. The switch shows
+  // before the calls load and reads on only once their groups are there (TraceGroupHeaderRow.jsx), so wait for one.
+  await expect(page.getByTestId('trace-group-label-cell').first()).toBeVisible({ timeout: UI_READY });
   await page.getByLabel('Expand all', { exact: true }).check({ timeout: UI_READY });
   for (const key of keys) {
     await expect(page.getByRole('checkbox', { name: `Select ${key}`, exact: true }))

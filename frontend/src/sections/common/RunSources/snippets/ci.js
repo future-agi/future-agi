@@ -5,14 +5,30 @@
 // drawer's runner with the run's id and limits, gated by `--fail-under`.
 // The same file shows on the L3 CI panel and its download; the panel's
 // "Commit these" step offers the files the job runs.
+//
+// `runner` says what the job runs (CI_RUNNERS): `cli` (fagi eval run on your
+// agent file), `sdk` (the short run_experiment script) or `standalone` (the
+// full run_and_upload runner, the default of these builders and the only one
+// for a harness).
 //   steps({entry, ids, ci, limits, models, depth}) →
 //     [{n, id, title, lang, code, fileName?}]
 // Pure.
 import { catalogEntry } from "../catalog";
 import { vendorKeysOf } from "../declaredUses";
 import { CI_FILE as CI_NAME, CI_PATH, runnerCommand } from "./lines";
-import { pipPackages, traceUploadSteps } from "./python";
-import { traceUploadStepsTs } from "./typescript";
+import { FRAMEWORK_PIP, pipPackages, traceUploadSteps } from "./python";
+import { npmPackages, traceUploadStepsTs } from "./typescript";
+import { cliAgentFile, cliRuns, cliTargetOf } from "./cliAgent";
+import {
+  CLI_INSTALL,
+  PY_SDK_INSTALL,
+  TS_SDK_INSTALL,
+  cliCommands,
+  shellArg,
+  shortIds,
+  shortScript,
+  shortWayFor,
+} from "./sdkShort";
 import {
   HARNESS_FILE,
   HARNESS_PACKAGES,
@@ -65,6 +81,71 @@ export const CI_TRIGGERS = Object.freeze([
 const isTs = (e) =>
   (e?.languages ?? []).includes("typescript") &&
   !(e?.languages ?? []).includes("python");
+
+/** What a CI job can run, shortest first. */
+export const CI_RUNNERS = Object.freeze([
+  {
+    id: "cli",
+    label: "CLI (fagi)",
+    about:
+      "The job installs fagi and runs your agent file. The check fails when the mean score your function returns is below the limit, or, without scores, when any row fails.",
+  },
+  {
+    id: "sdk",
+    label: "Short SDK script",
+    about:
+      "Commit a script of about 30 lines that calls your agent. It has no pass-rate check: the job fails only when the script does.",
+  },
+  {
+    id: "standalone",
+    label: "Standalone script",
+    about:
+      "The full runner, which needs no SDK. It is the one with tries at the same time, a cost cap and the pass-rate check.",
+  },
+]);
+
+/** The runners an entry's job can use (pure). */
+export function ciRunnersOf(entry) {
+  if (entry?.kind === "harness") return CI_RUNNERS.slice(2);
+  return cliRuns(entry) ? CI_RUNNERS : CI_RUNNERS.slice(1);
+}
+
+/** The runner a job uses: the picked one when the entry has it, else the first. */
+export function ciRunnerOf(entry, picked) {
+  const all = ciRunnersOf(entry);
+  return (all.find((r) => r.id === picked) ?? all[0]).id;
+}
+
+/** The variable the run step reads the run's id from. */
+const RUN_ENV = "FI_EVALUATION_RUN_ID";
+
+/**
+ * The short run steps' shell lines (pure). `fagi eval run` prints its report
+ * even when the upload failed, so the job checks that the report names this
+ * run before it says a run was uploaded.
+ */
+function shortRunLines({ runner, entry, ids, threshold }) {
+  const publish = `printf 'run_id=%s\\n' "$${RUN_ENV}" >> "$GITHUB_OUTPUT"`;
+  if (runner === "sdk")
+    return [
+      shortScript({ lang: isTs(entry) ? "typescript" : "python" }).runCommand,
+      publish,
+    ];
+  const command = cliCommands({
+    datasetId: ids.datasetId,
+    runId: "RUN",
+    target: cliTargetOf(entry),
+  }).local.replace("--run-id RUN", `--run-id "$${RUN_ENV}"`);
+  return [
+    'REPORT="$RUNNER_TEMP/fagi-report.json"',
+    `${command.replace("fagi eval run", "fagi eval run --json")} --fail-under ${threshold} | tee "$REPORT"`,
+    `if ! jq -e --arg run "$${RUN_ENV}" '.runs[0].run_id == $run' "$REPORT" > /dev/null; then`,
+    '  echo "::error::The results were not saved in the run."',
+    "  exit 1",
+    "fi",
+    publish,
+  ];
+}
 
 /** The packages the harness runner imports (it imports fi_instrumentation). */
 export const CI_HARNESS_PACKAGES = HARNESS_PACKAGES;
@@ -168,10 +249,17 @@ export function ciRunCommand({
 }
 
 /** The install line of the job (the exact packages). */
-export function ciInstall(entry, npmPackages) {
+export function ciInstall(entry, npm, runner = "standalone") {
   if (entry?.kind === "harness") return `pip install ${CI_HARNESS_PACKAGES}`;
+  if (runner !== "standalone")
+    return isTs(entry)
+      ? `${TS_SDK_INSTALL} ${npmPackages(entry)}`
+      : [
+          PY_SDK_INSTALL,
+          ...(FRAMEWORK_PIP[entry?.id] ?? []).map(shellArg),
+        ].join(" ");
   if (isTs(entry))
-    return `npm i ${npmPackages ?? "@traceai/fi-core @opentelemetry/api tsx"}`;
+    return `npm i ${npm ?? "@traceai/fi-core @opentelemetry/api tsx"}`;
   return `pip install ${pipPackages(entry)}`;
 }
 
@@ -222,6 +310,7 @@ export function ciJobLines({
   jobId = "experiment",
   workdir = null,
   runId = null,
+  runner = "standalone",
 } = {}) {
   const e = entry ?? catalogEntry("langgraph");
   const ts = isTs(e);
@@ -232,25 +321,31 @@ export function ciJobLines({
     recipe,
     params: (flags ?? ids.run)?.params,
   });
-  const setup = ts
-    ? [
-        "      - uses: actions/setup-node@v4",
-        "        with:",
-        '          node-version: "22"',
-      ]
-    : [
-        "      - uses: actions/setup-python@v5",
-        "        with:",
-        '          python-version: "3.12"',
-      ];
+  const way = e?.kind === "harness" ? "standalone" : runner;
+  const node = [
+    "      - uses: actions/setup-node@v4",
+    "        with:",
+    '          node-version: "22"',
+  ];
+  const python = [
+    "      - uses: actions/setup-python@v5",
+    "        with:",
+    '          python-version: "3.12"',
+  ];
+  const setup = ts ? node : way === "cli" ? [...python, ...node] : python;
   const install =
     e?.kind === "harness"
       ? harnessSetup(e, recipe)
       : [
           ...setup,
+          ...(way === "cli"
+            ? ["      - name: Install fagi", `        run: ${CLI_INSTALL}`]
+            : []),
           "      - name: Install",
-          `        run: ${ciInstall(e, npm)}`,
+          `        run: ${ciInstall(e, npm, way)}`,
         ];
+  // the full runner and the short script have this address inside
+  const { baseUrl } = shortIds(ids);
   return [
     `  ${jobId}:`,
     "    runs-on: ubuntu-latest",
@@ -259,21 +354,44 @@ export function ciJobLines({
       : []),
     "    env:",
     ...secrets.map((k) => `      ${k}: \${{ secrets.${k} }}`),
+    ...(way === "cli" && baseUrl
+      ? [`      FI_BASE_URL: ${JSON.stringify(baseUrl)}`]
+      : []),
     "    steps:",
     "      - uses: actions/checkout@v4",
     ...install,
     "      - name: Run every row and upload the results",
     "        id: fi_evaluation",
     "        env:",
-    `          FI_EVALUATION_RUN_ID: ${runId || "${{ vars.FI_RUN_ID }}"}`,
+    `          ${RUN_ENV}: ${runId || "${{ vars.FI_RUN_ID }}"}`,
     "        shell: bash",
     "        run: |",
     "          set -euo pipefail",
     '          : "${FI_EVALUATION_RUN_ID:?Set the run ID for this evaluation}"',
+    ...(way !== "standalone"
+      ? shortRunLines({ runner: way, entry: e, ids, threshold }).map(
+          (l) => `          ${l}`,
+        )
+      : standaloneRunLines(
+          ciRunCommand({
+            entry: e,
+            ci: { threshold },
+            limits,
+            depth,
+            flags: flags ?? ids.run,
+            runId,
+          }),
+        )),
+  ];
+}
+
+/** The full runner's shell lines: the run, then a check of its receipt. */
+function standaloneRunLines(command) {
+  return [
     '          FI_UPLOADED_RUN_FILE="$(mktemp "$RUNNER_TEMP/fi-uploaded-run.XXXXXX")"',
     "          export FI_UPLOADED_RUN_FILE",
     `          trap 'rm -f -- "$FI_UPLOADED_RUN_FILE"' EXIT`,
-    `          ${ciRunCommand({ entry: e, ci: { threshold }, limits, depth, flags: flags ?? ids.run, runId })}`,
+    `          ${command}`,
     // Publish only after the runner has uploaded and passed its own check.
     '          if [[ ! -s "$FI_UPLOADED_RUN_FILE" ]]; then',
     '            echo "::error::No run was uploaded."',
@@ -308,6 +426,7 @@ export function ciWorkflow({
   npm,
   recipe,
   flags,
+  runner = "standalone",
 } = {}) {
   const e = entry ?? catalogEntry("langgraph");
   const trigger = ci.trigger ?? "pull_request";
@@ -319,7 +438,7 @@ export function ciWorkflow({
   return [
     `# ${path} · ${e?.name ?? "your agent"} on "${ids.datasetName || "this dataset"}"`,
     `# Runs ${label} (FI_RUN_ID, a repository variable) and uploads every row;`,
-    `# the check fails below a pass rate of ${threshold}.`,
+    ciGateComment(runner, threshold),
     `name: ${path
       .split("/")
       .pop()
@@ -336,9 +455,18 @@ export function ciWorkflow({
       npm,
       recipe,
       flags,
+      runner,
     }),
     "",
   ].join("\n");
+}
+
+/** The header's third line: when the check fails, by what the job runs. */
+function ciGateComment(runner, threshold) {
+  if (runner === "cli")
+    return `# the check fails below a mean score of ${threshold}, or when a row fails without scores.`;
+  if (runner === "sdk") return "# the check fails when the script does.";
+  return `# the check fails below a pass rate of ${threshold}.`;
 }
 
 /**
@@ -356,14 +484,16 @@ export function ciExperimentWorkflow({ ordinal, datasetName, runs = [] } = {}) {
   const n = ordinal ?? "next";
   return [
     `# ${CI_FILE} · starts the ${runs.length} CI runs of Experiment #${n} on "${datasetName || "this dataset"}"`,
-    "# One job per run, each in its run's folder; each check fails below its run's pass rate.",
+    runs.some((r) => (r.runner ?? "standalone") !== "standalone")
+      ? "# One job per run, each in its run's folder."
+      : "# One job per run, each in its run's folder; each check fails below its run's pass rate.",
     "name: fi-experiment",
     ...onBlock(triggers.length === 1 ? triggers[0] : "workflow_dispatch"),
     "jobs:",
     ...runs.flatMap((r) =>
       ciJobLines({
         entry: r.entry,
-        ids: { runLabel: r.label },
+        ids: { runLabel: r.label, datasetId: r.datasetId },
         ci: r.ci ?? {},
         limits: r.limits ?? {},
         models: r.models ?? [],
@@ -373,6 +503,7 @@ export function ciExperimentWorkflow({ ordinal, datasetName, runs = [] } = {}) {
         jobId: ciLabelSlug(r.label) ? `run-${ciLabelSlug(r.label)}` : "run",
         workdir: r.folder,
         runId: r.runId,
+        runner: r.runner,
       }),
     ),
     "",
@@ -382,9 +513,15 @@ export function ciExperimentWorkflow({ ordinal, datasetName, runs = [] } = {}) {
 /**
  * The files the CI job runs, to commit next to the workflow (pure): the
  * runner and the agent file of a code run, the harness runner of a harness
- * run. `[{fileName, text}]` (the agent file is the example to adapt).
+ * run; with the CLI only the agent file, with the SDK only the short script.
+ * `[{fileName, text}]` (the agent file is the example to adapt).
  */
-export function ciCommitFiles({ entry, ids = {}, recipe } = {}) {
+export function ciCommitFiles({
+  entry,
+  ids = {},
+  recipe,
+  runner = "standalone",
+} = {}) {
   const e = entry ?? catalogEntry("langgraph");
   if (e?.kind === "harness")
     return [
@@ -393,6 +530,18 @@ export function ciCommitFiles({ entry, ids = {}, recipe } = {}) {
         text: harnessScript({ entry: e, ids, recipe: recipeOf(e, recipe) }),
       },
     ];
+  if (runner === "cli") {
+    const { fileName, text } = cliAgentFile({ entry: e, ids });
+    return [{ fileName, text }];
+  }
+  if (runner === "sdk") {
+    const s = shortScript({
+      ...ids,
+      lang: isTs(e) ? "typescript" : "python",
+      runIdEnv: RUN_ENV,
+    });
+    return [{ fileName: s.fileName, text: s.code }];
+  }
   const s = isTs(e)
     ? traceUploadStepsTs({ entry: e, ids })
     : traceUploadSteps({ entry: e, ids });
@@ -413,6 +562,73 @@ export function ciSecretCommands({ entry, models, recipe, params, runId }) {
     ),
     `gh variable set FI_RUN_ID --body ${runId || "<run id>"}`,
   ].join("\n");
+}
+
+/** The CI slot value with its defaults (pure). */
+export function ciValueOf(v = {}) {
+  // a run saved without a gate holds `threshold: null`, which is not 0
+  const t = v?.threshold == null ? NaN : Number(v.threshold);
+  return {
+    provider: "github",
+    trigger: v?.trigger ?? "pull_request",
+    threshold: Number.isFinite(t) && t >= 0 && t <= 1 ? t : CI_THRESHOLD,
+    // what the job runs, once picked (ciRunnerOf has the default)
+    ...(v?.runner ? { runner: v.runner } : {}),
+  };
+}
+
+/**
+ * Everything one run's CI job needs (pure): the workflow and its path, the
+ * files it runs, and the `gh` lines that set its secrets and FI_RUN_ID. The
+ * run's CI card and its waiting panel both print this, so they never differ.
+ * @returns {{runner: string, path: string, yaml: string,
+ *   commit: {fileName: string, text: string}[], secretLines: string}}
+ */
+export function ciPlanOf({
+  entry,
+  ids = {},
+  ci,
+  limits,
+  models = [],
+  depth,
+  recipe,
+  flags,
+} = {}) {
+  const value = ciValueOf(ci);
+  // fagi makes one try per row, so several tries start on the short script
+  const way = shortWayFor({ tries: ids.tries, rowIds: ids.rowIds });
+  const runner = ciRunnerOf(
+    entry,
+    value.runner ?? (way === "cli" ? "cli" : "sdk"),
+  );
+  return {
+    runner,
+    path: ciWorkflowPath(ids.runLabel),
+    yaml: ciWorkflow({
+      entry,
+      ids,
+      ci: value,
+      limits,
+      models,
+      depth,
+      recipe,
+      flags,
+      runner,
+    }),
+    commit: ciCommitFiles({
+      entry,
+      ids: { ...ids, run: flags },
+      recipe,
+      runner,
+    }),
+    secretLines: ciSecretCommands({
+      entry,
+      models,
+      recipe,
+      params: flags?.params,
+      runId: ids.runId,
+    }),
+  };
 }
 
 export function steps({

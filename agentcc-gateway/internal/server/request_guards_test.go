@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 func buildMetaMap(n int) map[string]string {
@@ -180,7 +182,10 @@ func (p *midStreamCancelProvider) ChatCompletion(context.Context, *models.ChatCo
 	return nil, models.ErrInternal("unused")
 }
 func (p *midStreamCancelProvider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	chunks := make(chan models.StreamChunk, 1)
+	// Unbuffered: the first send completes only once the gateway has read
+	// the chunk and started the stream, so firstSent (and the test's cancel)
+	// always comes mid-stream, never before the stream has started.
+	chunks := make(chan models.StreamChunk)
 	errs := make(chan error, 1)
 	go func() {
 		defer close(chunks)
@@ -280,5 +285,48 @@ func TestHandleStreamMidStreamClientCancelMarksOutcome(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("post-plugin did not run on mid-stream cancel")
+	}
+}
+
+// The length of a metadata key or value is no reason to refuse a call: it is answered,
+// and the request log has what the caller sent.
+func TestLongCallerMetadataIsTaken(t *testing.T) {
+	longKey, bigValue := strings.Repeat("k", 80), strings.Repeat("v", 10<<10)
+	metadata, _ := json.Marshal(map[string]string{longKey: "ok", "big": bigValue})
+	for _, tc := range []struct{ name, path, body string }{
+		{"chat", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"metadata":` + string(metadata) + `}`},
+		{"Responses", "/v1/responses", `{"model":"gpt-4o","input":"hi","metadata":` + string(metadata) + `}`},
+		{"the header", "/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newOKGateway(t, func(cfg *config.Config, org *tenant.OrgConfig) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					if strings.HasSuffix(r.URL.Path, "/responses") {
+						_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+				}))
+				t.Cleanup(upstream.Close)
+				cfg.Providers = map[string]config.ProviderConfig{"own": {APIFormat: "openai", BaseURL: upstream.URL, APIKey: "synthetic-key"}}
+				org.Providers = map[string]*tenant.ProviderConfig{"own": {Enabled: true, APIKey: "org-key", Models: []string{"gpt-4o"}}}
+			})
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+okOrgKey)
+			if !strings.Contains(tc.body, "metadata") {
+				req.Header.Set("x-agentcc-metadata", string(metadata))
+			}
+			w := httptest.NewRecorder()
+			g.srv.httpServer.Handler.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d: %.300s", w.Code, w.Body)
+			}
+			logged, _ := json.Marshal(g.logged(t))
+			if !bytes.Contains(logged, []byte(longKey)) || !bytes.Contains(logged, []byte(bigValue)) {
+				t.Errorf("the log entry lacks a part of the metadata: %.600s", logged)
+			}
+		})
 	}
 }

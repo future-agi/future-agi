@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from agent_playground.models.choices import (
@@ -22,12 +23,27 @@ from agent_playground.utils.reference_locks import (
 from tfc.utils.serializer_fields import StringOrObjectField
 
 
+def _validate_node_position(value: Any) -> Any:
+    """Validate node position via Node._validate_position so write serializers
+    enforce the same rule and error messages as model clean()."""
+    node = Node()
+    node.position = value
+    try:
+        node._validate_position()
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages) from exc
+    return value
+
+
 class NodeReadSerializer(serializers.ModelSerializer):
     """Serializer for reading node data in responses."""
 
     ports = PortReadSerializer(many=True, read_only=True)
     node_template_id = serializers.UUIDField(
         source="node_template.id", read_only=True, allow_null=True
+    )
+    node_template_name = serializers.CharField(
+        source="node_template.name", read_only=True, allow_null=True, default=None
     )
     ref_graph_version_id = serializers.UUIDField(
         source="ref_graph_version.id", read_only=True, allow_null=True
@@ -57,6 +73,7 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "config",
             "position",
             "node_template_id",
+            "node_template_name",
             "ref_graph_version_id",
             "ref_graph_name",
             "ref_graph_id",
@@ -284,6 +301,10 @@ class MessageSerializer(serializers.Serializer):
     )
 
 
+def _is_schema(value: Any) -> bool:
+    return isinstance(value, dict) and bool(value)
+
+
 class PromptTemplateDataSerializer(serializers.Serializer):
     """Nested object inside Create/Update node for LLM prompt data.
 
@@ -302,6 +323,7 @@ class PromptTemplateDataSerializer(serializers.Serializer):
 
     3. "json_schema" - Structured JSON with custom schema
        - Requires `response_schema` field with JSON Schema (Draft 7)
+       - Saved as {"name": ..., "schema": <response_schema>}, the form that runs
        - Example response_schema: {
            "type": "object",
            "properties": {"name": {"type": "string"}},
@@ -392,8 +414,10 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         """Validate response_format and normalize to execution format.
 
         Accepts:
-        - "text", "json", "json_schema" (predefined formats)
+        - "text", "json", "json_object" (predefined formats)
+        - "json_schema", when response_schema holds the schema (see validate)
         - {"type": "text"} or {"type": "json_object"} (LiteLLM format)
+        - {"type": "json_schema", "json_schema": {"schema": {...}}} (LiteLLM format)
         - Object with 'schema' field (prompt playground format) - preserves 'id', 'name', and 'schema'
 
         Returns:
@@ -407,6 +431,10 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Output format: {"id": "uuid", "name": "A1", "schema": {...}}
         # The payload_builder will convert this to LiteLLM format during execution
         if isinstance(value, dict) and "schema" in value:
+            if not _is_schema(value["schema"]):
+                raise serializers.ValidationError(
+                    "response_format 'schema' must be a JSON Schema object."
+                )
             # Preserve id, name, and schema fields
             result = {
                 "name": value.get("name", "response_schema"),
@@ -420,8 +448,16 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Handle LiteLLM dict format (already correct)
         if isinstance(value, dict) and "type" in value:
             format_type = value.get("type")
-            if format_type in ["text", "json_object", "json_schema"]:
+            if format_type in ["text", "json_object"]:
                 return value
+            if format_type == "json_schema":
+                spec = value.get("json_schema")
+                if isinstance(spec, dict) and _is_schema(spec.get("schema")):
+                    return value
+                raise serializers.ValidationError(
+                    "response_format of type 'json_schema' needs the schema in "
+                    "'json_schema.schema'."
+                )
             raise serializers.ValidationError(
                 f"response_format type must be 'text', 'json_object', or 'json_schema', got '{format_type}'"
             )
@@ -429,16 +465,81 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         # Handle string format
         if isinstance(value, str):
             # Validate string value
-            if value in ["text", "json", "json_schema", "string", "json_object"]:
+            if value in ["text", "json", "json_schema", "json_object"]:
                 return value
             # Reject UUID strings - not supported for execution
             raise serializers.ValidationError(
-                f"response_format string must be 'text', 'json', 'json_schema', 'string', or 'json_object'. Got: {value}"
+                f"response_format string must be 'text', 'json', 'json_schema', or 'json_object'. Got: {value}"
             )
 
         raise serializers.ValidationError(
             f"response_format must be a string or dict, got {type(value).__name__}"
         )
+
+    def validate(self, attrs):
+        """Turn "json_schema" plus response_schema into the form that runs.
+
+        The model call reads response_format alone: the bare string would be sent
+        as free-form JSON and the schema would be lost.
+        """
+        if attrs.get("response_format") != "json_schema":
+            return attrs
+        schema = attrs.get("response_schema")
+        saved: dict[str, Any] = {}
+        if isinstance(schema, dict) and _is_schema(schema.get("schema")):
+            # A saved response schema: {"id": ..., "name": ..., "schema": {...}}
+            saved, schema = schema, schema["schema"]
+        if not _is_schema(schema):
+            raise serializers.ValidationError(
+                {
+                    "response_format": "response_format 'json_schema' needs a JSON "
+                    "Schema object in response_schema. Use 'json' for free-form JSON."
+                }
+            )
+        response_format = {"name": saved.get("name") or "response_schema"}
+        response_format["schema"] = schema
+        if saved.get("id"):
+            response_format["id"] = saved["id"]
+        attrs["response_format"] = response_format
+        return attrs
+
+
+class TestNodeRequestSerializer(serializers.Serializer):
+    """Serializer for POST /nodes/{node_id}/test/ — test a node before saving.
+
+    ``prompt_template`` carries the (possibly unsaved) prompt form values for
+    llm_prompt nodes, using the same shape accepted when creating/updating a
+    node. It is optional — omitting it tests the node's last-saved config.
+    """
+
+    prompt_template = PromptTemplateDataSerializer(
+        required=False, allow_null=True, default=None
+    )
+    inputs = serializers.JSONField(
+        required=False,
+        default=dict,
+        help_text=(
+            "Sample input port values (routing key -> value) used to fill the "
+            "node's variables for this test run."
+        ),
+    )
+
+
+class TestNodeResponseSerializer(serializers.Serializer):
+    """Serializer for the response of a node test run."""
+
+    status = serializers.ChoiceField(choices=["SUCCESS", "FAILED"])
+    outputs = serializers.JSONField()
+    error = serializers.CharField(allow_null=True)
+
+
+def _validate_config_object(value: Any) -> dict[str, Any]:
+    # Reached only by fields that allow null: a null config is stored as {}.
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("config must be an object")
+    return value
 
 
 class NodeWriteSerializer(serializers.Serializer):
@@ -476,9 +577,10 @@ class NodeWriteSerializer(serializers.Serializer):
         return value
 
     def validate_config(self, value: Any) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("config must be an object")
-        return value
+        return _validate_config_object(value)
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         version_status = self.context.get("version_status")
@@ -534,6 +636,7 @@ class CreateNodeSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     position = serializers.JSONField(required=False, default=dict)
+    config = serializers.JSONField(required=False, default=dict)
     source_node_id = serializers.UUIDField(
         required=False, allow_null=True, default=None
     )
@@ -555,6 +658,9 @@ class CreateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        return _validate_config_object(value)
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -565,6 +671,9 @@ class CreateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         node_type = attrs.get("type")
@@ -588,6 +697,7 @@ class UpdateNodeSerializer(serializers.Serializer):
 
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
+    config = serializers.JSONField(required=False, allow_null=True)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
@@ -608,6 +718,9 @@ class UpdateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        return _validate_config_object(value)
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -618,3 +731,6 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)

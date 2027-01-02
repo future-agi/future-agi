@@ -16,7 +16,6 @@ import {
   DialogContent,
   Stack,
   Typography,
-  alpha,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
@@ -122,13 +121,7 @@ function AddOnCard({
         borderRadius: "12px",
         border: "1px solid",
         borderColor: active ? "primary.main" : "divider",
-        bgcolor: (theme) =>
-          active
-            ? alpha(
-                theme.palette.primary.main,
-                theme.palette.mode === "dark" ? 0.08 : 0.03,
-              )
-            : "background.paper",
+        bgcolor: active ? "action.selected" : "background.paper",
         display: "flex",
         alignItems: "center",
         gap: 2,
@@ -148,7 +141,7 @@ function AddOnCard({
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={18} sx={{ color: "text.secondary" }} />
+        <Iconify icon={icon} width={16} sx={{ color: "text.secondary" }} />
       </Box>
 
       <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>
@@ -283,7 +276,7 @@ export default function AddOnsSection({
   else if (warmPoolState === "available" && !warmPoolPurchasable)
     warmPoolStatus = WARM_POOL_UNAVAILABLE_REASON;
   else if (warmPoolState === "active")
-    warmPoolStatus = `${poolCount} ${poolCount === 1 ? "pool" : "pools"} · ${warmPoolMicroVms} warm-pool microVMs · $${(
+    warmPoolStatus = `${poolCount} ${poolCount === 1 ? "pool" : "pools"} · ${warmPoolMicroVms} warm-pool isolated containers · $${(
       poolCount * warmPool.monthlyFeeUsd
     ).toLocaleString("en-US")}/mo`;
 
@@ -315,7 +308,11 @@ export default function AddOnsSection({
           testId="security-pack-card"
           icon="solar:shield-check-linear"
           name={securityPack.name}
-          description="SAML SSO, SCIM, HIPAA BAA, custom roles, PII masking, audit-log export"
+          description={
+            securityPack.includesIpAllowlist
+              ? "SAML SSO, HIPAA BAA, custom roles, PII masking, IP allow-listing, audit-log export"
+              : "SAML SSO, HIPAA BAA, custom roles, PII masking, audit-log export"
+          }
           priceLabel={securityPack.priceLabel}
           state={securityState}
           activeLabel="Active"
@@ -331,7 +328,7 @@ export default function AddOnsSection({
           testId="burst-pack-card"
           icon="solar:layers-linear"
           name={warmPool.name}
-          description={`Reserves ${warmPool.microVmsPerPool} warm-pool microVMs per pack · elastic burst concurrency is included on your plan ($0 slot fee)`}
+          description={`Reserves ${warmPool.microVmsPerPool} warm-pool isolated containers per pack · elastic burst concurrency is included on your plan ($0 slot fee)`}
           priceLabel={warmPool.priceLabel}
           state={warmPoolState}
           activeLabel={poolCount > 1 ? `Active × ${poolCount}` : "Active"}
@@ -393,24 +390,29 @@ export function AddOnDialog({
   if (isSecurity && adding) {
     title = `Add Security Pack (${usd(securityPack.monthlyFeeUsd).replace(".00", "")}/mo)`;
     action = `Add for ${usd(securityPack.monthlyFeeUsd)}/mo`;
-    body = `Adds SAML single sign-on, SCIM, a HIPAA BAA, custom roles, PII masking, IP allow-listing and audit-log export to your Business plan. ${usd(securityPack.monthlyFeeUsd)}/mo is added to your next invoice.`;
+    const ipAllowlistAdd = securityPack.includesIpAllowlist
+      ? ", IP allow-listing"
+      : "";
+    body = `Adds SAML single sign-on, a HIPAA BAA, custom roles, PII masking${ipAllowlistAdd} and audit-log export to your Business plan. ${usd(securityPack.monthlyFeeUsd)}/mo is added to your next invoice.`;
   } else if (isSecurity) {
     title = "Remove Security Pack?";
     action = "Remove";
-    body =
-      "SSO, SCIM, the HIPAA BAA and the other Security Pack controls turn off now, and the pack is no longer on your next invoice.";
+    const ipAllowlistRemove = securityPack.includesIpAllowlist
+      ? "IP allow-listing, "
+      : "";
+    body = `SAML SSO, the HIPAA BAA, custom roles, PII masking, ${ipAllowlistRemove}and audit-log export turn off immediately. Unused time is prorated on your next invoice.`;
   } else if (adding) {
     const next = poolCount + 1;
     title = `Add ${warmPool.name} (${usd(warmPool.monthlyFeeUsd).replace(".00", "")}/mo)`;
     action = `Add for ${usd(warmPool.monthlyFeeUsd)}/mo`;
-    body = `Reserves ${warmPool.microVmsPerPool} warm-pool microVMs on your ${planName} plan (elastic burst concurrency is already included at $0 slot fee). You'll have ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs), ${usd(next * warmPool.monthlyFeeUsd)}/mo on your next invoice.`;
+    body = `Reserves ${warmPool.microVmsPerPool} warm-pool isolated containers on your ${planName} plan (elastic burst concurrency is already included at $0 slot fee). You'll have ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool isolated containers), ${usd(next * warmPool.monthlyFeeUsd)}/mo on your next invoice.`;
   } else {
     const next = Math.max(0, poolCount - 1);
     title = `Remove ${warmPool.name}?`;
     action = "Remove";
-    body = `Your dedicated warm pool drops by ${warmPool.microVmsPerPool} microVMs now (elastic burst concurrency remains included at $0 slot fee). ${
+    body = `Your dedicated warm pool drops by ${warmPool.microVmsPerPool} isolated containers now (elastic burst concurrency remains included at $0 slot fee). ${
       next > 0
-        ? `You'll keep ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool microVMs, ${usd(next * warmPool.monthlyFeeUsd)}/mo).`
+        ? `You'll keep ${next} ${next === 1 ? "pool" : "pools"} (${next * warmPool.microVmsPerPool} warm-pool isolated containers, ${usd(next * warmPool.monthlyFeeUsd)}/mo).`
         : "No Dedicated Warm Pools will be on your next invoice."
     }`;
   }

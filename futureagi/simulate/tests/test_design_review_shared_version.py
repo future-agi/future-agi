@@ -208,3 +208,32 @@ class TestUneditedApproval:
         assert read_key not in storage.objects
         assert approved_seed_key(job) == seed_key
         assert _seed_contract_for(job) == contract_bytes(READ)
+
+
+class TestAnApprovalStartsFromNow:
+    def test_a_lapse_the_old_attempt_left_is_not_carried_into_the_build(
+        self, user, workspace, storage, version
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from simulate.models import SandboxSlot
+        from simulate.services.sandbox_admission import _carried_wait
+
+        job = _reviewed(user, workspace, version)
+        now = timezone.now()
+        SandboxSlot.no_workspace_objects.create(
+            organization_id=job.organization_id,
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=str(job.id),
+            state=SandboxSlot.State.RELEASED,
+            release_reason="lease_expired",
+            provider_ref="",
+            enqueued_at=now - timedelta(days=2),
+            released_at=now - timedelta(days=2),
+        )
+        assert _carried_wait(str(job.id)) != (None, None)
+        with patch(START):
+            _approve(job, user)
+        assert _carried_wait(str(job.id)) == (None, None)

@@ -23,16 +23,18 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { statusColors } from "src/utils/runStatus";
 import {
-  LOG_KEPT_DAYS,
   firstErrorOf,
   formatClock,
   formatSpan,
-  logText,
   shareOf,
   stepEndedOnWarning,
   summaryOf,
-  triggerTextDownload,
 } from "./sandboxLogUtils";
+import {
+  LOG_KEPT_DAYS,
+  logText,
+  triggerTextDownload,
+} from "src/api/simulate-environments/sandboxLogText";
 import useLogClock from "./useLogClock";
 
 const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -115,7 +117,7 @@ StatusDot.propTypes = {
   live: PropTypes.bool,
 };
 
-function CopySandboxIdButton({ id }) {
+export function CopyDebugDetailsButton({ id }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
 
@@ -134,10 +136,10 @@ function CopySandboxIdButton({ id }) {
   };
 
   return (
-    <Tooltip arrow title={copied ? "Copied" : "Copy sandbox ID"}>
+    <Tooltip arrow title={copied ? "Copied" : "Copy debug details"}>
       <IconButton
         size="small"
-        aria-label="Copy sandbox ID"
+        aria-label="Copy debug details"
         onClick={handleCopy}
         sx={{
           border: "1px solid",
@@ -147,13 +149,13 @@ function CopySandboxIdButton({ id }) {
       >
         <Iconify
           icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
-          width={14}
+          width={13}
         />
       </IconButton>
     </Tooltip>
   );
 }
-CopySandboxIdButton.propTypes = {
+CopyDebugDetailsButton.propTypes = {
   id: PropTypes.string.isRequired,
 };
 
@@ -180,7 +182,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="failed"
         icon="solar:close-circle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.danger.fg" }}
       />
     );
@@ -190,7 +192,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="warning"
         icon="solar:danger-triangle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.warning.fg" }}
       />
     );
@@ -199,7 +201,7 @@ function StepIcon({ status, endedOnWarning }) {
     <Iconify
       data-step-icon="done"
       icon="solar:check-circle-bold"
-      width={14}
+      width={13}
       sx={{ color: "status.success.fg" }}
     />
   );
@@ -365,8 +367,9 @@ function SandboxLine({
     .filter(Boolean)
     .join(" · ");
 
+  const hasCurrentEnd = sb.endedAt != null && sb.endedAt >= sb.startedAt;
   const timeRange =
-    sb.startedAt != null && sb.endedAt != null
+    sb.startedAt != null && hasCurrentEnd
       ? `${formatClock(sb.startedAt)} → ${formatClock(sb.endedAt)}`
       : sb.startedAt != null && live
         ? `${formatClock(sb.startedAt)} → now`
@@ -411,25 +414,7 @@ function SandboxLine({
       >
         {facts.join("  ·  ")}
       </Typography>
-      {Boolean(sb.id) && (
-        <Stack direction="row" alignItems="center" spacing={0.5}>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            Sandbox
-          </Typography>
-          <Box
-            component="span"
-            sx={{
-              fontFamily: MONO,
-              fontSize: 12,
-              color: "text.secondary",
-              pl: 0.25,
-            }}
-          >
-            {sb.id}
-          </Box>
-          <CopySandboxIdButton id={sb.id} />
-        </Stack>
-      )}
+      {Boolean(sb.id) && <CopyDebugDetailsButton id={sb.id} />}
     </Stack>
   );
 }
@@ -463,8 +448,8 @@ function LogLine({ line, at, highlight, lineRef }) {
         px: 1.5,
         py: "1px",
         fontFamily: MONO,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         bgcolor: highlight
           ? "action.selected"
           : line.level === "error"
@@ -922,7 +907,7 @@ export default function LogViewer({
                 aria-label="First error"
                 sx={ICON_BTN_SX}
               >
-                <Iconify icon="solar:danger-circle-linear" width={16} />
+                <Iconify icon="solar:danger-circle-linear" width={14} />
               </IconButton>
             </span>
           </Tooltip>
@@ -936,7 +921,7 @@ export default function LogViewer({
               aria-label="Download"
               sx={ICON_BTN_SX}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -987,7 +972,7 @@ export default function LogViewer({
             color="inherit"
             disabled={!firstError}
             onClick={jumpToError}
-            startIcon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:danger-circle-linear" width={13} />}
           >
             First error
           </Button>
@@ -1002,7 +987,7 @@ export default function LogViewer({
               disabled={skeleton}
               onClick={handleDownload}
               startIcon={
-                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                <Iconify icon="solar:download-minimalistic-linear" width={13} />
               }
             >
               Download
@@ -1029,7 +1014,7 @@ export default function LogViewer({
             onClick={() => setDownloadError(null)}
             sx={{ color: "status.danger.fg" }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         </Stack>
       )}
@@ -1099,7 +1084,7 @@ export default function LogViewer({
               >
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={12}
+                  width={11}
                   sx={{
                     color: "text.disabled",
                     transform: isOpen ? "rotate(90deg)" : "none",
@@ -1143,7 +1128,7 @@ export default function LogViewer({
                   title={s.summary || undefined}
                   sx={{
                     fontFamily: MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: summaryColor,
                     visibility: isOpen ? "hidden" : "visible",
                   }}
@@ -1243,7 +1228,7 @@ export default function LogViewer({
                     <Typography
                       sx={{
                         fontFamily: MONO,
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         px: 1.5,
                         pt: 0.5,
@@ -1295,7 +1280,7 @@ export default function LogViewer({
           <Typography
             sx={{
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               px: 1.5,
               py: 1.5,

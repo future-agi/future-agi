@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ibm-cloud-vpc"
-version: "1.0.0"
+version: "1.0.1"
 name: "IBM Cloud VPC"
 description: "Manage IBM Cloud Virtual Private Cloud virtual servers, subnets, floating IPs, and load balancers."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://cloud.ibm.com/apidocs/vpc/latest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.ibm.com/apidocs/vpc/latest"

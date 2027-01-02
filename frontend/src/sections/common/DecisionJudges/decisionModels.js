@@ -1,14 +1,18 @@
 import { formatExactMoney } from "src/sections/common/format/money";
 import {
-  PROVIDERS,
-  PRICES,
-  RESOLVED,
-} from "src/test-fixtures/build-data/decisionPreset";
+  CREDENTIAL_MODE,
+  PAYER,
+  readCredentialMode,
+} from "src/sections/develop-detail/Common/modelAccess";
 
 const PROTOTYPE_BUILD =
   import.meta.env.VITE_ENVIRONMENT === "local" &&
   import.meta.env.VITE_PROTOTYPE_MODE === "true";
 const INCLUDE_PREVIEW = PROTOTYPE_BUILD || import.meta.env.MODE === "test";
+
+const PREVIEW_PRESET = INCLUDE_PREVIEW
+  ? await import("src/test-fixtures/build-data/decisionPreset")
+  : { PROVIDERS: {}, PRICES: {}, RESOLVED: {} };
 
 // Decision-model judges (PR #3289 parity; parity plan the capability contract, the interface contract).
 // One pure module the evaluator picker, Test on one row and the mock world's
@@ -56,7 +60,7 @@ export const DECISION_PROVIDERS = {
     format: FORMAT_SYSTEM_ONE,
     models: ["pplx-decider-v1.1-27b", "pplx-decider-v1-27b"],
   },
-  ...(INCLUDE_PREVIEW ? PROVIDERS : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.PROVIDERS : {}),
 };
 
 /**
@@ -69,13 +73,13 @@ export const DECISION_PRICES = {
   "jev-latest": 0.042,
   "pplx-decider-v1.1-27b": 0.02,
   "pplx-decider-v1-27b": 0.02,
-  ...(INCLUDE_PREVIEW ? PRICES : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.PRICES : {}),
 };
 
 /** The model a vendor reports having used (jev-latest tracks the release). */
 export const RESOLVED_MODEL = {
   "jev-latest": "jev-1.14.0",
-  ...(INCLUDE_PREVIEW ? RESOLVED : {}),
+  ...(INCLUDE_PREVIEW ? PREVIEW_PRESET.RESOLVED : {}),
 };
 
 const bareOf = (id) => {
@@ -84,12 +88,33 @@ const bareOf = (id) => {
   return i >= 0 ? s.slice(i + 1) : s;
 };
 
+// Canonical gateway managed Jev IDs (Vercel AI Gateway catalog) mapped to
+// the picker's native typesafe/* IDs so preset matching and deduplication
+// stay consistent across BYOK and managed listings.
+const MANAGED_JEV_CANONICAL_ID = Object.freeze({
+  "typesafe-ai/jev": "typesafe/jev-latest",
+  "typesafe-ai/jev-1.13.0": "typesafe/jev-1.13.0",
+  "typesafe-ai/jev-1.14.0": "typesafe/jev-1.14.0",
+});
+
+const normalizeListedDecisionId = (id) => MANAGED_JEV_CANONICAL_ID[id] ?? id;
+
+const isManagedJevEntry = (canonicalId, item) => {
+  if (!item || !String(canonicalId ?? "").startsWith("typesafe/")) return false;
+  if (readCredentialMode(item) === CREDENTIAL_MODE.MANAGED) return true;
+  return (
+    (item.provider === "decision_model" || item.provider === "vercel") &&
+    Object.hasOwn(MANAGED_JEV_CANONICAL_ID, item.id)
+  );
+};
+
 /** "typesafe/jev-1.13.0" -> {provider, model, format, price} or null. */
 export function decisionModelOf(id) {
   if (typeof id !== "string" || !id) return null;
-  const raw = id.startsWith(DECISION_PRICE_PREFIX)
+  const stripped = id.startsWith(DECISION_PRICE_PREFIX)
     ? id.slice(DECISION_PRICE_PREFIX.length)
     : id;
+  const raw = normalizeListedDecisionId(stripped);
   const slash = raw.indexOf("/");
   const prefix = slash > 0 ? raw.slice(0, slash) : null;
   const model = bareOf(raw);
@@ -169,7 +194,20 @@ export function priceLabel(pricing) {
  * @param {{data?: object[]}} listing GET /v1/decisions/models body
  */
 export function pickerRowsOf(listing) {
-  const listed = new Map((listing?.data ?? []).map((m) => [m.id, m]));
+  const listed = new Map();
+  (listing?.data ?? []).forEach((m) => {
+    if (!m?.id) return;
+    const canonicalId = normalizeListedDecisionId(m.id);
+    const existing = listed.get(canonicalId);
+    // BYOK-first: never overwrite an explicit BYOK entry with a managed alias.
+    if (
+      existing &&
+      !isManagedJevEntry(canonicalId, existing) &&
+      isManagedJevEntry(canonicalId, m)
+    )
+      return;
+    listed.set(canonicalId, m);
+  });
   const rows = [];
   const presetIds = new Set(
     Object.entries(DECISION_PROVIDERS).flatMap(([provider, p]) =>
@@ -180,6 +218,8 @@ export function pickerRowsOf(listing) {
     p.models.forEach((model) => {
       const id = `${provider}/${model}`;
       const hit = listed.get(id);
+      const managed = Boolean(hit && isManagedJevEntry(id, hit));
+      const ready = Boolean(hit) && hit.is_available !== false;
       const price = DECISION_PRICES[model];
       const pricing =
         hit?.pricing ??
@@ -193,20 +233,34 @@ export function pickerRowsOf(listing) {
         formatLabel: FORMAT_LABEL[hit?.format ?? p.format],
         pricing,
         priceText: priceLabel(pricing),
-        ready: Boolean(hit),
-        keyHint: hit
-          ? `Runs on your ${p.keyName ?? p.name} key`
-          : `Add your ${p.keyName ?? p.name} key in Settings > AI Providers`,
+        ready,
+        credential_mode: !ready
+          ? CREDENTIAL_MODE.UNAVAILABLE
+          : managed
+            ? CREDENTIAL_MODE.MANAGED
+            : readCredentialMode(hit) ?? CREDENTIAL_MODE.BYOK,
+        payer: !ready
+          ? null
+          : managed
+            ? PAYER.FUTURE_AGI_CREDITS
+            : PAYER.OWN_PROVIDER_KEY,
+        keyHint: !ready
+          ? `Add your ${p.keyName ?? p.name} key in Settings > AI Providers`
+          : managed
+            ? "Runs on Future AGI credits"
+            : `Runs on your ${p.keyName ?? p.name} key`,
       });
     });
   });
   // the interface contract: the union with the listing: a listed model the
   // preset lacks shows too, when Future AGI can route it (decisionModelOf).
-  (listing?.data ?? []).forEach((m) => {
-    if (presetIds.has(m.id)) return;
-    const dm = decisionModelOf(m.id);
+  listed.forEach((m, canonicalId) => {
+    if (presetIds.has(canonicalId)) return;
+    const dm = decisionModelOf(canonicalId);
     if (!dm) return;
     const p = DECISION_PROVIDERS[dm.provider];
+    const managed = isManagedJevEntry(canonicalId, m);
+    const ready = m.is_available !== false;
     const pricing =
       m.pricing ??
       (dm.inputPerMTok != null
@@ -221,8 +275,22 @@ export function pickerRowsOf(listing) {
       formatLabel: FORMAT_LABEL[m.format ?? dm.format],
       pricing,
       priceText: priceLabel(pricing),
-      ready: true,
-      keyHint: `Runs on your ${p.keyName ?? p.name} key`,
+      ready,
+      credential_mode: !ready
+        ? CREDENTIAL_MODE.UNAVAILABLE
+        : managed
+          ? CREDENTIAL_MODE.MANAGED
+          : readCredentialMode(m) ?? CREDENTIAL_MODE.BYOK,
+      payer: !ready
+        ? null
+        : managed
+          ? PAYER.FUTURE_AGI_CREDITS
+          : PAYER.OWN_PROVIDER_KEY,
+      keyHint: !ready
+        ? `Add your ${p.keyName ?? p.name} key in Settings > AI Providers`
+        : managed
+          ? "Runs on Future AGI credits"
+          : `Runs on your ${p.keyName ?? p.name} key`,
     });
   });
   return rows;
@@ -740,6 +808,7 @@ export function routeDecision({
   route = "/v1/decisions",
   body,
   keyedProviders,
+  managedProviders = [],
 }) {
   const parsed = parseDecisionRequest(body);
   if (parsed.error) return parsed;
@@ -761,7 +830,12 @@ export function routeDecision({
       ),
     };
   const keyed = new Set(keyedProviders ?? []);
-  if (!keyed.has(dm.provider))
+  const managed = new Set(managedProviders ?? []);
+  const usesManaged =
+    !keyed.has(dm.provider) &&
+    dm.provider === "typesafe" &&
+    managed.has(dm.provider);
+  if (!keyed.has(dm.provider) && !usesManaged)
     return {
       error: apiError(
         403,
@@ -785,6 +859,7 @@ export function routeDecision({
     upstream_model: dm.model,
     question_ids: parsed.question_ids,
     question_types: parsed.question_types,
+    ...(usesManaged ? { billing_mode: CREDENTIAL_MODE.MANAGED } : {}),
   };
 }
 
@@ -792,13 +867,24 @@ export function routeDecision({
  * the interface contract: the code PR #3289's eval path raises for a key
  * refusal: JEV_KEY_MISSING before any gateway call (no key saved),
  * JEV_KEY_INVALID when the vendor rejects the saved key (401/403 from the
- * vendor). Gateway routes keep their own codes; null for anything else.
+ * vendor), and JEV_CREDITS_EXHAUSTED / JEV_MANAGED_DENIED for managed Jev
+ * credit or policy refusals. Gateway routes keep their own codes; null for
+ * anything else.
  */
 export function evalPathCodeOf(error) {
   if (!error) return null;
   if (error.code === "decision_provider_not_configured")
     return "JEV_KEY_MISSING";
   if (error.code === "JEV_KEY_INVALID") return "JEV_KEY_INVALID";
+  if (
+    [
+      "JEV_CREDITS_EXHAUSTED",
+      "managed_credits_exhausted",
+      "managed_credits_insufficient",
+    ].includes(error.code)
+  )
+    return "JEV_CREDITS_EXHAUSTED";
+  if (error.code === "JEV_MANAGED_DENIED") return "JEV_MANAGED_DENIED";
   return null;
 }
 

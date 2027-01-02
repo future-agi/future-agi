@@ -13,7 +13,7 @@ Postgres managers are patched — so they need no database or CH test stack.
 import re
 import uuid
 from contextlib import ExitStack
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -27,6 +27,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.services import simulation_recordings
 from tracer.services.clickhouse.query_builders.trace_detail import TraceDetailHandler
 from tracer.services.clickhouse.v2.query_builders.trace_detail import (
@@ -507,13 +508,20 @@ class _FakeAnalytics:
 
 
 class _SequenceAnalytics:
-    """Return explicit per-query rows so the span-anchor phases stay visible."""
+    """Return explicit per-query rows so the span-anchor phases stay visible.
+
+    The header's read of the tags on the trace's own row is no such phase: it
+    is counted apart and finds no row, as for a trace nobody tagged."""
 
     def __init__(self, responses):
         self.responses = list(responses)
         self.query_calls = []
+        self.tag_reads = []
 
     def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
+        if "tag_trace_id" in (params or {}):
+            self.tag_reads.append(params)
+            return _FakeResult([])
         self.query_calls.append((query, params or {}, timeout_ms, kwargs))
         if not self.responses:
             raise AssertionError("unexpected ClickHouse query")
@@ -754,7 +762,173 @@ class TestV2TenantGate:
             )
 
         assert len(analytics.queries) == 1
-        assert "LIMIT 1001" in analytics.queries[0]
+        assert "LIMIT 10001" in analytics.queries[0]
+
+    @pytest.mark.parametrize("allow_truncated", [False, True])
+    def test_span_bound_counts_only_the_live_spans_of_the_project_served(
+        self, allow_truncated
+    ):
+        started = datetime(2026, 1, 1, tzinfo=UTC)
+
+        def identity(span_id, project_id="P2", deleted=0, version=20):
+            return {
+                "project_id": project_id,
+                "trace_id": "T1",
+                "span_id": span_id,
+                "start_time": started,
+                "latest_is_deleted": deleted,
+                "latest_version": version,
+                "has_superseded_rows": 0,
+            }
+
+        analytics = _SequenceAnalytics(
+            [
+                [
+                    *(identity(f"gone-{index}", deleted=1) for index in range(1000)),
+                    *(
+                        identity(f"copy-{index}", project_id="P1", version=10)
+                        for index in range(1000)
+                    ),
+                    identity("S1"),
+                ],
+                [_root_span_row(project_id="P2", start_time=started)],
+                [],
+            ]
+        )
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1", "P2"],
+            trace_id="T1",
+            deadline_ms=1000,
+            allow_truncated=allow_truncated,
+        )
+
+        assert detail.project_id == "P2"
+        assert [span["id"] for span in detail.spans] == ["S1"]
+        assert detail.truncated_span_count is None
+        # The deleted spans are not served, yet the recording gate knows of them.
+        assert detail.has_unserved_span_rows
+
+    @staticmethod
+    def _large_trace(live_spans, *, returned=1000, project_id="P2"):
+        """The answers of a trace over the limit: its identities, its count,
+        its first spans and their content in batches of 200."""
+        started = datetime(2026, 1, 1, tzinfo=UTC)
+        spans = [
+            _root_span_row(
+                id=f"S{index:04}",
+                parent_span_id="S0000" if index else None,
+                project_id=project_id,
+                start_time=started + timedelta(seconds=index),
+                input='{"note":"https://example.test/audio"}',
+            )
+            for index in range(returned)
+        ]
+        identities = [
+            {
+                "project_id": project_id,
+                "trace_id": "T1",
+                "span_id": span["id"],
+                "start_time": span["start_time"],
+                "latest_is_deleted": 0,
+                "latest_version": 1,
+            }
+            for span in spans
+        ]
+        count = {
+            "project_id": project_id,
+            "live_spans": live_spans,
+            "root_span_id": "S0000",
+        }
+        return [
+            [{**identities[0], "span_id": f"any-{n}"} for n in range(1001)],
+            [count],
+            # The root first, as the statement orders them.
+            identities,
+            *(spans[offset : offset + 200] for offset in range(0, returned, 200)),
+        ]
+
+    def test_large_trace_reads_its_first_spans_where_the_caller_allows_it(self):
+        analytics = _SequenceAnalytics(self._large_trace(1503))
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P1", "P2"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=5000,
+            allow_truncated=True,
+        )
+
+        assert detail.project_id == "P2"
+        assert [span["id"] for span in detail.spans] == [
+            f"S{index:04}" for index in range(1000)
+        ]
+        assert detail.truncated_span_count == 1503
+        # The spans left out may name a call, so the gate reads every row.
+        assert detail.has_unserved_span_rows
+        first_params = analytics.query_calls[2][1]
+        assert first_params["detail_project_ids"] == ("P2",)
+        assert first_params["detail_root_span_id"] == "S0000"
+
+    def test_trace_of_few_live_spans_among_many_rows_is_whole(self):
+        analytics = _SequenceAnalytics(self._large_trace(3, returned=3))
+
+        detail = read_trace_detail(
+            analytics=analytics,
+            project_ids=["P2"],
+            trace_id="T1",
+            include_annotations=False,
+            deadline_ms=5000,
+            allow_truncated=True,
+        )
+
+        assert [span["id"] for span in detail.spans] == ["S0000", "S0001", "S0002"]
+        assert detail.truncated_span_count is None
+        assert detail.has_unserved_span_rows
+
+    @pytest.mark.parametrize("withheld", [True, False])
+    def test_large_trace_opens_in_part_and_says_so(self, withheld):
+        analytics = _SequenceAnalytics([*self._large_trace(1503, project_id="P1"), []])
+        rows = simulation_recordings.EVIDENCE_MAX_ROWS + 1 if withheld else 1503
+        key = {"ev_project_id": "P1", "ev_trace_id": "T1"}
+        names_no_call = {**key, "evidence_rows": 0, "evidence": []}
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            stack.enter_context(
+                patch(
+                    "simulate.utils.recording_visibility.organization_has_calls",
+                    return_value=True,
+                )
+            )
+            execute = stack.enter_context(
+                patch.object(
+                    simulation_recordings,
+                    "evidence_execute",
+                    side_effect=[[{**key, "ev_rows": rows}], [names_no_call]],
+                )
+            )
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        assert result["spans_truncated"] is True
+        assert result["trace_span_count"] == 1503
+        (root,) = result["observation_spans"]
+        assert len(root["children"]) == 999
+        assert result["summary"]["total_spans"] == 1000
+        # The recording verdict rests on every stored row, not on those served.
+        execute.assert_called()
+        assert ("://" in str(result["observation_spans"])) is not withheld
+
+    def test_complete_trace_says_nothing_about_missing_spans(self):
+        analytics = _FakeAnalytics(
+            project_rows=[{"project_id": "P1"}], span_rows=[_root_span_row()]
+        )
+        with ExitStack() as stack:
+            _patch_v2_pg(stack, project_accessible=True)
+            result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+
+        assert not {"spans_truncated", "trace_span_count"} & set(result)
 
     def test_cross_project_trace_collision_serves_newest_copy(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)
@@ -976,8 +1150,15 @@ class TestV2TenantGate:
             "ev_leaf_overflow": "throw",
             "ev_timeout_overflow": "throw",
             "ev_timeout_leaf_overflow": "throw",
+            "ev_set_overflow": "throw",
+            "ev_group_by_overflow": "throw",
+            "ev_result_overflow": "throw",
+            "ev_distinct_overflow": "throw",
             "ev_final": 0,
             "ev_table_filters": "{}",
+            "ev_limit": 0,
+            "ev_offset": 0,
+            "ev_result_filter": "",
         }
         analytics = _SequenceAnalytics([[identity, deleted], [span], [], [probe]])
         with ExitStack() as stack:
@@ -1003,7 +1184,9 @@ class TestV2TenantGate:
         assert len(analytics.query_calls) == 4
         probe_call = analytics.query_calls[3]
         probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
-        assert probe_sql == simulation_recordings.capped_candidate_probe_statement()
+        assert probe_sql == (
+            simulation_recordings.capped_candidate_probe_statement(provider_ids=False)
+        )
         assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
         assert probe_kwargs["settings"]["max_result_rows"] == 2
         # The server is asked to stop the probe at what is left of the wall.
@@ -1844,16 +2027,15 @@ class TestV2EvalScoreRendering:
         return row
 
     def _scores_for(self, eval_row):
+        return self._span_for([eval_row])["eval_scores"]
+
+    def _span_for(self, eval_rows):
         analytics = _FakeAnalytics(
             project_rows=[{"project_id": "P1"}],
             span_rows=[_root_span_row()],
-            eval_rows=[eval_row],
+            eval_rows=eval_rows,
         )
-        config = SimpleNamespace(
-            id="C1",
-            name="quality",
-            eval_template=None,
-        )
+        config = SimpleNamespace(id="C1", name="quality", eval_template=None)
         with ExitStack() as stack:
             _patch_v2_pg(
                 stack,
@@ -1862,7 +2044,90 @@ class TestV2EvalScoreRendering:
                 eval_configs=[config],
             )
             result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
-        return result["observation_spans"][0]["eval_scores"]
+        return result["observation_spans"][0]
+
+    def test_rerun_eval_lists_once_with_the_result_the_rollup_shows(self):
+        span = self._span_for(
+            [
+                self._eval_row(
+                    log_id="L1",
+                    created_at="2026-10-03T10:00:00Z",
+                    status="completed",
+                    output_float=0.1,
+                    eval_explanation="older task",
+                ),
+                self._eval_row(
+                    log_id="L2",
+                    created_at="2026-10-03T11:00:00Z",
+                    status="completed",
+                    output_float=0.9,
+                    eval_explanation="newer task",
+                ),
+            ]
+        )
+        assert len(span["eval_scores"]) == 1
+        assert span["eval_scores"][0]["score"] == 90.0
+        assert span["eval_scores"][0]["explanation"] == "newer task"
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [row["explanation"] for row in rollup_spans] == ["newer task"]
+
+    def test_older_error_wins_over_newer_pending_as_in_the_rollup(self):
+        span = self._span_for(
+            [
+                self._eval_row(
+                    log_id="L1",
+                    created_at="2026-10-03T10:00:00Z",
+                    status="errored",
+                    error=True,
+                    eval_explanation="boom",
+                ),
+                self._eval_row(
+                    log_id="L2",
+                    created_at="2026-10-03T11:00:00Z",
+                    status="pending",
+                ),
+            ]
+        )
+        assert len(span["eval_scores"]) == 1
+        assert span["eval_scores"][0]["error"] is True
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [row["error"] for row in rollup_spans] == [True]
+
+    @pytest.mark.parametrize("newer_first", [False, True])
+    def test_older_skipped_wins_over_newer_pending_as_in_the_rollup(self, newer_first):
+        rows = [
+            self._eval_row(
+                log_id="L1",
+                created_at="2026-10-03T10:00:00Z",
+                status="skipped",
+                eval_explanation="older skip",
+            ),
+            self._eval_row(
+                log_id="L2",
+                created_at="2026-10-03T11:00:00Z",
+                status="pending",
+                eval_explanation="newer pending",
+            ),
+        ]
+        span = self._span_for(rows[::-1] if newer_first else rows)
+        assert [
+            (score["status"], score["explanation"]) for score in span["eval_scores"]
+        ] == [("skipped", "older skip")]
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [(row["status"], row["explanation"]) for row in rollup_spans] == [
+            ("skipped", "older skip")
+        ]
+
+    def test_span_and_trace_target_rows_of_one_config_stay_separate(self):
+        span = self._span_for(
+            [
+                self._eval_row(log_id="L1", target_type="span", output_float=0.2),
+                self._eval_row(log_id="L2", target_type="trace", output_float=0.8),
+            ]
+        )
+        assert sorted(
+            (score["target_type"], score["score"]) for score in span["eval_scores"]
+        ) == [("span", 20.0), ("trace", 80.0)]
 
     def test_zero_float_score_is_kept(self):
         # regression: truthiness check previously dropped this to None
@@ -1904,7 +2169,9 @@ class TestV2EvalScoreRendering:
         span = result["observation_spans"][0]
         assert [score["eval_config_id"] for score in span["eval_scores"]] == ["C1"]
         assert span["observation_span"]["custom_eval_config"] is None
-        config_mgr.filter.assert_called_once_with(project_id="P1", deleted=False)
+        config_mgr.filter.assert_called_once_with(
+            NOT_A_RESCORE_COPY, project_id="P1", deleted=False
+        )
         eval_query, eval_call = next(
             (query, params)
             for query, params in analytics.query_calls

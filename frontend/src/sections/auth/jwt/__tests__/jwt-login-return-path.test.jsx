@@ -4,15 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { paths } from "src/routes/paths";
+import { PRODUCT, writeLastProduct } from "src/sections/omega/shell/products";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import JwtLoginView from "../jwt-login-view";
 
-const DEFAULT_PATH = "/dashboard/falcon-ai";
+const DEFAULT_PATH = "/dashboard/get-started";
+const FALCON_PATH = "/dashboard/falcon-ai";
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   get: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
+  mode: { isOSS: false },
   enqueue: vi.fn(),
 }));
 
@@ -47,7 +52,7 @@ vi.mock("src/utils/logger", () => ({
   default: { info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
-  useDeploymentMode: () => ({ isOSS: false, isSuccess: true }),
+  useDeploymentMode: () => ({ isOSS: mocks.mode.isOSS, isSuccess: true }),
   usePostLoginPath: () => DEFAULT_PATH,
 }));
 vi.mock("src/components/snackbar", () => ({
@@ -123,6 +128,8 @@ describe("login return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    sessionStorage.clear();
+    mocks.mode.isOSS = false;
     mocks.post.mockResolvedValue({ status: 200, data: {} });
     mocks.login.mockResolvedValue(undefined);
   });
@@ -175,6 +182,192 @@ describe("login return path", () => {
     }
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  describe("Falcon AI returnTo", () => {
+    function openLoginReturningTo(returnTo) {
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(returnTo)}`,
+      );
+    }
+
+    it.each([FALCON_PATH, "/Dashboard/Falcon-AI/abc"])(
+      "is not followed after sign-in on self-hosted (returnTo=%j)",
+      async (returnTo) => {
+        mocks.mode.isOSS = true;
+        openLoginReturningTo(returnTo);
+        await signIn();
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+        expect(mocks.push).toHaveBeenCalledWith(DEFAULT_PATH);
+        expect(localStorage.getItem("initial-render")).toBeNull();
+        expect(localStorage.getItem("redirectUrl")).toBeNull();
+      },
+    );
+
+    it("is not stored when sign-in fails on self-hosted", async () => {
+      mocks.mode.isOSS = true;
+      mocks.post.mockRejectedValueOnce({ detail: "User not found" });
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+
+    it("is stored when sign-in fails on cloud", async () => {
+      mocks.post.mockRejectedValueOnce({ detail: "User not found" });
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+      expect(mocks.push).not.toHaveBeenCalled();
+      expect(localStorage.getItem("redirectUrl")).toBe(FALCON_PATH);
+    });
+
+    it("is followed after sign-in on cloud", async () => {
+      openLoginReturningTo(FALCON_PATH);
+      await signIn();
+
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(FALCON_PATH);
+      expect(localStorage.getItem("initial-render")).toBe("done");
+    });
+
+    it("opens the newly signed-in user's remembered AI Gateway section even when Omega Console is off", async () => {
+      vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
+      try {
+        writeLastProduct("user-gw", PRODUCT.AI_GATEWAY);
+        mocks.login.mockImplementationOnce(async () => {
+          sessionStorage.setItem(SS_KEY_USER_ID, "user-gw");
+        });
+        window.history.replaceState({}, "", "/auth/jwt/login");
+        await signIn();
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+        expect(mocks.push).toHaveBeenCalledWith(paths.dashboard.gateway.root);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
+  describe("existing-user invite accept returnTo", () => {
+    const EXISTING_INVITE_PATH =
+      "/auth/jwt/invitation/accept-existing/signed-token-example";
+
+    it.each([false, true])(
+      "returns to the accept-existing page after sign-in (isOSS=%s)",
+      async (isOSS) => {
+        mocks.mode.isOSS = isOSS;
+        window.history.replaceState(
+          {},
+          "",
+          `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+        );
+        await signIn();
+
+        await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+        expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+        expect(localStorage.getItem("redirectUrl")).toBeNull();
+      },
+    );
+
+    it("returns to the accept-existing page instead of org-removed when requires_org_setup is true", async () => {
+      mocks.post.mockResolvedValueOnce({
+        status: 200,
+        data: { access: "access-token", requires_org_setup: true },
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn();
+
+      await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+    });
+
+    it("returns to the accept-existing page instead of setup-org when new_org is true", async () => {
+      mocks.post.mockResolvedValueOnce({
+        status: 200,
+        data: { access: "access-token", new_org: true },
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn();
+
+      await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+    });
+
+    it("still redirects to org-removed when requires_org_setup is true without an invite returnTo", async () => {
+      mocks.post.mockResolvedValueOnce({
+        status: 200,
+        data: { access: "access-token", requires_org_setup: true },
+      });
+      window.history.replaceState({}, "", "/auth/jwt/login");
+      await signIn();
+
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith("/auth/jwt/org-removed");
+      expect(mocks.login).not.toHaveBeenCalled();
+    });
+
+    it("returns to the accept-existing page after passkey sign-in when requires_org_setup is true", async () => {
+      mocks.post
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { challenge: "challenge-value", session_id: "session-1" },
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          data: { access: "access-token", requires_org_setup: true },
+        });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn("passkey");
+
+      await waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.push).toHaveBeenCalledTimes(1));
+      expect(mocks.push).toHaveBeenCalledWith(EXISTING_INVITE_PATH);
+      expect(localStorage.getItem("redirectUrl")).toBeNull();
+    });
+
+    it("preserves the accept-existing return path when sign-in requires two-factor verification", async () => {
+      mocks.post.mockResolvedValueOnce({
+        status: 200,
+        data: {
+          requires_two_factor: true,
+          challenge_token: "challenge-token-1",
+          methods: ["totp", "passkey"],
+        },
+      });
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/login?returnTo=${encodeURIComponent(EXISTING_INVITE_PATH)}`,
+      );
+      await signIn();
+
+      await waitFor(() =>
+        expect(window.location.pathname).toBe("/auth/jwt/two-factor"),
+      );
+      expect(localStorage.getItem("redirectUrl")).toBe(EXISTING_INVITE_PATH);
+      expect(mocks.login).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -257,6 +450,7 @@ describe("login UTM params", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    mocks.mode.isOSS = false;
   });
 
   it("renders the sign-in form when returnTo is a lone percent sign", () => {

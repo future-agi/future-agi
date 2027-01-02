@@ -3,7 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import RoutingConfigTab from "./RoutingConfigTab";
-import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
+import {
+  PROVIDER_LOCK_FAILOVER_NOTE,
+  PROVIDER_RULES_REACH_NOTE,
+} from "../constants/routing";
 
 let availableModels = ["gpt-4o", "gpt-4-turbo"];
 vi.mock("../hooks/useAvailableModels", () => ({
@@ -91,7 +94,7 @@ describe("RoutingConfigTab, settings this gateway does not run", () => {
       expect(screen.queryByText(new RegExp(text))).toBeNull();
     }
     expect(screen.getByTestId("routing-stored-not-run")).toHaveTextContent(
-      "This configuration also stores routing settings this gateway does not run (default model, conditional or scheduled routes, race mode). A save keeps them unchanged.",
+      "This config also stores routing settings this gateway doesn't run (default model, conditional or scheduled routes, race mode); saving keeps them.",
     );
   });
 
@@ -189,7 +192,9 @@ describe("BP-14 org routing chain editing", () => {
     render(<Draft chains={{ A: ["B"] }} />);
     const add = screen.getByRole("button", { name: "Add fallback" });
     expect(add).toBeDisabled();
-    expect(screen.getByText(/Only added models are saved/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/It is saved at the end of its chain/),
+    ).toBeInTheDocument();
     add.click();
     expect(onChange).not.toHaveBeenCalled();
     await userEvent.click(
@@ -282,5 +287,76 @@ describe("RoutingConfigTab, a provider lock", () => {
   it("says under Circuit breaker that a request with a provider lock goes to that provider only", () => {
     render(<RoutingConfigTab routing={{}} onChange={vi.fn()} />);
     expect(screen.getByText(PROVIDER_LOCK_FAILOVER_NOTE)).toBeInTheDocument();
+  });
+
+  const lockSwitch = () =>
+    screen.getByRole("checkbox", { name: "Enable provider locking" });
+  const reachSwitch = () =>
+    screen.queryByRole("checkbox", { name: /all other endpoints/ });
+  // The tab over a draft, as the pages that hold it keep one, with the section
+  // open.
+  const renderDraft = async (stored) => {
+    const saved = vi.fn();
+    const Draft = () => {
+      const [routing, setRouting] = useState(stored);
+      const change = (next) => {
+        saved(next);
+        setRouting(next);
+      };
+      return <RoutingConfigTab routing={routing} onChange={change} />;
+    };
+    render(<Draft />);
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Provider locking/ }),
+    );
+    return () => saved.mock.lastCall[0];
+  };
+
+  it("applies an organization's first lock to every endpoint, and lets it be narrowed", async () => {
+    const draft = await renderDraft({ strategy: "weighted" });
+    expect(reachSwitch()).toBeNull();
+
+    await userEvent.click(lockSwitch());
+    expect(draft()).toEqual({
+      strategy: "weighted",
+      provider_lock: { enabled: true },
+      provider_rules_all_endpoints: true,
+    });
+    expect(reachSwitch()).toBeChecked();
+    expect(screen.getByText(PROVIDER_RULES_REACH_NOTE)).toBeInTheDocument();
+
+    await userEvent.click(reachSwitch());
+    expect(draft().provider_rules_all_endpoints).toBe(false);
+    await userEvent.click(lockSwitch());
+    await userEvent.click(lockSwitch());
+    expect(draft().provider_rules_all_endpoints).toBe(false);
+  });
+
+  it("keeps the reach of a stored lock when it is turned off and on again", async () => {
+    const lock = { enabled: true, allowed_providers: ["anthropic"] };
+    const draft = await renderDraft({ provider_lock: lock });
+    expect(reachSwitch()).not.toBeChecked();
+
+    await userEvent.click(lockSwitch());
+    expect(draft()).toEqual({ provider_lock: { ...lock, enabled: false } });
+    await userEvent.click(lockSwitch());
+    expect(draft()).toEqual({ provider_lock: lock });
+
+    await userEvent.click(reachSwitch());
+    expect(draft()).toEqual({
+      provider_lock: lock,
+      provider_rules_all_endpoints: true,
+    });
+  });
+
+  it("keeps the reach of a stored data policy when a lock is added", async () => {
+    const draft = await renderDraft({ data_policy: { zdr: true } });
+    expect(reachSwitch()).not.toBeChecked();
+
+    await userEvent.click(lockSwitch());
+    expect(draft()).toEqual({
+      data_policy: { zdr: true },
+      provider_lock: { enabled: true },
+    });
   });
 });

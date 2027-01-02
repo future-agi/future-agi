@@ -1,11 +1,16 @@
 import { enqueueSnackbar } from "notistack";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
+import { uiOnlyText } from "../../uiOnlyText";
 
 /** The final action of a UI-only start: says so, builds nothing. */
 export const uiOnlyToast = (what) =>
-  enqueueSnackbar(`UI only: ${what} isn't wired to the API yet.`, {
-    variant: "info",
-  });
+  enqueueSnackbar(
+    uiOnlyText(
+      `UI only: ${what} isn't wired to the API yet.`,
+      `${what.charAt(0).toUpperCase()}${what.slice(1)} isn't available yet.`,
+    ),
+    { variant: "info" },
+  );
 
 /** The personal data choice for dropped files, as [value, label]. */
 export const PERSONAL_DATA = [

@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "woocommerce"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.1.0"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -31,10 +32,10 @@ auth:
       kind: "host_selector"
       hosts:
         - "woocommerce.com"
-      hostMatch: "subdomain"
-      placeholder: "https://your-store.woocommerce.com"
+      hostMatch: "self_hosted"
+      placeholder: "https://store.your-company.com"
       label: "WooCommerce store URL"
-      help: "Your WooCommerce store URL under woocommerce.com, e.g. https://your-store.woocommerce.com."
+      help: "Your WooCommerce store base URL, e.g. https://store.your-company.com."
       helpUrl: "https://woocommerce.github.io/woocommerce-rest-api-docs/"
   verify:
     tool: "list_products"
@@ -70,3 +71,95 @@ x-gateway:
       - "connect"
       - "list_tools"
       - "invoke"
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-WC-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "order.created"
+      description: "An order is created in the store."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-WC-Webhook-Signature"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-WC-Webhook-Delivery-ID"
+        eventTypeHeader: "X-WC-Webhook-Topic"
+      sources:
+        - { fact: event, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+    - event: "order.updated"
+      description: "An order is updated in the store."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-WC-Webhook-Signature"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-WC-Webhook-Delivery-ID"
+        eventTypeHeader: "X-WC-Webhook-Topic"
+      sources:
+        - { fact: event, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+    - event: "product.updated"
+      description: "A product is updated in the store."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-WC-Webhook-Signature"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-WC-Webhook-Delivery-ID"
+        eventTypeHeader: "X-WC-Webhook-Topic"
+      sources:
+        - { fact: event, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://developer.woocommerce.com/docs/apis/rest-api/v3/webhooks/", fetchedAt: 2026-12-31 }

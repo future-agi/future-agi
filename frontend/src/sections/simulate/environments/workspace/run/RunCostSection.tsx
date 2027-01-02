@@ -8,12 +8,17 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { formatRunCreditsUsd } from "src/api/simulate-environments/runCost";
+import {
+  SIMULATION_CREDIT_RATE_LABEL,
+  creditLimitInputValue,
+  formatCreditLimit,
+  formatRunCreditsUsd,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.schemas";
 import { validateRunMaxCredits } from "./runCostValidation";
 
-const STOP_AT_TOOLTIP =
-  "Simulation credits used at standard rates (100 simulation credits = $1.00; $0.01 per credit, covering active sandbox compute, model credits, and Evals before included plan allowances). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
+const STOP_AT_TOOLTIP = `Simulation credits used at standard rates (1 simulation credit = ${formatRunCreditsUsd(1)}, covering active sandbox compute, model credits, and Evals before included plan allowances). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.`;
 
 const OPTION_A_LIMIT_NOTE =
   "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at standard rates.";
@@ -46,27 +51,30 @@ export default function RunCostSection({
   const validation = validateRunMaxCredits(value, cost, voice);
   const inputError = validation.error || serverError;
 
+  const maxAllowed = parseCredits(cost.max_allowed);
+  const high = parseCredits(cost.high);
+  const perCallHigh = parseCredits(cost.per_call_high);
   const effectiveLimit = validation.error
     ? null
-    : validation.value ?? cost.max_allowed ?? null;
+    : validation.value ?? maxAllowed;
 
   let coversText: string | null = null;
   if (
     cost.available &&
     effectiveLimit != null &&
-    cost.high != null &&
-    effectiveLimit < cost.high &&
-    cost.per_call_high != null &&
-    cost.per_call_high > 0
+    high != null &&
+    effectiveLimit < high &&
+    perCallHigh != null &&
+    perCallHigh > 0
   ) {
     const calls =
       totalCalls != null && totalCalls > 0
         ? totalCalls
-        : Math.round(cost.high / cost.per_call_high);
+        : Math.round(high / perCallHigh);
     if (calls > 0) {
       const covered = Math.max(
         0,
-        Math.min(calls, Math.floor(effectiveLimit / cost.per_call_high)),
+        Math.min(calls, Math.floor(effectiveLimit / perCallHigh)),
       );
       coversText = `Covers ~${covered.toLocaleString("en-US")} of ${calls.toLocaleString("en-US")} ${calls === 1 ? "call" : "calls"}`;
     }
@@ -83,6 +91,13 @@ export default function RunCostSection({
       }}
     >
       <Typography sx={{ typography: "m3" }}>Cost</Typography>
+      <Typography
+        data-testid="run-cost-basis-note"
+        sx={{ typography: "s3", color: "text.secondary" }}
+      >
+        RL environments bill active sandbox minutes plus model credits and
+        Evals.
+      </Typography>
 
       {totalCalls != null && totalCalls > 0 && (
         <Stack
@@ -138,7 +153,7 @@ export default function RunCostSection({
                 cursor: "help",
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         </Stack>
@@ -151,12 +166,14 @@ export default function RunCostSection({
             value={value}
             disabled={disabled}
             placeholder={
-              cost.max_allowed != null ? String(cost.max_allowed) : "No limit"
+              maxAllowed != null
+                ? creditLimitInputValue(maxAllowed)
+                : "No limit"
             }
             onChange={(event) => onChange(event.target.value)}
             error={Boolean(inputError)}
             inputProps={{
-              inputMode: "numeric",
+              inputMode: "decimal",
               "aria-label": "Stop at credits",
               "data-testid": "run-max-credits-input",
             }}
@@ -179,7 +196,7 @@ export default function RunCostSection({
               },
             }}
           />
-          {cost.max_allowed != null && !inputError && (
+          {maxAllowed != null && !inputError && (
             <Typography
               data-testid="run-cost-max-allowed"
               sx={{
@@ -190,7 +207,7 @@ export default function RunCostSection({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`max ${cost.max_allowed.toLocaleString("en-US")} (${formatRunCreditsUsd(cost.max_allowed)})`}
+              {`max ${formatCreditLimit(maxAllowed)} (${formatRunCreditsUsd(maxAllowed)})`}
             </Typography>
           )}
           {effectiveLimit != null && !inputError && (
@@ -204,7 +221,7 @@ export default function RunCostSection({
                 fontVariantNumeric: "tabular-nums",
               }}
             >
-              {`= ${formatRunCreditsUsd(effectiveLimit)} ($0.01/credit)`}
+              {`= ${formatRunCreditsUsd(effectiveLimit)} (${SIMULATION_CREDIT_RATE_LABEL})`}
             </Typography>
           )}
         </Box>

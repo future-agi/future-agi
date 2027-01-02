@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bamboohr"
-version: "1.0.0"
+version: "1.0.1"
 name: "BambooHR"
 description: "Access employee directory, worker profiles, time-off requests, and HR metadata via BambooHR."
 vendor:
@@ -17,7 +17,8 @@ tags:
 docsUrl: "https://documentation.bamboohr.com/reference/get-employee"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://documentation.bamboohr.com/reference/get-employee"

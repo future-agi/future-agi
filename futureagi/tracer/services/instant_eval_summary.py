@@ -35,6 +35,12 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
+)
+
 logger = structlog.get_logger(__name__)
 
 ERROR = "__error__"
@@ -272,8 +278,15 @@ class RunView:
     # changes when it reads more: lets the rows' span and users be kept.
     rows_expected: int | None = None
     rows_version: int = 0
+    # When the run was created (``instant_eval_run.run_stamp``): what is kept
+    # for a run deleted and asked again under the same task id is never read
+    # for the new one.
+    run_created: str = ""
     # Whether answers are still landing.
     live: bool = False
+    # The run's project: Topics' topic and attributes of its rows are read
+    # through it (``topic_groups``).
+    project_id: str | None = None
 
     @property
     def by_user(self) -> bool:
@@ -362,7 +375,8 @@ def _window(view: RunView) -> tuple[datetime | None, datetime | None, int, int, 
     the busiest users. Kept once every row is stored: rows are written once,
     at the run's first step, and again only when it reads more."""
     key = (
-        f"ie-window:{view.task_id}:{view.rows_version}:{view.rows_expected}"
+        f"ie-window:{view.task_id}:{view.rows_version}:{view.run_created}:"
+        f"{view.rows_expected}"
         if view.rows_expected
         else None
     )
@@ -667,7 +681,7 @@ def kept_users_by_answer(view: RunView) -> dict:
     minute for a live one."""
     key = (
         f"ie-users-by-answer:v2:{view.task_id}:{view.rows_version}:"
-        f"{','.join(view.config_ids)}"
+        f"{view.run_created}:{int(view.live)}:{','.join(view.config_ids)}"
     )
     kept = cache.get(key)
     if kept is None:
@@ -826,6 +840,291 @@ def _entry(key: str, label: str) -> dict:
         "pending": 0,
         "counts": {},
     }
+
+
+# ─── Topics' groups ──────────────────────────────────────────────────────────
+# What Topics knows of a run's rows, for What stands out: each row's topic in
+# the "want" lens, and the attributes its reading kept (channel, plan…).
+# Read through the rows' own ids, once the run has settled, for a project
+# whose Topics is live; a question about users or spans has none.
+TOPIC_LENS = "want"
+OTHER_TOPIC = "__other__"
+OTHER_TOPIC_LABEL = "Other"
+# An attribute with more values than this in one run is not a group anyone
+# names (an id, a free text); at most this many attributes are kept, those on
+# the most rows first.
+ATTR_MAX_VALUES = 12
+ATTR_MAX_KEYS = 8
+ATTR_VALUE_MAX = 120
+# Attributes the summary already groups by.
+ATTR_SKIP = frozenset({"model"})
+TOPIC_UNITS = ("sessions", "traces")
+
+_TOPIC_GROUPS = """
+SELECT ta.topic_id::text, {labels}, count(*), count(*) FILTER (WHERE r.error)
+FROM tracer_instant_eval_row r
+JOIN tracer_topic_assignment ta ON ta.project_id = %(project)s
+  AND ta.unit_id = r.row_id AND ta.lens = %(lens)s AND NOT ta.deleted
+{joins}
+WHERE r.task_id = %(task)s
+GROUP BY {group}
+"""
+
+# Only attributes with 2 to ATTR_MAX_VALUES values in the run, some shared
+# by more than one row, come back (the ATTR_MAX_KEYS on the most rows): an
+# id never fans out.
+_ATTR_GROUPS = """
+WITH rf AS (
+  SELECT r.id, r.error, f.attrs
+  FROM tracer_instant_eval_row r
+  JOIN tracer_topic_session_fact f ON f.project_id = %(project)s
+    AND f.unit = %(unit)s AND f.unit_id = r.row_id AND NOT f.deleted
+  WHERE r.task_id = %(task)s AND jsonb_typeof(f.attrs) = 'object'
+),
+kv AS (
+  SELECT rf.id, rf.error, e.key, left(e.value, %(value_max)s) AS value
+  FROM rf CROSS JOIN LATERAL jsonb_each_text(rf.attrs) e
+  WHERE e.value IS NOT NULL AND e.value <> '' AND e.key <> ALL(%(skip)s)
+    AND jsonb_typeof(rf.attrs -> e.key) IN ('string', 'number', 'boolean')
+    AND NOT {reserved}
+),
+keys AS (
+  SELECT key FROM kv GROUP BY key
+  HAVING count(DISTINCT value) BETWEEN 2 AND %(max_values)s
+    AND count(DISTINCT value) < count(*)
+  ORDER BY count(*) DESC, key LIMIT %(max_keys)s
+)
+SELECT r.key, r.value, {labels}, count(*), count(*) FILTER (WHERE r.error)
+FROM kv r JOIN keys USING (key)
+{joins}
+GROUP BY {group}
+"""
+
+
+def _topics_live(project_id: str) -> bool:
+    """Whether Topics can be read for the project, as its own endpoints
+    decide: on for the organization (``topics.gate``), licensed (the topics
+    entitlement), and live for the project (or paused for credits, whose
+    readings still stand)."""
+    from accounts.models.organization import Organization
+    from tfc.ee_gating import EEFeature, check_ee_feature
+    from tracer.models.project import Project
+    from tracer.models.topics import TopicConfig, TopicConfigStatus
+    from tracer.services.topics import gate
+
+    live = TopicConfig.no_workspace_objects.filter(
+        project_id=project_id,
+        status__in=(TopicConfigStatus.LIVE, TopicConfigStatus.PAUSED_CREDITS),
+    ).exists()
+    if not live:
+        return False
+    org_id = (
+        Project._base_manager.filter(pk=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if not org_id or not gate.enabled_for(Organization(pk=org_id)):
+        return False
+    try:
+        check_ee_feature(EEFeature.TOPICS, org_id=str(org_id))
+    except Exception:  # noqa: BLE001 - any refusal leaves Topics' groups out
+        return False
+    return True
+
+
+def _answer_joins(view: RunView) -> tuple[str, str]:
+    """The answer joins on ``r`` (a run row) and each question's label, as
+    the summary's statement reads them."""
+    k = len(view.config_ids)
+    joins = "\n".join(
+        f"LEFT JOIN tracer_instant_eval_answer a{i} ON a{i}.task_id = %(task)s "
+        f"AND a{i}.config_id = %(cfg{i})s::uuid AND a{i}.row_id = r.id"
+        for i in range(k)
+    )
+    labels = ", ".join(f"COALESCE(a{i}.label, '{PENDING}')" for i in range(k))
+    return joins, labels
+
+
+def _add_answers(entry: dict, cfgs: list[str], answers, n: int, errors: int) -> None:
+    """n rows with these answers into a group entry, as the summary counts
+    its groups: pending or failed rows by their state, each answer shown (a
+    failure as ERROR)."""
+    entry["n"] += n
+    entry["errors"] += errors
+    if PENDING in answers:
+        entry["pending"] += n
+    elif any(label in FAILED_LABELS for label in answers):
+        entry["failed"] += n
+    for cfg, label in zip(cfgs, answers, strict=False):
+        if label == PENDING:
+            continue
+        shown = ERROR if label in FAILED_LABELS else label
+        by_label = entry["counts"].setdefault(cfg, {})
+        by_label[shown] = by_label.get(shown, 0) + n
+
+
+def topic_targets(project_id: str) -> dict[str, tuple[str, str]]:
+    """``{topic id: (group key, name)}`` for every topic of the lens: a
+    merged topic as its live target, a hidden, merged or deleted one as
+    Other."""
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    merged = store.merge_map(project_id, TOPIC_LENS)
+    topics = {
+        str(topic.pk): topic
+        for topic in Topic._base_manager.filter(
+            project_id=project_id, lens=TOPIC_LENS
+        ).only("id", "name", "status", "deleted")
+    }
+    out: dict[str, tuple[str, str]] = {}
+    for topic_id in topics:
+        target = topics.get(merged.get(topic_id, topic_id))
+        if target is None or store.reads_as_other(target):
+            out[topic_id] = (OTHER_TOPIC, OTHER_TOPIC_LABEL)
+        else:
+            out[topic_id] = (str(target.pk), target.name)
+    return out
+
+
+def _attr_name(key: str) -> str:
+    """How an attribute is named: "plan_tier" is "Plan tier"."""
+    words = re.sub(r"[_.\-]+", " ", key).strip()
+    return words[:1].upper() + words[1:] if words else key
+
+
+def topic_groups(view: RunView) -> dict[str, list[dict]]:
+    """``{"topic": [...], "attr": [...]}``: the run's rows by their topic in
+    Topics, and by each attribute their reading kept, as group entries the
+    charts read (``key``, ``label``, ``n``, ``counts``…). An attribute
+    entry also names its attribute (``attr``) and value (``value``). Empty
+    while the run is answering, for users and spans, and where Topics isn't
+    live."""
+    if (
+        view.live
+        or not view.project_id
+        or view.unit not in TOPIC_UNITS
+        or not view.config_ids
+        or not _topics_live(view.project_id)
+    ):
+        return {}
+    k = len(view.config_ids)
+    joins, labels = _answer_joins(view)
+    group = ", ".join(str(i) for i in range(1, k + 2))
+    params = {
+        "task": view.task_id,
+        "project": view.project_id,
+        "lens": TOPIC_LENS,
+        "unit": view.unit,
+        "skip": sorted(ATTR_SKIP),
+        "max_values": ATTR_MAX_VALUES,
+        "max_keys": ATTR_MAX_KEYS,
+        "value_max": ATTR_VALUE_MAX,
+        **{f"cfg{i}": cfg for i, cfg in enumerate(view.config_ids)},
+    }
+    # Each row finds its assignment and its reading by the (project, unit id)
+    # indexes, whatever the size of the project.
+    by_topic = _rows(
+        _TOPIC_GROUPS.format(labels=labels, joins=joins, group=group), params
+    )
+    attr_group = ", ".join(str(i) for i in range(1, k + 3))
+    reserved_params: dict = {}
+
+    def bind(value) -> str:
+        name = f"reserved{len(reserved_params)}"
+        reserved_params[name] = value
+        return f"%({name})s"
+
+    from tracer.services.topics.split import reserved_key_sql
+
+    # A key whose values are never read back (skill file-read evidence and
+    # its containers) is left out of the read.
+    reserved, _ = reserved_key_sql("e.key", bind)
+    by_attr = _rows(
+        _ATTR_GROUPS.format(
+            labels=labels, joins=joins, group=attr_group, reserved=reserved
+        ),
+        {**params, **reserved_params},
+    )
+
+    cfgs = view.config_ids
+    targets = topic_targets(view.project_id) if by_topic else {}
+    topics: dict[str, dict] = {}
+    for rec in by_topic:
+        key, name = targets.get(rec[0] or "", (OTHER_TOPIC, OTHER_TOPIC_LABEL))
+        entry = topics.setdefault(key, _entry(key, name))
+        _add_answers(entry, cfgs, rec[1 : 1 + k], int(rec[1 + k]), int(rec[2 + k]))
+
+    values: dict[str, dict[str, dict]] = defaultdict(dict)
+    for rec in by_attr:
+        name = str(rec[0])
+        if reserved_value_key(name):
+            continue
+        # Each grouped value is read without skill file-read evidence:
+        # values that read the same are one group, and one that reads empty
+        # is not set, so it is no group.
+        value = stored_attribute_value(str(rec[1]), key=name)
+        if not value:
+            continue
+        entry = values[name].setdefault(
+            value,
+            {
+                **_entry(f"{name}|{value}", value),
+                "attr": name,
+                "attr_label": _attr_name(name),
+                "value": value,
+            },
+        )
+        _add_answers(entry, cfgs, rec[2 : 2 + k], int(rec[2 + k]), int(rec[3 + k]))
+    return {
+        "topic": sorted(topics.values(), key=_most_rows),
+        "attr": [
+            entry
+            for name in sorted(values)
+            for entry in sorted(values[name].values(), key=_most_rows)
+        ],
+    }
+
+
+def _most_rows(entry: dict) -> tuple:
+    return (-entry["n"], entry["key"])
+
+
+def _topic_condition(view: RunView, key: str, p: _Params) -> str:
+    """``topic:<id>``: rows Topics put in that topic (or in a topic merged
+    into it); ``topic:__other__``: rows in Other."""
+    if not view.project_id or not (key == OTHER_TOPIC or _is_uuid(key)):
+        raise BadFilter(f"Unreadable group: topic:{key}")
+    targets = topic_targets(view.project_id)
+    named = [tid for tid, (target, _) in targets.items() if target != OTHER_TOPIC]
+    assigned = (
+        "EXISTS (SELECT 1 FROM tracer_topic_assignment ta "
+        f"WHERE ta.project_id = {p(view.project_id)}::uuid "
+        f"AND ta.unit_id = r.row_id AND ta.lens = {p(TOPIC_LENS)} "
+        "AND NOT ta.deleted AND {topic})"
+    )
+    if key == OTHER_TOPIC:
+        return assigned.format(
+            topic=f"(ta.topic_id IS NULL OR NOT ta.topic_id = ANY({p(named)}::uuid[]))"
+        )
+    ids = [tid for tid, (target, _) in targets.items() if target == key] or [key]
+    return assigned.format(topic=f"ta.topic_id = ANY({p(ids)}::uuid[])")
+
+
+def _attr_condition(view: RunView, key: str, p: _Params) -> str:
+    """``attr:<name>|<value>``: rows whose reading kept that value."""
+    name, sep, value = key.partition("|")
+    if not view.project_id or not sep or not name:
+        raise BadFilter(f"Unreadable group: attr:{key}")
+    # A key whose values are never read back is never matched on.
+    if reserved_value_key(name):
+        raise BadFilter(RESERVED_KEY_MESSAGE)
+    return (
+        "EXISTS (SELECT 1 FROM tracer_topic_session_fact f "
+        f"WHERE f.project_id = {p(view.project_id)}::uuid "
+        f"AND f.unit = {p(view.unit)} AND f.unit_id = r.row_id AND NOT f.deleted "
+        f"AND left(f.attrs ->> {p(name)}, {ATTR_VALUE_MAX}) = {p(value)})"
+    )
 
 
 def summary(view: RunView) -> dict:
@@ -1166,6 +1465,8 @@ def summary(view: RunView) -> dict:
             # k of their n sessions says it instead.
             "user_by_answer": {} if view.by_user else kept_users_by_answer(view),
             **({"user_consistency": user_consistency(view)} if view.by_user else {}),
+            # Each row's topic and attributes in Topics, once settled.
+            **topic_groups(view),
         },
         "cross": cross if len(view.config_ids) > 1 else {},
         "_progress": {
@@ -1177,6 +1478,163 @@ def summary(view: RunView) -> dict:
             "answers_given": billed,
             "active_minutes": active_minutes,
         },
+    }
+
+
+# ─── Split ───────────────────────────────────────────────────────────────────
+# A run's answers in two: its rows of one model, of one prompt version, or
+# from one time on, against the rest. A run seeded from a change explanation
+# asks for it; every other run never does.
+SPLIT_BY = ("model", "prompt_version", "window")
+
+
+@dataclass(frozen=True)
+class Split:
+    by: str
+    value: str | None = None
+    at: datetime | None = None
+
+
+def parse_split(raw) -> Split | None:
+    """The summary's ``split`` parameter, JSON ``{"by", "value"?, "at"?}``:
+    ``value`` names the model or prompt version, ``at`` the time a window
+    split starts. None without one; BadFilter when it can't be read."""
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise BadFilter("Unreadable split") from None
+    if not isinstance(raw, dict):
+        raise BadFilter("Unreadable split")
+    by = raw.get("by")
+    if by not in SPLIT_BY:
+        raise BadFilter("A split is by model, prompt_version or window")
+    if by == "window":
+        try:
+            at = parse_time(raw.get("at"))
+        except BadFilter:
+            raise
+        except (ValueError, OverflowError, OSError):
+            # A time past what a date holds.
+            raise BadFilter("Unreadable split time") from None
+        if at is None:
+            raise BadFilter("A split by window needs the time it starts at")
+        return Split(by=by, at=at)
+    value = raw.get("value")
+    if not isinstance(value, str) or not value.strip() or len(value) > 255:
+        raise BadFilter(f"A split by {by} needs the {by.replace('_', ' ')} to split by")
+    return Split(by=by, value=value.strip())
+
+
+def _split_condition(split: Split, params: dict) -> str:
+    """Whether a row (or a user question's user) is on the split's ``with``
+    side; every other row is on its ``without`` side."""
+    if split.by == "window":
+        params["split_at"] = split.at
+        return "COALESCE(r.time >= %(split_at)s, false)"
+    params["split_value"] = split.value
+    if split.by == "model":
+        # A row keeps the model as its spans name it.
+        return "COALESCE(r.model = %(split_value)s, false)"
+    # A row ran the version its first versioned LLM span ran.
+    return "COALESCE(r.prompt_version = %(split_value)s, false)"
+
+
+def _bare_model_rows(view: RunView, split: Split) -> bool:
+    """Whether a model split names a "provider/model" while the run holds
+    rows kept under the bare model, whose provider no row records."""
+    value = split.value or ""
+    bare = value.split("/", 1)[1] if "/" in value else ""
+    if split.by != "model" or not bare:
+        return False
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND model = %(bare)s)",
+            {"task": view.task_id, "bare": bare},
+        )[0][0]
+    )
+
+
+def _has_versions(view: RunView) -> bool:
+    """Whether the run holds rows and every one was stored with its prompt
+    version (a run read partly before the split by version was on has no
+    prompt version split)."""
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s) AND NOT EXISTS (SELECT 1 "
+            "FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND prompt_version IS NULL)",
+            {"task": view.task_id},
+        )[0][0]
+    )
+
+
+def split_summary(view: RunView, split: Split, *, versions: bool) -> dict:
+    """The run's rows on each side of ``split``: ``with`` and ``without``,
+    each ``{n, answers}`` with ``answers`` counted per question and label as
+    the summary's ``counts`` are. The two sides add up to the run.
+
+    A split is unavailable (``available`` false, no sides) for a run that
+    holds no rows yet. A prompt version split is also unavailable while the
+    split by version is off (``versions``), for a run with any row stored
+    without its version, and for a user question, whose users keep no
+    version; a model split naming "provider/model" is unavailable for a run
+    that holds rows under the bare model. Only versions linked to a span
+    (``prompt_version_id``) count, so a version named only in span
+    attributes gives an empty ``with`` side: a ``with.n`` of 0 means nothing
+    to compare, not a measured change."""
+    out = {
+        "by": split.by,
+        "value": split.value,
+        "at": split.at.isoformat() if split.at else None,
+    }
+    unavailable = {**out, "available": False, "with": None, "without": None}
+    if split.by == "prompt_version" and (
+        not versions or view.by_user or not _has_versions(view)
+    ):
+        return unavailable
+    if _bare_model_rows(view, split):
+        return unavailable
+    k = len(view.config_ids)
+    params = _user_params(view, {"task": view.task_id})
+    side = _split_condition(split, params)
+    group = ", ".join(str(i) for i in range(1, k + 2))
+    if view.by_user:
+        labels = "".join(f", r.l{i}" for i in range(k))
+        sql = f"""WITH {_user_rollup(view)} SELECT {side}{labels}, count(*)
+            FROM ur r GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    else:
+        joins = " ".join(
+            f"LEFT JOIN tracer_instant_eval_answer a{i} ON a{i}.task_id = %(task)s "
+            f"AND a{i}.config_id = %(cfg{i})s::uuid AND a{i}.row_id = r.id"
+            for i in range(k)
+        )
+        labels = "".join(f", COALESCE(a{i}.label, '{PENDING}')" for i in range(k))
+        sql = f"""SELECT {side}{labels}, count(*) FROM tracer_instant_eval_row r
+            {joins} WHERE r.task_id = %(task)s GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    counts = {True: 0, False: 0}
+    answers: dict[bool, dict] = {True: {}, False: {}}
+    for rec in _rows(sql, params):
+        on = bool(rec[0])
+        n = int(rec[1 + k])
+        counts[on] += n
+        for cfg, label in zip(view.config_ids, rec[1 : 1 + k], strict=True):
+            if label != PENDING:
+                _sparse_add(answers[on], cfg, label, n)
+    if not counts[True] + counts[False]:
+        # Nothing picked yet (or nothing to pick): no side to compare.
+        return unavailable
+    return {
+        **out,
+        "available": True,
+        "with": {"n": counts[True], "answers": answers[True]},
+        "without": {"n": counts[False], "answers": answers[False]},
     }
 
 
@@ -1285,7 +1743,9 @@ def _user_conditions(view: RunView, f: RowFilter, p: _Params) -> list[str]:
             f"OR r.end_user_id::text = {p(f.q)} OR EXISTS ("
             "SELECT 1 FROM tracer_instant_eval_row s WHERE s.task_id = %(task)s "
             "AND s.end_user_id = r.end_user_id "
-            f"AND (s.excerpt ILIKE {like} ESCAPE '\\' OR s.row_id = {p(f.q)})))"
+            # An excerpt whose source could not be read is never searched.
+            f"AND ((NOT s.excerpt_unavailable AND s.excerpt ILIKE {like} "
+            f"ESCAPE '\\') OR s.row_id = {p(f.q)})))"
         )
     return conds
 
@@ -1353,9 +1813,10 @@ def _conditions(view: RunView, f: RowFilter, params: dict) -> list[str]:
         conds.append("r.error" if f.error else "NOT r.error")
     if f.q:
         like = p(_contains(f.q))
+        # An excerpt whose source could not be read is never searched.
         conds.append(
-            f"(r.excerpt ILIKE {like} ESCAPE '\\' OR r.user_label ILIKE {like} "
-            f"ESCAPE '\\' OR r.row_id = {p(f.q)})"
+            f"((NOT r.excerpt_unavailable AND r.excerpt ILIKE {like} ESCAPE '\\') "
+            f"OR r.user_label ILIKE {like} ESCAPE '\\' OR r.row_id = {p(f.q)})"
         )
     if f.groups:
         conds.append(
@@ -1429,6 +1890,15 @@ def _group_condition(view: RunView, group: str, p: _Params) -> str:
         return "r.error" if key == "error" else "NOT r.error"
     if dim == "consistent" and view.by_user:
         return _consistent_condition(group, key, p)
+    if dim in ("topic", "attr"):
+        # Read only where the summary would group by it.
+        if view.unit not in TOPIC_UNITS or not (
+            view.project_id and _topics_live(view.project_id)
+        ):
+            raise BadFilter(f"Unreadable group: {group}")
+        if dim == "topic":
+            return _topic_condition(view, key, p)
+        return _attr_condition(view, key, p)
     raise BadFilter(f"Unreadable group: {group}")
 
 
@@ -1465,8 +1935,10 @@ def _cursor_decode(token: str | None) -> dict:
 
 _ROW_COLUMNS = (
     "r.id, r.row_id, r.time, r.end_user_id, r.user_label, r.model, r.turns, "
-    "r.duration_ms, r.error, r.excerpt, r.trace_id"
+    "r.duration_ms, r.error, r.excerpt, r.trace_id, r.excerpt_unavailable"
 )
+# How many values ``_ROW_COLUMNS`` reads: a sort key comes after them.
+_ROW_WIDTH = 12
 
 
 def _row_dict(rec) -> dict:
@@ -1482,7 +1954,8 @@ def _row_dict(rec) -> dict:
         error,
         excerpt,
         trace_id,
-    ) = rec[:11]
+        _excerpt_unavailable,
+    ) = rec[:_ROW_WIDTH]
     return {
         "id": row_id,
         "time": time.isoformat() if time else None,
@@ -1612,7 +2085,7 @@ def _row_state(sort: str, rec) -> dict:
     """Where a page in ``sort`` order ended: its last row (read with
     ``_ROW_COLUMNS`` and, for confidence, the sort key after them)."""
     if sort == "confidence":
-        return {"c": rec[11], "i": rec[0]}
+        return {"c": rec[_ROW_WIDTH], "i": rec[0]}
     if rec[2] is None:
         return {"n": 1, "i": rec[0]}
     return {"t": rec[2].isoformat(), "i": rec[0]}
@@ -1761,7 +2234,16 @@ def _user_page_keys(
         after = tuple(after)
     digest = hashlib.sha256(
         json.dumps(
-            [view.rows_version, view.cancelled, view.live, where, params, nulls, value],
+            [
+                view.rows_version,
+                view.run_created,
+                view.cancelled,
+                view.live,
+                where,
+                params,
+                nulls,
+                value,
+            ],
             sort_keys=True,
             default=str,
         ).encode()
@@ -1835,27 +2317,32 @@ def _user_rows_page(
     }
     recs = [by_user[user] for user in users if user in by_user]
     tally = _user_sessions_tally(view, users)
-    latest = dict(
-        _rows(
-            "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt "
-            "FROM tracer_instant_eval_row "
-            "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
-            "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
-            {"task": view.task_id, "users": users},
+    # Each user's latest excerpt, and whether its source could be read.
+    latest = {
+        uid: (excerpt, unavailable)
+        for uid, excerpt, unavailable in (
+            _rows(
+                "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt, "
+                "excerpt_unavailable FROM tracer_instant_eval_row "
+                "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
+                "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
+                {"task": view.task_id, "users": users},
+            )
+            if users
+            else []
         )
-        if users
-        else []
-    )
+    }
     rows = []
     for rec in recs:
         uid, label, time, sessions, model, turns, duration, error = rec[:8]
+        excerpt, _unavailable = latest.get(uid, ("", False))
         rows.append(
             {
                 "id": uid,
                 "time": time.isoformat() if time else None,
                 "user_id": label or "",
                 "end_user_id": uid,
-                "excerpt": latest.get(uid) or "",
+                "excerpt": excerpt or "",
                 "label": label or uid,
                 "trace_id": None,
                 "sessions": int(sessions),

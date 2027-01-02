@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
@@ -97,6 +97,9 @@ const TestRunDetailGrid = () => {
   const { executionId } = useParams();
   const { setGridApi } = useTestDetail();
   const isRefreshingRef = useRef(false);
+  const sweepInFlightRef = useRef(false);
+  const sweepTokenRef = useRef(0);
+  const finishedBlocksRef = useRef(new Set());
   const timeoutRef = useRef(null);
   // The execution this mounted grid shows. A read made for another execution,
   // or after the grid unmounted, must not write rows into it.
@@ -181,12 +184,33 @@ const TestRunDetailGrid = () => {
   useLayoutEffect(() => {
     currentExecutionRef.current = executionId;
     isRefreshingRef.current = false;
+    sweepTokenRef.current += 1;
+    sweepInFlightRef.current = false;
+    finishedBlocksRef.current = new Set();
     settledRunRef.current = null;
     useTestExecutionStore.getState().claimStatus(executionId, statusReader);
     return () => {
       currentExecutionRef.current = null;
     };
   }, [executionId, statusReader]);
+
+  useEffect(() => {
+    finishedBlocksRef.current = new Set();
+  }, [debouncedSearchQuery, validatedFilters]);
+
+  // The Fix my agent suggestions narrow the table too (getRows reads them).
+  const suggestedCalls = useTestDetailStoreShallow((state) => [
+    state.selectedFixableRecommendations,
+    state.selectedNonFixableRecommendations,
+  ]);
+
+  // A select-all means the rows of one search and filter, so another one ends
+  // it: it must never go on to mean rows that were not shown with it.
+  useEffect(() => {
+    if (!useTestDetailStore.getState().selectAll) return;
+    gridRef.current?.api?.deselectAll();
+    useTestDetailStore.setState({ selectAll: false, toggledNodes: [] });
+  }, [executionId, debouncedSearchQuery, validatedFilters, suggestedCalls]);
 
   const isCurrentGrid = useCallback(
     () => currentExecutionRef.current === executionId,
@@ -223,6 +247,7 @@ const TestRunDetailGrid = () => {
       const runStatus = status?.toLowerCase();
       if (TestRunLoadingStatus.includes(runStatus)) {
         isRefreshingRef.current = true;
+        finishedBlocksRef.current = new Set();
         settledRunRef.current = null;
         if (executionStore.kpisUpdateCountAtFinish !== null) {
           executionStore.setKpisUpdateCountAtFinish(executionId, null);
@@ -277,8 +302,12 @@ const TestRunDetailGrid = () => {
               return;
             }
             const totalRows = data?.count ?? 0;
+            // The total and the query it was read with: a rerun of a select-all
+            // reads its calls with that same query (rerunSelectAll).
             params.api.setGridOption("context", {
               totalRowCount: totalRows ?? 0,
+              search: debouncedSearchQuery,
+              filters: newFilters,
             });
 
             const currentColumnDef = useTestDetailStore.getState().columnDef;
@@ -374,95 +403,115 @@ const TestRunDetailGrid = () => {
   }, []);
 
   const refreshRowsManual = useCallback(async () => {
-    if (!gridRef?.current?.api) return;
-    // A run with no call rows has no cached block; read page 0 for its status.
-    const totalPages = Math.max(
-      Object.keys(gridRef?.current?.api?.getCacheBlockState()).length,
-      1,
-    );
+    if (!gridRef?.current?.api || sweepInFlightRef.current) return;
+    const sweepToken = ++sweepTokenRef.current;
+    sweepInFlightRef.current = true;
+    try {
+      // A run with no call rows has no cached block; read page 0 for its status.
+      const totalPages = Math.max(
+        Object.keys(gridRef?.current?.api?.getCacheBlockState()).length,
+        1,
+      );
 
-    // const filters = useTestDetailStore.getState().filters || [];
-    const search = useTestDetailStore.getState().search;
+      // const filters = useTestDetailStore.getState().filters || [];
+      const search = useTestDetailStore.getState().search;
 
-    const validatedFilters = filters
-      .map((filter) => {
-        const result = getComplexFilterValidation(true, () => {}).safeParse(
-          filter,
-        );
-        if (!result.success) {
-          return false;
-        }
-        return result.data;
-      })
-      .filter(Boolean);
+      const validatedFilters = filters
+        .map((filter) => {
+          const result = getComplexFilterValidation(true, () => {}).safeParse(
+            filter,
+          );
+          if (!result.success) {
+            return false;
+          }
+          return result.data;
+        })
+        .filter(Boolean);
 
-    const callExecutionIdsFilters = getSelectedCallExecutionIdsFilter();
+      const callExecutionIdsFilters = getSelectedCallExecutionIdsFilter();
 
-    validatedFilters.push(...callExecutionIdsFilters);
+      validatedFilters.push(...callExecutionIdsFilters);
 
-    let status;
-    // Rows read while the run was still making calls keep that state until a
-    // later poll reads them again.
-    let everyBlockFinished = true;
-    for (let pageNumber = 0; pageNumber < totalPages; pageNumber++) {
-      try {
-        const query = getTestRunDetailColumnQuery(
-          executionId,
-          pageNumber,
-          search,
-          validatedFilters,
-        );
+      let status;
+      // Rows read while the run was still making calls keep that state until a
+      // later poll reads them again; blocks already read finished are skipped
+      // once no block in the sweep is still running.
+      let everyBlockFinished = true;
+      let sawRunningBlock = false;
+      for (let pageNumber = 0; pageNumber < totalPages; pageNumber++) {
+        if (finishedBlocksRef.current.has(pageNumber)) continue;
+        try {
+          const query = getTestRunDetailColumnQuery(
+            executionId,
+            pageNumber,
+            search,
+            validatedFilters,
+          );
 
-        const d = await query.queryFn();
-        // A sweep goes on after the user leaves Call Details; the rows it
-        // reads update nothing once the grid is gone.
-        if (!ownsRunStatus()) return;
-        const data = d.data;
+          const d = await query.queryFn();
+          // A sweep goes on after the user leaves Call Details; the rows it
+          // reads update nothing once the grid is gone.
+          if (!ownsRunStatus()) return;
+          const data = d.data;
 
-        status = data?.status;
-        if (!FINISHED_RUN_STATUSES.includes(status?.toLowerCase())) {
+          status = data?.status;
+          const blockFinished = FINISHED_RUN_STATUSES.includes(
+            status?.toLowerCase(),
+          );
+          if (blockFinished) {
+            if (!sawRunningBlock) {
+              finishedBlocksRef.current.add(pageNumber);
+            }
+          } else {
+            sawRunningBlock = true;
+            everyBlockFinished = false;
+            finishedBlocksRef.current.clear();
+          }
+          const updatedRows = replaceToolOutputIdsWithNames(data.results);
+          const rows = updatedRows?.map((row) => ({
+            ...row,
+            overall_status: status,
+          }));
+
+          const columns = data?.column_order || [];
+
+          queryClient.setQueryData(query.queryKey, d);
+
+          const currentColumnDef = useTestDetailStore.getState().columnDef;
+          const newColDefs = getTestRunDetailGridColumnDefs(columns);
+          if (
+            getColumnDefsSignature(newColDefs) !==
+            getColumnDefsSignature(currentColumnDef)
+          ) {
+            // If the columns have changed, update the query data no need to use transaction
+            logger.debug("columns have changed, updating query data", {
+              columns,
+              currentColumnDef,
+            });
+            setColumnDef(applyReasonColumnVisibility(newColDefs));
+          }
+          const transaction = {
+            update: rows,
+          };
+
+          const res =
+            gridRef?.current?.api?.applyServerSideTransaction(transaction);
+          logger.debug("res", res);
+        } catch (e) {
           everyBlockFinished = false;
+          logger.error("Error:", e);
         }
-        const updatedRows = replaceToolOutputIdsWithNames(data.results);
-        const rows = updatedRows?.map((row) => ({
-          ...row,
-          overall_status: status,
-        }));
-
-        const columns = data?.column_order || [];
-
-        queryClient.setQueryData(query.queryKey, d);
-
-        const currentColumnDef = useTestDetailStore.getState().columnDef;
-        const newColDefs = getTestRunDetailGridColumnDefs(columns);
-        if (
-          getColumnDefsSignature(newColDefs) !==
-          getColumnDefsSignature(currentColumnDef)
-        ) {
-          // If the columns have changed, update the query data no need to use transaction
-          logger.debug("columns have changed, updating query data", {
-            columns,
-            currentColumnDef,
-          });
-          setColumnDef(applyReasonColumnVisibility(newColDefs));
-        }
-        const transaction = {
-          update: rows,
-        };
-
-        const res =
-          gridRef?.current?.api?.applyServerSideTransaction(transaction);
-        logger.debug("res", res);
-      } catch (e) {
-        everyBlockFinished = false;
-        logger.error("Error:", e);
+      }
+      // No page read a status: keep the store and keep polling. A failed read
+      // skips the check above, so check again.
+      if (!status || !ownsRunStatus()) return;
+      trackRunStatus(status);
+      if (everyBlockFinished) isRefreshingRef.current = false;
+    } finally {
+      if (sweepTokenRef.current === sweepToken) {
+        sweepInFlightRef.current = false;
       }
     }
-    // No page read a status: keep the store and keep polling. A failed read
-    // skips the check above, so check again.
-    if (!status || !ownsRunStatus()) return;
-    trackRunStatus(status);
-    if (everyBlockFinished) isRefreshingRef.current = false;
   }, [
     executionId,
     queryClient,

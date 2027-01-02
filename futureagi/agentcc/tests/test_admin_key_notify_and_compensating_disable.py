@@ -119,6 +119,7 @@ def test_admin_save_active_key_notifies_gateway_only_after_commit(
         "owner": "new-owner@example.com",
         "models": ["gpt-4.1"],
         "providers": ["anthropic"],
+        "allowed_ips": [],
         "metadata": {"env": "prod", "org_id": str(organization.id)},
     }
 
@@ -226,7 +227,11 @@ def test_admin_save_imports_missing_active_key_on_gateway_404(
     synced = sync_body["keys"][0]
     assert synced["id"] == "gw-admin-new"
     assert synced["key_hash"] == key_hash
-    assert synced["metadata"] == {"env": "prod", "org_id": str(organization.id)}
+    assert synced["metadata"] == {
+        "env": "prod",
+        "org_id": str(organization.id),
+        "workspace_id": str(workspace.id),
+    }
     assert "key" not in synced
 
 
@@ -539,6 +544,7 @@ def test_sync_keys_revokes_tracked_orphan_key_instead_of_adopting_it(
                             "name": "orphan-sync-key",
                             "owner": "owner",
                             "status": "active",
+                            "source": "sync",
                             "metadata": {"org_id": str(organization.id)},
                         }
                     ]
@@ -570,6 +576,7 @@ def test_sync_keys_revokes_tracked_orphan_key_instead_of_adopting_it(
                             "name": "orphan-sync-key",
                             "owner": "owner",
                             "status": "active",
+                            "source": "sync",
                             "metadata": {"org_id": str(organization.id)},
                         }
                     ]

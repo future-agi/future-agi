@@ -56,6 +56,10 @@ vi.mock("src/api/shared-links", async (importOriginal) => ({
   useSharedIssueTrace: (...args) => mocks.sharedIssueTrace(...args),
 }));
 
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
+
 vi.mock("../DrawerToolbar", () => ({
   default: (props) => {
     mocks.toolbarProps(props);
@@ -138,8 +142,7 @@ describe("TraceDetailDrawerV2 read-only", () => {
     expect(mocks.toolbarProps.mock.lastCall[0].hideFilter).toBe(true);
     const display = mocks.displayProps.mock.lastCall[0];
     expect(display.hideSetDefault).toBe(true);
-
-    display.onSetDefaultView();
+    expect(display.onSaveAsNewView).toBeUndefined();
     expect(mocks.createView).not.toHaveBeenCalled();
     expect(mocks.updateView).not.toHaveBeenCalled();
   });
@@ -158,7 +161,9 @@ describe("TraceDetailDrawerV2 read-only", () => {
 
     renderDrawer({ readOnly: true, sharedToken: "tok" });
 
-    expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1");
+    expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      acceptPartial: true,
+    });
     for (const [traceId] of mocks.getTraceDetail.mock.calls) {
       expect(traceId).toBeFalsy();
     }
@@ -174,6 +179,7 @@ describe("TraceDetailDrawerV2 read-only", () => {
     renderDrawer({ readOnly: true, sharedToken: "tok", clusterId: "E-2" });
 
     expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      acceptPartial: true,
       clusterId: "E-2",
     });
   });

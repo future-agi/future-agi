@@ -57,11 +57,21 @@ config:
             return [val]
         steps = _parse(kwargs.get("output", output))
         count = len(steps)
-        es = kwargs.get("expected_steps")
-        mn = kwargs.get("min_steps")
-        mx = kwargs.get("max_steps")
+        def _clean_bound(val):
+            if val is None:
+                return None
+            if isinstance(val, str) and not val.strip():
+                return None
+            return val
+        es = _clean_bound(kwargs.get("expected_steps"))
+        mn = _clean_bound(kwargs.get("min_steps"))
+        mx = _clean_bound(kwargs.get("max_steps"))
         if es is None and mn is None and mx is None:
-            return {"score": 0.0, "reason": "At least one of expected_steps, min_steps, or max_steps must be provided"}
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): at least one of expected_steps, min_steps, or max_steps must be configured",
+            }
         if es is not None:
             es = int(es)
             ok = count == es

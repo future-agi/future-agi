@@ -158,7 +158,7 @@ func (a *Adapter) Poll(ctx context.Context, ref video.ProviderRef) (video.Observ
 	if e != nil {
 		return video.Observation{}, e
 	}
-	obs, e := task.observation()
+	obs, e := task.observation(a.cfg.Provider.APIKey)
 	if e != nil {
 		return obs, e
 	}

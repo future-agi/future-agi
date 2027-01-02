@@ -30,7 +30,7 @@ from tracer.selectors.eval_tasks.row_resolver import (
     EvalTaskReadBudgetExceeded,
     EvalTaskSelectionRejected,
 )
-from tracer.services.clickhouse.v2.adapter import _OVERFLOW_KEY_PREFIXES
+from tracer.services.clickhouse.v2.adapter import _is_overflow_key
 from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 from tracer.services.eval_tasks.sampling.audit import MAX_AUDIT_STRATA, parse_stratum
 from tracer.services.eval_tasks.sampling.errors import (
@@ -440,6 +440,7 @@ def scan_residency(reads, subjects, profile, cutover, emit, key_label):
     plans: dict[tuple, list[int]] = defaultdict(list)
     flags: dict[int, set[str]] = defaultdict(set)
     roles_by_subject = [span_roles(subject.policy) for subject in subjects]
+
     for index, subject in enumerate(subjects):
         if not roles_by_subject[index]:
             continue
@@ -477,10 +478,10 @@ def scan_residency(reads, subjects, profile, cutover, emit, key_label):
         for index in indices:
             for key in roles_by_subject[index]:
                 keys[key].append(index)
+        project = subjects[indices[0]].task.project_id
         ordered = sorted(keys)
         for offset in range(0, len(ordered), KEY_BATCH):
             batch = ordered[offset : offset + KEY_BATCH]
-            project = subjects[indices[0]].task.project_id
             for start, end, rows in residency_slices(reads, project, batch, lo, hi):
                 if rows is None:
                     emit(
@@ -989,7 +990,7 @@ class Command(BaseCommand):
                         or any(c in k for c in "<>&"),
                         "roles": sorted(v),
                         "class": "FORCED_OVERFLOW"
-                        if k.startswith(_OVERFLOW_KEY_PREFIXES)
+                        if _is_overflow_key(k)
                         else "POSSIBLE_OVERFLOW",
                     }
                     for k, v in sorted(roles.items())

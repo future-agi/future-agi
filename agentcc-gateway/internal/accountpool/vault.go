@@ -350,6 +350,7 @@ type PolicyStore interface {
 type OAuthConfigStore interface {
 	GetOAuthClientConfig(workspaceID, provider string) (StoredOAuthClientConfig, bool)
 	PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClientConfig) error
+	DeleteOAuthClientConfig(workspaceID, provider string) error
 	ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig
 }
 
@@ -365,6 +366,21 @@ type PendingOAuthStore interface {
 	SweepExpiredPending(now time.Time) int
 }
 
+// StoredQuotaUsage holds persisted daily token and monthly USD usage counters for one account.
+type StoredQuotaUsage struct {
+	DailyResetDay     string  `json:"daily_reset_day,omitempty"`
+	DailyTokensUsed   int64   `json:"daily_tokens_used,omitempty"`
+	MonthlyResetMonth string  `json:"monthly_reset_month,omitempty"`
+	MonthlyUSDUsed    float64 `json:"monthly_usd_used,omitempty"`
+}
+
+// QuotaStore persists per-account daily token and monthly USD usage across restarts and replicas.
+type QuotaStore interface {
+	IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (dailyTokens int64, monthlyUSD float64, ok bool)
+	GetQuotaUsage(accountID, dayKey, monthKey string) (dailyTokens int64, monthlyUSD float64, ok bool)
+	DeleteQuotaUsage(accountID string)
+}
+
 // FileStore is a thread-safe, JSON-atomic persistent store backed by disk (or in-memory when path == "").
 type FileStore struct {
 	mu                 sync.RWMutex
@@ -374,6 +390,9 @@ type FileStore struct {
 	policies           map[string]PoolPolicy
 	oauthClientConfigs map[string]map[string]StoredOAuthClientConfig
 	pendingOAuth       map[string]StoredPendingOAuth
+	quotaUsage         map[string]StoredQuotaUsage
+	shared             map[string]sharedEntry // SharedState
+	locks              map[string]sharedEntry // SharedState; not written to disk
 }
 
 type persistedState struct {
@@ -382,6 +401,8 @@ type persistedState struct {
 	Policies           map[string]PoolPolicy                         `json:"policies,omitempty"`
 	OAuthClientConfigs map[string]map[string]StoredOAuthClientConfig `json:"oauth_client_configs,omitempty"`
 	PendingOAuth       map[string]StoredPendingOAuth                 `json:"pending_oauth,omitempty"`
+	QuotaUsage         map[string]StoredQuotaUsage                   `json:"quota_usage,omitempty"`
+	Shared             map[string]sharedEntry                        `json:"shared,omitempty"`
 }
 
 // NewFileStore opens or initializes an atomic JSON store at path.
@@ -394,6 +415,9 @@ func NewFileStore(path string) (*FileStore, error) {
 		policies:           make(map[string]PoolPolicy),
 		oauthClientConfigs: make(map[string]map[string]StoredOAuthClientConfig),
 		pendingOAuth:       make(map[string]StoredPendingOAuth),
+		quotaUsage:         make(map[string]StoredQuotaUsage),
+		shared:             make(map[string]sharedEntry),
+		locks:              make(map[string]sharedEntry),
 	}
 	if fs.path != "" {
 		if err := fs.load(); err != nil {
@@ -455,13 +479,33 @@ func (s *FileStore) load() error {
 			s.pendingOAuth[state] = entry
 		}
 	}
+	for aid, qu := range st.QuotaUsage {
+		if aid != "" {
+			s.quotaUsage[aid] = qu
+		}
+	}
+	for name, entry := range st.Shared {
+		if now.Before(entry.ExpiresAt) {
+			s.shared[name] = entry
+		}
+	}
 	return nil
 }
 
+// persistLocked saves the store to its file. A failure is an
+// ErrStoreUnavailable: without GATEWAY_POOL_STORE_PATH or Redis the file is in
+// the working directory, which the gateway image's user cannot write.
 func (s *FileStore) persistLocked() error {
 	if s.path == "" {
 		return nil
 	}
+	if err := s.writeFileLocked(); err != nil {
+		return fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
+	}
+	return nil
+}
+
+func (s *FileStore) writeFileLocked() error {
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating store dir: %w", err)
@@ -504,12 +548,21 @@ func (s *FileStore) persistLocked() error {
 		}
 	}
 
+	var quotaUsageCopy map[string]StoredQuotaUsage
+	if len(s.quotaUsage) > 0 {
+		quotaUsageCopy = make(map[string]StoredQuotaUsage, len(s.quotaUsage))
+		for aid, qu := range s.quotaUsage {
+			quotaUsageCopy[aid] = qu
+		}
+	}
 	payload, err := json.MarshalIndent(persistedState{
 		Version:            2,
 		Accounts:           list,
 		Policies:           policies,
 		OAuthClientConfigs: oauthCfgs,
 		PendingOAuth:       pending,
+		QuotaUsage:         quotaUsageCopy,
+		Shared:             s.shared,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding account pool store: %w", err)
@@ -782,6 +835,25 @@ func (s *FileStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthClie
 	return nil
 }
 
+// DeleteOAuthClientConfig removes a persisted OAuth client registration.
+func (s *FileStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	byProv := s.oauthClientConfigs[workspaceID]
+	if byProv == nil {
+		return nil
+	}
+	prev, existed := byProv[provider]
+	delete(byProv, provider)
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			byProv[provider] = prev
+		}
+		return err
+	}
+	return nil
+}
+
 // ListOAuthClientConfigs returns all persisted OAuth client registrations for workspaceID.
 func (s *FileStore) ListOAuthClientConfigs(workspaceID string) []StoredOAuthClientConfig {
 	s.mu.RLock()
@@ -813,6 +885,41 @@ func (s *FileStore) PutPending(entry StoredPendingOAuth) error {
 		return err
 	}
 	return nil
+}
+
+// UpdatePendingIfExists atomically updates an existing pending OAuth state
+// without resurrecting states that were deleted or consumed.
+func (s *FileStore) UpdatePendingIfExists(entry StoredPendingOAuth) (bool, error) {
+	if entry.State == "" {
+		return false, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, exists := s.pendingOAuth[entry.State]
+	if !exists {
+		return false, nil
+	}
+	s.pendingOAuth[entry.State] = entry
+	if err := s.persistLocked(); err != nil {
+		s.pendingOAuth[entry.State] = prev
+		return false, err
+	}
+	return true, nil
+}
+
+// PeekPendingOwned verifies workspace & owner identity and returns the pending
+// OAuth entry without deleting it (used for RFC 8628 device-code polling).
+func (s *FileStore) PeekPendingOwned(state, workspaceID, ownerUserID string, _ time.Time) (StoredPendingOAuth, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	entry, ok := s.pendingOAuth[state]
+	if !ok {
+		return StoredPendingOAuth{}, false, nil
+	}
+	if entry.WorkspaceID != workspaceID || (entry.OwnerUserID != "" && entry.OwnerUserID != ownerUserID) {
+		return StoredPendingOAuth{}, false, ErrForbidden
+	}
+	return entry, true, nil
 }
 
 // ConsumePendingOwned verifies workspace & owner identity, deletes state single-use, and persists.
@@ -909,5 +1016,75 @@ func cloneAccount(a *Account) *Account {
 		t := *a.LastModelsSyncAt
 		cp.LastModelsSyncAt = &t
 	}
+	if a.LastModelsAttemptAt != nil {
+		t := *a.LastModelsAttemptAt
+		cp.LastModelsAttemptAt = &t
+	}
+	if a.NextModelsAttemptAt != nil {
+		t := *a.NextModelsAttemptAt
+		cp.NextModelsAttemptAt = &t
+	}
 	return &cp
+}
+
+// IncrementQuotaUsage atomically increments and persists daily token and monthly USD usage.
+func (s *FileStore) IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	qu := s.quotaUsage[accountID]
+	if qu.DailyResetDay != dayKey {
+		qu.DailyResetDay = dayKey
+		qu.DailyTokensUsed = 0
+	}
+	if qu.MonthlyResetMonth != monthKey {
+		qu.MonthlyResetMonth = monthKey
+		qu.MonthlyUSDUsed = 0
+	}
+	if tokens > 0 {
+		qu.DailyTokensUsed += tokens
+	}
+	if usd > 0 {
+		qu.MonthlyUSDUsed += usd
+	}
+	s.quotaUsage[accountID] = qu
+	_ = s.persistLocked()
+	return qu.DailyTokensUsed, qu.MonthlyUSDUsed, true
+}
+
+// GetQuotaUsage returns persisted daily token and monthly USD usage for the current window.
+func (s *FileStore) GetQuotaUsage(accountID, dayKey, monthKey string) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	s.mu.RLock()
+	qu, ok := s.quotaUsage[accountID]
+	s.mu.RUnlock()
+	if !ok {
+		return 0, 0, true
+	}
+	daily := qu.DailyTokensUsed
+	if qu.DailyResetDay != dayKey {
+		daily = 0
+	}
+	monthly := qu.MonthlyUSDUsed
+	if qu.MonthlyResetMonth != monthKey {
+		monthly = 0
+	}
+	return daily, monthly, true
+}
+
+// DeleteQuotaUsage removes persisted quota usage for a deleted account.
+func (s *FileStore) DeleteQuotaUsage(accountID string) {
+	if accountID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.quotaUsage[accountID]; ok {
+		delete(s.quotaUsage, accountID)
+		_ = s.persistLocked()
+	}
 }

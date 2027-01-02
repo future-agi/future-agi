@@ -20,7 +20,14 @@ _FAILURE_DOMAINS = (
 
 class HarnessUsageRecordSerializer(serializers.Serializer):
     id = serializers.UUIDField()
-    action = serializers.ChoiceField(choices=("text_call", "voice_call"))
+    action = serializers.ChoiceField(
+        choices=(
+            "text_call",
+            "voice_call",
+            "rl_environment_model_usd",
+            "rl_environment_model_micros",
+        )
+    )
     scenario_key = serializers.CharField(max_length=255)
     amount = serializers.FloatField(min_value=0, validators=[_reject_non_finite])
     occurred_at = serializers.DateTimeField()
@@ -30,6 +37,9 @@ class HarnessUsageRecordSerializer(serializers.Serializer):
     )
     failure_domain = serializers.ChoiceField(
         choices=_FAILURE_DOMAINS, required=False, allow_null=True
+    )
+    provider_cost_usd = serializers.FloatField(
+        min_value=0, required=False, allow_null=True, validators=[_reject_non_finite]
     )
 
     def validate(self, attrs):

@@ -3,7 +3,9 @@ import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
+from weakref import ref
 
+from django.http import JsonResponse
 from django.utils.deprecation import MiddlewareMixin
 
 logger = logging.getLogger(__name__)
@@ -22,6 +24,23 @@ _current_user: ContextVar = ContextVar("current_user", default=None)
 # managers then answer no workspace-owned rows. Tasks, jobs and management
 # commands never set it.
 _no_workspace_access: ContextVar = ContextVar("no_workspace_access", default=False)
+
+
+_membership_request: ContextVar = ContextVar("membership_request", default=None)
+
+
+def bind_membership_memo(request, user):
+    request._membership_user = user
+    request._organization_memberships = {}
+    _membership_request.set(ref(request))
+
+
+def membership_memo(user):
+    reference = _membership_request.get()
+    request = reference() if reference is not None else None
+    if request is not None and request._membership_user is user:
+        return request._organization_memberships
+    return None
 
 
 def get_current_workspace():
@@ -89,6 +108,7 @@ def set_workspace_context(
 
 def clear_workspace_context():
     """Remove all per-request context."""
+    _membership_request.set(None)
     _current_workspace.set(None)
     _current_organization.set(None)
     _current_user.set(None)
@@ -198,6 +218,25 @@ class WorkspaceContextMiddleware(MiddlewareMixin):
 
     def process_response(self, request, response):
         clear_workspace_context()
+        mark = getattr(request, "_close_mcp_key_read", None)
+        if mark is not None:
+            try:
+                mark()
+            except Exception as exc:  # noqa: BLE001 - withhold data on any closing failure
+                logger.error("mcp_key_closing_read_mark_failed: %s", type(exc).__name__)
+                return JsonResponse(
+                    {
+                        "status": False,
+                        "type": "service_unavailable",
+                        "code": "read_accounting_unavailable",
+                        "detail": "Full-access read accounting is unavailable.",
+                    },
+                    status=503,
+                )
+            # No streaming body that could return held-back cases reaches here for the
+            # key: the view refused it first (accounts.permissions.RefusesMcpKey), or the
+            # trainer authenticator did, and the rest are allow-listed
+            # (MCP_KEY_STREAMING_ALLOWED).
         return response
 
     def process_exception(self, request, exception):

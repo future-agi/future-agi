@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "klarna"
-version: "1.0.0"
+version: "1.0.1"
 name: "Klarna Payments"
 description: "Global BNPL and pay-in-installments network with order capture, refunds, and settlement APIs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.klarna.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.klarna.com/api/"

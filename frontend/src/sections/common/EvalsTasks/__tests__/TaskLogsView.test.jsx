@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   readEvalTaskLogs: vi.fn(),
 }));
 
-vi.mock("../task_log_read", () => ({
+vi.mock("../task_log_read", async (importOriginal) => ({
+  ...(await importOriginal()),
   readEvalTaskLogs: mocks.readEvalTaskLogs,
 }));
 
@@ -27,6 +28,7 @@ const summary = (overrides = {}) => ({
   error_groups_truncated: false,
   warning_groups_truncated: false,
   status: "completed",
+  failure_reason: null,
   run_type: "historical",
   row_type: "spans",
   start_time: null,
@@ -59,6 +61,62 @@ describe("TaskLogsView totals", () => {
     vi.clearAllMocks();
   });
 
+  const selectionReason =
+    "Evaluation task row selection exceeded its read budget. Narrow the time range and retry.";
+
+  it("shows the selection failure reason for an empty failed run", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "failed",
+        failure_reason: selectionReason,
+        total_count: 0,
+        target_count: 0,
+        success_count: 0,
+      }),
+    );
+    renderView();
+    expect(await screen.findByRole("alert")).toHaveTextContent(selectionReason);
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(screen.queryByText("No data")).not.toBeInTheDocument();
+    expect(screen.queryByText(/reason is unavailable/)).not.toBeInTheDocument();
+  });
+
+  it("distinguishes a completed empty run from selection failure", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "completed",
+        failure_reason: selectionReason,
+        total_count: 0,
+        target_count: 0,
+        success_count: 0,
+      }),
+    );
+    renderView("failed");
+    expect(
+      await screen.findByText("Completed — no evaluation runs in this log"),
+    ).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(selectionReason)).not.toBeInTheDocument();
+  });
+
+  it("keeps existing run diagnostics alongside a task failure reason", async () => {
+    const runError = "Unknown entry failure";
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "failed",
+        failure_reason: selectionReason,
+        success_count: 1,
+        errors_count: 1,
+        error_groups: [{ sample: runError, normalized: runError, count: 1 }],
+      }),
+    );
+    renderView();
+    expect(await screen.findByText("Error Log")).toBeVisible();
+    expect(await statCardText("Completed runs")).toBe("1Completed runs");
+    expect(screen.getByRole("alert")).toHaveTextContent(selectionReason);
+    expect(screen.getByText("Failed")).toBeVisible();
+  });
+
   it.each(["failed", undefined])(
     "honestly explains an empty failed task using response or parent status (%s)",
     async (status) => {
@@ -89,10 +147,13 @@ describe("TaskLogsView totals", () => {
     },
   );
 
-  it("does not claim no evaluations ran when a failed task has executions", async () => {
+  it("explains a missing failure reason without discounting existing runs", async () => {
     mocks.readEvalTaskLogs.mockResolvedValue(summary({ status: "failed" }));
     renderView("failed");
-    await screen.findByText("Completed runs");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The reason for this failed run was not recorded.",
+    );
+    expect(await statCardText("Completed runs")).toBe("2Completed runs");
     expect(
       screen.queryByText(/No evaluation runs are available in this log/),
     ).not.toBeInTheDocument();
@@ -102,7 +163,7 @@ describe("TaskLogsView totals", () => {
     "round8 bounds failed-empty copy to visible logs (archived prior runs=%s)",
     async (archived) => {
       // fresh_run soft-deletes completed entries. The logs API aggregates only
-      // deleted=false; it exposes neither historical execution nor failure cause.
+      // deleted=false; empty counters alone don't establish history or cause.
       const history = archived ? [{ status: "completed", deleted: true }] : [];
       const visible = history.filter((entry) => !entry.deleted);
       mocks.readEvalTaskLogs.mockResolvedValue(
@@ -395,11 +456,85 @@ describe("TaskLogsView totals", () => {
 
     renderView();
 
-    expect(await screen.findByText("No data")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Completed — no evaluation runs in this log"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Completed")).not.toBeInTheDocument();
     expect(screen.queryByText("Skipped")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Evaluation processing completed"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(ALL_RUNS_COMPLETED)).not.toBeInTheDocument();
+  });
+});
+
+describe("TaskLogsView continuous logs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // The interval the logs query would poll at now, as React Query asks it.
+  const pollInterval = (queryClient) => {
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: ["eval-task-logs", "task-1"] });
+    return query.observers[0].options.refetchInterval(query);
+  };
+
+  it.each([
+    ["continuous", 30000],
+    ["historical", 3000],
+  ])("polls a running %s task every %i ms", async (runType, interval) => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ status: "running", run_type: runType }),
+    );
+    const { queryClient } = renderView("running");
+    await screen.findByText("Completed runs");
+    expect(pollInterval(queryClient)).toBe(interval);
+  });
+
+  it("stops polling a running continuous task after a read error", async () => {
+    mocks.readEvalTaskLogs.mockRejectedValue(new Error("offline"));
+    const { queryClient } = renderView("running");
+    await screen.findByText("We couldn't load evaluation task logs.");
+    expect(pollInterval(queryClient)).toBe(false);
+  });
+
+  it("names the newest-runs window when the counts are sampled", async () => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({
+        status: "running",
+        run_type: "continuous",
+        counts_sampled: true,
+        counts_row_limit: 100000,
+      }),
+    );
+    renderView("running");
+    expect(
+      await screen.findByText(
+        "Newest 100,000 runs: 2 / 2 evaluation runs completed without errors",
+      ),
+    ).toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2+Completed runs");
+    expect(await statCardText("Errors")).toBe("0+Errors");
+    expect(await statCardText("Total Spans")).toBe("1+Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2+Eval Runs");
+  });
+
+  it.each([
+    { counts_sampled: false, counts_row_limit: 100000 },
+    {},
+  ])("shows no window when the counts are not sampled (%j)", async (extra) => {
+    mocks.readEvalTaskLogs.mockResolvedValue(
+      summary({ status: "running", run_type: "continuous", ...extra }),
+    );
+    renderView("running");
+    expect(
+      await screen.findByText("2 / 2 evaluation runs completed without errors"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Newest/)).not.toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2Completed runs");
+    expect(await statCardText("Total Spans")).toBe("1Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2Eval Runs");
   });
 });

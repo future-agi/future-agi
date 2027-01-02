@@ -7,7 +7,7 @@
   "tools": [
     {
       "name": "list_jenkins_jobs",
-      "title": "List Jenkins jenkins jobs",
+      "title": "List Jenkins jobs",
       "description": "Retrieve a paginated list of jenkins jobs from Jenkins.",
       "annotations": {
         "readOnlyHint": true,
@@ -39,8 +39,8 @@
     },
     {
       "name": "get_jenkins_job",
-      "title": "Get Jenkins jenkins job",
-      "description": "Fetch full details for one Jenkins jenkins job by job_name.",
+      "title": "Get Jenkins job",
+      "description": "Fetch full details for one Jenkins job by job_name.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -72,7 +72,7 @@
     },
     {
       "name": "create_jenkins_job",
-      "title": "Create Jenkins jenkins job",
+      "title": "Create Jenkins job",
       "description": "Create a new jenkins job record in Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -110,8 +110,8 @@
     },
     {
       "name": "update_jenkins_job",
-      "title": "Update Jenkins jenkins job",
-      "description": "Update fields on an existing Jenkins jenkins job.",
+      "title": "Update Jenkins job",
+      "description": "Update fields on an existing Jenkins job.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -151,7 +151,7 @@
     },
     {
       "name": "delete_jenkins_job",
-      "title": "Delete Jenkins jenkins job",
+      "title": "Delete Jenkins job",
       "description": "Permanently delete a jenkins job from Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -184,7 +184,7 @@
     },
     {
       "name": "list_jenkins_nodes",
-      "title": "List Jenkins jenkins nodes",
+      "title": "List Jenkins nodes",
       "description": "Retrieve a paginated list of jenkins nodes from Jenkins.",
       "annotations": {
         "readOnlyHint": true,
@@ -216,8 +216,8 @@
     },
     {
       "name": "get_jenkins_node",
-      "title": "Get Jenkins jenkins node",
-      "description": "Fetch full details for one Jenkins jenkins node by node_name.",
+      "title": "Get Jenkins node",
+      "description": "Fetch full details for one Jenkins node by node_name.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -249,7 +249,7 @@
     },
     {
       "name": "create_jenkins_node",
-      "title": "Create Jenkins jenkins node",
+      "title": "Create Jenkins node",
       "description": "Create a new jenkins node record in Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -292,7 +292,7 @@
     },
     {
       "name": "delete_jenkins_node",
-      "title": "Delete Jenkins jenkins node",
+      "title": "Delete Jenkins node",
       "description": "Permanently delete a jenkins node from Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -325,7 +325,7 @@
     },
     {
       "name": "list_jenkins_views",
-      "title": "List Jenkins jenkins views",
+      "title": "List Jenkins views",
       "description": "Retrieve a paginated list of jenkins views from Jenkins.",
       "annotations": {
         "readOnlyHint": true,
@@ -357,8 +357,8 @@
     },
     {
       "name": "get_jenkins_view",
-      "title": "Get Jenkins jenkins view",
-      "description": "Fetch full details for one Jenkins jenkins view by view_name.",
+      "title": "Get Jenkins view",
+      "description": "Fetch full details for one Jenkins view by view_name.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -390,7 +390,7 @@
     },
     {
       "name": "create_jenkins_view",
-      "title": "Create Jenkins jenkins view",
+      "title": "Create Jenkins view",
       "description": "Create a new jenkins view record in Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -428,7 +428,7 @@
     },
     {
       "name": "delete_jenkins_view",
-      "title": "Delete Jenkins jenkins view",
+      "title": "Delete Jenkins view",
       "description": "Permanently delete a jenkins view from Jenkins.",
       "annotations": {
         "readOnlyHint": false,
@@ -461,7 +461,7 @@
     },
     {
       "name": "list_jenkins_queue_items",
-      "title": "List Jenkins jenkins queue items",
+      "title": "List Jenkins queue items",
       "description": "Retrieve a paginated list of jenkins queue items from Jenkins.",
       "annotations": {
         "readOnlyHint": true,
@@ -493,8 +493,8 @@
     },
     {
       "name": "get_jenkins_queue_item",
-      "title": "Get Jenkins jenkins queue item",
-      "description": "Fetch full details for one Jenkins jenkins queue item by item_id.",
+      "title": "Get Jenkins queue item",
+      "description": "Fetch full details for one Jenkins queue item by item_id.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -526,7 +526,7 @@
     },
     {
       "name": "delete_jenkins_queue_item",
-      "title": "Delete Jenkins jenkins queue item",
+      "title": "Delete Jenkins queue item",
       "description": "Permanently delete a jenkins queue item from Jenkins.",
       "annotations": {
         "readOnlyHint": false,

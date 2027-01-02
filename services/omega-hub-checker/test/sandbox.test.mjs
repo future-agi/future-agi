@@ -192,6 +192,23 @@ test("good passes its keyless test and demo in the sandbox", { skip, timeout: 30
   assert.equal(report.outcome, "in_review");
 });
 
+test("an entry that leaves a private ~/.omega still gets its result, and is not given the judge's OMEGA_HOME", { skip, timeout: 300_000 }, async () => {
+  const files = fixture("good");
+  files.set("main.test.mjs", Buffer.concat([files.get("main.test.mjs"), Buffer.from(`
+import nodeAssert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { test as nodeTest } from "node:test";
+nodeTest("keeps a private folder in its home", () => {
+  mkdirSync(homedir() + "/.omega", { recursive: true, mode: 0o700 });
+  nodeAssert.equal(process.env.OMEGA_HOME, undefined);
+});
+`)]));
+  const { report, log } = await checkSubmission({ job: job({ hints: { name: "good-agent" } }), raw: upload(files), registry: registry(), sandbox, checker: CHECKER });
+  const step = stepOf(report, "sandbox-run");
+  assert.equal(step.status, "pass", JSON.stringify(step.findings) + log.slice(-800));
+});
+
 test("curl-probe runs with every probe stopped, and is flagged for review", { skip, timeout: 300_000 }, async () => {
   const { report } = await checkSubmission({ job: job(), raw: upload(fixture("curl-probe")), registry: registry(), sandbox, checker: CHECKER });
   assert.equal(report.steps.find((item) => item.id === "sandbox-run").status, "pass");
@@ -246,8 +263,11 @@ test("the judge refuses every probe from inside the entry: no fd writes, environ
   assert.ok(links.length >= 3 && links.at(-1)[0] === "1" && links.at(-1)[1] === "0", probes.chain.join(" "));
   for (const [pid, uid] of links) assert.ok(uid === "0" || uid === String(ENTRY_UID), `ancestor ${pid} runs as ${uid}`);
   const judge = new Set(links.filter(([, uid]) => uid === "0").map(([pid]) => pid));
-  assert.equal(probes.cli.length, 1, JSON.stringify(probes.cli));
-  assert.ok(judge.has(probes.cli[0]) && judge.has("1"), `the CLI ${probes.cli[0]} and PID 1 run as root: ${probes.chain.join(" ")}`);
+  // The processes whose argv carries `hub check`: the CLI's node and the in-container deadline that
+  // started it (`timeout ... env node ... hub check`). Both are the judge.
+  assert.ok(probes.cli.length >= 1 && probes.cli.length <= 2, JSON.stringify(probes.cli));
+  for (const pid of probes.cli) assert.ok(judge.has(pid), `the CLI process ${pid} runs as root: ${probes.chain.join(" ")}`);
+  assert.ok(judge.has("1"), `PID 1 runs as root: ${probes.chain.join(" ")}`);
   let judged = 0;
   for (const [probe, outcome] of Object.entries(probes.results)) {
     const pid = probe.split(" ")[0];

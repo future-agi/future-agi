@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import AnalyzeTab from "../AnalyzeTab";
 import { useErrorFeedStore } from "../../store";
-import { hydrateFromCache } from "../../clusterAnalyzeSocket";
+import {
+  hydrateFromCache,
+  hydrateTrailFromCache,
+} from "../../clusterAnalyzeSocket";
 
 vi.mock("../../useAnalyzeRunner", () => ({
   useFollowUpRunner: () => ({ runFollowUp: vi.fn() }),
@@ -119,5 +122,53 @@ describe("Root cause tab", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Likely cause")).not.toBeInTheDocument();
+  });
+
+  it("shows the follow-up compose input on an already-analyzed cached cluster", async () => {
+    hydrateFromCache({
+      clusterId: grouped.cluster_id,
+      rca: {
+        synthesis: "The agent reads only the first line item.",
+        fix: "Loop over every line item in refund_order.",
+        confidence: "H",
+      },
+    });
+
+    render(<AnalyzeTab error={grouped} />);
+
+    expect(
+      await screen.findByPlaceholderText("Ask a follow-up…"),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the replayed suggested_questions chips instead of starter chips", async () => {
+    const rca = {
+      synthesis: "The agent reads only the first line item.",
+      fix: "Loop over every line item in refund_order.",
+      confidence: "H",
+    };
+    hydrateFromCache({ clusterId: grouped.cluster_id, rca });
+    hydrateTrailFromCache({
+      clusterId: grouped.cluster_id,
+      rca,
+      trace: [
+        {
+          type: "synthesis",
+          synthesis: rca.synthesis,
+          fix: rca.fix,
+          confidence: "H",
+          suggested_questions: ["Q1", "Q2"],
+        },
+      ],
+    });
+
+    render(<AnalyzeTab error={grouped} />);
+
+    expect(await screen.findByText("Try asking")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Q1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Q2" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show me a failing trace" }),
+    ).not.toBeInTheDocument();
   });
 });

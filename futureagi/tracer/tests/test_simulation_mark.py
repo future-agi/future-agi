@@ -20,7 +20,9 @@ pytestmark = pytest.mark.unit
 
 # The launcher's acceptance rule for this dictionary, held here so a result it would
 # refuse (and launch unmarked) fails before release.
-LAUNCHER_NAME_RULE = re.compile(r"^(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*$")
+LAUNCHER_NAME_RULE = re.compile(
+    r"^(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*$"
+)
 NEVER_WRITTEN = {
     "OTEL_EXPORTER_OTLP_HEADERS",
     "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
@@ -66,7 +68,7 @@ def _attribute_keys(result):
 
 def _assert_launcher_accepts(result):
     assert isinstance(result, dict)
-    assert len(result) <= 4
+    assert len(result) <= 5
     for name, value in result.items():
         assert LAUNCHER_NAME_RULE.match(name), name
         assert name not in NEVER_WRITTEN, name
@@ -187,6 +189,7 @@ def test_exact_value_and_order():
         "OTEL_RESOURCE_ATTRIBUTES": with_project,
         "FI_SIMULATION_EXPORT": "our_keys",
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://collector.example/v1/traces",
+        "FI_TRACES_URL": "https://collector.example",
         "FI_BASE_URL": "https://collector.example",
     }
     assert environment(
@@ -362,6 +365,7 @@ def test_signature_and_written_names_match_the_contract():
         "fi.simulation.run_test_id=t,fi.simulation.test_execution_id=e",
         "FI_SIMULATION_EXPORT": "our_keys",
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://c.example/v1/traces",
+        "FI_TRACES_URL": "https://c.example",
         "FI_BASE_URL": "https://c.example",
     }
     assert RESOURCE_MARK_KEY.startswith("fi.simulation.")

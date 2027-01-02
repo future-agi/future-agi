@@ -119,7 +119,12 @@ def set_eval_requirement(
         config = (
             SimulateEvalConfig.objects.select_for_update(of=("self",))
             .select_related("eval_template")
-            .filter(id=config_id, run_test=run_test, deleted=False)
+            .filter(
+                id=config_id,
+                run_test=run_test,
+                deleted=False,
+                harness_managed=False,
+            )
             .exclude(Q(mapping__isnull=True) | Q(mapping={}))
             .first()
         )

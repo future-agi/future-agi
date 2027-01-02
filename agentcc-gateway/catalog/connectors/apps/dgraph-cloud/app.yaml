@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dgraph-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dgraph Cloud"
 description: "Operate Dgraph Cloud native GraphQL graph deployments, schemas, exports, and ACL access tokens."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dgraph.io/docs/cloud/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dgraph.io/docs/cloud/"

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
+// Error Feed and Epoch are Enterprise-only: the licensed customer's org may use both
+// (lib/licensed-customer.ts).
 import { test, expect } from '../../lib/licensed-customer';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
@@ -8,6 +10,7 @@ import {
   ENV_ID,
   ENV_NAME,
   ISSUE_TITLE,
+  PICK_MESSAGES,
   PROJECT_ID,
   RUN_BODY,
   createBody,
@@ -59,7 +62,12 @@ async function stubApi(page: Page, ids: Ids) {
       '': { ...SHARED_ISSUE.issue, row: issueRow },
       'redirect/': { requested_cluster_id: ids.cluster, resolved_cluster_id: ids.cluster },
       'overview/': SHARED_ISSUE.overview,
-      'traces/': SHARED_ISSUE.traces,
+      'traces/': {
+        ...SHARED_ISSUE.traces,
+        traces: PICK_MESSAGES.map((input, i) => ({
+          ...SHARED_ISSUE.traces.traces[0], id: `member-${i + 1}`, input,
+        })),
+      },
       'trends/': SHARED_ISSUE.trends,
       'sidebar/': SHARED_ISSUE.sidebar,
     };
@@ -129,6 +137,7 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
     ],
     browserChecks: [
       'the plan is read only after Run Epoch, first with the issue and project, then with the picked environment, and the picker lists only the code agent\'s environment',
+      'each picked trace is listed by the user\'s message, and the swapped-in trace by its own',
       'the create POST body is exactly the issue, project, environment and the picks after the swap',
       'the run POST body is exactly the kept scenario and the review\'s launch rows at their defaults',
       'the strip reads Measuring with its sentence, then Ready for review with Ship Candidate 1 as the header action after a reload',
@@ -179,7 +188,13 @@ test('ERR-E2E-006: a developer runs an Epoch from an Error Feed issue and follow
   }, { timeout: UI_READY });
 
   await test.step('ui: check 2, Draft scenarios sends the picks after the swap', async () => {
-    await drawer.getByTestId('epoch-pick').first().getByRole('button', { name: 'Swap' }).click();
+    const first = drawer.getByTestId('epoch-pick').first();
+    // Each trace is named by what the user said, and the swapped-in one by its own.
+    await expect(first.getByRole('link', { name: PICK_MESSAGES[0], exact: true })).toBeVisible({ timeout: UI_READY });
+    // Swap shows, and takes clicks, only while its row is hovered or focused.
+    await first.hover();
+    await first.getByRole('button', { name: 'Swap' }).click();
+    await expect(first.getByRole('link', { name: PICK_MESSAGES[2], exact: true })).toBeVisible();
     await drawer.getByTestId('epoch-draft-scenarios').click();
     await expect.poll(() => seen.createBodies.length, { timeout: UI_READY }).toBe(1);
     expect(seen.createBodies[0]).toEqual(createBody(ids.cluster));

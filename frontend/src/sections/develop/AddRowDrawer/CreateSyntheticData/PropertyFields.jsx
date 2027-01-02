@@ -217,7 +217,7 @@ const PropertyFields = ({ control, nestIndex, newProps = [] }) => {
               <Iconify
                 icon="solar:minus-linear"
                 sx={{
-                  width: "40px",
+                  width: "36px",
                   color: "text.primary",
                   cursor: "pointer",
                   marginTop: (theme) => theme.spacing(1.25),

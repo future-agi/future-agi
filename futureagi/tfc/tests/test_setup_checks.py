@@ -370,8 +370,8 @@ class TestSkipped:
 
     @pytest.mark.parametrize("mode", [LIVE, EXPERIMENT])
     def test_absent_code_executor_on_helm_is_optional(self, api_client, mode):
-        """The chart runs no sandbox by default (it needs privileged pods), and
-        leaves CODE_EXECUTOR_URL empty: that is a choice, not an outage."""
+        """When the chart leaves CODE_EXECUTOR_URL empty, code execution is
+        opted out: that is a choice, not an outage."""
         probes = all_up()
         probes["code_executor"] = ABSENT
         result = get_checks(api_client, mode=mode, probe_results=probes, setup=HELM)
@@ -380,7 +380,8 @@ class TestSkipped:
         assert check["status"] == SKIPPED
         assert check["required"] is False
         assert "codeExecutor.enabled=true" in check["fix"]
-        assert "codeExecutor.localFallback=true" in check["fix"]
+        assert "privileged" not in check["fix"]
+        assert "localFallback" not in check["fix"]
         assert result["status"] == "ok"
 
     def test_an_empty_code_executor_url_is_absent_without_a_probe(self, monkeypatch):
@@ -569,18 +570,18 @@ class TestCodeExecutorProbe:
         assert _safe(_code_executor_up) is False
 
     def test_an_executor_without_node_is_limited(self, monkeypatch, health_server):
-        """The in-container executor answers ``"node": null``."""
+        """The in-container executor answers ``"node": false``."""
         monkeypatch.setenv("CODE_EXECUTOR_URL", health_server)
         with patch.object(
             setup_checks.requests.Response,
             "json",
-            return_value={"status": "ok", "nsjail": False, "node": None},
+            return_value={"status": "ok", "node": False, "token_configured": True},
         ):
             assert _safe(_code_executor_up) == LIMITED
         with patch.object(
             setup_checks.requests.Response,
             "json",
-            return_value={"status": "ok", "node": "/usr/bin/node"},
+            return_value={"status": "ok", "node": True, "token_configured": True},
         ):
             assert _safe(_code_executor_up) is True
 
@@ -597,7 +598,8 @@ class TestCodeExecutorProbe:
         check = by_id(standalone, "code_executor")
         assert check["status"] == PASSED
         assert "JavaScript" in check["detail"]
-        assert "COMPOSE_PROFILES=sandbox" in check["detail"]
+        assert "Node.js" in check["detail"]
+        assert "COMPOSE_PROFILES=sandbox" not in check["detail"]
         assert check["fix"] == ""
         assert standalone["status"] == "ok"
         assert "Node.js" in by_id(distributed, "code_executor")["detail"]

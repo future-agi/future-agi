@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
@@ -15,6 +16,37 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import AttributeInventoryControls from "./AttributeInventoryControls";
+import { getRequestedTraceAttributeKeys } from "./traceAttributeRequest";
+
+const UTF8_ENCODER = new TextEncoder();
+
+const evaluateAttributeKeyBudget = (keys, budget) => {
+  if (!budget) {
+    return { overBudget: false, count: keys.length, totalBytes: 0, reason: null };
+  }
+  const count = keys.length;
+  const overChars = keys.some((key) => [...key].length > budget.maxKeyChars);
+  const totalBytes = keys.reduce(
+    (sum, key) => sum + UTF8_ENCODER.encode(key).length,
+    0,
+  );
+  const overKeys = count > budget.maxKeys;
+  const overBytes = totalBytes > budget.totalMaxUtf8Bytes;
+  let reason = null;
+  if (overChars) {
+    reason = `Each custom column key must be at most ${budget.maxKeyChars} characters.`;
+  } else if (overKeys) {
+    reason = `Select at most ${budget.maxKeys} custom attribute columns (${count}/${budget.maxKeys}).`;
+  } else if (overBytes) {
+    reason = `Combined custom attribute keys must be at most ${budget.totalMaxUtf8Bytes} bytes (${totalBytes}/${budget.totalMaxUtf8Bytes} bytes).`;
+  }
+  return {
+    overBudget: overChars || overKeys || overBytes,
+    count,
+    totalBytes,
+    reason,
+  };
+};
 
 // Normalize an attribute entry to a string key.
 // The API may return plain strings OR objects like {key, type}.
@@ -38,6 +70,7 @@ const CustomColumnDialog = ({
   // passes them (the skillTraces flag is on and the tab is traces).
   skillColumns,
   skillColumnsTitle = "Skills",
+  attributeKeyBudget = null,
 }) => {
   const [search, setSearch] = useState("");
   const attributeListRef = useRef(null);
@@ -55,11 +88,13 @@ const CustomColumnDialog = ({
 
   // Track checked state — starts from existing custom columns
   const [checked, setChecked] = useState(new Set());
+  const [budgetNotice, setBudgetNotice] = useState(null);
 
   // Sync checked state when dialog opens
   useEffect(() => {
     if (open) {
       setChecked(new Set(existingCustomIds));
+      setBudgetNotice(null);
       setSearch("");
       onAttributeSearchChange?.("");
     }
@@ -114,19 +149,62 @@ const CustomColumnDialog = ({
     );
   }, [search, skillColumns]);
 
+  const buildProjectedColumns = (checkedSet) => {
+    const base = (existingColumns || []).filter(
+      (column) => column.groupBy !== "Custom Columns" || checkedSet.has(column.id),
+    );
+    const additions = [...checkedSet]
+      .filter((id) => !existingCustomIds.has(id))
+      .map((key) => ({
+        id: key,
+        name: skillColumnNames.get(key) || key,
+        isVisible: true,
+        groupBy: "Custom Columns",
+      }));
+    return [...base, ...additions];
+  };
+
+  const budgetState = useMemo(
+    () =>
+      evaluateAttributeKeyBudget(
+        getRequestedTraceAttributeKeys(buildProjectedColumns(checked)),
+        attributeKeyBudget,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [attributeKeyBudget, checked, existingColumns, existingCustomIds, skillColumnNames],
+  );
+
   const handleToggle = (key) => {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
+    if (checked.has(key)) {
+      setBudgetNotice(null);
+      setChecked((prev) => {
+        const next = new Set(prev);
         next.delete(key);
-      } else {
-        next.add(key);
+        return next;
+      });
+      return;
+    }
+    const next = new Set(checked);
+    next.add(key);
+    if (attributeKeyBudget) {
+      const nextBudget = evaluateAttributeKeyBudget(
+        getRequestedTraceAttributeKeys(buildProjectedColumns(next)),
+        attributeKeyBudget,
+      );
+      if (nextBudget.overBudget) {
+        setBudgetNotice(nextBudget.reason);
+        return;
       }
-      return next;
-    });
+    }
+    setBudgetNotice(null);
+    setChecked(next);
   };
 
   const handleApply = () => {
+    if (budgetState.overBudget) {
+      setBudgetNotice(budgetState.reason);
+      return;
+    }
     const toAdd = [...checked].filter((id) => !existingCustomIds.has(id));
     const toRemove = [...existingCustomIds].filter((id) => !checked.has(id));
 
@@ -186,7 +264,7 @@ const CustomColumnDialog = ({
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Iconify icon="solar:columns-3-linear" width={20} />
+          <Iconify icon="solar:columns-3-linear" width={18} />
           <Typography variant="subtitle1" fontWeight={600}>
             Custom Columns
           </Typography>
@@ -210,12 +288,17 @@ const CustomColumnDialog = ({
             startAdornment: (
               <Iconify
                 icon="solar:magnifier-linear"
-                width={16}
+                width={14}
                 sx={{ mr: 0.5, color: "text.disabled" }}
               />
             ),
           }}
         />
+        {(budgetState.overBudget ? budgetState.reason : budgetNotice) && (
+          <Alert severity="warning" sx={{ mb: 1.5 }}>
+            {budgetState.overBudget ? budgetState.reason : budgetNotice}
+          </Alert>
+        )}
         <Box
           ref={attributeListRef}
           data-attribute-inventory-scroll-container=""
@@ -248,7 +331,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                    <Typography variant="body2" sx={{ fontSize: 12 }}>
                       {column.name}
                     </Typography>
                   }
@@ -288,7 +371,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 12 }}>
+                    <Typography variant="body2" sx={{ fontSize: 11 }}>
                       {key}
                     </Typography>
                   }
@@ -322,7 +405,7 @@ const CustomColumnDialog = ({
           onClick={handleApply}
           size="small"
           variant="contained"
-          disabled={!hasChanges}
+          disabled={!hasChanges || budgetState.overBudget}
         >
           Apply
         </Button>
@@ -347,6 +430,11 @@ CustomColumnDialog.propTypes = {
     PropTypes.shape({ id: PropTypes.string, name: PropTypes.string }),
   ),
   skillColumnsTitle: PropTypes.string,
+  attributeKeyBudget: PropTypes.shape({
+    maxKeys: PropTypes.number,
+    maxKeyChars: PropTypes.number,
+    totalMaxUtf8Bytes: PropTypes.number,
+  }),
 };
 
 export default React.memo(CustomColumnDialog);

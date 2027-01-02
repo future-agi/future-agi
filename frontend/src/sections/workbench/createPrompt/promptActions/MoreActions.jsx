@@ -76,7 +76,7 @@ export default function MoreActions({
           onClick={() => setMoreOpen(!isMoreOpen)}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               sx={{
                 color: "text.primary",
               }}
@@ -166,7 +166,7 @@ export default function MoreActions({
                 }}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{
                       color:
                         loadingPrompt ||
@@ -188,7 +188,7 @@ export default function MoreActions({
 
           <CustomTooltip
             show
-            title="Compare prompts side-by-side by tweaking words, model settings, and other parameters "
+            title="Opens a copy beside this version and saves it as a new draft. To compare saved versions, open History and choose Select to compare."
             arrow
             size="small"
             type="black"
@@ -232,8 +232,8 @@ export default function MoreActions({
               >
                 <SvgColor
                   sx={{
-                    width: "16px",
-                    height: "16px",
+                    width: "14px",
+                    height: "14px",
                     color:
                       loadingPrompt ||
                       currentTab === "Evaluation" ||

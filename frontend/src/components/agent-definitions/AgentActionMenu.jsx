@@ -33,7 +33,7 @@ export const AgentActionMenu = ({ agent, onDelete }) => {
     <>
       <Box height={"100%"} display={"flex"} alignItems={"center"}>
         <IconButton size="small" onClick={handleClick}>
-          <Iconify icon={"solar:menu-dots-linear"} width={20} height={20} />
+          <Iconify icon={"solar:menu-dots-linear"} width={18} height={18} />
         </IconButton>
       </Box>
       <Menu
@@ -55,15 +55,15 @@ export const AgentActionMenu = ({ agent, onDelete }) => {
             <SvgColor
               src="/assets/icons/ic_delete.svg"
               sx={{
-                height: 20,
-                width: 20,
+                height: 18,
+                width: 18,
               }}
             />
           </ListItemIcon>
           <ListItemText
             primary="Delete"
             primaryTypographyProps={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 400,
             }}
           />

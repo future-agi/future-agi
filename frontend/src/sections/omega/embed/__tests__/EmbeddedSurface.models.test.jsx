@@ -216,4 +216,66 @@ describe("EmbeddedSurface model list", () => {
     expect(http.get).not.toHaveBeenCalled();
     expect(modelPosts(posted)).toEqual([]);
   });
+
+
+  it("preserves current top-ranked catalog models including GPT-6, Gemini 4, Fable, Mythos, Grok 4.7, and Mistral Large 4-0", async () => {
+    const makeRankedRow = (model, extra = {}) => ({
+      model,
+      name: model,
+      provider: "openrouter",
+      vendor: model.split("/")[0],
+      owned_by: "openrouter",
+      sources: ["catalog"],
+      top: false,
+      top_rank: null,
+      input_per_m: 1,
+      output_per_m: 5,
+      max_input_tokens: 128000,
+      deprecated: null,
+      reasoning: false,
+      ...extra,
+    });
+    const rankedRows = [
+      makeRankedRow("openai/gpt-6.2-sol", { top: true, top_rank: 1 }),
+      makeRankedRow("anthropic/claude-mythos-5.2", { top: true, top_rank: 2 }),
+      makeRankedRow("anthropic/claude-fable-5.2", { top: true, top_rank: 3 }),
+      makeRankedRow("google/gemini-4-neon", { top: true, top_rank: 4 }),
+      makeRankedRow("x-ai/grok-4.7", { top: true, top_rank: 5 }),
+      makeRankedRow("mistralai/mistral-large-4-0", { top: true, top_rank: 6 }),
+      makeRankedRow("x-ai/grok-4.20"),
+      makeRankedRow("mistralai/mistral-large-2512"),
+    ];
+    http.get.mockResolvedValueOnce({
+      data: {
+        status: true,
+        result: { models: rankedRows, attestation: ATTESTATION },
+      },
+    });
+
+    renderSurface();
+    const frame = screen.getByTestId("omega-embed-frame");
+    const posted = spyOnFrame(frame);
+    await connectAndReady(frame);
+
+    await fromChild(frame, {
+      type: "embed.models.request",
+      doc: DOC_A,
+      requestId: "req-ranked-1",
+    });
+
+    const [msg] = modelPosts(posted);
+    expect(msg.message.models.map((entry) => entry.model)).toEqual([
+      "openai/gpt-6.2-sol",
+      "anthropic/claude-mythos-5.2",
+      "anthropic/claude-fable-5.2",
+      "google/gemini-4-neon",
+      "x-ai/grok-4.7",
+      "mistralai/mistral-large-4-0",
+      "x-ai/grok-4.20",
+      "mistralai/mistral-large-2512",
+    ]);
+    expect(msg.message.models.filter((entry) => entry.top).map((entry) => entry.top_rank)).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
+  });
 });

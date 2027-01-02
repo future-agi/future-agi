@@ -23,6 +23,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "signed-in-user" } }),
 }));
@@ -39,6 +45,7 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 vi.mock("./hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: state.keys, isLoading: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: (id) => ({
     data: state.keys.find((key) => key.id === id),
     isLoading: false,
@@ -141,9 +148,10 @@ describe.each(roles)(
         const sync = screen.getByRole("button", { name: "Sync from gateway" });
         const create = screen.getByRole("button", { name: "Create key" });
         expect(sync).toHaveProperty("disabled", !canEdit);
+        // A Viewer is read-only: Create key needs the Member level (3).
         expect(create).toHaveProperty(
           "disabled",
-          !(typeof level === "number" && level >= 1),
+          !(typeof level === "number" && level >= 3),
         );
         await openSecondKey(user, activation);
         const edit = screen.getByRole("button", { name: "Edit" });

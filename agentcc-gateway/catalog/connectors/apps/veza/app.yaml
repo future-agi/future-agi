@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "veza"
-version: "1.0.0"
+version: "1.0.1"
 name: "Veza Identity Security"
 description: "Access graph platform discovering effective permissions across human and non-human identities."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.veza.com/reference"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.veza.com/reference"

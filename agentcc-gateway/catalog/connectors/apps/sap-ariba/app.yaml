@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sap-ariba"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAP Ariba"
 description: "Enterprise procurement and Business Network API for sourcing RFPs, supplier risk, and PO approvals."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.sap.com/ariba.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sap.com/ariba.html"

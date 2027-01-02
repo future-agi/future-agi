@@ -10,6 +10,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import SvgColor from "../../../components/svg-color/svg-color";
 import { ShowComponent } from "src/components/show";
+import { ClassicDensity } from "src/theme/classic-density";
 
 const textStatusMapper = {
   "default-synthetic": {
@@ -40,11 +41,16 @@ export default function DatasetLoader({
   gridApiRef,
   isSyntheticDataset,
   updateProcessingSyntheticData,
+  failureReason,
 }) {
   const theme = useTheme();
   const [progress, setProgress] = useState(0);
-  const { title, description, buttonTitle } =
-    textStatusMapper[status] || textStatusMapper["default-synthetic"];
+  const {
+    title,
+    description: fallbackDescription,
+    buttonTitle,
+  } = textStatusMapper[status] || textStatusMapper["default-synthetic"];
+  const description = failureReason || fallbackDescription;
   const hideProgress = status === "failed-to-generate-synthetic";
   const shownDescription =
     hideProgress && typeof errorMessage === "string" && errorMessage.trim()
@@ -79,104 +85,113 @@ export default function DatasetLoader({
 
   if (!isSyntheticDataset) return null;
 
+  // Loading states keep their pre-density look (8px spacing). Wrapped inside,
+  // not with withClassicDensity: DevelopDataV2 calls DatasetLoader() directly.
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "flex",
-        justifyContent: "center",
-        alignItems: "center",
-      }}
-    >
-      <Stack direction={"column"} alignItems={"center"} gap={2}>
-        <ShowComponent
-          condition={["failed-to-generate-synthetic"].includes(status)}
-        >
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              borderRadius: "50%",
-              bgcolor: "status.danger.bg",
-              height: "68px",
-              width: "68px",
-            }}
+    <ClassicDensity>
+      <Box
+        sx={{
+          height: "100%",
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <Stack direction={"column"} alignItems={"center"} gap={2}>
+          <ShowComponent
+            condition={["failed-to-generate-synthetic"].includes(status)}
           >
-            <SvgColor
+            <Box
               sx={{
-                height: "29px",
-                width: "29px",
-                bgcolor: "status.danger.solid",
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                borderRadius: "50%",
+                bgcolor: "status.danger.bg",
+                height: "68px",
+                width: "68px",
               }}
-              src="/assets/icons/ic_critical.svg"
+            >
+              <SvgColor
+                sx={{
+                  height: "29px",
+                  width: "29px",
+                  bgcolor: "status.danger.solid",
+                }}
+                src="/assets/icons/ic_critical.svg"
+              />
+            </Box>
+          </ShowComponent>
+          <Stack alignItems={"center"}>
+            <Typography
+              variant="m3"
+              color={"text.primary"}
+              fontWeight={"fontWeightMedium"}
+            >
+              {title}
+            </Typography>
+            <Typography
+              variant="s1"
+              color={"text.primary"}
+              fontWeight={"fontWeightRegular"}
+              data-testid={
+                hideProgress ? "synthetic-generation-error" : undefined
+              }
+              sx={{
+                maxWidth: "432px",
+                textAlign: "center",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {shownDescription}
+            </Typography>
+          </Stack>
+          <ShowComponent condition={!hideProgress}>
+            <LinearProgress
+              variant="determinate"
+              value={progress}
+              aria-label="Dataset progress"
+              aria-valuetext={`${progress}% completed`}
+              sx={{
+                height: theme.spacing(0.5),
+                borderRadius: theme.spacing(2),
+                width: "100%",
+                backgroundColor: "action.hover", // track background
+                "& .MuiLinearProgress-bar": {
+                  backgroundColor: "text.primary", // progress fill
+                },
+              }}
             />
-          </Box>
-        </ShowComponent>
-        <Stack alignItems={"center"}>
-          <Typography
-            variant="m3"
-            color={"text.primary"}
-            fontWeight={"fontWeightMedium"}
-          >
-            {title}
-          </Typography>
-          <Typography
-            variant="s1"
-            color={"text.primary"}
-            fontWeight={"fontWeightRegular"}
-            data-testid={hideProgress ? "synthetic-generation-error" : undefined}
-            sx={{
-              maxWidth: "432px",
-              textAlign: "center",
-            }}
-          >
-            {shownDescription}
-          </Typography>
-        </Stack>
-        <ShowComponent condition={!hideProgress}>
-          <LinearProgress
-            variant="determinate"
-            value={progress}
-            sx={{
-              height: theme.spacing(0.5),
-              borderRadius: theme.spacing(2),
-              width: "100%",
-              backgroundColor: "action.hover", // track background
-              "& .MuiLinearProgress-bar": {
-                backgroundColor: "text.primary", // progress fill
-              },
-            }}
-          />
-          <Typography
-            variant="s2"
-            fontWeight={"fontWeightRegular"}
-            color={"text.primary"}
-          >
-            {progress}% completed
-          </Typography>
-        </ShowComponent>
+            <Typography
+              variant="s2"
+              fontWeight={"fontWeightRegular"}
+              color={"text.primary"}
+            >
+              {progress}% completed
+            </Typography>
+          </ShowComponent>
 
-        <Button
-          variant="outlined"
-          sx={{
-            width: "fit-content",
-          }}
-          onClick={onAction}
-          startIcon={
-            <SvgColor
-              width={16}
-              src={icon}
-              sx={{
-                color: "text.primary",
-              }}
-            />
-          }
-        >
-          {buttonTitle}
-        </Button>
-      </Stack>
-    </Box>
+          <Button
+            variant="outlined"
+            sx={{
+              width: "fit-content",
+            }}
+            onClick={onAction}
+            startIcon={
+              <SvgColor
+                width={16}
+                src={icon}
+                sx={{
+                  color: "text.primary",
+                }}
+              />
+            }
+          >
+            {buttonTitle}
+          </Button>
+        </Stack>
+      </Box>
+    </ClassicDensity>
   );
 }
 
@@ -191,4 +206,5 @@ DatasetLoader.propTypes = {
   gridApiRef: PropTypes.any,
   isSyntheticDataset: PropTypes.bool,
   updateProcessingSyntheticData: PropTypes.func,
+  failureReason: PropTypes.string,
 };

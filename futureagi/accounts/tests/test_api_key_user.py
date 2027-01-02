@@ -754,3 +754,66 @@ def test_a_minted_key_acts_as_its_active_minter_only_when_asked(active, key_type
 
     assert api_key_user(key, minter_acts=True) is (minter if active else None)
     assert api_key_user(key) is None
+
+
+@each_path
+def test_system_key_resolves_earliest_member_when_no_user_links_to_org(authenticate):
+    """An org whose members all keep User.organization elsewhere still has a
+    working system key acting as its earliest active OrganizationMembership."""
+    other_org = make_organization()
+    target_org = make_organization()
+    first_member = add_user(other_org, level=Level.OWNER, days_old=5)
+    later_owner = add_user(other_org, level=Level.OWNER, days_old=4)
+    first_m = join(first_member, target_org, level=Level.ADMIN)
+    later_m = join(later_owner, target_org, level=Level.OWNER)
+    now = timezone.now()
+    OrganizationMembership.no_workspace_objects.filter(pk=first_m.pk).update(
+        created_at=now - timezone.timedelta(days=2)
+    )
+    OrganizationMembership.no_workspace_objects.filter(pk=later_m.pk).update(
+        created_at=now - timezone.timedelta(days=1)
+    )
+    key = make_key(target_org, first_member, key_type="system")
+
+    assert api_key_user(key) == first_member
+    authenticated, _ = authenticate(key)
+    assert authenticated == first_member
+
+
+@each_path
+@pytest.mark.parametrize(
+    "refusal_kind", ["inactive_membership", "deleted_membership", "inactive_user"]
+)
+def test_system_key_in_invited_only_org_refuses_not_moves_to_later_owner(
+    authenticate, refusal_kind
+):
+    """In an org with no User.organization link, deactivating or soft-deleting
+    the earliest membership refuses the key rather than sliding to a later owner."""
+    other_org = make_organization()
+    target_org = make_organization()
+    earliest = add_user(other_org, level=Level.MEMBER, days_old=5)
+    later_owner = add_user(other_org, level=Level.OWNER, days_old=4)
+    first_m = join(earliest, target_org, level=Level.MEMBER)
+    later_m = join(later_owner, target_org, level=Level.OWNER)
+    now = timezone.now()
+    OrganizationMembership.no_workspace_objects.filter(pk=first_m.pk).update(
+        created_at=now - timezone.timedelta(days=2)
+    )
+    OrganizationMembership.no_workspace_objects.filter(pk=later_m.pk).update(
+        created_at=now - timezone.timedelta(days=1)
+    )
+    key = make_key(target_org, later_owner, key_type="system")
+    assert api_key_user(key) == earliest
+
+    if refusal_kind == "inactive_membership":
+        OrganizationMembership._base_manager.filter(pk=first_m.pk).update(
+            is_active=False
+        )
+    elif refusal_kind == "deleted_membership":
+        OrganizationMembership._base_manager.filter(pk=first_m.pk).update(deleted=True)
+    elif refusal_kind == "inactive_user":
+        User.objects.filter(pk=earliest.pk).update(is_active=False)
+
+    assert api_key_user(key) is None
+    with pytest.raises(AuthenticationFailed, match=REFUSED):
+        authenticate(key)

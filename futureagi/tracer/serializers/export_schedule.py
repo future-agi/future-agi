@@ -1,7 +1,9 @@
 import ipaddress
 import json
+from datetime import datetime
 from urllib.parse import urlsplit
 
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from integrations.services.credentials import CredentialManager
@@ -303,12 +305,13 @@ class ExportScheduleWriteSerializer(ExportOptionsSerializer):
         except ValueError as exc:
             raise serializers.ValidationError({"filters": str(exc)}) from None
         validated = validate_export_query(row_type, options, project_id)
-        validate_export_fields(
-            attrs.get("fields", instance.fields if instance else []),
-            row_type,
-            project_id,
-            validated,
-        )
+        if instance is None or {"fields", "filters", "row_type"} & attrs.keys():
+            validate_export_fields(
+                attrs.get("fields", instance.fields if instance else []),
+                row_type,
+                project_id,
+                validated,
+            )
         # Reserve one canonical filter for the immutable job time window.
         if len(validated["filters"]) >= FILTER_LIST_MAX_ITEMS:
             raise serializers.ValidationError(
@@ -403,7 +406,14 @@ class ExportConnectionResultSerializer(serializers.Serializer):
 
 
 class ExportScheduleReadSerializer(serializers.ModelSerializer):
+    """``last_run_at`` moves only when a window was exported. ``last_status`` and
+    ``last_error`` are the newest attempt's, so a schedule that keeps failing is
+    told apart from one that is not due; the views annotate them."""
+
     destination = ExportDestinationReadSerializer(read_only=True)
+    last_status = serializers.SerializerMethodField()
+    last_error = serializers.SerializerMethodField()
+    next_run_at = serializers.SerializerMethodField()
 
     class Meta:
         model = ExportSchedule
@@ -418,11 +428,28 @@ class ExportScheduleReadSerializer(serializers.ModelSerializer):
             "destination",
             "interval",
             "last_run_at",
+            "last_status",
+            "last_error",
+            "next_run_at",
             "enabled",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    @swagger_serializer_method(serializers.CharField(allow_null=True))
+    def get_last_status(self, schedule) -> str | None:
+        return getattr(schedule, "last_status", None) or None
+
+    @swagger_serializer_method(serializers.CharField(allow_null=True))
+    def get_last_error(self, schedule) -> str | None:
+        return getattr(schedule, "last_error", None) or None
+
+    @swagger_serializer_method(serializers.DateTimeField(allow_null=True))
+    def get_next_run_at(self, schedule) -> datetime | None:
+        from tracer.services.export_schedule import next_run_at
+
+        return next_run_at(schedule)
 
 
 class ExportScheduleListQuerySerializer(StrictInputSerializer):

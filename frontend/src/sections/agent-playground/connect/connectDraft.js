@@ -1,8 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
-import { unmetChoices } from "src/sections/simulate/environments/panels/preflightCopy";
+import { keyGate } from "src/sections/common/agents/keyGate";
+import { unmetChoices } from "src/sections/common/agents/preflightCopy";
 import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
-import { ZIP_KIND, kindOf, uploadDetailsOf, uploadIconOf } from "./uploadKind";
+import {
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "src/sections/common/agents/uploadKind";
 
 const DRAFT_KEYS = {
   [GITHUB_SOURCE]: "agents.connect.github.draft",
@@ -115,6 +120,38 @@ export const preflightMissingFileNames = (result) =>
     .map((item) => item.environment_name);
 
 export const preflightRejectedNames = (result) => keyGate(result).rejected;
+
+const normalizeSourceFiles = (raw) => {
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  return [
+    ...new Set(list.map((path) => String(path ?? "").trim()).filter(Boolean)),
+  ];
+};
+
+export const preflightEnvSources = (result) => {
+  const out = {};
+  (result?.credentials?.requirements || []).forEach((item) => {
+    const name = String(item?.environment_name ?? "").trim();
+    if (!name) return;
+    const files = normalizeSourceFiles(item?.source_files ?? item?.source_file);
+    if (!files.length) return;
+    out[name] = [...new Set([...(out[name] || []), ...files])];
+  });
+  return out;
+};
+
+export const mergeEnvSources = (...maps) => {
+  const out = {};
+  maps.forEach((map) => {
+    if (!map || typeof map !== "object") return;
+    Object.entries(map).forEach(([name, raw]) => {
+      const files = normalizeSourceFiles(raw);
+      if (!files.length) return;
+      out[name] = [...new Set([...(out[name] || []), ...files])];
+    });
+  });
+  return out;
+};
 
 export const preflightChoiceGroups = (result) =>
   unmetChoices(result).map((choice) => ({

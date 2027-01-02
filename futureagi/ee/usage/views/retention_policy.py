@@ -10,18 +10,22 @@ Endpoints (mounted under ``usage/``):
 Security invariants:
 - Caller organization is ALWAYS resolved from authenticated ``OrganizationMembership``
   (NEVER from request body, query params, or headers -> zero cross-tenant IDOR).
-- Mutations strictly require ``IsOrgBillingAdmin`` (org level >= ADMIN / Owner).
+- Mutations strictly require ``IsOrgBillingAdmin`` (org level >= ADMIN / Owner)
+  and are refused to a session started by support.
 """
 
 from __future__ import annotations
 
 from django.apps import apps
+from django.http import JsonResponse
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
+from ee.usage.serializers.contracts import UsageRetentionV2ResponseSerializer
 from ee.usage.services.retention_policy import (
     RetentionPolicyError,
     apply_retention_change,
@@ -44,7 +48,7 @@ def _dispatch_to_cloud_view(view_attr: str, request, *args, **kwargs):
 
         cloud_view_cls = getattr(billing_v2_views, view_attr)
     except Exception:  # noqa: BLE001 - optional ee.cloud view delegation boundary
-        return Response(
+        return JsonResponse(
             {
                 "status": False,
                 "code": "cloud_retention_unavailable",
@@ -52,7 +56,8 @@ def _dispatch_to_cloud_view(view_attr: str, request, *args, **kwargs):
             },
             status=503,
         )
-    return cloud_view_cls.as_view()(request, *args, **kwargs)
+    raw_request = getattr(request, "_request", request)
+    return cloud_view_cls.as_view()(raw_request, *args, **kwargs)
 
 
 def _resolve_caller_membership_and_org(request):
@@ -91,11 +96,17 @@ class RetentionPolicyUpdateRequestSerializer(serializers.Serializer):
 
 
 class IsOrgBillingAdmin(BasePermission):
-    """Requires caller to be an Organization Admin or Owner (billing admin RBAC)."""
+    """Requires caller to be an Organization Admin or Owner (billing admin RBAC).
+
+    A session started by support signs in as that person, so it is refused every
+    change here; reads stay open to it.
+    """
 
     message = "Organization billing admin (Admin or Owner) access required."
 
     def has_permission(self, request, view):
+        if request.method not in SAFE_METHODS:
+            refuse_support_session(request)
         membership, _org = _resolve_caller_membership_and_org(request)
         return _is_org_billing_admin(membership)
 
@@ -109,24 +120,15 @@ class RetentionPolicyView(APIView):
     retention write goes through the billed ``/usage/v2/retention/update/`` path.
     """
 
-    def dispatch(self, request, *args, **kwargs):
-        if _cloud_retention_active():
-            if request.method == "GET":
-                return _dispatch_to_cloud_view(
-                    "RetentionV2View", request, *args, **kwargs
-                )
-            if request.method in ("PATCH", "PUT", "POST"):
-                # Run DRF request/response rendering cleanly via normal dispatch
-                # so the view's own permission_classes + 403 refusal apply.
-                return super().dispatch(request, *args, **kwargs)
-        return super().dispatch(request, *args, **kwargs)
-
     def get_permissions(self):
         if self.request.method in ("PATCH", "PUT", "POST"):
             return [IsAuthenticated(), IsOrgBillingAdmin()]
         return [IsAuthenticated()]
 
-    def get(self, request):
+    @swagger_auto_schema(responses={200: UsageRetentionV2ResponseSerializer})
+    def get(self, request, *args, **kwargs):
+        if _cloud_retention_active():
+            return _dispatch_to_cloud_view("RetentionV2View", request, *args, **kwargs)
         membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
             return Response(
@@ -180,15 +182,12 @@ class RetentionPolicyPreviewView(APIView):
 
     permission_classes = [IsAuthenticated, IsOrgBillingAdmin]
 
-    def dispatch(self, request, *args, **kwargs):
+    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
+    def post(self, request, *args, **kwargs):
         if _cloud_retention_active():
             return _dispatch_to_cloud_view(
                 "RetentionPreviewV2View", request, *args, **kwargs
             )
-        return super().dispatch(request, *args, **kwargs)
-
-    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
-    def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
             return Response(
@@ -214,15 +213,12 @@ class RetentionPolicyUpdateView(APIView):
 
     permission_classes = [IsAuthenticated, IsOrgBillingAdmin]
 
-    def dispatch(self, request, *args, **kwargs):
+    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
+    def post(self, request, *args, **kwargs):
         if _cloud_retention_active():
             return _dispatch_to_cloud_view(
                 "RetentionUpdateV2View", request, *args, **kwargs
             )
-        return super().dispatch(request, *args, **kwargs)
-
-    @swagger_auto_schema(request_body=RetentionPolicyUpdateRequestSerializer)
-    def post(self, request):
         _membership, org = _resolve_caller_membership_and_org(request)
         if org is None:
             return Response(

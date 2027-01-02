@@ -17,6 +17,9 @@ from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
 )
+from simulate.services.agent_definition import (
+    has_vapi_public_key as _has_vapi_public_key,
+)
 from tfc.permissions.utils import cached_is_read_only_user
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 
@@ -36,6 +39,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
     livekit_config_json = serializers.SerializerMethodField()
     livekit_max_concurrency = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
+    has_vapi_public_key = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
         read_only=True,
         allow_null=True,
@@ -79,6 +83,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "has_vapi_public_key",
             "epoch_constraints",
         ]
         read_only_fields = fields
@@ -158,6 +163,9 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             return ""
         return mask_key(obj.api_key or "")
 
+    def get_has_vapi_public_key(self, obj) -> bool:
+        return bool(_has_vapi_public_key(self._get_latest_creds(obj)))
+
     @staticmethod
     def _get_masked_api_key(creds):
         if not creds or not creds.api_key:
@@ -181,6 +189,15 @@ class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
     exists = serializers.BooleanField(read_only=True)
+    connection_check = serializers.JSONField(
+        read_only=True,
+        required=False,
+        help_text=(
+            "Only with check_connection: the two-turn session continuity result "
+            "(passed, method, transport, turns) and the capability report (start, "
+            "one_turn, multi_turn, streaming, cancel). Nothing is saved."
+        ),
+    )
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):
@@ -340,6 +357,15 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             return obj._latest_version_id
         version = obj.latest_version
         return version.id if version else None
+
+
+class AgentDefinitionOptionResponseSerializer(serializers.ModelSerializer):
+    """One item in GET /agent-definitions/?view=options."""
+
+    class Meta:
+        model = AgentDefinition
+        fields = ["id", "agent_name"]
+        read_only_fields = fields
 
 
 class AgentDefinitionListPaginatedResponseSerializer(serializers.Serializer):

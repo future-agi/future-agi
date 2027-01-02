@@ -13,7 +13,7 @@
   <rect width="1400" height="980" fill="#020617"/>
   <rect width="1400" height="980" fill="url(#grid)"/>
 
-  <text x="40" y="40" fill="#e2e8f0" font-size="16">TH-8088 video generation lifecycle in agentcc-gateway (proposed, dev ce6af27)</text>
+  <text x="40" y="40" fill="#e2e8f0" font-size="16">Video generation lifecycle in agentcc-gateway (proposed, dev ce6af27)</text>
   <text x="40" y="58" fill="#64748b" font-size="9">Solid = existing component reused. [new] = proposed. Dashed rose = security boundary (netguard egress). Dashed amber = external paid providers, explicitly selected, no fallback.</text>
 
   <!-- arrows first (behind boxes) -->
@@ -189,7 +189,6 @@
   <text x="1057" y="412" fill="#94a3b8" font-size="9">  -> reservation at accept, delta at settlement</text>
   <text x="1057" y="426" fill="#94a3b8" font-size="9">RateLimiter per account (submit RPM, poll QPS)</text>
   <text x="1057" y="440" fill="#94a3b8" font-size="9">CreditStore (managed keys; blocked until tariff)</text>
-  <text x="1057" y="454" fill="#94a3b8" font-size="9">ClusterStore heartbeat (replica identity)</text>
 
   <!-- Providers -->
   <rect x="1045" y="580" width="300" height="70" rx="6" fill="#0f172a"/>
@@ -221,6 +220,6 @@
     <rect x="570" y="900" width="14" height="10" fill="rgba(120,53,15,0.3)" stroke="#fbbf24"/><text x="590" y="909" fill="#94a3b8">paid upstream</text>
     <rect x="700" y="900" width="14" height="10" fill="rgba(30,41,59,0.5)" stroke="#94a3b8"/><text x="720" y="909" fill="#94a3b8">external / note</text>
     <line x1="840" y1="905" x2="880" y2="905" stroke="#fb7185" stroke-dasharray="5,4"/><text x="890" y="909" fill="#94a3b8">egress via netguard</text>
-    <text x="40" y="935" fill="#64748b">Sources: PRD r2 5b41783 (company-brain), gateway dev ce6af27, BytePlus docs checked 2026-10-02. Proposed design; not implemented or tested.</text>
+    <text x="40" y="935" fill="#64748b">Design proposal based on gateway dev ce6af27 and BytePlus documentation checked 2026-10-02.</text>
   </g>
 </svg>

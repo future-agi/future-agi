@@ -115,8 +115,37 @@ def test_eval_membership_is_windowed_span_join() -> None:
         assert "project_id = %(project_id)s" in subq
         assert "observation_span_id IN" not in sql
         assert "INTERVAL 30 DAY" not in sql
-    assert "SELECT id FROM spans" in value_sql
-    assert "SELECT id, start_time FROM spans" in ts_sql
+        # Membership is the newest live version of each span, not every
+        # physical version: a tombstoned span admits no evals.
+        assert "FROM spans FINAL" in subq
+        assert "ARRAY JOIN [newest_version] AS latest_span" in subq
+        assert "latest_span.2 = 0" in subq
+    assert "SELECT id FROM (" in value_sql
+    assert "SELECT id, start_time FROM (" in ts_sql
+
+
+@pytest.mark.parametrize(
+    "cls", [MonitorMetricsQueryBuilder, MonitorMetricsQueryBuilderV2]
+)
+def test_session_results_join_on_the_sessions_active_in_the_window(cls) -> None:
+    # A session result names no span. It is read beside the span results, once
+    # per active session (per series bucket), with ids resolved on both sides.
+    for sql in _eval_sqls(cls):
+        span_part, session_part = sql.split("UNION ALL", 1)
+        assert "target_type" not in span_part
+        assert session_part.count("target_type = 'session'") == 2
+        assert "observation_span_id" not in session_part
+        assert "FROM spans FINAL" in session_part
+        assert "start_time < %(end_time)s" in session_part
+        assert "latest_eval.evaluated_session_id = eval_session.any_id" in session_part
+        assert "session_span.member_session_id = span_session.any_id" in session_part
+        # The same completed-row guards as the span results.
+        assert sql.count("latest_eval.error = 0") == 2
+        assert sql.count("latest_eval.status NOT IN") == 2
+    value_sql, stats_sql, ts_sql = _eval_sqls(cls)
+    for sql in (value_sql, stats_sql):
+        assert "GROUP BY session_key\n" in sql
+    assert "GROUP BY session_key, span_start_time" in ts_sql
 
 
 def _eval_guards(sql: str) -> str:

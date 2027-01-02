@@ -8,12 +8,14 @@ transactions (no charges, writes or database).
 
 import asyncio
 import contextlib
+import importlib
 import inspect
 import os
 import sys
 import threading
 import time
 from datetime import timedelta
+from decimal import Decimal
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
@@ -64,9 +66,15 @@ def _cloud_invoice_loop(monkeypatch, do_work):
     the real engine accepts, so the service's call to it stays checked.
     """
     module = pytest.importorskip("ee.cloud.billing.invoice_generation")
+    from ee.cloud.billing import billing_v2_views
     from ee.cloud.billing.billing_engine import BillingEngine
 
-    from ee.usage.models.usage import Invoice, OrganizationSubscription, PlanChoices
+    from ee.usage.models.usage import (
+        Invoice,
+        OrganizationSubscription,
+        PlanChoices,
+        UsageSummary,
+    )
 
     subscriptions = Mock()
     subscriptions.select_related.return_value.iterator.return_value = iter(
@@ -74,16 +82,52 @@ def _cloud_invoice_loop(monkeypatch, do_work):
             organization_id=org_id,
             organization=SimpleNamespace(display_name="Synthetic organization"),
             plan=PlanChoices.PAYG,
+            # Billing V2 reads this before it invoices (no Stripe subscription
+            # here, so no V2 meter close either).
+            is_marketplace_billed=False,
+            stripe_subscription_id=None,
         )
         for org_id in ORG_IDS
     )
     monkeypatch.setattr(
         OrganizationSubscription.objects, "filter", Mock(return_value=subscriptions)
     )
+    usage = Mock()
+    usage.values_list.return_value.distinct.return_value = []
+    monkeypatch.setattr(UsageSummary.objects, "filter", Mock(return_value=usage))
+    # An organization without a charge is asked once more for usage beside its
+    # contract. An older service does not ask.
+    monkeypatch.setattr(
+        billing_v2_views,
+        "usage_beside_contract_usd",
+        lambda *args, **kwargs: Decimal(0),
+        raising=False,
+    )
+    # These organizations have no contract. An older service does not look for one.
+    monkeypatch.setattr(
+        billing_v2_views,
+        "contract_term_for_close",
+        lambda *args, **kwargs: None,
+        raising=False,
+    )
+    # None of them is one of our own, and none has used a product that its plan does not
+    # price. An older service has neither module.
+    for name, asked, answer in (
+        ("company_switches", "companies_with", frozenset()),
+        ("new_products", "lines_at_the_close", None),
+    ):
+        with contextlib.suppress(ImportError):
+            monkeypatch.setattr(
+                importlib.import_module(f"ee.cloud.billing.{name}"),
+                asked,
+                Mock(return_value=answer),
+            )
     invoices = Mock()
     invoices.values_list.return_value = []
     monkeypatch.setattr(Invoice.objects, "filter", Mock(return_value=invoices))
 
+    # The month has just ended, whenever this test runs.
+    monkeypatch.setattr(module, "_days_since_month", lambda *_month: 1)
     engine_call = inspect.signature(BillingEngine.generate_invoice)
 
     def calculate(*args, **kwargs):

@@ -526,7 +526,7 @@ function Test-ComposeServiceSender {
   param([string]$Service)
   $names = [string[]]@('app', 'backend', 'worker',
     'postgres-schema-bootstrap', 'clickhouse-native-bootstrap', 'clickhouse-cdc-bootstrap',
-    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init')
+    'metrics-schema-bootstrap', 'peerdb-temporal-init', 'peerdb-init', 'post-rollout-reconcile')
   if ([Array]::IndexOf($names, $Service) -ge 0) { return $true }
   return $Service.StartsWith('worker-', [StringComparison]::Ordinal)
 }
@@ -804,6 +804,12 @@ function Get-ComposeInventory {
     return $result
   }
   $ids = [string[]]$ids
+  foreach ($id in $ids) {
+    if ($id -cnotmatch '^[0-9a-f]{12,64}$') {
+      $result.Cause = 'docker ps printed an unexpected container id'
+      return $result
+    }
+  }
   $records = $null
   $helper = Get-ComposeStateHelper
   if ($null -ne $helper) {
@@ -830,8 +836,9 @@ function Add-ComposeWord {
 # Role of a service, as _compose_role in bin/lib/compose_state.sh.
 function Get-ComposeRole {
   param([string]$Service, [string]$Image, [string]$Build, [bool]$Keyed)
+  if (($Build -cne '1') -and (Test-ComposeImageNonSender $Image)) { return 'excluded' }
   if ((Test-ComposeServiceSender $Service) -or (Test-ComposeImageSender $Image)) { return 'sender' }
-  if ((Test-ComposeServiceNonSender $Service) -or (Test-ComposeImageNonSender $Image)) { return 'excluded' }
+  if (Test-ComposeServiceNonSender $Service) { return 'excluded' }
   if ($Build -ceq '1' -or $Image -ceq '-') { return 'unresolved' }
   if ($Keyed) { return 'keyed' }
   return 'unchecked'

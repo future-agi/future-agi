@@ -7,6 +7,8 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { topicWaits } from "../../workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "../../workspace/returnToTopic";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -342,7 +344,7 @@ describe("ContainerImageForm (World from your image)", () => {
     // Step 1: Inspect -> staged inspection progress appears while inspecting
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Reading the image's files (the image is never started)…",
       ),
     ).toBeInTheDocument();
@@ -473,6 +475,7 @@ describe("ContainerImageForm (World from your image)", () => {
     ).toBeInTheDocument();
 
     // Click Build environment -> starts hosted design job, keeps active id until published, navigates to workspace
+    topicWaits();
     fireEvent.click(buildBtn);
     await waitFor(() =>
       expect(buildImageWorld).toHaveBeenCalledWith("img-world-1", {
@@ -488,6 +491,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/job-1",
     );
+    expect(readReturnToTopic()?.environmentId).toBe("job-1");
   });
 
   it("keeps Build clickable if an inspection is building without a bound design_job_id", async () => {
@@ -552,6 +556,10 @@ describe("ContainerImageForm (World from your image)", () => {
       ...SAMPLE_WORLD,
       status: "inspected",
       design_job_id: "job-prev-9",
+      checks: { ...NOT_RUN_CHECKS, starts_from_pinned_image: "failed" },
+      check_details: {
+        starts_from_pinned_image: "The pinned digest could not be confirmed.",
+      },
       reviews: {
         tables: true,
         tools: true,
@@ -569,6 +577,10 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       screen.getByRole("button", { name: "Build environment" }),
     ).toBeEnabled();
+    expect(screen.getByText("6. Checks (0 of 4 passed)")).toBeInTheDocument();
+    expect(
+      screen.getByText("The pinned digest could not be confirmed."),
+    ).toBeInTheDocument();
     fireEvent.click(openStoppedBtn);
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/job-prev-9",
@@ -797,6 +809,44 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(screen.getByLabelText("Read-only token")).toHaveValue("");
   });
 
+  it("doesn't move someone who left before the build was accepted", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+    let answer;
+    buildImageWorld.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { unmount } = renderDrawer();
+    openContainerImageForm();
+    // Build stays disabled until the saved inspection has been read back.
+    await screen.findByText("2. Tables (2)");
+    const build = screen.getByRole("button", { name: "Build environment" });
+    await waitFor(() => expect(build).toBeEnabled());
+    fireEvent.click(build);
+    await waitFor(() => expect(buildImageWorld).toHaveBeenCalled());
+    expect(
+      screen.getByRole("button", { name: "Starting build…" }),
+    ).toBeDisabled();
+
+    unmount();
+    answer({ job: { job_id: "design-job-1" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
   it("shows server errors cleanly for review and publish failures", async () => {
     inspectImageWorld.mockResolvedValueOnce(SAMPLE_WORLD);
     reviewImageWorld.mockRejectedValueOnce({
@@ -944,7 +994,9 @@ describe("ContainerImageForm (World from your image)", () => {
     openContainerImageForm();
 
     await waitFor(() =>
-      expect(getImageWorld).toHaveBeenCalledWith("img-world-1"),
+      expect(getImageWorld).toHaveBeenCalledWith("img-world-1", {
+        signal: expect.any(AbortSignal),
+      }),
     );
     expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Image" })).toHaveValue(

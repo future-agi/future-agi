@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loanpro"
-version: "1.0.0"
+version: "1.0.1"
 name: "LoanPro"
 description: "Modern lending and credit core API for installment loans, revolving lines of credit, and servicing."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.loanpro.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.loanpro.io/"

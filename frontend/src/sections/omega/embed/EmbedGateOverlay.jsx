@@ -17,13 +17,16 @@ import { EMBED_STATUS } from "./use-embed-session";
 // refused), or no hello in time.
 //
 // A surface may name its own next step through `copy`:
-// - `copy.action(status)` returns { label, onClick, testId } to replace the
+// - `copy.action(status)` returns { label, onClick, disabled, testId } to replace the
 //   default button (Reconnect, or Try again after no hello) for that state,
 //   and adds the button under the spinner while waiting. Studio uses it when a
 //   reconnect cannot bring a key back, so the button goes where one can be
-//   pasted. Without it (the Console), the panel is unchanged.
+//   pasted. Without it (the Console), the panel is unchanged. Its `secondary`,
+//   of the same shape, is a second button beside it once nothing is awaited.
 // - `copy.waitingNote` is one sentence under the spinner, e.g. that this
 //   attempt has no key and will ask for the link.
+// - `copy.slow` ({ note, retry }) is the sentence and the retry button under the
+//   spinner once the wait has become long (`slow`).
 
 const ICON = {
   [EMBED_STATUS.needsKey]: "key",
@@ -42,6 +45,7 @@ function waitingText(status, label, copy) {
 export default function EmbedGateOverlay({
   status,
   diagnosis,
+  slow = false,
   label,
   copy,
   openHref,
@@ -53,8 +57,11 @@ export default function EmbedGateOverlay({
     status === EMBED_STATUS.checking ||
     status === EMBED_STATUS.diagnosing;
   const text = gateCopy(status, { label, diagnosis, copy });
-  const action = copy?.action?.(status) || null;
-  const waitingNote = waiting ? copy?.waitingNote : null;
+  const slowCopy = waiting && slow ? copy?.slow : null;
+  const action =
+    copy?.action?.(status) ||
+    (slowCopy ? { label: slowCopy.retry, onClick: onRetry } : null);
+  const waitingNote = waiting ? slowCopy?.note || copy?.waitingNote : null;
 
   const openDirectly = () => {
     if (openHref) window.open(openHref, "_blank", "noopener,noreferrer");
@@ -100,6 +107,7 @@ export default function EmbedGateOverlay({
       color="inherit"
       size="small"
       sx={gateActionSx}
+      disabled={action.disabled}
       onClick={action.onClick}
       data-testid={action.testId}
     >
@@ -163,7 +171,7 @@ export default function EmbedGateOverlay({
           >
             <EmbedGateIcon
               name={ICON[status] || ICON[EMBED_STATUS.timeout]}
-              sx={{ fontSize: 20 }}
+              sx={{ fontSize: 18 }}
             />
           </Box>
           <Stack spacing={0.75}>
@@ -196,6 +204,18 @@ export default function EmbedGateOverlay({
                 {status === EMBED_STATUS.timeout ? "Try again" : "Reconnect"}
               </Button>
             )}
+            {action?.secondary ? (
+              <Button
+                variant="outlined"
+                size="small"
+                color="inherit"
+                disabled={action.secondary.disabled}
+                onClick={action.secondary.onClick}
+                data-testid={action.secondary.testId}
+              >
+                {action.secondary.label}
+              </Button>
+            ) : null}
             {openHref ? (
               <Button
                 variant="outlined"
@@ -203,7 +223,7 @@ export default function EmbedGateOverlay({
                 color="inherit"
                 onClick={openDirectly}
                 endIcon={
-                  <EmbedGateIcon name="external" sx={{ fontSize: 16 }} />
+                  <EmbedGateIcon name="external" sx={{ fontSize: 14 }} />
                 }
               >
                 {`Open ${label} directly`}
@@ -222,6 +242,7 @@ EmbedGateOverlay.propTypes = {
     cause: PropTypes.string,
     origin: PropTypes.string,
   }),
+  slow: PropTypes.bool,
   label: PropTypes.string.isRequired,
   copy: PropTypes.shape({
     connecting: PropTypes.string,
@@ -236,6 +257,10 @@ EmbedGateOverlay.propTypes = {
     }),
     diagnosis: PropTypes.func,
     waitingNote: PropTypes.node,
+    slow: PropTypes.shape({
+      note: PropTypes.string.isRequired,
+      retry: PropTypes.string.isRequired,
+    }),
     action: PropTypes.func,
   }),
   openHref: PropTypes.string,

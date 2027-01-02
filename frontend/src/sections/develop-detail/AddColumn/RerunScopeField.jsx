@@ -25,7 +25,7 @@ const RerunScopeField = ({
 }) =>
   rerunScopeSupported(definition) ? (
     <Stack gap={0.5} sx={{ mt: 1 }}>
-      <Typography fontWeight={700} fontSize="12px" color="text.secondary">
+      <Typography fontWeight={700} fontSize="11px" color="text.secondary">
         On save
       </Typography>
       <RadioGroup
@@ -33,7 +33,10 @@ const RerunScopeField = ({
         onChange={(e) => onChange(e.target.value)}
         aria-label="Rows to re-run on save"
       >
-        {RERUN_SCOPES.map((s) => (
+        {(definition === RERUN_OPERATION_BODY
+          ? RERUN_SCOPES.filter((s) => s.value !== "changed")
+          : RERUN_SCOPES
+        ).map((s) => (
           <FormControlLabel
             key={s.value}
             value={s.value}
@@ -46,7 +49,7 @@ const RerunScopeField = ({
     </Stack>
   ) : (
     <Stack gap={0.5} sx={{ mt: 1 }} data-testid="rerun-scope-line">
-      <Typography fontWeight={700} fontSize="12px" color="text.secondary">
+      <Typography fontWeight={700} fontSize="11px" color="text.secondary">
         On save
       </Typography>
       <Typography typography="s2" color="text.secondary">

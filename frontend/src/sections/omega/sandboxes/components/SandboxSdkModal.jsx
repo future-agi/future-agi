@@ -8,9 +8,16 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
+import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
-import { KEY_ENV, KEY_MODE, toCurl } from "src/sections/omega/code/curl";
+import { copyText } from "src/sections/omega/code/clipboard";
+import {
+  KEY_ENV,
+  KEY_MODE,
+  NEW_KEY_EACH_RUN,
+  toCurl,
+} from "src/sections/omega/code/curl";
 import {
   sandboxListRequests,
   sandboxRequest,
@@ -21,15 +28,13 @@ const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const PLACEHOLDER_ID = "SANDBOX_ID";
 
-const newIdempotencyKey = () =>
-  globalThis.crypto?.randomUUID?.() ?? `quickstart-${Date.now().toString(36)}`;
-
 /**
  * The HTTP tab: curl against this stack's gateway (absolute URL, personal API
  * key headers, the page's workspace), built from the same request descriptors
  * as the code panels, so the create body is the one the New sandbox drawer
  * sends for this deployment's caps rather than a fixed image or template.
  */
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
 export function buildRestSnippet(
   sandboxId,
   caps,
@@ -66,7 +71,7 @@ export function buildRestSnippet(
     ...tab,
     code: [
       "# Create a sandbox with this deployment's defaults",
-      toCurl(create, { ...options, idempotencyKey: newIdempotencyKey() }),
+      toCurl(create, { ...options, idempotencyKey: NEW_KEY_EACH_RUN }),
       "",
       `# Run a command in it (replace ${PLACEHOLDER_ID} with sandbox.id from the reply)`,
       exec,
@@ -74,26 +79,54 @@ export function buildRestSnippet(
   };
 }
 
-function buildSnippets(sandboxId, caps, canCreate) {
-  const rest = buildRestSnippet(sandboxId, caps, { canCreate });
+const shellSingleQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
+export function buildSnippets(
+  sandboxId,
+  caps,
+  canCreate,
+  { baseUrl, scope } = {},
+) {
+  const resolvedBaseUrl = baseUrl ?? gatewayBaseUrl();
+  const rest = buildRestSnippet(sandboxId, caps, {
+    baseUrl: resolvedBaseUrl,
+    scope,
+    canCreate,
+  });
+  const pythonBaseUrl = JSON.stringify(resolvedBaseUrl);
+  const pythonEnvSetup = [
+    `os.environ["FI_BASE_URL"] = ${pythonBaseUrl}`,
+    'os.environ.setdefault("FI_API_KEY", "<your-api-key>")',
+    'os.environ.setdefault("FI_SECRET_KEY", "<your-secret-key>")',
+  ].join("\n");
+  const cliEnvSetup = [
+    `export FI_BASE_URL=${shellSingleQuote(resolvedBaseUrl)}`,
+    'export FI_API_KEY="${FI_API_KEY:-<your-api-key>}"',
+    'export FI_SECRET_KEY="${FI_SECRET_KEY:-<your-secret-key>}"',
+  ].join("\n");
   if (sandboxId) {
     return {
       python: {
         label: "Python",
         install: "pip install futureagi",
-        code: `from omega_client import Sandbox
+        code: `import os
 
-sb = Sandbox.connect("${sandboxId}")
+${pythonEnvSetup}
+
+from fi.sandbox import Sandbox
+
+sb = Sandbox.connect(${JSON.stringify(sandboxId)})
 res = sb.exec("python3 -c 'print(6 * 7)'")
 print(res.stdout)  # 42`,
       },
       rest,
       cli: {
         label: "CLI",
-        install:
-          "brew install future-agi/tap/omega  # or download from GitHub Releases",
-        code: `# Run a command inside this sandbox (requires sandbox ID)
-omega sandbox exec ${sandboxId} -- "python3 main.py"`,
+        install: "pip install futureagi",
+        code: `${cliEnvSetup}
+# Run a command inside this sandbox (requires sandbox ID)
+futureagi-py sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       },
     };
   }
@@ -101,10 +134,14 @@ omega sandbox exec ${sandboxId} -- "python3 main.py"`,
     python: {
       label: "Python",
       install: "pip install futureagi",
-      code: `from omega_client import Sandbox
+      code: `import os
+
+${pythonEnvSetup}
+
+from fi.sandbox import Sandbox
 
 with Sandbox.create(
-    image="omega/python-3.12:latest", cpu=2, memory_mb=4096
+    template="base", cpu=2, memory_mb=4096
 ) as sb:
     res = sb.exec("python3 -c 'import sys; print(sys.version)'")
     print(res.stdout)`,
@@ -112,11 +149,11 @@ with Sandbox.create(
     rest,
     cli: {
       label: "CLI",
-      install:
-        "brew install future-agi/tap/omega  # or download from GitHub Releases",
-      code: `# Create an isolated sandbox and capture its sandbox ID
-SBX_ID=$(omega sandbox create --image omega/python-3.12:latest --format id)
-omega sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
+      install: "pip install futureagi",
+      code: `${cliEnvSetup}
+# Create an isolated sandbox and capture its sandbox ID
+SBX_ID=$(futureagi-py sandbox create --template base --format id)
+futureagi-py sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
     },
   };
 }
@@ -140,11 +177,17 @@ export function SandboxSdkSnippets({
   const [chosenLang, setLang] = useState(pythonSdkReleased ? "python" : "rest");
   const lang = snippets[chosenLang] ? chosenLang : "rest";
   const [copied, setCopied] = useState("");
+  const { enqueueSnackbar } = useSnackbar();
   const current = snippets[lang];
 
-  const copy = (key, text) => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {});
+  const copy = async (key, text, button) => {
+    // Without the browser's clipboard (plain http) the copy needs a place
+    // inside this dialog, so it gets the button's own row.
+    if (!(await copyText(text, button.parentElement))) {
+      enqueueSnackbar("Couldn't copy. Select the text and copy it yourself.", {
+        variant: "error",
+      });
+      return;
     }
     setCopied(key);
     setTimeout(() => setCopied(""), 1600);
@@ -182,7 +225,9 @@ export function SandboxSdkSnippets({
           <Button
             size="small"
             variant="text"
-            onClick={() => copy("install", current.install)}
+            onClick={(event) =>
+              copy("install", current.install, event.currentTarget)
+            }
           >
             {copied === "install" ? "Copied" : "Copy"}
           </Button>
@@ -197,7 +242,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 11,
             overflowX: "auto",
             border: "1px solid",
             borderColor: "divider",
@@ -224,7 +269,7 @@ export function SandboxSdkSnippets({
           <Button
             size="small"
             variant="text"
-            onClick={() => copy("code", current.code)}
+            onClick={(event) => copy("code", current.code, event.currentTarget)}
             data-testid="sdk-copy-code"
           >
             {copied === "code" ? "Copied!" : "Copy snippet"}
@@ -239,7 +284,7 @@ export function SandboxSdkSnippets({
             bgcolor: "background.neutral",
             color: "text.primary",
             fontFamily: MONO,
-            fontSize: 12.5,
+            fontSize: 11,
             lineHeight: 1.6,
             overflowX: "auto",
             border: "1px solid",

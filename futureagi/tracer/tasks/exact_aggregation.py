@@ -31,6 +31,7 @@ from tracer.services.exact_aggregation_cache import (
     exact_payload_is_complete,
     finish_exact_refresh,
     publish_exact_snapshot_for_refresh,
+    record_exact_refresh_busy,
     refresh_claim_is_current,
     start_exact_refresh,
 )
@@ -52,7 +53,7 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
     """Re-resolve the trusted tenant scope before any Observe ClickHouse read."""
 
     from accounts.models import Organization, Workspace
-    from tracer.utils.workspace_scope import project_queryset_for_request
+    from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
 
     organization_id = identity.get("organization_id")
     project_id = identity.get("project_id")
@@ -70,12 +71,11 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
         organization=organization,
         is_active=True,
     )
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
-    if not project_queryset_for_request(scope_request).filter(id=project_id).exists():
+    if (
+        not project_queryset_for_stored_workspace(workspace)
+        .filter(id=project_id)
+        .exists()
+    ):
         raise ValueError("exact Observe project scope is unavailable")
 
 
@@ -155,21 +155,34 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
         read_exact_user_system_graph,
     )
     from tracer.services.clickhouse.graph_dispatch import (
+        GRAPH_WALL_DEADLINE_MS,
         fetch_background_raw_system_metric_graph,
+        resolve_graph_bookmarks,
     )
 
     _reauthorize_exact_observe_project(identity)
+    project_id = str(identity["project_id"])
+    observe_type = str(identity.get("observe_type") or "trace")
+    filters = list(identity.get("filters") or [])
     with _exact_observe_analytics() as analytics:
+        bookmarks, _ = resolve_graph_bookmarks(
+            project_id, filters, observe_type, GRAPH_WALL_DEADLINE_MS
+        )
+        # Never publish a changed set under the queued snapshot's old key.
+        if bookmarks.digest != identity.get("bookmark_digest"):
+            raise ValueError("Span bookmarks changed before graph refresh")
+        filters = bookmarks.expand(filters)
         if namespace == "observe-agent-graph":
             return read_exact_agent_graph(
                 analytics=analytics,
-                project_id=str(identity["project_id"]),
-                filters=list(identity.get("filters") or []),
+                project_id=project_id,
+                filters=filters,
+                observe_type=observe_type,
             )
         common = {
             "analytics": analytics,
-            "project_id": str(identity["project_id"]),
-            "filters": list(identity.get("filters") or []),
+            "project_id": project_id,
+            "filters": filters,
             "interval": str(identity["interval"]),
         }
         if namespace == "observe-system-graph":
@@ -180,7 +193,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return fetch_background_raw_system_metric_graph(
                 **common,
                 metric_id=str(identity.get("metric_id") or ""),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
             )
         if namespace == "observe-all-system-graphs":
             return read_exact_all_system_metrics(**common)
@@ -198,7 +211,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return read_exact_eval_graph(
                 **common,
                 req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
                 all_series=namespace == "observe-eval-chart-series",
                 aggregation_context=str(identity.get("aggregation_context") or "trace"),
             )
@@ -206,7 +219,7 @@ def _observe_payload(namespace: str, identity: dict[str, Any]) -> Any:
             return read_exact_annotation_graph(
                 **common,
                 req_data_config=dict(identity.get("req_data_config") or {}),
-                observe_type=str(identity.get("observe_type") or "trace"),
+                observe_type=observe_type,
                 aggregation_context=str(identity.get("aggregation_context") or "trace"),
             )
         raise ValueError("unsupported exact Observe refresh namespace")
@@ -216,9 +229,14 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
     from accounts.models import Workspace
     from tracer.views.dashboard import DashboardWidgetViewSet
 
-    workspace = Workspace.objects.select_related("organization").get(
-        id=identity["workspace_id"],
-        is_active=True,
+    lookup: dict[str, Any] = {
+        "id": identity["workspace_id"],
+        "is_active": True,
+    }
+    if "organization_id" in identity:
+        lookup["organization_id"] = identity["organization_id"]
+    workspace = Workspace.no_workspace_objects.select_related("organization").get(
+        **lookup
     )
     response = DashboardWidgetViewSet()._execute_ch_query_config(
         dict(identity.get("query_config") or {}),
@@ -293,7 +311,7 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
     from tracer.services.clickhouse.exact_attribute_detail import (
         read_exact_attribute_detail,
     )
-    from tracer.utils.workspace_scope import project_queryset_for_request
+    from tracer.utils.workspace_scope import project_queryset_for_stored_workspace
 
     workspace = Workspace.objects.select_related("organization").get(
         id=identity["workspace_id"],
@@ -301,13 +319,8 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
         is_active=True,
     )
     organization = workspace.organization
-    scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
-    )
     if (
-        not project_queryset_for_request(scope_request)
+        not project_queryset_for_stored_workspace(workspace)
         .filter(id=identity["project_id"])
         .exists()
     ):
@@ -316,23 +329,48 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
         project_id=str(identity["project_id"]),
         attribute_key=str(identity["attribute_key"]),
         horizon_days=int(identity.get("horizon_days") or 365),
+        organization=organization,
     )
 
 
 def _load_exact_payload(namespace: str, identity: dict[str, Any]) -> Any:
     if namespace.startswith("observe-"):
+        from tracer.services.clickhouse.graph_dispatch import (
+            stamp_eval_choice_denominator,
+            stamp_exact_bucket_interval,
+            stamp_exact_window_bounds,
+            stamp_graph_observe_type,
+            stamp_graph_payload_version,
+        )
         from tracer.services.clickhouse.graph_metric_statistic import (
             stamp_snapshot_statistic,
         )
 
-        # The statistic travels in the cached payload. Readers serve a latency
-        # snapshot only when it says "mean", so one an older worker cached
-        # during a rolling deploy (unmarked) is a miss
-        # (graph_metric_statistic.snapshot_names_its_statistic).
-        return stamp_snapshot_statistic(
+        # The statistic, window-bound precision, choice-denominator,
+        # bucket-interval, payload-version and graph-grain markers travel in
+        # the cached payload so snapshots written by an older worker during a
+        # rolling deploy are treated as misses.
+        return stamp_graph_observe_type(
             namespace,
-            identity.get("metric_id"),
-            _observe_payload(namespace, identity),
+            identity.get("observe_type"),
+            stamp_graph_payload_version(
+                namespace,
+                stamp_exact_bucket_interval(
+                    namespace,
+                    identity.get("interval"),
+                    stamp_eval_choice_denominator(
+                        namespace,
+                        stamp_exact_window_bounds(
+                            namespace,
+                            stamp_snapshot_statistic(
+                                namespace,
+                                identity.get("metric_id"),
+                                _observe_payload(namespace, identity),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
     if namespace in DASHBOARD_QUERY_NAMESPACES:
         return _dashboard_payload(identity)
@@ -421,9 +459,11 @@ def refresh_exact_aggregation_snapshot(
         succeeded = published is not None
     except ExactRefreshBusy:
         busy = True
+        delay = record_exact_refresh_busy(namespace, identity)
         logger.info(
             "exact_aggregation_background_refresh_busy",
             namespace=namespace,
+            retry_after_seconds=delay,
         )
     except Exception as exc:
         # Never log identity values, SQL, or database diagnostics at this

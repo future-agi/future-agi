@@ -1,18 +1,23 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
 import {
+  isVolumeRouteMissing,
   requestLogQueryParams,
-  useOldestRequestTime,
   useRequestVolume,
 } from "./hooks/useRequestLogs";
+import { countAxisLabel } from "../analytics/axisLabels";
+import { READ_TIMEOUT_CODE } from "../analytics/analyticsPageError";
 import EventTime from "../components/EventTime";
 import {
+  drawnVolume,
   volumeSeries,
   volumeTitle,
   volumeTitleParts,
@@ -31,11 +36,15 @@ import {
 // rate limit) as their own Refused series, never as errors; under every
 // filter the table has (search included; GET /agentcc/request-logs/volume/
 // applies the list's own filters), so the strip counts the requests the
-// table lists. With no start time the table lists every request, so the
-// strip runs from the oldest request that matches the table to now. A failed
-// read is one quiet line, never a toast next to the table.
+// table lists. With no start time the strip covers the last 24 hours, as its
+// title says: counting a history of tens of millions of requests is too slow
+// for a page load. For the same reason the API refuses a window with too many
+// requests, and the strip shows its reason. A failed read is a notice in the
+// strip, with Try again where that can help, never a toast next to the table.
 
 const CHART_HEIGHT = 88;
+// The smallest part a bar draws, of the tallest bar: 2 to 3 px of the plot.
+const SMALLEST_PART = 0.08;
 
 function LegendItem({ color, label }) {
   return (
@@ -62,24 +71,32 @@ LegendItem.propTypes = {
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
   const { startedAfter, startedBefore } = filters;
-  const oldest = useOldestRequestTime(filters, { enabled: !startedAfter });
-  const waiting = !startedAfter && oldest.isLoading;
-  const none = !startedAfter && !oldest.isLoading && oldest.data === null;
   const range = useMemo(
     () =>
       volumeWindow(
         { startedAfter, startedBefore },
         now == null ? new Date() : new Date(now),
-        oldest.data,
       ),
-    [startedAfter, startedBefore, oldest.data, now],
+    [startedAfter, startedBefore, now],
   );
-  const { data, isLoading, isError, isFetching, dataUpdatedAt } =
-    useRequestVolume(
-      filters,
-      { start: range.start, end: range.end, granularity: range.granularity },
-      { meta: { errorHandled: true }, enabled: !waiting && !none },
-    );
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    isFetching,
+    dataUpdatedAt,
+    refetch,
+  } = useRequestVolume(
+    filters,
+    {
+      start: range.start,
+      end: range.end,
+      granularity: range.granularity,
+      openEnd: range.openEnd,
+    },
+    { meta: { errorHandled: true } },
+  );
 
   // Keep a failed moving-clock read usable, but never retain another filter's
   // data or relabel a previous successful range as the newly requested range.
@@ -98,13 +115,14 @@ export default function RequestVolumeStrip({ filters, now }) {
   const displayed = data ?? retained?.data;
   const displayedRange = data != null ? range : retained?.range || range;
   const volume = useMemo(() => volumeSeries(displayed?.series), [displayed]);
+  const drawn = useMemo(() => drawnVolume(volume, SMALLEST_PART), [volume]);
   const title = volumeTitle(displayedRange, displayed);
   const titleParts = volumeTitleParts(displayedRange, displayed);
   const okColor = theme.palette.info.main;
   const errorColor = theme.palette.error.main;
   const refusedColor = theme.palette.warning.main;
   const hasRefused = volume.refusedTotal > 0;
-  const buckets = volume.ok.length;
+  const wideBars = volume.ok.length <= 60;
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(displayedRange.granularity, displayed);
 
@@ -125,17 +143,14 @@ export default function RequestVolumeStrip({ filters, now }) {
       plotOptions: {
         bar: {
           columnWidth: "70%",
-          borderRadius: buckets <= 60 ? 4 : 0,
+          borderRadius: wideBars ? 4 : 0,
           borderRadiusApplication: "end",
           borderRadiusWhenStacked: "last",
         },
       },
-      // A 2 px gap in the surface colour between stacked segments.
-      stroke: {
-        show: true,
-        width: 2,
-        colors: [theme.palette.background.paper],
-      },
+      // No gap between the parts of a bar: it is drawn over them, and hides a
+      // part that is no higher than the gap.
+      stroke: { show: false, width: 0 },
       dataLabels: { enabled: false },
       legend: { show: false },
       grid: {
@@ -153,8 +168,11 @@ export default function RequestVolumeStrip({ filters, now }) {
         min: 0,
         tickAmount: 2,
         labels: {
-          formatter: (v) => Math.round(v).toLocaleString(),
-          style: { colors: [theme.palette.text.secondary], fontSize: "11px" },
+          formatter: (v) => countAxisLabel(v),
+          style: {
+            colors: [theme.palette.text.secondary],
+            fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
+          },
         },
       },
       tooltip: {
@@ -162,25 +180,54 @@ export default function RequestVolumeStrip({ filters, now }) {
         shared: true,
         intersect: false,
         x: localTimeTooltip({ day, utc }),
+        // The counts, not the heights the bars are drawn with. The chart also
+        // asks for points it does not have (index -1 as the pointer leaves).
+        y: {
+          formatter: (_, { seriesIndex, dataPointIndex, w } = {}) =>
+            Number(
+              w?.config?.series?.[seriesIndex]?.data?.[dataPointIndex]?.count ??
+                0,
+            ).toLocaleString(),
+        },
       },
     }),
-    [theme, okColor, errorColor, refusedColor, hasRefused, buckets, day, utc],
+    [theme, okColor, errorColor, refusedColor, hasRefused, wideBars, day, utc],
   );
 
+  const retryButton = (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      onClick={() => refetch?.()}
+    >
+      Try again
+    </Button>
+  );
+
+  // The API refuses a window with too many bars or too many requests, and would
+  // refuse it again.
+  const refused = (reason) =>
+    error?.statusCode === 400 && reason.test(error.message);
+  const windowTooLong = refused(/choose a shorter window/i);
+  const tooManyRequests = refused(/too many for the chart/i);
+  let failedText = "Request volume could not be loaded.";
+  if (windowTooLong)
+    failedText =
+      "This time range is too long for the chart. Choose a shorter one.";
+  else if (tooManyRequests || error?.code === READ_TIMEOUT_CODE)
+    failedText = error.message;
   let body;
-  if (none) {
-    body = (
-      <Typography typography="s2" color="text.secondary">
-        No requests in this window.
-      </Typography>
-    );
-  } else if ((waiting || isLoading) && !displayed) {
+  if (isLoading && !displayed) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
-  } else if ((isError || oldest.isError) && !displayed) {
+  } else if (isError && !displayed) {
     body = (
-      <Typography typography="s2" color="text.secondary">
-        Request volume could not be loaded.
-      </Typography>
+      <Alert
+        severity="error"
+        action={windowTooLong || tooManyRequests ? null : retryButton}
+      >
+        {failedText}
+      </Alert>
     );
   } else if (volume.requests === 0) {
     body = (
@@ -199,13 +246,17 @@ export default function RequestVolumeStrip({ filters, now }) {
           height={CHART_HEIGHT}
           options={options}
           series={[
-            { name: "OK", data: volume.ok },
-            { name: "Errors", data: volume.errors },
-            ...(hasRefused ? [{ name: "Refused", data: volume.refused }] : []),
+            { name: "OK", data: drawn.ok },
+            { name: "Errors", data: drawn.errors },
+            ...(hasRefused ? [{ name: "Refused", data: drawn.refused }] : []),
           ]}
         />
       </Box>
     );
+  }
+
+  if (isError && isVolumeRouteMissing(error) && !displayed) {
+    return null;
   }
 
   return (
@@ -233,11 +284,16 @@ export default function RequestVolumeStrip({ filters, now }) {
       >
         <Typography typography="s2" color="text.primary">
           {titleParts.text}
-          {titleParts.from && <EventTime value={titleParts.from} />}
+          {titleParts.from && (
+            <EventTime
+              value={titleParts.from}
+              showDate={Boolean(titleParts.to)}
+            />
+          )}
           {titleParts.to && (
             <>
               {" to "}
-              <EventTime value={titleParts.to} />
+              <EventTime value={titleParts.to} showDate />
             </>
           )}
           {utc && (
@@ -256,19 +312,13 @@ export default function RequestVolumeStrip({ filters, now }) {
           {hasRefused && <LegendItem color={refusedColor} label="Refused" />}
         </Box>
       </Box>
-      {isFetching && (
-        <Typography role="status" typography="s2" color="text.secondary">
-          Updating request volume…
-          {displayed
-            ? " Showing the last successful window until this read completes."
-            : ""}
-        </Typography>
-      )}
-      {(isError || oldest.isError) && displayed && (
-        <Typography role="status" typography="s2" color="warning.dark">
+      {/* The table reports only the logs read, so a failed volume refresh
+          says here that the chart shows the last successful load. */}
+      {isError && displayed && (
+        <Alert severity="warning" action={retryButton} sx={{ mt: 0.5 }}>
           Request volume could not be refreshed. Showing stale data from the
           last successful load.
-        </Typography>
+        </Alert>
       )}
       <Box sx={{ mt: 0.5 }}>{body}</Box>
     </Box>

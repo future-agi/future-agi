@@ -1,8 +1,8 @@
 // What the picker's version choice does on each host: the dataset,
-// experiment and optimization hosts save a pick and run it; the task,
-// simulation and workbench hosts run the default version, so the choice shows
-// that version only. An experiment's new binding offers no choice while the
-// new experiment pages are off.
+// experiment, optimization, simulation and task hosts save a pick and run it;
+// the workbench runs the evaluation's current settings, so there no version
+// can be chosen. An experiment's new binding offers no choice while the new
+// experiment pages are off.
 import { afterEach, describe, expect, it } from "vitest";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import {
@@ -22,6 +22,7 @@ describe("what the version choice does on each picker host", () => {
       task: "pick",
       simulation: "pick",
       "create-simulate": "pick",
+      "agent-playground": "pick",
       workbench: "default only",
     });
   });
@@ -33,6 +34,7 @@ describe("what the version choice does on each picker host", () => {
     ["simulation", "pick"],
     ["create-simulate", "pick"],
     ["run-optimization", "pick"],
+    ["agent-playground", "pick"],
     ["workbench", "default only"],
     ["composite", null],
     ["custom", null],
@@ -40,6 +42,13 @@ describe("what the version choice does on each picker host", () => {
   ])("%s: %s", (source, choice) => {
     expect(versionChoiceFor(source)).toBe(choice);
     expect(versionChoiceFor(source, { editingBinding: true })).toBe(choice);
+  });
+
+  it("offers no version of a composite evaluation on a task, which runs its children's versions", () => {
+    expect(versionChoiceFor("task", { isComposite: true })).toBe(
+      "default only",
+    );
+    expect(versionChoiceFor("dataset", { isComposite: true })).toBe("pick");
   });
 
   it("says why a version cannot be changed", () => {

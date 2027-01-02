@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +23,7 @@ from simulate.services.harness_evals import (
     AGENT_KIND_CHAT,
     AGENT_KIND_VOICE,
     EVAL_RUN_CREDITS,
+    JUDGED_EVAL_RUN_CREDITS,
     MOST_SELECTED_EVALS,
     EvalSelectionRefused,
     UnknownEvalSelection,
@@ -88,6 +94,8 @@ VOICE_OFFER = [
     "persona_consistency",
     "system_prompt_leakage",
     "unclear_audio_handling",
+    # Payment agent policy judge (eval_id 231), tagged Agents.
+    "payment_agent_policy",
 ]
 VOICE_OFFER.sort()
 # unclear_audio_handling takes call audio only and is tagged Audio alone, so a
@@ -228,8 +236,8 @@ def test_offer_matches_the_catalog(seeded_evals, organization, workspace):
     chat = [entry["name"] for entry in offered_evals(organization, workspace, "text")]
     assert voice == VOICE_OFFER, sorted(set(voice) ^ set(VOICE_OFFER))
     assert chat == CHAT_OFFER, sorted(set(chat) ^ set(CHAT_OFFER))
-    assert len(voice) == 32
-    assert len(chat) == 31
+    assert len(voice) == 33
+    assert len(chat) == 32
 
 
 @pytest.mark.django_db
@@ -312,6 +320,66 @@ def test_only_definitions_that_set_the_flag_are_offered(monkeypatch):
     )
     assert harness_evals.offerable_eval_names() == frozenset({"offered"})
     harness_evals._offerable_eval_names_cache = None
+
+
+def _offers_read_together(callers=20):
+    """What `callers` threads get when they all ask for the offer at once."""
+    start = threading.Barrier(callers)
+
+    def _read(_caller):
+        start.wait(timeout=10)
+        return offerable_eval_names()
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        return list(pool.map(_read, range(callers)))
+
+
+def test_concurrent_first_reads_load_the_definitions_once(monkeypatch):
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    reads = []
+
+    def _slow_read():
+        reads.append(threading.get_ident())
+        # Long enough for every other caller to find the cache still empty.
+        time.sleep(0.2)
+        return [{"name": "offered", "offered_in_environments": True}]
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(seed_system_evals, "load_yaml_evals", _slow_read)
+    offers = _offers_read_together()
+    assert len(reads) == 1
+    assert offers[0] == frozenset({"offered"})
+    assert all(offer is offers[0] for offer in offers)
+
+
+@pytest.mark.parametrize("first_read", ["unreadable", "empty"])
+def test_a_waiting_caller_retries_a_failed_first_read(monkeypatch, first_read):
+    """Only the caller whose own read failed gets the empty answer; the next
+    one reads again, and the rest share what it found."""
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    reads = []
+
+    def _fails_once():
+        reads.append(threading.get_ident())
+        # Every read is slow: without the lock, all callers would read at once
+        # instead of waiting for the failed read and then for the retry.
+        time.sleep(0.2)
+        if len(reads) > 1:
+            return [{"name": "offered", "offered_in_environments": True}]
+        if first_read == "unreadable":
+            raise OSError("gone")
+        return []
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(seed_system_evals, "load_yaml_evals", _fails_once)
+    offers = _offers_read_together()
+    assert len(reads) == 2
+    assert offers.count(frozenset()) == 1
+    assert offers.count(frozenset({"offered"})) == len(offers) - 1
 
 
 def test_offered_templates_sorts_even_when_the_queryset_does_not(monkeypatch):
@@ -715,7 +783,7 @@ def test_entry_shape(organization, workspace):
         "required_keys": ["agent_prompt", "conversation"],
         "agent_type": "voice",
         "modality": "voice",
-        "credits_per_run": EVAL_RUN_CREDITS,
+        "credits_per_run": JUDGED_EVAL_RUN_CREDITS,
         "charges_judge_tokens": True,
         "inputs": [
             {
@@ -763,9 +831,9 @@ def test_a_custom_entry_reports_its_source_and_kind(organization, workspace):
 
 @pytest.mark.django_db
 def test_cost_fields_follow_the_eval_type(organization, workspace):
-    """Nothing is free. Every eval costs `EVAL_RUN_CREDITS`; only a judged
-    eval — `eval_type` `llm` or `agent` — additionally charges judge tokens,
-    derived from `eval_type`, no new field for it."""
+    """Nothing is free. A code eval costs `EVAL_RUN_CREDITS`; a judged eval —
+    `eval_type` `llm` or `agent` — costs `JUDGED_EVAL_RUN_CREDITS` and charges
+    judge tokens, derived from `eval_type`, no new field for it."""
     _template(
         "my_code_eval",
         ["conversation"],
@@ -782,10 +850,19 @@ def test_cost_fields_follow_the_eval_type(organization, workspace):
     }
     assert cost == {
         "my_code_eval": (EVAL_RUN_CREDITS, False),
-        "conversation_coherence": (EVAL_RUN_CREDITS, True),
+        "conversation_coherence": (JUDGED_EVAL_RUN_CREDITS, True),
     }
     for entry in offered_evals(organization, workspace, "voice"):
         assert "metered" not in entry
+
+
+def test_the_price_of_an_eval_run_is_the_billing_catalogs():
+    """In $1 credits, as the page's other credits: 1,000 code evals are $0.50."""
+    pricing_v2 = pytest.importorskip("ee.cloud.billing.pricing_v2")
+    rates = pricing_v2.load_catalog().usage_rates
+    judged = next(usd for _up_to, usd in rates["eval_judge_runs"].tiers if usd)
+    assert float(rates["eval_code_checks"].usd) == EVAL_RUN_CREDITS == 0.0005
+    assert float(judged) == JUDGED_EVAL_RUN_CREDITS == 0.001
 
 
 @pytest.mark.django_db
@@ -1946,7 +2023,10 @@ def test_the_tool_switch_does_not_regrade_a_harness_result_column(
     )
     # [] -- not None -- is what stops the dispatch from widening to "every
     # config on the run test".
-    task.apply_async.assert_called_once_with(args=(str(call.id), []))
+    task.apply_async.assert_called_once_with(
+        args=(str(call.id), []),
+        kwargs={"expected_reset": ""},
+    )
 
     # The harness's own verdict on that column is untouched: the mocked task
     # never ran, so nothing re-graded or overwrote it.
@@ -2602,3 +2682,129 @@ def test_an_audio_pick_on_traces_is_dropped_with_a_warning(organization, workspa
         run_test, picks, "voice", artifact_level="traces-and-recordings"
     )
     assert [name for name, _template_row, _mapping in kept] == picks
+
+
+def _evals_sha256(evals: list[dict[str, object]]) -> str:
+    """Canonical SHA-256 of ``available_evals``, matching seed_contract.record_for."""
+    canonical = json.dumps(
+        evals, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "artifact_level",
+    ["traces", "metadata-only", "traces-and-recordings", "full", None],
+)
+def test_seeded_build_catalogue_matches_reading_evals_sha256_across_artifact_levels(
+    organization, workspace, artifact_level
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    job = SimpleNamespace(
+        id="job-1",
+        organization=organization,
+        workspace=workspace,
+        stage_outputs=[],
+        artifact_level=artifact_level,
+    )
+
+    reading_evals = _offered_evals(runtime)
+    seeded_evals = _offered_eval_catalogue(job, seeded=True)
+
+    assert seeded_evals == reading_evals
+    assert _evals_sha256(seeded_evals) == _evals_sha256(reading_evals)
+    assert {"audio_quality", "conversation_coherence"} <= {
+        entry["name"] for entry in seeded_evals
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("artifact_level", "keeps_recording"),
+    [
+        ("traces", False),
+        ("metadata-only", False),
+        ("traces-and-recordings", True),
+        ("full", True),
+        (None, True),
+    ],
+)
+def test_unseeded_build_catalogue_filters_recording_evals_by_artifact_level(
+    organization, workspace, artifact_level, keeps_recording
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    job = SimpleNamespace(
+        id="job-1",
+        organization=organization,
+        workspace=workspace,
+        stage_outputs=[],
+        artifact_level=artifact_level,
+    )
+
+    reading_evals = _offered_evals(runtime)
+    unseeded_evals = _offered_eval_catalogue(job, seeded=False)
+    names = {entry["name"] for entry in unseeded_evals}
+
+    assert "conversation_coherence" in names
+    assert ("audio_quality" in names) is keeps_recording
+    if keeps_recording:
+        assert _evals_sha256(unseeded_evals) == _evals_sha256(reading_evals)
+    else:
+        assert _evals_sha256(unseeded_evals) != _evals_sha256(reading_evals)
+
+
+@pytest.mark.django_db
+def test_prepare_dispatch_payload_seeded_traces_matches_reading_evals_sha256(
+    organization, workspace
+):
+    from simulate.services.agent_reading_sandbox import _offered_evals
+    from simulate.services.hosted_harness_gateway import prepare_dispatch_payload
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+    payload = _payload(
+        artifacts={
+            "level": "traces",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1024,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="seeded-traces-evals-sha256",
+        workspace=workspace,
+    )
+    runtime = SimpleNamespace(
+        organization=organization, workspace=workspace, agent_version_id="ver-1"
+    )
+    seeded_payload = {
+        **job.payload,
+        "metadata": {**(job.payload.get("metadata") or {}), "seeded_contract": True},
+    }
+
+    reading_evals = _offered_evals(runtime)
+    seeded_dispatch = prepare_dispatch_payload(seeded_payload, {}, job=job)
+    unseeded_dispatch = prepare_dispatch_payload(job.payload, {}, job=job)
+
+    seeded_available = seeded_dispatch["metadata"]["available_evals"]
+    unseeded_available = unseeded_dispatch["metadata"]["available_evals"]
+    assert seeded_available == reading_evals
+    assert _evals_sha256(seeded_available) == _evals_sha256(reading_evals)
+    assert "audio_quality" not in {entry["name"] for entry in unseeded_available}

@@ -21,18 +21,27 @@ from django.utils import timezone
 from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
+from tracer.models.export_schedule import ExportSchedule
 from tracer.models.insights import InsightConfig, InsightRun
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
+from tracer.models.observability_provider import ObservabilityProvider
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.observe_media import ObserveMedia
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.models.trace_investigation import (
+    TraceInvestigationJob,
+    TraceInvestigationJobState,
+)
+from tracer.models.trace_scan import TraceScanConfig
 from tracer.models.trace_session import TraceSession
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.utils.media_offload import soft_delete_media
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 
 logger = structlog.get_logger(__name__)
@@ -40,6 +49,19 @@ logger = structlog.get_logger(__name__)
 # Cross-language wire contract. Must match `projectInvalidateChannel` in
 # fi-collector/pkg/auth/auth.go.
 FI_PROJECT_INVALIDATE_CHANNEL = "fi:project:invalidate"
+
+
+class ProjectManagedByEnvironmentError(Exception):
+    """Raised when a project is linked as the production project of an
+    environment-owned agent and cannot be deleted directly."""
+
+    code = "managed_by_environment"
+    default_message = (
+        "An environment manages an agent linked to this project; change it from there"
+    )
+
+    def __init__(self, message: str | None = None) -> None:
+        super().__init__(message or self.default_message)
 
 
 def publish_project_invalidation(
@@ -105,6 +127,21 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
         )
+        if deleted_ids:
+            linked_agent_ids = list(
+                AgentDefinition.no_workspace_objects.filter(
+                    production_project_id__in=deleted_ids,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            if linked_agent_ids:
+                from simulate.models import HarnessAgentVersionRuntime
+
+                if HarnessAgentVersionRuntime._base_manager.filter(
+                    agent_definition_id__in=linked_agent_ids,
+                    agent_payload__definition_owner="environment",
+                ).exists():
+                    raise ProjectManagedByEnvironmentError()
         list(
             InsightConfig._base_manager.filter(project__in=projects)
             .order_by("pk")
@@ -136,6 +173,14 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
                 deleted=True, deleted_at=now
             )
         Trace.objects.filter(project__in=projects).update(deleted=True, deleted_at=now)
+        from tracer.services.attachments.retention import (
+            fence_projects,
+            run_deletion_hook,
+        )
+
+        # Deny attachment reads now; the lifecycle sweep then tombstones the
+        # project's occurrences and the erase drain removes the bytes.
+        run_deletion_hook(fence_projects, project_ids=project_ids)
         ObservationSpan.objects.filter(project__in=projects).update(
             deleted=True, deleted_at=now
         )
@@ -151,11 +196,29 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             EvalLogger.objects.filter(custom_eval_config__in=eval_configs)
         )
         eval_configs.update(deleted=True, deleted_at=now)
+        ExportSchedule.objects.filter(project__in=projects, enabled=True).update(
+            enabled=False, updated_at=now
+        )
+        TraceScanConfig.no_workspace_objects.filter(
+            project__in=projects, enabled=True
+        ).update(enabled=False, updated_at=now)
+        TraceInvestigationJob.no_workspace_objects.filter(
+            project__in=projects, state=TraceInvestigationJobState.WAITING
+        ).update(state=TraceInvestigationJobState.CANCELLED, updated_at=now)
+        soft_delete_media(
+            ObserveMedia.no_workspace_objects.filter(project__in=projects), now
+        )
         projects.update(deleted=True, deleted_at=now)
         if deleted_ids:
             AgentDefinition.no_workspace_objects.filter(
                 production_project_id__in=deleted_ids
             ).update(production_project=None, updated_at=now)
+            # A provider left on would import by project name and so create the
+            # project again. Lock order Project -> AgentDefinition -> ObservabilityProvider,
+            # matching the observability switch and agent-link paths to prevent deadlocks.
+            ObservabilityProvider.no_workspace_objects.filter(
+                project_id__in=deleted_ids, enabled=True
+            ).update(enabled=False, updated_at=now)
 
     if invalidation_groups:
         batches = [
@@ -243,7 +306,47 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
     )
     from functools import partial
 
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicCentroid,
+        TopicConfig,
+        TopicHourCount,
+        TopicHourCountState,
+        TopicHourMark,
+        TopicMapLayout,
+        TopicMapPoint,
+        TopicReadingVerdict,
+        TopicReviewItem,
+        TopicSessionFact,
+    )
     from tracer.services.analysis_retention import _forget_evidence
+
+    TopicConfig._base_manager.filter(project__in=projects).update(
+        enabled=False, status="off", deleted=True, deleted_at=now, updated_at=now
+    )
+    Topic._base_manager.filter(project__in=projects).update(
+        deleted=True, deleted_at=now, updated_at=now
+    )
+    TopicReviewItem._base_manager.filter(project__in=projects).update(
+        quotes=[], deleted=True, deleted_at=now, updated_at=now
+    )
+    # Derived data has no value once its project is retired. Remove the
+    # vectors, text extracts and map points, including previously hidden rows.
+    # The hour counts go with them: their state row first, which a recount of
+    # the project holds, and the hours these deletes mark last.
+    for model in (
+        TopicHourCountState,
+        TopicMapPoint,
+        TopicMapLayout,
+        TopicAssignment,
+        TopicCentroid,
+        TopicReadingVerdict,
+        TopicSessionFact,
+        TopicHourCount,
+        TopicHourMark,
+    ):
+        model._base_manager.filter(project__in=projects).delete()
 
     for run_id in runs.values_list("pk", flat=True).iterator(chunk_size=200):
         transaction.on_commit(partial(_forget_evidence, str(run_id)))

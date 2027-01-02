@@ -15,6 +15,10 @@ import ToolCallDrawer from "./ToolCallDrawer";
 
 const state = vi.hoisted(() => ({ status: {}, get: vi.fn() }));
 vi.mock("src/hooks/use-responsive", () => ({ useResponsive: () => false })); // this file resets mocks, which clears the matchMedia stub the hook reads
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", async (original) => {
   const actual = await original();
   return { ...actual, default: { ...actual.default, get: state.get } };
@@ -132,7 +136,7 @@ describe.each(surfaces)("%s explorer switch", (name, element) => {
       await act(async () => {});
       expect(callRequests()).toEqual([]);
       expect(screen.queryByText("Recent tool calls")).toBeNull();
-      expect(screen.queryByText("Tool calls, last 24 h")).toBeNull();
+      expect(screen.queryByText(/tool calls, last 24 h/i)).toBeNull();
       expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
       expect(screen.queryByText(/stored-detail/)).toBeNull();
     },
@@ -163,7 +167,7 @@ describe.each(surfaces)("%s explorer switch", (name, element) => {
     await act(async () => {});
     expect(callRequests()).toHaveLength(count);
     expect(screen.queryByText("Recent tool calls")).toBeNull();
-    expect(screen.queryByText("Tool calls, last 24 h")).toBeNull();
+    expect(screen.queryByText(/tool calls, last 24 h/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
     expect(screen.queryByText(/stored-detail/)).toBeNull();
   });

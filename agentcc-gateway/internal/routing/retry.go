@@ -71,8 +71,15 @@ func IsGatewayToolRefusal(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
 }
 
+// LacksTool reports a refusal that holds for the one provider that was asked
+// (models.ErrProviderLacksTool): the next model or target is tried.
+func LacksTool(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.LacksTool()
+}
+
 func (r *Retryer) ShouldRetry(err error) bool {
-	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || IsGatewayToolRefusal(err) {
+	if err == nil || DispatchRejection(err) != nil || IsHopSkipped(err) || models.IsProviderBusy(err) || models.IsGatewayRateLimit(err) || IsGatewayToolRefusal(err) {
 		return false
 	}
 
@@ -102,22 +109,17 @@ func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry fu
 		}
 		return err
 	}
-	overrides, _ := RetryOverridesFromContext(ctx)
-	if overrides.Disabled {
+	plan, retries := r.planIn(ctx)
+	if !retries {
 		return 0, try(0)
 	}
-	if !r.IsEnabled() {
-		if !overrides.AllowEnable || overrides.MaxAttempts == 1 {
-			return 0, try(0)
-		}
-		r = requestConfigRetryer(overrides)
-	}
-
-	plan := r.planFor(overrides)
 	var lastErr error
 	for attempt := 0; attempt <= plan.retries; attempt++ {
 		if attempt > 0 {
 			delay := plan.delayFor(attempt-1, lastErr)
+			if movesOn(ctx, lastErr) {
+				delay = plan.delay(attempt - 1)
+			}
 			if delay > 0 {
 				timer := time.NewTimer(delay)
 				select {
@@ -149,6 +151,61 @@ func (r *Retryer) ExecuteObserved(ctx context.Context, fn func() error, onTry fu
 	}
 
 	return plan.retries, lastErr
+}
+
+// planIn is the plan of a call in ctx, whose retry headers tighten r's; retries is
+// false when the call gets one try.
+func (r *Retryer) planIn(ctx context.Context) (plan retryPlan, retries bool) {
+	overrides, _ := RetryOverridesFromContext(ctx)
+	if overrides.Disabled {
+		return retryPlan{}, false
+	}
+	if !r.IsEnabled() {
+		if !overrides.AllowEnable || overrides.MaxAttempts == 1 {
+			return retryPlan{}, false
+		}
+		r = requestConfigRetryer(overrides)
+	}
+	return r.planFor(overrides), true
+}
+
+type nextTryKey struct{}
+
+// TryContext is ctx for try n (0 for the first) of a call that r executes in ctx. It
+// says which errors another try follows (TryFollows).
+func (r *Retryer) TryContext(ctx context.Context, n int) context.Context {
+	again := func(error) bool { return false }
+	if plan, retries := r.planIn(ctx); retries && n < plan.retries {
+		again = plan.shouldRetry
+	}
+	return context.WithValue(ctx, nextTryKey{}, again)
+}
+
+// TryFollows reports whether err, which ended the try that ctx is for, is followed by
+// another one.
+func TryFollows(ctx context.Context, err error) bool {
+	again, _ := ctx.Value(nextTryKey{}).(func(error) bool)
+	return again != nil && again(err)
+}
+
+type moveOnKey struct{}
+
+// WithMoveOn is ctx for a run whose retries do not wait as long as a refusing
+// provider asks (Retry-After) when something else can take the request after them:
+// they keep to their own schedule, and the request moves on. after says of an error
+// whether that is so beside the targets a Failover still has, which it knows itself.
+func WithMoveOn(ctx context.Context, after func(error) bool) context.Context {
+	return context.WithValue(ctx, moveOnKey{}, after)
+}
+
+func moveOn(ctx context.Context) func(error) bool {
+	after, _ := ctx.Value(moveOnKey{}).(func(error) bool)
+	return after
+}
+
+func movesOn(ctx context.Context, err error) bool {
+	after := moveOn(ctx)
+	return after != nil && after(err)
 }
 
 // retryAfterDelay extracts a bounded wait duration from an APIError's

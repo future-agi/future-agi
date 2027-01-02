@@ -13,6 +13,7 @@ from simulate.models import (
     TrialItemResult,
 )
 from simulate.utils.llm import get_api_key_for_model
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 # Optional keys accepted by all optimizer types
 COMMON_OPTIONAL_CONFIG_KEYS = {"task_description"}
@@ -31,6 +32,45 @@ OPTIMISER_REQUIRED_CONFIG_KEYS = {
     "metaprompt": ["task_description", "num_rounds"],
     "promptwizard": ["mutate_rounds", "refine_iterations", "beam_size"],
 }
+
+
+def _validate_optimiser_limits(optimiser_type, configuration):
+    """Refuse numeric settings, or a run, outside the shared optimiser limits."""
+    try:
+        count_optimiser_trials(optimiser_type or "", configuration)
+    except OptimiserSettingsError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
+
+def _validate_optimiser_configuration(value, optimiser_type):
+    """Validate an optimiser configuration dict against the rules for ``optimiser_type``."""
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("This field must be a valid JSON object.")
+
+    required_keys = OPTIMISER_REQUIRED_CONFIG_KEYS.get(optimiser_type)
+    if required_keys:
+        required_keys_set = set(required_keys)
+        provided_keys_set = set(value.keys())
+
+        missing_keys = sorted(required_keys_set - provided_keys_set)
+        if missing_keys:
+            raise serializers.ValidationError(
+                f"Missing required keys for optimizer '{optimiser_type}': "
+                f"{', '.join(missing_keys)}"
+            )
+
+        extra_keys = sorted(
+            provided_keys_set - required_keys_set - COMMON_OPTIONAL_CONFIG_KEYS
+        )
+        if extra_keys:
+            raise serializers.ValidationError(
+                f"Unexpected keys provided for optimizer '{optimiser_type}': "
+                f"{', '.join(extra_keys)}"
+            )
+
+        _validate_optimiser_limits(optimiser_type, value)
+
+    return value
 
 
 class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
@@ -88,35 +128,9 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_configuration(self, value):
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("This field must be a valid JSON object.")
-
-        optimiser_type = self.initial_data.get("optimiser_type")
-        required_keys = OPTIMISER_REQUIRED_CONFIG_KEYS.get(optimiser_type)
-
-        if required_keys:
-            required_keys_set = set(required_keys)
-            provided_keys_set = set(value.keys())
-
-            # Check for missing keys
-            missing_keys = required_keys_set - provided_keys_set
-            if missing_keys:
-                raise serializers.ValidationError(
-                    f"Missing required keys for optimizer '{optimiser_type}': "
-                    f"{', '.join(missing_keys)}"
-                )
-
-            # Check for extra keys
-            extra_keys = (
-                provided_keys_set - required_keys_set - COMMON_OPTIONAL_CONFIG_KEYS
-            )
-            if extra_keys:
-                raise serializers.ValidationError(
-                    f"Unexpected keys provided for optimizer '{optimiser_type}': "
-                    f"{', '.join(extra_keys)}"
-                )
-
-        return value
+        return _validate_optimiser_configuration(
+            value, self.initial_data.get("optimiser_type")
+        )
 
     def create(self, validated_data):
         test_execution = self._test_execution_queryset().get(
@@ -129,9 +143,13 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
                 "The provided TestExecution does not have an associated AgentOptimiser."
             )
 
+        from simulate.selectors.debug_failures import calls_replaced_since
+
         agent_optimiser_run = agent_optimiser.latest_run
 
-        if not agent_optimiser_run:
+        if not agent_optimiser_run or calls_replaced_since(
+            test_execution.pk, agent_optimiser_run.created_at
+        ):
             raise serializers.ValidationError(
                 "No AgentOptimiserRun found for the associated AgentOptimiser."
             )
@@ -178,6 +196,26 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "status",
             "result",
         )
+
+    def validate(self, attrs):
+        existing_type = getattr(self.instance, "optimiser_type", None)
+        existing_config = getattr(self.instance, "configuration", None)
+        optimiser_type = attrs.get("optimiser_type", existing_type)
+        configuration = attrs.get("configuration", existing_config)
+        settings_sent = "optimiser_type" in attrs or "configuration" in attrs
+        settings = (optimiser_type, configuration)
+        stored = (existing_type, existing_config)
+        try:
+            if settings_sent and (self.instance is None or settings != stored):
+                _validate_optimiser_configuration(configuration, optimiser_type)
+            # Checked on every update, so stored settings outside the limits are
+            # refused even when the request leaves them as they are.
+            _validate_optimiser_limits(
+                optimiser_type, {} if configuration is None else configuration
+            )
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"configuration": exc.detail}) from exc
+        return attrs
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):

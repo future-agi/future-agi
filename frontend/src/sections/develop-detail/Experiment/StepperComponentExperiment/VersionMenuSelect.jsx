@@ -21,6 +21,9 @@ const VersionMenuSelect = ({
   onChange,
   isPending,
   placeholder,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
 }) => {
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -48,7 +51,7 @@ const VersionMenuSelect = ({
         }}
       >
         <Typography
-          sx={{ fontSize: 12, fontWeight: 500, lineHeight: 1 }}
+          sx={{ fontSize: 11, fontWeight: 500, lineHeight: 1 }}
           noWrap
         >
           {selected?.label ?? placeholder}
@@ -58,7 +61,7 @@ const VersionMenuSelect = ({
         ) : (
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary" }}
           />
         )}
@@ -124,6 +127,18 @@ const VersionMenuSelect = ({
               ) : null}
             </MenuItem>
           ))}
+          {hasMore ? (
+            <MenuItem
+              dense
+              disabled={loadingMore}
+              onClick={() => onLoadMore?.()}
+              sx={{ px: 1.5, py: 0.5 }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {loadingMore ? "Loading versions…" : "Load more versions"}
+              </Typography>
+            </MenuItem>
+          ) : null}
         </Box>
       </Popover>
     </>
@@ -145,6 +160,9 @@ VersionMenuSelect.propTypes = {
   onChange: PropTypes.func.isRequired,
   isPending: PropTypes.bool,
   placeholder: PropTypes.string,
+  hasMore: PropTypes.bool,
+  loadingMore: PropTypes.bool,
+  onLoadMore: PropTypes.func,
 };
 
 export default VersionMenuSelect;

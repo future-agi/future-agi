@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "forma-benefits"
-version: "1.0.0"
+version: "1.0.1"
 name: "Forma"
 description: "Administer global employee LSA stipends, benefit wallets, and claim approvals in Forma."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.joinforma.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.joinforma.com/"

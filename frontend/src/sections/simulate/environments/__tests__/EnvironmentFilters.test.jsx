@@ -4,16 +4,24 @@ import { render } from "src/utils/test-utils";
 import { EMPTY_ENV_FILTERS } from "src/api/simulate-environments/environmentListParams";
 import { NOT_PROVIDED } from "../myEnvironments.constants";
 
+const agentReads = vi.hoisted(() => []);
+const agentRead = vi.hoisted(() => ({ current: null }));
+
 vi.mock("src/api/agents/connectedAgents", () => ({
-  useConnectedAgents: () => ({
-    data: {
-      items: [
-        { id: "a1", name: "Billing" },
-        { id: "a2", name: "Returns" },
-      ],
-      total: 2,
-    },
-  }),
+  useConnectedAgents: (...args) => {
+    agentReads.push(args);
+    return (
+      agentRead.current || {
+        data: {
+          items: [
+            { id: "a1", name: "Billing" },
+            { id: "a2", name: "Returns" },
+          ],
+          total: 2,
+        },
+      }
+    );
+  },
 }));
 
 const { default: EnvironmentFilters } = await import(
@@ -48,7 +56,7 @@ describe("EnvironmentFilters", () => {
   it("shows search, status, agent type and agent, none disabled", () => {
     renderBar();
     const search = screen.getByPlaceholderText(
-      "Search by environment name, repository or exact ID",
+      "Search by environment or agent name, repository or exact ID",
     );
     expect(search).not.toBeDisabled();
     for (const name of ["Status", "Agent type", "Agent"]) {
@@ -187,6 +195,61 @@ describe("EnvironmentFilters", () => {
     );
   });
 
+  it("asks for the agent names only once the Agent menu opens", () => {
+    agentReads.length = 0;
+    renderBar();
+    const [params, options] = agentReads.at(-1);
+    expect(params).toEqual({ page: 0, pageSize: 100, optionsOnly: true });
+    expect(options).toEqual({ enabled: false, staleTime: 5 * 60 * 1000 });
+
+    openMenu("Agent");
+    expect(agentReads.at(-1)[1].enabled).toBe(true);
+  });
+
+  it("asks for the agent names at once for an agent from the URL", () => {
+    agentReads.length = 0;
+    renderBar({ value: { ...EMPTY_ENV_FILTERS, agentId: "a2" } });
+    expect(agentReads.at(-1)[1].enabled).toBe(true);
+    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveTextContent(
+      "Returns",
+    );
+  });
+
+  describe("while the agent names are missing", () => {
+    afterEach(() => {
+      agentRead.current = null;
+    });
+
+    it("says the agents are loading", () => {
+      agentRead.current = { isLoading: true, isError: false };
+      renderBar();
+      openMenu("Agent");
+      expect(option("Loading agents")).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("says the agents couldn't load and asks again when reopened", () => {
+      const refetch = vi.fn();
+      agentRead.current = { isLoading: false, isError: true, refetch };
+      renderBar();
+      openMenu("Agent");
+      expect(option("Couldn't load agents")).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+      expect(refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows neither line once the agents are there", () => {
+      renderBar();
+      openMenu("Agent");
+      expect(
+        within(screen.getByRole("listbox"))
+          .getAllByRole("option")
+          .map((item) => item.textContent),
+      ).toEqual(["All agents", "Billing", "Returns"]);
+    });
+  });
+
   it("doesn't offer Clear for a search of only spaces", () => {
     renderBar({ value: { ...EMPTY_ENV_FILTERS, search: "   " } });
     expect(screen.queryByRole("button", { name: /^Clear/ })).toBeNull();
@@ -199,7 +262,7 @@ describe("EnvironmentFilters", () => {
     it("sends the search once typing stops, not per keystroke", () => {
       const onChange = renderBar();
       const input = screen.getByPlaceholderText(
-        "Search by environment name, repository or exact ID",
+        "Search by environment or agent name, repository or exact ID",
       );
       for (const text of ["r", "re", "ref", "refund"]) {
         fireEvent.change(input, { target: { value: text } });
@@ -218,7 +281,7 @@ describe("EnvironmentFilters", () => {
         value: { ...EMPTY_ENV_FILTERS, status: "failed" },
       });
       const input = screen.getByPlaceholderText(
-        "Search by environment name, repository or exact ID",
+        "Search by environment or agent name, repository or exact ID",
       );
       fireEvent.change(input, { target: { value: "ab" } });
       fireEvent.click(screen.getByRole("button", { name: /^Clear/ }));
@@ -228,6 +291,35 @@ describe("EnvironmentFilters", () => {
       expect(onChange).not.toHaveBeenCalledWith(
         expect.objectContaining({ search: "ab" }),
       );
+    });
+    it("caps search input and emitted value at 255 characters", () => {
+      const onChange = renderBar();
+      const input = screen.getByPlaceholderText(
+        "Search by environment or agent name, repository or exact ID",
+      );
+      expect(input).toHaveAttribute("maxlength", "255");
+      fireEvent.change(input, { target: { value: "a".repeat(300) } });
+      expect(input).toHaveValue("a".repeat(255));
+      act(() => vi.advanceTimersByTime(400));
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith({
+        ...EMPTY_ENV_FILTERS,
+        search: "a".repeat(255),
+      });
+    });
+    it("clamps an overlong search seeded from props to 255 characters", () => {
+      const onChange = renderBar({
+        value: { ...EMPTY_ENV_FILTERS, search: "b".repeat(300) },
+      });
+      const input = screen.getByPlaceholderText(
+        "Search by environment or agent name, repository or exact ID",
+      );
+      expect(input).toHaveValue("b".repeat(255));
+      act(() => vi.advanceTimersByTime(400));
+      expect(onChange).toHaveBeenCalledWith({
+        ...EMPTY_ENV_FILTERS,
+        search: "b".repeat(255),
+      });
     });
   });
 });

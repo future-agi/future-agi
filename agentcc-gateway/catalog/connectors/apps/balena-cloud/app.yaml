@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "balena-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "balenaCloud"
 description: "Deploy containerized Linux edge fleets, pin OS releases, and manage device env vars on balenaCloud."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.balena.io/reference/api/overview/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.balena.io/reference/api/overview/"

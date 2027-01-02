@@ -32,7 +32,7 @@ function Monogram({ text, color, size }) {
         component="span"
         sx={{
           fontSize: Math.max(7, Math.round(size * 0.42)),
-          fontWeight: 700,
+          fontWeight: 600,
           lineHeight: 1,
           letterSpacing: 0,
           color: "inherit",

@@ -10,6 +10,12 @@ vi.mock("src/api/harness/harness", async (actual) => ({
   createHarnessJob: create,
 }));
 
+// These cases cover the UI only flows themselves, so they switch them on.
+vi.mock("../../uiOnlyFeatures", async (original) => ({
+  ...(await original()),
+  SHOW_UI_ONLY_FLOWS: true,
+}));
+
 describe("Unavailable connectors", () => {
   it("opens only the supported Vapi platform without a simulated chat connector", () => {
     render(

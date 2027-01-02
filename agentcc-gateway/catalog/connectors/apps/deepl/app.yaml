@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "deepl"
-version: "1.0.0"
+version: "1.0.1"
 name: "DeepL"
 description: "Neural machine translation for text, office documents, and custom glossaries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.deepl.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.deepl.com"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "orum"
-version: "1.0.0"
+version: "1.0.1"
 name: "Orum"
 description: "AI live conversation and parallel dialing platform connecting sales reps with prospects."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.orum.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.orum.com/"

@@ -43,7 +43,7 @@ const fmtNumber = (n) => {
 const SectionLabel = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       color: "text.secondary",
       textTransform: "none",
@@ -80,7 +80,7 @@ const KpiCell = ({ label, value, hint, tone = "default" }) => {
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -92,7 +92,7 @@ const KpiCell = ({ label, value, hint, tone = "default" }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 16,
+            fontSize: 14,
             fontWeight: 600,
             color: toneColor,
             lineHeight: 1.2,
@@ -308,14 +308,14 @@ const AiSummaryCard = ({ summary }) => {
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={14}
+          width={13}
           sx={{ color: "primary.main", flexShrink: 0 }}
         />
         <Typography
           sx={{
             flex: 1,
             minWidth: 0,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.primary",
             lineHeight: 1.4,
             overflow: "hidden",
@@ -328,7 +328,7 @@ const AiSummaryCard = ({ summary }) => {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.disabled",
             flexShrink: 0,
@@ -364,7 +364,7 @@ const ChatAnalyticsView = ({ data }) => {
           minHeight: 160,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No chat analytics data available
         </Typography>
       </Box>

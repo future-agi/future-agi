@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "afterpay"
-version: "1.0.0"
+version: "1.0.1"
 name: "Afterpay"
 description: "Buy-now-pay-later checkout platform supporting deferred auth, split captures, and instant refunds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.afterpay.com/afterpay-online/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.afterpay.com/afterpay-online/reference/introduction"

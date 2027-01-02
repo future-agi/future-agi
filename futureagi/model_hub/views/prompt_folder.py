@@ -5,17 +5,21 @@ from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.prompt_folder import (
     PromptFolderListResponseSerializer,
     PromptFolderSerializer,
 )
+from model_hub.services.prompt_actor import acting_as, request_actor
+from model_hub.services.prompt_label import release_prompts
 from model_hub.utils.workspace_scope import (
     request_workspace_filter,
 )
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
@@ -30,6 +34,12 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     serializer_class = PromptFolderSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
 
     def _duplicate_name_response(self):
         return self._gm.bad_request(
@@ -179,13 +189,17 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_template_ids = list(prompt_templates.values_list("id", flat=True))
 
         if prompt_template_ids:
-            PromptVersion.objects.filter(
-                original_template_id__in=prompt_template_ids
-            ).update(
-                deleted=True,
-                deleted_at=now,
-            )
-            prompt_templates.update(deleted=True, deleted_at=now)
+            with transaction.atomic(), acting_as(request_actor(self.request)):
+                # The one writer locks the prompts and their versions, then releases each prompt's labels (one
+                # version_deleted webhook event per label), before the rows are soft-deleted in bulk.
+                release_prompts(prompt_template_ids)
+                PromptVersion.objects.filter(
+                    original_template_id__in=prompt_template_ids
+                ).update(
+                    deleted=True,
+                    deleted_at=now,
+                )
+                prompt_templates.update(deleted=True, deleted_at=now)
 
         instance.deleted = True
         instance.deleted_at = now

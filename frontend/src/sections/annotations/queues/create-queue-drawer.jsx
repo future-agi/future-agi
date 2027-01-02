@@ -26,11 +26,14 @@ import {
   useUpdateAnnotationQueue,
   useUpdateAnnotationQueueStatus,
 } from "src/api/annotation-queues/annotation-queues";
+import { useCopyAnnotationQueueItems } from "src/api/annotation-queues/duplicate-queue-items";
 import LabelPicker from "./components/label-picker";
 import AnnotatorPicker from "./components/annotator-picker";
 import {
+  AUTOMATIC_ASSIGNMENT_STRATEGIES,
   QUEUE_ROLES,
   QUEUE_STATUS_TRANSITIONS,
+  automaticAssignmentError,
   isQueueAnnotatorRole,
   queueRoleList,
 } from "./constants";
@@ -124,6 +127,9 @@ export default function CreateQueueDrawer({
   onCreated,
 }) {
   const isEdit = editQueue && editQueue.id && !editQueue._isDuplicate;
+  const isDuplicate = Boolean(
+    editQueue?._isDuplicate && editQueue?._sourceQueueId,
+  );
   const { user } = useAuthContext();
   const { mutate: createQueue, isPending: isCreating } =
     useCreateAnnotationQueue();
@@ -131,8 +137,12 @@ export default function CreateQueueDrawer({
     useUpdateAnnotationQueue();
   const { mutate: updateStatus, isPending: isStatusUpdating } =
     useUpdateAnnotationQueueStatus();
-  const isPending = isCreating || isUpdating || isStatusUpdating;
+  const { mutate: copyQueueItems, isPending: isCopyingItems } =
+    useCopyAnnotationQueueItems();
+  const isPending =
+    isCreating || isUpdating || isStatusUpdating || isCopyingItems;
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [includeItems, setIncludeItems] = useState(true);
 
   // Status lives behind its own state-machine endpoint, so only offer targets
   // the backend will accept from the queue's current status (plus the current
@@ -152,16 +162,17 @@ export default function CreateQueueDrawer({
   const mode = watch("mode");
   const annotators = watch("annotators");
   const autoAssign = watch("autoAssign");
+  const assignmentStrategy = watch("assignment_strategy");
   const annotatorCount = annotators.filter(isQueueAnnotatorRole).length;
 
   // RHF only re-runs field validation on user interaction with that field, so
   // the "Cannot exceed annotator count" error on `annotations_required` would
   // stay stale when annotators are added/removed or have their roles changed.
   // Re-trigger whenever the annotator count shifts so the error clears (or
-  // re-appears) in step with the picker.
+  // re-appears) in step with the picker. The strategy limits it as well.
   useEffect(() => {
     trigger("annotations_required");
-  }, [annotatorCount, trigger]);
+  }, [annotatorCount, assignmentStrategy, trigger]);
 
   useEffect(() => {
     if (open && editQueue) {
@@ -187,6 +198,9 @@ export default function CreateQueueDrawer({
         annotators: qAnnotators,
         status: editQueue.status || "draft",
       });
+      setIncludeItems(
+        Boolean(editQueue._isDuplicate && editQueue._sourceQueueId),
+      );
       setAdvancedOpen(false);
     } else if (open) {
       // Pre-select the current user as manager for new queues
@@ -222,7 +236,9 @@ export default function CreateQueueDrawer({
       requires_review: formData.requires_review,
       auto_assign: formData.autoAssign,
       ...(!isEdit ? { mode: formData.mode } : {}),
-      ...(formData.mode === "pairwise" ? {} : { label_ids: formData.label_ids }),
+      ...(formData.mode === "pairwise"
+        ? {}
+        : { label_ids: formData.label_ids }),
       annotator_ids: formData.annotators.map((a) => a.userId),
       annotator_roles: Object.fromEntries(
         formData.annotators.map((a) => [a.userId, a.roles || [a.role]]),
@@ -258,6 +274,23 @@ export default function CreateQueueDrawer({
       createQueue(payload, {
         onSuccess: (data) => {
           const created = data?.data?.result || data?.data;
+          const createdId = created?.id;
+          if (isDuplicate && includeItems && createdId) {
+            copyQueueItems(
+              {
+                sourceQueueId: editQueue._sourceQueueId,
+                targetQueueId: createdId,
+                mode: formData.mode,
+              },
+              {
+                onSettled: () => {
+                  onCreated?.(created);
+                  onClose();
+                },
+              },
+            );
+            return;
+          }
           onCreated?.(created);
           onClose();
         },
@@ -276,7 +309,8 @@ export default function CreateQueueDrawer({
       PaperProps={{
         sx: {
           width: { xs: "100%", sm: "45vw" },
-          minWidth: 640,
+          minWidth: { xs: "100%", sm: 640 },
+          maxWidth: "100%",
           borderRadius: "0 !important",
         },
       }}
@@ -299,8 +333,9 @@ export default function CreateQueueDrawer({
             direction="row"
             alignItems="flex-start"
             justifyContent="space-between"
+            spacing={1.5}
           >
-            <Box>
+            <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography variant="h6">
                 {isEdit ? "Edit annotation queue" : "Create annotation queue"}
               </Typography>
@@ -309,7 +344,12 @@ export default function CreateQueueDrawer({
                 labeling.
               </Typography>
             </Box>
-            <IconButton onClick={onClose} size="small" sx={{ mt: 0.5 }}>
+            <IconButton
+              aria-label="Close"
+              onClick={onClose}
+              size="small"
+              sx={{ mt: 0.5, flexShrink: 0 }}
+            >
               <Iconify icon="solar:close-linear" />
             </IconButton>
           </Stack>
@@ -378,8 +418,17 @@ export default function CreateQueueDrawer({
                       label="Queue mode"
                       size="small"
                       fullWidth
-                      disabled={!!isEdit}
-                      helperText="Mode cannot be changed after creation. Pairwise compares two sources without labels."
+                      // A copy keeps the mode: its items are pairs or single
+                      // items by the mode of the original.
+                      disabled={!!isEdit || isDuplicate}
+                      helperText={
+                        mode === "pairwise"
+                          ? "Annotators compare two sources and vote A, B or tie. No labels are needed. The mode cannot be changed later."
+                          : "Annotators label one item at a time. The mode cannot be changed later."
+                      }
+                      FormHelperTextProps={{
+                        sx: { ml: 0, color: "text.secondary" },
+                      }}
                     >
                       <MenuItem value="standard">Standard</MenuItem>
                       <MenuItem value="pairwise">Pairwise</MenuItem>
@@ -476,6 +525,9 @@ export default function CreateQueueDrawer({
                         <Checkbox
                           size="small"
                           checked={field.value}
+                          disabled={
+                            assignmentStrategy !== "manual" && !field.value
+                          }
                           onChange={(e) => field.onChange(e.target.checked)}
                         />
                       }
@@ -510,7 +562,13 @@ export default function CreateQueueDrawer({
                       if (n < 1) return "Each item needs at least 1 submission";
                       if (annotatorCount > 0 && n > annotatorCount)
                         return `Can't be more than the number of annotators added (${annotatorCount})`;
-                      return true;
+                      return (
+                        automaticAssignmentError(
+                          assignmentStrategy,
+                          n,
+                          editQueue,
+                        ) ?? true
+                      );
                     },
                   }}
                   render={({ field, fieldState }) => (
@@ -566,6 +624,45 @@ export default function CreateQueueDrawer({
               />
             </Section>
 
+            {/* ── Section: Duplicate options ────────────────── */}
+            {isDuplicate && (
+              <Box
+                sx={{
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "4px",
+                  px: 1.5,
+                  py: 1,
+                }}
+              >
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={includeItems}
+                      onChange={(e) => setIncludeItems(e.target.checked)}
+                    />
+                  }
+                  label={
+                    <Typography variant="body2">
+                      {typeof editQueue?.item_count === "number" &&
+                      editQueue.item_count > 0
+                        ? `Include items from original queue (${editQueue.item_count})`
+                        : "Include items from original queue"}
+                    </Typography>
+                  }
+                />
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: "block", pl: 3.5 }}
+                >
+                  Copies the original queue&apos;s items without existing
+                  annotations or review history.
+                </Typography>
+              </Box>
+            )}
+
             {/* ── Advanced Settings (collapsible) ──────────── */}
             <Box>
               <ButtonBase
@@ -588,13 +685,13 @@ export default function CreateQueueDrawer({
                       ? "solar:alt-arrow-down-linear"
                       : "solar:alt-arrow-right-linear"
                   }
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <Typography
                   variant="subtitle2"
                   color="text.secondary"
-                  sx={{ fontSize: 12 }}
+                  sx={{ fontSize: 11 }}
                 >
                   Advanced settings
                 </Typography>
@@ -624,7 +721,7 @@ export default function CreateQueueDrawer({
                     <FormControl>
                       <FormLabel
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           mb: 0.5,
                           color: "text.secondary",
                           fontWeight: "fontWeightMedium",
@@ -644,6 +741,22 @@ export default function CreateQueueDrawer({
                                 <Typography variant="body2">Manual</Typography>
                               }
                             />
+                            {/* Chosen in the queue's settings; kept here. */}
+                            {AUTOMATIC_ASSIGNMENT_STRATEGIES.filter(
+                              ({ value }) =>
+                                value === editQueue?.assignment_strategy,
+                            ).map(({ value, label }) => (
+                              <FormControlLabel
+                                key={value}
+                                value={value}
+                                control={<Radio size="small" />}
+                                label={
+                                  <Typography variant="body2">
+                                    {label}
+                                  </Typography>
+                                }
+                              />
+                            ))}
                           </RadioGroup>
                         )}
                       />

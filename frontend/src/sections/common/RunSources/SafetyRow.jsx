@@ -47,8 +47,8 @@ export default function SafetyRow({ rule, value = "real", onChange }) {
         data-testid="safety-row"
       >
         <Iconify
-          icon="mdi:shield-check-outline"
-          width={16}
+          icon="solar:shield-check-linear"
+          width={14}
           sx={{ color: "success.main", flexShrink: 0, mt: "2px" }}
         />
         <Typography typography="s2">{rule.line}</Typography>
@@ -56,7 +56,7 @@ export default function SafetyRow({ rule, value = "real", onChange }) {
     );
   return (
     <Stack spacing={0.5} data-testid="safety-row">
-      <AmberLine icon="mdi:flash-alert-outline">
+      <AmberLine icon="solar:danger-triangle-linear">
         <Term k="sideEffects">{rule.line}</Term>
       </AmberLine>
       <RadioGroup

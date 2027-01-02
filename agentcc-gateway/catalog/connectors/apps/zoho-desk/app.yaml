@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-desk"
-version: "1.0.0"
+version: "1.1.0"
 name: "Zoho Desk"
 description: "List, create, update, and comment on customer support tickets via Zoho Desk REST API v1."
 vendor:

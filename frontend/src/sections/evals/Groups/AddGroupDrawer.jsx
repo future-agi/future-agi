@@ -7,7 +7,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  Drawer,
   IconButton,
   List,
   ListItemButton,
@@ -20,8 +19,11 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
+import { OWN_PAGE_EVAL_TYPES } from "src/sections/common/EvalTypes/typedEvalTypes";
+import { postEvalsList } from "../hooks/useEvalsList";
 
 const PAGE_SIZE = 50;
 
@@ -69,14 +71,15 @@ const AddGroupDrawer = ({
     if (!open) return;
     let active = true;
     setIsLoading(true);
-    axios
-      .post(endpoints.develop.eval.listEvalTemplates, {
-        page: 0,
-        page_size: PAGE_SIZE,
-        search: debouncedSearch,
-        sort_by: "name",
-        sort_order: "asc",
-      })
+    postEvalsList({
+      page: 0,
+      page_size: PAGE_SIZE,
+      search: debouncedSearch,
+      // The server refuses a decision tree or a remote scorer in a group.
+      filters: { eval_type_not: OWN_PAGE_EVAL_TYPES },
+      sort_by: "name",
+      sort_order: "asc",
+    })
       .then((res) => {
         if (active) setTemplates(res?.data?.result?.items ?? []);
       })
@@ -143,13 +146,12 @@ const AddGroupDrawer = ({
   const canSave = name.trim().length > 0 && picked.length > 0;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={open}
       onClose={handleClose}
       PaperProps={{
         sx: {
-          width: { xs: "100%", sm: 460 },
           p: 2.5,
           display: "flex",
           flexDirection: "column",
@@ -167,7 +169,7 @@ const AddGroupDrawer = ({
           </Typography>
         </Box>
         <IconButton size="small" aria-label="Close add group drawer" onClick={handleClose}>
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
 
@@ -295,7 +297,7 @@ const AddGroupDrawer = ({
           {isSubmitting ? "Creating..." : "Create group"}
         </Button>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

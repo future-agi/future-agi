@@ -1299,9 +1299,6 @@ class GitHubLatestFallbackTests(TrustTestCase):
     def test_no_release_with_the_manifest_is_a_clear_error(self):
         for name, releases in (
             ("no releases", []),
-            ("none has it", [release("v1.5.0", BUNDLE_ASSET), release("v1.4.0", "notes.md")]),
-            ("only drafts and prereleases have it", [release("v1.5.0", MANIFEST_ASSET, draft=True),
-                                                     release("v1.5.0-rc.1", MANIFEST_ASSET)]),
             ("not a list", {"message": "Moved Permanently"}),
         ):
             with self.subTest(name):
@@ -1310,6 +1307,48 @@ class GitHubLatestFallbackTests(TrustTestCase):
                     fetch_manifest(LATEST_URL, self.workdir(), cwd=self.caller)
                 self.assertEqual(str(caught.exception), self.MISSING)
                 self.assertEqual(self.web.urls[-2:], [LATEST_URL, self.API_URL])
+
+    def test_stable_releases_without_any_manifest_say_signed_updates_are_unavailable(self):
+        # Waiting never helps here: no release in the list has a manifest, so the error gives the manual steps.
+        for name, releases in (
+            ("none has it", [release("v1.5.0", BUNDLE_ASSET), release("v1.4.0", "notes.md")]),
+            ("only drafts and prereleases have it", [release("v1.5.0", MANIFEST_ASSET, draft=True),
+                                                     release("v1.5.0-rc.1", MANIFEST_ASSET),
+                                                     release("v1.4.0", "notes.md")]),
+        ):
+            with self.subTest(name):
+                self.serve_api(releases)
+                with self.assertRaises(trust.NoSignedRelease) as caught:
+                    fetch_manifest(LATEST_URL, self.workdir(), cwd=self.caller)
+                message = str(caught.exception)
+                newest = "v1.5.0" if name == "none has it" else "v1.4.0"
+                self.assertTrue(message.startswith("Signed updates are not available yet: none of the recent stable "
+                                                   f"releases of future-agi/future-agi (newest {newest}) has an "
+                                                   f"update manifest ({MANIFEST_ASSET})"), message)
+                self.assertIn(f"git fetch --tags && git checkout {newest}, then ./bin/install", message)
+                self.assertIn("Upgrading a production install", message)
+                self.assertIn("Safe handoff to manual operations", message)
+                self.assertNotIn("Retry later", message)
+                self.assertNotIn("attached once the release's images are published", message)
+                self.assertIn("--manifest", message)
+                self.assertNotIsInstance(caught.exception, trust.NoCompleteRelease)
+
+    def test_signed_updates_unavailable_is_advice_from_the_release_list(self):
+        self.serve_api([release("v1.5.0", BUNDLE_ASSET), release("v1.4.0", "notes.md")])
+        reason = trust.signed_updates_unavailable(LATEST_URL)
+        self.assertTrue(reason.startswith("Signed updates are not available yet:"), reason)
+        self.assertEqual(self.web.urls[-1:], [self.API_URL])  # the list only: no manifest download
+        self.assertEqual(self.web.timeouts[-1], 10.0)  # advice waits less than a check
+        self.serve_api([release("v1.5.0"), release("v1.4.0", MANIFEST_ASSET, BUNDLE_ASSET)])
+        self.assertIsNone(trust.signed_updates_unavailable(LATEST_URL))
+        for route in ({"error": self.web.http_error(self.API_URL, 403, "rate limit exceeded")},
+                      {"error": URLError("offline")}, {"body": b"<html>"}, {"body": b"[]"}):
+            self.web.serve(self.API_URL, **route)
+            self.assertIsNone(trust.signed_updates_unavailable(LATEST_URL))
+        count = len(self.web.urls)
+        for source in ("https://updates.example.com/manifest.json", "/srv/manifest.json", "", None):
+            self.assertIsNone(trust.signed_updates_unavailable(source))
+        self.assertEqual(len(self.web.urls), count)  # not the GitHub latest release: nothing is read
 
     def test_release_list_failure_is_a_clear_error(self):
         cases = (
@@ -3398,10 +3437,15 @@ class TrustRound5MissingBundleMessageTests(TrustTestCase):
 
     def test_the_manifest_404_messages_are_unchanged(self):
         # A guard: when the manifest itself is missing, its text still says so.
-        self.serve_api([release("v1.5.0", BUNDLE_ASSET)])
+        self.serve_api([])
         with self.assertRaises(ManifestError) as caught:
             fetch_manifest(LATEST_URL, self.workdir(), cwd=self.caller)
         self.assertEqual(str(caught.exception), self.MISSING)
+        self.assertNotIsInstance(caught.exception, trust.NoCompleteRelease)
+        self.serve_api([release("v1.5.0", BUNDLE_ASSET)])
+        with self.assertRaises(trust.NoSignedRelease) as caught:
+            fetch_manifest(LATEST_URL, self.workdir(), cwd=self.caller)
+        self.assertIn(MANIFEST_ASSET, str(caught.exception))
         self.assertNotIsInstance(caught.exception, trust.NoCompleteRelease)
 
 

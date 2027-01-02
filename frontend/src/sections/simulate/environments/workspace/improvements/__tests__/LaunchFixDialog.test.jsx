@@ -35,8 +35,24 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => {
   };
 });
 
+vi.mock(
+  "src/api/simulate-environments/verifyChange",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useVerifyOptions: () => ({
+      data: {
+        baseline_runs: [
+          { id: "te-run-6", number: 6 },
+          { id: "te-run-5", number: 5 },
+        ],
+      },
+    }),
+  }),
+);
+
 const axios = (await import("src/utils/axios")).default;
 const { default: LaunchFixDialog } = await import("../LaunchFixDialog");
+const { default: ImprovementsPanel } = await import("../ImprovementsPanel");
 
 const onClose = vi.fn();
 let lastClient;
@@ -294,7 +310,7 @@ describe("LaunchFixDialog", () => {
     [
       "change the budget",
       "budget",
-      (user) => pickOption(user, "Budget", "5,000 credits"),
+      (user) => pickOption(user, "Budget", "50 credits"),
     ],
   ])("%s changes only its own field", async (_name, field, change) => {
     const user = userEvent.setup();
@@ -318,11 +334,11 @@ describe("LaunchFixDialog", () => {
     );
     await user.click(screen.getByTestId("launch-narrow-toggle"));
     await user.click(screen.getByTestId("narrow-surface-chip-tools"));
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
       screen.getByText(
-        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 5,000 credits or 1 h.",
+        "Fix 11 failing cases without breaking 6 must-pass cases, changing instructions only, up to 50 credits or 1 h.",
       ),
     ).toBeInTheDocument();
   });
@@ -339,10 +355,10 @@ describe("LaunchFixDialog", () => {
     // "Agent's cost" is the agent's spend; the fix's own stop is not a second "Cost".
     expect(screen.queryByText("Cost")).not.toBeInTheDocument();
 
-    await pickOption(user, "Budget", "5,000 credits");
+    await pickOption(user, "Budget", "50 credits");
     await pickOption(user, "Time limit", "1 h");
     expect(
-      screen.getByText("5,000 credits or 1 h, whichever comes first."),
+      screen.getByText("50 credits or 1 h, whichever comes first."),
     ).toBeInTheDocument();
   });
 
@@ -841,6 +857,41 @@ describe("LaunchFixDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("takes a request for more cases to the builder when the run has too few", async () => {
+    const base = fixtureLaunchOptions("te-run-6");
+    const failing = base.scenarios.filter((s) => s.failing_sub_goals.length);
+    const kept = failing.slice(0, 2);
+    pinOptions({
+      ...base,
+      scenarios: kept,
+      suggested: {
+        ...base.suggested,
+        target_scenario_keys: kept.map((s) => s.key),
+      },
+    });
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Add cases with the builder",
+      }),
+    );
+    // Leaving the page drops the form, so it asks first.
+    expect(navigate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Open the builder" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(
+      `${paths.dashboard.simulate.environments.detail("env-1")}?tab=scenarios`,
+      {
+        state: {
+          builderMessage: expect.stringContaining(
+            `${kept[0].key} (${kept[0].failing_sub_goals.join(", ")}); ${kept[1].key}`,
+          ),
+        },
+      },
+    );
+  });
+
   it("starts from the cases Run Epoch picked, not the suggestion", async () => {
     const user = userEvent.setup();
     // Run Epoch tops what it picks up to the launch minimum before the form opens.
@@ -969,6 +1020,67 @@ describe("LaunchFixDialog", () => {
       /^\/dashboard\/simulate\/environments\/env-1\/improvements\/fix-new-\d+$/,
     );
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts the epoch but doesn't move someone who closed the form meanwhile", async () => {
+    const user = userEvent.setup();
+    const { update } = renderDialog();
+    let answer;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    update({ open: false });
+    // By text: a closing drawer is hidden from role queries before it is gone.
+    await waitFor(() => expect(screen.queryByText("Choose cases")).toBeNull());
+    answer({ data: { id: "fix-late" } });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("opens the epoch when another source run is picked while it starts", async () => {
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SnackbarProvider>
+          <MemoryRouter>
+            <ImprovementsPanel env={{ id: "env-1", name: "new env" }} />
+          </MemoryRouter>
+        </SnackbarProvider>
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByTestId("epochs-tab-run-epoch"));
+    await screen.findByText("Choose cases");
+    let answer;
+    axios.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const drawer = within(document.querySelector(".MuiDrawer-paper"));
+    await user.click(drawer.getByRole("button", { name: "Run Epoch" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+
+    await user.click(drawer.getByRole("combobox", { name: "Source run" }));
+    await user.click(await screen.findByRole("option", { name: "Run 5" }));
+    answer({ data: { id: "fix-late" } });
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        paths.dashboard.simulate.environments.improvement("env-1", "fix-late"),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText("Choose cases")).toBeNull());
   });
 
   it("says plainly when the agent is not traced", async () => {

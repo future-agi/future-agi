@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-forms"
-version: "1.0.0"
+version: "1.0.2"
 name: "Google Forms"
 description: "Create Google Forms, inspect questions, update items, and read submitted responses via the."
 vendor:

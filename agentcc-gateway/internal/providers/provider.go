@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -75,6 +76,20 @@ func PriceTableName(p Provider) string {
 	return ""
 }
 
+// ThoughtSignatureFallbackProvider is implemented by native Gemini/Vertex
+// adapters that synthesize Google's documented skip_thought_signature_validator
+// sentinel when an earlier assistant tool call carries no thought signature.
+type ThoughtSignatureFallbackProvider interface {
+	SupportsThoughtSignatureFallback() bool
+}
+
+// SupportsThoughtSignatureFallback reports whether p synthesizes a fallback
+// thought signature sentinel on unsigned earlier assistant tool calls.
+func SupportsThoughtSignatureFallback(p Provider) bool {
+	f, ok := p.(ThoughtSignatureFallbackProvider)
+	return ok && f.SupportsThoughtSignatureFallback()
+}
+
 // ReportedCostSource is implemented by providers whose responses may state
 // what the request cost: the OpenAI-format provider. It says what the
 // provider was configured as and where it sends requests, which is what
@@ -125,6 +140,57 @@ func ReportedCostVendor(p Provider, providerID string) string {
 		return ""
 	}
 	return vendor
+}
+
+// Vendor is the vendor whose own API p calls: the preset with the host of p's
+// base URL, else the type its config records. It is "" when neither says, and for
+// the type "openai", which is also that of any server with OpenAI's API.
+func Vendor(p Provider) string {
+	s, ok := p.(ReportedCostSource)
+	if !ok {
+		return ""
+	}
+	if vendor := vendorsByHost()[strings.ToLower(s.BaseURLHost())]; vendor != "" {
+		return vendor
+	}
+	if kind := s.ConfiguredType(); kind != "openai" {
+		return kind
+	}
+	return ""
+}
+
+var vendorsByHost = sync.OnceValue(func() map[string]string {
+	hosts := make(map[string]string, len(config.KnownProviders))
+	for vendor := range config.KnownProviders {
+		if host := officialHost(vendor); host != "" {
+			hosts[host] = vendor
+		}
+	}
+	// Together's older address serves the same API, and saved providers have it.
+	hosts["api.together.xyz"] = "together"
+	return hosts
+})
+
+// OutputLimitVendor is the maker whose own API p sends its requests to ("openai",
+// "anthropic" or "google"), which ends an answer at the request's output limit and
+// refuses a prompt above the model's context. "" is any other address: a server
+// there can do as it likes.
+func OutputLimitVendor(p Provider) string {
+	if k, ok := p.(interface{ OutputLimitVendor() string }); ok {
+		return k.OutputLimitVendor()
+	}
+	return ""
+}
+
+// AcceptsStatedCost reports whether the cost plugin may record the usage.cost
+// p states when nothing else prices the request. It is true for an
+// OpenAI-format provider whose config does not set ignore_provider_cost,
+// other than a trusted vendor, whose statement ReportedCostVendor's own
+// reader has already judged. A provider that cannot say whether it sets
+// ignore_provider_cost is refused.
+func AcceptsStatedCost(p Provider, providerID string) bool {
+	s, ok := p.(ReportedCostSource)
+	return ok && !s.IgnoresProviderCost() && ReportedCostVendor(p, providerID) == ""
 }
 
 // officialHost is the hostname of vendor's preset base_url, or "".
@@ -235,10 +301,10 @@ type AssistantsProvider interface {
 // AnthropicNativeProvider is implemented by providers that support the native Anthropic Messages API.
 type AnthropicNativeProvider interface {
 	// CreateAnthropicMessage sends a raw Anthropic Messages API request.
-	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CreateAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// CountAnthropicTokens sends a raw Anthropic count_tokens request.
-	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	CountAnthropicTokens(ctx context.Context, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamAnthropicMessage sends a streaming Anthropic Messages API request.
 	StreamAnthropicMessage(ctx context.Context, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)
@@ -247,16 +313,16 @@ type AnthropicNativeProvider interface {
 // GenAINativeProvider is implemented by providers that support the native Google GenAI API.
 type GenAINativeProvider interface {
 	// GenerateContent sends a raw Google GenAI generateContent request.
-	GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// StreamGenerateContent sends a streaming Google GenAI request.
 	StreamGenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (stream io.ReadCloser, statusCode int, err error)
 
 	// GenAICountTokens sends a countTokens request.
-	GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 
 	// EmbedContent sends an embedContent request.
-	EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, err error)
+	EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) (respBody []byte, statusCode int, respHeaders http.Header, err error)
 }
 
 // SearchProvider is implemented by providers that support web search.
@@ -310,4 +376,14 @@ type SystemOneProvider interface {
 // Decisions API. The request body is forwarded as is.
 type DecisionsProvider interface {
 	CreateDecision(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
+}
+
+// VercelSystemOneProvider is implemented by an OpenAI-format provider pointing
+// at Vercel AI Gateway, which exposes TypeSafe System One at
+// POST {base_url}/typesafe/v1/systemone. Kept separate from SystemOneProvider
+// so OpenAI Decisions routing (decisionFormatOf) never misclassifies OpenAI
+// providers as System One.
+type VercelSystemOneProvider interface {
+	IsVercelAPI() bool
+	VercelSystemOne(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
 }

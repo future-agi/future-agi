@@ -30,7 +30,7 @@ const SectionHeader = ({
                 color={action.color || "primary"}
                 startIcon={
                   action.icon ? (
-                    <Iconify icon={action.icon} width={16} />
+                    <Iconify icon={action.icon} width={14} />
                   ) : undefined
                 }
                 onClick={action.onClick}

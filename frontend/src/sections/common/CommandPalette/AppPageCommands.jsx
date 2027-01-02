@@ -23,7 +23,7 @@ import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
 import {
-  CONSOLE_ACCESS,
+  isConsoleClosed,
   useConsoleAccess,
 } from "src/sections/omega/shell/omega-access";
 import { useCommandStore } from "./commandRegistry";
@@ -118,7 +118,7 @@ export default function AppPageCommands() {
   const omegaProducts = useOmegaProducts();
   const consoleOffered =
     isOmegaConsoleEnabled() && omegaProducts.listed(OMEGA_PRODUCT.CONSOLE);
-  const consoleViewer = useConsoleAccess().access === CONSOLE_ACCESS.VIEWER;
+  const consoleViewer = isConsoleClosed(useConsoleAccess().access);
 
   const commands = useMemo(() => {
     const seen = new Set();

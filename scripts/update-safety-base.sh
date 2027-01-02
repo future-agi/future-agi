@@ -24,6 +24,48 @@
 # fails: there is no honest base.
 set -euo pipefail
 
+resolve_merge_group_landed_base() {
+  local event_base="$1"
+  local raw_ref="${MERGE_GROUP_BASE_REF:-}"
+  local branch=""
+  if [[ -z "$raw_ref" ]]; then
+    return 1
+  fi
+  if [[ "$raw_ref" == refs/heads/* ]]; then
+    branch=${raw_ref#refs/heads/}
+  elif [[ "$raw_ref" == refs/* ]]; then
+    return 1
+  else
+    branch=$raw_ref
+  fi
+  if [[ -z "$branch" ]] || ! git check-ref-format "refs/heads/$branch" >/dev/null 2>&1; then
+    return 1
+  fi
+  local remote_ref="refs/remotes/origin/${branch}"
+  if ! git rev-parse --verify "${remote_ref}^{commit}" >/dev/null 2>&1; then
+    if git remote get-url origin >/dev/null 2>&1; then
+      git fetch --no-tags --quiet origin "refs/heads/${branch}:${remote_ref}" >/dev/null 2>&1 || true
+    fi
+  fi
+  if ! git rev-parse --verify "${remote_ref}^{commit}" >/dev/null 2>&1; then
+    return 1
+  fi
+  local landed=""
+  landed=$(git merge-base HEAD "$remote_ref" 2>/dev/null || true)
+  if ! [[ "$landed" =~ ^[0-9a-f]{40}$ ]] || [[ "$landed" =~ ^0+$ ]]; then
+    return 1
+  fi
+  local head=""
+  head=$(git rev-parse 'HEAD^{commit}' 2>/dev/null || true)
+  if [[ -z "$head" || "$landed" == "$head" ]]; then
+    return 1
+  fi
+  if ! git merge-base --is-ancestor "$landed" "$event_base" >/dev/null 2>&1; then
+    return 1
+  fi
+  printf '%s\n' "$landed"
+}
+
 case "${EVENT_NAME:?EVENT_NAME is required}" in
   pull_request) base=${PR_BASE:-} ;;
   push) base=${PUSH_BEFORE:-} ;;
@@ -34,6 +76,15 @@ if [[ "$EVENT_NAME" == pull_request || "$EVENT_NAME" == merge_group ]]; then
   if ! [[ "$base" =~ ^[0-9a-f]{40}$ ]] || [[ "$base" =~ ^0+$ ]]; then
     echo "Missing immutable comparison base for $EVENT_NAME" >&2
     exit 1
+  fi
+  if [[ "$EVENT_NAME" == merge_group ]]; then
+    if landed_base=$(resolve_merge_group_landed_base "$base"); then
+      branch_name=${MERGE_GROUP_BASE_REF#refs/heads/}
+      echo "update-safety-base: merge_group comparing against landed ${branch_name} base ${landed_base} (event base ${base})" >&2
+      base=$landed_base
+    else
+      echo "update-safety-base: landed base for merge_group is unknown; falling back to event base ${base}" >&2
+    fi
   fi
 elif [[ -z "$base" || "$base" =~ ^0+$ ]]; then
   base=origin/main

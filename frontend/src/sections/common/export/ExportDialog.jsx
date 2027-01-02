@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -27,12 +26,17 @@ import {
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { notify } from "src/sections/common/ux/toast";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import {
+  cachedDatasetColumns,
+  snapshotFilters,
+} from "src/sections/develop-detail/DataTab/Versions/snapshotFilters";
 import { runResultsKey, runResultsParams } from "src/api/develop/run-results";
 import { byteLength, EXPORT_FORMATS, sizeText, hasExpected } from "./writers";
 import {
@@ -128,7 +132,7 @@ function Shell({
   testId,
 }) {
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       fullWidth
@@ -159,7 +163,7 @@ function Shell({
           Download
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -268,6 +272,7 @@ function DatasetExportContent({
   const [rowsChoice, setRowsChoice] = useState("all");
   const [generated, setGenerated] = useState(true);
   const [rowMetadata, setRowMetadata] = useState(false);
+  const [safeForSpreadsheets, setSafeForSpreadsheets] = useState(false);
   const [roles, setRoles] = useState(null);
   const [system, setSystem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -300,6 +305,22 @@ function DatasetExportContent({
   const version = versions.find((v) => v.id === versionId) ?? latest ?? null;
   const isLatest = !version || version.id === latest?.id;
 
+  // The grid's filters, less those an older version's saved rows can't answer.
+  // The count, the file and its header all use this one list.
+  const queryClient = useQueryClient();
+  const gridFilters = currentFilter?.filters;
+  const appliedFilters = useMemo(
+    () =>
+      isLatest
+        ? gridFilters ?? []
+        : snapshotFilters(
+            gridFilters,
+            cachedDatasetColumns(queryClient, datasetId),
+          ),
+    [isLatest, gridFilters, queryClient, datasetId],
+  );
+  const leftOutFilters = (gridFilters?.length ?? 0) - appliedFilters.length;
+
   const splitsQ = useQuery({
     queryKey: ["dataset-export", "splits", datasetId],
     queryFn: () => axios.get(endpoints.develop.splits.list(datasetId)),
@@ -327,19 +348,20 @@ function DatasetExportContent({
     })),
   });
   const filterCountQ = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, and serialized filter/search state
     queryKey: [
       "dataset-export",
       "filter-count",
       datasetId,
       version?.id ?? "latest",
-      JSON.stringify(currentFilter ?? null),
+      JSON.stringify([appliedFilters, currentFilter?.search ?? ""]),
     ],
     queryFn: () =>
       countDatasetRows({
         datasetId,
         version,
         isLatest,
-        filters: currentFilter?.filters ?? [],
+        filters: appliedFilters,
         search: currentFilter?.search ?? "",
       }),
     enabled: open && hasFilter,
@@ -350,13 +372,16 @@ function DatasetExportContent({
   const useFilter = rowsChoice === "filter" && hasFilter;
   const [progress, setProgress] = useState(null);
   const rowsQ = useQuery({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, rowsChoice, and serialized filter/search state
     queryKey: [
       "dataset-export",
       "rows",
       datasetId,
       version?.id ?? "latest",
       rowsChoice,
-      useFilter ? JSON.stringify(currentFilter) : "",
+      useFilter
+        ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
+        : "",
     ],
     queryFn: () =>
       fetchDatasetRows({
@@ -364,7 +389,7 @@ function DatasetExportContent({
         version,
         isLatest,
         splitIds: splitId ? [splitId] : [],
-        filters: useFilter ? currentFilter.filters ?? [] : null,
+        filters: useFilter ? appliedFilters : null,
         search: useFilter ? currentFilter.search ?? "" : "",
         onProgress: (done, total) => setProgress({ done, total }),
       }),
@@ -428,7 +453,7 @@ function DatasetExportContent({
           : useFilter
             ? currentFilter?.label ?? "the current filter"
             : "all rows",
-        filters: useFilter ? currentFilter?.filters ?? [] : [],
+        filters: useFilter ? appliedFilters : [],
         generated_columns: generatedOn,
         row_count: rows.length,
         exported_at: new Date().toISOString(),
@@ -438,6 +463,7 @@ function DatasetExportContent({
         versionNo != null ? `v${versionNo}` : null,
         splitName ?? (useFilter ? "filtered" : null),
       ],
+      safeForSpreadsheets,
     });
   }, [
     data,
@@ -457,6 +483,8 @@ function DatasetExportContent({
     splitName,
     useFilter,
     currentFilter,
+    appliedFilters,
+    safeForSpreadsheets,
   ]);
 
   const lineCount = useMemo(() => {
@@ -587,7 +615,9 @@ function DatasetExportContent({
           </FormControl>
         )}
         {!splitsOn && !hasFilter ? (
-          <Typography typography="s2">All current rows</Typography>
+          <Typography typography="s2">
+            {isLatest ? "All current rows" : `All rows of v${version.number}`}
+          </Typography>
         ) : (
           <FormControl size="small" sx={{ flex: 1 }}>
             <Typography sx={labelSx}>Rows</Typography>
@@ -624,6 +654,15 @@ function DatasetExportContent({
           </FormControl>
         )}
       </Stack>
+      {useFilter && leftOutFilters > 0 && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="export-filters-left-out"
+        >
+          {`v${version.number} holds data columns only, so ${leftOutFilters === 1 ? "1 filter is" : `${leftOutFilters} filters are`} left out.`}
+        </Typography>
+      )}
       {isMessages ? (
         <Stack gap={1} data-testid="export-roles">
           <Typography sx={{ ...labelSx, mb: 0 }}>Messages</Typography>
@@ -724,6 +763,27 @@ function DatasetExportContent({
                 <Typography typography="s1">
                   {`Row metadata as columns (${metaKeys.join(", ")})`}
                 </Typography>
+              }
+            />
+          )}
+          {format === "csv" && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={safeForSpreadsheets}
+                  onChange={(e) => setSafeForSpreadsheets(e.target.checked)}
+                  inputProps={{ "data-testid": "export-safe-spreadsheets" }}
+                />
+              }
+              label={
+                <Box>
+                  <Typography typography="s1">Safe for spreadsheets</Typography>
+                  <Typography typography="s3" color="text.secondary">
+                    Puts an apostrophe before text that Excel or Sheets would
+                    run as a formula
+                  </Typography>
+                </Box>
               }
             />
           )}

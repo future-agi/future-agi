@@ -1,0 +1,34 @@
+{
+  "$comment": "Commands and flags `omega mcp` accepts in Omega CLI v1.0.1 (packages/cli/src/mcp-command.ts: mcpSubs, MCP_ADD_FLAGS, MCP_LOGIN_FLAGS). v1.0.1 is the oldest released CLI the console's commands must run on; later releases accept the same `add` flags and more `login` flags. Update this file only from that source.",
+  "cli": "omega",
+  "version": "1.0.1",
+  "command": "mcp",
+  "subcommands": {
+    "list": ["--scope", "--json"],
+    "add": [
+      "--scope",
+      "--env",
+      "--trusted",
+      "--url",
+      "--transport",
+      "--auth-token-env",
+      "--header",
+      "--oauth-authorize",
+      "--oauth-token",
+      "--oauth-client-id",
+      "--oauth-scope",
+      "--oauth-redirect",
+      "--oauth-resource"
+    ],
+    "add-json": ["--scope"],
+    "get": ["--scope", "--json"],
+    "enable": ["--scope"],
+    "disable": ["--scope"],
+    "test": ["--scope", "--json"],
+    "login": ["--scope", "--paste", "--json"],
+    "logout": ["--scope", "--json"],
+    "remove": ["--scope", "--json"],
+    "serve": []
+  },
+  "transportValues": ["http", "sse", "auto"]
+}

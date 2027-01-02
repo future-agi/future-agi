@@ -214,78 +214,89 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 
-	// All 10 self-hosted apps + Finix + Marqeta declare host_selector, and
-	// the 10 self-hosted apps accept customer-owned domains while refusing
-	// public demo/fixed project origins.
-	selfHostedSlugs := map[string]string{
-		"harbor-registry":   "X-Harbor-URL",
-		"prometheus-api":    "X-Prometheus-URL",
-		"backstage-spotify": "X-Backstage-URL",
-		"orthanc-dicom":     "X-Orthanc-URL",
-		"moodle-lms":        "X-Moodle-URL",
-		"akeneo":            "X-Akeneo-URL",
-		"jenkins":           "X-Jenkins-URL",
-		"discourse":         "X-Discourse-URL",
-		"coder-workspaces":  "X-Coder-URL",
-		"forgejo":           "X-Forgejo-URL",
-	}
-	for _, slug := range []string{
-		"harbor-registry", "prometheus-api", "backstage-spotify",
-		"orthanc-dicom", "moodle-lms", "akeneo",
-		"jenkins", "discourse", "coder-workspaces", "forgejo",
-		"finix", "marqeta",
+	// Active REST apps with host_selector (spec-backed and hand-curated) compile
+	// with their declared host header.
+	for slug, wantHeader := range map[string]string{
+		"activecampaign": "X-ActiveCampaign-URL",
+		"auth0":          "X-Auth0-Tenant-URL",
+		"confluence":     "X-Confluence-Site-URL",
+		"elasticsearch":  "X-Elasticsearch-URL",
+		"ghost-cms":      "X-Ghost-Site-URL",
+		"jira":           "X-Jira-Site-URL",
+		"mailgun":        "X-Mailgun-API-URL",
+		"metabase":       "X-Metabase-URL",
+		"okta":           "X-Okta-Domain-URL",
+		"shopify":        "X-Shopify-Shop-URL",
+		"woocommerce":    "X-WooCommerce-Store-URL",
 	} {
 		compiled := byID[slug]
 		if compiled == nil {
-			t.Fatalf("missing compiled REST app %s", slug)
+			t.Fatalf("missing compiled active REST app %s", slug)
 		}
 		if compiled.cred == nil || compiled.cred.host == nil {
-			t.Errorf("%s: expected host_selector on compiled credentialSpec", slug)
-			continue
+			t.Fatalf("%s: expected host_selector on compiled credentialSpec", slug)
 		}
-		if hdr, isSelfHosted := selfHostedSlugs[slug]; isSelfHosted {
-			if !compiled.cred.host.selfHosted {
-				t.Errorf("%s: expected self_hosted hostMatch", slug)
-			}
-			if compiled.cred.host.name != hdr {
-				t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, hdr)
-			}
-			// Customer self-hosted domain is accepted.
-			if h, reason := selectHostWithMode("https://instance.acme-corp.internal.example-customer.com", compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason != "" || h.host == "" {
-				t.Errorf("%s: customer self-hosted domain refused: %q", slug, reason)
-			}
-			// Public demo / fixed project origins and IP literals are refused.
-			for _, bad := range []string{
-				"https://demo.goharbor.io",
-				"https://registry.goharbor.io",
-				"https://ci.jenkins.io",
-				"https://meta.discourse.org",
-				"https://dev.coder.com",
-				"https://codeberg.org",
-				"http://harbor.acme-corp.com",
-				"https://169.254.169.254",
-			} {
-				if _, reason := selectHostWithMode(bad, compiled.cred.host.domains, compiled.cred.host.ports, compiled.cred.host.selfHosted); reason == "" {
-					t.Errorf("%s: expected %q to be refused by self-hosted selector", slug, bad)
-				}
-			}
+		if compiled.cred.host.name != wantHeader {
+			t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, wantHeader)
+		}
+	}
+	if byID["azure-devops"] == nil {
+		t.Fatalf("missing compiled active REST app azure-devops")
+	}
+
+	// All 18 unbacked template REST apps are sunset and excluded from compiled active REST apps.
+	for _, slug := range []string{
+		"akeneo", "argocd", "backstage-spotify", "coder-workspaces",
+		"dev-to", "discourse", "finix", "forgejo", "gitea",
+		"harbor-registry", "jenkins", "marqeta", "moodle-lms",
+		"openweather", "orthanc-dicom", "prometheus-api",
+		"sec-edgar", "worldpay",
+	} {
+		if byID[slug] != nil {
+			t.Errorf("sunset unbacked template REST app %s must not be compiled as active", slug)
 		}
 	}
 
-	// OME-1440: All 4 REST managed providers exist in the gateway embedded catalog
-	// and accept Authorization: Bearer <platform_key> mapped to their API-key header.
-	for slug, wantHeader := range map[string]string{
-		"brave-search": "X-Subscription-Token",
-		"openweather":  "X-API-Key",
-		"sec-edgar":    "X-API-Key",
-		"serper":       "X-API-KEY",
+	// Self-hosted host_selector enforcement: customer domains are accepted while
+	// public demo, fixed project origins, HTTP, and IP literals are refused.
+	if h, reason := selectHostWithMode("https://instance.acme-corp.internal.example-customer.com", nil, nil, true); reason != "" || h.host == "" {
+		t.Errorf("self-hosted selector refused customer domain: %q", reason)
+	}
+	for _, bad := range []string{
+		"https://demo.goharbor.io",
+		"https://registry.goharbor.io",
+		"https://ci.jenkins.io",
+		"https://meta.discourse.org",
+		"https://dev.coder.com",
+		"https://codeberg.org",
+		"http://harbor.acme-corp.com",
+		"https://169.254.169.254",
+	} {
+		if _, reason := selectHostWithMode(bad, nil, nil, true); reason == "" {
+			t.Errorf("expected %q to be refused by self-hosted selector", bad)
+		}
+	}
+
+	// Active REST managed providers (brave-search/managed@1.0.1 and serper/managed@1.0.1)
+	// compile from the embedded catalog and map Authorization: Bearer <platform_key>
+	// to the REST provider's API-key header.
+	for slug, want := range map[string]struct {
+		header     string
+		verifyTool string
+	}{
+		"brave-search": {header: "X-Subscription-Token", verifyTool: "web_search"},
+		"serper":       {header: "X-API-KEY", verifyTool: "search_google_web"},
 	} {
 		appRec := cat.Records.App(slug)
 		if appRec == nil || appRec.Provider("managed") == nil {
 			t.Fatalf("embedded catalog missing %s/managed provider", slug)
 		}
-		if appRec.Provider("managed").Auth.Verify == nil || appRec.Provider("managed").Auth.Verify.Tool == "" {
-			t.Fatalf("embedded catalog %s/managed missing auth.verify.tool", slug)
+		mp := appRec.Provider("managed")
+		if mp.Lifecycle.Status != "active" || mp.Version != "1.0.1" {
+			t.Fatalf("embedded catalog %s/managed = (%s, %s), want (active, 1.0.1)", slug, mp.Lifecycle.Status, mp.Version)
+		}
+		if mp.Auth.Verify == nil || mp.Auth.Verify.Tool != want.verifyTool {
+			t.Fatalf("embedded catalog %s/managed verify.tool = %+v, want %q", slug, mp.Auth.Verify, want.verifyTool)
 		}
 		compiled := byID[slug]
 		if compiled == nil || !compiled.cred.managedBearerFallback {
@@ -297,8 +308,57 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		if ch != nil || cred == nil {
 			t.Fatalf("%s managed bearer extract failed: ch=%+v", slug, ch)
 		}
-		if got := cred.header.Get(wantHeader); got != "fagi-platform-key-fixture" {
-			t.Errorf("%s mapped managed bearer to %s=%q, want platform key", slug, wantHeader, got)
+		if got := cred.header.Get(want.header); got != "fagi-platform-key-fixture" {
+			t.Errorf("%s mapped managed bearer to %s=%q, want platform key", slug, want.header, got)
 		}
+	}
+}
+
+func TestRuntimeAndSelfHostedRefuseSharedProjectHosts(t *testing.T) {
+	sharedHosts := []string{
+		"ci.jenkins.io",
+		"meta.discourse.org",
+		"dev.coder.com",
+		"codeberg.org",
+		"try.access.worldpay.com",
+		"ci.woodpecker-ci.org",
+		"gerrit-review.googlesource.com",
+	}
+	var hits atomic.Int32
+	capture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer capture.Close()
+
+	vc := &vendorClient{
+		http:     capture.Client(),
+		timeout:  2 * time.Second,
+		maxBytes: 1 << 20,
+	}
+	for _, host := range sharedHosts {
+		if !isBlockedRuntimeNonCustomerHost(host) {
+			t.Errorf("expected %q to be refused by isBlockedRuntimeNonCustomerHost", host)
+		}
+		tool := &Tool{
+			Name:   "list_items",
+			method: http.MethodGet,
+			origin: "https://" + host,
+			host:   host,
+			path:   "/api/v1/items",
+		}
+		ans := vc.do(context.Background(), tool, &request{method: http.MethodGet, path: "/api/v1/items"}, nil)
+		if ans.outcome != outcomeTransport || !strings.Contains(ans.failure, "public demo, sandbox, or placeholder host") {
+			t.Errorf("vendorClient.do(%s) got outcome=%v failure=%q", host, ans.outcome, ans.failure)
+		}
+		if _, reason := selectHostWithMode("https://"+host, nil, nil, true); reason == "" {
+			t.Errorf("selectHostWithMode(%s, selfHosted=true) expected refusal", host)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 outbound HTTP calls to blocked hosts, got %d", hits.Load())
+	}
+	if h, reason := selectHostWithMode("https://ci.acme-corp.test", nil, nil, true); reason != "" || h.host == "" {
+		t.Fatalf("expected customer self-hosted FQDN to pass, got h=%+v reason=%q", h, reason)
 	}
 }

@@ -341,6 +341,30 @@ describe("useGitHubInstallWindow", () => {
     expect(result.current.status).toBe("closed");
   });
 
+  it.each([
+    ["error", "error"],
+    ["connected", "idle"],
+  ])(
+    "keeps the outcome %s when the window closes before the page has drawn it",
+    async (outcome, status) => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useGitHubInstallWindow(), {
+        wrapper,
+      });
+      act(() => result.current.open());
+
+      // Nothing is drawn before act() ends, so the check for a closed window
+      // runs once more for the state before the outcome.
+      await act(async () => {
+        fromGitHubWindow({ outcome });
+        popup.closed = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(result.current.status).toBe(status);
+    },
+  );
+
   it("still takes the outcome after the window read as closed", async () => {
     vi.useFakeTimers();
     const onFinished = vi.fn();
@@ -359,6 +383,29 @@ describe("useGitHubInstallWindow", () => {
     expect(onFinished).toHaveBeenCalledWith("connected");
     expect(result.current.status).toBe("idle");
   });
+
+  it.each([
+    ["error", "error"],
+    ["connected", "idle"],
+  ])(
+    "keeps the window's %s outcome when the closed check runs right after it",
+    async (outcome, status) => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useGitHubInstallWindow(), {
+        wrapper,
+      });
+      act(() => result.current.open());
+
+      // One act: the outcome is not rendered yet when the timer fires.
+      await act(async () => {
+        fromGitHubWindow({ outcome });
+        popup.closed = true;
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+      expect(result.current.status).toBe(status);
+    },
+  );
 
   it("leaves another tab's pending install alone when it unmounts", () => {
     const { result, unmount } = renderHook(() => useGitHubInstallWindow(), {

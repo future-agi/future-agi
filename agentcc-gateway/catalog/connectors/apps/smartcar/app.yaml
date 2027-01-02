@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "smartcar"
-version: "1.0.0"
+version: "1.0.1"
 name: "Smartcar"
 description: "Read OEM connected-car odometer, EV battery, tire pressure, and lock controls across 35+ brands."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://smartcar.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://smartcar.com/docs/api/"

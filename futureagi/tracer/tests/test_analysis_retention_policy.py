@@ -16,10 +16,11 @@ def test_cached_and_uncached_resolution_share_precedence(
 
     org_id = str(observe_project.organization_id)
     feature = "retention_traces_days"
+    PlanEntitlement.objects.filter(feature=feature).delete()
     fake = mock.Mock()
     fake.get.return_value = None
-    monkeypatch.setattr(entitlements, "get_redis", lambda: fake)
-    monkeypatch.setattr(metering, "get_redis", lambda: fake)
+    monkeypatch.setattr(entitlements, "get_request_redis", lambda: fake)
+    monkeypatch.setattr(metering, "get_request_redis", lambda: fake)
     monkeypatch.setattr(
         entitlements.BillingConfig,
         "get",
@@ -39,12 +40,12 @@ def test_cached_and_uncached_resolution_share_precedence(
     fake.reset_mock()
     monkeypatch.setattr(
         entitlements,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(side_effect=AssertionError("privacy lookup must not touch Redis")),
     )
     monkeypatch.setattr(
         metering,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(
             side_effect=AssertionError("privacy lookup must not touch plan Redis")
         ),
@@ -64,7 +65,7 @@ def test_uncached_policy_sees_tighter_override_despite_stale_cache(
 
     fake = mock.Mock()
     fake.get.return_value = b"90"
-    monkeypatch.setattr(entitlements, "get_redis", lambda: fake)
+    monkeypatch.setattr(entitlements, "get_request_redis", lambda: fake)
     PlanEntitlement.objects.create(
         feature="retention_traces_days",
         organization=observe_project.organization,

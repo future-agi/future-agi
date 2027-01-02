@@ -15,6 +15,9 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import {
   useGetWorkspaceSavedViews,
   useCreateWorkspaceSavedView,
@@ -32,6 +35,7 @@ const UsersPageTabBar = ({
   getConfig,
   applyConfig,
 }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const { data: savedViewsData } = useGetWorkspaceSavedViews(USERS_TAB_TYPE);
   const customViews = useMemo(
     () => savedViewsData?.custom_views ?? [],
@@ -45,6 +49,10 @@ const UsersPageTabBar = ({
   const { mutate: deleteSavedView } =
     useDeleteWorkspaceSavedView(USERS_TAB_TYPE);
 
+  // A Viewer sees the save control switched off, with the reason. While the
+  // role here is not known, no write control is shown at all.
+  const hasWriteRole = useCanStartRuns();
+  const readOnly = !canEdit && !hasWriteRole;
   // Save-view popover state
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
   const [isSavingView, setIsSavingView] = useState(false);
@@ -111,6 +119,11 @@ const UsersPageTabBar = ({
         onSuccess: () => {
           if (activeTab === `view-${viewId}`) onTabChange?.(ALL_USERS_KEY);
         },
+        onError: (err) =>
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to delete view"),
+            { variant: "error" },
+          ),
       });
     },
     [deleteSavedView, activeTab, onTabChange],
@@ -197,57 +210,71 @@ const UsersPageTabBar = ({
               isActive={activeTab === `view-${view.id}`}
               isRenaming={renamingId === view.id}
               onClick={onTabChange}
-              onClose={handleClose}
-              onContextMenu={(x, y, id) => setRenamingId(id)}
+              onClose={canEdit ? handleClose : undefined}
+              onContextMenu={
+                canEdit ? (x, y, id) => setRenamingId(id) : undefined
+              }
               onRenameSubmit={handleRenameSubmit}
               onRenameCancel={() => setRenamingId(null)}
+              canManage={canEdit}
             />
           ))}
         </Box>
 
         {/* Create view button */}
-        <CustomTooltip
-          show
-          title="Save current view"
-          placement="bottom"
-          arrow
-          size="small"
-          type="black"
-        >
-          <ButtonBase
-            data-create-view-btn
-            onClick={(e) => setSaveViewAnchor(e.currentTarget)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              height: 26,
-              width: 26,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "4px",
-              bgcolor: "background.paper",
-              flexShrink: 0,
-              "&:hover": { bgcolor: "background.neutral" },
-            }}
+        {(canEdit || readOnly) && (
+          <CustomTooltip
+            show
+            title={
+              readOnly ? viewerCant("save or share views") : "Save current view"
+            }
+            placement="bottom"
+            arrow
+            size="small"
+            type="black"
           >
-            <Iconify
-              icon="solar:add-linear"
-              width={16}
-              sx={{ color: "text.primary" }}
-            />
-          </ButtonBase>
-        </CustomTooltip>
+            <ButtonBase
+              data-create-view-btn
+              aria-disabled={readOnly || undefined}
+              disableRipple={readOnly}
+              onClick={(e) => {
+                if (!readOnly) setSaveViewAnchor(e.currentTarget);
+              }}
+              sx={{
+                ...(readOnly && { opacity: 0.5, cursor: "not-allowed" }),
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: 26,
+                width: 26,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "4px",
+                bgcolor: "background.paper",
+                flexShrink: 0,
+                "&:hover": { bgcolor: "background.neutral" },
+              }}
+            >
+              <Iconify
+                icon="solar:add-linear"
+                width={14}
+                sx={{ color: "text.primary" }}
+              />
+            </ButtonBase>
+          </CustomTooltip>
+        )}
       </Box>
 
-      <SaveViewPopover
-        anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
-        onClose={() => setSaveViewAnchor(null)}
-        onSave={handleSaveViewConfirm}
-        isLoading={isSavingView}
-        existingNames={customViews.map((v) => v.name)}
-      />
+      {canEdit && (
+        <SaveViewPopover
+          anchorEl={saveViewAnchor}
+          open={Boolean(saveViewAnchor)}
+          onClose={() => setSaveViewAnchor(null)}
+          onSave={handleSaveViewConfirm}
+          isLoading={isSavingView}
+          existingNames={customViews.map((v) => v.name)}
+        />
+      )}
     </Box>
   );
 };

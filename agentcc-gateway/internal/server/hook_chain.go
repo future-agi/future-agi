@@ -1,10 +1,11 @@
 package server
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -186,7 +187,9 @@ func (h *Handlers) chatPreRoute(w http.ResponseWriter, r *http.Request, rc *mode
 // A provider's failure is answered naming that provider (providerFailure).
 func (h *Handlers) failChat(w http.ResponseWriter, rc *models.RequestContext, err error) {
 	err = providerFailure(rc, err)
+	setAutoDiagnosticHeaders(w.Header(), rc)
 	setFailedChargeEvidenceHeaders(w, rc)
+	applyBundleResponseHeaders(w.Header(), rc)
 	h.idempotencyFinish(rc, errorStatus(err), w.Header(), nil)
 	models.WriteErrorFromError(w, err)
 }
@@ -205,7 +208,7 @@ func errorStatus(err error) int {
 // stream request a pre-plugin answered from cache, which has never carried
 // the gateway's headers. served is the provider instance that produced the
 // response, nil when none did; x-agentcc-timeout-ms reads its client timeout.
-func (h *Handlers) writeChatResponse(w http.ResponseWriter, rc *models.RequestContext, gatewayHeaders bool, served providers.Provider) {
+func (h *Handlers) writeChatResponse(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gatewayHeaders bool, served providers.Provider) {
 	presentUsageCost(rc)
 	// The output checks read a refusal and an audio answer's transcript as
 	// text (the guardrail plugin's post stage); audio with no transcript they
@@ -223,24 +226,20 @@ func (h *Handlers) writeChatResponse(w http.ResponseWriter, rc *models.RequestCo
 		h.failChat(w, rc, apiErr)
 		return
 	}
-	// The body is rendered up front only when the idempotency hook keeps it.
-	var body []byte
-	if rc.Billing.IdempotencyKey != "" {
-		if b, err := json.Marshal(rc.Response); err == nil {
-			body = append(b, '\n') // as json.Encoder writes it
-		}
+	// An edge revalidation the cache matched gets 304 Not Modified, after the
+	// same answer checks as a full cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
 	}
+	body, _ := answer.Encode(ctx, rc.Response) // nil for one that JSON cannot carry
 	h.idempotencyFinish(rc, http.StatusOK, w.Header(), body)
 	if gatewayHeaders {
 		h.setAgentccHeadersForProvider(w, rc, served)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if body != nil {
-		_, _ = w.Write(body)
-	} else {
-		_ = json.NewEncoder(w).Encode(rc.Response)
-	}
+	_, _ = w.Write(body)
 	h.recordGenerationFor(rc)
 }
 

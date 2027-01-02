@@ -3,7 +3,6 @@ package tenancy
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -11,15 +10,14 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // errNotConnected is a server with no healthy client yet.
-var errNotConnected = errors.New("not connected")
+var errNotConnected error = mcp.OwnError("not connected")
 
 // errNotSignedIn is a shared OAuth server's status until its account is
 // signed in.
-var errNotSignedIn = errors.New("not connected: the organization's account is not signed in; an Owner or Admin signs it in")
+var errNotSignedIn error = mcp.OwnError("not connected: the organization's account is not signed in; an Owner or Admin signs it in")
 
 // entry is one server of a pool: its spec, its shared client (or, for a
 // per_user server, one client per user) and the lists it served last.
@@ -34,8 +32,12 @@ type entry struct {
 	firstDone chan struct{}
 	firstOnce sync.Once
 
-	mu                sync.Mutex
-	client            mcp.UpstreamClient
+	mu     sync.Mutex
+	client mcp.UpstreamClient
+	// listsRead is signalled when the shared client has read its lists again, and newTTL
+	// when tools_cache_ttl_seconds changed.
+	listsRead, newTTL chan struct{}
+	follows           bool // the shared client has a clock (listClock)
 	connectionChanged chan struct{}
 	users             map[string]*userClient
 	userBuilds        map[string]*userBuild
@@ -43,11 +45,15 @@ type entry struct {
 	resources         []mcp.Resource
 	prompts           []mcp.Prompt
 	lastErr           string
+	lastFailure       string // what lastErr says of a stored credential (mcp.StoredFailure)
 	refreshedAt       time.Time
 	// pending is the replacement being built after an upstream change; this
 	// entry serves until pending has listed its tools (Pool.ready).
-	pending *entry
-	retired bool
+	pending     *entry
+	draining    bool
+	inflight    int
+	stopRefresh chan struct{}
+	retired     bool
 	// serverOwned: the MCP server took the shared client (a published static
 	// client), so its Shutdown closes it.
 	serverOwned atomic.Bool
@@ -68,6 +74,7 @@ type userClient struct {
 	// The separate lock serializes discovery without holding entry.mu over I/O.
 	catalogMu sync.Mutex
 	catalog   *personalCatalog
+	listsRead atomic.Bool // the client has read its lists again since the catalog was made
 }
 
 // userBuild is a per-credential construction already in progress. Its done
@@ -84,7 +91,7 @@ type userBuild struct {
 
 func newEntry(p *Pool, sp spec) *entry {
 	ctx, cancel := context.WithCancel(p.m.ctx)
-	e := &entry{id: sp.id, pool: p, ctx: ctx, cancel: cancel, firstDone: make(chan struct{}), connectionChanged: make(chan struct{}), users: map[string]*userClient{}, userBuilds: map[string]*userBuild{}}
+	e := &entry{id: sp.id, pool: p, ctx: ctx, cancel: cancel, firstDone: make(chan struct{}), connectionChanged: make(chan struct{}), listsRead: make(chan struct{}, 1), newTTL: make(chan struct{}, 1), stopRefresh: make(chan struct{}), users: map[string]*userClient{}, userBuilds: map[string]*userBuild{}}
 	e.sp.Store(&sp)
 	e.tools = slices.Clone(sp.inventory)
 	go e.watchExpiry()
@@ -134,13 +141,13 @@ func (e *entry) run(adopted mcp.UpstreamClient) {
 			backoff = e.pool.m.opts.RetryInitial
 			continue
 		}
-		e.setErr(err)
+		msg := e.setErr(err)
 		e.markFirst()
 		if sp.builtin != "" && errors.Is(err, errBuiltinUnregistered) {
-			slog.Warn("mcp built-in server not registered", "org", e.pool.org, "server", e.id, "error", err)
+			slog.Warn("mcp built-in server not registered", "org", e.pool.org, "server", e.id, "error", msg)
 			return // a built-in id is registered at startup or never
 		}
-		slog.Warn("mcp upstream not connected; retrying", "org", e.pool.org, "server", e.id, "in", backoff, "error", err)
+		slog.Warn("mcp upstream not connected; retrying", "org", e.pool.org, "server", e.id, "in", backoff, "error", msg)
 		select {
 		case <-e.ctx.Done():
 			return
@@ -170,6 +177,8 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 		_ = c.Close()
 		return err
 	}
+	follows, appliedTTL := e.followWithTTL(c, sp, func() { signal(e.listsRead) })
+	e.syncCallSettings(c)
 	if err := e.list(c); err != nil {
 		_ = c.Close()
 		return err
@@ -184,12 +193,13 @@ func (e *entry) connect(adopted mcp.UpstreamClient) error {
 	defer e.mu.Unlock()
 	if e.retired || !c.Healthy() {
 		go c.Close()
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
-	e.client = c
+	e.client, e.follows = c, follows
+	e.syncClientSettings(c, appliedTTL)
 	close(e.connectionChanged)
 	e.connectionChanged = make(chan struct{})
-	e.lastErr = ""
+	e.lastErr, e.lastFailure = "", ""
 	return nil
 }
 
@@ -200,7 +210,7 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 	defer cancel()
 	rawTools, err := c.ListTools(ctx)
 	if err != nil {
-		return fmt.Errorf("tools/list: %w", err)
+		return mcp.AtStep(mcp.MethodToolsList, err)
 	}
 	tools := decodeAll[mcp.Tool](rawTools)
 	var resources []mcp.Resource
@@ -222,7 +232,7 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 	e.mu.Lock()
 	if e.retired || ctx.Err() != nil || !c.Healthy() {
 		e.mu.Unlock()
-		return mcp.CredentialRequired(e.id, "superseded")
+		return e.credentialRequired("superseded")
 	}
 	changed := !sameTools(e.tools, tools) || !sameResources(e.resources, resources) || !samePrompts(e.prompts, prompts)
 	e.tools, e.resources, e.prompts = tools, resources, prompts
@@ -234,28 +244,37 @@ func (e *entry) list(c mcp.UpstreamClient) error {
 	return nil
 }
 
-// refreshLoop re-reads the lists every tools_cache_ttl_seconds, so a
-// client's refreshed lists reach the pool and its list cache.
+// refreshLoop takes a client's lists over after each of its readings, so they reach the
+// pool and its list cache. It asks a client without a clock of its own (listClock) every
+// tools_cache_ttl_seconds.
 func (e *entry) refreshLoop() bool {
 	var ended <-chan struct{}
 	e.mu.Lock()
-	client := e.client
+	client, follows, stopRefresh := e.client, e.follows, e.stopRefresh
 	e.mu.Unlock()
+	if stopRefresh == nil {
+		return false
+	}
 	if life, ok := client.(interface{ CredentialLifetime() context.Context }); ok && life.CredentialLifetime() != nil && e.spec().sharedOAuth {
 		ended = life.CredentialLifetime().Done()
 	}
-	ttl := time.Duration(e.spec().cacheTTLSeconds) * time.Second
 	var ticks <-chan time.Time
-	if ttl > 0 {
-		timer := time.NewTicker(ttl)
-		defer timer.Stop()
-		ticks = timer.C
-	} else if ended == nil {
-		return false
+	timer := time.NewTicker(time.Hour)
+	defer timer.Stop()
+	setTicks := func() {
+		if ttl := e.spec().cacheTTL(); ttl > 0 && !follows {
+			timer.Reset(ttl)
+			ticks = timer.C
+		} else {
+			ticks = nil
+		}
 	}
+	setTicks()
 	for {
 		select {
 		case <-e.ctx.Done():
+			return false
+		case <-stopRefresh:
 			return false
 		case <-ended:
 			e.mu.Lock()
@@ -266,27 +285,35 @@ func (e *entry) refreshLoop() bool {
 			_ = client.Close()
 			e.pool.touch()
 			return e.ctx.Err() == nil
+		case <-e.newTTL:
+			setTicks()
+			continue
 		case <-ticks:
-			e.mu.Lock()
-			c := e.client
-			e.mu.Unlock()
-			if c != nil {
-				if err := e.list(c); err != nil {
-					slog.Debug("mcp tools refresh failed", "org", e.pool.org, "server", e.id, "error", err)
-				}
+		case <-e.listsRead:
+		}
+		e.mu.Lock()
+		c := e.client
+		e.mu.Unlock()
+		if c != nil {
+			if err := e.list(c); err != nil {
+				slog.Debug("mcp tools refresh failed", "org", e.pool.org, "server", e.id, "error", e.errText(err))
 			}
 		}
 	}
 }
 
-// setErr records the upstream error /-/mcp/status serves as last_error. A
-// connect or transport error names the upstream URL, whose query can carry a
-// credential, so it is stored redacted.
-func (e *entry) setErr(err error) {
-	msg := models.RedactCredentials(err.Error())
+// setErr records how the server failed, which /-/mcp/status serves as
+// last_error, and returns it.
+func (e *entry) setErr(err error) string {
+	msg := e.errText(err)
 	e.mu.Lock()
-	e.lastErr = msg
+	e.lastErr, e.lastFailure = msg, mcp.StoredFailure(err)
 	e.mu.Unlock()
+	return msg
+}
+
+func (e *entry) errText(err error) string {
+	return mcp.UpstreamFailure(err, e.spec().client.URL)
 }
 
 // detachShared drops the shared client without closing it.
@@ -296,16 +323,69 @@ func (e *entry) detachShared() {
 	e.mu.Unlock()
 }
 
+func (e *entry) closeStopRefreshLocked() {
+	if e.stopRefresh != nil {
+		close(e.stopRefresh)
+		e.stopRefresh = nil
+	}
+}
+
+// drain stops new calls and background list refreshes on e while allowing calls
+// already in flight to complete, retiring e once inflight reaches 0. Any
+// credential revocation, expiry, rotation, disable, or admission refusal still
+// hard-retires e immediately via retire().
+func (e *entry) drain() {
+	e.mu.Lock()
+	if e.retired {
+		e.pool.removeDraining(e)
+		e.mu.Unlock()
+		return
+	}
+	e.draining = true
+	e.closeStopRefreshLocked()
+	pending := e.pending
+	e.pending = nil
+	if e.inflight == 0 {
+		e.mu.Unlock()
+		if pending != nil {
+			pending.retire()
+		}
+		e.retire()
+		return
+	}
+	e.pool.addDraining(e)
+	e.mu.Unlock()
+	if pending != nil {
+		pending.retire()
+	}
+}
+
+func (e *entry) endInFlight() {
+	e.mu.Lock()
+	if e.inflight > 0 {
+		e.inflight--
+	}
+	done := e.draining && e.inflight == 0 && !e.retired
+	e.mu.Unlock()
+	if done {
+		e.retire()
+	}
+}
+
 // retire stops the entry and closes its clients in the background; the
 // manager's Close waits for them.
 func (e *entry) retire() {
 	e.mu.Lock()
 	if e.retired {
+		e.pool.removeDraining(e)
 		e.mu.Unlock()
 		return
 	}
 	e.pool.m.closing.add()
 	e.retired = true
+	e.draining = false
+	e.closeStopRefreshLocked()
+	e.pool.removeDraining(e)
 	e.cancel()
 	clients := make([]mcp.UpstreamClient, 0, len(e.users)+1)
 	if e.client != nil {
@@ -350,6 +430,11 @@ func (e *entry) status() mcp.PoolServer {
 		Tools: slices.Clone(e.tools), Resources: slices.Clone(e.resources), Prompts: slices.Clone(e.prompts),
 	}
 	ps.Healthy = e.client != nil && e.client.Healthy()
+	if fault := clientFault(e.client); fault != nil {
+		// Its connection is gone, or it does not name its tools, for example
+		// because it does not take the credential any more.
+		ps.Healthy, ps.LastError = false, e.errText(fault)
+	}
 	for _, uc := range e.users {
 		ps.Healthy = ps.Healthy || uc.client.Healthy()
 	}

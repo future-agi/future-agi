@@ -103,7 +103,7 @@ export default function FoundAgentsList({
       >
         <Iconify
           icon="solar:magnifer-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
         <InputBase
@@ -141,7 +141,7 @@ export default function FoundAgentsList({
               "&.Mui-focusVisible": focusRing,
             }}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </ButtonBase>
         )}
       </Box>

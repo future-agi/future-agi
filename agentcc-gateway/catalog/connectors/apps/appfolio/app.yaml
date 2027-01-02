@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "appfolio"
-version: "1.0.0"
+version: "1.0.1"
 name: "AppFolio"
 description: "Manage multifamily and commercial units, tenant leases, rent rolls, and repairs in AppFolio."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.appfolio.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.appfolio.com/"

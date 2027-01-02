@@ -197,16 +197,19 @@ const CallLogsCard = ({ log }) => {
           Share
         </Button> */}
       </Box>
-      <Suspense fallback={null}>
-        <ViewFullTranscript
-          open={open}
-          onClose={() => setOpen(false)}
-          transcript={filteredTranscript}
-          agentName={agentDefinitionUsedName}
-          simulatorName={simulatorAgentName}
-          simulationCallType={simulationCallType}
-        />
-      </Suspense>
+      {open && (
+        <Suspense fallback={null}>
+          <ViewFullTranscript
+            open={open}
+            onClose={() => setOpen(false)}
+            transcript={filteredTranscript}
+            agentName={agentDefinitionUsedName}
+            simulatorName={simulatorAgentName}
+            callType={callType}
+            simulationCallType={simulationCallType}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 };

@@ -46,8 +46,8 @@ const CompareExperimentRightSection = ({
           renderValue={(value) => (
             <Typography
               color="text.primary"
-              fontSize="12px"
-              lineHeight={"22px"}
+              fontSize="11px"
+              lineHeight={"20px"}
               fontWeight={400}
             >
               Selected Runs ({value.length})
@@ -79,8 +79,8 @@ const CompareExperimentRightSection = ({
             renderValue={(value) => (
               <Typography
                 color="text.primary"
-                fontSize="12px"
-                lineHeight={"22px"}
+                fontSize="11px"
+                lineHeight={"20px"}
                 fontWeight={400}
               >
                 Selected Evals ({value.length})
@@ -94,24 +94,24 @@ const CompareExperimentRightSection = ({
         <OutlinedButton
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:routing-2-linear" sx={{ color: "text.disabled", width: "14px", height: "14px" }} />
+            <Iconify icon="solar:routing-2-linear" sx={{ color: "text.disabled", width: "13px", height: "13px" }} />
           }
           onClick={() => {
             setIsTraceOpen((v) => !v);
             if (!isTraceOpen) setIsAnnotateOpen(false);
           }}
-          sx={{ padding: "5px 24px", color: "text.primary", fontWeight: "400", fontSize: "12px", backgroundColor: isTraceOpen ? "divider" : "" }}
+          sx={{ padding: "5px 24px", color: "text.primary", fontWeight: "400", fontSize: "11px", backgroundColor: isTraceOpen ? "divider" : "" }}
         >
           Trace
         </OutlinedButton>
         <OutlinedButton
           variant="outlined"
-          startIcon={<Iconify icon="solar:star-linear" sx={{ color: "text.disabled", width: "16px", height: "16px" }} />}
+          startIcon={<Iconify icon="solar:star-linear" sx={{ color: "text.disabled", width: "14px", height: "14px" }} />}
           onClick={() => {
             setIsAnnotateOpen((v) => !v);
             if (!isAnnotateOpen) setIsTraceOpen(false);
           }}
-          sx={{ padding: "5px 24px", color: "text.primary", fontWeight: "400", fontSize: "12px", backgroundColor: isAnnotateOpen ? "divider" : "" }}
+          sx={{ padding: "5px 24px", color: "text.primary", fontWeight: "400", fontSize: "11px", backgroundColor: isAnnotateOpen ? "divider" : "" }}
         >
           Annotate
         </OutlinedButton>

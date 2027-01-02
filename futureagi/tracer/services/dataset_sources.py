@@ -4,6 +4,7 @@ from collections import Counter
 from datetime import UTC, timedelta
 from typing import TYPE_CHECKING, cast
 
+from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
@@ -11,7 +12,8 @@ from rest_framework import serializers
 from tracer.models.observation_span import EvalLogger
 from tracer.serializers.filters import BoundedFilterListField
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.read_budget import ReadDeadline, is_read_budget_error
+from tracer.services.clickhouse.v2 import get_reader, reader_with_server_cap
 from tracer.services.clickhouse.v2.span_reader import _FINAL_SKIP_INDEX_SETTINGS
 from tracer.services.eval_quality import pg_scored_q
 from tracer.services.eval_tiles import _verdict_value
@@ -30,6 +32,14 @@ MAX_FAILURE_SCAN = 5000
 # reads' query text, about 40 bytes each: past ClickHouse's default 256 KiB
 # max_query_size, so those two reads raise it.
 _FAILURE_READ_SETTINGS = {"max_query_size": 2_097_152}
+# How far back a preview without pinned ids or Observe filters reads.
+SOURCE_WINDOWS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "14d": timedelta(days=14),
+    "30d": timedelta(days=30),
+}
+DEFAULT_SOURCE_WINDOW = "7d"
 _SOURCE_ID_COLUMNS = {
     "trace_ids": "trace_id",
     "span_ids": "id",
@@ -38,7 +48,8 @@ _SOURCE_ID_COLUMNS = {
 
 
 class DatasetSourcePreviewSerializer(serializers.Serializer):
-    project = serializers.UUIDField()
+    # Picked ids belong to a project, so it is read from them when left out.
+    project = serializers.UUIDField(required=False)
     source_kind = serializers.ChoiceField(choices=["traces", "spans", "sessions"])
     failures_only = serializers.BooleanField(default=True)
     filters = BoundedFilterListField(required=False)
@@ -54,6 +65,9 @@ class DatasetSourcePreviewSerializer(serializers.Serializer):
     session_ids = serializers.ListField(
         child=serializers.CharField(max_length=255), required=False, max_length=200
     )
+    # How far back to look when nothing else bounds the read (7 days without
+    # one). Pinned ids and an Observe selection carry their own bounds.
+    window = serializers.ChoiceField(choices=list(SOURCE_WINDOWS), required=False)
 
     def validate_filters(self, filters):
         if not any(BaseQueryBuilder.is_datetime_filter(item) for item in filters):
@@ -63,9 +77,19 @@ class DatasetSourcePreviewSerializer(serializers.Serializer):
         return filters
 
     def validate(self, attrs):
+        if "project" not in attrs and not any(
+            attrs.get(key) for key in _SOURCE_ID_COLUMNS
+        ):
+            raise serializers.ValidationError({"project": "This field is required."})
         if "filters" in attrs and attrs["source_kind"] == "sessions":
             raise serializers.ValidationError(
                 {"filters": "Observe filter selections must use traces or spans."}
+            )
+        if "window" in attrs and any(
+            key in attrs for key in ("filters", *_SOURCE_ID_COLUMNS)
+        ):
+            raise serializers.ValidationError(
+                {"window": "A window applies only when nothing is selected."}
             )
         if "exclude_ids" in attrs and "filters" not in attrs:
             raise serializers.ValidationError(
@@ -83,6 +107,8 @@ class DatasetSourceItemSerializer(serializers.Serializer):
 
 
 class DatasetSourceResultSerializer(serializers.Serializer):
+    # The project the items were read from, also when the request named none.
+    project_id = serializers.UUIDField()
     items = DatasetSourceItemSerializer(many=True)
     limited = serializers.BooleanField()
     limit = serializers.IntegerField()
@@ -110,9 +136,11 @@ class DatasetImportResultSerializer(serializers.Serializer):
     rows_created = serializers.IntegerField(required=False, min_value=0)
     added = serializers.IntegerField(required=False, min_value=0)
     skipped = serializers.IntegerField(required=False, min_value=0)
+    schema_enforced = serializers.BooleanField(required=False)
 
 
 class DatasetImportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
     result = DatasetImportResultSerializer()
 
 
@@ -163,7 +191,8 @@ def _failing_sources(project, since):
 
 
 def preview_sources(project, options, *, request=None):
-    """Preview a scoped Observe selection, or the newest week for standalone use."""
+    """Preview a scoped Observe selection, or the newest ``window`` (a week
+    without one) for standalone use."""
     kind = options["source_kind"]
     since = None
     selection_limited = False
@@ -209,7 +238,7 @@ def preview_sources(project, options, *, request=None):
         # Only discovery gets an implicit window. Pinned rows are bounded by
         # their IDs and may come from an older Observe window.
         now = timezone.now()
-        since = now - timedelta(days=7)
+        since = now - SOURCE_WINDOWS[options.get("window") or DEFAULT_SOURCE_WINDOW]
     # Pinned IDs may span full retention, so prune by the ID bloom indexes,
     # which ClickHouse disables under FINAL by default. That setting must not
     # meet an ``is_deleted`` predicate (its minmax index could prune a row's
@@ -238,15 +267,29 @@ def preview_sources(project, options, *, request=None):
                 return {"items": [], "limited": False, "limit": MAX_SOURCES}
             where.append(f"{column} IN %({key})s")
             params[key] = tuple(str(value) for value in options[key])
+    # All reads share one wall, which ClickHouse enforces: a page the person left
+    # does not keep it busy.
+    deadline = ReadDeadline.start(
+        getattr(settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000)
+    )
+
+    def read(sql, values, query_settings=None):
+        with reader_with_server_cap(deadline.remaining_ms(), get_reader) as reader:
+            return reader._client.query(
+                sql,
+                parameters=values,
+                **({"settings": query_settings} if query_settings else {}),
+            ).result_rows
+
     # Read identifiers and labels only. The worker reads payloads after confirmation.
-    with get_reader() as reader:
-        rows = reader._client.query(
+    try:
+        rows = read(
             "SELECT id, trace_id, trace_session_id, name, start_time FROM spans FINAL WHERE "
             + " AND ".join(where)
             + " ORDER BY start_time DESC, id LIMIT 201",
-            parameters=params,
-            **({"settings": _FINAL_SKIP_INDEX_SETTINGS} if pinned else {}),
-        ).result_rows
+            params,
+            _FINAL_SKIP_INDEX_SETTINGS if pinned else None,
+        )
         matching = None
         failing = None
         if (
@@ -287,14 +330,14 @@ def preview_sources(project, options, *, request=None):
             else:
                 where = [*where, "(" + " OR ".join(clauses) + ")"]
                 params = {**params, **failure_params}
-                rows = reader._client.query(
+                rows = read(
                     "SELECT id, trace_id, trace_session_id, name, start_time "
                     "FROM spans FINAL WHERE "
                     + " AND ".join(where)
                     + " ORDER BY start_time DESC, id LIMIT 201",
-                    parameters=params,
-                    settings=_FAILURE_READ_SETTINGS,
-                ).result_rows
+                    params,
+                    _FAILURE_READ_SETTINGS,
+                )
         if (
             len(rows) > MAX_SOURCES
             and not selection_limited
@@ -307,12 +350,24 @@ def preview_sources(project, options, *, request=None):
                 "sessions": "uniqExact(trace_session_id)",
                 "spans": "count()",
             }[kind]
-            counted = reader._client.query(
-                f"SELECT {unit} FROM spans FINAL WHERE " + " AND ".join(where),
-                parameters=params,
-                **({"settings": _FAILURE_READ_SETTINGS} if failing is not None else {}),
-            ).result_rows
-            matching = int(counted[0][0]) if counted else 0
+            try:
+                counted = read(
+                    f"SELECT {unit} FROM spans FINAL WHERE " + " AND ".join(where),
+                    params,
+                    _FAILURE_READ_SETTINGS if failing is not None else None,
+                )
+                matching = int(counted[0][0]) if counted else 0
+            except Exception as exc:
+                # The list is there: it is shown without its count.
+                if not is_read_budget_error(exc):
+                    raise
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        raise serializers.ValidationError(
+            "This data took too long to read. Open the project in Observe, choose "
+            "a shorter date range and add the traces from there."
+        ) from exc
     if scoped and kind == "spans":
         # The resolver returns bare span IDs. Another span in this window can
         # carry the same ID (for example under a different trace) without

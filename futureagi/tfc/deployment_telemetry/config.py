@@ -18,6 +18,9 @@ DEFAULT_EVENT_FLUSH_SECONDS = 60
 BUFFER_FLUSH_BATCH_SIZE = 10
 BUFFER_RETENTION_DAYS = 30
 REGISTRATION_CLAIM_TIMEOUT_SECONDS = 10 * 60
+# After a failed registration attempt (last_registration_error set), no new
+# attempt starts until this long after it: caps retries at 1/hour.
+REGISTRATION_RETRY_SECONDS = 60 * 60
 
 
 _ON_VALUES = {"1", "true", "yes", "on"}
@@ -52,6 +55,12 @@ def telemetry_is_disabled() -> bool:
     # Default off (opt-in): even FUTURE_AGI_TELEMETRY_DISABLED=false does not
     # implicitly opt in when FUTURE_AGI_ANALYTICS is unset.
     return True
+
+
+def telemetry_shares_admin_emails() -> bool:
+    """Opt-in: whether registration carries emails and domains of owner/admin
+    and staff/superuser accounts. Off by default unless set to 1/true/yes/on."""
+    return _env("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS") in _ON_VALUES
 
 
 def get_telemetry_interval_hours() -> int:
@@ -249,10 +258,36 @@ def get_version() -> str:
     return next((value for value in candidates if value), "unknown")
 
 
+# Variables CI systems set. Marking these stacks lets the receiver and
+# dashboards separate automated registrations from real installs.
+_CI_ENV_VARS = ("CI", "GITHUB_ACTIONS", "BUILDKITE", "GITLAB_CI", "JENKINS_URL")
+
+
+_FALSE_CI_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _running_in_ci() -> bool:
+    for name in _CI_ENV_VARS:
+        value = (os.getenv(name) or "").strip().lower()
+        if value and value not in _FALSE_CI_VALUES:
+            return True
+    return False
+
+
+# The compose files set FUTURE_AGI_DEPLOYMENT_TYPE=docker, so these two
+# explicit values describe the stack's packaging, not an operator choice, and
+# must not hide a CI run. Any other explicit value still wins.
+_CI_OVERRIDABLE_TYPES = frozenset({"docker", "kubernetes"})
+
+
 def detect_deployment_type() -> str:
-    explicit = os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE")
-    if explicit:
+    explicit = (os.getenv("FUTURE_AGI_DEPLOYMENT_TYPE") or "").strip()
+    if explicit and not (
+        explicit.lower() in _CI_OVERRIDABLE_TYPES and _running_in_ci()
+    ):
         return explicit
+    if _running_in_ci():
+        return "ci"
     if os.getenv("KUBERNETES_SERVICE_HOST"):
         return "kubernetes"
     if os.path.exists("/.dockerenv"):

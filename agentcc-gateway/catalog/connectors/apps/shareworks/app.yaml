@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shareworks"
-version: "1.0.0"
+version: "1.0.1"
 name: "Morgan Stanley Shareworks"
 description: "Enterprise public and pre-IPO stock plan administration for RSUs, ESPP, and global tax withholding."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.morganstanley.com/atwork/employees/shareworks"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.morganstanley.com/atwork/employees/shareworks"

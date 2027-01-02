@@ -14,7 +14,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { Box, Button, Typography, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";

@@ -3,6 +3,7 @@ import Box from "@mui/material/Box/Box";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { countedSteps, listedSteps, menuesConstant } from "./../constant";
 import { useInviteAccess } from "../useInviteAccess";
 import { statusColors } from "src/utils/runStatus";
@@ -51,7 +52,6 @@ const InitialSetup = ({ currentLabel, setCurrentLabel, data }) => {
         item.status = "active";
       } else if (data?.[keySelector[item.label]]) {
         item.status = "complete";
-        item.icon = "/assets/icons/navbar/ic_evaluate.svg";
       } else {
         item.status = "incomplete";
       }
@@ -80,7 +80,7 @@ const InitialSetup = ({ currentLabel, setCurrentLabel, data }) => {
           flexDirection: "column",
           gap: "2px",
           minWidth: { xs: 0, md: "270px" },
-          maxWidth: "270px",
+          maxWidth: { xs: "100%", md: "270px" },
         }}
       >
         <Typography
@@ -109,43 +109,65 @@ const InitialSetup = ({ currentLabel, setCurrentLabel, data }) => {
           // maxWidth: "max-content",
         }}
       >
-        {shownMenus.map((item, index) => {
+        {shownMenus.map((item) => {
           const color = stepColors(theme, item.status || "incomplete");
           return (
             <Button
-              key={index}
+              key={item.label}
               fullWidth
+              size="large"
               sx={{
                 display: "flex",
                 flexDirection: "row",
                 justifyContent: "flex-start",
-                border: `1px solid`,
+                alignItems: "center",
+                px: "4px",
+                border: "1px solid",
                 borderColor: color.borderColor,
                 bgcolor: color.backgroundColor,
+                "& .MuiButton-startIcon": {
+                  mr: "10px",
+                  ml: 0,
+                  display: "flex",
+                  alignItems: "center",
+                },
                 "&:hover": {
-                  bgcolor: color.hoverColor,
-                  "& span div": {
-                    bgcolor: `${color.hoverIconBackgroundColor} !important`,
-                  },
+                  bgcolor: color.hoverColor || "action.hover",
                 },
               }}
               onClick={() => handleMenuClick(item)}
               startIcon={
                 <Box
-                  bgcolor={color.iconBackgroundColor}
-                  height={"28px"}
-                  width={"28px"}
-                  borderRadius={"2px"}
-                  pb={"12px"}
+                  data-testid={`setup-step-icon-${item.label}`}
+                  sx={{
+                    bgcolor: color.iconBackgroundColor,
+                    color: color.iconColor,
+                    height: "28px",
+                    width: "28px",
+                    borderRadius: "4px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
                 >
-                  <SvgColor
-                    width={16}
-                    src={item.icon}
-                    sx={{
-                      color: color.iconColor,
-                      mb: "2px",
-                    }}
-                  />
+                  {item.status === "complete" ? (
+                    <Iconify
+                      icon="solar:check-linear"
+                      width={14}
+                      aria-hidden
+                      data-testid={`setup-step-complete-icon-${item.label}`}
+                    />
+                  ) : (
+                    <SvgColor
+                      width={14}
+                      src={item.icon}
+                      aria-hidden
+                      sx={{
+                        color: color.iconColor,
+                      }}
+                    />
+                  )}
                 </Box>
               }
             >
@@ -157,6 +179,11 @@ const InitialSetup = ({ currentLabel, setCurrentLabel, data }) => {
                     : "fontWeightRegular"
                 }
                 color={"text.primary"}
+                sx={{
+                  textAlign: "left",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
               >
                 {item.title}
               </Typography>

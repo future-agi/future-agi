@@ -40,7 +40,7 @@ const ChatRightPanel = ({
   onAction,
   hideAnnotationTab = false,
 }) => {
-  const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const [chosenTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const isSimulate = data?.module === "simulate";
 
   // Prefer the conversation root span (same logic as VoiceRightPanel).
@@ -125,6 +125,10 @@ const ChatRightPanel = ({
     }
     return t;
   }, [hasScenarioData, hideAnnotationTab]);
+  // As in the voice drawer: a call without the chosen tab shows its analytics.
+  const currentTab = tabs.some((tab) => tab.value === chosenTab)
+    ? chosenTab
+    : TABS.ANALYTICS;
 
   // Eval normalization — mirrors VoiceRightPanel.normalizedEvals byte-for-byte
   // so the Evals pane renders consistently across both drawers. If this logic
@@ -140,6 +144,7 @@ const ChatRightPanel = ({
     () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
     [isSimulate, data],
   );
+  const isPreScaledObserveOutput = !isSimulate && Boolean(data?.eval_outputs);
 
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
@@ -156,8 +161,13 @@ const ChatRightPanel = ({
       let scoreLabel;
 
       if (typeof rawValue === "number") {
-        score =
-          rawValue <= 1 ? Math.round(rawValue * 100) : Math.round(rawValue);
+        // Observe `eval_outputs` is pre-scaled to 0..100 by the backend;
+        // do not re-multiply values <= 1 by 100.
+        score = isPreScaledObserveOutput
+          ? Math.round(rawValue * 100) / 100
+          : rawValue <= 1
+            ? Math.round(rawValue * 100)
+            : Math.round(rawValue);
       } else if (typeof rawValue === "boolean") {
         score = rawValue ? 100 : 0;
         scoreLabel = rawValue ? "Pass" : "Fail";
@@ -201,7 +211,7 @@ const ChatRightPanel = ({
         },
       };
     });
-  }, [evalRows, passedById]);
+  }, [evalRows, passedById, isPreScaledObserveOutput]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -273,7 +283,7 @@ const ChatRightPanel = ({
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={13} />
                 }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
@@ -376,7 +386,7 @@ const ChatRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAction("annotate")}
                     sx={{
                       borderColor: "divider",

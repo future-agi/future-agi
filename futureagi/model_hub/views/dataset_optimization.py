@@ -6,34 +6,36 @@ Following the same patterns as simulate.views.agent_prompt_optimiser.
 
 import structlog
 from django.db import transaction
-from django.http import Http404
 from django.db.models import Avg, Count, Q
+from django.http import Http404
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from model_hub.models.choices import SourceChoices
+from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.dataset_optimization_trial import DatasetOptimizationTrial
 from model_hub.models.dataset_optimization_trial_item import (
     DatasetOptimizationItemEvaluation,
     DatasetOptimizationTrialItem,
 )
-from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
+from model_hub.models.develop_dataset import Column
 from model_hub.models.optimize_dataset import OptimizeDataset
-from drf_yasg.utils import swagger_auto_schema
-
+from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
     DatasetOptimizationDetailApiResponseSerializer,
     DatasetOptimizationDetailSerializer,
     DatasetOptimizationListSerializer,
     DatasetOptimizationSerializer,
+    DatasetOptimizationStopApiResponseSerializer,
     DatasetOptimizationTrialSerializer,
 )
-from model_hub.utils.llm_providers import is_model_in_catalog
-from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
     TRIAL_TABLE_BASE_COLUMNS,
@@ -42,16 +44,19 @@ from model_hub.utils.dataset_optimization import (
     get_dataset_optimization_steps,
     get_optimization_graph_data,
 )
+from model_hub.utils.llm_providers import is_model_in_catalog
+from model_hub.utils.not_measured import not_measured_listing
+from model_hub.utils.workspace_scope import request_organization
 from tfc.temporal.dataset_optimization.client import (
     cancel_dataset_optimization,
 )
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
-from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
-from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
 
@@ -82,6 +87,63 @@ def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     return Q(**{field_name: workspace})
 
 
+def _pointless_run_reason(validated_data) -> str | None:
+    """Why a run would spend money on model calls and find nothing, or None.
+
+    Without an evaluation every trial that answers scores 0.5, so no prompt can win.
+    Only a run-prompt column has a prompt: for any other the workflow would take the
+    text of the first cell as the prompt. The web form checks both before it sends,
+    so only an MCP call, which has no form, is asked here.
+    """
+    if not validated_data.get("user_eval_template_ids"):
+        return (
+            "user_eval_template_ids needs at least one evaluation of this dataset: "
+            "without one every trial gets the same score and no prompt can win."
+        )
+    column = Column.objects.get(id=validated_data["column_id"])
+    if column.source == SourceChoices.RUN_PROMPT.value or column.dataset_id is None:
+        return None
+    prompt_columns = Column.objects.filter(
+        dataset_id=column.dataset_id,
+        source=SourceChoices.RUN_PROMPT.value,
+        deleted=False,
+    ).values_list("name", "id")[:10]
+    known = ", ".join(f"{name} ({column_id})" for name, column_id in prompt_columns)
+    return f"Column '{column.name}' has no prompt to optimize. " + (
+        f"Run-prompt columns of this dataset: {known}."
+        if known
+        else "This dataset has no run-prompt column yet: run a prompt on it first."
+    )
+
+
+# What an MCP answer keeps of a losing trial's prompt, and how many trials: with
+# these the answer stays under the MCP size limit, which would cut the winner too.
+_LOSING_PROMPT_CHARS = 500
+_MAX_TRIALS_FOR_AGENT = 50
+
+
+def _run_detail_for_agent(run, data):
+    """The run detail with the two prompts a model is asked about, complete.
+
+    The winner comes first and whole, the others keep their start, and
+    ``baseline_prompt`` is what the run started from, which the table leaves out.
+    """
+    baseline = run.trials.filter(is_baseline=True).first()
+    rows = sorted(data["table"], key=lambda row: not row["is_best"])
+    trial_count = len(rows)
+    rows = rows[:_MAX_TRIALS_FOR_AGENT]
+    for row in rows:
+        prompt = row["prompt"] or ""
+        if not row["is_best"] and len(prompt) > _LOSING_PROMPT_CHARS:
+            row["prompt"] = prompt[:_LOSING_PROMPT_CHARS] + "… [shortened]"
+    return {
+        **data,
+        "table": rows,
+        "trial_count": trial_count,
+        "baseline_prompt": baseline.prompt if baseline else None,
+    }
+
+
 class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     """
     ViewSet for Dataset Optimization Runs.
@@ -95,23 +157,30 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     - GET    /dataset-optimization/{id}/trial/{trial_id}/prompt/       - Get trial & baseline prompts
     """
 
-    queryset = OptimizeDataset.objects.all()
+    queryset = OptimizeDataset.no_workspace_objects.none()
     permission_classes = [IsAuthenticated]
     pagination_class = DatasetOptimizationPagination
     _gm = GeneralMethods()
     serializer_class = DatasetOptimizationSerializer
 
     def initial(self, request, *args, **kwargs):
-        """Enforce feature entitlement and refuse OSS optimization create clearly."""
+        """Reruns also use create. Keep history and stop available off Cloud."""
         from tfc.capabilities import service as capability_service
+        from tfc.capabilities.optimization import uses_cloud_optimization_plan
         from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
         from tfc.ee_loader import has_ee
         from tfc.licensing.types import DenialReason, DeploymentFlavor
 
         super().initial(request, *args, **kwargs)
-        org = getattr(request, "organization", None) or request.user.organization
-        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
-        if self.action == "create" and (
+        org = request_organization(request)
+        if org is None:
+            raise PermissionDenied("Organization context is required.")
+        cloud = uses_cloud_optimization_plan()
+        if cloud:
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        if self.action != "create":
+            return
+        if (
             capability_service.get_deployment_flavor() == DeploymentFlavor.OSS
             or not has_ee("ee.agenthub")
             or not has_ee("ee.agent_opt")
@@ -121,17 +190,18 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                 detail="Dataset optimization requires Enterprise Edition (EE).",
                 code=DenialReason.EE_CODE_UNAVAILABLE.value,
             )
+        if not cloud:
+            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
 
     def get_queryset(self):
-        user_organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        user_organization = request_organization(self.request)
+        if user_organization is None:
+            return OptimizeDataset.no_workspace_objects.none()
         # Filter by organization via column -> dataset relationship
         # Note: We don't call super().get_queryset() because BaseModelViewSetMixin
         # adds a deleted=False filter, but OptimizeDataset doesn't have that field
         queryset = (
-            self.queryset.select_related(
+            OptimizeDataset.no_workspace_objects.select_related(
                 "column__dataset__organization",
                 "optimizer_model",
             )
@@ -211,7 +281,12 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             total_rows = queryset.count()
 
             # Apply pagination if configured
-            page = self.paginate_queryset(queryset)
+            try:
+                page = self.paginate_queryset(queryset)
+            except NotFound:
+                return self._gm.bad_request(
+                    f"There is no such page: the list has {total_rows} runs."
+                )
             if page is not None:
                 serializer = self.get_serializer(page, many=True)
             else:
@@ -236,8 +311,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             model_name = request.data.get("optimizer_model_id") or (
                 request.data.get("optimizer_config") or {}
             ).get("model_name")
-            org = getattr(request, "organization", None) or request.user.organization
-            org_id = org.id if org else None
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            org_id = org.id
             if model_name and not is_model_in_catalog(
                 model_name, organization_id=org_id
             ):
@@ -249,6 +326,11 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(format_validation_error(serializer.errors))
+
+            if getattr(request, "mcp_response", False) and (
+                reason := _pointless_run_reason(serializer.validated_data)
+            ):
+                return self._gm.bad_request(reason)
 
             self.perform_create(serializer)
             run_instance = serializer.instance
@@ -265,7 +347,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                 start_dataset_optimization_workflow(str(run_instance.id))
             except Exception as e:
                 logger.exception(
-                    f"Failed to start Temporal workflow for DatasetOptimization {run_instance.id}: {e}"
+                    "dataset_optimization_workflow_start_failed",
+                    optimization_id=str(run_instance.id),
+                    error=str(e),
                 )
                 # Mark run as failed
                 run_instance.mark_as_failed(
@@ -293,8 +377,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Get run details; payload matches AgentPromptOptimiserRunViewSet.retrieve()."""
         try:
             instance = self.get_object()
-            serializer = self.get_serializer(instance)
-            return self._gm.success_response(serializer.data)
+            data = self.get_serializer(instance).data
+            if getattr(request, "mcp_response", False):
+                data = _run_detail_for_agent(instance, data)
+            return self._gm.success_response(data)
         except Http404:
             return Response(
                 {"detail": "Not found."},
@@ -340,6 +426,12 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: DatasetOptimizationStopApiResponseSerializer},
+        # A body is ignored: refusing it would let the paid run go on.
+        reads_body=False,
+    )
     @action(detail=True, methods=["post"])
     def stop(self, request, *args, **kwargs):
         """

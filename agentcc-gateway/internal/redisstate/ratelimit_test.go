@@ -84,6 +84,15 @@ func TestRateLimiter_UnavailableClient_FallsBackToLocal(t *testing.T) {
 	}
 }
 
+// A local limiter that counts one thing at a time also says how much of each is used.
+func TestRateLimiterSaysWhatIsUsedOfALimiterThatCountsOneAtATime(t *testing.T) {
+	rl := NewRateLimiter(nil, &mockLocalLimiter{allowed: true, remain: 7, resetSec: 55}, "")
+	checks := []LimitCheck{{Key: "k", Limit: 10, Cost: 1}}
+	if d := rl.AllowN(checks); !d.Allowed || checks[0].Used != 3 || checks[0].Remaining != 7 {
+		t.Errorf("%+v, %+v; want 3 used and 7 left", d, checks[0])
+	}
+}
+
 func TestRateLimiter_Stop_StopsLocal(t *testing.T) {
 	local := &mockLocalLimiter{}
 	rl := NewRateLimiter(nil, local, "")
@@ -140,8 +149,9 @@ func TestRateLimiter_Redis_AllowUnderLimit(t *testing.T) {
 		if remaining != wantRemaining {
 			t.Errorf("request %d: remaining = %d, want %d", i+1, remaining, wantRemaining)
 		}
-		if reset < 1 {
-			t.Errorf("request %d: reset = %d, want >= 1", i+1, reset)
+		// 61: the limit's last request resets when the next one is admitted.
+		if reset < 1 || reset > windowSeconds+1 {
+			t.Errorf("request %d: reset = %d, want what is left of the %d s window", i+1, reset, windowSeconds)
 		}
 	}
 

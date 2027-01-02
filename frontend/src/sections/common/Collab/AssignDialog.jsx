@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { notify } from "src/sections/common/ux/toast";
 import {
   collabError,
@@ -100,7 +100,7 @@ const AssignDialog = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth="xs"
@@ -173,7 +173,7 @@ const AssignDialog = ({
                     color={on ? "primary" : "default"}
                     onClick={() => setDue(on ? "" : v)}
                     data-testid={`assign-due-${p.key}`}
-                    sx={{ height: 22, typography: "s3" }}
+                    sx={{ typography: "s3" }}
                   />
                 );
               })}
@@ -217,7 +217,7 @@ const AssignDialog = ({
           {assignTitle(n)}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "porkbun"
-version: "1.0.0"
+version: "1.0.1"
 name: "Porkbun"
 description: "Automate Porkbun domain DNS records, URL forwarding, nameservers, and SSL certificate bundles."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://porkbun.com/api/json/v3/documentation"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://porkbun.com/api/json/v3/documentation"

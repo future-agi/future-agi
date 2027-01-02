@@ -18,6 +18,10 @@ import (
 // DefaultResultTTL is the default time-to-live for completed job results.
 const DefaultResultTTL = 3600 * time.Second
 
+// MaxResultTTL is the longest time-to-live a request may ask for its job's
+// result: one year.
+const MaxResultTTL = 365 * 24 * time.Hour
+
 // DefaultMaxWorkers is the default number of concurrent async workers.
 const DefaultMaxWorkers = 10
 
@@ -84,6 +88,33 @@ func CallerMetadataKeysFromContext(ctx context.Context) []string {
 	}
 	keys, _ := ctx.Value(callerMetadataKeysContextKey{}).([]string)
 	return slices.Clone(keys)
+}
+
+type routingOptionsContextKey struct{}
+
+// WithRoutingOptions attaches the validated routing options from a queued job
+// to ctx so a remote replica's ProviderFunc can restore RequestContext.Routing.
+func WithRoutingOptions(ctx context.Context, routing *models.RoutingOptions) context.Context {
+	if routing == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, routingOptionsContextKey{}, cloneRoutingOptions(routing))
+}
+
+// RoutingOptionsFromContext returns a fresh copy of the routing options carried
+// on ctx, or nil if none were attached.
+func RoutingOptionsFromContext(ctx context.Context) *models.RoutingOptions {
+	if ctx == nil {
+		return nil
+	}
+	routing, _ := ctx.Value(routingOptionsContextKey{}).(*models.RoutingOptions)
+	return cloneRoutingOptions(routing)
+}
+
+// withCallerOptions attaches to ctx what job keeps of its caller's request for
+// the provider call, the same for a job of either store.
+func withCallerOptions(ctx context.Context, job *Job) context.Context {
+	return WithRoutingOptions(WithCallerMetadataKeys(ctx, job.CallerMetadataKeys), job.Routing)
 }
 
 // Worker processes async jobs from a queue. It runs each job with the
@@ -322,6 +353,29 @@ func (w *Worker) jobTimeout(timeoutMs string) time.Duration {
 	return w.maxJobTimeout
 }
 
+// MetaGatewayTimeoutMS is the job metadata key for the timeout the gateway
+// would have given the request had its caller set none, in milliseconds.
+const MetaGatewayTimeoutMS = "gateway_timeout_ms"
+
+// jobContext is the context a job runs on. A job that its caller's own time
+// limit ends, sooner than the gateway would have, ends with that limit as its
+// cause, as a synchronous request does (models.EndedByCaller).
+func (w *Worker) jobContext(metadata map[string]string) (context.Context, context.CancelFunc) {
+	timeout := w.jobTimeout(metadata["timeout_ms"])
+	// A job records whether it was sent to a model, as a request does.
+	scope, _ := models.WithRequestScope(context.Background(), "")
+	ctx := models.WithGatewayTimeout(scope)
+	var cause error
+	if ms, err := strconv.ParseInt(metadata[MetaGatewayTimeoutMS], 10, 64); err == nil && ms > 0 {
+		own := time.Duration(ms) * time.Millisecond
+		models.SetGatewayTimeout(ctx, own)
+		if timeout < min(own, w.maxJobTimeout) {
+			cause = models.RequestTimeLimit(timeout)
+		}
+	}
+	return context.WithTimeoutCause(ctx, timeout, cause)
+}
+
 func (w *Worker) sharedPollLoop() {
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
@@ -382,8 +436,9 @@ func (w *Worker) processSharedJob(jobID string) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx, cancel := w.jobContext(snap.Metadata)
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
+	ctx = models.WithLogSecretBag(ctx)
 	w.store.registerLocalCancel(jobID, cancel)
 	defer func() {
 		w.store.unregisterLocalCancel(jobID)
@@ -430,7 +485,7 @@ func (w *Worker) processSharedJob(jobID string) {
 	if w.providerFn == nil {
 		callErr = models.ErrInternal("async worker has no provider executor")
 	} else {
-		resp, respMeta, callErr = w.providerFn(ctx, snap.Request, snap.Metadata)
+		resp, respMeta, callErr = w.providerFn(withCallerOptions(ctx, snap), snap.Request, snap.Metadata)
 	}
 
 	close(hbDone)
@@ -440,10 +495,11 @@ func (w *Worker) processSharedJob(jobID string) {
 	snap.CompletedAt = &completedAt
 	if callErr != nil {
 		snap.Status = StatusFailed
-		if apiErr, ok := callErr.(*models.APIError); ok {
-			snap.Error = redactedJobError(apiErr)
+		var apiErr *models.APIError
+		if errors.As(callErr, &apiErr) {
+			snap.Error = redactedJobError(ctx, apiErr)
 		} else {
-			snap.Error = models.ErrInternal(callErr.Error())
+			snap.Error = models.ErrInternal(models.RedactForContext(ctx, callErr.Error()))
 		}
 	} else {
 		snap.Status = StatusCompleted
@@ -468,7 +524,7 @@ func (w *Worker) processSharedJob(jobID string) {
 		slog.Warn("failed to persist async job completion", "job_id", jobID, "error", finishErr)
 	}
 
-	logAsyncOutcome(jobID, callErr)
+	logAsyncOutcome(ctx, jobID, callErr)
 }
 
 func (w *Worker) processJob(jobID string) {
@@ -481,9 +537,10 @@ func (w *Worker) processJob(jobID string) {
 	if snap.Status == StatusCancelled {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), w.jobTimeout(snap.Metadata["timeout_ms"]))
+	ctx, cancel := w.jobContext(snap.Metadata)
 	ctx = withSubmitter(ctx, snap.SubmitterKeyID, snap.SubmitterOrgID, snap.SubmitterHash)
 	defer cancel()
+	ctx = models.WithLogSecretBag(ctx)
 
 	// Mark the job processing and register cancel in one step, so a delete
 	// either stops the job before it runs or cancels ctx while it runs.
@@ -503,8 +560,7 @@ func (w *Worker) processJob(jobID string) {
 	if exec == nil {
 		err = models.ErrInternal("async job has no executor")
 	} else {
-		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
-		result, err = exec(providerCtx)
+		result, err = exec(withCallerOptions(ctx, snap))
 	}
 	if err == nil && (result == nil || result.Response == nil) {
 		err = models.ErrInternal("no response from provider")
@@ -525,10 +581,11 @@ func (w *Worker) processJob(jobID string) {
 
 		if err != nil {
 			job.Status = StatusFailed
-			if apiErr, ok := err.(*models.APIError); ok {
-				job.Error = redactedJobError(apiErr)
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
+				job.Error = redactedJobError(ctx, apiErr)
 			} else {
-				job.Error = models.ErrInternal(err.Error())
+				job.Error = models.ErrInternal(models.RedactForContext(ctx, err.Error()))
 			}
 		} else {
 			job.Status = StatusCompleted
@@ -549,16 +606,17 @@ func (w *Worker) processJob(jobID string) {
 		job.ExpiresAt = completedAt.Add(ttl)
 	})
 
-	logAsyncOutcome(jobID, err)
+	logAsyncOutcome(ctx, jobID, err)
 }
 
-func logAsyncOutcome(jobID string, err error) {
+func logAsyncOutcome(ctx context.Context, jobID string, err error) {
 	if err != nil {
 		var apiErr *models.APIError
 		if errors.As(err, &apiErr) {
 			slog.Debug("async job failed", "job_id", jobID, "code", apiErr.Code, "status", apiErr.Status)
 		} else {
-			slog.Debug("async job failed", "job_id", jobID, "error", models.RedactSecrets(err.Error()))
+			slog.Debug("async job failed", "job_id", jobID,
+				"error", models.RedactForContext(ctx, err.Error()))
 		}
 	} else {
 		slog.Debug("async job completed", "job_id", jobID)
@@ -595,17 +653,22 @@ func GenerateJobID() string {
 }
 
 // redactedJobError is apiErr as GET /v1/async/{id} may return it: its message
-// with credentials removed. The result is encoded as it is, not through
-// models.WriteError, and an APIError a provider builds from an upstream body
-// (not through a redacting constructor) can carry the URL it called, key
-// included. The caller's error is not modified.
-func redactedJobError(apiErr *models.APIError) *models.APIError {
-	message := models.RedactSecrets(apiErr.Message)
-	if message == apiErr.Message {
+// type and code with credentials removed. The result is encoded as it is, not
+// through models.WriteError, and an APIError a provider builds from an
+// upstream body (not through a redacting constructor) can carry the URL it
+// called, key included, and a type or code the upstream wrote. The caller's
+// error is not modified.
+func redactedJobError(ctx context.Context, apiErr *models.APIError) *models.APIError {
+	message := models.RedactForContext(ctx, apiErr.Message)
+	errType := models.RedactForContext(ctx, apiErr.Type)
+	code := models.RedactForContext(ctx, apiErr.Code)
+	if message == apiErr.Message && errType == apiErr.Type && code == apiErr.Code {
 		return apiErr
 	}
 	redacted := *apiErr
 	redacted.Message = message
+	redacted.Type = errType
+	redacted.Code = code
 	return &redacted
 }
 

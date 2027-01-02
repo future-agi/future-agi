@@ -96,7 +96,7 @@ export function ToolChip({ tool }) {
             maxWidth: "100%",
           }}
         >
-          <Iconify icon="mdi:tools" width={12} sx={{ flexShrink: 0 }} />
+          <Iconify icon="solar:toolbox-linear" width={11} sx={{ flexShrink: 0 }} />
           <Box
             component="span"
             sx={{
@@ -226,7 +226,7 @@ AgentLine.propTypes = {
   greeting: PropTypes.bool,
 };
 
-const ROLE_TAG = { caller: "mdi:account-voice", agent: "mdi:headset" };
+const ROLE_TAG = { caller: "solar:user-speak-linear", agent: "solar:headphones-round-linear" };
 
 function TurnBlock({ role, focused, onClick, n, children, dataStep }) {
   return (
@@ -255,7 +255,7 @@ function TurnBlock({ role, focused, onClick, n, children, dataStep }) {
       >
         <Iconify
           icon={ROLE_TAG[role]}
-          width={14}
+          width={13}
           sx={{
             mt: 0.25,
             color: role === "caller" ? "text.disabled" : "text.secondary",
@@ -423,7 +423,7 @@ export default function TranscriptDiff({
                         all: "unset",
                         display: "block",
                         cursor: "pointer",
-                        fontSize: 11,
+                        fontSize: 10,
                         color: "text.disabled",
                         "&:hover": {
                           color: "primary.main",

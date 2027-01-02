@@ -225,7 +225,7 @@ def _hide_credentials(text: str) -> str:
     """The platform's credential scrubber over the whole text (a private key block spans
     lines), then the Hub checker's patterns; each match becomes `[hidden: <kind>]`."""
     if credential_scrub is not None:
-        text = credential_scrub.scrub_text(text)
+        text = credential_scrub.scrub_text(text, marker_format=_MARKER_FORMAT)
     else:
         for kind, pattern in _FALLBACK_CREDENTIAL_PATTERNS:
             text = pattern.sub(_MARKER_FORMAT.format(kind), text)

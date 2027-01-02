@@ -1,11 +1,12 @@
 import base64
+import dataclasses
 import json
 import math
 import re
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -21,7 +22,6 @@ from django.db import (
 )
 from django.utils import timezone
 
-from model_hub.models.prompt_label import PromptLabel
 from model_hub.models.run_prompt import PromptVersion
 from tfc.temporal import temporal_activity
 from tfc.utils.payload_storage import payload_storage
@@ -30,6 +30,8 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
     CuratedSession,
+    end_user_carries_hash,
+    end_user_carries_metadata,
 )
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
@@ -40,6 +42,7 @@ from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.create_otel_span import (
     admitted_otel_spans,
     contains_id_token,
+    hide_io_in_otel_spans,
     log_span_id_collision,
     scrub_converted_otel_spans,
     scrub_otel_span_fields,
@@ -54,7 +57,19 @@ from tracer.utils.otel import (
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.prompt_linking import (
+    prompt_lookup_key,
+    resolve_prompt_version_and_label,
+)
 from tracer.utils.semantic_conventions import AttributeAliases, get_attribute
+from tracer.utils.skill_files_read import (
+    DROPPED_COUNT_KEY,
+    MAX_ENTRIES,
+    ORDINAL_KEY,
+    UNMANAGED_COUNT_KEY,
+    reserved,
+    sanitize_skill_files_read,
+)
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -98,11 +113,17 @@ def _convert_attribute_items(
     *,
     int_values: bool = False,
     double_values: bool = False,
+    span: bool = False,
 ) -> dict[str, Any]:
+    """Unless *span* is set, keys of the ``fi.skill.files_read`` namespace are
+    left out (``_convert_attributes``)."""
     return {
         item["key"]: _attribute_value(item["value"], int_values, double_values)
         for item in items
-        if isinstance(item.get("key"), str) and "value" in item and item["value"]
+        if isinstance(item.get("key"), str)
+        and "value" in item
+        and item["value"]
+        and (span or not reserved(item["key"]))
     }
 
 
@@ -111,6 +132,7 @@ def _convert_attributes(
     *,
     int_values: bool = False,
     double_values: bool = False,
+    span: bool = False,
 ) -> dict[str, Any]:
     """Convert a list of OTLP key-value pairs to a Python dictionary.
 
@@ -119,12 +141,14 @@ def _convert_attributes(
     With *double_values*, a ``double_value`` that is not finite comes back as
     a float: ``MessageToDict`` and OTLP/JSON give it as the text "NaN",
     "Infinity" or "-Infinity".
+    Unless *span* is set, keys of the ``fi.skill.files_read`` namespace are
+    left out; span attributes keep them for ``sanitize_skill_files_read``.
     """
     items = _dict_items(attributes)
     if not items:
         return {}
     return _convert_attribute_items(
-        items, int_values=int_values, double_values=double_values
+        items, int_values=int_values, double_values=double_values, span=span
     )
 
 
@@ -175,6 +199,16 @@ def _attribute_value(
     return raw
 
 
+def _file_read_int(value):
+    if (
+        isinstance(value, dict)
+        and len(value) == 1
+        and next(iter(value)) in _INT_VALUE_FIELDS
+    ):
+        return _attribute_value(value, int_values=True)
+    return None
+
+
 # The attributes that carry a tool call's arguments, which ``_tool_arguments``
 # reads.
 _TOOL_ARGUMENT_KEYS = frozenset(
@@ -199,6 +233,10 @@ def _tool_arguments(value: Any) -> Any:
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
             return None
+        if reserved(entry["key"]):
+            # File-read evidence belongs on the span itself. Nested here it is
+            # dropped, as ``_convert_attributes`` drops it below the span.
+            continue
         child = entry.get("value", {})
         if not isinstance(child, dict):
             return None
@@ -273,9 +311,34 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
     read it as changed. Tool argument maps (``_TOOL_ARGUMENT_KEYS``) expose
     their named entries. Every other value keeps the form
     ``_convert_attributes`` gives it.
+
+    File evidence also preserves its OTLP integer type (including array items),
+    and the result keeps only the bounded ordinals and counts of the
+    ``fi.skill.files_read`` namespace (``sanitize_skill_files_read``). As for
+    every other key, the last usable entry of a repeated file evidence key
+    wins; an invalid last entry drops the key rather than reviving an earlier
+    one.
     """
     items = _dict_items(attributes)
-    converted = _convert_attribute_items(items, double_values=True)
+    converted = _convert_attribute_items(items, double_values=True, span=True)
+    for item in items:
+        key, value = item.get("key"), item.get("value")
+        if not value:
+            continue
+        if key == ORDINAL_KEY:
+            array = (
+                value.get("arrayValue", value.get("array_value"))
+                if isinstance(value, dict)
+                else None
+            )
+            values = array.get("values", []) if isinstance(array, dict) else None
+            converted[key] = (
+                [_file_read_int(v) for v in values]
+                if isinstance(values, list) and len(values) <= MAX_ENTRIES
+                else None
+            )
+        elif key in (UNMANAGED_COUNT_KEY, DROPPED_COUNT_KEY):
+            converted[key] = _file_read_int(value)
     # The dict comprehension keeps the last usable entry for a repeated key.
     seen: set[str] = set()
     for item in reversed(items):
@@ -308,7 +371,7 @@ def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
         key = item.get("key")
         if isinstance(key, str) and key in _TOOL_ARGUMENT_KEYS and item.get("value"):
             converted[key] = _tool_arguments(item["value"])
-    return converted
+    return sanitize_skill_files_read(converted)
 
 
 def _format_id(id_str: str) -> str:
@@ -696,6 +759,7 @@ def _resolve_end_user_ids(
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []
+    curated_index: dict[tuple, int] = {}
 
     for d in parsed_data_list:
         end_user = d.get("end_user")
@@ -709,7 +773,19 @@ def _resolve_end_user_ids(
             str(project.id),
             user_id_type,
         )
+        user_id_hash = _sanitize_nonfinite_floats(end_user.get("user_id_hash"))
+        metadata = _sanitize_nonfinite_floats(end_user.get("metadata", {}))
         if key in end_user_id_map:
+            # One row per user: a later span's hash / metadata replace the
+            # earlier ones only when it carries them.
+            index = curated_index[key]
+            changes: dict[str, Any] = {}
+            if end_user_carries_hash(user_id_hash):
+                changes["user_id_hash"] = user_id_hash
+            if end_user_carries_metadata(metadata):
+                changes["metadata"] = metadata
+            if changes:
+                curated[index] = dataclasses.replace(curated[index], **changes)
             continue
         eu_id = deterministic_end_user_id(
             project.id,
@@ -718,6 +794,7 @@ def _resolve_end_user_ids(
             user_id_type,
         )
         end_user_id_map[key] = eu_id
+        curated_index[key] = len(curated)
         curated.append(
             CuratedEndUser(
                 project_id=project.id,
@@ -725,8 +802,8 @@ def _resolve_end_user_ids(
                 organization_id=organization_id,
                 user_id=str(end_user["user_id"]),
                 user_id_type=user_id_type,
-                user_id_hash=_sanitize_nonfinite_floats(end_user.get("user_id_hash")),
-                metadata=_sanitize_nonfinite_floats(end_user.get("metadata", {})),
+                user_id_hash=user_id_hash,
+                metadata=metadata,
             )
         )
 
@@ -737,54 +814,39 @@ def _fetch_prompt_versions(
     parsed_data_list: list[dict[str, Any]], organization_id: str
 ) -> dict[tuple, dict]:
     """Fetches all required prompt versions."""
-    prompt_version_filters = []
+    prompt_versions_cache: dict[
+        tuple[str, str, str, str, str], dict[str, str | None]
+    ] = {}
+    seen_keys: set[tuple[str, str, str, str, str]] = set()
     for d in parsed_data_list:
         prompt_details = d.get("prompt_details")
         span_details = d.get("observation_span", {})
         span_type = span_details.get("observation_type", None)
 
         if prompt_details is not None and span_type == "llm":
-            prompt_template_name = prompt_details.get("prompt_template_name", None)
-            prompt_template_version = prompt_details.get(
-                "prompt_template_version", None
+            project = d.get("project")
+            workspace = getattr(project, "workspace", None)
+            key = prompt_lookup_key(
+                organization_id,
+                prompt_details,
+                getattr(project, "workspace_id", None),
             )
-            prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-            if prompt_template_name and prompt_template_label:
-                filters = {
-                    "original_template__name": prompt_template_name,
-                    "original_template__organization": organization_id,
-                    "labels__name": prompt_template_label,
-                }
-
-                if prompt_template_version:
-                    filters["template_version"] = prompt_template_version
-
-                prompt_version_filters.append(filters)
-
-    if not prompt_version_filters or len(prompt_version_filters) == 0:
-        return {}
-
-    # Use a cache to avoid redundant queries for the same filter set
-    prompt_versions_cache = {}
-    for filters in prompt_version_filters:
-        key = tuple(sorted(filters.items()))
-        if key not in prompt_versions_cache:
-            prompt_version = PromptVersion.objects.filter(**filters).first()
-            if prompt_version:
-                # Fetch the required prompt_label with the specific name
-                label_name = filters.get("labels__name")
-                prompt_labels_ids = prompt_version.labels.through.objects.filter(
-                    promptversion_id=prompt_version,
-                ).values_list("promptlabel_id", flat=True)
-
-                req_label = PromptLabel.no_workspace_objects.filter(
-                    id__in=prompt_labels_ids, name=label_name
-                ).first()
-
+            if key is None or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            prompt_version, req_label = resolve_prompt_version_and_label(
+                organization_id,
+                prompt_template_name=prompt_details.get("prompt_template_name"),
+                prompt_template_version=prompt_details.get("prompt_template_version"),
+                prompt_template_label=prompt_details.get("prompt_template_label"),
+                workspace=workspace,
+            )
+            if prompt_version is not None:
                 prompt_versions_cache[key] = {
                     "prompt_version_id": str(prompt_version.id),
-                    "prompt_label_id": str(req_label.id),
+                    "prompt_label_id": (
+                        str(req_label.id) if req_label is not None else None
+                    ),
                 }
 
     return prompt_versions_cache
@@ -810,7 +872,9 @@ def _parse_span_event(event: dict[str, Any]) -> dict[str, Any]:
     event_time = _safe_unix_nano(event.get("time_unix_nano"))
     dropped = _finite_or_zero(event.get("dropped_attributes_count", 0))
     timestamp = (
-        datetime.fromtimestamp(event_time / 1e9).isoformat() if event_time else None
+        datetime.fromtimestamp(event_time / 1e9, tz=UTC).isoformat()
+        if event_time
+        else None
     )
     return {
         "name": None if _is_nonfinite_float(event_name) else event_name,
@@ -932,33 +996,21 @@ def _link_prompt_version(
     span_type = span_details.get("observation_type", None)
 
     if prompt_details is not None and span_type == "llm":
-        prompt_template_name = prompt_details.get("prompt_template_name", None)
-        prompt_template_version = prompt_details.get("prompt_template_version", None)
-        prompt_template_label = prompt_details.get("prompt_template_label", None)
-
-        if prompt_template_name and prompt_template_label:
-            filters = {
-                "original_template__name": prompt_template_name,
-                "original_template__organization": organization_id,
-                "labels__name": prompt_template_label,
-            }
-
-            if prompt_template_version:
-                filters["template_version"] = prompt_template_version
-
-            key = tuple(sorted(filters.items()))
-            if (
-                key in all_prompt_versions
-                and all_prompt_versions[key] is not None
-                and len(all_prompt_versions[key]) > 0
-            ):
-                observation_span_data["prompt_version_id"] = all_prompt_versions[key][
+        key = prompt_lookup_key(
+            organization_id,
+            prompt_details,
+            getattr(parsed_data.get("project"), "workspace_id", None),
+        )
+        if key is not None:
+            matched = all_prompt_versions.get(key)
+            if matched:
+                observation_span_data["prompt_version_id"] = matched[
                     "prompt_version_id"
                 ]
-                observation_span_data["prompt_label_id"] = all_prompt_versions[key][
-                    "prompt_label_id"
-                ]
-
+                if matched.get("prompt_label_id") is not None:
+                    observation_span_data["prompt_label_id"] = matched[
+                        "prompt_label_id"
+                    ]
             else:
                 logger.warning(
                     f"Prompt version not found for key: {key}. Skipping link."
@@ -999,10 +1051,25 @@ def _normalize_trace_tags(raw_tags: Any) -> list[str]:
     return out
 
 
-def _merge_trace_tags(existing: Any, incoming: Any) -> list[str]:
-    """Merge existing and incoming trace tags preserving order without duplicates."""
-    merged = _normalize_trace_tags(existing)
-    seen = set(merged)
+def _merge_trace_tags(existing: Any, incoming: Any) -> list[Any]:
+    """Merge existing and incoming trace tags preserving order without duplicates.
+
+    An existing ``{"name", "color"}`` object, a tag saved with its colour, is
+    kept as it is and counts as its name.
+    """
+    merged: list[Any] = []
+    seen: set[str] = set()
+    items = existing if isinstance(existing, list) else _normalize_trace_tags(existing)
+    for item in items:
+        named: list[tuple[str, Any]]
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            named = [(item["name"], item)]
+        else:
+            named = [(tag, tag) for tag in _normalize_trace_tags([item])]
+        for name, tag in named:
+            if name not in seen:
+                seen.add(name)
+                merged.append(tag)
     for tag in _normalize_trace_tags(incoming):
         if tag not in seen:
             seen.add(tag)
@@ -1026,9 +1093,13 @@ def _prepare_trace_update_data(
 
     if not parent_span_id:
         if observation_span_data.get("input"):
-            traces_to_update[trace_id_str]["input"] = observation_span_data["input"]
+            traces_to_update[trace_id_str]["input"] = _strip_null_chars(
+                observation_span_data["input"]
+            )
         if observation_span_data.get("output"):
-            traces_to_update[trace_id_str]["output"] = observation_span_data["output"]
+            traces_to_update[trace_id_str]["output"] = _strip_null_chars(
+                observation_span_data["output"]
+            )
 
     if parsed_data.get("session_name"):
         session_name = parsed_data["session_name"]
@@ -1538,6 +1609,18 @@ PII_SCRUB_RETRY_DELAYS = (
 )
 
 
+def _pii_scrub_error_summary(exc: BaseException) -> str:
+    """Return only exception class names for PII scrub retry logs.
+
+    Exception messages may quote raw span text, so ``str(exc)`` is never passed
+    to retry logging.
+    """
+    cause = exc.__cause__
+    if cause is not None:
+        return f"{type(exc).__name__} ({type(cause).__name__})"
+    return type(exc).__name__
+
+
 def _retry_unscrubbed_batch(
     payload_key: str, payload_bytes: bytes, task_args: list, *, attempt: int, error: str
 ) -> None:
@@ -1546,6 +1629,11 @@ def _retry_unscrubbed_batch(
     The task runs once and its payload is deleted on read, so the retry stores the
     payload again. This logs at WARNING and never raises: Sentry attaches the local
     variables of every frame, the raw batch among them, to each error event.
+
+    Rolling-deploy note: a retry delayed up to 15 minutes that lands on an older
+    worker lacking a newly added keyword parameter drops the batch rather than
+    storing it unredacted. ``bulk_create_observation_span_task`` accepts unknown
+    keyword arguments so future added retry parameters remain forward-compatible.
     """
     dropped = attempt >= len(PII_SCRUB_RETRY_DELAYS)
     if not dropped:
@@ -1576,6 +1664,7 @@ def bulk_create_observation_span_task(
     workspace_id=None,
     payload_format="json",
     pii_scrub_attempt: int = 0,
+    **_extra_kwargs,
 ):
     """
     Temporal activity to create ObservationSpans from a batch of OTEL data using bulk operations.
@@ -1588,7 +1677,14 @@ def bulk_create_observation_span_task(
         payload_format: Format of the stored payload — "json" or "protobuf".
             Defaults to "json" for backward compatibility with in-flight tasks.
         pii_scrub_attempt: How many times this batch's PII scrub failed before.
+        **_extra_kwargs: Ignored unknown keyword arguments from newer producers
+            during rolling deploys or rollbacks.
     """
+    if _extra_kwargs:
+        logger.debug(
+            "trace_ingestion_ignored_unknown_kwargs",
+            keys=sorted(_extra_kwargs),
+        )
     try:
         payload_bytes = payload_storage.retrieve(payload_key)
 
@@ -1648,13 +1744,28 @@ def bulk_create_observation_span_task(
             if not otel_data_list:
                 return
 
+            from tracer.utils.gateway_zdr import filter_gateway_otel_spans
+
+            otel_data_list, dropped_zdr = filter_gateway_otel_spans(
+                otel_data_list, organization_id
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+            if not otel_data_list:
+                return
+
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization). A project is
-            # identified as the conversion below resolves it: by name, project
-            # type and the batch's workspace. A name sent as a number or bool is
-            # made a string once, so the lookup, scrub and conversion all agree.
+            # 1.6. PII scrubbing (per-project, after normalization). The setting
+            # is read per name in the batch's workspace, across project types:
+            # any project with the name and redaction on redacts it. A name sent
+            # as a number or bool is made a string once, so the lookup, scrub and
+            # conversion all agree.
             pii_projects: set[tuple[str, str | None]] = set()
             for s in otel_data_list:
                 name = s.get("project_name")
@@ -1678,6 +1789,9 @@ def bulk_create_observation_span_task(
                         model = get_attribute(attributes, "model_name")
                         if isinstance(model, str):
                             pricing_models[index] = model
+                # A project in hide_io mode keeps no content: it is hidden before
+                # the scan, which then reads only what is left.
+                hide_io_in_otel_spans(otel_data_list, pii_settings)
                 scrub_pii_in_span_batch(otel_data_list, pii_settings, pii_caches)
                 # The name, status message and metadata, as bulk create and the
                 # single-span path scrub them.
@@ -1790,6 +1904,30 @@ def bulk_create_observation_span_task(
                     lambda ids=_ch_trace_ids: mirror_traces_to_clickhouse(ids)
                 )
 
+            # CH25: mirror the spans this batch inserted into CH `spans`, the
+            # app-level replacement for the removed PG span CDC chain. Rows are
+            # read back from PG, so the mirror carries what was stored: a row the
+            # insert refused is absent, and a resent id the insert skipped keeps
+            # its stored created_at, not this batch's stamp, so it is not sent
+            # again. An id sent twice in the batch is stored once, under one of
+            # its stamps. One insert per batch; post-commit + best-effort. A
+            # read-back that failed sends nothing (stored_span_rows logged it).
+            from tracer.services.clickhouse.v2 import span_writer
+
+            if observation_spans_to_create and span_writer.span_dual_write_enabled():
+                _stamps: dict[str, set] = {}
+                for created in observation_spans_to_create:
+                    _stamps.setdefault(str(created.pk), set()).add(created.created_at)
+                _ch_span_rows = [
+                    row
+                    for row in span_writer.stored_span_rows(_stamps) or ()
+                    if row["created_at"] in _stamps.get(str(row["id"]), ())
+                ]
+                if _ch_span_rows:
+                    transaction.on_commit(
+                        lambda: span_writer.mirror_spans_to_clickhouse(_ch_span_rows)
+                    )
+
             # CH25 (P3b flip): mirror this batch's curated EndUser / TraceSession
             # rows into CH `end_users` / `trace_sessions`, keyed by the DETERMINISTIC
             # ids stamped above. The PG get_or_create is GONE — `ch_end_users` /
@@ -1825,7 +1963,7 @@ def bulk_create_observation_span_task(
             payload_bytes,
             [organization_id, user_id, workspace_id, payload_format],
             attempt=pii_scrub_attempt,
-            error=str(exc),
+            error=_pii_scrub_error_summary(exc),
         )
     except Exception as exc:
         logger.error(

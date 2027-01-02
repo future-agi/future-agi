@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "talkwalker"
-version: "1.0.0"
+version: "1.0.1"
 name: "Talkwalker"
 description: "Enterprise social and visual listening platform monitoring brand topics, logos, and crises."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.talkwalker.com/api/v1/doc"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.talkwalker.com/api/v1/doc"

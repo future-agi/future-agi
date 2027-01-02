@@ -44,7 +44,7 @@ export function ImportOutcomeSummary({ benchmark }) {
           >
             <Iconify
               icon={row.icon}
-              width={14}
+              width={13}
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
             <Typography sx={{ typography: "s2", color: "text.primary" }}>
@@ -149,7 +149,7 @@ function AboutRow({ label, items, tone = "default" }) {
             {tone === "warning" && (
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.warning.fg", mt: "3px", flexShrink: 0 }}
               />
             )}
@@ -226,7 +226,7 @@ export function AboutThisImport({ importDetail, benchmark }) {
       >
         <Iconify
           icon="solar:arrow-right-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.tertiary" }}
         />
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>

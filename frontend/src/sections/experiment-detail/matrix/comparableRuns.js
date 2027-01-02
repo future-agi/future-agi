@@ -251,6 +251,33 @@ export const setUpsDifferLine = (names) =>
 export const knownApart = (runs) =>
   !groupUnnamed(runs) && !inOneComparisonGroup(runs);
 
+const snapshotsDiffer = (a, b) => {
+  const [x, y] = [a.dataset_version, b.dataset_version];
+  if (!x?.id || !y?.id || x.id === y.id) return false;
+  return !x.content_hash || x.content_hash !== y.content_hash;
+};
+const plansDiffer = (a, b) => {
+  const [x, y] = [a.progress?.trial_total, b.progress?.trial_total];
+  return Number.isFinite(x) && Number.isFinite(y) && x !== y;
+};
+
+/**
+ * True when the analysis read is known to refuse the runs together (409):
+ * they ran other dataset versions, or planned another number of tries, as a
+ * fix run on some of the rows did. Runs that differ only in evaluators stay:
+ * that read compares the evaluators they share (`knownApart` is stricter).
+ * A run whose `comparison_group` is absent or null is the server's to judge.
+ * @param {object[]} runs  run records (R1 or the experiment's runs)
+ */
+export const refusedTogether = (runs) => {
+  const [first, ...others] = runs ?? [];
+  return (
+    others.length > 0 &&
+    runs.every((run) => run.comparison_group != null) &&
+    others.some((run) => snapshotsDiffer(run, first) || plansDiffer(run, first))
+  );
+};
+
 /**
  * The picked runs by the group they line up in (comparisonKeyOf), the
  * biggest group first (ties: the order picked), each in the order picked;
@@ -341,7 +368,15 @@ function setupDifferences(run, baseline, baselineName, metricDefOf) {
   const details = [];
   const version = run?.dataset_version?.number;
   const baseVersion = baseline?.dataset_version?.number;
-  if (version != null && baseVersion != null && version !== baseVersion) {
+  const runHash = run?.dataset_version?.content_hash || null;
+  const baseHash = baseline?.dataset_version?.content_hash || null;
+  const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
+  if (
+    version != null &&
+    baseVersion != null &&
+    version !== baseVersion &&
+    !sameContent
+  ) {
     attributes.push("dataset version");
     details.push(
       `it ran on dataset v${version} and ${baselineName} on v${baseVersion}`,

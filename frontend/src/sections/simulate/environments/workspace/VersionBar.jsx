@@ -83,6 +83,16 @@ const Dot = () => (
 // shows, after the agent under test when one is connected. Until runs are pinned
 // to versions, the agent shown is the environment's default agent version, not
 // a claim about which one a run used.
+/**
+ * @typedef {object} VersionBarProps
+ * @property {import("./shell/workspaceShell.types").WorkspaceEnv | null} [env]
+ * @property {import("./shell/workspaceShell.types").WorkspaceEnvState} [envState]
+ * @property {(kind: string) => void} [onHistory]
+ * @property {import("react").ReactNode} [action]
+ * @property {boolean} [building]
+ */
+
+/** @param {VersionBarProps} props */
 export default function VersionBar({
   env,
   envState,
@@ -130,7 +140,10 @@ export default function VersionBar({
     : env?.counts?.scenarios ?? envState?.scenarios?.length ?? 0;
   // The table already lists unsaved scenarios while the count is the saved
   // version's, so say how many are still waiting to be saved.
-  const unsaved = unsavedScenarioCount(drafts, fromSuite ? scenarioCount : null);
+  const unsaved = unsavedScenarioCount(
+    drafts,
+    fromSuite ? scenarioCount : null,
+  );
 
   return (
     // No gap of its own: the dots between the parts carry the spacing.
@@ -182,7 +195,7 @@ export default function VersionBar({
             >
               <Iconify
                 icon="solar:box-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
               />
               <HistoryLink kind="agent" onHistory={agentV && onHistory}>
@@ -240,7 +253,7 @@ export default function VersionBar({
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.subtitle" }}
               />
               <Typography
@@ -289,7 +302,7 @@ export default function VersionBar({
         <Stack direction="row" alignItems="center" sx={{ minWidth: 0 }}>
           <Iconify
             icon="solar:cpu-bolt-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.subtitle", flexShrink: 0, mr: 0.75 }}
           />
           <Typography
@@ -390,7 +403,7 @@ function DesignPairing({ env, action }) {
       >
         <Iconify
           icon="solar:box-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
         />
         {agent ? (

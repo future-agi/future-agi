@@ -220,3 +220,29 @@ def test_dev_cloud_hands_out_api_url_without_localhost_collector(monkeypatch, se
         "traces_url": "",
     }
     assert response.data["result"]["account_exists"] is None
+
+
+@pytest.mark.parametrize(
+    "auth0_client_id, github_client_id, expected",
+    [
+        ("", "", {"google": False, "github": False}),
+        ("   ", "", {"google": False, "github": False}),
+        ("google-client-123", "", {"google": True, "github": False}),
+        ("", "github-client-456", {"google": False, "github": True}),
+        ("google-client-123", "github-client-456", {"google": True, "github": True}),
+    ],
+)
+def test_exposes_configured_oauth_providers(
+    monkeypatch, settings, auth0_client_id, github_client_id, expected
+):
+    monkeypatch.setenv("CLOUD_DEPLOYMENT", "")
+    monkeypatch.setenv("EE_LICENSE_KEY", "ee-key")
+    monkeypatch.setattr("tfc.views.deployment._account_exists", lambda: False)
+    settings.AUTH0_CLIENT_ID = auth0_client_id
+    settings.GITHUB_CLIENT_ID = github_client_id
+
+    request = APIRequestFactory().get("/api/deployment-info/")
+    response = DeploymentInfoView.as_view()(request)
+
+    assert response.status_code == 200
+    assert response.data["result"]["oauth_providers"] == expected

@@ -153,7 +153,7 @@ class TestCheckEEFeature:
             patch("tfc.ee_gating._try_capability_service", return_value=False),
             patch("tfc.ee_gating.is_oss", return_value=True),
         ):
-            check_ee_feature(EEFeature.OPTIMIZATION)  # unlocked → free off-cloud
+            check_ee_feature(EEFeature.AGENTIC_EVAL)  # unlocked → free off-cloud
 
     @pytest.mark.parametrize(
         "feature",
@@ -166,6 +166,7 @@ class TestCheckEEFeature:
             EEFeature.DATA_MASKING,
             EEFeature.EXTENDED_RETENTION,
             EEFeature.FIX_MY_AGENT,
+            EEFeature.OPTIMIZATION,
         ],
     )
     def test_oss_denies_enterprise_locked_features_in_fallback(self, feature):
@@ -456,3 +457,121 @@ class TestCheckEECanCreate:
             "current_usage": 11,
             "limit": 10,
         }
+
+
+class TestCloudBillingBoundaryPorts:
+    def test_oss_defaults_without_cloud_billing(self):
+        from tfc.ee_gating import (
+            org_has_simulation_time_free,
+            org_stores_logs_as_before,
+            org_uses_v2_first,
+        )
+
+        with patch("tfc.ee_gating.is_oss", return_value=True):
+            assert org_stores_logs_as_before("org-1") is False
+            assert org_uses_v2_first("org-1") is True
+            assert org_has_simulation_time_free("org-1", "2026-12") is False
+
+    def test_delegates_to_cloud_billing_when_present(self):
+        import sys
+        from types import SimpleNamespace
+
+        from tfc.ee_gating import (
+            org_has_simulation_time_free,
+            org_stores_logs_as_before,
+            org_uses_v2_first,
+        )
+
+        class FakeCompanies:
+            def __init__(self, org_ids):
+                self.org_ids = org_ids
+
+            def has_simulation_time_free(self, org_id, month, *, on_new_names):
+                return (
+                    org_id == "org-legacy" and month == "2026-12" and not on_new_names
+                )
+
+        fake_existing = SimpleNamespace(
+            stores_logs_as_before=lambda oid: oid == "org-legacy",
+            Companies=FakeCompanies,
+        )
+        fake_consumer = SimpleNamespace(
+            org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
+                oid != "org-legacy"
+            )
+        )
+        fake_billing = SimpleNamespace(
+            consumer=fake_consumer, existing_companies=fake_existing
+        )
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=fake_billing),
+                    "ee.cloud.billing": fake_billing,
+                    "ee.cloud.billing.consumer": fake_consumer,
+                    "ee.cloud.billing.existing_companies": fake_existing,
+                },
+            ),
+        ):
+            assert org_stores_logs_as_before("org-legacy") is True
+            assert org_stores_logs_as_before("org-v2") is False
+            assert org_uses_v2_first("org-legacy") is False
+            assert org_uses_v2_first("org-v2") is True
+            assert org_has_simulation_time_free("org-legacy", "2026-12") is True
+            assert org_has_simulation_time_free("org-v2", "2026-12") is False
+
+    def test_falls_back_to_private_port_on_pinned_ee_and_propagates_runtime_errors(
+        self,
+    ):
+        import sys
+        from types import SimpleNamespace
+
+        from simulate.services.harness_usage import _org_uses_v2_pricing
+        from tfc.ee_gating import org_uses_v2_first
+
+        legacy_consumer = SimpleNamespace(
+            _org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
+                oid != "org-legacy"
+            )
+        )
+        legacy_billing = SimpleNamespace(consumer=legacy_consumer)
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=legacy_billing),
+                    "ee.cloud.billing": legacy_billing,
+                    "ee.cloud.billing.consumer": legacy_consumer,
+                },
+            ),
+        ):
+            assert org_uses_v2_first("org-legacy") is False
+            assert _org_uses_v2_pricing("org-legacy") is False
+
+        def _boom(_oid, _cache=None, _companies=None):
+            raise RuntimeError("billing database unavailable")
+
+        broken_consumer = SimpleNamespace(org_uses_v2_first=_boom)
+        broken_billing = SimpleNamespace(consumer=broken_consumer)
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=broken_billing),
+                    "ee.cloud.billing": broken_billing,
+                    "ee.cloud.billing.consumer": broken_consumer,
+                },
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="billing database unavailable"):
+                org_uses_v2_first("org-1")
+            with pytest.raises(RuntimeError, match="billing database unavailable"):
+                _org_uses_v2_pricing("org-1")
+
+        # OSS mode still returns True without importing Cloud billing.
+        with patch("tfc.ee_gating.is_oss", return_value=True):
+            assert _org_uses_v2_pricing("org-1") is True

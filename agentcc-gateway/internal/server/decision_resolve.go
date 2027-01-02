@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -12,23 +14,64 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Third-party decision models run only on the customer's own key. Nothing in
-// this file reaches a provider that holds a Future AGI key: it never calls
-// resolveProvider, so no registry fallback, conditional route, model fallback,
-// failover or mirror applies to a decision call.
+// Decision models run BYOK-first: an organization's own saved provider key
+// always wins and never silently falls back to Future AGI credits if invalid
+// or misconfigured. Native Jev System One models (jev-latest, jev-1.13.0,
+// jev-1.14.0) may additionally run managed on Future AGI's managed Vercel AI
+// Gateway or managed TypeSafe provider when the organization has opted in to
+// managed models (and on trusted internal service calls). Non-Jev decision
+// models (OpenAI Decisions, Perplexity Decider, explicit OpenRouter models)
+// remain strictly BYOK-only.
 
 // decisionTarget is where one decision call goes.
 type decisionTarget struct {
 	providerID    string
+	provider      providers.Provider
 	upstreamModel string
+	managed       bool
 	send          func(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error)
+}
+
+// managedNativeJevModels are the canonical native Jev models eligible for
+// managed System One routing, paired as (Vercel catalog ID, native TypeSafe ID).
+var managedNativeJevModels = []struct {
+	vercelID string
+	nativeID string
+}{
+	{vercelID: "typesafe-ai/jev", nativeID: "jev-latest"},
+	{vercelID: "typesafe-ai/jev-1.13.0", nativeID: "jev-1.13.0"},
+	{vercelID: "typesafe-ai/jev-1.14.0", nativeID: "jev-1.14.0"},
+}
+
+// canonicalNativeJev maps any accepted native Jev model identifier to its
+// canonical Vercel catalog ID and native TypeSafe ID. Non-Jev models, explicit
+// OpenRouter Jev paths ("openrouter/typesafe/..."), and unknown Jev versions
+// return ok=false so they stay strictly BYOK-only.
+func canonicalNativeJev(model string) (vercelID, nativeID string, ok bool) {
+	switch strings.TrimSpace(model) {
+	case "jev", "jev-latest", "typesafe/jev", "typesafe/jev-latest", "typesafe-ai/jev", "vercel/typesafe-ai/jev":
+		return "typesafe-ai/jev", "jev-latest", true
+	case "jev-1.13.0", "typesafe/jev-1.13.0", "typesafe-ai/jev-1.13.0", "vercel/typesafe-ai/jev-1.13.0":
+		return "typesafe-ai/jev-1.13.0", "jev-1.13.0", true
+	case "jev-1.14.0", "typesafe/jev-1.14.0", "typesafe-ai/jev-1.14.0", "vercel/typesafe-ai/jev-1.14.0":
+		return "typesafe-ai/jev-1.14.0", "jev-1.14.0", true
+	default:
+		return "", "", false
+	}
+}
+
+type systemOneDialectProvider interface {
+	Dialect() systemone.Dialect
 }
 
 // decisionCandidate is a provider that lists the requested model.
@@ -44,17 +87,29 @@ type decisionCandidate struct {
 
 // resolveDecision picks the provider and key for a decision call. In order:
 //
-//  1. A licence token is refused: decision models are never a managed service.
-//  2. With auth off (a self-host with no keystore) only an exact registry match
+//  1. A licence token is refused: self-hosted EE license tokens never call
+//     decisions on operator credentials.
+//  2. A trusted internal service call (dedicated internal listener) runs
+//     strictly managed native Jev System One only, never touching org BYOK
+//     providers and never accepting x-agentcc-provider-key.
+//  3. With auth off (a self-host with no keystore) only an exact registry match
 //     is used; config.yaml's key there is the operator's, who is the customer.
-//  3. An internal key must carry the caller's own key in x-agentcc-provider-key
+//  4. An internal key must carry the caller's own key in x-agentcc-provider-key
 //     and name the vendor as the model prefix. That key is used for this one
 //     call; config.yaml's key for the same vendor never is.
-//  4. Any other key resolves to its org's own providers only, and may not send
-//     x-agentcc-provider-key.
+//  5. Any other key resolves BYOK-first to its org's own providers (and may not
+//     send x-agentcc-provider-key). Only when the org holds no BYOK provider
+//     for the model, the request is a native Jev System One call, and the org
+//     has enabled managed models, it falls back to a managed decision provider.
 func (h *Handlers) resolveDecision(ctx context.Context, header http.Header, rc *models.RequestContext, req *models.DecisionRequest, providerKey string, hasProviderKey bool, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
 	if middleware.IsLicenseAuthorized(ctx) || rc.Metadata["auth_type"] == "license" {
 		return nil, errBYOKRequired("Decision models run only on your own provider key; a managed service token cannot call them.")
+	}
+	if middleware.IsInternalService(ctx) {
+		if hasProviderKey {
+			return nil, errProviderKeyHeaderNotAllowed()
+		}
+		return h.managedDecisionTarget(rc, header, req, orgCfg, true)
 	}
 	if h.keyStore == nil {
 		if hasProviderKey {
@@ -77,7 +132,22 @@ func (h *Handlers) resolveDecision(ctx context.Context, header http.Header, rc *
 	if hasProviderKey {
 		return nil, errProviderKeyHeaderNotAllowed()
 	}
-	return h.orgDecisionTarget(rc, header, req, orgID, orgCfg)
+	target, noOrgProvider, err := h.orgDecisionTargetDetailed(rc, header, req, orgID, orgCfg)
+	if err == nil {
+		return target, nil
+	}
+	if noOrgProvider && req.Format == models.DecisionFormatSystemOne && orgCfg.ManagedModelsEnabled() && !onOrgKeyOnly(rc) {
+		if _, _, isJev := canonicalNativeJev(req.Model); isJev {
+			mTarget, mErr := h.managedDecisionTarget(rc, header, req, orgCfg, false)
+			if mErr != nil {
+				return nil, mErr
+			}
+			if mTarget != nil {
+				return mTarget, nil
+			}
+		}
+	}
+	return nil, err
 }
 
 // internalDecisionTarget serves an internal caller with the key it brought.
@@ -124,17 +194,30 @@ func (h *Handlers) orgDecisionProviderEnabled(id string, cfg *tenant.ProviderCon
 	return err == nil && !dialect.KeyRequired
 }
 
-// orgDecisionTarget serves a byok or managed key from its org's own providers:
+// orgDecisionTarget serves a byok or managed key from its org's own providers.
+func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
+	target, _, err := h.orgDecisionTargetDetailed(rc, header, req, orgID, orgCfg)
+	return target, err
+}
+
+// orgDecisionTargetDetailed serves a byok or managed key from its org's own providers:
 // those enabled with credentials (or keyless Generic endpoints) that list the
-// model, in provider ID order.
+// model, in provider ID order. One that the org's provider lock or data policy
+// refuses is passed over while another one can serve the call, unless the
+// request names it.
 // When none does but one holds the model's vendor key, the refusal says to add
 // the model to it, not to add a key the org already has.
-func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (*decisionTarget, error) {
+//
+// noOrgProvider is true ONLY when the org has no enabled provider holding the
+// vendor's key or listing the model (never when a BYOK provider exists, fails
+// to build, omits the model from its list, or has the wrong format). Only when
+// noOrgProvider is true may resolveDecision consider managed native Jev.
+func (h *Handlers) orgDecisionTargetDetailed(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgID string, orgCfg *tenant.OrgConfig) (target *decisionTarget, noOrgProvider bool, err error) {
 	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if orgID == "" || orgCfg == nil || h.orgProviderCache == nil {
-		return nil, errDecisionNotConfigured(req.Model)
+		return nil, true, errDecisionNotConfigured(req.Model)
 	}
 	ids := make([]string, 0, len(orgCfg.Providers))
 	for id := range orgCfg.Providers {
@@ -143,10 +226,21 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 	sort.Strings(ids)
 	only, err := h.decisionNarrowing(rc, header, req.Model, ids, orgCfg)
 	if err != nil {
-		return nil, err
+		// Allow an explicit provider lock naming a managed provider to reach
+		// managedDecisionTarget when the org holds no provider with that ID.
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) && apiErr.Code == "provider_lock_not_allowed" &&
+			req.Format == models.DecisionFormatSystemOne && orgCfg.ManagedModelsEnabled() && h.registry != nil {
+			if lock, lerr := h.requestedProviderLock(rc, header, orgCfg); lerr == nil && lock != "" && h.registry.IsManaged(lock) {
+				if _, _, isJev := canonicalNativeJev(req.Model); isJev {
+					return nil, true, err
+				}
+			}
+		}
+		return nil, false, err
 	}
 
-	var candidates []decisionCandidate
+	var candidates, allowed []decisionCandidate
 	var failedID, unlistedID string
 	var buildErr error
 	vendor := decisionVendor(req.Model)
@@ -178,17 +272,479 @@ func (h *Handlers) orgDecisionTarget(rc *models.RequestContext, header http.Head
 			id: id, provider: p, apiFormat: apiFormat,
 			format: decisionFormatOf(p, id, pcfg.BaseURL),
 		})
+		if h.ownKeyPolicyRefusal(rc, orgCfg, id, req.Model, p) == nil {
+			allowed = append(allowed, candidates[len(candidates)-1])
+		}
+	}
+	if len(allowed) > 0 {
+		if target, err := chooseDecisionCandidate(req, allowed); err == nil {
+			return target, false, nil
+		}
 	}
 	if len(candidates) == 0 {
 		if buildErr != nil {
-			return nil, orgProviderError(req.Model, failedID, buildErr)
+			return nil, false, orgProviderError(req.Model, failedID, buildErr)
 		}
 		if unlistedID != "" {
-			return nil, errDecisionModelNotListed(req.Model, unlistedID, orgProviderVendor(unlistedID, orgCfg.Providers[unlistedID].BaseURL))
+			return nil, false, errDecisionModelNotListed(req.Model, unlistedID, orgProviderVendor(unlistedID, orgCfg.Providers[unlistedID].BaseURL))
 		}
-		return nil, errDecisionNotConfigured(req.Model)
+		return nil, true, errDecisionNotConfigured(req.Model)
 	}
-	return chooseDecisionCandidate(req, candidates)
+	target, err = chooseDecisionCandidate(req, candidates)
+	return target, false, err
+}
+
+// managedDecisionTarget resolves a native Jev System One request to Future
+// AGI's managed Vercel AI Gateway or managed TypeSafe provider, enforcing
+// org managed opt-in and the full eligibility engine. When strict is true
+// (internal service calls and managed eligibility probes), any non-Jev or
+// unoffered request returns a refusal error; when strict is false (customer
+// key fallback), unoffered models return (nil, nil) so the caller falls back
+// to errDecisionNotConfigured.
+func (h *Handlers) managedDecisionTarget(rc *models.RequestContext, header http.Header, req *models.DecisionRequest, orgCfg *tenant.OrgConfig, strict bool) (*decisionTarget, error) {
+	vercelID, nativeID, isJev := canonicalNativeJev(req.Model)
+	if !isJev {
+		if strict {
+			return nil, errBYOKRequired("Managed decision routing supports only native Jev models (jev-latest, jev-1.13.0, jev-1.14.0).")
+		}
+		return nil, nil
+	}
+	if req.Format != models.DecisionFormatSystemOne {
+		if strict {
+			return nil, errFormatMismatch(req.Model, "typesafe", models.DecisionFormatSystemOne)
+		}
+		return nil, nil
+	}
+	if !orgCfg.ManagedModelsEnabled() {
+		return nil, &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    eligibility.CodeManagedNotEnabled,
+			Message: "Managed models are not enabled for your organization.",
+		}
+	}
+	if onOrgKeyOnly(rc) || h.registry == nil {
+		if strict {
+			return nil, errManagedDecisionNotOffered(req.Model)
+		}
+		return nil, nil
+	}
+	lock, lockErr := h.requestedProviderLock(rc, header, orgCfg)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	explicitVercel := strings.HasPrefix(strings.TrimSpace(req.Model), "vercel/")
+
+	var firstRefusal *models.APIError
+	var matchedLock bool
+	for _, mp := range h.registry.ManagedProviders() {
+		if lock != "" && mp.ID != lock {
+			continue
+		}
+		if explicitVercel && !strings.EqualFold(mp.ID, "vercel") {
+			continue
+		}
+		p, ok := h.registry.GetProvider(mp.ID)
+		if !ok {
+			continue
+		}
+
+		// 1. Managed Vercel AI Gateway (POST {base_url}/typesafe/v1/systemone).
+		if vp, isVercel := p.(providers.VercelSystemOneProvider); isVercel && vp.IsVercelAPI() {
+			if h.catalog == nil || !h.managedServes(mp.ID, vercelID) {
+				continue
+			}
+			matchedLock = true
+			prevMode, hadMode := rc.Metadata["billing_mode"]
+			rc.Metadata["billing_mode"] = billingManaged
+			v := h.judge(rc, orgCfg, mp.ID, vercelID, req.Model, false, p)
+			if !v.OK {
+				restoreBillingMode(rc, prevMode, hadMode)
+				if firstRefusal == nil {
+					firstRefusal = sanitizeManagedDecisionError(refusal(&v).apiError(), mp.ID)
+				}
+				continue
+			}
+			h.applyVerdict(rc, &v)
+			rc.Provider = mp.ID
+			return &decisionTarget{
+				providerID:    mp.ID,
+				provider:      p,
+				upstreamModel: vercelID,
+				managed:       true,
+				send:          vp.VercelSystemOne,
+			}, nil
+		}
+
+		// 2. Managed direct TypeSafe System One provider (api_format: "systemone", managed: true).
+		if sp, isSysOne := p.(providers.SystemOneProvider); isSysOne {
+			dp, ok := p.(systemOneDialectProvider)
+			if !ok || dp.Dialect().Name != systemone.TypeSafe.Name {
+				continue
+			}
+			inCatalog := h.catalog != nil && h.managedServes(mp.ID, nativeID)
+			listed := slices.Contains(h.registry.ProvidersFor(nativeID), mp.ID) ||
+				slices.Contains(h.registry.ProvidersFor(vercelID), mp.ID)
+			if !inCatalog && !listed {
+				continue
+			}
+			matchedLock = true
+			prevMode, hadMode := rc.Metadata["billing_mode"]
+			rc.Metadata["billing_mode"] = billingManaged
+			var v eligibility.Verdict
+			if inCatalog {
+				v = h.judge(rc, orgCfg, mp.ID, nativeID, req.Model, false, p)
+			} else {
+				db := h.ModelDB()
+				if db == nil {
+					restoreBillingMode(rc, prevMode, hadMode)
+					continue
+				}
+				pricing, priced := db.DecisionPricingAny(nativeID, mp.ID+"/"+nativeID)
+				if !priced || pricing == nil || !pricing.HasPricing() {
+					restoreBillingMode(rc, prevMode, hadMode)
+					continue
+				}
+				v = h.judgeManagedDirectDecision(rc, orgCfg, mp.ID, nativeID, req.Model, p, pricing)
+			}
+			if !v.OK {
+				restoreBillingMode(rc, prevMode, hadMode)
+				if firstRefusal == nil {
+					firstRefusal = sanitizeManagedDecisionError(refusal(&v).apiError(), mp.ID)
+				}
+				continue
+			}
+			h.applyVerdict(rc, &v)
+			rc.Provider = mp.ID
+			return &decisionTarget{
+				providerID:    mp.ID,
+				provider:      p,
+				upstreamModel: nativeID,
+				managed:       true,
+				send:          managedSystemOneSend(sp),
+			}, nil
+		}
+	}
+
+	if firstRefusal != nil {
+		return nil, firstRefusal
+	}
+	if lock != "" && !matchedLock {
+		return nil, &models.APIError{
+			Status:  http.StatusForbidden,
+			Type:    models.ErrTypePermission,
+			Code:    "provider_lock_not_allowed",
+			Message: fmt.Sprintf("Provider lock %q names a provider this API key cannot use for decisions.", lock),
+		}
+	}
+	if strict {
+		return nil, errManagedDecisionNotOffered(req.Model)
+	}
+	return nil, nil
+}
+
+// judgeManagedDirectDecision runs eligibility.Check for a managed direct
+// TypeSafe provider backed by bundled/override decision pricing rather than
+// a remote managed catalog.
+func (h *Handlers) judgeManagedDirectDecision(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, upstreamModel, aclModel string, p providers.Provider, pricing *modeldb.PricingInfo) eligibility.Verdict {
+	var cat *catalog.Catalog
+	if h.catalog != nil {
+		cat = h.catalog.Load()
+	}
+	in := h.orgPolicyInput(rc, orgCfg, cat, providerID, upstreamModel, true, p)
+	in.ACLModel = aclModel
+	in.Key = eligibility.KeyACL{
+		AllowedModels:    rc.Metadata[metaKeyAllowedModels],
+		AllowedProviders: rc.Metadata[metaKeyAllowedProviders],
+		Internal:         rc.Metadata["key_type"] == "internal",
+	}
+	in.ModeRestriction = rc.Billing.ModeRestriction
+	in.Shutdowns = h.deprecations
+	in.Host = h.deprecationHost(orgCfg, providerID)
+	if groups := rc.Metadata["key_access_groups"]; groups != "" && h.accessGroupChecker.IsEnabled() {
+		in.Key.Groups, in.Key.GroupCheck = splitCSV(groups), h.accessGroupChecker
+	}
+	if h.catalog != nil {
+		in.Now = h.catalog.Now()
+	}
+	v := eligibility.Check(&in)
+	if !v.OK {
+		return v
+	}
+	card := models.PriceCard{
+		Prompt:     pricing.InputPerToken,
+		Completion: pricing.OutputPerToken,
+		Source:     models.PriceSourceModelDB,
+	}
+	if !card.Billable() {
+		return eligibility.Verdict{Code: eligibility.CodeManagedModelNotAllowed, Reason: "model " + upstreamModel + " has no supported price"}
+	}
+	v.Price = &card
+	return v
+}
+
+// managedSystemOneSend wraps a managed direct SystemOneProvider so upstream
+// operator credential/billing failures (401/402/403) fail closed to 503
+// managed_billing_unavailable with ProviderRejected=true, matching managed
+// Vercel error semantics.
+func managedSystemOneSend(sp providers.SystemOneProvider) func(context.Context, *models.DecisionRequest) (*models.DecisionResponse, error) {
+	return func(ctx context.Context, req *models.DecisionRequest) (*models.DecisionResponse, error) {
+		resp, err := sp.SystemOne(ctx, req)
+		if err == nil {
+			return resp, nil
+		}
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) {
+			switch apiErr.UpstreamStatus {
+			case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden:
+				out := models.ErrLimit(
+					http.StatusServiceUnavailable,
+					models.ErrTypeServer,
+					"managed_billing_unavailable",
+					"Managed model service is temporarily unavailable. Retry shortly, or use your own provider keys.",
+					models.PaymentMeta{
+						Reason:        "upstream_billing_unavailable",
+						RemedyHint:    "retry",
+						RetryAfterSec: 30,
+					},
+				)
+				out.UpstreamStatus = apiErr.UpstreamStatus
+				out.ProviderRejected = true
+				return nil, out
+			}
+			if apiErr.UpstreamStatus > 0 && apiErr.UpstreamStatus != http.StatusOK &&
+				apiErr.UpstreamStatus != http.StatusRequestTimeout && apiErr.UpstreamStatus != http.StatusGatewayTimeout {
+				cp := *apiErr
+				cp.ProviderRejected = true
+				return nil, &cp
+			}
+		}
+		return nil, err
+	}
+}
+
+func restoreBillingMode(rc *models.RequestContext, prev string, had bool) {
+	if had {
+		rc.Metadata["billing_mode"] = prev
+	} else {
+		delete(rc.Metadata, "billing_mode")
+	}
+}
+
+func errManagedDecisionNotOffered(model string) *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusForbidden,
+		Type:    models.ErrTypePermission,
+		Code:    managedModelNotOffered,
+		Message: fmt.Sprintf("Model %q is not offered through managed decision routing.", model),
+	}
+}
+
+// sanitizeManagedDecisionError replaces internal managed provider IDs (such as
+// "vercel") in eligibility refusal messages with managedDecisionProviderLabel
+// so callers never see the underlying gateway vendor while model IDs such as
+// "typesafe-ai/jev" remain untouched.
+func sanitizeManagedDecisionError(err *models.APIError, providerID string) *models.APIError {
+	if err == nil || providerID == "" || providerID == managedDecisionProviderLabel {
+		return err
+	}
+	msg := err.Message
+	for _, pair := range [][2]string{
+		{"provider: " + providerID, "provider: " + managedDecisionProviderLabel},
+		{"provider " + providerID + "'s", "provider " + managedDecisionProviderLabel + "'s"},
+		{"provider " + providerID + " ", "provider " + managedDecisionProviderLabel + " "},
+	} {
+		msg = strings.ReplaceAll(msg, pair[0], pair[1])
+	}
+	if strings.HasSuffix(msg, "provider "+providerID) {
+		msg = strings.TrimSuffix(msg, "provider "+providerID) + "provider " + managedDecisionProviderLabel
+	}
+	if msg == err.Message {
+		return err
+	}
+	cp := *err
+	cp.Message = msg
+	return &cp
+}
+
+// managedDecisionModels returns the native Jev System One models eligible for
+// orgCfg through Future AGI's managed Vercel or managed TypeSafe providers.
+func (h *Handlers) managedDecisionModels(orgCfg *tenant.OrgConfig) []decisionModel {
+	if !orgCfg.ManagedModelsEnabled() || h.registry == nil {
+		return nil
+	}
+	now := time.Now()
+	var cat *catalog.Catalog
+	if h.catalog != nil {
+		now = h.catalog.Now()
+		cat = h.catalog.Load()
+	}
+	factor := 1 + h.managedMarkupPercent/100
+	perMTok := func(perToken float64) float64 {
+		return math.Round(perToken*factor*1_000_000*1e9) / 1e9
+	}
+
+	var entries []decisionModel
+	seen := make(map[string]bool)
+	for _, mp := range h.registry.ManagedProviders() {
+		p, ok := h.registry.GetProvider(mp.ID)
+		if !ok {
+			continue
+		}
+		if vp, isVercel := p.(providers.VercelSystemOneProvider); isVercel && vp.IsVercelAPI() {
+			if cat == nil {
+				continue
+			}
+			for _, m := range managedNativeJevModels {
+				if seen[m.vercelID] || !cat.ServesManaged(mp.ID, m.vercelID) {
+					continue
+				}
+				entryModel, ok := cat.Get(mp.ID, m.vercelID)
+				if !ok {
+					continue
+				}
+				in := eligibility.Input{
+					Model:      m.vercelID,
+					ProviderID: mp.ID,
+					Org:        orgCfg,
+					Managed:    true,
+					Entry:      entryModel,
+					Shutdowns:  h.deprecations,
+					Host:       h.deprecationHost(orgCfg, mp.ID),
+					Now:        now,
+				}
+				if !eligibility.Check(&in).OK {
+					continue
+				}
+				card, hasCard := cat.PriceCard(mp.ID, m.vercelID, "")
+				if !hasCard || !card.Billable() {
+					continue
+				}
+				seen[m.vercelID] = true
+				entries = append(entries, decisionModel{
+					ID:       m.vercelID,
+					Object:   "model",
+					Provider: managedDecisionProviderLabel,
+					Format:   models.DecisionFormatSystemOne,
+					Pricing: &decisionModelPricing{
+						InputPerMTok:  perMTok(card.Prompt),
+						OutputPerMTok: perMTok(card.Completion),
+					},
+					CredentialMode: billingManaged,
+					Payer:          "future_agi_credits",
+					aclProvider:    mp.ID,
+				})
+			}
+			continue
+		}
+		if _, isSysOne := p.(providers.SystemOneProvider); isSysOne {
+			dp, ok := p.(systemOneDialectProvider)
+			if !ok || dp.Dialect().Name != systemone.TypeSafe.Name {
+				continue
+			}
+			db := h.ModelDB()
+			for _, m := range managedNativeJevModels {
+				id := mp.ID + "/" + m.nativeID
+				if seen[id] {
+					continue
+				}
+				inCatalog := cat != nil && cat.ServesManaged(mp.ID, m.nativeID)
+				listed := slices.Contains(h.registry.ProvidersFor(m.nativeID), mp.ID) ||
+					slices.Contains(h.registry.ProvidersFor(m.vercelID), mp.ID)
+				if !inCatalog && !listed {
+					continue
+				}
+				var prompt, completion float64
+				var entryModel *catalog.Model
+				if inCatalog {
+					entryModel, _ = cat.Get(mp.ID, m.nativeID)
+					card, hasCard := cat.PriceCard(mp.ID, m.nativeID, "")
+					if !hasCard || !card.Billable() {
+						continue
+					}
+					prompt, completion = card.Prompt, card.Completion
+				} else if db != nil {
+					pricing, priced := db.DecisionPricingAny(m.nativeID, id)
+					if !priced || pricing == nil || !pricing.HasPricing() {
+						continue
+					}
+					prompt, completion = pricing.InputPerToken, pricing.OutputPerToken
+				} else {
+					continue
+				}
+				in := eligibility.Input{
+					Model:      m.nativeID,
+					ProviderID: mp.ID,
+					Org:        orgCfg,
+					Managed:    true,
+					Entry:      entryModel,
+					Shutdowns:  h.deprecations,
+					Host:       h.deprecationHost(orgCfg, mp.ID),
+					Now:        now,
+				}
+				if !eligibility.Check(&in).OK {
+					continue
+				}
+				seen[id] = true
+				entries = append(entries, decisionModel{
+					ID:       id,
+					Object:   "model",
+					Provider: managedDecisionProviderLabel,
+					Format:   models.DecisionFormatSystemOne,
+					Pricing: &decisionModelPricing{
+						InputPerMTok:  perMTok(prompt),
+						OutputPerMTok: perMTok(completion),
+					},
+					CredentialMode: billingManaged,
+					Payer:          "future_agi_credits",
+					aclProvider:    mp.ID,
+				})
+			}
+		}
+	}
+	return entries
+}
+
+// orgHasEnabledTypeSafeBYOK reports whether orgCfg configures any enabled
+// TypeSafe BYOK provider. When true, resolveDecision fails closed to BYOK for
+// native Jev rather than falling back to managed providers, so decision model
+// listings must not advertise managed Jev alongside it.
+func (h *Handlers) orgHasEnabledTypeSafeBYOK(orgCfg *tenant.OrgConfig) bool {
+	if orgCfg == nil {
+		return false
+	}
+	for id, pcfg := range orgCfg.Providers {
+		if h.orgDecisionProviderEnabled(id, pcfg) && orgProviderVendor(id, pcfg.BaseURL) == "TypeSafe" {
+			return true
+		}
+	}
+	return false
+}
+
+// orgAndManagedDecisionModels combines an org's own BYOK decision models with
+// eligible managed native Jev models. When the org has an enabled TypeSafe
+// BYOK provider, managed native Jev models are omitted so listings stay in
+// lockstep with BYOK-first fail-closed dispatch in resolveDecision.
+func (h *Handlers) orgAndManagedDecisionModels(orgCfg *tenant.OrgConfig) []decisionModel {
+	entries := h.orgDecisionModels(orgCfg)
+	if h.orgHasEnabledTypeSafeBYOK(orgCfg) {
+		return entries
+	}
+	managed := h.managedDecisionModels(orgCfg)
+	if len(managed) == 0 {
+		return entries
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		seen[e.ID] = true
+	}
+	for _, e := range managed {
+		if !seen[e.ID] {
+			seen[e.ID] = true
+			entries = append(entries, e)
+		}
+	}
+	return entries
 }
 
 // registryDecisionTarget serves a gateway with auth off from config.yaml's
@@ -277,7 +833,7 @@ func chooseDecisionCandidate(req *models.DecisionRequest, candidates []decisionC
 }
 
 func newDecisionTarget(id, upstreamModel string, p providers.Provider, format string) *decisionTarget {
-	t := &decisionTarget{providerID: id, upstreamModel: upstreamModel}
+	t := &decisionTarget{providerID: id, provider: p, upstreamModel: upstreamModel}
 	if format == models.DecisionFormatOpenAI {
 		t.send = p.(providers.DecisionsProvider).CreateDecision
 	} else {
@@ -346,7 +902,7 @@ func decisionVendor(model string) string {
 	switch {
 	case prefix == "openrouter":
 		return "OpenRouter"
-	case strings.HasPrefix(prefix, "typesafe") || strings.HasPrefix(bare, "jev-"):
+	case strings.HasPrefix(prefix, "typesafe") || bare == "jev" || strings.HasPrefix(bare, "jev-"):
 		return "TypeSafe"
 	case strings.HasPrefix(prefix, "perplexity") || strings.HasPrefix(bare, "pplx-"):
 		return "Perplexity"

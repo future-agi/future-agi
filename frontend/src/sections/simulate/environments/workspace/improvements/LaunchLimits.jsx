@@ -29,19 +29,28 @@ const selectSx = {
 };
 
 // `firstLine` keeps the label beside the first line of a value that wraps under a
-// 34px control, instead of centred on the whole value.
-export function Row({ k, center = false, firstLine = false, children }) {
+// 34px control, instead of centred on the whole value. `even` gives every row the same
+// space above and below its content, the first row and one-line rows included, with the
+// label on the baseline of the value's first line.
+export function Row({
+  k,
+  center = false,
+  firstLine = false,
+  even = false,
+  children,
+}) {
+  const align = center && !firstLine ? "center" : "flex-start";
   return (
     <Stack
       direction="row"
       spacing={1.5}
-      alignItems={center && !firstLine ? "center" : "flex-start"}
+      alignItems={even ? "baseline" : align}
       sx={{
         py: 1,
-        minHeight: 38,
+        minHeight: even ? 0 : 38,
         borderTop: "1px solid",
         borderColor: "divider",
-        "&:first-of-type": { borderTop: 0, pt: 0 },
+        "&:first-of-type": { borderTop: 0, pt: even ? 1 : 0 },
       }}
     >
       <Typography
@@ -63,6 +72,7 @@ Row.propTypes = {
   k: PropTypes.string.isRequired,
   center: PropTypes.bool,
   firstLine: PropTypes.bool,
+  even: PropTypes.bool,
   children: PropTypes.node,
 };
 
@@ -107,7 +117,7 @@ export function ChipsInput({
                 icon={
                   <Iconify
                     icon="solar:lock-keyhole-minimalistic-linear"
-                    width={14}
+                    width={13}
                   />
                 }
                 data-testid={`locked-chip-${p}`}

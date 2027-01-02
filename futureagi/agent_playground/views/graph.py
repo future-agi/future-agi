@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -9,9 +11,11 @@ from django.db.models import (
     Value,
     When,
 )
+from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -29,6 +33,7 @@ from agent_playground.serializers.graph import (
     GraphListSerializer,
     GraphUpdateSerializer,
     ReferenceableGraphSerializer,
+    max_concurrent_nodes_error_message,
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
@@ -41,6 +46,7 @@ from agent_playground.services.dataset_bridge import (
     activate_version_locked,
     sync_dataset_columns_after_activation,
 )
+from agent_playground.services.graph_version import resolve_base_version
 from agent_playground.utils.cascade_delete import (
     cascade_soft_delete_graph,
     cascade_soft_delete_version_content,
@@ -52,6 +58,7 @@ from agent_playground.utils.graph import (
 )
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
 from agent_playground.utils.reference_locks import (
+    lock_activation_graphs,
     lock_reference_graphs,
     reference_versions,
 )
@@ -72,6 +79,13 @@ _SYSTEM_TEMPLATE = Q(
     workspace__isnull=True,
     created_by__isnull=True,
 )
+
+
+def _validation_message(error: ValidationError) -> str:
+    """The text of a refused version; several messages stay a printed list."""
+    messages = error.messages
+    return messages[0] if len(messages) == 1 else str(error)
+
 
 agent_playground_errors = swagger_auto_schema(
     responses=AGENT_PLAYGROUND_ERROR_RESPONSES
@@ -188,12 +202,9 @@ class GraphViewSet(ModelViewSet):
     def _locked_graphs(self):
         # Serialize version creation with deletion, locking only the live parent,
         # not the nullable created_by join in the scoped queryset.
-        return (
-            self.get_queryset()
-            .using("default")
-            .filter(workspace=self.request.workspace)
-            .select_for_update(of=("self",))
-        )
+        # get_queryset() already enforces exact workspace scope when a workspace
+        # is resolved and org-wide scope only for verified org admins/owners.
+        return self.get_queryset().using("default").select_for_update(of=("self",))
 
     def get_object(self, *, for_update=False):
         queryset = self._locked_graphs() if for_update else self.get_queryset()
@@ -259,14 +270,19 @@ class GraphViewSet(ModelViewSet):
             workspace = request.workspace
 
             with transaction.atomic():
-                graph = Graph.no_workspace_objects.create(
-                    name=serializer.validated_data["name"],
-                    description=serializer.validated_data.get("description"),
-                    organization=organization,
-                    workspace=workspace,
-                    created_by=user,
-                    is_template=False,  # we are not allowing user to create templates for now
-                )
+                create_kwargs = {
+                    "name": serializer.validated_data["name"],
+                    "description": serializer.validated_data.get("description"),
+                    "organization": organization,
+                    "workspace": workspace,
+                    "created_by": user,
+                    "is_template": False,  # we are not allowing user to create templates for now
+                }
+                if "max_concurrent_nodes" in serializer.validated_data:
+                    create_kwargs["max_concurrent_nodes"] = serializer.validated_data[
+                        "max_concurrent_nodes"
+                    ]
+                graph = Graph.no_workspace_objects.create(**create_kwargs)
 
                 # Create empty draft version
                 GraphVersion.no_workspace_objects.create(
@@ -290,6 +306,8 @@ class GraphViewSet(ModelViewSet):
             response_serializer = GraphCreateResponseSerializer(graph)
             return self._gm.create_response(response_serializer.data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception("Error creating graph", error=str(e))
             return self._gm.internal_server_error_response(
@@ -306,7 +324,8 @@ class GraphViewSet(ModelViewSet):
             instance = self.get_object()
             serializer = GraphDetailSerializer(instance)
             return self._gm.success_response(serializer.data)
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, ValidationError):
+            # An id that is no UUID names no graph either.
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error retrieving graph", error=str(e))
@@ -315,9 +334,11 @@ class GraphViewSet(ModelViewSet):
             )
 
     def _blocking_reference_message(self, graph_ids):
-        version_ids = GraphVersion.no_workspace_objects.filter(
-            graph_id__in=graph_ids
-        ).values_list("id", flat=True)
+        version_ids = (
+            GraphVersion.no_workspace_objects.using("default")
+            .filter(graph_id__in=graph_ids)
+            .values_list("id", flat=True)
+        )
 
         node = (
             Node.no_workspace_objects.using("default")
@@ -332,9 +353,7 @@ class GraphViewSet(ModelViewSet):
             referencing_name = (
                 self.get_queryset()
                 .using("default")
-                .filter(
-                    pk=node.graph_version.graph_id, workspace=self.request.workspace
-                )
+                .filter(pk=node.graph_version.graph_id)
                 .values_list("name", flat=True)
                 .first()
             )
@@ -354,7 +373,7 @@ class GraphViewSet(ModelViewSet):
     @primary_required
     def _update_graph_metadata(self, request):
         """
-        Update graph metadata only (name, description).
+        Update graph metadata only (name, description, max_concurrent_nodes).
 
         Does NOT touch versions.
         """
@@ -363,6 +382,10 @@ class GraphViewSet(ModelViewSet):
                 instance = self.get_object(for_update=True)
                 serializer = GraphUpdateSerializer(data=request.data, partial=True)
                 if not serializer.is_valid():
+                    if serializer.errors.get("max_concurrent_nodes"):
+                        return self._gm.bad_request(
+                            max_concurrent_nodes_error_message(serializer.errors)
+                        )
                     return self._gm.bad_request(serializer.errors)
 
                 for field, value in serializer.validated_data.items():
@@ -477,8 +500,10 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             graph = self.get_object()
-            versions = GraphVersion.no_workspace_objects.filter(graph=graph).order_by(
-                "-version_number"
+            versions = (
+                GraphVersion.no_workspace_objects.filter(graph=graph)
+                .select_related("base_version")
+                .order_by("-version_number")
             )
 
             search = request.query_params.get("search", "").strip()
@@ -522,6 +547,9 @@ class GraphViewSet(ModelViewSet):
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
 
+                requested_status = serializer.validated_data.get(
+                    "status", GraphVersionStatus.DRAFT
+                )
                 reference_ids = {
                     node["ref_graph_version_id"]
                     for node in serializer.validated_data.get("nodes", [])
@@ -532,8 +560,20 @@ class GraphViewSet(ModelViewSet):
                     owner = self.get_object()
                     if owner.workspace_id != getattr(request.workspace, "pk", None):
                         raise Graph.DoesNotExist
-                    lock_reference_graphs(owner, reference_ids)
+                    lock_reference_graphs(
+                        owner,
+                        reference_ids,
+                        include_nested=(requested_status == GraphVersionStatus.ACTIVE),
+                    )
                 graph = self.get_object(for_update=True)
+                try:
+                    base_version = resolve_base_version(
+                        graph, serializer.validated_data.get("base_version_id")
+                    )
+                except GraphVersion.DoesNotExist:
+                    return self._gm.bad_request(
+                        get_error_message("GRAPH_VERSION_NOT_FOUND_FOR_GRAPH")
+                    )
                 max_version = (
                     GraphVersion.no_workspace_objects.using("default")
                     .filter(graph=graph)
@@ -549,14 +589,12 @@ class GraphViewSet(ModelViewSet):
                     version_number=max_version + 1,
                     status=GraphVersionStatus.DRAFT,
                     commit_message=serializer.validated_data.get("commit_message"),
+                    base_version=base_version,
                 )
 
                 nodes_data = serializer.validated_data.get("nodes", [])
                 node_connections_data = serializer.validated_data.get(
                     "node_connections", []
-                )
-                requested_status = serializer.validated_data.get(
-                    "status", GraphVersionStatus.DRAFT
                 )
 
                 if (
@@ -588,7 +626,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Error creating version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -627,13 +665,22 @@ class GraphViewSet(ModelViewSet):
         Content changes (nodes, ports, edges) are done via granular CRUD or create_version.
         """
         try:
+            requested_status = (
+                request.data.get("status", GraphVersionStatus.DRAFT)
+                if isinstance(request.data, Mapping)
+                else GraphVersionStatus.DRAFT
+            )
             with transaction.atomic():
-                graph = self.get_object(for_update=True)
-                version = (
-                    GraphVersion.no_workspace_objects.using("default")
-                    .select_for_update()
-                    .get(id=version_id, graph=graph)
-                )
+                if requested_status == GraphVersionStatus.ACTIVE:
+                    owner = self.get_object()
+                    graph, version = lock_activation_graphs(owner, version_id)
+                else:
+                    graph = self.get_object(for_update=True)
+                    version = (
+                        GraphVersion.no_workspace_objects.using("default")
+                        .select_for_update()
+                        .get(id=version_id, graph=graph)
+                    )
 
                 if version.status != GraphVersionStatus.DRAFT:
                     return self._gm.bad_request(
@@ -668,7 +715,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Error updating version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -680,8 +727,9 @@ class GraphViewSet(ModelViewSet):
         """
         Soft-delete a specific version and its content (nodes, ports, edges).
 
-        Cannot delete if this is the only version for the graph.
-        Can delete active version - graph will then have no active version.
+        Cannot delete the only version of a graph, the active version, or a
+        version another version links to. Finished runs of the version stay in
+        the execution history; unfinished runs are cancelled and removed.
         """
         try:
             with transaction.atomic():
@@ -693,12 +741,17 @@ class GraphViewSet(ModelViewSet):
                         get_error_message("CANNOT_DELETE_ONLY_VERSION")
                     )
                 if (
-                    Node.no_workspace_objects.filter(ref_graph_version=version)
+                    Node.no_workspace_objects.using("default")
+                    .filter(ref_graph_version=version)
                     .exclude(graph_version=version)
                     .exists()
                 ):
                     return self._gm.bad_request("Unable to delete a referenced version")
-                cascade_soft_delete_version_content(version)
+                if version.status == GraphVersionStatus.ACTIVE:
+                    return self._gm.bad_request(
+                        get_error_message("CANNOT_DELETE_ACTIVE_VERSION")
+                    )
+                cascade_soft_delete_version_content(version, keep_finished_runs=True)
 
             return self._gm.success_response(
                 {"message": "Version deleted successfully"}
@@ -723,12 +776,8 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             with transaction.atomic():
-                graph = self.get_object(for_update=True)
-                version = (
-                    GraphVersion.no_workspace_objects.using("default")
-                    .select_for_update()
-                    .get(id=version_id, graph=graph)
-                )
+                owner = self.get_object()
+                graph, version = lock_activation_graphs(owner, version_id)
 
                 if version.status != GraphVersionStatus.INACTIVE:
                     return self._gm.bad_request(
@@ -749,7 +798,7 @@ class GraphViewSet(ModelViewSet):
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except ValidationError as e:
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request(_validation_message(e))
         except Exception as e:
             logger.exception("Failed to activate version", error=str(e))
             return self._gm.internal_server_error_response(
@@ -860,8 +909,10 @@ class GraphViewSet(ModelViewSet):
             serializer = ReferenceableGraphSerializer(result, many=True)
             return self._gm.success_response({"graphs": serializer.data})
 
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, Http404, ValidationError):
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception("Error getting referenceable graphs", error=str(e))
             return self._gm.internal_server_error_response(

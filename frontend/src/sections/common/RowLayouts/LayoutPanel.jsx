@@ -8,7 +8,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   FormControlLabel,
   IconButton,
   MenuItem,
@@ -36,6 +35,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { CUSTOM_VIEW, moveField, patchField, viewOptions } from "./layoutModel";
 
 export const PANEL_WIDTH = 420;
@@ -75,7 +75,7 @@ const FieldRow = ({ field, two, views, onPatch }) => {
         {...sortable.listeners}
         sx={{ cursor: "grab", p: 0.5, color: "text.disabled" }}
       >
-        <Iconify icon="mdi:drag-vertical" width={18} />
+        <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
       </IconButton>
       <IconButton
         size="small"
@@ -85,8 +85,10 @@ const FieldRow = ({ field, two, views, onPatch }) => {
         sx={{ p: 0.5 }}
       >
         <Iconify
-          icon={field.hidden ? "mdi:eye-off-outline" : "mdi:eye-outline"}
-          width={16}
+          icon={
+            field.hidden ? "solar:eye-closed-linear" : "solar:eye-linear"
+          }
+          width={14}
         />
       </IconButton>
       <Typography
@@ -202,11 +204,11 @@ const LayoutPanel = ({
   const nameProblem = !trimmed ? "Give the layout a name." : null;
   const blocked = Boolean(nameProblem) || problems.length > 0;
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: PANEL_WIDTH, maxWidth: "100vw" } }}
+      size="sm"
+      PaperProps={{ sx: { width: PANEL_WIDTH } }}
       data-testid="layout-panel"
     >
       <Stack
@@ -227,7 +229,7 @@ const LayoutPanel = ({
           Customize layout
         </Typography>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, overflow: "auto" }}>
@@ -350,7 +352,7 @@ const LayoutPanel = ({
           </Button>
         </Stack>
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

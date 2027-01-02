@@ -35,6 +35,8 @@ import {
   buildProperties,
   DatasetColumnValuePicker,
   panelFilterToStore,
+  removeStoreFilterAt,
+  singleValueChip,
   storeFilterToPanel,
   unwrapScalarValue,
 } from "../DevelopFilterBox";
@@ -75,6 +77,52 @@ describe("DatasetColumnValuePicker exact pagination", () => {
     expect(
       screen.queryByRole("button", { name: "Load more values" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("DatasetColumnValuePicker list value on a scalar column", () => {
+  beforeEach(() => {
+    datasetValueQuery.current = {
+      data: ["English", "French", "Spanish"],
+      isLoading: false,
+      isError: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+      isFetchingNextPage: false,
+    };
+  });
+
+  const renderPicker = (value, onChange = vi.fn()) =>
+    render(
+      React.createElement(DatasetColumnValuePicker, {
+        fieldType: "string",
+        value,
+        onChange,
+        property: { id: "column-1" },
+        projectId: "dataset-1",
+      }),
+    );
+
+  it("shows every value of an any-of list and keeps them on edit", () => {
+    const onChange = vi.fn();
+    renderPicker(["English", "French"], onChange);
+
+    expect(screen.getByText("English")).toBeInTheDocument();
+    expect(screen.getByText("French")).toBeInTheDocument();
+
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Spanish" } });
+    fireEvent.click(screen.getByRole("option", { name: "Spanish" }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      "English",
+      "French",
+      "Spanish",
+    ]);
+  });
+
+  it("keeps the single-value editor for a one-item list", () => {
+    renderPicker(["English"]);
+    expect(screen.getByRole("combobox")).toHaveValue("English");
   });
 });
 
@@ -385,5 +433,104 @@ describe("transformFilter", () => {
         },
       }),
     ).toThrow(/Unsupported filter operator/);
+  });
+});
+
+describe("IT-R5 G5 P1: a typed value commits whole and reads `is`", () => {
+  it("shows one stored `in` value as `is <value>` on the chip only", () => {
+    const store = panelFilterToStore({
+      field: "col_tier",
+      fieldCategory: "dataset",
+      fieldType: "string",
+      operator: "in",
+      value: "enterprise",
+    });
+    // The stored predicate keeps the canonical list shape (TH-6621).
+    expect(store.filterConfig).toMatchObject({
+      filterOp: "in",
+      filterValue: ["enterprise"],
+    });
+    const chip = singleValueChip(transformFilter(store));
+    expect(chip.filter_config).toMatchObject({
+      filter_op: "equals",
+      filter_value: "enterprise",
+    });
+  });
+
+  it("keeps `is one of` for two or more values and maps not_in to is not", () => {
+    const many = singleValueChip({
+      column_id: "c",
+      filter_config: { filter_op: "in", filter_value: ["a", "b"] },
+    });
+    expect(many.filter_config.filter_op).toBe("in");
+    const neg = singleValueChip({
+      column_id: "c",
+      filter_config: { filter_op: "not_in", filter_value: ["a"] },
+    });
+    expect(neg.filter_config).toMatchObject({
+      filter_op: "not_equals",
+      filter_value: "a",
+    });
+  });
+
+  it("commits the full typed text on Enter, not the last keystroke", () => {
+    const onChange = vi.fn();
+    render(
+      React.createElement(DatasetColumnValuePicker, {
+        property: { id: "col_tier", type: "string" },
+        value: "",
+        onChange,
+        datasetId: "ds",
+      }),
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "enterprise" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenLastCalledWith("enterprise");
+    expect(onChange).not.toHaveBeenCalledWith("e");
+  });
+});
+
+describe("removeStoreFilterAt", () => {
+  const activeEvalFilter = {
+    id: "f-1",
+    columnId: "gui_step_count",
+    filterConfig: {
+      filterType: "categorical",
+      filterOp: "equals",
+      filterValue: "Passed",
+    },
+    _meta: { parentProperty: "" },
+  };
+  const secondFilter = {
+    id: "f-2",
+    columnId: "status",
+    filterConfig: {
+      filterType: "text",
+      filterOp: "equals",
+      filterValue: "OK",
+    },
+    _meta: { parentProperty: "" },
+  };
+
+  it("leaves one clean empty default row when removing the last active filter", () => {
+    const next = removeStoreFilterAt([activeEvalFilter], 0, () => "empty-1");
+    expect(next).toEqual([
+      {
+        id: "empty-1",
+        columnId: "",
+        filterConfig: {
+          filterType: "text",
+          filterOp: "equals",
+          filterValue: "",
+        },
+        _meta: { parentProperty: "" },
+      },
+    ]);
+  });
+
+  it("keeps remaining filters intact when removing one of several", () => {
+    const next = removeStoreFilterAt([activeEvalFilter, secondFilter], 0);
+    expect(next).toEqual([secondFilter]);
   });
 });

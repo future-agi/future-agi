@@ -12,6 +12,14 @@ vi.mock("ag-grid-react", async () => {
 const { query } = vi.hoisted(() => ({ query: { current: {} } }));
 vi.mock("../hooks/useMCPConfig", () => ({
   useMCPResources: () => query.current,
+  // The read action (#9912): idle here.
+  useReadMCPResource: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
 }));
 
 describe("ResourcesTab", () => {

@@ -3,8 +3,8 @@
 The agent evaluator refuses an input that is over the first-message cap on
 its own: no model call is made and nothing is charged. Its error class lives
 in the enterprise package, so open code (the SDK, the dataset runner,
-simulate) recognises the refusal by its code instead, however callers have
-wrapped it on the way out.
+simulate) recognises the refusal by that enterprise class's module and name,
+however callers have wrapped it on the way out.
 """
 
 INPUT_TOO_LARGE_NOT_SENT = "input_too_large_not_sent"
@@ -30,8 +30,10 @@ def input_too_large_refusal(error: BaseException | None) -> BaseException | None
     """The refusal carried by ``error``, or ``None``.
 
     Looks at the error itself, an error passed as its first argument (the
-    SDK's ``StandaloneEvaluationError(e)``), and its ``__cause__`` and
-    ``__context__``, following each chain until it ends or repeats.
+    SDK's ``StandaloneEvaluationError(e)``), and its explicit ``__cause__``
+    chain until it ends or repeats. Implicit ``__context__`` links are not
+    followed so an unrelated error raised while handling a refusal is not
+    misclassified as the refusal.
     """
     seen: set[int] = set()
     pending: list[BaseException] = [error] if error is not None else []
@@ -45,7 +47,6 @@ def input_too_large_refusal(error: BaseException | None) -> BaseException | None
         args = getattr(current, "args", ())
         if args and isinstance(args[0], BaseException):
             pending.append(args[0])
-        for linked in (current.__cause__, current.__context__):
-            if linked is not None:
-                pending.append(linked)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
     return None

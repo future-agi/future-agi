@@ -12,13 +12,37 @@ CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
 VITE_AG_GRID_LICENSE_KEY
+VITE_OMEGA_DEPLOY_CONTROL_PLANE
+VITE_SDK_PRERELEASE_INSTALL
 VITE_OMEGA_CONSOLE
 VITE_OMEGA_CONSOLE_URL
 AGENTCC_GATEWAY_PORT
+VITE_OMEGA_HUB_CONSOLE
+VITE_OMEGA_HUB_OPEN_STUDIO
+VITE_OMEGA_HUB_DEPLOY
+VITE_OMEGA_CODING_AGENT_IMAGE
+VITE_OMEGA_CONSOLE_REMIX
+VITE_OMEGA_CONSOLE_SKILLS
 VITE_HELP_LINK
 VITE_GOOGLE_SITE_KEY
+VITE_OMEGA_CLI_PACKAGE
+VITE_OMEGA_STUDIO_DOCS_URL
+VITE_MIXPANEL_SESSION_REPLAY_PERCENT
 VITE_INSIGHTS_HUB
+VITE_TOPICS_TAB
+VITE_TOPICS_EXPLORE
+VITE_TOPICS_LIVE
+VITE_TOPICS_CLOSE_LOOP
+VITE_WHY_EXPLAINER
 VITE_SKILL_TRACES
+VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+VITE_SKILL_CONFLICT_COMPARE
+VITE_SKILL_LINK_TOOLS
+VITE_SKILL_INSTALL_DECISIONS
+VITE_SKILL_ROTATION
+VITE_SKILLS_IMPORT_REVIEW
+VITE_PROMPT_SKILL_NAV
+VITE_SKILL_LIBRARY_ORDERING
 VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES
 VITE_INTERACTIVE_REQUEST_TIMEOUT_MS
 VITE_ADD_QUEUE_CONTINUATION_MAX_PAGES
@@ -32,6 +56,7 @@ VITE_AGGREGATION_POLL_MAX_DELAY_MS
 VITE_AGGREGATION_POLL_BACKOFF_FACTOR
 VITE_AGGREGATION_POLL_MAX_ATTEMPTS
 VITE_AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES
+VITE_AGGREGATION_POLL_MAX_QUEUED_WINDOWS
 VITE_CURSOR_MAX_EMPTY_CONTINUATIONS
 VITE_OBSERVE_GRID_MAX_CONCURRENT_REQUESTS
 VITE_OBSERVE_GRID_MAX_BLOCKS_IN_CACHE
@@ -104,9 +129,9 @@ if [ "${FRONTEND_CONFIG_ONLY:-false}" = true ]; then
 fi
 
 http_enabled=${FRONTEND_HTTP_ENABLED:-true}
-http_port=${FRONTEND_HTTP_PORT:-80}
+http_port=${FRONTEND_HTTP_PORT:-8080}
 tls_enabled=${FRONTEND_TLS_ENABLED:-false}
-tls_port=${FRONTEND_TLS_PORT:-443}
+tls_port=${FRONTEND_TLS_PORT:-8443}
 reload_interval=${FRONTEND_TLS_RELOAD_INTERVAL:-30}
 cert_file=${FRONTEND_TLS_CERT_FILE:-}
 key_file=${FRONTEND_TLS_KEY_FILE:-}
@@ -209,6 +234,10 @@ check_port() {
     echo "[entrypoint] $1 must be a port from 1 to 65535" >&2
     exit 1
   fi
+  # Overrides written up to v1.68 still set 80 and 443.
+  if [ "$2" -lt 1024 ]; then
+    echo "[entrypoint] warning: $1 is $2, but this image now listens on 8080 (HTTP) and 8443 (HTTPS) by default and the shipped Compose files publish 8080: nothing answers on a published port whose container port differs" >&2
+  fi
 }
 
 if [ "$http_enabled" = true ]; then check_port FRONTEND_HTTP_PORT "$http_port"; fi
@@ -232,6 +261,10 @@ if [ "$tls_enabled" = true ]; then
     esac
     if [ ! -s "$path" ] || [ ! -r "$path" ]; then
       echo "[entrypoint] TLS file missing, empty or unreadable: $path" >&2
+      # Up to v1.68 this image ran as root and read a root-owned key.
+      if [ -e "$path" ] && [ ! -r "$path" ]; then
+        echo "[entrypoint] this image runs as uid $(id -u), no longer as root: on the host, make the file mounted at $path readable to that uid (chown $(id -u))" >&2
+      fi
       exit 1
     fi
   done
@@ -243,6 +276,28 @@ if [ "$tls_enabled" = true ]; then
   warn_broad_key_mode "$key_file" '[entrypoint]'
 fi
 
+# The ports of this image up to v1.68: 80, and 443 for HTTPS. The Compose files
+# of those releases lead there and follow the image tag "latest", so a `docker
+# compose pull` puts this image under them. It listens there too, unless a port
+# was chosen, and only where a process without rights may: in a Docker
+# container it may, on Kubernetes or in the host's network it may not.
+old_http_port=
+old_tls_port=
+free_from=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || :)
+case "$free_from" in
+  ''|*[!0-9]*) ;;
+  *)
+    if [ "$http_enabled" = true ] && [ -z "${FRONTEND_HTTP_PORT:-}" ] && [ "$free_from" -le 80 ] &&
+       ! { [ "$tls_enabled" = true ] && [ "$tls_port" -eq 80 ]; }; then
+      old_http_port=80
+    fi
+    if [ "$tls_enabled" = true ] && [ -z "${FRONTEND_TLS_PORT:-}" ] && [ "$free_from" -le 443 ] &&
+       ! { [ "$http_enabled" = true ] && [ "$http_port" -eq 443 ]; }; then
+      old_tls_port=443
+    fi
+    ;;
+esac
+
 # /tmp is writable even in the Helm read-only-root deployment. Its ConfigMap
 # nginx.conf need not include this file, but the image's nginx.conf does.
 if ! (mkdir -p /tmp/futureagi-nginx && : > /tmp/futureagi-nginx/listen.conf) 2>/dev/null; then
@@ -251,10 +306,14 @@ if ! (mkdir -p /tmp/futureagi-nginx && : > /tmp/futureagi-nginx/listen.conf) 2>/
 fi
 {
   if [ "$http_enabled" = true ]; then
-    printf 'listen %s;\nlisten [::]:%s;\n' "$http_port" "$http_port"
+    for port in "$http_port" $old_http_port; do
+      printf 'listen %s;\nlisten [::]:%s;\n' "$port" "$port"
+    done
   fi
   if [ "$tls_enabled" = true ]; then
-    printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$tls_port" "$tls_port"
+    for port in "$tls_port" $old_tls_port; do
+      printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$port" "$port"
+    done
     printf 'ssl_certificate "%s";\nssl_certificate_key "%s";\n' "$cert_file" "$key_file"
     printf '%s\n' 'ssl_protocols TLSv1.2 TLSv1.3;' \
       'ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;' \
@@ -263,6 +322,10 @@ fi
       'ssl_session_tickets off;'
   fi
 } > /tmp/futureagi-nginx/listen.conf
+
+if [ -n "$old_http_port$old_tls_port" ]; then
+  echo "[entrypoint] also listening on port ${old_http_port:-$old_tls_port}${old_http_port:+${old_tls_port:+ and $old_tls_port}}, where the Compose files up to v1.68 lead"
+fi
 
 validate_omega_upstream() {
   if ! printf '%s' "$2" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then
@@ -343,14 +406,31 @@ EOF
     cat <<EOF
 location ^~ /omega/console/ {
 $(omega_proxy_pass omega_console_upstream "$omega_console_upstream")
-    # Comes after any set: break also stops set directives below it.
-    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    # No URI on proxy_pass and no rewrite: the gateway's Console listener serves
+    # only /omega/console/..., so the prefix must reach it unchanged.
+    # A header of its own drops the server-level UI headers here
+    # (X-Frame-Options DENY, frame-ancestors 'none'), which would stop this UI
+    # from framing the Console: the Console sends its own CSP, whose
+    # frame-ancestors names the UI origin (OMEGA_CONSOLE_FRAME_ANCESTORS).
+    proxy_hide_header X-Content-Type-Options;
+    add_header X-Content-Type-Options "nosniff" always;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_set_header Host \$http_host;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+  else
+    # Unconfigured: an honest 404, so the frame shows its setup panel
+    # instead of this UI's own index.html.
+    cat <<'EOF'
+location ^~ /omega/console/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_console_not_configured"}';
 }
 EOF
   fi

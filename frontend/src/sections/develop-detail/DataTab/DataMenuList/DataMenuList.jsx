@@ -216,7 +216,7 @@ const DataMenuList = ({
         size="small"
         startIcon={
           <SvgColor
-            width={20}
+            width={18}
             src="/assets/icons/action_buttons/ic_add.svg"
             sx={{ color: "text.secondary" }}
           />
@@ -233,13 +233,13 @@ const DataMenuList = ({
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Icon
               icon="solar:add-linear"
-              width={18}
-              height={18}
+              width={16}
+              height={16}
               color="inherit"
             />
             <Typography
               fontWeight={400}
-              fontSize={12}
+              fontSize={11}
               color={"background.neutral"}
             >
               {selectedOption === "new" ? "Add Dataset" : "Add to Dataset"}

@@ -20,15 +20,22 @@ enabled. Without a gateway, the UI answers `GET /omega/api/healthz` with
 needs the gateway.
 
 **When you need it.** Only when you run Omega EE (a separate deployment, not
-in this repository) and want to use it through this install. The whole path is in
-[Omega gateway (optional)](../../INSTALLATION.md#omega-gateway-optional) in
-INSTALLATION.md: Omega EE, the signing key pair, the backend's session
-exchange, product admission, the commands to start this gateway (Node.js 22 or
-newer, from the checkout root
-`node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs`
-with a copy of `config/local.env.example`, port `8088`), its health check
-(`GET /healthz` answers `{"live":true}`), what to do when it does not start, and
-the proxy route.
+in this repository) and want to use it through this install.
+[Add Omega with the installer](../../deploy/README.md#add-omega-with-the-installer)
+sets up all of it on one machine.
+[Connect Omega to Future AGI](../../deploy/CONNECT-OMEGA.md) has the whole path
+for an Omega EE on another machine: the signing key pair, the backend's session
+exchange, each service's settings, and a check that names what is wrong. Which
+organizations may use which product is in
+[INSTALLATION.md](../../INSTALLATION.md#sandboxes-on-omega-ee-optional).
+
+To run the gateway by itself (Node.js 22 or newer), copy
+`config/local.env.example`, fill it in, and start it from the checkout root with
+`node --env-file="$HOME/omega-gateway.env" services/omega-gateway/src/server.mjs`.
+It listens on port `8088`, and `GET /healthz` answers `{"live":true}`. That file
+is for a Future AGI and an Omega EE on this machine. For an Omega EE on another
+one, use the gateway's settings in the last table of
+[Connect Omega to Future AGI](../../deploy/CONNECT-OMEGA.md#without-the-compose-overlay).
 
 In detail: it fails closed. The browser calls
 `/omega/api/<route>`; the gateway admits only the routes in the route manifest and, on every
@@ -136,7 +143,7 @@ omega_issuer_unavailable`; any other refusal is `401 omega_session_unavailable`.
 6. **EE** (`upstream.mjs`). What the route decision matched is what EE receives: if the URL fetch would send
    has any other path (a character the URL parser re-encodes, a dot segment, a fragment), the
    request is `400 bad_request_target` and nothing is sent. Only `accept`, `content-type`, `idempotency-key`, `if-match`,
-   `if-none-match`, `last-event-id` and the trace context reach EE beside the assertion. Bodies
+   `if-none-match`, `last-event-id`, `mcp-protocol-version`, `mcp-session-id` and the trace context reach EE beside the assertion. Bodies
    follow the manifest `body` class (`none` forwards nothing, `json` is capped at
    `OMEGA_MAX_BODY_BYTES`, `bundle` at `OMEGA_MAX_BUNDLE_BYTES`). The `timeout` class bounds
    the wait for EE's response headers (`read` and `stream` 15 s, `write` 30 s, `model` 35 s);
@@ -201,7 +208,9 @@ that draw on a gateway rate class, and `triggerSignature` the ids that may take 
 signatures. Self-hosted installs can point `OMEGA_GATEWAY_ROUTE_POLICY_FILE` at the shipped
 default policy `services/omega-gateway/config/selfhost-route-policy.json` (which maps each
 Omega EE route family explicitly to its product with no catch-all `/workspace` rule) and generate
-a `0600` `omega-host-events-secrets/v1` file with `services/omega-gateway/scripts/init-selfhost.sh`.
+a `0600` `omega-host-events-secrets/v1` file with `services/omega-gateway/scripts/init-selfhost.sh`
+(`init-keys.sh` beside it makes that file, the issuer key pair and the `.env` lines the Compose
+overlays need).
 Without a valid policy file the gateway loads no manifest and serves no Console route.
 
 The tests use a synthetic manifest and policy with made-up routes (`test/fixtures/`) and a fake
@@ -262,12 +271,16 @@ request. `src/channel-token/` holds it all; `server.mjs` only calls it.
 
 Set `OMEGA_CONSOLE_ORIGIN` to run a second listener (`OMEGA_CONSOLE_PORT`, default 8081) for the
 Console's own origin, same site as Future AGI but a different origin. It serves the Console build
-(`OMEGA_CONSOLE_STATIC_DIR`) with `Content-Security-Policy: default-src 'self'; script-src 'self';
-… frame-ancestors <Future AGI origin>` and the other security headers, and the same API under the
+(`OMEGA_CONSOLE_STATIC_DIR`) with `Content-Security-Policy: default-src 'self'; script-src 'self'
+https://js.stripe.com; … frame-ancestors <Future AGI origin>` and the other security headers. One file of the build,
+`sealed-page.html`, has a policy of its own: the Console frames it to show a web page an agent
+made. Styles inside that page apply, nothing is loaded from or sent to any address, and only the
+Console inside Future AGI may frame it. The listener also serves the same API under the
 base path, which here **accepts pre-minted assertions only**: a Future AGI browser token is
 `401 omega_assertion_required` and never reaches the issuer from this origin. Trusted Types are
 report-only until `OMEGA_CONSOLE_TRUSTED_TYPES=enforce`. CSP reports go to
-`/__omega/csp-report` and are logged as directive and blocked origin only.
+`/omega/console/__omega/csp-report` (with `/__omega/csp-report` still accepted for
+backwards compatibility) and are logged as directive and blocked origin only.
 
 ## Observability
 
@@ -318,7 +331,11 @@ opaque FutureAGI browser access token in `Authorization: Bearer …` and the bod
   with `Retry-After`. The observe-target lookup is limited to 60 a minute per API key, counted
   before the secret is compared, and the secret is compared in constant time after a lookup by
   the key's public id.
-- Refused: API keys, cookies alone, refresh/revoked/expired tokens, inactive users, and
+- Any browser session Future AGI itself still accepts is accepted, however the person signed in
+  (password, passkey, social, SAML) and however long ago. `auth_time` is present only when Future
+  AGI checked a credential itself, and may be old. A check dated in the future is left out.
+- Refused: cookies alone, refresh/revoked/expired tokens, sessions support started (`403`, code
+  `support_session`), password reset links, inactive users, and
   `X-Organization-Id`/`X-Workspace-Id` selections that differ from the resolved context.
 - Off (503) unless `OMEGA_SQUAD_DELEGATION_ISSUER` (https), `OMEGA_SQUAD_DELEGATION_KEY_ID`
   and `OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE` (absolute path to a regular RSA-2048+ PEM

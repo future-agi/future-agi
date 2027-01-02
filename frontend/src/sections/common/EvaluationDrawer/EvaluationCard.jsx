@@ -224,8 +224,8 @@ const EvaluationCard = ({
             icon={
               <Iconify
                 icon="solar:like-linear"
-                width={16}
-                height={16}
+                width={14}
+                height={14}
                 style={{
                   color: theme.palette.status.success.fg,
                   marginRight: "2px",
@@ -239,7 +239,7 @@ const EvaluationCard = ({
               right: 0,
               backgroundColor: "status.success.bg",
               color: "status.success.fg",
-              lineHeight: "18px",
+              lineHeight: "16px",
               borderBottomLeftRadius: "4px",
               "& .MuiChip-label": {
                 padding: 0,
@@ -257,8 +257,8 @@ const EvaluationCard = ({
           <Typography
             sx={{
               fontWeight: 400,
-              fontSize: "12px",
-              lineHeight: "22px",
+              fontSize: "11px",
+              lineHeight: "20px",
               color: "text.primary",
             }}
           >
@@ -288,7 +288,7 @@ const EvaluationCard = ({
         </Box>
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.disabled",
             fontWeight: 400,
             overflow: "hidden",
@@ -316,7 +316,7 @@ const EvaluationCard = ({
             backgroundColor: "action.hover",
             borderBottomLeftRadius: "4px",
             color: "primary.main",
-            lineHeight: "18px",
+            lineHeight: "16px",
             flexShrink: 0, // Prevent category chip from shrinking
             "& .MuiChip-label": {
               padding: 0,
@@ -342,7 +342,7 @@ const EvaluationCard = ({
               sx={{
                 backgroundColor: "background.neutral",
                 borderColor: "divider",
-                lineHeight: "16px",
+                lineHeight: "14px",
                 color: "text.primary",
                 "& .MuiChip-label": {
                   padding: 0,
@@ -369,7 +369,7 @@ const EvaluationCard = ({
                 sx={{
                   backgroundColor: "background.neutral",
                   borderColor: "divider",
-                  lineHeight: "16px",
+                  lineHeight: "14px",
                   color: "text.primary",
                   cursor: "pointer",
                   flexShrink: 0, // Prevent +N chip from shrinking
@@ -411,7 +411,7 @@ const EvaluationCard = ({
                           handlePopperTagClick(tag);
                         }}
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: 400,
                           color: "text.primary",
                           whiteSpace: "nowrap",
@@ -457,8 +457,8 @@ const EvaluationCard = ({
             <SvgColor
               src={"/assets/icons/ic_circle.svg"}
               sx={{
-                height: "20px",
-                width: "20px",
+                height: "18px",
+                width: "18px",
               }}
             />
           )}

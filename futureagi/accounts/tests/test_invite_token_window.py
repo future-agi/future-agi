@@ -145,7 +145,7 @@ class TestInviteLinkWindow:
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             issued = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -157,9 +157,9 @@ class TestInviteLinkWindow:
         url = f"/accounts/password-reset-confirm/{sent['uid']}/{sent['token']}/"
         reset_row_id = decrypt_message(sent["token"])["id"]
 
-        # Past two days, though still inside an invite's window.
+        # Past the 60-minute reset window, though still inside an invite's window.
         AuthToken.objects.filter(id=reset_row_id).update(
-            last_used_at=timezone.now() - timedelta(days=2, hours=1)
+            last_used_at=timezone.now() - timedelta(minutes=61)
         )
         late = api_client.post(url, ACCEPT_BODY, format="json")
 
@@ -170,7 +170,7 @@ class TestInviteLinkWindow:
         assert check_password("testpassword123", user.password)
 
         AuthToken.objects.filter(id=reset_row_id).update(
-            last_used_at=timezone.now() - timedelta(days=1, hours=23)
+            last_used_at=timezone.now() - timedelta(minutes=59)
         )
         in_time = api_client.post(url, ACCEPT_BODY, format="json")
 

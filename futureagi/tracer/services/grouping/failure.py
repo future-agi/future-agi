@@ -12,7 +12,10 @@ from tracer.models.trace_grouping import (
     TraceGroupingScope,
     TraceGroupingWork,
 )
-from tracer.models.trace_investigation import TraceInvestigationGroupingStatus
+from tracer.models.trace_investigation import (
+    InvestigationWorkload,
+    TraceInvestigationGroupingStatus,
+)
 
 RETRYABLE_CODES = frozenset(
     {
@@ -82,13 +85,32 @@ def _fail_work(work, code, *, retryable, now):
             else TraceInvestigationGroupingStatus.PENDING
         )
         # Completed/superseded projections must never be overwritten by cleanup.
-        type(work.report).no_workspace_objects.filter(
+        reports = type(work.report).no_workspace_objects.filter(
             pk=work.report_id,
             grouping_status__in=[
                 TraceInvestigationGroupingStatus.PENDING,
                 TraceInvestigationGroupingStatus.FAILED,
             ],
-        ).update(grouping_status=status, updated_at=now)
+        )
+        updated = reports.update(grouping_status=status, updated_at=now)
+        if (
+            updated
+            and work.report.workload_type
+            == InvestigationWorkload.SIMULATION_TEST_EXECUTION
+            and work.report.test_execution_id is not None
+        ):
+            from simulate.utils.websocket_notifications import (
+                EnvironmentUpdateResource,
+                schedule_environment_update,
+            )
+
+            schedule_environment_update(
+                organization_id=work.report.organization_id,
+                workspace_id=work.report.workspace_id,
+                resource=EnvironmentUpdateResource.DEBUG_ANALYSIS,
+                test_execution_id=work.report.test_execution_id,
+                state=status,
+            )
 
 
 def park_work(work, code="attempts_exhausted"):

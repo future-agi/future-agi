@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "unit-finance"
-version: "1.0.0"
+version: "1.0.1"
 name: "Unit"
 description: "Embedded Banking-as-a-Service platform offering FDIC deposit accounts, ACH, checks, and debit cards."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://docs.unit.co/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.unit.co/"

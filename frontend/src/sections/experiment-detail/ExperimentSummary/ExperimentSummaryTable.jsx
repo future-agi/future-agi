@@ -1,5 +1,5 @@
 import { Box, Skeleton } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, { useMemo, useRef } from "react";
 import { ExperimentSummaryDefaultColDef } from "./tableConfig";

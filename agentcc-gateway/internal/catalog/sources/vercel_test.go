@@ -2,13 +2,16 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 func TestParseVercelMapsInputOutputCacheLines(t *testing.T) {
@@ -67,6 +70,59 @@ func TestParseVercelMapsInputOutputCacheLines(t *testing.T) {
 	}
 }
 
+func TestParseVercelTypeBecomesMode(t *testing.T) {
+	for typ, want := range map[string]modeldb.ModelMode{
+		"language": "chat", "embedding": "embedding", "image": "image_generation", "video": "video",
+		"audio": "audio_speech", "speech": "audio_speech", "transcription": "audio_transcription", "reranking": "rerank",
+		"realtime": "realtime", "evaluation": "evaluation", "extraction": "extraction", " Language ": "chat", "": "",
+	} {
+		for name, pricing := range map[string]string{"priced": `{"input":"0.000001","output":"0.000002"}`, "unpriced": `{}`} {
+			models, err := ParseVercel([]byte(fmt.Sprintf(`{"data":[{"id":"a/m","type":%q,"pricing":%s}]}`, typ, pricing)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := models["a/m"]
+			if m.Mode != want || m.Unpriced != (name == "unpriced") {
+				t.Errorf("type %q, %s: mode %q (unpriced %v), want %q", typ, name, m.Mode, m.Unpriced, want)
+			}
+			if info := m.ModelInfo("vercel/a/m", "vercel"); want != "" && info.Mode != want {
+				t.Errorf("type %q, %s: listed as %q, want %q", typ, name, info.Mode, want)
+			}
+		}
+	}
+
+	// Without a type the modalities decide, as before.
+	models, err := ParseVercel([]byte(`{"data":[{"id":"a/draws","modalities":{"input":["text"],"output":["image"]}},{"id":"a/chat"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]modeldb.ModelMode{"a/draws": modeldb.ModeImageGeneration, "a/chat": modeldb.ModeChat} {
+		if got := models[id].ModelInfo(id, "vercel").Mode; got != want {
+			t.Errorf("%s without a type is listed as %q, want %q", id, got, want)
+		}
+	}
+}
+
+// Every model of the bundled list states its kind.
+func TestBundledVercelModelsHaveAMode(t *testing.T) {
+	models, _, err := BundledVercel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[modeldb.ModelMode]int{}
+	for id, m := range models {
+		if m.Mode == "" {
+			t.Errorf("%s has no mode", id)
+		}
+		modes[m.Mode]++
+	}
+	for _, mode := range []modeldb.ModelMode{"chat", "embedding", "video", "evaluation"} {
+		if modes[mode] == 0 {
+			t.Errorf("no model of mode %q in %v", mode, modes)
+		}
+	}
+}
+
 func TestParseVercelTiersBecomePromptThresholds(t *testing.T) {
 	body := []byte(`{
 		"object": "list",
@@ -116,6 +172,10 @@ func TestParseVercelTiersBecomePromptThresholds(t *testing.T) {
 	if tier.Prices.Prompt != 6e-6 || tier.Prices.Completion != 22.5e-6 ||
 		tier.Prices.CacheRead != 0.6e-6 || tier.Prices.CacheWrite != 7.5e-6 {
 		t.Errorf("tier.Prices = %+v, want prompt=6e-6 completion=22.5e-6 cache_read=0.6e-6 cache_write=7.5e-6", tier.Prices)
+	}
+	card := m.Prices.Card(m.PriceTiers)
+	if at, above := card.At(200000, time.Now()), card.At(200001, time.Now()); at.Prompt != 3e-6 || above.Prompt != 6e-6 {
+		t.Errorf("prompt price at 200000 tokens = %v and at 200001 = %v, want 3e-6 and 6e-6", at.Prompt, above.Prompt)
 	}
 	if len(m.Endpoints) != 1 || len(m.Endpoints[0].PriceTiers) != 1 || m.Endpoints[0].PriceTiers[0].MinPromptTokens != 200001 {
 		t.Errorf("endpoint tiers = %+v", m.Endpoints)
@@ -318,5 +378,142 @@ func TestVercelFetchFailureKeepsPreviousSnapshot(t *testing.T) {
 	}
 	if _, ok := store.Load().Get("vercel", "openai/gpt-4o"); !ok {
 		t.Fatal("failed fetch dropped previously known model")
+	}
+}
+
+func TestParseVercelNoTrainingMapping(t *testing.T) {
+	body := []byte(`{
+		"object": "list",
+		"data": [
+			{"id":"vendor/chat-all","type":"language","zdr":"all","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-some","type":"language","zdr":"some","no_training":"some","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-none","type":"language","zdr":"none","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-unknown","type":"language","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/chat-empty-type","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"typesafe-ai/jev","type":"evaluation","zdr":"all","no_training":"all","pricing":{"input":"0.000000042","output":"0"}},
+			{"id":"vendor/image-all","type":"image","zdr":"all","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/speech-none","type":"speech","zdr":"none","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}}
+		]
+	}`)
+	models, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	cases := map[string]string{
+		"vendor/chat-all":        catalog.DataCollectionDeny,
+		"vendor/chat-some":       catalog.DataCollectionDeny,
+		"vendor/chat-none":       catalog.DataCollectionAllow,
+		"vendor/chat-unknown":    catalog.DataCollectionUnknown,
+		"vendor/chat-empty-type": catalog.DataCollectionDeny,
+		"typesafe-ai/jev":        catalog.DataCollectionUnknown,
+		"vendor/image-all":       catalog.DataCollectionUnknown,
+		"vendor/speech-none":     catalog.DataCollectionAllow,
+	}
+	for id, wantDC := range cases {
+		m := models[id]
+		if m == nil || len(m.Endpoints) != 1 {
+			t.Fatalf("%s: unexpected model/endpoints: %+v", id, m)
+		}
+		ep := m.Endpoints[0]
+		if ep.DataCollection != wantDC {
+			t.Errorf("%s: DataCollection = %q, want %q", id, ep.DataCollection, wantDC)
+		}
+		if ep.ZDR != nil {
+			t.Errorf("%s: ZDR = %v, want nil (strict ZDR stays fail-closed)", id, *ep.ZDR)
+		}
+	}
+}
+
+func TestBundledVercelNoTrainingClassification(t *testing.T) {
+	models, _, err := BundledVercel()
+	if err != nil {
+		t.Fatalf("BundledVercel: %v", err)
+	}
+	for id, m := range models {
+		for _, ep := range m.Endpoints {
+			if ep.ZDR != nil {
+				t.Fatalf("%s: bundled endpoint set ZDR=%v, want nil (strict ZDR stays fail-closed)", id, *ep.ZDR)
+			}
+		}
+	}
+	for _, id := range []string{"openai/gpt-4o", "alibaba/qwen-3-32b", "zai/glm-5"} {
+		m := models[id]
+		if m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionDeny {
+			t.Errorf("%s: got %+v, want DataCollection=%q", id, m, catalog.DataCollectionDeny)
+		}
+	}
+	if m := models["callstack/apex"]; m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionAllow {
+		t.Errorf("callstack/apex: got %+v, want DataCollection=%q", m, catalog.DataCollectionAllow)
+	}
+	if m := models["typesafe-ai/jev"]; m == nil || len(m.Endpoints) != 1 || m.Endpoints[0].DataCollection != catalog.DataCollectionUnknown {
+		t.Errorf("typesafe-ai/jev: got %+v, want DataCollection=%q (evaluation stays fail-closed)", m, catalog.DataCollectionUnknown)
+	}
+}
+
+func TestParseAndApplyVercelEndpoints(t *testing.T) {
+	models, err := ParseVercel([]byte(`{
+		"object": "list",
+		"data": [
+			{"id":"vendor/downgrade","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/upgrade-chat","type":"language","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/keep-none","type":"language","no_training":"none","pricing":{"input":"0.000001","output":"0.000002"}},
+			{"id":"vendor/eval-keep-closed","type":"evaluation","pricing":{"input":"0.000001","output":"0.000002"}}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	eps, err := ParseVercelEndpoints([]byte(`{
+		"data": [
+			{"model_id":"vendor/downgrade","provider":"p1","has_no_training":false,"has_zdr":false},
+			{"model_id":"vendor/upgrade-chat","provider":"p1","has_no_training":true,"has_zdr":true},
+			{"model_id":"vendor/upgrade-chat","provider":"p2","has_no_training":false,"has_zdr":false},
+			{"model_id":"vendor/keep-none","provider":"p1","has_no_training":true,"has_zdr":true},
+			{"model_id":"vendor/eval-keep-closed","provider":"p1","has_no_training":true,"has_zdr":true}
+		]
+	}`))
+	if err != nil {
+		t.Fatalf("ParseVercelEndpoints: %v", err)
+	}
+	if len(eps) != 5 {
+		t.Fatalf("len(eps) = %d, want 5", len(eps))
+	}
+	ApplyVercelEndpoints(models, eps)
+
+	want := map[string]string{
+		"vendor/downgrade":        catalog.DataCollectionAllow,
+		"vendor/upgrade-chat":     catalog.DataCollectionDeny,
+		"vendor/keep-none":        catalog.DataCollectionAllow,
+		"vendor/eval-keep-closed": catalog.DataCollectionUnknown,
+	}
+	for id, wantDC := range want {
+		ep := models[id].Endpoints[0]
+		if ep.DataCollection != wantDC {
+			t.Errorf("%s: DataCollection = %q, want %q", id, ep.DataCollection, wantDC)
+		}
+		if ep.ZDR != nil {
+			t.Errorf("%s: ZDR = %v, want nil", id, *ep.ZDR)
+		}
+	}
+}
+
+func TestParseVercelSkipsMetaRouterModels(t *testing.T) {
+	body := []byte(`{"data":[
+		{"id":"vercel/auto","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"Vercel/Router","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":" vercel/fast ","type":"language","no_training":"all","pricing":{"input":"0.000001","output":"0.000002"}},
+		{"id":"openai/gpt-4o","type":"language","no_training":"all","pricing":{"input":"0.0000025","output":"0.00001"}}
+	]}`)
+	got, err := ParseVercel(body)
+	if err != nil {
+		t.Fatalf("ParseVercel: %v", err)
+	}
+	for _, meta := range []string{"vercel/auto", "Vercel/Router", " vercel/fast "} {
+		if _, ok := got[meta]; ok {
+			t.Errorf("ParseVercel ingested meta-router %q; must skip vercel/* on live refresh", meta)
+		}
+	}
+	if _, ok := got["openai/gpt-4o"]; !ok {
+		t.Fatal("ParseVercel dropped valid model openai/gpt-4o")
 	}
 }

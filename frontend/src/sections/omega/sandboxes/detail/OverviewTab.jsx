@@ -6,12 +6,20 @@ import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
 import { RouterLink } from "src/routes/components";
+import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 
-import { useSandboxMutation } from "../api/queries";
+import {
+  sandboxKeys,
+  useSandboxMutation,
+  useSandboxNetworkPolicy,
+  useScope,
+} from "../api/queries";
 import Section, { Facts } from "../components/Section";
+import { isAgentComputer } from "../lib/agentComputer";
 import { ttlOptions } from "../lib/createForm";
 import {
   EMPTY,
@@ -25,17 +33,18 @@ import {
   timeAgo,
 } from "../lib/format";
 import { agentHref, runHref, sandboxPath } from "../lib/links";
+import { keptNetwork, policyText } from "../lib/networkPolicy";
+import { sandboxLabels } from "../list/listView";
 import { timeLimits } from "../lib/runOptions";
 import useNow from "../lib/useNow";
 import AuthProxyPanel from "./AuthProxyPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedOverview from "./DeletedOverview";
 import IsolationBillingPanel from "./IsolationBillingPanel";
-import LivePreviewPanel from "./LivePreviewPanel";
 import LiveResizePanel from "./LiveResizePanel";
 import PortsPanel from "./PortsPanel";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /** A template's display name from the caps (its id when the caps do not list it). */
 function templateName(caps, id) {
@@ -46,6 +55,33 @@ function templateName(caps, id) {
 function sizeLabel(caps, id) {
   return caps?.sizes?.find((size) => size.id === id)?.label || id;
 }
+
+/** What the sandbox may reach, as the server keeps it: never more than that is said. */
+function NetworkFact({ sandbox, caps }) {
+  const on = sandbox.network === "full";
+  const read = useSandboxNetworkPolicy(sandbox.id, on);
+  if (!on) return networkLabel(sandbox.network);
+  const { state, policy } = keptNetwork(read, caps);
+  switch (state) {
+    case "not_started":
+      return "Not known until it runs";
+    case "no_policies":
+      return "All public addresses";
+    case "unread":
+      return "On. Which addresses it may reach could not be read.";
+    default:
+      return (
+        <Box component="span" sx={{ overflowWrap: "anywhere" }}>
+          {policyText(policy) ?? networkLabel(sandbox.network)}
+        </Box>
+      );
+  }
+}
+
+NetworkFact.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  caps: PropTypes.object,
+};
 
 function IdleTimeout({ sandbox, caps }) {
   const [editing, setEditing] = useState(false);
@@ -154,6 +190,15 @@ UsedBy.propTypes = { uses: PropTypes.array.isRequired };
 
 export default function OverviewTab({ sandbox, caps }) {
   const now = useNow();
+  const queryClient = useQueryClient();
+  const scope = useScope();
+  // Only hosted Future AGI charges for a sandbox by the hour.
+  const { isHosted } = useOmegaProducts();
+  const showResized = (resized) => {
+    if (resized?.id === sandbox.id)
+      queryClient.setQueryData(sandboxKeys.one(scope, sandbox.id), resized);
+    queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
+  };
   const { provider } = sandbox;
   if (sandbox.state === "destroyed") {
     return (
@@ -179,17 +224,22 @@ export default function OverviewTab({ sandbox, caps }) {
       label: "Idle timeout",
       value: <IdleTimeout sandbox={sandbox} caps={caps} />,
     },
-    {
-      label: "Commands run",
-      value: String(sandbox.meter.execCount),
-      testId: "overview-exec-count",
-    },
-    {
-      label: "Last command",
-      value: sandbox.meter.lastExecAt
-        ? timeAgo(sandbox.meter.lastExecAt, now)
-        : EMPTY,
-    },
+    // The server doesn't count what an agent runs in its computer.
+    ...(isAgentComputer(sandbox)
+      ? []
+      : [
+          {
+            label: "Commands run",
+            value: String(sandbox.meter.execCount),
+            testId: "overview-exec-count",
+          },
+          {
+            label: "Last command",
+            value: sandbox.meter.lastExecAt
+              ? timeAgo(sandbox.meter.lastExecAt, now)
+              : EMPTY,
+          },
+        ]),
   ];
   if (sandbox.restoredFrom) {
     lifecycle.push({
@@ -232,12 +282,12 @@ export default function OverviewTab({ sandbox, caps }) {
           </Typography>
         </Section>
         <IsolationBillingPanel sandbox={sandbox} provider={provider} caps={caps} />
-        <LivePreviewPanel sandbox={sandbox} />
         <AuthProxyPanel sandbox={sandbox} caps={caps} />
-        <PortsPanel sandbox={sandbox} caps={caps} />
-        {/* Only agent-run sandboxes carry runs today, and those leave the list
-            when their run ends: an always-empty panel is hidden. */}
-        {sandbox.usedBy?.length > 0 && (
+        <PortsPanel sandbox={sandbox} />
+        {/* Only an agent's sandboxes carry runs, and those leave the list when
+            their run ends: an always-empty panel is hidden. The chat of an
+            agent's computer stands beside its name. */}
+        {sandbox.usedBy?.length > 0 && !isAgentComputer(sandbox) && (
           <Section
             title="Used by"
             caption="Agent runs in this workspace that ran in this sandbox."
@@ -303,7 +353,7 @@ export default function OverviewTab({ sandbox, caps }) {
               },
               {
                 label: "Network",
-                value: networkLabel(sandbox.network),
+                value: <NetworkFact sandbox={sandbox} caps={caps} />,
                 testId: "overview-network",
               },
               ...(timeLimits(caps)
@@ -315,10 +365,47 @@ export default function OverviewTab({ sandbox, caps }) {
                     },
                   ]
                 : []),
+              ...(sandboxLabels(sandbox).length > 0
+                ? [
+                    {
+                      label: "Labels",
+                      value: (
+                        <Box
+                          sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}
+                        >
+                          {sandboxLabels(sandbox).map((entry) => (
+                            <Box
+                              key={entry.tag}
+                              component="span"
+                              sx={{
+                                px: 0.75,
+                                py: 0.125,
+                                borderRadius: 0.75,
+                                border: "1px solid",
+                                borderColor: "divider",
+                                bgcolor: "background.neutral",
+                                fontFamily: "monospace",
+                                fontSize: 11,
+                              }}
+                            >
+                              {entry.tag}
+                            </Box>
+                          ))}
+                        </Box>
+                      ),
+                      testId: "overview-labels",
+                    },
+                  ]
+                : []),
             ]}
           />
         </Section>
-        <LiveResizePanel sandbox={sandbox} caps={caps} />
+        <LiveResizePanel
+          sandbox={sandbox}
+          caps={caps}
+          onResized={showResized}
+          showRate={isHosted}
+        />
         <Section title="Lifecycle">
           <Facts rows={lifecycle} />
         </Section>

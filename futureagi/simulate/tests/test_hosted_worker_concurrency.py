@@ -15,7 +15,18 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from simulate.temporal.activities import evidence_reproduce, hosted_runner
-from simulate.temporal.constants import QUEUE_RUNNER
+from simulate.temporal.constants import QUEUE_RUNNER, QUEUE_RUNNER_LAUNCH
+from simulate.temporal.types.agent_fix import (
+    AgentFixCloseInput,
+    AgentFixInput,
+    AgentFixLaunch,
+    AgentFixOutput,
+    AgentFixVariations,
+    AgentFixWatch,
+    AgentFixWatchInput,
+    Observation,
+    VariationsStep,
+)
 from simulate.temporal.types.evidence_reproduce import EvidenceReproduceInput
 from simulate.temporal.types.hosted_harness_gateway import (
     HostedHarnessAttemptInput,
@@ -185,3 +196,113 @@ async def test_gateway_workflow_retries_cancel_activity_after_activity_error(
 
     assert result.state == "canceled"
     assert cancel_calls == 2
+
+
+def test_launch_queue_registry_includes_agent_fix_sandbox():
+    from simulate.temporal.activities.agent_fix import launch_agent_fix_sandbox
+    from simulate.temporal.activities.hosted_harness_gateway import (
+        launch_hosted_harness_job,
+    )
+    from tfc.temporal.common import registry
+
+    launch_activities = set(registry.get_activities_for_queue(QUEUE_RUNNER_LAUNCH))
+    assert launch_hosted_harness_job in launch_activities
+    assert launch_agent_fix_sandbox in launch_activities
+
+
+def test_start_agent_fix_workflow_forwards_launch_task_queue(settings):
+    from simulate.temporal.client import _start_agent_fix_workflow_async
+
+    captured: dict = {}
+
+    class _FakeClient:
+        async def start_workflow(self, fn, arg, **kwargs):
+            captured["arg"] = arg
+            captured["kwargs"] = kwargs
+
+    async def _fake_get_client():
+        return _FakeClient()
+
+    settings.SIMULATION_RUNNER_LAUNCH_TASK_QUEUE = QUEUE_RUNNER_LAUNCH
+    with patch("tfc.temporal.common.client.get_client", _fake_get_client):
+        asyncio.run(_start_agent_fix_workflow_async("fix-run-1", segment=2))
+
+    assert captured["kwargs"]["task_queue"] == QUEUE_RUNNER
+    assert captured["arg"].fix_run_id == "fix-run-1"
+    assert captured["arg"].segment == 2
+    assert captured["arg"].launch_task_queue == QUEUE_RUNNER_LAUNCH
+
+    settings.SIMULATION_RUNNER_LAUNCH_TASK_QUEUE = ""
+    with patch("tfc.temporal.common.client.get_client", _fake_get_client):
+        asyncio.run(_start_agent_fix_workflow_async("fix-run-2"))
+
+    assert captured["arg"].launch_task_queue == QUEUE_RUNNER
+
+
+def test_agent_fix_workflow_routes_launch_to_launch_queue_only():
+    from simulate.temporal.workflows.agent_fix_workflow import AgentFixWorkflow
+
+    dispatched: list[tuple[str, str]] = []
+
+    @activity.defn(name="advance_agent_fix_variations")
+    async def stub_variations(_inp: AgentFixInput) -> AgentFixVariations:
+        dispatched.append(("variations", activity.info().task_queue))
+        return AgentFixVariations(step=VariationsStep.DONE)
+
+    @activity.defn(name="launch_agent_fix_sandbox")
+    async def stub_launch(_inp: AgentFixInput) -> AgentFixLaunch:
+        dispatched.append(("launch", activity.info().task_queue))
+        return AgentFixLaunch(observation=Observation.RUNNING)
+
+    @activity.defn(name="watch_agent_fix_engine")
+    async def stub_watch(_inp: AgentFixWatchInput) -> AgentFixWatch:
+        dispatched.append(("watch", activity.info().task_queue))
+        return AgentFixWatch(observation=Observation.ENDED)
+
+    @activity.defn(name="release_agent_fix_sandbox")
+    async def stub_release(_inp: AgentFixInput) -> None:
+        dispatched.append(("release", activity.info().task_queue))
+
+    @activity.defn(name="close_agent_fix_run")
+    async def stub_close(_inp: AgentFixCloseInput) -> None:
+        dispatched.append(("close", activity.info().task_queue))
+
+    async def _run() -> AgentFixOutput:
+        async with await WorkflowEnvironment.start_time_skipping() as env:
+            async with (
+                Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER_LAUNCH,
+                    activities=[stub_launch],
+                ),
+                Worker(
+                    env.client,
+                    task_queue=QUEUE_RUNNER,
+                    workflows=[AgentFixWorkflow],
+                    activities=[
+                        stub_variations,
+                        stub_watch,
+                        stub_release,
+                        stub_close,
+                    ],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ),
+            ):
+                return await env.client.execute_workflow(
+                    AgentFixWorkflow.run,
+                    AgentFixInput(
+                        fix_run_id="fix-queue-split",
+                        launch_task_queue=QUEUE_RUNNER_LAUNCH,
+                    ),
+                    id=f"test-agent-fix-queue-{uuid.uuid4().hex[:8]}",
+                    task_queue=QUEUE_RUNNER,
+                )
+
+    result = asyncio.run(_run())
+    assert result.observation == Observation.ENDED
+    assert dispatched == [
+        ("variations", QUEUE_RUNNER),
+        ("launch", QUEUE_RUNNER_LAUNCH),
+        ("watch", QUEUE_RUNNER),
+        ("release", QUEUE_RUNNER),
+    ]

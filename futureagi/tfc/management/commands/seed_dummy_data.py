@@ -3,8 +3,8 @@ Management command to seed dummy data for testing.
 Creates data across tracing, datasets, simulation, and prototyping.
 
 Usage:
-    python manage.py seed_dummy_data --email=nikhilpareekiitr@gmail.com
-    python manage.py seed_dummy_data --email=nikhilpareekiitr@gmail.com --flush
+    python manage.py seed_dummy_data --email=owner@example.com
+    python manage.py seed_dummy_data --email=owner@example.com --flush
 
 CH25-TODO: KEEP-PG. Dev seed script — all ObservationSpan.objects sites
 in this file stay PG by design:
@@ -191,7 +191,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--email",
             type=str,
-            default="nikhilpareekiitr@gmail.com",
+            default="owner@example.com",
             help="Email of the user to associate data with",
         )
         parser.add_argument(

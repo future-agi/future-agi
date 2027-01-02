@@ -4,8 +4,10 @@
 // Omega route and the Omega entries in Settings and the command palette.
 // VITE_OMEGA_CONSOLE sets it:
 //   "1" or "true"   on, as before: the operator says Omega runs here (Helm
-//                   sets it with omega.enabled or hub.enabled, the standalone
-//                   image with its hub profile). Nothing is asked.
+//                   sets it with omega.enabled or hub.enabled; a Compose
+//                   install sets VITE_OMEGA_CONSOLE in .env, which the
+//                   container entrypoint writes into /config.js at start).
+//                   Nothing is asked.
 //   "0" or "false"  off: the operator's off switch. Nothing is asked.
 //                   ("off" and "no" are off too.)
 //   unset or ""     on wherever this origin's Omega gateway answers
@@ -13,7 +15,9 @@
 //                   the app boots and does not wait: until the answer the
 //                   switch is off and Omega paths show the loading screen
 //                   (routes/sections/omega.jsx); then the router and the nav
-//                   build again (useOmegaConsole.js). No gateway: off.
+//                   build again (useOmegaConsole.js). No gateway: off, and
+//                   asked again only while the page that says so is open. No
+//                   answer: off, and asked again until there is one.
 // Any other value counts as unset.
 //
 // Runtime config (window.__FUTURE_AGI_CONFIG__, written by the container

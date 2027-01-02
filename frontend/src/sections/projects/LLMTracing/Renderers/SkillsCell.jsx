@@ -237,7 +237,7 @@ function SkillChip({ chip, onAddFilter }) {
               : undefined
           }
           deleteIcon={href ? (
-            <Iconify icon="solar:alt-arrow-down-linear" width={12} aria-label={OBSERVE_SKILL_COPY.moreFor(chip.label)} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={11} aria-label={OBSERVE_SKILL_COPY.moreFor(chip.label)} />
           ) : undefined}
           sx={{
             maxWidth: 180,

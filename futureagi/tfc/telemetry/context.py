@@ -68,7 +68,9 @@ def set_user_context(
     """
     Set user context on the current span.
 
-    Call this in middleware after authentication.
+    Call this in middleware after authentication. ``user_email`` is accepted
+    for backwards compatibility and ignored so addresses are not written to
+    span attributes.
 
     Example:
         from accounts.utils import get_request_organization
@@ -78,11 +80,10 @@ def set_user_context(
             organization_id=_org.id if _org else None,
         )
     """
-    attrs = {}
+    del user_email
+    attrs: dict[str, Any] = {}
     if user_id is not None:
         attrs[ATTR_USER_ID] = str(user_id)
-    if user_email is not None:
-        attrs[ATTR_USER_EMAIL] = user_email
     if organization_id is not None:
         attrs[ATTR_ORGANIZATION_ID] = str(organization_id)
     if organization_name is not None:

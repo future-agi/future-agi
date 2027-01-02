@@ -71,7 +71,7 @@ const FeatureCard = ({
               color: "text.primary",
             }}
           >
-            <Iconify icon={icon || "solar:widget-linear"} width={20} />
+            <Iconify icon={icon || "solar:widget-linear"} width={18} />
           </Box>
         </Box>
       )}
@@ -94,14 +94,14 @@ const FeatureCard = ({
           }}
         >
           <Typography
-            variant="s2"
+            variant="s1"
             fontWeight={"fontWeightSemiBold"}
             color="text.primary"
           >
             {title}
           </Typography>
           <Typography
-            variant="s1"
+            variant="s2"
             fontWeight={"fontWeightRegular"}
             color="text.secondary"
           >

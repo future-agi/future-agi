@@ -1,6 +1,9 @@
 package tenant
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // R7-BUDGET accessors for the budgets section: what each level does past its
 // limit, its throttle rate, and the fraction of the limit at which it warns.
@@ -47,6 +50,18 @@ func (b *BudgetsConfig) WarnFraction() float64 {
 	return b.WarnThreshold
 }
 
+// WarnFractions returns sorted, unique org-level alert fractions in (0, 1].
+// When AlertThresholds contains valid fractions those are used; otherwise it
+// falls back to []float64{b.WarnFraction()}.
+func (b *BudgetsConfig) WarnFractions() []float64 {
+	if b != nil && len(b.AlertThresholds) > 0 {
+		if valid := normalizeWarnFractions(b.AlertThresholds); len(valid) > 0 {
+			return valid
+		}
+	}
+	return []float64{b.WarnFraction()}
+}
+
 // LevelAction is what the level does past its limit: "throttle" when its
 // action says so, else "block" when hard (nil hard is true), else "warn".
 func (b *BudgetLevelConfig) LevelAction() string {
@@ -54,6 +69,20 @@ func (b *BudgetLevelConfig) LevelAction() string {
 		return BudgetActionBlock
 	}
 	return budgetAction(b.Action, b.Hard == nil || *b.Hard)
+}
+
+// HoldsRequestTags reports whether a tag budget is held to the spend of every
+// request that carries its tag (RequestTags). One that only warns refuses
+// nothing, so it needs no new save for that.
+func (b *BudgetLevelConfig) HoldsRequestTags() bool {
+	return b != nil && (b.RequestTags || b.LevelAction() == BudgetActionWarn)
+}
+
+// HoldsPerModelAlone reports whether the level's per_model limits hold calls when
+// it has no limit of its own: where the budget says so, and on a tag budget that
+// was saved since its request_tags are known.
+func (b *BudgetLevelConfig) HoldsPerModelAlone() bool {
+	return b != nil && (b.PerModelAlone || b.RequestTags)
 }
 
 // LevelThrottleRPM is the level's throttle rate, at least 1.
@@ -81,6 +110,34 @@ func (b *BudgetLevelConfig) LevelWarnFraction(orgDefault float64) float64 {
 		return orgDefault
 	}
 	return lowest
+}
+
+// LevelWarnFractions returns sorted, unique alert fractions in (0, 1] for this
+// level, falling back to []float64{orgDefault} when none are configured.
+func (b *BudgetLevelConfig) LevelWarnFractions(orgDefault float64) []float64 {
+	if b != nil && len(b.AlertThresholds) > 0 {
+		if valid := normalizeWarnFractions(b.AlertThresholds); len(valid) > 0 {
+			return valid
+		}
+	}
+	if orgDefault > 0 && orgDefault <= 1 {
+		return []float64{orgDefault}
+	}
+	return []float64{DefaultBudgetWarnThreshold}
+}
+
+func normalizeWarnFractions(raw []float64) []float64 {
+	valid := make([]float64, 0, len(raw))
+	for _, f := range raw {
+		if f > 0 && f <= 1 {
+			valid = append(valid, f)
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	slices.Sort(valid)
+	return slices.Compact(valid)
 }
 
 func budgetAction(action string, hard bool) string {

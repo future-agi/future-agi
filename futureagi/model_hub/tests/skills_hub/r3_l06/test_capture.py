@@ -87,7 +87,7 @@ def trace(principal, monkeypatch):
         "span_id": row["id"],
         "start_time": now,
     }
-    return ref, row, rows, calls, project
+    yield ref, row, rows, calls, project
 
 
 def case_input():

@@ -295,7 +295,6 @@ func TestCallerCannotForgeRoutingEvidenceHeaders(t *testing.T) {
 		"provider_locked":      "true",
 		"provider_lock_target": "rf14-forged-provider",
 		"complexity_tier":      "rf14-forged-tier",
-		"race_winner":          "rf14-forged-winner",
 		"fallback_model":       "rf14-forged-model",
 		"original_model":       "rf14-forged-model",
 		"access_group_matched": "rf14-forged-group",
@@ -315,7 +314,7 @@ func TestCallerCannotForgeRoutingEvidenceHeaders(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d %s, want 200", w.Code, w.Body.String())
 	}
-	for _, h := range []string{"x-agentcc-routing-strategy", "x-agentcc-provider-locked", "x-agentcc-complexity-tier", "x-agentcc-race-winner"} {
+	for _, h := range []string{"x-agentcc-routing-strategy", "x-agentcc-provider-locked", "x-agentcc-complexity-tier"} {
 		if got := w.Header().Get(h); strings.HasPrefix(got, "rf14-forged") {
 			t.Errorf("%s = %q: the gateway reported the caller's forged evidence as its own", h, got)
 		}

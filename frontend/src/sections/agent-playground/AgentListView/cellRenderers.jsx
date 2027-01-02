@@ -132,7 +132,7 @@ export const CollaboratorsCellRenderer = (params) => {
           "& .MuiAvatar-root": {
             width: 24,
             height: 24,
-            fontSize: 12,
+            fontSize: 11,
           },
         }}
       >
@@ -149,7 +149,7 @@ export const CollaboratorsCellRenderer = (params) => {
               sx={{
                 width: 24,
                 height: 24,
-                fontSize: 12,
+                fontSize: 11,
               }}
             >
               {_.toUpper(collaborator?.name?.[0])}

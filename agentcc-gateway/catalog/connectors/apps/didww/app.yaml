@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "didww"
-version: "1.0.0"
+version: "1.0.1"
 name: "DIDWW"
 description: "Global carrier SIP trunking and instant local/toll-free DID number provisioning API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://doc.didww.com/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://doc.didww.com/api/"

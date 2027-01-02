@@ -16,20 +16,34 @@ SETTINGS_PATH = Path(__file__).resolve().parents[1] / "settings" / "settings.py"
 EE_CLOUD_OPERATOR_COMMANDS = (
     "backfill_usage_summary",
     "create_stripe_products",
+    "enable_custom_v2_dimensions",
     "generate_invoices",
     "grandfather_autoreload_consent",
+    "mark_internal_billing_exempt",
+    "migrate_payg_to_team",
+    "migrate_startup_program",
+    "notify_expiring_contracts",
+    "older_wallet_payments",
     "reconcile_usage_from_event_log",
+    "requeue_set_aside_usage_events",
+    "retie_month_invoices",
+    "rights_without_security_pack",
     "start_usage_consumer",
     "sync_v2_retention",
     "sync_v2_security_entitlements",
     "update_usage_entries",
 )
 
-EE_CLOUD_STARTUP_SAFE_COMMANDS = ("check_billing_v2_env",)
+EE_CLOUD_STARTUP_SAFE_COMMANDS = (
+    "audit_custom_pricing_integrity",
+    "check_billing_v2_env",
+)
+
+EE_USAGE_BILLING_OPERATOR_COMMANDS = ("ledger_legacy_backfill_repair",)
 
 
 def test_ee_cloud_operator_commands_are_allowlisted():
-    for cmd in EE_CLOUD_OPERATOR_COMMANDS:
+    for cmd in EE_CLOUD_OPERATOR_COMMANDS + EE_USAGE_BILLING_OPERATOR_COMMANDS:
         assert cmd in OPERATOR_STARTUP_MUTATION_COMMANDS, (
             f"ee.cloud operator command '{cmd}' must be in "
             "OPERATOR_STARTUP_MUTATION_COMMANDS"

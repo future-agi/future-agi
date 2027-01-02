@@ -38,6 +38,18 @@ def commit(repo, files):
     return git('rev-parse', 'HEAD')
 
 
+def git_in(repo, *args):
+    subprocess.run(['git', '-C', repo, *args], check=True, capture_output=True)
+
+
+def has_commit(repo, sha):
+    probe = subprocess.run(
+        ['git', '-C', repo, 'cat-file', '-e', f'{sha}^{{commit}}'],
+        capture_output=True,
+    )
+    return probe.returncode == 0
+
+
 class BranchTests(unittest.TestCase):
     def test_independent_order_and_exact_branch_names(self):
         sdk = listing('dev', 'release', 'feature/x')
@@ -124,9 +136,21 @@ class ReleasePointerTests(unittest.TestCase):
     def test_other_heads_and_queue_targets_keep_the_existing_order(self):
         self.assertEqual(candidates_for('feature/x', 'dev'), ['feature/x', 'dev', 'main'])
         self.assertEqual(candidates_for('feature/x', 'main'), ['feature/x', 'main', 'dev'])
+        self.assertEqual(candidates_for('feature/x', 'release/v1.67'), ['feature/x', 'dev', 'main'])
         self.assertEqual(candidates_for('dev', ''), ['dev', 'main'])  # merge group into dev; push to dev
         self.assertEqual(candidates_for('main', ''), ['main', 'dev'])
         self.assertEqual(candidates_for('release/dev-5ed0640ef', 'main'), ['release/dev-5ed0640ef', 'main', 'dev'])
+
+    def test_release_line_head_is_refused_and_release_line_base_is_left_out(self):
+        for head in ('release/v1.67', 'release/v10.0'):
+            with self.subTest(head=head), self.assertRaisesRegex(ValueError, 'cannot pair Skills satellites'):
+                candidates_for(head, 'dev')
+        with patch('subprocess.check_output', side_effect=[
+            listing('dev', 'main', 'release/v1.67'),
+            listing('dev', 'main', 'release/v1.67'),
+        ]):
+            refs = resolve('feature/x', 'release/v1.67')
+        self.assertEqual([ref['branch'] for ref in refs.values()], ['dev', 'dev'])
 
     def test_pointer_is_validated_and_only_accepted_for_a_release_into_main(self):
         for value in ('release/dev-5ED0640EF', 'release/dev-5ed0640', 'dev', 'release/dev-5ed0640ef '):
@@ -404,6 +428,32 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(receipt['source'], expected)
                 self.assertEqual(receipt['sha256'], {'swagger.json': sha(encode(output))})
                 self.assertEqual(receipt['coverage']['skills_operations']['sdk'], 1)
+
+                # A clone without the recorded baseline commit gets it from origin.
+                squashed = Path(tmp) / 'squashed'
+                catalog_path = 'sdkgen/catalog/operations.yaml'
+                commit(squashed, {
+                    path: encode({'x-contract-sources': recorded}),
+                    catalog_path: encode({'operations': sdk_ops}),
+                })
+                git_in(sdk, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+                git_in(squashed, 'remote', 'add', 'origin', sdk)
+                self.assertFalse(has_commit(squashed, baseline))
+                fetched = regenerate(root, squashed, revision)
+                self.assertEqual(fetched['source'], expected)
+                self.assertTrue(has_commit(squashed, baseline))
+                # A commit that origin lacks too is named, and no SDK script runs.
+                missing = '8' * 40
+                other = {**recorded['other'], 'sdk_commit': missing}
+                gone = {**recorded, 'other': other}
+                commit(squashed, {path: encode({'x-contract-sources': gone})})
+                command.reset_mock()
+                with (
+                    patch.dict(regenerate.__globals__, time=Mock()),
+                    self.assertRaisesRegex(ValueError, f'baseline commit {missing}'),
+                ):
+                    regenerate(root, squashed, revision)
+                command.assert_not_called()
 
                 for scope, key in [('sql', 'backend_commit'), ('epoch', 'openapi_sha256'), ('skills', 'mcp_sha256'),
                                    ('sql', 'tools_yaml_sha256'), ('other', 'sdk_commit'), ('other', 'slice_sha256'),
@@ -761,6 +811,113 @@ class ContractTests(unittest.TestCase):
             (root / 'new_resource.py').touch()
             with self.assertRaisesRegex(ValueError, 'new_resource.py'):
                 checker['check_changes'](root)
+
+
+class RecordedBaselineTests(unittest.TestCase):
+    """After a squash merge, only the pull request's ref holds the SDK baseline."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.origin, self.sdk = Path(tmp.name) / 'origin', Path(tmp.name) / 'sdk'
+        self.slice = b'{"x-source-sha256": "recorded"}'
+        self.parent = commit(self.origin, {'README.md': b'SDK'})
+        self.baseline = commit(self.origin, {checker['SDK_SWAGGER']: self.slice})
+        git_in(self.origin, 'update-ref', 'refs/pull/1/head', self.baseline)
+        git_in(
+            self.origin,
+            '-c', 'user.name=CI',
+            '-c', 'user.email=ci@example.invalid',
+            'commit', '-q', '--amend', '-m', 'squashed',
+        )
+        # GitHub serves commits by ID too.
+        git_in(self.origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+        commit(self.sdk, {checker['SDK_SWAGGER']: b'{}'})
+        # Replace only the checker's own clock: subprocess polls with time.sleep
+        # while it waits with a timeout.
+        self.sleep = Mock()
+        clock = patch.dict(
+            checker['sdk_baseline'].__globals__, time=Mock(sleep=self.sleep)
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def add_origin(self, *_):
+        git_in(self.sdk, 'remote', 'add', 'origin', self.origin)
+
+    def read(self, sha):
+        return checker['sdk_baseline'](self.sdk, sha)
+
+    def test_a_commit_on_no_branch_is_fetched_by_id_once(self):
+        self.add_origin()
+        # Every branch, like the full checkout.
+        git_in(self.sdk, 'fetch', '-q', 'origin')
+        self.assertFalse(has_commit(self.sdk, self.baseline))
+        self.assertEqual(self.read(self.baseline), self.slice)
+        # The clone has the commit now, so a second read needs no remote.
+        git_in(self.sdk, 'remote', 'remove', 'origin')
+        self.assertEqual(self.read(self.baseline), self.slice)
+        self.sleep.assert_not_called()
+
+    def test_a_failed_fetch_is_retried(self):
+        self.sleep.side_effect = self.add_origin
+        self.assertEqual(self.read(self.baseline), self.slice)
+        self.assertEqual([c.args for c in self.sleep.call_args_list], [(5,)])
+
+    def test_only_the_recorded_commit_is_fetched(self):
+        self.add_origin()
+        self.assertEqual(self.read(self.baseline), self.slice)
+        self.assertTrue(has_commit(self.sdk, self.baseline))
+        self.assertFalse(has_commit(self.sdk, self.parent))
+
+    def test_a_commit_that_origin_does_not_have_is_named(self):
+        self.add_origin()
+        missing = 'a' * 40
+        message = f'baseline commit {missing}, which is not in the SDK clone'
+        with self.assertRaisesRegex(ValueError, message):
+            self.read(missing)
+        self.assertEqual([c.args for c in self.sleep.call_args_list], [(5,), (15,)])
+
+    def test_only_a_full_commit_id_reaches_git(self):
+        for value in (None, 'dev', self.baseline[:12], '--upload-pack=x'):
+            with self.subTest(value=value), patch('subprocess.run') as run, \
+                    self.assertRaisesRegex(ValueError, 'full commit SHA'):
+                self.read(value)
+            run.assert_not_called()
+
+    def test_the_legacy_layout_fetches_its_recorded_baseline_too(self):
+        self.add_origin()
+        legacy = checker['regenerate_legacy']
+        digest = hashlib.sha256(self.slice).hexdigest()
+        inputs = {
+            'backend_commit': '1' * 40,
+            'openapi_sha256': '2' * 64,
+            'mcp_sha256': '3' * 64,
+        }
+        source = {
+            **inputs,
+            'non_skills_sdk_commit': self.baseline,
+            'non_skills_slice_sha256': digest,
+        }
+        snapshot = {
+            'x-source-sha256': '2' * 64,
+            'x-skills-only-baseline-sha256': digest,
+        }
+        tools = {'x-source-sha256': '3' * 64}
+        commit(self.sdk, {
+            'sdkgen/contracts/SOURCE.json': json.dumps(source).encode(),
+            'sdkgen/contracts/mcp-tools.json': json.dumps(tools).encode(),
+        })
+        synced = Mock(side_effect=RuntimeError('sync started'))
+        with (
+            patch.dict(legacy.__globals__, run_sdk=synced),
+            self.assertRaisesRegex(RuntimeError, 'sync started'),
+        ):
+            legacy(self.sdk, snapshot, inputs, b'{}', b'{}', {'tools': []})
+        self.assertEqual(
+            synced.call_args.args[-2:], ('--skills-baseline-sdk', self.baseline)
+        )
+        self.assertTrue(has_commit(self.sdk, self.baseline))
 
 
 class BuildSkillPairTests(unittest.TestCase):

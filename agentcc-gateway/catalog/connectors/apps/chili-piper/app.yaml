@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chili-piper"
-version: "1.0.0"
+version: "1.0.1"
 name: "Chili Piper"
 description: "Demand conversion platform for instant inbound lead qualification, routing, and booking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.chilipiper.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.chilipiper.com/"

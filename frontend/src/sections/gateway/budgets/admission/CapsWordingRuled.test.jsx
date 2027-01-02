@@ -22,6 +22,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -45,7 +46,7 @@ vi.mock("../../providers/hooks/useGatewayConfig", () => ({
 }));
 
 const CAPS_ON =
-  "Daily caps are on. A key under a cap can make only non-streaming chat requests, and its requests over the day's cap are refused. Streaming and Gemini requests from capped keys are refused, and native message and response requests are refused for every key while daily caps are on.";
+  "Daily caps are on. Capped keys can make only non-streaming, non-Gemini chat requests up to the day's cap; native message and response requests are refused for every key.";
 const UNBOUND =
   "While any agent has a daily cap, a key not bound to an agent is refused.";
 const TURN_OFF_TITLE = "Turn off daily caps?";
@@ -86,7 +87,7 @@ function panel(cfg) {
   post.mockImplementation(backend.post);
   return render(
     <QueryClientProvider client={queryClient}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
 }

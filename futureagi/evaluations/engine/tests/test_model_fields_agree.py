@@ -406,6 +406,7 @@ def test_a_configured_decision_model_still_builds_the_decision_evaluator(
 # its evaluator (None: it picks none). The refusal must be the very next line,
 # on that same value. A branch the test can't name, or a new one, fails here.
 BRANCHES = {
+    "ToolCallErrorRecovery": None,
     "CustomCodeEval": None,
     "AgentEvaluator": (
         'config["model"] = model or eval_template.config.get("model")',

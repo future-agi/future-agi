@@ -205,7 +205,7 @@ describe("ChatTranscriptPane", () => {
     );
     await userEvent.type(
       screen.getByPlaceholderText("Search transcript"),
-      "percent",
+      "percent{Enter}",
     );
     expect(screen.getByText(/args:/)).toBeInTheDocument();
   });
@@ -262,7 +262,7 @@ describe("ChatTranscriptPane", () => {
     expect(screen.queryByTestId("tool-call-row")).toBeNull();
     await userEvent.type(
       screen.getByPlaceholderText("Search transcript"),
-      "ticket-3",
+      "ticket-3{Enter}",
     );
     expect(screen.getByTestId("tool-call-row")).toHaveTextContent('"ticket-3"');
   });
@@ -282,10 +282,10 @@ describe("ChatTranscriptPane", () => {
       />,
     );
     const search = screen.getByPlaceholderText("Search transcript");
-    await userEvent.type(search, "kafka");
+    await userEvent.type(search, "kafka{Enter}");
     expect(screen.getByTestId("tool-call-row")).toHaveTextContent("kafka");
     await userEvent.clear(search);
-    await userEvent.type(search, "raw row text");
+    await userEvent.type(search, "raw row text{Enter}");
     expect(screen.queryByTestId("tool-call-group")).toBeNull();
     expect(screen.getByText("No turns match that filter.")).toBeInTheDocument();
   });
@@ -312,5 +312,39 @@ describe("ChatTranscriptPane", () => {
     expect(toolRow).toHaveTextContent("0:00");
     expect(toolRow).not.toHaveTextContent(/-\d+:-?\d+/);
     expect(toolRow).not.toHaveTextContent("-1");
+  });
+
+  it("folds a reply's reasoning away and opens it on ask or on a search match", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "Can I get a refund?" },
+          {
+            role: "agent",
+            text: "Yes, it qualifies.",
+            thinking: "Check the 30-day window.",
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByTestId("transcript-thinking")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: /show reasoning/i }),
+    );
+    expect(screen.getByTestId("transcript-thinking")).toHaveTextContent(
+      "Check the 30-day window.",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /hide reasoning/i }),
+    );
+    expect(screen.queryByTestId("transcript-thinking")).not.toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "30-day{Enter}",
+    );
+    expect(screen.queryByText("Can I get a refund?")).not.toBeInTheDocument();
+    expect(screen.getByText("Yes, it qualifies.")).toBeInTheDocument();
+    expect(screen.getByTestId("transcript-thinking")).toBeInTheDocument();
   });
 });

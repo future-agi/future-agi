@@ -7,6 +7,7 @@ import {
   plannedLine,
   sampleLine,
   sampledCount,
+  scopeText,
   spendLine,
   stopKindOf,
 } from "../runLedger";
@@ -147,6 +148,23 @@ describe("W1-6 · runLedger", () => {
     expect(sampledCount({ n: 25, seed: 7 }, 248)).toBe(25);
     expect(sampledCount({ n: 25, seed: 7 }, 10)).toBe(10);
     expect(sampledCount(null, 248)).toBe(248);
+    expect(scopeText({ count: 1506, inScope: 1506 })).toBe(
+      "1,506 examples (all rows)",
+    );
+    expect(scopeText({ count: 10, inScope: 1506 })).toBe(
+      "10 of 1,506 examples (random sample)",
+    );
+    const splits = ["smoke", "core"];
+    expect(scopeText({ count: 40, inScope: 40, splits })).toBe(
+      "40 examples (smoke ∪ core)",
+    );
+    expect(scopeText({ count: 10, inScope: 40, splits })).toBe(
+      "10 of 40 examples (random sample of smoke ∪ core)",
+    );
+    // A run copies the rows that are in, not those on their way.
+    expect(scopeText({ count: 6, inScope: 6, expected: 1506 })).toBe(
+      "6 examples (all rows). Still filling, 1,506 rows expected: a run started now leaves the rest out.",
+    );
     expect(plannedLine({ rows: 20, tries: 3, scope: "smoke" })).toBe(
       "smoke 20 rows × 3 tries = 60 tries",
     );

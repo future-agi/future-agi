@@ -1,5 +1,5 @@
 import { Box, LinearProgress, Link, Skeleton, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import React, {
@@ -15,9 +15,13 @@ import EmptyContent from "src/components/empty-content";
 import TotalRowsStatusBar from "src/sections/develop-detail/Common/TotalRowsStatusBar";
 import { readQuery, endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
+import { paths } from "src/routes/paths";
+import { factsOf } from "../TracesDrawer/sessionModel";
 import TracesDrawer from "../TracesDrawer/TracesDrawer";
+import { useStepLeft } from "../TracesDrawer/useBackStep";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
+import { getStorage } from "src/hooks/use-local-storage";
 import {
   getSessionListColumnDef,
   initialVisibility,
@@ -32,6 +36,12 @@ import {
   toBackendFilters,
 } from "src/sections/projects/LLMTracing/common";
 import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getTraceAttributeRequestKey,
+  getTraceAttributeRequestParamsFromKey,
+  isAttributeKeyBudgetError,
+} from "src/sections/projects/LLMTracing/traceAttributeRequest";
+import {
   useSessionsGridStore,
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
@@ -43,11 +53,12 @@ import {
 import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
+  listContinuationParams,
   loadExactListPage,
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   boundObserveListRow,
   compactObserveListResponse,
@@ -66,6 +77,19 @@ import {
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import { fromControl } from "src/sections/gateway/components/frame/grid-events";
+import { getListPagerState } from "../LLMTracing/listPagerState";
+import useGridWalk from "./useGridWalk";
+import {
+  setTopicFilterMeta,
+  topicParamOf,
+  useTopicFilterMeta,
+} from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
+import { useTopicLookupStore } from "src/sections/topics/explore/observe/observeTopicColumn";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -74,7 +98,7 @@ const getSessionGridThemeParams = (theme) => ({
   wrapperBorder: { width: 0 },
   wrapperBorderRadius: 0,
   rowBorder: { width: 1, color: theme.palette.border.subtle },
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerFontWeight: theme.typography.fontWeightMedium,
   headerBackgroundColor: "transparent",
   headerTextColor: theme.palette.text.primary,
@@ -86,6 +110,52 @@ const sessionRowIdentity = (row) => {
   return id ? `${row?.project_id || ""}:${id}` : null;
 };
 
+const readList = (params, signal) =>
+  readQuery(endpoints.project.projectSessionList(), { params, signal });
+const LIST_PAGE = {
+  rowsFromResponse: (response) =>
+    (response?.data?.result?.table || []).map(boundObserveListRow),
+  metadataFromResponse: (response) => response?.data?.result?.metadata || {},
+  compactResponse: compactObserveListResponse,
+  rowIdentity: sessionRowIdentity,
+};
+const failIfUnread = ({ rows, metadata }) => {
+  const message = getListReadMessage({ result: { table: rows, metadata } });
+  if (message) throw new Error(message);
+};
+
+/** Reads a list on that the grid does not show any more, for the session that
+ * was opened from it: `rows` are here already, `params` ask for what comes
+ * after them, null where nothing does. */
+const readAlone = async ({ rows, params }) => {
+  if (!params) return { rows, isLast: true, goesOn: null };
+  const pagination = createListCursorPagination();
+  const page = await loadExactListPage({
+    ...LIST_PAGE,
+    pagination,
+    pageNumber: 0,
+    targetRowCount: params.page_size,
+    loadResponse: (signal) => readList(params, signal),
+    nextResponse: (cursor, signal) =>
+      readList(listContinuationParams(params, cursor), signal),
+  });
+  failIfUnread(page);
+  const cursor = page.metadata.next_cursor;
+  let after = null;
+  if (cursor) after = listContinuationParams(params, cursor);
+  else if (!params.cursor) {
+    after = { ...params, page_number: params.page_number + 1 };
+  }
+  return {
+    rows: [...rows, ...page.rows],
+    isLast: page.isLastPage,
+    goesOn: {
+      rows: pagination.bufferedVisiblePage(1)?.rows ?? [],
+      params: after,
+    },
+  };
+};
+
 const LoadingHeader = () => {
   return <Skeleton variant="text" width={100} height={20} />;
 };
@@ -93,22 +163,31 @@ const LoadingHeader = () => {
 // Shown instead of AG Grid's bare "No Rows To Show" when a read finds no
 // sessions. AG Grid's no-rows overlay ignores the pointer, so the docs link
 // turns pointer events back on to stay clickable.
-const SessionsNoRowsOverlay = () => (
-  <EmptyContent
-    title="No sessions in this time range"
-    description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
-    action={
-      <Link
-        href={DOC_LINKS.sessions}
-        target="_blank"
-        rel="noopener noreferrer"
-        sx={{ pointerEvents: "auto" }}
-      >
-        How to add sessions
-      </Link>
-    }
-  />
-);
+// A topic filter still sorting its last 30 days shows "Sorting into
+// <topic>…" above the list instead; saying no sessions exist under it
+// would contradict that.
+const SessionsNoRowsOverlay = () => {
+  const topicSorting = useTopicFilterMeta((state) =>
+    Boolean(state.sessions?.sorting),
+  );
+  if (topicSorting) return null;
+  return (
+    <EmptyContent
+      title="No sessions in this time range"
+      description="Sessions group traces that share a session.id attribute. Add it to your spans to see sessions here, or try a wider time range."
+      action={
+        <Link
+          href={DOC_LINKS.sessions}
+          target="_blank"
+          rel="noopener noreferrer"
+          sx={{ pointerEvents: "auto" }}
+        >
+          How to add sessions
+        </Link>
+      }
+    />
+  );
+};
 
 const SessionGrid = React.forwardRef(
   (
@@ -127,12 +206,22 @@ const SessionGrid = React.forwardRef(
       isOnSavedView = false,
       onUserReorder,
       userIdForUserMode,
-      turnFieldPreferences,
+      topicColumn,
+      onHideColumn,
+      hiddenColumnsRef,
     },
     gridApiRef,
   ) => {
     const [open, setOpen] = useState(false);
+    useStepLeft("openSession");
     const [currentRowData, setCurrentRowData] = useState(null);
+    // What the row knows of the session stands in the screen at once.
+    const currentFacts = useMemo(
+      () => factsOf(currentRowData, Boolean(currentRowData?.capture_coverage)),
+      [currentRowData],
+    );
+    // The session the open screen shows: Prev and Next go on from the row.
+    const [shownId, setShownId] = useState(null);
     const [navigationContext, setNavigationContext] = useState(null);
     const rowNavigationContexts = useRef(new WeakMap());
     const { currentWorkspaceId: workspaceId } = useWorkspace();
@@ -167,6 +256,37 @@ const SessionGrid = React.forwardRef(
       resetPagination,
       visibleRowCount,
     } = useCursorGridPagination(gridApiRef, gridElementRef);
+    // Prev and Next in the open session go through the rows of this grid. It
+    // turns its page along, so that the marked row stays in sight.
+    const openBeside = (row, rowPage) => {
+      setCurrentRowData((was) => ({ ...row, opened: was?.opened ?? 0 }));
+      setShownId(row.session_id);
+      if (rowPage === null) return;
+      if (rowPage + 1 !== page) {
+        // Auto refresh is switched off by any page but the first one. Whoever
+        // has it on keeps it, and the grid stays where it is.
+        if (rowPage === 0 || !getStorage("autoRefresh")) goToPage(rowPage + 1);
+        return;
+      }
+      withLiveGridApi(gridApiRef?.current?.api, (api) => {
+        const node = api.getRowNode?.(row.session_id);
+        if (node) api.ensureNodeVisible?.(node);
+      });
+    };
+    const isListCurrent = useCallback(
+      (generation) => cursorPagination.current.isCurrent(generation),
+      [],
+    );
+    const {
+      walk,
+      keepPage,
+      begin: beginWalk,
+    } = useGridWalk({
+      shownId: currentRowData?.session_id,
+      isCurrent: isListCurrent,
+      readAlone,
+      onOpen: openBeside,
+    });
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
       if (retryServerSideCursorLoad(gridApiRef?.current?.api)) {
@@ -204,7 +324,8 @@ const SessionGrid = React.forwardRef(
       }
     }, [gridApiRef, resetPagination]);
     useEffect(() => {
-      const refreshRows = () => {
+      const refreshRows = (event) => {
+        if (event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
@@ -225,9 +346,37 @@ const SessionGrid = React.forwardRef(
       [theme],
     );
     const agTheme = useAgThemeWith(gridThemeParams);
-    const handleDrawerClose = () => {
-      setOpen(false);
-    };
+    const handleDrawerClose = () => setOpen(false);
+    // The drawer gives the focus back to the cell that was pressed. After Prev
+    // or Next it is the marked row's, also where the grid was turned to another
+    // page: one goes on from the session one looked at last.
+    const wasOpen = useRef(false);
+    useEffect(() => {
+      const isClosed = wasOpen.current && !open;
+      wasOpen.current = open;
+      if (!isClosed) return undefined;
+      const timer = setTimeout(() => {
+        withLiveGridApi(gridApiRef?.current?.api, (api) => {
+          const index = api.getRowNode?.(shownId)?.rowIndex;
+          const at = api.getFocusedCell?.();
+          const isThere =
+            at?.rowIndex === index &&
+            gridElementRef.current?.contains(document.activeElement);
+          const column =
+            at?.column ??
+            api
+              .getAllDisplayedColumns?.()
+              .find(
+                (one) =>
+                  one.getColId() !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN,
+              );
+          if (Number.isInteger(index) && column && !isThere) {
+            api.setFocusedCell(index, column);
+          }
+        });
+      }, 0);
+      return () => clearTimeout(timer);
+    }, [open, shownId, gridApiRef]);
 
     const { toggledNodes, selectAll } = useSessionsGridStoreShallow((s) => ({
       totalRowCount: s.totalRowCount,
@@ -268,6 +417,61 @@ const SessionGrid = React.forwardRef(
     // proper headers had loaded.
     const columnDefsRef = useRef([]);
 
+    // The Topic column (Insights › Topics), added after the server's
+    // columns where Topics is live. A page's rows are looked up together,
+    // through a ref so the datasource is not rebuilt when it turns on.
+    const topicProjectId = userIdForUserMode ? null : projectId;
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = topicProjectId ? topicColumn : null;
+    }, [topicColumn, topicProjectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId: topicProjectId, list: "sessions" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        topicProjectId,
+      ],
+    );
+
+    // A list narrowed to a topic opens its sessions in that topic's grouping.
+    const openedFromTopic = useMemo(
+      () => (topicFilterLens ? { lens: topicFilterLens } : undefined),
+      [topicFilterLens],
+    );
+    // A session removed from that topic, or put back, stands in the list, and
+    // in its total, as it was read. The open session is walked through that
+    // list, so it is read again once it is closed, and on the first page: from
+    // another one it would leave the reader's place.
+    const moves = useTopicLookupStore((state) => state.moves[projectId] ?? 0);
+    const movesRead = useRef(moves);
+    useEffect(() => {
+      if (movesRead.current === moves) return;
+      if (openedFromTopic && (open || page > 1)) return;
+      movesRead.current = moves;
+      if (openedFromTopic) refreshGrid();
+    }, [moves, open, page, openedFromTopic, refreshGrid]);
+
     const [dateInterval] = useUrlState("dateInterval", "day");
 
     // Grid Options
@@ -279,7 +483,7 @@ const SessionGrid = React.forwardRef(
         suppressSizeToFit: false,
         cellStyle: {
           padding: "0px 20px",
-          fontSize: "12px",
+          fontSize: "11px",
           height: "100%",
         },
       }),
@@ -290,11 +494,13 @@ const SessionGrid = React.forwardRef(
       // Case 1: If no columns fetched yet → Return initial default columnDefs
       if (!columns || columns.length === 0) {
         return {
-          columnDefs: Object.keys(updateObj).map((title) => ({
+          // The rows come with the columns and are drawn in these first: the
+          // known ones as in their own columns, the others not at all.
+          columnDefs: Object.keys(updateObj).map((id) => ({
+            ...(id in initialVisibility
+              ? getSessionListColumnDef({ id, name: id, isVisible: true })
+              : { field: id, minWidth: 200, cellRenderer: () => null }),
             headerComponent: LoadingHeader,
-            field: title,
-            minWidth: 200,
-            flex: 1,
           })),
           bottomRow: [],
         };
@@ -344,14 +550,16 @@ const SessionGrid = React.forwardRef(
       );
 
       return {
-        columnDefs: columnDefsResult,
+        columnDefs: topicDef
+          ? [...columnDefsResult, topicDef]
+          : columnDefsResult,
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, updateObj]);
+    }, [columns, updateObj, topicDef]);
 
     useEffect(() => {
       columnDefsRef.current = columnDefs;
@@ -375,6 +583,18 @@ const SessionGrid = React.forwardRef(
         .map(({ colId, sort }) => ({ column_id: colId, direction: sort }));
       setSortSignature(JSON.stringify(nextSortModel));
     }, []);
+    // A list opened from a topic (`topic=<lens>:<id>`): the server narrows
+    // the rows to the topic's sessions and names it back. Read from the
+    // address on each render (the grid re-renders on every address change,
+    // through its URL state).
+    const topicParam = userIdForUserMode
+      ? null
+      : topicParamOf(globalThis.location?.search);
+    // The server fills visible custom columns; a change is a new list.
+    const requestedAttributeKeysKey = useMemo(
+      () => getTraceAttributeRequestKey(columns),
+      [columns],
+    );
     const paginationRequestKey = useMemo(
       () =>
         JSON.stringify({
@@ -385,6 +605,8 @@ const SessionGrid = React.forwardRef(
           dateInterval: dateInterval || null,
           pageSize,
           sortSignature,
+          topic: topicParam,
+          attributeKeys: requestedAttributeKeysKey,
         }),
       [
         dateInterval,
@@ -394,6 +616,8 @@ const SessionGrid = React.forwardRef(
         workspaceId,
         userIdForUserMode,
         sortSignature,
+        topicParam,
+        requestedAttributeKeysKey,
       ],
     );
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
@@ -456,6 +680,8 @@ const SessionGrid = React.forwardRef(
                 dateInterval: dateInterval || null,
                 sort: sortParams,
                 pageSize: requestPageSize,
+                topic: topicParam,
+                attributeKeys: requestedAttributeKeysKey,
               });
               if (cursorQueryKeyRef.current !== queryKey) {
                 inFlightPageLoads.current.clear();
@@ -474,38 +700,82 @@ const SessionGrid = React.forwardRef(
                   sort_params: JSON.stringify(sortParams),
                   filters: JSON.stringify(backendFilters),
                   ...(dateInterval && { interval: dateInterval }),
+                  ...(topicParam && { topic: topicParam }),
+                  ...getTraceAttributeRequestParamsFromKey(
+                    requestedAttributeKeysKey,
+                  ),
                 });
 
-              const exactPage = await shareInFlightListPage({
-                inFlight: inFlightPageLoads.current,
-                key: `${requestGeneration}:${pageNumber}`,
-                load: () =>
-                  loadExactListPage({
-                    pagination: cursorPagination.current,
-                    pageNumber,
-                    targetRowCount: requestPageSize,
-                    loadResponse: (signal) =>
-                      readQuery(endpoints.project.projectSessionList(), {
-                        params: buildParams(pageNumber),
-                        signal,
-                      }),
-                    rowsFromResponse: (response) =>
-                      (response?.data?.result?.table || []).map(
-                        boundObserveListRow,
-                      ),
-                    metadataFromResponse: (response) =>
-                      response?.data?.result?.metadata || {},
-                    compactResponse: compactObserveListResponse,
-                    rowIdentity: sessionRowIdentity,
-                    isCurrent: () =>
-                      cursorPagination.current.isCurrent(requestGeneration),
-                    nextResponse: (_cursor, signal) =>
-                      readQuery(endpoints.project.projectSessionList(), {
-                        params: buildParams(pageNumber),
-                        signal,
-                      }),
-                  }),
-              });
+              const generation = requestGeneration;
+              const isCurrent = () =>
+                cursorPagination.current.isCurrent(generation);
+              const readPage = (number) => {
+                const read = (signal) => readList(buildParams(number), signal);
+                return shareInFlightListPage({
+                  inFlight: inFlightPageLoads.current,
+                  key: `${generation}:${number}`,
+                  load: () =>
+                    loadExactListPage({
+                      ...LIST_PAGE,
+                      pagination: cursorPagination.current,
+                      pageNumber: number,
+                      targetRowCount: requestPageSize,
+                      loadResponse: read,
+                      isCurrent,
+                      nextResponse: (_cursor, signal) => read(signal),
+                    }),
+                });
+              };
+              // What an open session is walked through. It reads the next page
+              // as this grid does, which then finds it here.
+              const keepForWalk = (number, { rows, metadata, isLastPage }) => {
+                const pagination = cursorPagination.current;
+                const startRow = number * requestPageSize;
+                const { exactTotal, totalAtLeast } = getListPagerState({
+                  metadata,
+                  startRow,
+                  rowCount: rows.length,
+                });
+                const total = isLastPage ? startRow + rows.length : exactTotal;
+                keepPage(
+                  {
+                    id: generation,
+                    key: `${workspaceId}:${userIdForUserMode ?? ""}:${queryKey}`,
+                    read: async (next) => {
+                      activeListReadsRef.current += 1;
+                      try {
+                        const page = await readPage(next);
+                        if (page.pending || !isCurrent()) {
+                          throw new Error("The list is read anew");
+                        }
+                        failIfUnread(page);
+                        keepForWalk(next, page);
+                      } finally {
+                        activeListReadsRef.current = Math.max(
+                          0,
+                          activeListReadsRef.current - 1,
+                        );
+                      }
+                    },
+                  },
+                  {
+                    page: number,
+                    rows,
+                    isLast: isLastPage,
+                    total: total ?? totalAtLeast,
+                    isAtLeast: total === null,
+                    goesOn: {
+                      rows:
+                        pagination.bufferedVisiblePage(number + 1)?.rows ?? [],
+                      params: pagination.canReachPage(number + 1)
+                        ? buildParams(number + 1)
+                        : null,
+                    },
+                  },
+                );
+              };
+
+              const exactPage = await readPage(pageNumber);
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 return;
@@ -535,15 +805,24 @@ const SessionGrid = React.forwardRef(
                 const idSetChanged =
                   newIds.size !== currentIdSet.size ||
                   [...newIds].some((id) => !currentIdSet.has(id));
+                // Restored columns (saved view / localStorage) may predate the
+                // backend's `sortable` flag; refresh them when it differs.
+                const currentById = new Map(
+                  currentNonCustom.map((c) => [c.id, c]),
+                );
+                const sortableChanged = newCols.some(
+                  (c) => currentById.get(c.id)?.sortable !== c.sortable,
+                );
+                const refreshNonCustom = idSetChanged || sortableChanged;
                 // hasPending ensures same-tab saved-view clicks still drain
                 // queued customs even when backend cols match.
                 const hasPending = dedupedPending.length > 0;
-                if (idSetChanged || hasPending) {
+                if (refreshNonCustom || hasPending) {
                   const allCustom = [...existingCustom, ...dedupedPending];
                   if (pending.length > 0 && pendingCustomColumnsRef) {
                     pendingCustomColumnsRef.current = [];
                   }
-                  const finalNonCustom = idSetChanged
+                  const finalNonCustom = refreshNonCustom
                     ? mergeNonCustomColumns(
                         currentNonCustom,
                         newCols,
@@ -575,6 +854,10 @@ const SessionGrid = React.forwardRef(
                 // overwritten by the data-fetch response.
                 if (isOnSavedViewRef.current) {
                   return updateObjRef.current?.[column.field] ?? true;
+                }
+
+                if (hiddenColumnsRef?.current?.has(column.field)) {
+                  return false;
                 }
 
                 const columnConfig = (newCols || []).find(
@@ -622,10 +905,7 @@ const SessionGrid = React.forwardRef(
                 continuationPending = true;
                 return;
               }
-              const listReadMessage = getListReadMessage({
-                result: { table: rows, metadata },
-              });
-              if (listReadMessage) throw new Error(listReadMessage);
+              failIfUnread(exactPage);
               // Bind the actual successful request to its rows, not the route
               // project or a later filter/sort render. Never lose decorated IDs.
               const context = JSON.parse(
@@ -643,6 +923,7 @@ const SessionGrid = React.forwardRef(
               rows.forEach((row) =>
                 rowNavigationContexts.current.set(row, context),
               );
+              keepForWalk(pageNumber, exactPage);
 
               const isLastPage = exactPage.isLastPage;
               // A terminal cursor is an exact exhaustion proof. Normalize an
@@ -663,6 +944,15 @@ const SessionGrid = React.forwardRef(
               params.api.totalRowCountIsLowerBound =
                 totalState.totalRowCountIsLowerBound;
               useSessionsGridStore.setState(totalState);
+              // The topic the server filtered to, for the bar above.
+              if (pageNumber === 0)
+                setTopicFilterMeta("sessions", topicParam ? metadata : null);
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId: topicProjectId, list: "sessions" },
+                rows,
+              );
 
               const discoveredRowCount = publishPage({
                 request,
@@ -711,7 +1001,9 @@ const SessionGrid = React.forwardRef(
               }
               setContinuationNotice(null);
               enqueueSnackbar(
-                "Session data could not be loaded. Please retry.",
+                isAttributeKeyBudgetError(error)
+                  ? ATTRIBUTE_KEY_BUDGET_MESSAGE
+                  : "Session data could not be loaded. Please retry.",
                 {
                   variant: "error",
                 },
@@ -817,13 +1109,38 @@ const SessionGrid = React.forwardRef(
       if (!event.data) {
         return;
       }
+      // A topic chip opens its topic, not the session.
+      if (event.event?.target?.closest?.("[data-topic-chip]")) return;
+      // As with any link: with Cmd or Ctrl it opens its own address beside.
+      const rowProjectId = projectId || event.data.project_id;
+      if ((event.event?.metaKey || event.event?.ctrlKey) && rowProjectId) {
+        window.open(
+          paths.dashboard.observeSession(rowProjectId, event.data.session_id),
+          "_blank",
+          "noopener",
+        );
+        return;
+      }
 
-      setCurrentRowData(event.data);
+      // The page stays alive beside the open session: a click counts also on
+      // the row it was opened from, after somebody went on with Next.
+      setCurrentRowData((was) => ({
+        ...event.data,
+        opened: (was?.opened ?? 0) + 1,
+      }));
+      setShownId(event.data.session_id);
+      beginWalk(event.data.session_id);
       setNavigationContext(
         rowNavigationContexts.current.get(event.data) || null,
       );
       setOpen(true);
       trackEvent(Events.observeSessionidClicked);
+    };
+    // Enter on a cell opens its row, as a click does; on a control inside the
+    // cell the key is the control's, and Space ticks the row.
+    const onCellKeyDown = (event) => {
+      if (event.event?.key !== "Enter" || fromControl(event)) return;
+      onRowClicked(event);
     };
 
     return (
@@ -840,6 +1157,13 @@ const SessionGrid = React.forwardRef(
               display: "flex",
               flexDirection: "column",
               minHeight: 0,
+              // Its row is marked, so that one sees where in the list it is.
+              ...(open &&
+                shownId && {
+                  [`& .ag-row[row-id=${JSON.stringify(shownId)}]`]: {
+                    backgroundColor: "action.selected",
+                  },
+                }),
             }}
           >
             <ListCursorContinuationNotice
@@ -854,6 +1178,7 @@ const SessionGrid = React.forwardRef(
               <AgGridReact
                 key={`session-grid-${pageSize}`}
                 ref={gridApiRef}
+                context={{ onHideColumn }}
                 columnDefs={finalColumnDefs}
                 rowHeight={
                   userTraceRowHeightMapping[cellHeight]?.height ??
@@ -887,6 +1212,7 @@ const SessionGrid = React.forwardRef(
                 defaultColDef={defaultColDef}
                 rowStyle={{ cursor: "pointer" }}
                 onRowClicked={onRowClicked}
+                onCellKeyDown={onCellKeyDown}
                 onColumnMoved={onColumnMoved}
                 onSortChanged={onSortChanged}
                 onSelectionChanged={onSelectionChanged}
@@ -925,13 +1251,20 @@ const SessionGrid = React.forwardRef(
             />
             {currentRowData ? (
               <TracesDrawer
-                key={currentRowData?.session_id}
                 open={open}
                 onClose={handleDrawerClose}
+                onShow={setShownId}
+                // A user's list holds sessions of several projects.
+                projectId={projectId || currentRowData.project_id}
                 rowData={currentRowData}
+                facts={currentFacts}
+                topic={openedFromTopic}
                 userIdForUserMode={userIdForUserMode}
                 navigationContext={navigationContext}
-                turnFieldPreferences={turnFieldPreferences}
+                // A list belongs to the workspace it was read in.
+                walk={
+                  navigationContext?.workspace_id === workspaceId ? walk : null
+                }
               />
             ) : null}
           </Box>
@@ -958,7 +1291,10 @@ SessionGrid.propTypes = {
   canonicalOrderRef: PropTypes.object,
   isOnSavedView: PropTypes.bool,
   userIdForUserMode: PropTypes.string,
-  turnFieldPreferences: PropTypes.object,
+  // useObserveTopicColumn's answer: whether and how to show the Topic column.
+  topicColumn: PropTypes.object,
+  onHideColumn: PropTypes.func,
+  hiddenColumnsRef: PropTypes.object,
 };
 
 export default SessionGrid;

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gcp-memorystore"
-version: "1.0.0"
+version: "1.0.1"
 name: "Google Cloud Memorystore"
 description: "Provision Google Cloud Memorystore Redis and Valkey instances, clusters, backups, and failovers."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://cloud.google.com/memorystore/docs/redis/reference/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://cloud.google.com/memorystore/docs/redis/reference/rest"

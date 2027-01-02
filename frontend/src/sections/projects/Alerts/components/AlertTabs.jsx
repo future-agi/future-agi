@@ -61,8 +61,8 @@ function AlertTab({ selected, onClick, index, title, completed }) {
             <SvgColor
               src="/assets/icons/status/success.svg"
               sx={{
-                height: 15,
-                width: 15,
+                height: 14,
+                width: 14,
                 bgcolor: "status.success.fg",
               }}
             />

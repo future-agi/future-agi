@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import islice
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from tfc.settings.skill_load_via import (
     ALL_WORKSPACES,
@@ -24,12 +24,16 @@ from tfc.settings.skill_load_via import (
     skill_load_via_denylist_digest,
 )
 from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    VOICE_DURATION_FILTER_EXPRESSION,
     VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS,
     voice_conversation_root_expression,
 )
 from tracer.services.clickhouse.skill_replay_errors import (
     SKILL_REPLAY_OVERFLOW_MESSAGE,
     SkillReplayBudgetExceeded,
+)
+from tracer.services.clickhouse.v2.saved_tags_flag import (
+    saved_tags_enabled as _saved_tags_enabled,
 )
 from tracer.utils.constants import (
     LIST_OPS,
@@ -38,6 +42,83 @@ from tracer.utils.constants import (
     SPAN_ATTR_ALLOWED_OPS,
     FilterType,
 )
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
+from tracer.utils.score_filter import (
+    SCORE_ANSWER_KEYS_BY_TYPE,
+    SCORE_FILTER_TYPE,
+    parse_score_filter_value,
+)
+from tracer.utils.semantic_conventions import AttributeAliases
+
+PROMPT_NAME_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_NAME,
+            *AttributeAliases.PROMPT_NAME,
+            "prompt.name",
+            "fi.prompt.name",
+            "prompt_template_name",
+            "langfuse.observation.prompt.name",
+            "prompt_name",
+        )
+    )
+)
+
+PROMPT_VERSION_ATTR_KEYS: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *AttributeAliases.PROMPT_TEMPLATE_VERSION,
+            "llm.prompt_template.version",
+            "prompt.version",
+            "fi.prompt.version",
+            "prompt_template_version",
+            "langfuse.observation.prompt.version",
+            "prompt_version",
+        )
+    )
+)
+
+
+def _prompt_attr_expression(
+    string_keys: tuple[str, ...],
+    *,
+    number_keys: tuple[str, ...] = (),
+) -> str:
+    """Resolve a prompt property across OTLP, OpenInference, and legacy attrs."""
+    arms = [
+        f"mapContains(span_attr_str, '{key}') "
+        f"AND span_attr_str['{key}'] != '', "
+        f"span_attr_str['{key}']"
+        for key in string_keys
+    ]
+    arms.extend(
+        f"mapContains(span_attr_num, '{key}'), toString(span_attr_num['{key}'])"
+        for key in number_keys
+    )
+    return f"multiIf({', '.join(arms)}, CAST(NULL AS Nullable(String)))"
+
+
+class FilterTranslationError(ValueError):
+    """Raised in strict mode when a filter clause cannot be translated to ClickHouse."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        column_id: str | None = None,
+        col_type: str | None = None,
+        filter_type: str | None = None,
+        filter_op: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.column_id = column_id
+        self.col_type = col_type
+        self.filter_type = filter_type
+        self.filter_op = filter_op
+
 
 # Skill scope lives in span attributes (an array, so it lands in the
 # attributes_extra JSON text); there is no dedicated spans column. The
@@ -47,6 +128,38 @@ SKILL_VERSION_IDS_SQL = (
     "JSONExtract(attributes_extra, 'fi.skills.version_ids', 'Array(String)'), "
     "CAST([], 'Array(String)'))"
 )
+
+# Keep one sentinel past the cap so an oversized batch cannot match a file.
+# Invalid elements become -1; raw emitter strings never leave the query.
+SKILL_FILES_READ_ORDINALS_SQL = (
+    "if(position(attributes_extra, '\"fi.skill.files_read.ordinal\"') > 0, "
+    "arrayMap(x -> if(length(x) <= 6 AND match(x, '^(0|[1-9][0-9]*)$'), "
+    "toInt32OrZero(x), -1), "
+    "arraySlice(JSONExtractArrayRaw(attributes_extra, 'fi.skill.files_read.ordinal'), 1, 33)), "
+    "CAST([], 'Array(Int32)'))"
+)
+SKILL_VALID_BATCH_SQL = (
+    "length(files_read_ordinals) <= 32 AND NOT has(files_read_ordinals, -1)"
+)
+SKILL_COUNT_ONLY_SQL = (
+    "files_read_unmanaged BETWEEN 1 AND 2147483647 "
+    "AND files_read_unmanaged = floor(files_read_unmanaged) "
+    f"AND (empty(files_read_ordinals) OR NOT ({SKILL_VALID_BATCH_SQL}))"
+)
+SKILL_FILES_READ_KEYS_SQL = (
+    f"if({SKILL_VALID_BATCH_SQL}, "
+    "arrayMap(i -> tuple(toString(project_id), skill_id, skill_version_id, "
+    "skill_digest, toString(i)), files_read_ordinals), "
+    "CAST([], 'Array(Tuple(String, String, String, String, String))'))"
+)
+# Filter values name one published file of one version: "<version id>:<ordinal>".
+_SKILL_FILE_VALUE_RE = re.compile(
+    r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(0|[1-9][0-9]{0,5})"
+)
+# Bound the published file rows one skill.file filter reads from Postgres, and
+# the keys it binds: each key is ~150 bytes of SQL once the driver renders it.
+SKILL_FILE_INDEX_LIMIT = 20_000
+SKILL_FILE_KEY_LIMIT = 512
 
 _SAFE_ATTR_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
 
@@ -85,6 +198,8 @@ SKILL_FILTER_COLUMNS = {
     "skill.context_id": ("context_id", "text", {"equals", "in"}),
     "skill.context_version_id": ("context_version_id", "text", {"equals", "in"}),
     "skill.binding_id": ("binding_id", "text", {"equals", "in"}),
+    # "<version id>:<ordinal>" of a file in the authorized published version.
+    "skill.file": ("files_read_keys", "text", {"equals", "in"}),
     "skill.in_scope": (None, "text", {"equals", "in"}),
     "skill.load_result": (None, "text", {"equals"}),
     "skill.root_status": (None, "text", {"equals"}),
@@ -92,6 +207,10 @@ SKILL_FILTER_COLUMNS = {
 }
 # Bound the ID sets used to discover historical partitions, not the result rows.
 SKILL_REPLAY_BATCH_SIZE = 1024
+# One statement that aggregates a whole cohort cannot page, but its keys never
+# leave the server, so the client's SQL size does not bound them. Admit as many
+# loads as the paged usage facts do.
+SKILL_COHORT_KEY_LIMIT = 20_000
 # A corrected span can reappear under another service/type/hour long after its
 # first nomination. Bound request-local dedup state independently of a single
 # replay page and above the largest runtime fact rejection sentinel (20,001).
@@ -135,6 +254,8 @@ class SkillEvidenceWindow:
     )
     # A cohort may additionally require a catalogue match on successful loads.
     loaded_identity_condition: str | None = None
+    # Load keys one embedded replay admits; None means one replay batch.
+    max_load_keys: int | None = None
 
     @classmethod
     def from_bounds(cls, start: datetime, end: datetime, filters=()):
@@ -232,6 +353,11 @@ def validate_skill_filter_item(item: dict) -> None:
     }.get(key)
     if choices and any(member not in choices for member in values):
         raise ValueError(f"Invalid value for {key}")
+    if key == "skill.file" and not all(
+        _SKILL_FILE_VALUE_RE.fullmatch(member) for member in values
+    ):
+        # Never echo the value: it is free text until it parses.
+        raise ValueError("Invalid value for skill.file")
     if "attribute_value_types" in config:
         raise ValueError("SKILL filters do not accept attribute_value_types")
 
@@ -308,6 +434,112 @@ def resolve_failed_skill_names(
         for skill_workspace, name in skills
         if workspace == skill_workspace
     ]
+
+
+def _visible_cohort_versions(
+    project_ids: list[str],
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    """Visible (project, workspace) pairs and one cohort queryset per org."""
+    from django.db.models import F
+
+    from model_hub.selectors.skills_hub_v12 import cohort_skill_versions
+    from tracer.models.project import Project
+
+    rows = list(
+        Project.no_workspace_objects.filter(
+            id__in=project_ids,
+            deleted=False,
+            workspace__organization_id=F("organization_id"),
+        ).values_list("id", "workspace_id", "organization_id")
+    )
+    workspaces_by_org: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for _, workspace, organization in rows:
+        workspaces_by_org.setdefault(organization, set()).add(workspace)
+    projects = [(project, workspace) for project, workspace, _ in rows]
+    return projects, [
+        cohort_skill_versions(organization_id=org, workspace_ids=list(workspaces))
+        for org, workspaces in workspaces_by_org.items()
+    ]
+
+
+def _scoped_file_versions(
+    project_ids: list[str], version_ids: Iterable[str]
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID]], list[Any]]:
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions = sorted(
+        (
+            version
+            for cohort in cohorts
+            for version in cohort.filter(pk__in=version_ids).select_related("skill")
+        ),
+        key=lambda version: version.id,
+    )
+    return projects, versions
+
+
+def skill_file_cohort_labels(project_ids, keys):
+    from model_hub.services.skills_hub.runtime_files import version_file_index
+
+    wanted = {
+        match[1]
+        for key in keys
+        if (match := _SKILL_FILE_VALUE_RE.fullmatch(key)) is not None
+    }
+    if not wanted:
+        return {}
+    _, versions = _scoped_file_versions(project_ids, wanted)
+    index = version_file_index(versions)
+    return {
+        f"{v.pk}:{i}": f"{v.skill.name} v{v.number} / {path}"
+        for v in versions
+        for i, path in enumerate(index[str(v.pk)])
+        if f"{v.pk}:{i}" in keys
+    }
+
+
+def resolve_skill_file_keys(
+    values: list[str], project_ids: list[str]
+) -> list[tuple[str, str, str, str, str]]:
+    """Resolve "<version id>:<ordinal>" to project-qualified file read keys.
+
+    Bind the project's verified skill/version identity and ordinal, and only
+    for projects in the skill's own workspace. A project with no
+    workspace, an unknown or foreign version, or an out-of-range ordinal
+    resolves to nothing. No path leaves Postgres.
+    """
+    from model_hub.services.skills_hub.errors import SkillsHubError
+    from model_hub.services.skills_hub.runtime_files import version_file_index
+
+    wanted: dict[str, set[int]] = {}
+    for value in values:
+        match = _SKILL_FILE_VALUE_RE.fullmatch(str(value))
+        if match is not None:
+            wanted.setdefault(match.group(1), set()).add(int(match.group(2)))
+    if not wanted:
+        return []
+    projects, versions = _scoped_file_versions(project_ids, wanted)
+    try:
+        index = version_file_index(versions, limit=SKILL_FILE_INDEX_LIMIT)
+    except SkillsHubError as exc:
+        raise _unsupported_filter_shape(
+            "Choose fewer skill files to filter on."
+        ) from exc
+    keys = list(
+        islice(
+            (
+                (str(project), str(v.skill_id), str(v.pk), v.digest, str(ordinal))
+                for project, workspace in projects
+                for v in versions
+                if v.skill.workspace_id == workspace
+                for ordinal in sorted(wanted[str(v.pk)])
+                if ordinal < len(index[str(v.pk)])
+            ),
+            SKILL_FILE_KEY_LIMIT + 1,
+        )
+    )
+    if len(keys) > SKILL_FILE_KEY_LIMIT:
+        raise _unsupported_filter_shape("Choose fewer skill files to filter on.")
+    return keys
 
 
 class SkillLoadViaExclusions(NamedTuple):
@@ -501,23 +733,21 @@ def resolve_skill_cohort_catalog(project_ids: list[str]) -> dict:
     let people find reported identities and mismatched content. Aggregates,
     however, exclude unverified content and cross-workspace claims by default.
     """
-    from model_hub.models.skills_hub import HubSkillVersion
-    from tracer.models.project import Project
-
-    projects = list(
-        Project.no_workspace_objects.filter(
-            id__in=project_ids,
-            deleted=False,
-        ).values_list("id", "workspace_id")
-    )
-    versions = list(
-        HubSkillVersion.objects.filter(
-            skill__workspace_id__in=[workspace for _, workspace in projects],
-            skill__deleted=False,
-        ).values_list(
-            "id", "skill_id", "digest", "number", "skill__name", "skill__workspace_id"
-        )[:10001]
-    )
+    projects, cohorts = _visible_cohort_versions(project_ids)
+    versions: list[tuple] = []
+    for cohort in cohorts:
+        versions.extend(
+            cohort.values_list(
+                "id",
+                "skill_id",
+                "digest",
+                "number",
+                "skill__name",
+                "skill__workspace_id",
+            )[: 10001 - len(versions)]
+        )
+        if len(versions) > 10000:
+            break
     if len(versions) > 10000:
         raise _unsupported_filter_shape(
             "Skill cohort catalog is too large for this read"
@@ -641,6 +871,62 @@ def normalize_filter_op(op: str | None) -> str | None:
     return _LEGACY_OP_ALIAS.get(op, op)
 
 
+# The Observe filter panel's "Tag" field picks values from native trace tags
+# but sends a scalar text leaf. Exact selection is array membership.
+_NATIVE_TRACE_TAG_ALIAS_OPS = {
+    "equals": "contains",
+    "in": "contains",
+    "contains": "contains",
+    "not_equals": "not_contains",
+    "not_in": "not_contains",
+    "not_contains": "not_contains",
+}
+
+
+def canonicalize_native_trace_tag_filter(item: Any) -> Any:
+    """Rewrite a native ``tag`` text leaf as the canonical ``tags`` array leaf.
+
+    An explicit SPAN_ATTRIBUTE ``tag`` keeps naming the raw attribute. Values
+    are not validated here; the ``tags`` compiler rejects empty selections.
+    """
+
+    if not isinstance(item, dict):
+        return item
+    column_key = "column_id" if "column_id" in item else "columnId"
+    config_key = "filter_config" if "filter_config" in item else "filterConfig"
+    config = item.get(config_key)
+    if item.get(column_key) != "tag" or not isinstance(config, dict):
+        return item
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    if col_type not in {"", "NORMAL", "SYSTEM_METRIC"}:
+        return item
+
+    # Read each field the way the compilers do (snake_case first) and write the
+    # canonical value under every spelling the leaf carries.
+    operation = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
+    if operation is not None:
+        operation = _NATIVE_TRACE_TAG_ALIAS_OPS.get(operation, operation)
+    canonical = dict(config)
+    _set_filter_config_field(canonical, "filter_type", "filterType", "array")
+    _set_filter_config_field(canonical, "filter_op", "filterOp", operation)
+    if operation in {"contains", "not_contains"}:
+        value = config.get("filter_value", config.get("filterValue"))
+        if value is None:
+            value = []
+        elif not isinstance(value, list):
+            value = [value]
+        _set_filter_config_field(canonical, "filter_value", "filterValue", value)
+    return {**item, column_key: "tags", config_key: canonical}
+
+
+def _set_filter_config_field(
+    config: dict[str, Any], snake_key: str, camel_key: str, value: Any
+) -> None:
+    keys = [key for key in (snake_key, camel_key) if key in config] or [snake_key]
+    for key in keys:
+        config[key] = value
+
+
 def _unsupported_filter_shape(message: str) -> ValueError:
     """Build the shared bad-filter error that public readers map to HTTP 400.
 
@@ -734,6 +1020,119 @@ def parse_boolean_meta_filter(
         raise _unsupported_filter_shape(str(exc)) from exc
 
 
+TRACE_ERROR_STATUS_PREDICATE = "upperUTF8(toString(ifNull(status, ''))) = 'ERROR'"
+NATIVE_TRACE_STATUS_COL_TYPES = frozenset(
+    {"", "NORMAL", "SYSTEM_METRIC", "TRACE_END_USER"}
+)
+TRACE_ERROR_STATUS_VALUES: tuple[str, ...] = ("ERROR", "Error", "error")
+TRACE_ERROR_STATUS_IN_SQL = "status IN ('ERROR', 'Error', 'error')"
+
+
+def is_native_trace_status_filter(item: Any) -> bool:
+    """Return whether ``item`` targets native trace ``status`` (not an attribute)."""
+    if not isinstance(item, dict):
+        return False
+    column_id = str(item.get("column_id") or item.get("columnId") or "").strip()
+    if column_id != "status":
+        return False
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    if not isinstance(config, dict):
+        return False
+    col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+    return col_type in NATIVE_TRACE_STATUS_COL_TYPES
+
+
+def selective_error_status_case_variants(
+    values: list[str] | tuple[str, ...],
+) -> tuple[str, ...]:
+    """Return exact case variants for ``idx_status`` set-index lookups."""
+    variants: set[str] = set()
+    for value in values:
+        normalized = str(value).strip().upper()
+        if normalized:
+            variants.update((normalized, normalized.lower(), normalized.title()))
+    return tuple(sorted(variants))
+
+
+def trace_status_filter_matches_only_error(
+    filter_op: str | None,
+    filter_value: Any,
+) -> bool:
+    """Return whether a trace status filter matches exclusively effective ``ERROR``."""
+    op = normalize_filter_op(filter_op)
+    if op not in ("equals", "in"):
+        return False
+    values = (
+        list(filter_value)
+        if isinstance(filter_value, (list, tuple))
+        else ([] if filter_value is None else [filter_value])
+    )
+    if not values or any(v is None for v in values):
+        return False
+    return all(str(v).strip().upper() == "ERROR" for v in values)
+
+
+def trace_status_filter_matches_error(
+    filter_op: str | None,
+    filter_value: Any,
+) -> bool:
+    """Return whether a trace status filter matches effective status ``ERROR``.
+
+    Effective trace status is ``ERROR`` when any live span in the trace has
+    ``ERROR`` status, and otherwise the canonical root span's status.
+    """
+    op = normalize_filter_op(filter_op)
+    if op is None:
+        return False
+    if op == "is_null":
+        return False
+    if op == "is_not_null":
+        return True
+    if op in ("equals", "not_equals"):
+        if filter_value is None:
+            return False
+        matched = str(filter_value).lower() == "error"
+        return matched if op == "equals" else not matched
+    if op in ("in", "not_in"):
+        values = (
+            list(filter_value)
+            if isinstance(filter_value, (list, tuple))
+            else ([] if filter_value is None else [filter_value])
+        )
+        if not values:
+            return op == "not_in"
+        matched = any(v is not None and str(v).lower() == "error" for v in values)
+        return matched if op == "in" else not matched
+    if op in ("contains", "not_contains"):
+        if filter_value is None:
+            return False
+        matched = str(filter_value).lower() in "error"
+        return matched if op == "contains" else not matched
+    if op == "starts_with":
+        return filter_value is not None and "error".startswith(
+            str(filter_value).lower()
+        )
+    if op == "ends_with":
+        return filter_value is not None and "error".endswith(str(filter_value).lower())
+    if op == "greater_than":
+        return filter_value is not None and "ERROR" > str(filter_value)
+    if op == "greater_than_or_equal":
+        return filter_value is not None and "ERROR" >= str(filter_value)
+    if op == "less_than":
+        return filter_value is not None and "ERROR" < str(filter_value)
+    if op == "less_than_or_equal":
+        return filter_value is not None and "ERROR" <= str(filter_value)
+    if (
+        op in ("between", "not_between")
+        and isinstance(filter_value, (list, tuple))
+        and len(filter_value) == 2
+    ):
+        low, high = str(filter_value[0]), str(filter_value[1])
+        matched = low <= "ERROR" <= high
+        return matched if op == "between" else not matched
+    return False
+
+
 def build_literal_text_predicate(
     expression: str,
     param: str,
@@ -758,6 +1157,17 @@ def build_literal_text_predicate(
     return f"{function}({haystack}, {needle})"
 
 
+def build_null_test_predicate(expression: str, filter_op: str | None) -> str | None:
+    """``IS NULL`` / ``IS NOT NULL`` for a presence op; None for any other op."""
+
+    normalized_op = normalize_filter_op(filter_op)
+    if normalized_op == "is_null":
+        return f"{expression} IS NULL"
+    if normalized_op == "is_not_null":
+        return f"{expression} IS NOT NULL"
+    return None
+
+
 def build_numeric_filter_predicate(
     expression: str,
     filter_op: str | None,
@@ -773,12 +1183,11 @@ def build_numeric_filter_predicate(
     shapes fail closed instead of emitting malformed ClickHouse SQL.
     """
 
-    normalized_op = normalize_filter_op(filter_op)
-    if normalized_op == "is_null":
-        return f"{expression} IS NULL"
-    if normalized_op == "is_not_null":
-        return f"{expression} IS NOT NULL"
+    null_test = build_null_test_predicate(expression, filter_op)
+    if null_test is not None:
+        return null_test
 
+    normalized_op = normalize_filter_op(filter_op)
     if normalized_op in RANGE_OPS:
         if not isinstance(filter_value, (list, tuple)) or len(filter_value) != 2:
             return "0 = 1"
@@ -812,15 +1221,136 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def build_message_filter_predicate(
+    expression: str,
+    filter_op: str | None,
+    filter_value: Any,
+    *,
+    param_prefix: str,
+    params: dict[str, Any],
+) -> str:
+    """Compile a session first/last message filter for a trusted aggregate alias.
+
+    Shared by the session list and session graph HAVING clauses; unsupported
+    operators and value shapes fail closed.
+    """
+
+    op = normalize_filter_op(filter_op)
+    if op == "is_null":
+        return f"({expression} IS NULL OR {expression} = '')"
+    if op == "is_not_null":
+        return f"({expression} IS NOT NULL AND {expression} != '')"
+
+    if op in LIST_OPS:
+        if not isinstance(filter_value, (list, tuple)):
+            return "0 = 1"
+        values = tuple(str(value) for value in filter_value)
+        if not values:
+            return "1 = 1" if op == "not_in" else "0 = 1"
+        params[param_prefix] = values
+        sql_op = "NOT IN" if op == "not_in" else "IN"
+        return f"{expression} {sql_op} %({param_prefix})s"
+
+    if op in ("equals", "not_equals"):
+        params[param_prefix] = filter_value
+        sql_op = "=" if op == "equals" else "!="
+        return f"{expression} {sql_op} %({param_prefix})s"
+    if op in _LITERAL_TEXT_MATCH_OPS:
+        params[param_prefix] = filter_value
+        return build_literal_text_predicate(
+            expression, param_prefix, op, case_insensitive=True
+        )
+    return "0 = 1"
+
+
 def thumbs_vote_sql_expr(col: str = "s.value") -> str:
-    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
+    """Normalize a wrapped {'value': vote} or bare vote: 'up'/'down' or JSON Bool."""
+    # Booleans first: JSONExtractString reads a JSON Bool as 'true'/'false'.
     return (
         f"multiIf("
+        f"JSONType({col}, 'value') = 'Bool', if(JSONExtractBool({col}, 'value'), 'up', 'down'), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
         f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
         f"JSONExtractString({col}) != '', JSONExtractString({col}), "
-        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
         f"'')"
     )
+
+
+def _score_answer_sql(kind: str) -> tuple[str, str]:
+    """The answer in one stored Score value, and whether it holds one, read as
+    the Annotation scores page reads it (``score_analytics.held_answer``) in
+    every shape a writer leaves: ``{"rating": 4}``, ``{"value": "4"}`` and a
+    bare ``4`` are four stars each. A list then holds what the page counted."""
+    keys = "".join(
+        f"JSONHas(s.value, '{key}'), JSONExtractRaw(s.value, '{key}'), "
+        for key in SCORE_ANSWER_KEYS_BY_TYPE[kind]
+    )
+    held = f"if(JSONType(s.value) = 'Object', multiIf({keys}''), s.value)"
+    text = f"if(JSONType({held}) = 'String', JSONExtractString({held}), '')"
+    if kind == "number":
+        number = (
+            f"ifNull(if(JSONType({held}) IN ('Int64', 'UInt64', 'Double'), "
+            f"JSONExtractFloat({held}), toFloat64OrNull(trimBoth({text}))), nan)"
+        )
+        return number, f"isFinite({number})"
+    if kind == "thumbs":
+        # The JSON of a Bool is its word.
+        word = f"if(JSONType({held}) = 'Bool', {held}, lowerUTF8(trimBoth({text})))"
+        vote = (
+            f"transform({word}, ['up', 'true', '1', 'down', 'false', '0'], "
+            "['up', 'up', 'up', 'down', 'down', 'down'], '')"
+        )
+        return vote, f"{vote} != ''"
+    if kind == "text":
+        return text, f"match({text}, '\\\\S')"
+    chosen = (
+        f"arrayFilter(x -> match(x, '\\\\S'), if(JSONType({held}) = 'Array', "
+        "arrayMap(x -> if(JSONType(x) = 'String', JSONExtractString(x), x), "
+        f"JSONExtractArrayRaw({held})), [{text}]))"
+    )
+    return chosen, f"notEmpty({chosen})"
+
+
+def _build_score_parts_predicate(
+    filter_value: Any, *, bind: Callable[[str, Any], str]
+) -> str:
+    """One Score row that meets every part of a ``score`` filter.
+
+    The parts stay in one row predicate: a trace scored 1 by one person and 5
+    by another must not match "scored 1 by the second person". The score's time
+    is compared on the bare ``created_at``, which the table is partitioned by.
+    """
+    parts = parse_score_filter_value(filter_value)
+    conditions = [
+        "("
+        + build_annotation_value_predicate(
+            condition["filter_type"],
+            condition["filter_op"],
+            condition["filter_value"],
+            bind=bind,
+            every_shape=True,
+        )
+        + ")"
+        for condition in parts.get("answer", ())
+    ]
+    for field, sql_op in (("scored_from", ">="), ("scored_to", "<")):
+        if field in parts:
+            instant = parts[field].strftime("%Y-%m-%d %H:%M:%S.%f")
+            conditions.append(
+                f"s.created_at {sql_op} "
+                f"toDateTime64(%({bind('ann_at', instant)})s, 6, 'UTC')"
+            )
+    for field in ("source_type", "score_source"):
+        if field in parts:
+            conditions.append(f"s.{field} = %({bind('ann', parts[field])})s")
+    if "annotator_id" in parts:
+        if parts["annotator_id"] is None:
+            conditions.append("isNull(s.annotator_id)")
+        else:
+            conditions.append(
+                f"s.annotator_id = toUUID(%({bind('ann', parts['annotator_id'])})s)"
+            )
+    return " AND ".join(conditions)
 
 
 def build_annotation_value_predicate(
@@ -829,11 +1359,14 @@ def build_annotation_value_predicate(
     filter_value: Any,
     *,
     bind: Callable[[str, Any], str],
+    every_shape: bool = False,
 ) -> str:
     """Shared Score value truth; callers retain entity/latest/presence scope.
 
     ``bind`` allocates a code-owned parameter name in the caller's namespace.
     Invalid operands raise ValueError so no caller can silently drop a leaf.
+    ``every_shape`` reads the value as the parts of a ``score`` filter do
+    (``_score_answer_sql``); the other annotation filters keep their reading.
     """
     kind = str(filter_type or "").strip().lower()
     op = normalize_filter_op(filter_op)
@@ -846,15 +1379,22 @@ def build_annotation_value_predicate(
     def parameter(value: Any, prefix: str = "ann") -> str:
         return f"%({bind(prefix, value)})s"
 
+    if kind == SCORE_FILTER_TYPE:
+        if op != "equals":
+            raise ValueError("unsupported annotation score operation")
+        return _build_score_parts_predicate(filter_value, bind=bind)
+
+    answer = _score_answer_sql(kind) if every_shape else None
+    if answer and op == "is_not_null":
+        return answer[1]
+
     if kind == "number":
-        expression = (
-            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
-            "JSONExtractFloat(s.value, 'value'))"
-        )
         # JSONExtractFloat defaults absent/null/wrong-type payloads to zero.
-        domain = (
+        expression, domain = answer or (
+            "if(JSONHas(s.value, 'rating'), JSONExtractFloat(s.value, 'rating'), "
+            "JSONExtractFloat(s.value, 'value'))",
             "JSONType(s.value, if(JSONHas(s.value, 'rating'), 'rating', 'value')) "
-            "IN ('Int64', 'UInt64', 'Double')"
+            "IN ('Int64', 'UInt64', 'Double')",
         )
 
         def number(value: Any) -> float:
@@ -919,9 +1459,9 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = thumbs_vote_sql_expr("s.value")
+        vote = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
-        domain = f"{expression} IN ('up', 'down')"
+        expression, domain = answer or (vote, f"{vote} IN ('up', 'down')")
         if kind == "boolean":
             sql_op = "!=" if op in {"not_equals", "not_in"} else "="
             operand = parameter(tokens[0])
@@ -931,7 +1471,8 @@ def build_annotation_value_predicate(
         return f"{domain} AND {expression} {sql_op} {operand}"
 
     if kind == "text":
-        expression = "JSONExtractString(s.value, 'text')"
+        written = "JSONExtractString(s.value, 'text')"
+        expression, domain = answer or (written, f"{written} != ''")
         if op in _LITERAL_TEXT_MATCH_OPS:
             name = bind("ann", str(filter_value))
             predicate = build_literal_text_predicate(
@@ -951,7 +1492,7 @@ def build_annotation_value_predicate(
             )
         else:
             raise ValueError("unsupported annotation text operation")
-        return f"{expression} != '' AND {predicate}"
+        return f"{domain} AND {predicate}"
 
     if kind in {"array", "categorical"}:
         if op not in {
@@ -972,19 +1513,24 @@ def build_annotation_value_predicate(
             "thumbs_up": "up",
             "thumbs_down": "down",
         }
+        chosen, domain = answer or (
+            "JSONExtract(s.value, 'selected', 'Array(String)')",
+            "",
+        )
         conditions = []
         for value in values:
-            condition = f"has(JSONExtract(s.value, 'selected', 'Array(String)'), {parameter(value)})"
+            condition = f"has({chosen}, {parameter(value)})"
             thumb = (
                 legacy_thumbs.get(value.strip().lower())
-                if isinstance(value, str)
+                if isinstance(value, str) and not answer
                 else None
             )
             if thumb is not None:
-                condition = f"({condition} OR JSONExtractString(s.value, 'value') = {parameter(thumb)})"
+                condition = f"({condition} OR {thumbs_vote_sql_expr('s.value')} = {parameter(thumb)})"
             conditions.append(condition)
         combined = "(" + " OR ".join(conditions) + ")"
-        return f"NOT {combined}" if negative else combined
+        matched = f"NOT {combined}" if negative else combined
+        return f"{domain} AND {matched}" if domain else matched
 
     raise ValueError(f"unsupported annotation filter type: {kind!r}")
 
@@ -1104,6 +1650,9 @@ class ClickHouseFilterBuilder:
         "latency_ms",
         "avg_latency",
         "name",  # trace name = root span name; restrict to root spans to avoid child-span false positives
+        # Effective trace status: any live ERROR span promotes trace status to
+        # ERROR; otherwise the canonical root span status applies.
+        "status",
     }
 
     # System metric column mappings (frontend name -> ClickHouse column)
@@ -1165,10 +1714,7 @@ class ClickHouseFilterBuilder:
     VOICE_SYSTEM_METRIC_EXPRS: dict[str, str] = {
         # Duration: truncate to integer seconds to match the API's int()
         # (trace.py duration_seconds), so equals matches the displayed value.
-        "duration": (
-            "if(mapContains(span_attr_num, 'call.duration'), "
-            "toInt64(span_attr_num['call.duration']), null)"
-        ),
+        "duration": VOICE_DURATION_FILTER_EXPRESSION,
         "turn_count": (
             "if(mapContains(span_attr_num, 'call.total_turns'), "
             "round(span_attr_num['call.total_turns']), null)"
@@ -1312,14 +1858,32 @@ class ClickHouseFilterBuilder:
     # by its actual provider attribute key, ``call.status``.
     VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS = VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS
 
+    PROMPT_SYSTEM_METRIC_EXPRS: dict[str, str] = {
+        "prompt_name": _prompt_attr_expression(PROMPT_NAME_ATTR_KEYS),
+        "prompt_version": _prompt_attr_expression(
+            PROMPT_VERSION_ATTR_KEYS,
+            number_keys=PROMPT_VERSION_ATTR_KEYS,
+        ),
+    }
+
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, str] = {
+    _ENDUSER_STRING_COLUMNS: dict[
+        str, Literal["user_id", "user_id_type", "user_id_hash"]
+    ] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
+        "user_id_hash": "user_id_hash",
     }
+    # Optional dimension columns (stored as '' or NULL when absent): is_null /
+    # is_not_null test the user's value, not whether the span has an end user.
+    _ENDUSER_OPTIONAL_COLUMNS: frozenset[str] = frozenset({"user_id_hash"})
+
+    @staticmethod
+    def _enduser_column_present(enduser_column: str) -> str:
+        return f"notEmpty(ifNull({enduser_column}, ''))"
 
     # Filter operation -> SQL operator
     OP_MAP: dict[str, str] = {
@@ -1524,11 +2088,10 @@ class ClickHouseFilterBuilder:
         )
         # ``annotation_label_ids=[]`` historically meant "metadata was not
         # supplied", so has_annotation fell back to a simple score-existence
-        # check.  Org residual branches resolve each project's label set
-        # authoritatively and need to distinguish a known empty set from that
-        # legacy unknown state.  For a known empty set, completeness over all
-        # configured labels is vacuously true and must never widen to scores
-        # from an unrelated/legacy label.
+        # check.  Callers that resolve a project's label set authoritatively
+        # distinguish a known empty set from that legacy unknown state: with no
+        # active labels, no row is annotated (``0 = 1`` for true, ``1 = 1`` for
+        # false) and the query never widens to unrelated/legacy Score rows.
         self.annotation_label_set_known = bool(annotation_label_set_known)
         # Eval-task population proofs can compile hundreds of finite batches.
         # ``None`` retains the legacy per-compiler ORM resolution for public
@@ -1601,18 +2164,34 @@ class ClickHouseFilterBuilder:
         return self._candidate_filter(span_column)
 
     def _candidate_trace_filter(self, column: str = "trace_id") -> str:
-        """Scope trace-membership reads for either trace or span candidates."""
+        """Scope trace-membership reads for either trace or span candidates.
+
+        Span candidates resolve to their traces through a spans subquery keyed
+        on the span id. The spans table's ``id`` and ``trace_id`` are both
+        ``String`` (``002_spans_v2.sql`` and the legacy ``schema.py`` table),
+        so ``toString`` changed no value on them; it only hid ``id`` from
+        ``idx_id`` and ``trace_id`` from ``idx_trace_id`` and the sorting key.
+        Each annotation-candidate residual therefore read the project's whole
+        retained span history. Both are compared bare here, as the trace-mode
+        ``_candidate_filter`` already does. Every other outer column keeps the
+        cast: the trace-tags ``id`` and the saved-tags ``entity_id`` are not
+        this table's ``trace_id``.
+        """
 
         if self.candidate_ids_param is None:
             return ""
         if self.query_mode == self.QUERY_MODE_TRACE:
             return self._candidate_filter(column)
+        if column == "trace_id":
+            outer_column, selected = "trace_id", "trace_id"
+        else:
+            outer_column, selected = f"toString({column})", "toString(trace_id)"
         return (
-            f" AND toString({column}) IN ("
-            f"SELECT toString(trace_id) FROM {self.table} "
+            f" AND {outer_column} IN ("
+            f"SELECT {selected} FROM {self.table} "
             f"WHERE {self._project_scope_predicate()} "
             f"AND is_deleted = 0 "
-            f"AND toString(id) IN %({self.candidate_ids_param})s "
+            f"AND id IN %({self.candidate_ids_param})s "
             "GROUP BY trace_id)"
         )
 
@@ -1657,6 +2236,16 @@ class ClickHouseFilterBuilder:
         if not self.span_date_scope:
             return ""
         return " AND created_at >= %(start_date)s - INTERVAL 1 DAY"
+
+    def _live_error_date_filter(self) -> str:
+        """Hour-floored lower bound for live-error span lookups with no end cap.
+
+        Matches the trace-list and trace-graph contract so child ``ERROR`` spans
+        arriving after ``end_date`` are included while flooring to whole hours.
+        """
+        if not self.span_date_scope:
+            return ""
+        return " AND created_at >= toStartOfHour(%(start_date)s - INTERVAL 1 DAY)"
 
     def _score_date_filter(self, alias: str = "s") -> str:
         """Return a lower-bound ``created_at`` filter for ``model_hub_score``.
@@ -1810,7 +2399,17 @@ class ClickHouseFilterBuilder:
 
     def _uuid_in_clause(self, values: Any, prefix: str) -> str | None:
         """Return a ClickHouse UUID IN-list with individually bound params."""
-        clean_values = [str(v) for v in values if v]
+        if getattr(self, "_strict_mode", False):
+            clean_values: list[str] = []
+            for raw in values:
+                if not raw:
+                    return None
+                try:
+                    clean_values.append(str(uuid.UUID(str(raw).strip())))
+                except (AttributeError, TypeError, ValueError):
+                    return None
+        else:
+            clean_values = [str(v) for v in values if v]
         if not clean_values:
             return None
         placeholders = []
@@ -2241,10 +2840,10 @@ class ClickHouseFilterBuilder:
         return skill_load_via_exclusion_sql(column, self._skill_load_via_exclusions)
 
     @staticmethod
-    def _capped_skill_keys(distinct_keys_sql: str) -> str:
+    def _capped_skill_keys(distinct_keys_sql: str, max_keys: int | None) -> str:
         # Limit distinct keys (not evidence rows) without ordering: admission
         # can stop after the first excess key, and never returns a prefix.
-        cap = SKILL_REPLAY_BATCH_SIZE
+        cap = SKILL_REPLAY_BATCH_SIZE if max_keys is None else max_keys
         return (
             "SELECT project_id, trace_id, id FROM (SELECT *, count() OVER () AS key_count "
             f"FROM ({distinct_keys_sql} LIMIT {cap + 1})) "
@@ -2295,6 +2894,7 @@ class ClickHouseFilterBuilder:
         batch_size: int = SKILL_REPLAY_BATCH_SIZE,
         params: dict | None = None,
         verified_identities_param: str | None = None,
+        files_read: bool = False,
     ) -> Iterator[tuple[str, dict]]:
         """Yield each admitted logical key once, in physical discovery order.
 
@@ -2305,6 +2905,7 @@ class ClickHouseFilterBuilder:
         of (skill, version, digest) triples named by ``verified_identities_param``
         when provided. Catalogue matching only applies to successful loads.
         No value obtained from ClickHouse is interpolated back into SQL.
+        Except build_loaded_version_ids' _UUID_TEXT-checked loaded_version_found.
         """
         if not self.project_ids or self.table != "spans":
             raise ValueError("Skill load paging requires project-scoped spans")
@@ -2330,6 +2931,7 @@ class ClickHouseFilterBuilder:
             skill_window=skill_window,
             bound_load_keys=True,
             verified_identities_param=verified_identities_param,
+            files_read=files_read,
         )
         limit = batch_size + 1
         seen: set[tuple[str, str, str]] = set()
@@ -2406,6 +3008,7 @@ class ClickHouseFilterBuilder:
         skill_window: SkillEvidenceWindow | None = None,
         bound_load_keys: bool = False,
         verified_identities_param: str | None = None,
+        files_read: bool = False,
     ) -> str:
         """Live load evidence from the latest eligible revision of each logical span.
 
@@ -2416,9 +3019,13 @@ class ClickHouseFilterBuilder:
         restricted successful load, bind ``verified_identities_param`` to a
         list of (skill_id, version_id, digest) triples. An empty list matches
         nothing; None means no catalogue constraint. Replay is unrestricted.
+        ``files_read`` adds the winning revision's per-file read evidence
+        (ordinals and counts, never paths), including count-only reports.
         """
         if not self.project_ids:
             raise _unsupported_filter_shape("SKILL filters require a project scope")
+        if failed and files_read:
+            raise ValueError("Failed loads have no file read evidence")
         from tracer.services.clickhouse.query_builders.session_list import (
             ResolvedSpanSource,
         )
@@ -2439,6 +3046,10 @@ class ClickHouseFilterBuilder:
             ctes = ""
             if bound_load_keys:
                 raise ValueError("Load key pages are not a sampling source")
+            if files_read:
+                raise _unsupported_filter_shape(
+                    "skill.file is not available for sampled reads"
+                )
             # dependency_source supplies all eligible revisions of the traces
             # being sampled; sampling_source defines candidate row admission.
             keys_sql = (
@@ -2461,13 +3072,15 @@ class ClickHouseFilterBuilder:
                 )
             else:
                 # Embedded membership/aggregate statements cannot page. Admit
-                # one full batch, or fail explicitly *before* historical replay.
-                # A LIMIT on the evidence itself could silently undercount.
+                # one full batch (or the window's own limit), or fail
+                # explicitly *before* historical replay. A LIMIT on the
+                # evidence itself could silently undercount.
                 keys_sql = self._capped_skill_keys(
                     "SELECT DISTINCT project_id, trace_id, id FROM spans WHERE "
                     + self._skill_load_key_predicate(
                         failed, skill_window, verified=bool(identity_cte)
-                    )
+                    ),
+                    skill_window.max_load_keys if skill_window else None,
                 )
             ctes, replay = self._skill_replay_sql(keys_sql, span_keys=True)
         if failed:
@@ -2497,6 +3110,22 @@ class ClickHouseFilterBuilder:
                        argMax(attrs_string['fi.skill.via_context.version_id'], _version) AS via_context_version_id,
                        argMax(attrs_string['fi.context.binding_id'], _version) AS binding_id,"""
             outcome = "skill_version_id != '' AND status != 'ERROR'"
+            unmanaged = "attrs_number['fi.skill.files_read.unmanaged_count']"
+            ordinals = SKILL_FILES_READ_ORDINALS_SQL
+            if files_read:
+                projection += (
+                    ", files_read_ordinals, files_read_unmanaged, files_read_dropped"
+                )
+                specific_fields += """
+                       argMax(attrs_number['fi.skill.files_read.dropped_count'], _version) AS files_read_dropped,"""
+            else:
+                # Only decode ordinals on a normal load read if needed to
+                # distinguish a mixed batch from a count-only host report.
+                ordinals = f"if({unmanaged} > 0, {ordinals}, CAST([], 'Array(Int32)'))"
+                outcome += f" AND NOT ({SKILL_COUNT_ONLY_SQL})"
+            specific_fields += f"""
+                       argMax({ordinals}, _version) AS files_read_ordinals,
+                       argMax({unmanaged}, _version) AS files_read_unmanaged,"""
             if skill_window and skill_window.loaded_identity_condition:
                 outcome += f" AND ({skill_window.loaded_identity_condition})"
             if identity_cte:
@@ -2544,7 +3173,8 @@ class ClickHouseFilterBuilder:
         dimensions = {
             "skill_version": "skill_version_id",
             "skill": "skill_id",
-            "skill_agent": "toJSONString(tuple(toString(project_id), service_name, agent_name))",
+            "skill_agent": "arrayJoin(load_agents)",
+            "skill_file": "concat(skill_version_id, ':', toString(arrayJoin(load_ordinals)))",
         }
         if dimension not in dimensions:
             raise _unsupported_filter_shape("Unknown skill cohort dimension")
@@ -2554,7 +3184,8 @@ class ClickHouseFilterBuilder:
             raise _unsupported_filter_shape(str(exc)) from exc
         self._params = {}
         self._param_counter = 0
-        alternatives = []
+        alternatives, agent_sets = [], []
+        agent = "toJSONString(tuple(toString(project_id), service_name, agent_name))"
         for members in groups.values():
             if any(
                 item["column_id"] == "skill.load_result"
@@ -2562,15 +3193,32 @@ class ClickHouseFilterBuilder:
                 for item in members
             ):
                 continue
-            selectors = [
-                self._skill_row_predicate(item, failed=False)
-                for item in members
-                if SKILL_FILTER_COLUMNS[item["column_id"]][0] is not None
-                and item["filter_config"]["filter_op"] not in {"not_in", "not_equals"}
-            ]
+            selectors, files = [], []
+            for item in members:
+                key = item["column_id"]
+                if SKILL_FILTER_COLUMNS[key][0] is None or item["filter_config"][
+                    "filter_op"
+                ] in {"not_in", "not_equals"}:
+                    continue
+                predicate = self._skill_row_predicate(item, failed=False)
+                if key == "skill.file":
+                    files.append(f"countIf({predicate}) > 0")
+                else:
+                    selectors.append(predicate)
+            match = " AND ".join(selectors) or "1 = 1"
+            if dimension == "skill_agent" and (files or selectors):
+                # Keep all matching agents without assigning later batches a
+                # second time bucket. File predicates qualify the whole load.
+                agents = f"groupUniqArrayIf({agent}, {match})"
+                if files:
+                    agents = "if(" + " AND ".join(files) + f", {agents}, [])"
+                agent_sets.append(agents)
             if selectors:
-                alternatives.append("(" + " AND ".join(selectors) + ")")
-        row_predicate = " OR ".join(alternatives) or "1 = 1"
+                files.append(f"countIf({match}) > 0")
+            if files:
+                alternatives.append("(" + " AND ".join(files) + ")")
+        having = " OR ".join(alternatives) or "1 = 1"
+        row_predicate = "1 = 1"
         if groups and all(
             any(
                 item["column_id"] == "skill.load_result"
@@ -2595,13 +3243,44 @@ class ClickHouseFilterBuilder:
             )
         else:
             row_predicate = "0 = 1"
+        files_read = dimension == "skill_file" or any(
+            item["column_id"] == "skill.file"
+            for members in groups.values()
+            for item in members
+        )
+        if files_read:
+            row_predicate = f"NOT ({SKILL_COUNT_ONLY_SQL}) AND ({row_predicate})"
+        # Decide membership and elect a timestamp before exploding a load into
+        # file series. The 32-entry limit applies to each batch, not their union.
+        coordinate = dimensions[dimension]
+        projection = f"{coordinate} AS cohort_key"
+        if dimension == "skill_file":
+            projection = (
+                "skill_version_id, groupUniqArrayArray("
+                f"if({SKILL_VALID_BATCH_SQL}, files_read_ordinals, [])) AS load_ordinals"
+            )
+        elif dimension == "skill_agent":
+            if len(agent_sets) > 1:
+                agents = "arrayDistinct(arrayConcat(" + ", ".join(agent_sets) + "))"
+            else:
+                agents = agent_sets[0] if agent_sets else f"groupUniqArray({agent})"
+            projection = f"{agents} AS load_agents"
+            # Each qualified set already applies its group's selectors.
+            having = "1 = 1"
+        source = self.skill_live_rows_sql(files_read=files_read)
+        logical = (
+            f"SELECT project_id, trace_id, min(start_time) AS load_start, {projection} "
+            f"FROM ({source}) WHERE {row_predicate} "
+            f"GROUP BY project_id, trace_id, skill_id, skill_version_id, evidence HAVING {having}"
+        )
+        output = (
+            f"{coordinate} AS cohort_key"
+            if dimension in {"skill_agent", "skill_file"}
+            else "cohort_key"
+        )
         sql = (
-            "SELECT project_id, trace_id, start_time, "
-            + dimensions[dimension]
-            + " AS cohort_key FROM ("
-            + self.skill_live_rows_sql()
-            + ") WHERE "
-            + row_predicate
+            f"SELECT project_id, trace_id, load_start AS start_time, {output} "
+            f"FROM ({logical})"
         )
         # Namespacing is required when this source and the full filter compiler
         # are used together in one query.
@@ -2625,6 +3304,14 @@ class ClickHouseFilterBuilder:
                 return "0 = 1"
             self._params[param] = tuple(pairs)
             return f"(toString(project_id), skill_name) IN %({param})s"
+        if key == "skill.file":
+            values = value if isinstance(value, list) else [value]
+            keys = resolve_skill_file_keys(values, self.project_ids or [])
+            if not keys:
+                return "0 = 1"
+            # hasAny requires an Array literal; a list binds as one.
+            self._params[param] = list(keys)
+            return f"hasAny({SKILL_FILES_READ_KEYS_SQL}, %({param})s)"
         if op in {"in", "not_in"}:
             self._params[param] = tuple(value)
             return f"{column} IN %({param})s"
@@ -2680,6 +3367,7 @@ class ClickHouseFilterBuilder:
             )
             positives: list[str] = []
             negatives: list[str] = []
+            evidence_filters: list[str] = []
             explicit_result = False
             for item in members:
                 key = item["column_id"]
@@ -2707,6 +3395,13 @@ class ClickHouseFilterBuilder:
                         )
                 elif key == "skill.root_status":
                     root_statuses.add(config["filter_value"])
+                elif key == "skill.file":
+                    predicate = self._skill_row_predicate(item, failed=False)
+                    evidence_filters.append(f"countIf({predicate}) > 0")
+                elif key == "skill.evidence":
+                    evidence_filters.append(
+                        self._skill_row_predicate(item, failed=False)
+                    )
                 elif key == "skill.load_result":
                     explicit_result = True
                 elif key == "skill.in_scope":
@@ -2737,29 +3432,41 @@ class ClickHouseFilterBuilder:
                         else positives
                     )
                     target.append(predicate)
-            if not (positives or negatives or explicit_result):
+            if not (positives or negatives or evidence_filters or explicit_result):
                 continue
-            source = self.skill_live_rows_sql(failed=failed, skill_window=window)
+            files_read = any(item["column_id"] == "skill.file" for item in members)
+            source = self.skill_live_rows_sql(
+                failed=failed, skill_window=window, files_read=files_read
+            )
             # Negative membership is absence of a matching row, never a row
             # with a different value. Other positive selectors still correlate.
             positive = " AND ".join(positives) or "1 = 1"
-            if positives or explicit_result:
-                members_sql = (
-                    f"SELECT project_id, trace_id FROM ({source}) WHERE {positive}"
-                )
+            group_keys = "project_id, trace_id, skill_version_id, evidence"
+            if files_read:
+                # A verified file hit cannot qualify a sibling with a different
+                # reported identity. Test each file anywhere in the load, but
+                # keep ordinary selectors together on one batch.
+                group_keys += ", skill_id, skill_digest"
+            evidence_group = (
+                f" GROUP BY {group_keys} HAVING " + " AND ".join(evidence_filters)
+                if evidence_filters
+                else ""
+            )
+            prefix = f"SELECT project_id, trace_id FROM ({source}) WHERE "
+            if files_read:
+                prefix += f"NOT ({SKILL_COUNT_ONLY_SQL}){evidence_group} AND countIf("
+                suffix = ") > 0"
+            else:
+                suffix = evidence_group
+            if positives or explicit_result or evidence_filters:
+                members_sql = prefix + positive + suffix
                 membership = f"{trace_identity} IN ({members_sql})"
                 conditions.append(membership)
                 if first_load_members is None:
                     first_load_members = membership, members_sql
             for negative in negatives:
                 conditions.append(
-                    f"{trace_identity} NOT IN (SELECT project_id, trace_id FROM ("
-                    + source
-                    + ") WHERE "
-                    + positive
-                    + " AND "
-                    + negative
-                    + ")"
+                    f"{trace_identity} NOT IN ({prefix}{positive} AND {negative}{suffix})"
                 )
         if not root_statuses:
             return conditions + span_conditions
@@ -2830,7 +3537,9 @@ class ClickHouseFilterBuilder:
         )
         return span_conditions
 
-    def translate(self, filters: list[dict]) -> tuple[str, dict[str, Any]]:
+    def translate(
+        self, filters: list[dict], *, strict: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Translate a filter list to ClickHouse WHERE clause fragments.
 
         Returns only the filter conditions **without** the ``WHERE`` keyword.
@@ -2846,113 +3555,173 @@ class ClickHouseFilterBuilder:
             A ``(conditions_string, params_dict)`` tuple.  The conditions
             string is empty if no filters apply.
         """
-        conditions: list[str] = []
-        self._params = {}
-        self._param_counter = 0
-        for f in filters:
-            if is_skill_filter(f) and any(
-                str(f.get(key) or "").startswith("metric_field:")
-                for key in ("column_id", "columnId", "property_id")
-            ):
-                # Metric identities are validated only on the metric path.
-                raise _unsupported_filter_shape(
-                    "SKILL filters cannot carry a metric field identity"
+        self._strict_mode = bool(strict)
+        try:
+            conditions: list[str] = []
+            self._params = {}
+            self._param_counter = 0
+            for f in filters:
+                if is_skill_filter(f) and any(
+                    str(f.get(key) or "").startswith("metric_field:")
+                    for key in ("column_id", "columnId", "property_id")
+                ):
+                    # Metric identities are validated only on the metric path.
+                    raise _unsupported_filter_shape(
+                        "SKILL filters cannot carry a metric field identity"
+                    )
+            conditions.extend(self._build_skill_conditions(filters))
+
+            for f in filters:
+                if is_skill_filter(f):
+                    continue
+                f = canonicalize_native_trace_tag_filter(f)
+                col_id = f.get("column_id") or f.get("columnId")
+                config = f.get("filter_config") or f.get("filterConfig") or {}
+                col_type = (
+                    config.get("col_type") or config.get("colType") or self.NORMAL
                 )
-        conditions.extend(self._build_skill_conditions(filters))
 
-        for f in filters:
-            if is_skill_filter(f):
-                continue
-            col_id = f.get("column_id") or f.get("columnId")
-            config = f.get("filter_config") or f.get("filterConfig") or {}
-            col_type = config.get("col_type") or config.get("colType") or self.NORMAL
+                if (
+                    col_type in {"METRIC_FIELD", "metric"}
+                    or str(col_id or "").startswith("metric_field:")
+                    or str(f.get("property_id") or "").startswith("metric_field:")
+                ):
+                    conditions.append(self._build_metric_field_condition(f))
+                    continue
 
-            if (
-                col_type in {"METRIC_FIELD", "metric"}
-                or str(col_id or "").startswith("metric_field:")
-                or str(f.get("property_id") or "").startswith("metric_field:")
-            ):
-                conditions.append(self._build_metric_field_condition(f))
-                continue
+                if not col_id or not config:
+                    if strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause: missing column_id or filter_config "
+                            f"(column_id={col_id!r})",
+                            column_id=str(col_id) if col_id else None,
+                        )
+                    continue
 
-            if not col_id or not config:
-                continue
-
-            filter_type = config.get("filter_type") or config.get("filterType")
-            filter_op = config.get("filter_op") or config.get("filterOp")
-            filter_value = config.get("filter_value", config.get("filterValue"))
-            attribute_value_types = config.get(
-                "attribute_value_types", config.get("attributeValueTypes")
-            )
-
-            # Skip date filters (handled by BaseQueryBuilder.parse_time_range)
-            if (
-                col_type not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
-                and col_id in ("created_at", "start_time")
-                and filter_type
-                in (
-                    "datetime",
-                    "date",
+                filter_type = config.get("filter_type") or config.get("filterType")
+                filter_op = config.get("filter_op") or config.get("filterOp")
+                filter_value = config.get("filter_value", config.get("filterValue"))
+                attribute_value_types = config.get(
+                    "attribute_value_types", config.get("attributeValueTypes")
                 )
-            ):
-                continue
 
-            # Annotation controls retain legacy/native routing, but never
-            # override an explicit raw attribute or eval-value source.
-            if col_id == "my_annotations" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_my_annotations_condition(
-                    filter_value, config, filter_op
+                # Skip date filters (handled by BaseQueryBuilder.parse_time_range)
+                if (
+                    col_type
+                    not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
+                    and col_id in ("created_at", "start_time")
+                    and filter_type
+                    in (
+                        "datetime",
+                        "date",
+                    )
+                ):
+                    continue
+
+                # Annotation controls retain legacy/native routing, but never
+                # override an explicit raw attribute or eval-value source.
+                if col_id == "my_annotations" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_my_annotations_condition(
+                        filter_value, config, filter_op
+                    )
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                if col_id == "annotator" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_annotator_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                # Handle has_eval filter — subquery against tracer_eval_logger
+                if col_id == "has_eval" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                    self.ANNOTATION,
+                }:
+                    cond = self._build_has_eval_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                # Handle has_annotation filter — subquery against model_hub_score
+                if col_id == "has_annotation" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_has_annotation_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                condition = self._build_condition(
+                    col_id,
+                    col_type,
+                    filter_type,
+                    filter_op,
+                    filter_value,
+                    attribute_value_types=attribute_value_types,
                 )
-                if cond:
-                    conditions.append(cond)
-                continue
+                if condition:
+                    conditions.append(condition)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(col_type={col_type!r}, filter_type={filter_type!r}, "
+                        f"filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
 
-            if col_id == "annotator" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_annotator_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            # Handle has_eval filter — subquery against tracer_eval_logger
-            if col_id == "has_eval" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-                self.ANNOTATION,
-            }:
-                cond = self._build_has_eval_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            # Handle has_annotation filter — subquery against model_hub_score
-            if col_id == "has_annotation" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_has_annotation_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            condition = self._build_condition(
-                col_id,
-                col_type,
-                filter_type,
-                filter_op,
-                filter_value,
-                attribute_value_types=attribute_value_types,
-            )
-            if condition:
-                conditions.append(condition)
-
-        where = " AND ".join(conditions) if conditions else ""
-        return where, self._params
+            where = " AND ".join(conditions) if conditions else ""
+            return where, self._params
+        finally:
+            self._strict_mode = False
 
     # A bare column or alias.column, never an expression.
     _METRIC_OUTER_COLUMN = re.compile(
@@ -3143,6 +3912,9 @@ class ClickHouseFilterBuilder:
         ):
             return self.SYSTEM_METRIC
 
+        if col_id in self.PROMPT_SYSTEM_METRIC_EXPRS and col_type == self.NORMAL:
+            return self.SYSTEM_METRIC
+
         # Preserve native and legacy aliases, after honoring explicit raw keys.
         if col_id in self.SYSTEM_METRIC_MAP and col_type != self.SYSTEM_METRIC:
             return self.SYSTEM_METRIC
@@ -3157,12 +3929,6 @@ class ClickHouseFilterBuilder:
 
         return col_type
 
-    _ENDUSER_STRING_COLUMNS = {
-        "user_id": "user_id",
-        "user": "user_id",
-        "user_id_type": "user_id_type",
-    }
-
     # End-user dimension source for the user/user_id filter subquery. v1 reads
     # the legacy peerdb CDC `tracer_enduser` (id + _peerdb_is_deleted/deleted);
     # ClickHouseFilterBuilderV2 overrides these for the v2 `end_users` RMT.
@@ -3174,19 +3940,69 @@ class ClickHouseFilterBuilder:
     _TRACE_TAGS_VERSION = "_peerdb_version"
     _TRACE_TAGS_DELETED = "(_peerdb_is_deleted OR deleted)"
 
-    def _build_native_trace_tags_condition(
-        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    def _tags_contains_predicate(
+        self,
+        tags_sql: str,
+        values: tuple[tuple[str, object], ...],
+        param_prefix: str,
     ) -> str:
-        """Native trace tags belong to the latest trace row, not span attrs.
-
-        Keep the enclosing root window authoritative. Date-filtering trace
-        versions here could resurrect an older tag value or a tombstoned row.
-        Bounded list callers supply candidate IDs; graphs retain their existing
-        statement budgets. This is an exact residual, never a sampled seed.
-        """
-
+        """Build the JSON array membership predicate for tag strings/objects."""
         from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             _json_array_membership_predicate,
+        )
+
+        predicate, values_params = _json_array_membership_predicate(
+            array_expression=f"JSONExtractArrayRaw({tags_sql})",
+            values=values,
+            operation="contains",
+            index=0,
+        )
+        string_param = "latest_filter_json_0_string"
+        if string_param in values_params and _saved_tags_enabled():
+            # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
+            # ``{"name", "color"}`` object: a string value also matches an
+            # object item by its name, never by its colour.
+            predicate = (
+                f"({predicate}) OR arrayExists(latest_json_item_0 -> "
+                "toString(JSONType(latest_json_item_0)) = 'Object' "
+                "AND JSONExtractString(latest_json_item_0, 'name') "
+                f"IN %({string_param})s, JSONExtractArrayRaw({tags_sql}))"
+            )
+        for name, value in values_params.items():
+            # Share the builder's counter, avoiding collisions with both
+            # other tag leaves and graph structured-attribute parameters.
+            param = self._next_param(param_prefix)
+            self._params[param] = value
+            predicate = predicate.replace(f"%({name})s", f"%({param})s")
+        return predicate
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match tags stored directly on the span row."""
+        exists = "toString(JSONType(tags)) = 'Array'"
+        predicate = self._tags_contains_predicate("tags", values, "span_tags")
+        return f"(({exists}) AND ({predicate}))"
+
+    def _build_span_own_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            _normalize_json_array_values,
+        )
+
+        if filter_type != "array" or filter_op != "contains":
+            raise ValueError("span tags supports only an array contains filter")
+        _, values = _normalize_json_array_values(
+            {"filter_op": filter_op, "filter_value": filter_value}
+        )
+        return self._span_own_tags_condition(values)
+
+    def _build_native_trace_tags_subquery(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> tuple[str, str, bool]:
+        """Return ``(outer_identity, subquery, negate_membership)`` for native
+        trace tags over the latest trace row."""
+
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
             _normalize_json_array_values,
         )
 
@@ -3203,28 +4019,12 @@ class ClickHouseFilterBuilder:
             # unlike raw structured-key presence, for which [] is present.
             predicate = f"({exists}) AND notEmpty(JSONExtractArrayRaw({tags}))"
         else:
-            predicate, values_params = _json_array_membership_predicate(
-                array_expression=f"JSONExtractArrayRaw({tags})",
-                values=values,
-                operation="contains",
-                index=0,
-            )
-            for name, value in values_params.items():
-                # Share the builder's counter, avoiding collisions with both
-                # other tag leaves and graph structured-attribute parameters.
-                param = self._next_param("native_trace_tags")
-                self._params[param] = value
-                predicate = predicate.replace(f"%({name})s", f"%({param})s")
+            predicate = self._tags_contains_predicate(tags, values, "native_trace_tags")
             predicate = (
                 f"NOT ({exists}) OR ({predicate})"
                 if negate_membership
                 else f"({exists}) AND ({predicate})"
             )
-
-        # Missing/deleted trace dimension rows render tags=[] in trace lists.
-        # Invert the latest-live positive membership set so those rows retain
-        # native empty-array semantics, without reviving any stale tag value.
-        membership_op = "NOT IN" if negate_membership else "IN"
 
         # Identity-only single-project classifiers intentionally project no
         # project_id column. Their bound inner project scope is sufficient;
@@ -3237,21 +4037,50 @@ class ClickHouseFilterBuilder:
         inner_identity = (
             "project_id, toString(id)" if self._org_scoped else "toString(id)"
         )
-        return f"""
-            {outer_identity} {membership_op} (
+        subquery = f"""(
                 SELECT {inner_identity}
                 FROM (
-                    SELECT project_id, id,
+                    {self._native_trace_tags_latest_sql()}
+                )
+                WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
+            )"""
+        return outer_identity, subquery, negate_membership
+
+    def _build_native_trace_tags_condition(
+        self, filter_type: str | None, filter_op: str | None, filter_value: Any
+    ) -> str:
+        """Native trace tags belong to the latest trace row, not span attrs.
+
+        Keep the enclosing root window authoritative. Date-filtering trace
+        versions here could resurrect an older tag value or a tombstoned row.
+        Bounded list callers supply candidate IDs; graphs retain their existing
+        statement budgets. This is an exact residual, never a sampled seed.
+        """
+
+        outer_identity, subquery, negate_membership = (
+            self._build_native_trace_tags_subquery(filter_type, filter_op, filter_value)
+        )
+        # Missing/deleted trace dimension rows render tags=[] in trace lists.
+        # Invert the latest-live positive membership set so those rows retain
+        # native empty-array semantics, without reviving any stale tag value.
+        membership_op = "NOT IN" if negate_membership else "IN"
+        return f"""
+            {outer_identity} {membership_op} {subquery}
+        """
+
+    def _native_trace_tags_latest_sql(
+        self, tags_alias: str = "latest_native_trace_tags"
+    ) -> str:
+        """Rows of ``project_id, id, <tags_alias>`` where the last column is
+        the ``(tags, is_deleted)`` tuple the filter matches on."""
+
+        return f"""SELECT project_id, id,
                         argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
-                               {self._TRACE_TAGS_VERSION}) AS latest_native_trace_tags
+                               {self._TRACE_TAGS_VERSION}) AS {tags_alias}
                     FROM {self._TRACE_TAGS_TABLE}
                     WHERE {self._project_scope_predicate()}
                       {self._candidate_trace_filter("id")}
-                    GROUP BY project_id, id
-                )
-                WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
-            )
-        """
+                    GROUP BY project_id, id"""
 
     def _enduser_dimension_id_subquery(self, inner: str) -> str:
         """Return physical end-user IDs matching one dimension predicate.
@@ -3320,6 +4149,25 @@ class ClickHouseFilterBuilder:
         """Resolve an end-user string field (user_id / user_id_type) on the
         curated ``end_users`` RMT, then map to end_user_id on spans."""
 
+        if (
+            filter_op in NO_VALUE_OPS
+            and enduser_column in self._ENDUSER_OPTIONAL_COLUMNS
+        ):
+            present = self._enduser_column_present(enduser_column)
+            dimension_ids = self._enduser_dimension_id_subquery(
+                f"{self._project_scope_predicate()} AND {present}"
+            )
+            outer_op = "NOT IN" if filter_op == "is_null" else "IN"
+            return (
+                f"trace_id {outer_op} ("
+                f"SELECT trace_id FROM {self.table} "
+                f"WHERE end_user_id IN ("
+                f"{dimension_ids}"
+                f") AND _peerdb_is_deleted = 0{self._span_membership_date_filter()}"
+                f"{self._strict_span_project_filter()}"
+                f"{self._candidate_trace_filter()})"
+            )
+
         if filter_op in NO_VALUE_OPS:
             comparison_op = "=" if filter_op == "is_null" else "!="
             candidate_filter = self._candidate_trace_filter()
@@ -3387,6 +4235,49 @@ class ClickHouseFilterBuilder:
             for ch in value
         )
 
+    @staticmethod
+    def _content_value_expr(col_id: str) -> str:
+        """``input``/``output`` with a JSON-encoded string scalar unwrapped."""
+        return (
+            f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
+            f"AND JSONType({col_id}) = 'String', "
+            f"JSONExtractString({col_id}), {col_id})"
+        )
+
+    def _build_input_output_search_condition(
+        self,
+        filter_type: str | None,
+        filter_op: str | None,
+        filter_value: Any,
+    ) -> str:
+        """The Observe toolbar search: one leaf that matches a span whose
+        input OR output contains the text.
+
+        The text is a literal needle (``%`` and ``_`` are not wildcards) of at
+        most 1,024 UTF-8 bytes, compared case-insensitively against the same
+        JSON-string-unwrapped value the ``input``/``output`` filters read.
+        """
+        try:
+            needle = validate_input_output_search(
+                str(filter_type or "").lower(),
+                normalize_filter_op(str(filter_op or "")),
+                filter_value,
+            )
+        except ValueError as exc:
+            raise _unsupported_filter_shape(str(exc)) from exc
+        param = self._next_param("io_search")
+        self._params[param] = needle
+        sides: list[str] = []
+        for column in ("input", "output"):
+            side = build_literal_text_predicate(
+                self._content_value_expr(column),
+                param,
+                "contains",
+                case_insensitive=True,
+            )
+            sides.append(side)
+        return "(" + " OR ".join(sides) + ")"
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3441,17 +4332,17 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id == INPUT_OUTPUT_SEARCH_COLUMN:
+            inner = self._build_input_output_search_condition(
+                filter_type, filter_op, filter_value
+            )
         elif col_id in ("input", "output"):
             # Trace/span input and output columns may store either a plain
             # string (lighthouse-birch) or a JSON-encoded string
             # ("lighthouse-birch"). Normalize JSON string scalars to match
             # the list projection, and count an empty JSON string ("") as
             # empty.
-            io_expr = (
-                f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
-                f"AND JSONType({col_id}) = 'String', "
-                f"JSONExtractString({col_id}), {col_id})"
-            )
+            io_expr = self._content_value_expr(col_id)
             if filter_op == "is_null":
                 inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
             elif filter_op == "is_not_null":
@@ -3479,7 +4370,46 @@ class ClickHouseFilterBuilder:
                         f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
                         f"AND {inner})"
                     )
+        elif col_id in self.PROMPT_SYSTEM_METRIC_EXPRS:
+            expr = self.PROMPT_SYSTEM_METRIC_EXPRS[col_id]
+            if filter_op in NO_VALUE_OPS:
+                if self.query_mode == self.QUERY_MODE_SPAN:
+                    return (
+                        f"({expr}) IS NULL"
+                        if filter_op == "is_null"
+                        else f"({expr}) IS NOT NULL"
+                    )
+                return self._scope_span_attr_inner(
+                    f"({expr}) IS NOT NULL",
+                    negate_trace_membership=(filter_op == "is_null"),
+                    latest_physical_state=True,
+                )
+            scalar_value = (
+                str(filter_value)
+                if filter_op in ("equals", "not_equals")
+                and filter_value is not None
+                and not isinstance(filter_value, (list, tuple))
+                else filter_value
+            )
+            value_predicate = self._build_expr_condition(
+                expr,
+                filter_op,
+                scalar_value,
+                case_insensitive=True,
+            )
+            if not value_predicate:
+                return None
+            # Guard with isNotNull so ClickHouse nullable NOT IN skips absent attrs.
+            inner = f"isNotNull({expr}) AND ({value_predicate})"
         elif col_id in self.SYSTEM_METRIC_MAP:
+            if col_id == "status":
+                normalized_status_op = normalize_filter_op(filter_op)
+                if (
+                    normalized_status_op in ("in", "not_in")
+                    and isinstance(filter_value, (list, tuple))
+                    and not filter_value
+                ):
+                    return "1 = 1" if normalized_status_op == "not_in" else "0 = 1"
             ch_col = (
                 self.DISPLAY_TRACE_NAME_EXPR
                 if col_id == "trace_name" and self.use_display_trace_name
@@ -3487,6 +4417,10 @@ class ClickHouseFilterBuilder:
             )
             inner = self._build_column_condition(
                 ch_col, filter_type, filter_op, filter_value
+            )
+        elif col_id == "span_tags":
+            inner = self._build_span_own_tags_condition(
+                filter_type, filter_op, filter_value
             )
         else:
             # Unknown system metric — treat as span attribute
@@ -3516,7 +4450,10 @@ class ClickHouseFilterBuilder:
                 and mapped_col in self.ROOT_ONLY_SYSTEM_METRICS
             )
         )
-        if is_root_only and self.root_row_metrics:
+        is_effective_trace_status = col_id == "status"
+        if is_effective_trace_status and inner in ("0 = 1", "1 = 1"):
+            return inner
+        if is_root_only and self.root_row_metrics and not is_effective_trace_status:
             return inner
 
         # TODO: make sure parent_span_id is not empty string in the data and remove the `OR parent_span_id = ''` check
@@ -3534,6 +4471,69 @@ class ClickHouseFilterBuilder:
             else "project_id = %(project_id)s"
         )
         candidate_filter = self._candidate_trace_filter()
+        # Multi-project queries can contain the same trace_id in more than one
+        # project; correlate membership on (project_id, trace_id) so each
+        # project's spans only match traces in that same project.
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
+        if is_effective_trace_status:
+            if self.root_row_metrics:
+                root_condition = inner
+            elif self.span_version_scope:
+                root_condition = self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    inner,
+                    is_root_only=True,
+                )
+            else:
+                root_condition = (
+                    f"{lhs} IN ("
+                    f"SELECT {identity} FROM {self.table} "
+                    f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                    f"{self._span_membership_date_filter()}"
+                    f" {candidate_filter} "
+                    f"{root_clause}"
+                    f"AND {inner})"
+                )
+            matches_error = trace_status_filter_matches_error(filter_op, filter_value)
+            live_error_date_filter = self._live_error_date_filter()
+            if self.span_version_scope:
+                error_condition = self._version_scoped_latest_span_subquery(
+                    project_pred,
+                    candidate_filter,
+                    TRACE_ERROR_STATUS_PREDICATE,
+                    is_root_only=False,
+                    negate=not matches_error,
+                    candidate_id_status_sql=TRACE_ERROR_STATUS_IN_SQL,
+                    date_filter=live_error_date_filter,
+                )
+            else:
+                membership_op = "IN" if matches_error else "NOT IN"
+                error_condition = (
+                    f"{lhs} {membership_op} ("
+                    f"SELECT DISTINCT {identity} FROM ("
+                    "SELECT project_id, trace_id, id, start_time, "
+                    "argMax(_peerdb_is_deleted, _peerdb_version) "
+                    "AS latest_is_deleted, "
+                    f"argMax(ifNull(toUInt8({TRACE_ERROR_STATUS_PREDICATE}), 0), "
+                    "_peerdb_version) AS latest_error_match "
+                    f"FROM {self.table} "
+                    f"WHERE {project_pred}"
+                    f"{live_error_date_filter}"
+                    f"{candidate_filter} "
+                    "AND id IN ("
+                    f"SELECT id FROM {self.table} "
+                    f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                    f"{live_error_date_filter}"
+                    f"{candidate_filter} "
+                    f"AND {TRACE_ERROR_STATUS_IN_SQL} "
+                    "GROUP BY id) "
+                    "GROUP BY project_id, trace_id, id, start_time"
+                    ") WHERE latest_is_deleted = 0 AND latest_error_match = 1)"
+                )
+            combinator = "OR" if matches_error else "AND"
+            return f"({root_condition} {combinator} {error_condition})"
         if self.span_version_scope:
             return self._version_scoped_latest_span_subquery(
                 project_pred,
@@ -3542,8 +4542,8 @@ class ClickHouseFilterBuilder:
                 is_root_only=is_root_only,
             )
         return (
-            f"trace_id IN ("
-            f"SELECT trace_id FROM {self.table} "
+            f"{lhs} IN ("
+            f"SELECT {identity} FROM {self.table} "
             f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
             f"{self._span_membership_date_filter()}"
             f" {candidate_filter} "
@@ -3558,6 +4558,9 @@ class ClickHouseFilterBuilder:
         inner: str,
         *,
         is_root_only: bool = False,
+        negate: bool = False,
+        candidate_id_status_sql: str = "",
+        date_filter: str | None = None,
     ) -> str:
         """Match traces via each span's latest version in the project version."""
         root_pred = (
@@ -3565,6 +4568,23 @@ class ClickHouseFilterBuilder:
             if is_root_only
             else ""
         )
+        identity = "project_id, trace_id" if self._org_scoped else "trace_id"
+        lhs = f"({identity})" if self._org_scoped else identity
+        membership_op = "NOT IN" if negate else "IN"
+        scoped_date_filter = (
+            self._span_membership_date_filter() if date_filter is None else date_filter
+        )
+        candidate_id_pred = ""
+        if candidate_id_status_sql:
+            candidate_id_pred = (
+                " AND id IN ("
+                f"SELECT id FROM {self.table} "
+                f"WHERE {project_pred} AND _peerdb_is_deleted = 0"
+                f"{scoped_date_filter}"
+                f"{candidate_filter} "
+                f"AND {candidate_id_status_sql} "
+                "GROUP BY id)"
+            )
         # Replay every complete span identity before filtering tombstones,
         # project_version_id, or the predicate; otherwise a superseded or
         # deleted span version would resurrect a trace match. Wrapping
@@ -3572,8 +4592,8 @@ class ClickHouseFilterBuilder:
         # skipping NULL on a newer version, and ifNull(..., 0) keeps the
         # match flag non-nullable UInt8.
         return (
-            f"trace_id IN ("
-            f"SELECT trace_id FROM ("
+            f"{lhs} {membership_op} ("
+            f"SELECT {identity} FROM ("
             f"SELECT project_id, trace_id, id, start_time, "
             f"argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted, "
             f"argMax(tuple(project_version_id), _peerdb_version).1 "
@@ -3582,8 +4602,8 @@ class ClickHouseFilterBuilder:
             f"AS latest_match "
             f"FROM {self.table} "
             f"WHERE {project_pred}"
-            f"{self._span_membership_date_filter()}"
-            f"{candidate_filter} "
+            f"{scoped_date_filter}"
+            f"{candidate_filter}{candidate_id_pred} "
             f"GROUP BY project_id, trace_id, id, start_time"
             f") WHERE latest_is_deleted = 0 "
             f"AND latest_project_version_id = %(project_version_id)s "
@@ -4620,6 +5640,7 @@ class ClickHouseFilterBuilder:
             "text",
             "array",
             "categorical",
+            SCORE_FILTER_TYPE,
         }:
 
             def bind(prefix: str, value: Any) -> str:
@@ -4881,7 +5902,7 @@ class ClickHouseFilterBuilder:
         label_ids = self.annotation_label_ids
         if not label_ids:
             if self.annotation_label_set_known:
-                return "1 = 1" if wants_annotation else "0 = 1"
+                return "0 = 1" if wants_annotation else "1 = 1"
             # Fallback: simple existence check
             return self._score_membership_condition(negate=not wants_annotation)
 

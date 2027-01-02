@@ -7,19 +7,23 @@ from __future__ import annotations
 import base64
 import json
 import os
+import subprocess
+import tarfile
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+import zipfile
+import zlib
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlparse
 from uuid import UUID, uuid4
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, InterfaceError, transaction
 from django.utils import timezone
 
 from simulate.models import (
@@ -29,6 +33,7 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
+from simulate.serializers.agent_reading import AGENT_SCAN_SCHEMA
 from simulate.serializers.harness_job import HarnessJobCreateSerializer, source_entry
 from simulate.services.agent_contracts import store_version_contract
 from simulate.services.agent_reading import (
@@ -55,11 +60,17 @@ from simulate.services.hosted_harness_diagnostics import (
 )
 from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
+    _PRIVATE_HOST_PATTERNS,
     _alk_source_overlay,
     _authoring_egress_domains,
+    _hostname_from_url,
+    _normalize_egress_domains,
+    _platform_egress_hosts,
     _platform_simulator_material,
+    _validate_egress_host,
     _validate_resolved_egress_domains,
     acquire_source_archive,
+    detect_source_prebuild_gate,
     stored_upload_name,
 )
 from simulate.services.hosted_sandbox import (
@@ -72,7 +83,20 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
-from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+from simulate.services.reading_model_credentials import (
+    EXPIRY_GRACE_SECONDS,
+    MAX_LIFETIME_SECONDS,
+    mark_direct_route,
+    sandbox_model_material,
+    spend_cap_micro,
+)
+from simulate.services.reading_model_credentials import (
+    revoke as revoke_model_token,
+)
+from simulate.services.sandbox_ephemeral_key import (
+    issue_platform_sandbox_key,
+    revoke_ephemeral_sandbox_key,
+)
 from simulate.services.sandbox_stop_watch import stop_when_unwanted
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
@@ -127,6 +151,9 @@ _READING_MATERIAL = frozenset(
         "AGENTCC_API_KEY",
     }
 )
+# Written to SIMULATOR_SECRETS_PATH only, never to command env or command strings.
+ALK_READING_DIRECT_GATEWAY_URL = "ALK_READING_DIRECT_GATEWAY_URL"
+ALK_READING_DIRECT_GATEWAY_API_KEY = "ALK_READING_DIRECT_GATEWAY_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -154,6 +181,140 @@ class SandboxRun:
     secret_values: tuple[str, ...] = ()
 
 
+_PREBUILD_SHORT_CIRCUIT_CODES = frozenset(
+    {
+        "no_agent",
+        "empty_source",
+        "unsupported_runtime",
+        "source_too_large",
+        "security_violation",
+        "subfolder_not_found",
+        "source_inaccessible",
+    }
+)
+_PREBUILD_ERROR_CODES = frozenset(
+    {
+        "source_too_large",
+        "security_violation",
+        "subfolder_not_found",
+        "unsupported_runtime",
+        "source_inaccessible",
+    }
+)
+_PREBUILD_GATE_FAULT_ERRORS = (
+    OSError,
+    ValueError,
+    TypeError,
+    KeyError,
+    LookupError,
+    AttributeError,
+    ArithmeticError,
+    RuntimeError,
+    ImportError,
+    SyntaxError,
+    UnicodeError,
+    subprocess.SubprocessError,
+    tarfile.TarError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
+
+
+def _has_prebuild_block(gate: Mapping[str, Any], code: str) -> bool:
+    for item in gate.get("blocks") or ():
+        if isinstance(item, Mapping) and str(item.get("code") or "") == code:
+            return True
+    return False
+
+
+def _effective_prebuild_block(
+    gate: Mapping[str, Any], *, bypass_no_agent: bool
+) -> tuple[str, dict[str, Any]]:
+    for item in gate.get("blocks") or ():
+        if not isinstance(item, Mapping):
+            continue
+        code = str(item.get("code") or "")
+        if bypass_no_agent and code == "no_agent":
+            continue
+        if code in _PREBUILD_SHORT_CIRCUIT_CODES:
+            return code, dict(item)
+    return "", {}
+
+
+def _picked_entry(
+    runtime: HarnessAgentVersionRuntime,
+    job_document: Mapping[str, Any] | None = None,
+) -> str:
+    payload = runtime.agent_payload or {}
+    raw_config = payload.get("config")
+    payload_config = raw_config if isinstance(raw_config, Mapping) else {}
+    source = runtime.source or {}
+    raw_doc_source = (
+        job_document.get("source") if isinstance(job_document, Mapping) else None
+    )
+    doc_source = raw_doc_source if isinstance(raw_doc_source, Mapping) else {}
+    raw_doc_agent = (
+        job_document.get("agent") if isinstance(job_document, Mapping) else None
+    )
+    raw_doc_agent_config = (
+        raw_doc_agent.get("config") if isinstance(raw_doc_agent, Mapping) else None
+    )
+    doc_agent_config: Mapping[str, Any] = (
+        raw_doc_agent_config if isinstance(raw_doc_agent_config, Mapping) else {}
+    )
+    raw_doc_meta = (
+        job_document.get("metadata") if isinstance(job_document, Mapping) else None
+    )
+    doc_meta = raw_doc_meta if isinstance(raw_doc_meta, Mapping) else {}
+    for raw in (
+        payload.get("entry"),
+        payload_config.get("entry"),
+        source.get("entry"),
+        doc_source.get("entry"),
+        doc_agent_config.get("entry"),
+        doc_meta.get("agent_entry"),
+    ):
+        cleaned = source_entry(raw)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _is_low_confidence_gate(gate: Mapping[str, Any]) -> bool:
+    agent_conf = str(gate.get("agent_confidence") or "").strip().lower()
+    if agent_conf == "low":
+        return True
+    conf = gate.get("confidence")
+    if isinstance(conf, Mapping):
+        return str(conf.get("overall") or "").strip().lower() == "low"
+    if isinstance(conf, str):
+        return conf.strip().lower() == "low"
+    return False
+
+
+def _safe_prebuild_gate(
+    source_archive: bytes,
+    *,
+    subfolder: str = "",
+    entry: str | None = None,
+    log_context: str = "",
+) -> dict[str, Any] | None:
+    try:
+        result = detect_source_prebuild_gate(
+            source_archive,
+            subfolder=subfolder,
+            entry=entry,
+        )
+    except _PREBUILD_GATE_FAULT_ERRORS as exc:
+        logger.warning(
+            "agent_reading_prebuild_gate_failed",
+            context=log_context,
+            error_type=type(exc).__name__,
+        )
+        return None
+    return dict(result) if isinstance(result, Mapping) else None
+
+
 @dataclass(frozen=True)
 class ReadingProgress:
     sandbox_id: str
@@ -169,28 +330,168 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
+@dataclass(frozen=True)
+class _ReadingLaunch:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class _ReadingLaunchSpec:
+    spec: SandboxLaunchSpec
+    env: dict[str, str]
+    material: dict[str, str]
+    timeout_seconds: int
+    token: str
+    direct_gateway_url: str | None = None
+    direct_fallback_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class _ReadyReadingSandbox:
+    sandbox: Any
+    env: dict[str, str]
+    timeout_seconds: int
+    secrets_material: dict[str, str]
+
+
+def _resolve_direct_gateway_egress(
+    domains: set[str],
+    direct_gateway_url: str | None,
+    *,
+    max_domains: int | None,
+) -> tuple[set[str], str | None, str | None]:
+    """Screen the gateway host against egress rules without ever refusing a launch."""
+    url = direct_gateway_url.strip() if isinstance(direct_gateway_url, str) else ""
+    if not url:
+        return domains, None, "missing_gateway_url"
+    try:
+        parsed = urlparse(url)
+        raw_host = parsed.hostname if parsed.scheme in ("http", "https") else None
+    except ValueError:
+        raw_host = None
+    gateway_host = raw_host.strip().lower().rstrip(".") if raw_host else ""
+    if not gateway_host or any(ch.isspace() for ch in gateway_host):
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            reason="invalid_gateway_url",
+        )
+        return domains, None, "invalid_gateway_url"
+    # Screen private/reserved hosts before _platform_egress_hosts, which keeps them so
+    # callers fail closed; a reading degrades to the backend route instead.
+    is_private = False
+    try:
+        _validate_egress_host(gateway_host)
+    except HostedHarnessError as exc:
+        if exc.code == "egress_domain_private" or _PRIVATE_HOST_PATTERNS.match(
+            gateway_host
+        ):
+            is_private = True
+    if is_private:
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            host=gateway_host,
+            reason="private_host",
+        )
+        return domains, None, "private_host"
+    platform_hosts = _platform_egress_hosts([gateway_host])
+    if not platform_hosts:
+        return domains, url, None
+    candidate = domains | platform_hosts
+    normalized_candidate = _normalize_egress_domains(candidate)
+    if max_domains is not None and len(normalized_candidate) > max_domains:
+        logger.info(
+            "agent_reading_direct_gateway_host_skipped",
+            host=gateway_host,
+            reason="egress_cap",
+            max_domains=max_domains,
+        )
+        return domains, None, "egress_cap"
+    if normalized_candidate == _normalize_egress_domains(domains):
+        return domains, url, None
+    return candidate, url, None
+
+
 def _launch_spec(
     provider: SandboxRuntimeProvider,
     labels: dict[str, str],
-    *,
-    run_id: str | None = None,
-):
-    if provider.name == "e2b":
-        cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
-    else:
-        cpu_units, memory_mb, disk_gb = 2, 4096, 10
+    organization_id: Any = None,
+) -> _ReadingLaunchSpec:
+    """The sandbox's spec, environment, private simulator file and timeout, and the run's
+    model token. A reading's launch makes a temporary gateway key and passes it in the
+    secrets file. The caller revokes the token."""
     timeout = min(
         int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
         READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
     )
-    ttl_seconds = max(600, timeout + 300)
-    effective_run_id = run_id or f"reading-{uuid4().hex[:16]}"
-    simulator_env = _platform_simulator_material(
-        run_id=effective_run_id,
-        ttl_seconds=ttl_seconds,
+    platform_material = _platform_simulator_material()
+    direct_gateway_url = (
+        str(
+            platform_material.get("AGENTCC_BASE_URL")
+            or platform_material.get("ALK_CLAUDE_GATEWAY_URL")
+            or ""
+        )
+        .strip()
+        .rstrip("/")
     )
+    simulator_env, token = sandbox_model_material(
+        platform_material,
+        organization_id=organization_id,
+        run_seconds=timeout,
+        label=",".join(f"{k}={v}" for k, v in sorted(labels.items())) or "reading",
+    )
+    try:
+        launch = _reading_launch(
+            provider,
+            labels,
+            simulator_env,
+            timeout,
+            direct_gateway_url=direct_gateway_url or None,
+        )
+    except BaseException:
+        revoke_model_token(token)
+        raise
+    return _ReadingLaunchSpec(
+        spec=launch.spec,
+        env=launch.env,
+        material=launch.material,
+        timeout_seconds=timeout,
+        token=token,
+        direct_gateway_url=launch.direct_gateway_url,
+        direct_fallback_reason=launch.direct_fallback_reason,
+    )
+
+
+def _reading_launch(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    simulator_env: Mapping[str, str],
+    timeout: int,
+    *,
+    direct_gateway_url: str | None = None,
+) -> _ReadingLaunch:
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
-    _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
+    # The model endpoint is on the platform; a configured domain list may not name it.
+    platform_host = _hostname_from_url(simulator_env["AGENTCC_BASE_URL"])
+    if platform_host:
+        domains.add(platform_host)
+    domains, active_gateway_url, fallback_reason = _resolve_direct_gateway_egress(
+        domains,
+        direct_gateway_url,
+        max_domains=provider.max_egress_domains,
+    )
+    resolved = _validate_resolved_egress_domains(
+        domains, max_domains=provider.max_egress_domains
+    )
+    allowed_domains = tuple(sorted(resolved if resolved is not None else domains))
+    if provider.name == "e2b":
+        cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
+    else:
+        cpu_units, memory_mb, disk_gb = 2, 4096, 10
+    ttl_seconds = max(600, timeout + 300)
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
@@ -198,7 +499,7 @@ def _launch_spec(
         ttl_seconds=ttl_seconds,
         os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
         labels=labels,
-        allowed_domains=tuple(sorted(domains)),
+        allowed_domains=allowed_domains,
     )
     material = {
         **{
@@ -219,7 +520,13 @@ def _launch_spec(
             int(getattr(settings, "ALK_HOSTED_READING_MAX_MODEL_CALLS", 60))
         ),
     }
-    return spec, env, material, timeout
+    return _ReadingLaunch(
+        spec=spec,
+        env=env,
+        material=material,
+        direct_gateway_url=active_gateway_url,
+        direct_fallback_reason=fallback_reason,
+    )
 
 
 _CAPACITY_WAIT_STATE = threading.local()
@@ -235,10 +542,18 @@ def capacity_wait_mode(
     yield_on_capacity: bool = False,
     environment_id: str | None = None,
     deadline_monotonic: float | None = None,
+    caller_enqueued_at: datetime | None = None,
 ):
+    """``caller_enqueued_at`` is when the reading first began to wait, carried by
+    the workflow across turns; the launch loop uses it as its place in the queue."""
     state = _capacity_wait_locals()
     prev = getattr(state, "config", None)
-    state.config = (yield_on_capacity, environment_id, deadline_monotonic)
+    state.config = (
+        yield_on_capacity,
+        environment_id,
+        deadline_monotonic,
+        caller_enqueued_at,
+    )
     try:
         yield
     finally:
@@ -275,10 +590,13 @@ def _sandbox(
     files: Mapping[str, bytes] | None = None,
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
-):
+    *,
+    organization_id: Any = None,
+) -> Iterator[_ReadyReadingSandbox]:
     """A sandbox with the source and job document in place, deleted on the way out.
     With ``still_wanted``, it is deleted as soon as that answers False, and the
-    reading ends with ``reading_stopped``."""
+    reading ends with ``reading_stopped``. The run's model token is revoked on the
+    way out too."""
     import random
     import time
     import uuid as uuid_mod
@@ -307,11 +625,22 @@ def _sandbox(
         raise _reading_stopped()
 
     provider = _provider()
-    key_run_id = f"reading-{uuid4().hex[:16]}"
-    spec, env, material, timeout = _launch_spec(provider, labels, run_id=key_run_id)
-    yield_on_capacity, environment_id, deadline_monotonic = getattr(
-        _capacity_wait_locals(), "config", None
-    ) or (False, None, None)
+    launch = _launch_spec(provider, labels, organization_id)
+    spec = launch.spec
+    env = launch.env
+    material = launch.material
+    timeout = launch.timeout_seconds
+    token = launch.token
+    direct_gateway_url = launch.direct_gateway_url
+    direct_fallback_reason = launch.direct_fallback_reason
+    ephemeral_run_id: str | None = None
+    ephemeral_key_id: str | None = None
+    (
+        yield_on_capacity,
+        environment_id,
+        deadline_monotonic,
+        carried_wait_started_at,
+    ) = getattr(_capacity_wait_locals(), "config", None) or (False, None, None, None)
 
     call_hex = uuid_mod.uuid4().hex[:12]
     owner_id = (
@@ -320,6 +649,12 @@ def _sandbox(
         else str(uuid_mod.uuid4())
     )
     loop_started_at = timezone.now()
+    # Keep the first wait's place across workflow turns; never a time in the future.
+    wait_started_at = (
+        min(carried_wait_started_at, loop_started_at)
+        if carried_wait_started_at is not None
+        else loop_started_at
+    )
     attempt_wait = 0
     sandbox = None
     slot = None
@@ -333,7 +668,7 @@ def _sandbox(
                 owner_id,
                 organization_id=None,
                 lease_seconds=ACQUIRING_LEASE_SECONDS,
-                caller_enqueued_at=loop_started_at,
+                caller_enqueued_at=wait_started_at,
             )
             if slot is None:
                 if yield_on_capacity:
@@ -443,11 +778,112 @@ def _sandbox(
             try:
                 if on_created is not None:
                     on_created(sandbox)
+                if stopped.is_set():
+                    raise _reading_stopped()
+                if still_wanted is not None:
+                    try:
+                        wanted = bool(still_wanted())
+                    except Exception as exc:  # noqa: BLE001 - carry on past transient stop-check errors
+                        logger.warning(
+                            "agent_reading_stop_check_failed",
+                            sandbox_id=str(sandbox.id),
+                            error_type=type(exc).__name__,
+                        )
+                        wanted = True
+                    if not wanted:
+                        raise _reading_stopped()
+                upload_material = dict(material)
+                fallback_reason = direct_fallback_reason
+                ephemeral = None
+                if direct_gateway_url is not None:
+                    reading_model = str(material.get("ALK_HARNESS_MODEL") or "").strip()
+                    if not reading_model or reading_model == "*":
+                        fallback_reason = "missing_model"
+                    else:
+                        base_run_id = (
+                            str(job_document.get("run_id") or "").strip() or owner_id
+                        )
+                        candidate_run_id = f"{uuid_mod.uuid4().hex[:8]}-{base_run_id}"
+                        key_ttl = min(
+                            max(0, int(timeout)) + EXPIRY_GRACE_SECONDS,
+                            MAX_LIFETIME_SECONDS,
+                        )
+                        try:
+                            ephemeral = issue_platform_sandbox_key(
+                                run_id=candidate_run_id,
+                                models=[reading_model],
+                                customer_organization_id=organization_id,
+                                max_spend_usd=spend_cap_micro() / 1_000_000,
+                                ttl_seconds=key_ttl,
+                                speech_relay=False,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - readings degrade to backend route
+                            fallback_reason = (
+                                getattr(exc, "code", None) or "key_issue_failed"
+                            )
+                            logger.warning(
+                                "agent_reading_direct_key_issue_failed",
+                                run_id=candidate_run_id,
+                                reason=fallback_reason,
+                                error_type=type(exc).__name__,
+                            )
+                            ephemeral = None
+                        else:
+                            if (
+                                ephemeral is None
+                                or not str(
+                                    getattr(ephemeral, "api_key", "") or ""
+                                ).strip()
+                                or not str(
+                                    getattr(ephemeral, "key_id", "") or ""
+                                ).strip()
+                            ):
+                                fallback_reason = "no_key_returned"
+                                ephemeral = None
+                            else:
+                                ephemeral_run_id = candidate_run_id
+                                ephemeral_key_id = ephemeral.key_id
+                reading_kind = (
+                    labels.get("futureagi.reading")
+                    if isinstance(labels, Mapping)
+                    else None
+                )
+                if ephemeral is not None and direct_gateway_url is not None:
+                    upload_material[ALK_READING_DIRECT_GATEWAY_URL] = direct_gateway_url
+                    upload_material[ALK_READING_DIRECT_GATEWAY_API_KEY] = (
+                        ephemeral.api_key
+                    )
+                    mark_direct_route(token)
+                    logger.info(
+                        "agent_reading_model_route_selected",
+                        route="direct",
+                        sandbox_id=str(sandbox.id),
+                        run_id=ephemeral_run_id,
+                        reading=reading_kind,
+                    )
+                else:
+                    logger.info(
+                        "agent_reading_model_route_selected",
+                        route="backend",
+                        reason=fallback_reason or "no_key_returned",
+                        sandbox_id=str(sandbox.id),
+                        reading=reading_kind,
+                    )
                 with slot_lease_heartbeat(slot.id, acquiring=False):
                     ready, ready_env = _prepared(
-                        sandbox, source_archive, job_document, material, files, env
+                        sandbox,
+                        source_archive,
+                        job_document,
+                        upload_material,
+                        files,
+                        env,
                     )
-                    yield ready, ready_env, timeout
+                    yield _ReadyReadingSandbox(
+                        sandbox=ready,
+                        env=ready_env,
+                        timeout_seconds=timeout,
+                        secrets_material=upload_material,
+                    )
                 if stopped.is_set():
                     raise _reading_stopped()
             except Exception:
@@ -471,7 +907,23 @@ def _sandbox(
                 if absent:
                     release_slot_by_provider_ref(str(sandbox.id), reason="deleted")
     finally:
-        revoke_ephemeral_sandbox_key(key_run_id)
+        try:
+            revoke_model_token(token)
+        except Exception:  # noqa: BLE001 - token still expires on its own
+            logger.warning(
+                "agent_reading_model_token_revoke_failed",
+                exc_info=True,
+            )
+        if ephemeral_key_id is not None and ephemeral_run_id is not None:
+            try:
+                revoke_ephemeral_sandbox_key(ephemeral_run_id, key_id=ephemeral_key_id)
+            except Exception:  # noqa: BLE001 - failed revokes are retried by sweep
+                logger.warning(
+                    "agent_reading_direct_key_revoke_failed",
+                    run_id=ephemeral_run_id,
+                    key_id=ephemeral_key_id,
+                    exc_info=True,
+                )
 
 
 def _prepared(sandbox, source_archive, job_document, material, files, env):
@@ -776,9 +1228,11 @@ def run_reading(
     on_created: Callable[[Any], None] | None = None,
     still_wanted: Callable[[], bool] | None = None,
     on_progress: Callable[[ReadingProgress], None] | None = None,
+    organization_id: Any = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
-    before the sandbox goes away."""
+    before the sandbox goes away. The sandbox reaches models on a token of its own,
+    bound to ``organization_id``; without one the reading is refused."""
     with _sandbox(
         source_archive,
         job_document,
@@ -786,14 +1240,15 @@ def run_reading(
         files,
         on_created,
         still_wanted=still_wanted,
-    ) as (
-        sandbox,
-        env,
-        timeout,
-    ):
+        organization_id=organization_id,
+    ) as ready:
+        sandbox = ready.sandbox
+        env = ready.env
+        timeout = ready.timeout_seconds
+        secrets_material = ready.secrets_material
         started_at = timezone.now()
         command = f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}"
-        secret_values = redaction_values(env)
+        secret_values = redaction_values(env, secrets_material)
         if _supports_async_session(sandbox.process):
             exit_code, raw_output, finished_at = _run_async_reading(
                 sandbox,
@@ -1026,6 +1481,46 @@ def _save_scan_diagnostics(
         logger.warning(
             "scan_diagnostics_metadata_not_saved",
             scan_id=str(scan_id),
+            exc_info=True,
+        )
+
+
+def _save_runtime_prebuild_gate(
+    runtime: HarnessAgentVersionRuntime,
+    gate: Mapping[str, Any] | None,
+    *,
+    picked_entry: str = "",
+    bypassed_no_agent: bool = False,
+) -> None:
+    from simulate.services.harness_agent_versions import prebuild_gate_tiers_payload
+
+    tiers = prebuild_gate_tiers_payload(
+        prebuild_gate=gate,
+        picked_entry=picked_entry,
+        bypassed_no_agent=bypassed_no_agent,
+        secret_values=_process_reading_secrets(),
+    )
+    if not tiers:
+        return
+    try:
+        with transaction.atomic():
+            locked = (
+                HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+                .only("id", "preflight_report")
+                .filter(id=runtime.id)
+                .first()
+            )
+            if locked is None:
+                return
+            report = {**(locked.preflight_report or {}), **tiers}
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
+                preflight_report=report, updated_at=timezone.now()
+            )
+            runtime.preflight_report = report
+    except (DatabaseError, InterfaceError):
+        logger.warning(
+            "runtime_prebuild_gate_not_saved",
+            runtime_id=str(runtime.id),
             exc_info=True,
         )
 
@@ -1269,6 +1764,88 @@ def read_version(
         label=str(version_id),
     )
     subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+    picked_entry = _picked_entry(runtime, job_document)
+    if not document_only and runtime.source_kind in (
+        SourceKind.GITHUB,
+        SourceKind.ARCHIVE,
+    ):
+        gate = _safe_prebuild_gate(
+            source_archive,
+            subfolder=subfolder,
+            entry=picked_entry or None,
+            log_context=f"version:{version_id}",
+        )
+        if gate is not None:
+            can_bypass_no_agent = (
+                bool(picked_entry)
+                or bool(gate.get("picked_entry_exists"))
+                or _is_low_confidence_gate(gate)
+            )
+            inspected_block = (
+                bool(gate.get("archive_inspected")) and gate.get("verdict") == "block"
+            )
+            bypassed_no_agent = (
+                inspected_block
+                and can_bypass_no_agent
+                and _has_prebuild_block(gate, "no_agent")
+            )
+            block_code, first_block = (
+                _effective_prebuild_block(gate, bypass_no_agent=bypassed_no_agent)
+                if inspected_block
+                else ("", {})
+            )
+            _save_runtime_prebuild_gate(
+                runtime,
+                gate,
+                picked_entry=picked_entry,
+                bypassed_no_agent=bypassed_no_agent,
+            )
+            if bypassed_no_agent:
+                logger.info(
+                    "agent_reading_prebuild_gate_bypassed_no_agent",
+                    agent_version_id=str(version_id),
+                    entry=picked_entry or None,
+                    picked_entry_exists=gate.get("picked_entry_exists"),
+                )
+            if block_code:
+                logger.info(
+                    "agent_reading_prebuild_gate_skipped_sandbox",
+                    agent_version_id=str(version_id),
+                    prebuild_gate_skipped_sandbox=True,
+                    block_code=block_code,
+                    verdict="block",
+                    estimated_compute_saved=gate.get("estimated_compute_saved"),
+                    elapsed_ms=gate.get("elapsed_ms"),
+                )
+                effective_blocks = [
+                    item
+                    for item in (gate.get("blocks") or ())
+                    if not (
+                        bypassed_no_agent
+                        and isinstance(item, Mapping)
+                        and str(item.get("code") or "") == "no_agent"
+                    )
+                ]
+                details: dict[str, Any] = {
+                    "prebuild_gate_skipped_sandbox": True,
+                    "estimated_compute_saved": gate.get("estimated_compute_saved"),
+                    "blocks": effective_blocks,
+                    "warnings": gate.get("warnings") or [],
+                    "info_notes": gate.get("info_notes") or [],
+                    "verdict": "block",
+                }
+                if first_block.get("fix_suggestion"):
+                    details["fix_suggestion"] = str(first_block["fix_suggestion"])
+                return ReadOutcome(
+                    "failed",
+                    code=block_code,
+                    message=str(
+                        first_block.get("message")
+                        or "Source blocked by pre-build static check."
+                    )[:2000],
+                    retryable=False,
+                    details=details,
+                )
     if subfolder:
         source_archive = scope_archive_to_subfolder(source_archive, subfolder)
     labels = {
@@ -1289,6 +1866,7 @@ def read_version(
         labels=labels,
         collect=_collect_with_diagnostics,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1594,6 +2172,7 @@ def read_version_contract(
         files=files,
         still_wanted=still_wanted,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1827,12 +2406,19 @@ def _store_required_names(
         NoAnswer,
         merge_required_names,
         reading_required_names,
+        replacing_parent_choices,
     )
 
     # Storing the document may have saved the payload (the prompt's own mark comes off),
     # so it is read again under the lock already held.
     locked.refresh_from_db(
-        fields=["agent_payload", "required_variable_names", "preflight_status"]
+        fields=[
+            "agent_payload",
+            "parent_id",
+            "required_variable_names",
+            "required_variable_choices",
+            "preflight_status",
+        ]
     )
     names = reading_required_names(contract, locked.agent_payload or {})
     if isinstance(names, NoAnswer):
@@ -1843,16 +2429,24 @@ def _store_required_names(
             agent_version_id=str(locked.agent_version_id),
         )
         return
+    pending = locked.preflight_status == Status.PENDING
+    replacing_parent = replacing_parent_choices(
+        locked,
+        locked.agent_payload,
+        pending=pending,
+    )
     required, own_payload = merge_required_names(
         locked.required_variable_names,
         locked.agent_payload,
         names,
-        pending=locked.preflight_status == Status.PENDING,
+        pending=pending,
     )
     changes: dict[str, Any] = {
         "required_variable_names": required,
         "updated_at": timezone.now(),
     }
+    if replacing_parent:
+        changes["required_variable_choices"] = []
     if own_payload is not None:
         changes["agent_payload"] = own_payload
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
@@ -1915,29 +2509,119 @@ def scan_source(scan_id: UUID | str) -> None:
 
     if getattr(settings, "HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED", False):
         from simulate.services.harness_source_inspection import (
-            blocker_error_message,
+            blocker_error,
             inspect_source,
         )
 
         inspection = inspect_source(source_archive, subfolder=source.get("subfolder"))
         blocker = inspection.first_blocker
         if blocker is not None:
-            blocker_exc = HostedHarnessError(
-                blocker.reason_code or "source_folder_unusable",
-                blocker_error_message(blocker),
-                status_code=422,
-                details={
-                    "attribution": blocker.attribution,
-                    "reason_code": blocker.reason_code,
-                    "evidence": [
-                        {"path": path, "line": line} for path, line in blocker.evidence
-                    ],
-                },
-            )
             _finish_scan(
-                scan, AgentScan.Status.FAILED, failure=_platform_failure(blocker_exc)
+                scan,
+                AgentScan.Status.FAILED,
+                failure=_platform_failure(blocker_error(blocker)),
             )
             return
+
+    scan_entry = source_entry(source.get("entry"))
+    gate = _safe_prebuild_gate(
+        source_archive,
+        subfolder=str(source.get("subfolder") or ""),
+        entry=scan_entry or None,
+        log_context=f"scan:{scan.id}",
+    )
+    if (
+        gate is not None
+        and gate.get("archive_inspected")
+        and gate.get("verdict") == "block"
+    ):
+        bypass_scan_no_agent = (
+            bool(scan_entry)
+            or bool(gate.get("picked_entry_exists"))
+            or _is_low_confidence_gate(gate)
+        )
+        block_code, first_block = _effective_prebuild_block(
+            gate, bypass_no_agent=bypass_scan_no_agent
+        )
+        if block_code:
+            from simulate.serializers.agent_reading import AgentScanSerializer
+            from simulate.services.harness_agent_versions import summarize_prebuild_gate
+
+            logger.info(
+                "agent_scan_prebuild_gate_skipped_sandbox",
+                scan_id=str(scan.id),
+                prebuild_gate_skipped_sandbox=True,
+                block_code=block_code,
+                verdict="block",
+                estimated_compute_saved=gate.get("estimated_compute_saved"),
+                elapsed_ms=gate.get("elapsed_ms"),
+            )
+            is_error = block_code in _PREBUILD_ERROR_CODES
+            scan_status = AgentScan.Status.ERROR if is_error else AgentScan.Status.NONE
+            gate_summary = summarize_prebuild_gate(
+                gate,
+                picked_entry=scan_entry,
+                bypassed_no_agent=(
+                    bypass_scan_no_agent and _has_prebuild_block(gate, "no_agent")
+                ),
+                secret_values=_process_reading_secrets(),
+            )
+            report_error = (
+                {
+                    "code": block_code,
+                    "message": str(
+                        first_block.get("message")
+                        or "Source exceeded pre-build limits or could not be scanned."
+                    )[:2000],
+                }
+                if is_error
+                else None
+            )
+            raw_commit = str(commit or source.get("commit_sha") or "").strip().lower()
+            valid_commit = (
+                raw_commit
+                if len(raw_commit) == 40
+                and all(ch in "0123456789abcdef" for ch in raw_commit)
+                else None
+            )
+            short_report: dict[str, Any] = {
+                "schema_version": AGENT_SCAN_SCHEMA,
+                "status": "error" if is_error else "none",
+                "commit_sha": valid_commit,
+                "agents": [],
+                "truncated": bool(gate.get("truncated")),
+                "error": report_error,
+                "verdict": "block",
+                "blocks": (
+                    list(gate_summary["blocks"])[:20]
+                    if gate_summary is not None
+                    else []
+                ),
+                "warnings": (
+                    list(gate_summary["warnings"])[:50]
+                    if gate_summary is not None
+                    else []
+                ),
+                "confidence": gate.get("confidence") or {},
+                "evidence": gate.get("evidence") or [],
+                "prebuild_gate": gate_summary,
+                "prebuild_gate_skipped_sandbox": True,
+                "estimated_compute_saved": (
+                    gate_summary.get("estimated_compute_saved")
+                    if gate_summary is not None
+                    else None
+                ),
+            }
+            serializer = AgentScanSerializer(data=short_report)
+            if serializer.is_valid():
+                _finish_scan(scan, scan_status, report=dict(serializer.validated_data))
+                return
+            logger.warning(
+                "agent_scan_prebuild_short_report_invalid",
+                scan_id=str(scan.id),
+                block_code=block_code,
+                errors=str(serializer.errors)[:2000],
+            )
 
     diagnostics = _DiagnosticsRecorder(
         scope="scan",
@@ -1989,6 +2673,7 @@ def scan_source(scan_id: UUID | str) -> None:
             collect=collect,
             on_created=keep_sandbox_id,
             on_progress=diagnostics.on_progress,
+            organization_id=scan.organization_id,
         )
     except Exception:
         if _scan_stopped(scan.id):

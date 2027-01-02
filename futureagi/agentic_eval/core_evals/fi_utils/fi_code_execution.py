@@ -20,6 +20,23 @@ _JS_ENTRY = re.compile(r"\bfunction\s+(evaluate|main)\s*\(")
 _JS_FALLBACK = re.compile(r"^\s*(function\s|const\s|let\s|var\s)", re.MULTILINE)
 
 
+def language_of_code(code: str) -> str | None:
+    """The language ``code`` is written in, or None when it could be either.
+
+    Goes by entry-point shape (`def evaluate` vs `function evaluate`).
+    Substring matching on ``"function"`` / ``"const"`` / ``"let"`` would
+    mis-route Python evals that mention those words as data (e.g. inside
+    a keyword set) to the JS executor.
+    """
+    if _JS_ENTRY.search(code):
+        return "javascript"
+    if _PY_ENTRY.search(code):
+        return "python"
+    if _JS_FALLBACK.search(code):
+        return "javascript"
+    return None
+
+
 class CodeExecution(Step):
     """
     Step that executes user-provided code in a sandboxed environment.
@@ -37,19 +54,8 @@ class CodeExecution(Step):
     name: str | None = None
 
     def detect_language(self, code: str) -> str:
-        """Detect language by entry-point shape (`def evaluate` vs `function evaluate`).
-
-        Substring matching on ``"function"`` / ``"const"`` / ``"let"`` would
-        mis-route Python evals that mention those words as data (e.g. inside
-        a keyword set) to the JS executor.
-        """
-        if _JS_ENTRY.search(code):
-            return "javascript"
-        if _PY_ENTRY.search(code):
-            return "python"
-        if _JS_FALLBACK.search(code):
-            return "javascript"
-        return "python"
+        """The language of ``code`` (``language_of_code``), else Python."""
+        return language_of_code(code) or "python"
 
     def execute_python(self, input_data: dict[str, Any]) -> dict[str, Any] | None:
         """Execute Python code in a production-grade sandbox.
@@ -61,6 +67,8 @@ class CodeExecution(Step):
         4. Minimal environment
         """
         from agentic_eval.core_evals.fi_utils.sandbox import (
+            FAULT_CATEGORY_WRAPPER,
+            SandboxResponse,
             execute_sandboxed_python,
         )
 
@@ -71,11 +79,17 @@ class CodeExecution(Step):
                 timeout=30,
             )
         except Exception as e:
-            logger.error("Sandboxed Python execution failed", error=str(e))
-            return {
-                "status": "error",
-                "data": f"Failed to execute Python code: {e}",
-            }
+            logger.error(
+                "Sandboxed Python execution failed", error_type=type(e).__name__
+            )
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": f"Failed to execute Python code: {e}",
+                },
+                fault_category=FAULT_CATEGORY_WRAPPER,
+                actual_language="python",
+            )
 
     def execute_javascript(self, input_data: dict[str, Any]) -> dict[str, Any] | None:
         """Execute JavaScript code in a production-grade sandbox.
@@ -88,6 +102,8 @@ class CodeExecution(Step):
         5. Timeout enforcement
         """
         from agentic_eval.core_evals.fi_utils.sandbox import (
+            FAULT_CATEGORY_WRAPPER,
+            SandboxResponse,
             execute_sandboxed_javascript,
         )
 
@@ -98,11 +114,15 @@ class CodeExecution(Step):
                 timeout=30,
             )
         except Exception as e:
-            logger.error("Sandboxed JS execution failed", error=str(e))
-            return {
-                "status": "error",
-                "data": f"Failed to execute JavaScript code: {e}",
-            }
+            logger.error("Sandboxed JS execution failed", error_type=type(e).__name__)
+            return SandboxResponse(
+                {
+                    "status": "error",
+                    "data": f"Failed to execute JavaScript code: {e}",
+                },
+                fault_category=FAULT_CATEGORY_WRAPPER,
+                actual_language="javascript",
+            )
 
     def execute(self, input_data: Any) -> dict[str, Any] | None:
         """Execute the code with the input data."""
@@ -116,8 +136,24 @@ class CodeExecution(Step):
         # / "javascript" must be honoured even if the body looks ambiguous.
         if not self.language:
             self.language = self.detect_language(self.code)
+        else:
+            self.language = self.language.strip().lower()
 
         if self.language == "javascript":
             return self.execute_javascript(input_data)
-        else:
+        if self.language == "python":
             return self.execute_python(input_data)
+
+        from agentic_eval.core_evals.fi_utils.sandbox import (
+            FAULT_CATEGORY_WRAPPER,
+            SandboxResponse,
+        )
+
+        return SandboxResponse(
+            {
+                "status": "error",
+                "data": f"Unsupported language: {self.language}",
+            },
+            fault_category=FAULT_CATEGORY_WRAPPER,
+            actual_language=self.language,
+        )

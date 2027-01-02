@@ -23,8 +23,20 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import OperationalError, connection, transaction
-from model_hub.services.row_source_gate import row_source_enabled
-from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
+
+try:
+    from model_hub.services.row_source_gate import row_source_enabled
+except ImportError:
+    from tfc.utils.default_on import on_unless_turned_off
+
+    def row_source_enabled() -> bool:
+        return on_unless_turned_off("DSX_DATASET_ROW_SOURCE_ENABLED")
+
+
+try:
+    from model_hub.services.row_sources import SOURCE_CONTEXT_VERSION
+except ImportError:
+    SOURCE_CONTEXT_VERSION = 1
 
 import tracer.tasks.dataset as _dataset_tasks
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
@@ -183,21 +195,37 @@ def _present_spans(project, span_ids: list[str]) -> set[str]:
     return {str(span.id) for span in spans}
 
 
-def _import_chunk(project, chunk, vanished: set[str], **import_kwargs) -> list[str]:
+def _import_chunk(
+    project,
+    chunk,
+    vanished: set[str],
+    rejected: set[str] | None = None,
+    **import_kwargs,
+) -> list[str]:
     """Import one chunk in its own transaction; returns the span ids it added.
 
     The transaction takes the dataset lock and waits for it at most as long as
     ``SET_LOCK_TIMEOUT`` allows. A span that left ClickHouse after it was found
     goes into ``vanished`` and the rest of the chunk is imported once more.
+    When ``rejected`` is given, spans whose content cannot be read are added
+    to ``rejected`` while the rest of the chunk still commits.
     """
     for attempt in range(2):
+        attempt_rejected: set[str] = set()
         try:
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute(SET_LOCK_TIMEOUT)
-                return list(
-                    import_spans_bulk_added_ids(span_ids=chunk, **import_kwargs)
+                added = list(
+                    import_spans_bulk_added_ids(
+                        span_ids=chunk,
+                        rejected=attempt_rejected if rejected is not None else None,
+                        **import_kwargs,
+                    )
                 )
+            if rejected is not None:
+                rejected.update(attempt_rejected)
+            return added
         except ValueError as exc:
             if attempt or exc.args != (SPANS_UNAVAILABLE,):
                 raise
@@ -216,6 +244,8 @@ def _validation_error(exc: Exception) -> bool:
     """A refusal the route answers with a 400 and its message, as the view does."""
     import tracer.views.dataset as _dataset_views
 
+    if isinstance(exc, _dataset_tasks.RowsRefusedBySchema):
+        return True
     bulk_validation_messages = getattr(_dataset_views, "_BULK_VALIDATION_MESSAGES", ())
     if not isinstance(exc, ValueError) or len(exc.args) != 1:
         return False
@@ -295,7 +325,12 @@ def add_dataset_items(
                 continue
             try:
                 added_spans.update(
-                    _import_chunk(project, chunk, vanished, **import_kwargs)
+                    _import_chunk(
+                        project,
+                        chunk,
+                        vanished,
+                        **import_kwargs,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - reported as failed ids
                 error = exc
@@ -304,7 +339,7 @@ def add_dataset_items(
                     "public_dataset_items_chunk_failed",
                     dataset_id=str(dataset.id),
                     error_type=type(exc).__name__,
-                    # A fixed, allow-listed refusal text (no request data).
+                    # A refusal the caller may read: no trace content in it.
                     reason=exc.args[0] if _validation_error(exc) else None,
                     chunk_size=len(chunk),
                     exc_info=not _expected(exc),

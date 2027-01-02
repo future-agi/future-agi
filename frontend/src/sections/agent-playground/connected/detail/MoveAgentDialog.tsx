@@ -78,7 +78,7 @@ function PlatformChip({
       {logo ? (
         <PlatformLogo id={option.logoId} name={option.name} />
       ) : (
-        <Iconify icon={option.icon} width={16} />
+        <Iconify icon={option.icon} width={14} />
       )}
       {logo?.type === "wordmark" ? null : (
         <Typography component="span" sx={{ typography: "s2", fontWeight: 500 }}>

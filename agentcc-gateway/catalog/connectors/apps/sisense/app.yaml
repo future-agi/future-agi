@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sisense"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sisense"
 description: "API-first embedded BI platform for ElastiCubes, live models, and widgets."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://sisense.dev"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://sisense.dev"

@@ -285,6 +285,66 @@ describe("axios response shape", () => {
     });
   });
 
+  it("reads the JSON body of a failed blob request", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    const failed = (status, body) => ({
+      config: { url: "/reports/export/", method: "post", responseType: "blob" },
+      response: { status, headers: {}, data: new Blob([body]) },
+    });
+
+    await expect(
+      rejected(
+        failed(500, JSON.stringify({ detail: "No calls.", code: "empty" })),
+      ),
+    ).rejects.toEqual({
+      detail: "No calls.",
+      code: "empty",
+      statusCode: 500,
+      transportCode: undefined,
+    });
+    await expect(rejected(failed(502, "<html></html>"))).rejects.toEqual({
+      statusCode: 502,
+      transportCode: undefined,
+    });
+  });
+
+  it("recognises a refusal code sent as a blob", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+    const onNoAccess = vi.fn();
+    window.addEventListener("no-workspace-access", onNoAccess);
+
+    await expect(
+      rejected({
+        config: { url: "/reports/export/", method: "post" },
+        response: {
+          status: 403,
+          headers: {},
+          data: new Blob([JSON.stringify({ code: "no_workspace_access" })]),
+        },
+      }),
+    ).rejects.toMatchObject({ code: "no_workspace_access", statusCode: 403 });
+
+    window.removeEventListener("no-workspace-access", onNoAccess);
+    expect(onNoAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not spread a text body into one key per character", async () => {
+    const rejected = axiosInstance.interceptors.response.handlers.find(
+      (handler) => handler.rejected,
+    ).rejected;
+
+    await expect(
+      rejected({
+        config: { url: "/reports/", method: "get" },
+        response: { status: 502, headers: {}, data: "<html></html>" },
+      }),
+    ).rejects.toEqual({ statusCode: 502, transportCode: undefined });
+  });
+
   it("preserves errors raised before a request receives a response", async () => {
     const rejected = axiosInstance.interceptors.response.handlers.find(
       (handler) => handler.rejected,
@@ -543,6 +603,271 @@ describe("user-info refusals and the tab's selection", () => {
     } finally {
       window.removeEventListener("no-workspace-access", listener);
       localStorage.clear();
+    }
+  });
+
+  it("keeps a support session signed in when the Omega session exchange refuses it", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("accessToken", "synthetic-support-access");
+    const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+      data: { access: "synthetic-refreshed-access" },
+    });
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "support_session",
+      detail: "A session started by support cannot use Omega.",
+      message: "A session started by support cannot use Omega.",
+      error: "A session started by support cannot use Omega.",
+      result: "A session started by support cannot use Omega.",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({
+        code: "support_session",
+        statusCode: 401,
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+      expect(localStorage.getItem("accessToken")).toBe(
+        "synthetic-support-access",
+      );
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("does not refresh for a support session the Omega session exchange refuses, even with remember-me", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    localStorage.setItem("accessToken", "synthetic-refreshed-access");
+    const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+      data: { access: "synthetic-another-refreshed-access" },
+    });
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "support_session",
+      detail: "A session started by support cannot use Omega.",
+      message: "A session started by support cannot use Omega.",
+      error: "A session started by support cannot use Omega.",
+      result: "A session started by support cannot use Omega.",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({
+        code: "support_session",
+        statusCode: 401,
+      });
+      expect(post).not.toHaveBeenCalled();
+      expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+      expect(localStorage.getItem("refreshToken")).toBe("synthetic-refresh");
+      expect(localStorage.getItem("accessToken")).toBe(
+        "synthetic-refreshed-access",
+      );
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  // For one release, this app can meet an API of the release before it, and
+  // tabs of that release meet this API. Neither may end a session that works.
+  it.each([
+    [
+      "an older API, nothing to refresh",
+      401,
+      "omega_reauthentication_required",
+      {},
+    ],
+    [
+      "an older API, remember-me",
+      401,
+      "omega_reauthentication_required",
+      { rememberMe: "true", refreshToken: "synthetic-refresh" },
+    ],
+    [
+      "an older API, a support session",
+      401,
+      "omega_reauthentication_required",
+      { sosMode: "true" },
+    ],
+    ["a support session", 401, "support_session", { sosMode: "true" }],
+    ["a support session", 403, "support_session", { sosMode: "true" }],
+  ])(
+    "keeps a live session the Omega session exchange refuses (%s, %i %s)",
+    async (_name, status, code, stored) => {
+      mocks.resetPostHogUser.mockClear();
+      const kept = { accessToken: "synthetic-live-access", ...stored };
+      for (const [key, value] of Object.entries(kept)) {
+        localStorage.setItem(key, value);
+      }
+      const address = window.location.href;
+      const post = vi.spyOn(axiosInstance, "post").mockResolvedValue({
+        data: { access: "synthetic-refreshed-access" },
+      });
+      const config = {
+        url: "/accounts/omega/session-exchange/",
+        method: "post",
+      };
+      try {
+        await expect(
+          rejectedHandler()({
+            config,
+            response: { status, data: { code, detail: "No" }, config },
+          }),
+        ).rejects.toMatchObject({ code, statusCode: status });
+        expect(post).not.toHaveBeenCalled();
+        expect(mocks.resetPostHogUser).not.toHaveBeenCalled();
+        for (const [key, value] of Object.entries(kept)) {
+          expect(localStorage.getItem(key)).toBe(value);
+        }
+        expect(window.location.href).toBe(address);
+      } finally {
+        localStorage.clear();
+      }
+    },
+  );
+
+  it("exempts the older API's code only on the Omega session exchange", async () => {
+    localStorage.setItem("accessToken", "synthetic-access");
+    const config = { url: "/accounts/other/", method: "post" };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: {
+            status: 401,
+            data: { code: "omega_reauthentication_required" },
+            config,
+          },
+        }),
+      ).rejects.toBeDefined();
+      expect(localStorage.getItem("accessToken")).toBeNull();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("ends a session the Omega session exchange says is over, as any other 401 does", async () => {
+    mocks.resetPostHogUser.mockClear();
+    localStorage.setItem("accessToken", "synthetic-revoked-access");
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: {
+            status: 401,
+            data: {
+              code: "authentication_failed",
+              detail: "Invalid browser access token",
+            },
+            config,
+          },
+        }),
+      ).rejects.toBeDefined();
+      expect(mocks.resetPostHogUser).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("accessToken")).toBeNull();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("still runs normal 401 refresh when session-exchange returns a generic authentication failure", async () => {
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("refreshToken", "synthetic-refresh");
+    const post = vi
+      .spyOn(axiosInstance, "post")
+      .mockRejectedValue(new Error("refresh invoked"));
+    const config = {
+      url: "/accounts/omega/session-exchange/",
+      method: "post",
+    };
+    const payload = {
+      status: false,
+      type: "authentication_error",
+      code: "not_authenticated",
+      detail: "Invalid browser access token",
+    };
+    try {
+      await expect(
+        rejectedHandler()({
+          config,
+          response: { status: 401, data: payload, config },
+        }),
+      ).rejects.toMatchObject({ message: "refresh invoked" });
+      expect(post).toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
+  });
+
+  it("decodes a 410 JSON Blob error response without mutating error.response.data", async () => {
+    const blob = new Blob(
+      [
+        JSON.stringify({
+          detail: "This result has expired. Run the query again.",
+        }),
+      ],
+      { type: "application/json" },
+    );
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+    const response = { status: 410, data: blob, config };
+
+    await expect(rejectedHandler()({ config, response })).rejects.toMatchObject(
+      {
+        statusCode: 410,
+        detail: "This result has expired. Run the query again.",
+      },
+    );
+    expect(response.data).toBe(blob);
+  });
+
+  it("rejects cleanly without detail when a 502 error response is a non-JSON HTML Blob", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const htmlBlob = new Blob(["<html><body>502 Bad Gateway</body></html>"], {
+      type: "text/html",
+    });
+    const config = {
+      url: "/tracer/sql-query/exec-1/download/",
+      method: "get",
+      responseType: "blob",
+    };
+
+    try {
+      const rejected = await rejectedHandler()({
+        config,
+        response: { status: 502, data: htmlBlob, config },
+      }).catch((err) => err);
+
+      expect(rejected).toMatchObject({ statusCode: 502 });
+      expect(rejected.detail).toBeUndefined();
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

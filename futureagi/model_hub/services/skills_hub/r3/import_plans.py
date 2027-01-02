@@ -23,6 +23,7 @@ from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.models.skills_hub_r3 import HubSkillIntakePlan, HubSkillIntakeReceipt
 from model_hub.models.skills_hub_v12 import HubSkillContextOperation
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.checks import (
     parse_frontmatter,
     path_is_valid,
@@ -30,6 +31,7 @@ from model_hub.services.skills_hub.checks import (
 )
 from model_hub.services.skills_hub.drafts import _validate_payload
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.langfuse_lock import is_install_lock
 from model_hub.services.skills_hub.limits import (
     MAX_IMPORT_SKILLS,
     MAX_LOOSE_FILES,
@@ -78,6 +80,7 @@ def intake_actor(principal: SkillPrincipal) -> Actor:
             if principal.api_key_id
             else None
         ),
+        agent=principal.agent,
     )
 
 
@@ -180,6 +183,16 @@ def retained_plan(
             f"Keep retained input within {format_bytes(MAX_UNZIPPED_BYTES)}.",
             status=413,
         )
+    for item in items:
+        refuse_agent_secrets(
+            agent=principal.agent,
+            files=item["files"],
+            texts=[
+                item.get("note") or "",
+                item.get("description") or "",
+                *(item.get("tags") or ()),
+            ],
+        )
     payload = {"schema": 1, "items": items, "upload_digest": upload_digest}
     inventory = {
         "schema": 1,
@@ -212,15 +225,21 @@ def retained_plan(
     )
 
 
-def get_import_plan(*, principal: SkillPrincipal, plan_id: UUID) -> HubSkillIntakePlan:
+def get_import_plan(
+    *, principal: SkillPrincipal, plan_id: UUID, kind: str | None = None
+) -> HubSkillIntakePlan:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=False)
-    row = HubSkillIntakePlan.objects.filter(
+    rows = HubSkillIntakePlan.objects.filter(
         pk=plan_id,
         owner_id=principal.user_id,
         organization_id=principal.scope.organization_id,
         workspace_id=principal.scope.workspace_id,
-    ).first()
+    )
+    if kind is not None:
+        # A plan of another kind is not found, so its serializer never sees it.
+        rows = rows.filter(kind=kind)
+    row = rows.first()
     if row is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     if row.expires_at <= timezone.now() or row.payload is None:
@@ -423,8 +442,19 @@ def _upload_items(
             posixpath.splitext(posixpath.basename(group["filename"] or "skill"))[0],
             rejected,
             filename=group["filename"],
+            lock_rejections=[
+                finding
+                for finding in rejected
+                if finding.get("source") == group["source"]
+            ],
+            retain_nested=True,
         )
-        rejected.extend(unassigned_members(group["files"], bundles))
+        roots = [bundle["root"] for bundle in bundles]
+        rejected.extend(
+            finding
+            for finding in unassigned_members(group["files"], bundles)
+            if not is_install_lock(finding["path"], roots)
+        )
         for finding in rejected[start:]:
             finding["source"] = group["source"]
         items.extend(
@@ -688,6 +718,9 @@ def stage_import_item(
             status=409,
         )
     _validate_payload(item["files"], "")
+    refuse_agent_secrets(
+        agent=principal.agent, files=item["files"], texts=provided_tags or ()
+    )
     if skill.kind == "skill":
         checks = run_checks(item["files"], expected_name=skill.name)
         if checks["summary"]["errors"]:
@@ -881,7 +914,12 @@ def accept_retained_item(
 
 
 def list_import_receipts(
-    *, principal: SkillPrincipal, plan_id: UUID, page: int = 1, page_size: int = 25
+    *,
+    principal: SkillPrincipal,
+    plan_id: UUID,
+    page: int = 1,
+    page_size: int = 25,
+    kind: str | None = None,
 ) -> dict:
     """Recover per-item outcomes even when retained upload text has expired."""
     require_private_principal(principal=principal)
@@ -895,16 +933,15 @@ def list_import_receipts(
         raise SkillsHubError(
             "invalid_selector", "Use a valid bounded page.", status=400
         )
-    plan = (
-        HubSkillIntakePlan.objects.filter(
-            pk=plan_id,
-            owner_id=principal.user_id,
-            organization_id=principal.scope.organization_id,
-            workspace_id=principal.scope.workspace_id,
-        )
-        .only("id")
-        .first()
+    plans = HubSkillIntakePlan.objects.filter(
+        pk=plan_id,
+        owner_id=principal.user_id,
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
     )
+    if kind is not None:
+        plans = plans.filter(kind=kind)
+    plan = plans.only("id").first()
     if plan is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     rows = HubSkillIntakeReceipt.objects.filter(

@@ -48,7 +48,10 @@ AI use:
      E2E: updated <ID>        an existing flow changed in this PR
      E2E: covered-by <ID>     an existing, unchanged flow already proves this change
      E2E: exempt (<reason>)   docs | tooling | tests-only | not-in-stack | backend-internal |
-                              gateway-internal | cosmetic | refactor | test-support | harness-gap <what> -->
+                              gateway-internal | cosmetic | refactor | test-support | harness-gap <what>
+     Note: edits to stateful harness service modules (hosted_harness*.py, harness_releases.py,
+     harness_build_retry.py, harness_build_questions.py, harness_cancel.py, harness_provider.py,
+     harness_failure_attribution.py) cannot use `exempt` and must name a `SIM-E2E-<nnn>` flow. -->
 
 E2E:
 
@@ -228,6 +231,7 @@ cd frontend && yarn contracts:check
 - [ ] `yarn contracts:check` passes if API surface changed
 - [ ] I've updated the documentation where relevant
 - [ ] No hardcoded secrets, URLs, or PII
-- [ ] I've signed the [CLA](../CONTRIBUTING.md#contributor-license-agreement-cla)
+- [ ] I've identified all authors and rights holders, disclosed third-party and AI material, and checked my authority to submit this work (any change or doubt goes privately to legal@futureagi.com)
+- [ ] I've personally signed the CLA if required, or will sign when the bot links the agreement on this PR
 - [ ] PR title follows Conventional Commits
 - [ ] Linear issue is linked and updated with status

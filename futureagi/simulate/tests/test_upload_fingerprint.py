@@ -40,6 +40,7 @@ from simulate.services.harness_agent_versions import (
     fill_agent_pin,
     uploaded_fingerprint,
 )
+from simulate.services.harness_source_zip import unpack_source_zip
 from simulate.services.harness_versioning.backfill import effective_runtime
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
@@ -828,7 +829,7 @@ class TestWhoReadsIt:
         monkeypatch.setattr(
             harness_agent_versions,
             "_shared_definition",
-            lambda *_args: SimpleNamespace(id=uuid.uuid4()),
+            lambda *_args, **_kwargs: SimpleNamespace(id=uuid.uuid4()),
         )
         monkeypatch.setattr(
             harness_agent_versions, "environment_owned", lambda *_args: True
@@ -861,3 +862,122 @@ class TestWhoReadsIt:
         # It has just stored the upload: the value is in memory.
         assert uploads.asked == []
         assert _on(version) == _fingerprint_of(OTHER)
+
+
+def _zip_upload(organization, files, filename):
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        for path, data in files.items():
+            archive.writestr(path, data)
+    upload = SimpleUploadedFile(filename, packed.getvalue())
+    with unpack_source_zip(upload, 4096, 10) as (found, paths, name):
+        return store_source_archive(organization, found, paths, name)["source_id"]
+
+
+def _connected_with_entry(agent, files, entry):
+    return create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "archive",
+            "archive_artifact_id": _upload(agent.organization, files),
+        },
+        agent_payload={"connector": "auto", "config": {}, "entry": entry},
+        trigger=Trigger.CONNECT,
+    )
+
+
+class TestANewUploadsEntry:
+    def test_an_entry_under_a_kept_wrapper_follows_the_stripped_upload(self, agent):
+        first = _connected_with_entry(
+            agent,
+            {"my-agent/agent.py": b"print(1)", "my-agent/tools.py": b"x = 1"},
+            "my-agent/agent.py",
+        )
+        archive = _zip_upload(
+            agent.organization,
+            {"my-agent/agent.py": b"print(2)", "my-agent/tools.py": b"x = 1"},
+            "my-agent-v2.zip",
+        )
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).agent_payload["entry"] == "agent.py"
+        assert _runtime(first).agent_payload["entry"] == "my-agent/agent.py"
+
+    def test_an_entry_the_upload_does_not_hold_is_cleared_to_be_detected_again(
+        self, agent
+    ):
+        first = _connected_with_entry(
+            agent, {"bots/support.py": b"print(1)"}, "bots/support.py"
+        )
+        archive = _upload(agent.organization, {"main.py": b"print(2)"})
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        runtime = _runtime(second)
+        assert "entry" not in runtime.agent_payload
+        assert "metadata" not in harness_agent_versions._preflight_payload(
+            runtime, harness_agent_versions.CredentialSet(), {}
+        )
+        assert _runtime(first).agent_payload["entry"] == "bots/support.py"
+
+    def test_an_entry_the_upload_still_holds_is_kept(self, agent):
+        _connected_with_entry(
+            agent,
+            {"my-agent/agent.py": b"print(1)", "agent.py": b"print(0)"},
+            "my-agent/agent.py",
+        )
+        archive = _upload(
+            agent.organization,
+            {"my-agent/agent.py": b"print(2)", "agent.py": b"print(0)"},
+        )
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).agent_payload["entry"] == "my-agent/agent.py"
+
+
+class TestANewUploadsFolder:
+    @pytest.mark.parametrize(
+        ("connected", "uploaded"),
+        [
+            (
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"1"},
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"2"},
+            ),
+            ({"src/agent.py": b"print(1)"}, {"src/agent.py": b"print(2)"}),
+        ],
+        ids=["package-layout", "only-src"],
+    )
+    def test_an_agent_connected_at_the_archive_root_stays_there(
+        self, agent, connected, uploaded
+    ):
+        _version(agent, _upload(agent.organization, connected))
+        archive = _upload(agent.organization, uploaded)
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).source == {"archive_artifact_id": archive}
+
+    def test_a_repository_folder_is_not_carried_onto_an_upload(self, agent):
+        create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={
+                "kind": "github",
+                "repository": "acme/agents",
+                "ref": "main",
+                "commit_sha": "c" * 40,
+                "subfolder": "support",
+            },
+            agent_payload={"connector": "auto", "config": {}},
+            trigger=Trigger.CONNECT,
+        )
+        archive = _upload(agent.organization, {"support/agent.py": b"print(2)"})
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).source == {"archive_artifact_id": archive}

@@ -54,13 +54,28 @@ export function useSkillV11Scope() {
   return { scope, identity, current, queryIdentity, enabled, headers: { 'X-Organization-Id': scope.organizationId, 'X-Workspace-Id': scope.workspaceId } };
 }
 
-export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [] }) {
+// A list can opt in (keepPrevious) to keep showing its rows while its next
+// page or filter loads. Rows stand in only when they were read under the same
+// organization, workspace and user: after a scope switch the list starts
+// empty instead of showing the other scope's rows.
+function rowsFromSameScope(scope) {
+  const prefix = skillsKeys.v11(scope);
+  return (previousData, previousQuery) => {
+    const sameScope = prefix.every((part, index) => previousQuery?.queryKey[index] === part);
+    return sameScope ? previousData : undefined;
+  };
+}
+
+// A read whose params hold lists opts in (paramsSerializer) to a serializer
+// such as src/utils/utils' repeat-key one, tag=a&tag=b; every other read keeps
+// axios's own.
+export function useSkillV11Query({ parts, url, mapper, params, load, enabled = true, poll = false, terminalParts = [], keepPrevious = false, paramsSerializer }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: skillsKeys.v11(access.scope, ...parts),
     queryFn: async ({ signal }) => {
-      const config = { params, signal, headers: access.headers };
+      const config = { params, signal, headers: access.headers, ...(paramsSerializer && { paramsSerializer }) };
       const value = load ? await load(config) : mapper(skillV11Result(await axios.get(url(), config)));
       if (signal.aborted || access.queryIdentity.current !== access.identity) throw new Error('The Skills scope changed.');
       return value;
@@ -68,6 +83,7 @@ export function useSkillV11Query({ parts, url, mapper, params, load, enabled = t
     enabled: access.enabled && enabled, retry: false,
     refetchInterval: poll ? skillJobPollInterval : false,
     refetchIntervalInBackground: false, meta: { errorHandled: true },
+    ...(keepPrevious && { placeholderData: rowsFromSameScope(access.scope) }),
   });
   const settled = useRef(null);
   const terminalKey = JSON.stringify(terminalParts);
@@ -88,10 +104,13 @@ export function idempotencyHeaders(idempotencyKey) {
   return { 'Idempotency-Key': idempotencyKey };
 }
 
-export function useSkillV11Mutation({ send, invalidate = () => [], invalidateLegacy = () => [], writeLegacy = () => [], refreshOnError = () => [] }) {
+// `gcTime: 0` lets a caller whose input or result is a credential drop it from
+// the mutation cache as soon as it calls reset() or unmounts.
+export function useSkillV11Mutation({ send, invalidate = () => [], invalidateLegacy = () => [], writeLegacy = () => [], refreshOnError = () => [], gcTime }) {
   const access = useSkillV11Scope();
   const client = useQueryClient();
   return useMutation({
+    ...(gcTime === undefined ? {} : { gcTime }),
     mutationFn: async (input) => {
       if (!access.enabled || access.current.current !== access.identity) throw new Error('Select an authenticated workspace to continue.');
       const value = await send(input, { headers: access.headers });

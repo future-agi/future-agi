@@ -76,6 +76,12 @@ export function serializeEvalConfig(evalConfig) {
   if (evalConfig.error_localizer_enabled !== undefined) {
     runConfig.error_localizer_enabled = !!evalConfig.error_localizer_enabled;
   }
+  // Judge model generation params. Kept out of RUN_CONFIG_KEYS so a decision
+  // model's typed overrides never carry them; the picker emits them only for
+  // a provider judge model.
+  if (evalConfig.model_params && Object.keys(evalConfig.model_params).length) {
+    runConfig.model_params = evalConfig.model_params;
+  }
   const versionPin =
     evalConfig.config?.version_pin ?? evalConfig.versionPin ?? null;
   const pinnedVersionId =

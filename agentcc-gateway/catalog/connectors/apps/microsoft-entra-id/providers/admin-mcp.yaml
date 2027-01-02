@@ -3,10 +3,14 @@
 # recorded. The server accepts delegated tokens only, supports no DCR, and
 # needs an app registration per MCP client in the customer's own single-tenant
 # Entra tenant (public client, redirect URI under "Mobile and desktop
-# applications", admin consent for MCP.Server.Access). CIMD is announced by
-# Microsoft as "coming shortly" and is not relied on. The protected-resource
-# metadata URL was not served unauthenticated when checked, so the Entra
-# endpoints below come from Microsoft's Entra documentation.
+# applications", admin consent for MCP.Server.Access). Verified 2026-12-30:
+# Microsoft's EnterpriseMCP README now documents CIMD (via Entra Agent
+# Identity) and https://mcp.svc.cloud.microsoft/.well-known/oauth-protected-resource/admin
+# now serves HTTP 200 advertising MCP.Server.Access and User.Read (not
+# EntitlementMgmt-SubjectAccess.ReadWrite). Registration remains [preregistered]
+# because Entra's live OIDC discovery (login.microsoftonline.com/organizations/
+# v2.0/.well-known/openid-configuration) does not advertise
+# client_id_metadata_document_supported and uses a templated {tenantid} issuer.
 # Tools are served by the upstream server (read tools plus write tools that
 # ask the user to confirm); none are declared, so none are pre-approved.
 # Entra requires the tenant in the authorize and token URLs: no default,
@@ -15,7 +19,7 @@
 schema: "connector-manifest/v1#provider"
 app: microsoft-entra-id
 id: admin-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -35,7 +39,6 @@ auth:
       - offline_access
       - https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access
       - https://mcp.svc.cloud.microsoft/admin/User.Read
-      - https://mcp.svc.cloud.microsoft/admin/EntitlementMgmt-SubjectAccess.ReadWrite
     pkce: true
     tokenBody: form
     clientAuth: body
@@ -74,7 +77,10 @@ sources:
     fetchedAt: 2026-11-19
   - fact: auth.oauth2.scopes
     url: https://github.com/microsoft/EnterpriseMCP
-    fetchedAt: 2026-11-19
+    fetchedAt: 2026-12-30
+  - fact: auth.oauth2.scopes
+    url: https://mcp.svc.cloud.microsoft/.well-known/oauth-protected-resource/admin
+    fetchedAt: 2026-12-30
   - fact: auth.oauth2.scopes
     url: https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens
     fetchedAt: 2026-11-19

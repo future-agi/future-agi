@@ -105,6 +105,14 @@ test('harness environment seed leaves chat_eval null when omitted and passes cha
   expect(options.chat_calls).toEqual(chatCalls);
 });
 
+test('harness environment seed leaves harness_managed_eval null when omitted and passes harnessManagedEval through', () => {
+  expect(buildHarnessEnvironmentSeedOptions({}).harness_managed_eval).toBeNull();
+  const options = buildHarnessEnvironmentSeedOptions({
+    harnessManagedEval: { name: 'e2e-harness-col' },
+  });
+  expect(options.harness_managed_eval).toEqual({ name: 'e2e-harness-col' });
+});
+
 test('harness environment seed serializes completedRuns and batches with snake_case minutes_ago', () => {
   const options = buildHarnessEnvironmentSeedOptions({
     completedRuns: [

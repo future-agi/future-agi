@@ -54,13 +54,14 @@ export const PROVIDER_LOGOS = Object.freeze({
   ai21: "/assets/provider-logos/ai21-small.png",
   sagemaker: "/assets/provider-logos/Sagemaker.png",
   elevenlabs: "/assets/provider-logos/elevenlabs.svg",
-  deepgram: "/assets/provider-logos/deepgram.svg",
+  deepgram: "/assets/provider-logos/deepgram-2026.svg",
   inworld: "/assets/provider-logos/inworld-small.png",
   rime: "/assets/provider-logos/rime-small.png",
   neuphonic: "/assets/provider-logos/neuphonic-small.png",
   hume: "/assets/provider-logos/hume-small.png",
   cartesia: "/assets/provider-logos/cartesia-small.png",
   lmnt: "/assets/provider-logos/lmnt-small.png",
+  xai: "/assets/icons/apps/vendor-xai.svg",
 });
 
 export function localProviderLogo(value) {

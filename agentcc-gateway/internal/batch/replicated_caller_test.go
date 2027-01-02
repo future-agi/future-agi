@@ -3,7 +3,9 @@ package batch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,7 +84,7 @@ func delegatedTestCaller(t *testing.T, p *Processor, _ *auth.APIKey) Caller {
 }
 
 func apiKeyTestCaller(_ *testing.T, _ *Processor, k *auth.APIKey) Caller {
-	return CallerForAPIKey(r7Submit(""), k.ID, callerTestKeyOrg)
+	return CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})
 }
 
 func checkDelegatedItem(t *testing.T, s itemIdentity, c Caller) {
@@ -361,7 +363,7 @@ func TestSubmitForOnAReplicatedProcessorRunsAsTheCaller(t *testing.T) {
 	rec := &identityRecorder{}
 	p := NewSharedProcessor(rec.handle, newRepMemStore(), WithKeyStore(keys, true))
 	t.Cleanup(p.Stop)
-	c := CallerForAPIKey(r7Submit(""), k.ID, callerTestKeyOrg)
+	c := CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})
 
 	b, err := p.SubmitFor(r7Requests(2), 1, "trace-v1", c)
 	if err != nil {
@@ -448,4 +450,423 @@ func TestReplicatedBatchRecordHoldsNoCredential(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A cancel of a batch that had finished with every item failed answers
+// failed, as a read does.
+func TestReplicatedCancelOfAFailedBatchAnswersFailed(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		keys, k := callerTestKeys()
+		p := fastReplica(t, errorHandler, store)
+		WithKeyStore(keys, true)(p)
+		b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "failed", "", r7Requests(2), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetStatus(); got != "failed" {
+			t.Fatalf("read status %q; want failed", got)
+		}
+		cancelled, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID)
+		if err != nil || cancelled.GetStatus() != "failed" {
+			t.Fatalf("cancel = %q, %v; want failed", cancelled.GetStatus(), err)
+		}
+	})
+}
+
+// An item that a cancel cut off says so, not that its provider could not be
+// reached; an answer the provider gave is kept.
+func TestReplicatedCancelNamesTheItemItCutOff(t *testing.T) {
+	refused := &models.APIError{Status: 400, Code: "bad", Message: "refused", ProviderStatus: 400}
+	overLimit := &models.APIError{Status: 402, Code: "managed_credits_insufficient", Message: "not enough credit"}
+	unavailable := &models.APIError{Status: 503, Code: "managed_billing_unavailable", Message: "retry shortly"}
+	charged := errors.New("cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged")
+	for name, c := range map[string]struct {
+		err, want error
+		cost      string // "" when it is not known
+	}{
+		"cut off":                     {err: models.ErrUpstreamProvider(0, "request canceled"), want: errors.New("cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown")},
+		"answered":                    {err: refused, want: refused},
+		"cut off with a known charge": {models.ErrInternal("internal server error"), charged, "0.04"},
+		"unreachable, known charge":   {models.ErrUpstreamProvider(0, "request canceled"), charged, "0.04"},
+		"refused by the gateway":      {overLimit, overLimit, "0"},
+		"no billing state":            {unavailable, unavailable, "0"},
+		"answered with a charge":      {refused, refused, "0.04"},
+		"a provider's withheld 408":   {models.UpstreamRejection(408), models.UpstreamRejection(408), "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+				entered := make(chan struct{})
+				keys, k := callerTestKeys()
+				p := fastReplica(t, func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+					close(entered)
+					<-ctx.Done()
+					if c.cost != "" {
+						return nil, map[string]string{"cost": c.cost, "cost_known": "true"}, c.err
+					}
+					return nil, nil, c.err
+				}, store)
+				WithKeyStore(keys, true)(p)
+				b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "cut", "", r7Requests(1), 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitForBatchSignal(t, entered)
+				if _, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID); err != nil {
+					t.Fatal(err)
+				}
+				r := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetResults()[0]
+				if r.Status != "error" || r.Error != c.want.Error() || r.CostKnown != (c.cost != "") {
+					t.Fatalf("result = %+v; want error %q with cost %q", r, c.want, c.cost)
+				}
+			})
+		})
+	}
+}
+
+// An item that a cancel ended just before its provider call says so too, with the
+// error as the chat endpoint answers it.
+func TestReplicatedCancelNamesTheItemItEndedBeforeTheCall(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		entered := make(chan struct{})
+		keys, k := callerTestKeys()
+		chat := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			close(entered)
+			<-r.Context().Done()
+			w.Header().Set("x-agentcc-charge-known", "true")
+			w.Header().Set("x-agentcc-charge", "0")
+			models.WriteError(w, models.ErrEndedBeforeCall(r.Context()))
+		})
+		p := fastReplica(t, RunAsChatRequest(func() http.Handler { return chat }), store)
+		WithKeyStore(keys, true)(p)
+		b, err := p.SubmitWithKeyAs(context.Background(), apiKeyTestCaller(t, p, k), "early", "", r7Requests(1), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForBatchSignal(t, entered)
+		if _, err := p.CancelByID(context.Background(), callerTestKeyOrg, b.ID); err != nil {
+			t.Fatal(err)
+		}
+		r := waitDoneFor(t, p, callerTestKeyOrg, b.ID).GetResults()[0]
+		const want = "cancelled: the batch was cancelled while this item was running; it has no answer, and its cost is what it was charged"
+		if r.Status != "error" || r.Error != want || !r.CostKnown || r.Cost != 0 {
+			t.Fatalf("result = %+v; want error %q at no cost", r, want)
+		}
+	})
+}
+
+// When the replica that accepted a delegated or API-key batch stops, the same
+// submitter can resume the batch on another replica so its unstarted items run
+// with the submitter's verified identity instead of failing closed.
+func TestReplicatedBatchResumedBySameSubmitterAfterTakeover(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		for _, tc := range callerCases() {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				keys, k := callerTestKeys()
+				entered := make(chan struct{}, 1)
+				release := make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				t.Cleanup(releaseOnce)
+				var first atomic.Bool
+				stalling := func(c context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+					if first.CompareAndSwap(false, true) {
+						entered <- struct{}{}
+						<-release
+					}
+					return successHandler(c, req)
+				}
+				a := newSharedProcessor(stalling, store, time.Hour, time.Hour, time.Hour)
+				t.Cleanup(a.Stop)
+				WithKeyStore(keys, true)(a)
+				rec := &identityRecorder{}
+				b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+				t.Cleanup(b.Stop)
+				WithKeyStore(keys, true)(b)
+
+				origCaller := tc.make(t, a, k)
+				created, err := a.SubmitWithKeyAs(ctx, origCaller, "", "trace-orig", r7Requests(2), 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-entered:
+				case <-time.After(10 * time.Second):
+					t.Fatal("replica A never sent an item")
+				}
+
+				expireLease(t, store, created.ID)
+				resumeCaller := tc.make(t, b, k)
+				resumed, err := b.ResumeAs(ctx, resumeCaller, created.ID, "trace-resume")
+				if err != nil {
+					t.Fatalf("ResumeAs failed: %v", err)
+				}
+				if resumed.ID != created.ID {
+					t.Fatalf("resumed batch id %q; want %q", resumed.ID, created.ID)
+				}
+
+				done := waitDoneFor(t, b, tc.owner, created.ID)
+				releaseOnce()
+				drainAll(t, a, b)
+
+				seen := rec.calls()
+				if len(seen) != 1 {
+					t.Fatalf("replica B ran %d items; want 1 unstarted item", len(seen))
+				}
+				tc.check(t, seen[0], resumeCaller)
+				if seen[0].traceID != "trace-resume" {
+					t.Errorf("resumed item trace_id %q; want %q", seen[0].traceID, "trace-resume")
+				}
+				interrupted, succeeded := 0, 0
+				for i, r := range done.GetResults() {
+					switch {
+					case r.Status == "error" && r.Error == interruptedMessage:
+						interrupted++
+					case r.Status == "success":
+						succeeded++
+					default:
+						t.Errorf("result[%d] = %+v; want interrupted or success", i, r)
+					}
+				}
+				if interrupted != 1 || succeeded != 1 {
+					t.Errorf("%d interrupted and %d succeeded; want 1 and 1", interrupted, succeeded)
+				}
+			})
+		}
+	})
+}
+
+// ResumeAs refuses a different key, different org, mismatched caller kind, or
+// internal caller with ErrNotFound and never stores the rejected caller.
+func TestReplicatedBatchResumeRejectsDifferentSubmitterOrKind(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		ctx := context.Background()
+		keys, k := callerTestKeys()
+		otherKey, _ := keys.Create("other-key", "owner", nil, nil, map[string]string{"org_id": callerTestKeyOrg})
+		otherOrgKey, _ := keys.Create("other-org-key", "owner", nil, nil, map[string]string{"org_id": "org-other"})
+
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(releaseOnce)
+		stalling := func(c context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+			return successHandler(c, req)
+		}
+		a := newSharedProcessor(stalling, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(a.Stop)
+		WithKeyStore(keys, true)(a)
+		rec := &identityRecorder{}
+		b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(b.Stop)
+		WithKeyStore(keys, true)(b)
+
+		delegated := batch733Caller(t, a)
+		created, err := a.SubmitWithKeyAs(ctx, delegated, "", "", r7Requests(2), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("replica A never sent an item")
+		}
+		expireLease(t, store, created.ID)
+
+		wrongCallers := []struct {
+			name   string
+			caller Caller
+		}{
+			{"empty caller", Caller{}},
+			{"different key same org", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: otherKey.ID, OrgID: callerTestKeyOrg})},
+			{"different org", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: otherOrgKey.ID, OrgID: "org-other"})},
+			{"same key id wrong kind", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: delegated.KeyID, OrgID: delegated.OrgID})},
+			{"api key caller on delegated batch", CallerForAPIKey(r7Submit(""), auth.Identity{KeyID: k.ID, OrgID: callerTestKeyOrg})},
+		}
+		for _, wc := range wrongCallers {
+			if _, err := b.ResumeAs(ctx, wc.caller, created.ID, ""); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: ResumeAs err = %v; want ErrNotFound", wc.name, err)
+			}
+		}
+		if _, held := b.callers.Load(created.ID); held {
+			t.Fatal("rejected ResumeAs stored a caller on replica B")
+		}
+		if n := len(rec.calls()); n != 0 {
+			t.Fatalf("replica B ran %d items after rejected ResumeAs", n)
+		}
+		releaseOnce()
+		drainAll(t, a, b)
+	})
+}
+
+// ResumeAs refuses a submitter whose key was revoked or delegation withdrawn,
+// stores no caller, and runs no items.
+func TestReplicatedBatchResumeRejectsRevokedSubmitter(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		for _, tc := range callerCases() {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := context.Background()
+				keys, k := callerTestKeys()
+				entered := make(chan struct{}, 1)
+				release := make(chan struct{})
+				releaseOnce := sync.OnceFunc(func() { close(release) })
+				t.Cleanup(releaseOnce)
+				stalling := func(c context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+					select {
+					case entered <- struct{}{}:
+					default:
+					}
+					<-release
+					return successHandler(c, req)
+				}
+				a := newSharedProcessor(stalling, store, time.Hour, time.Hour, time.Hour)
+				t.Cleanup(a.Stop)
+				WithKeyStore(keys, true)(a)
+				rec := &identityRecorder{}
+				b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+				t.Cleanup(b.Stop)
+				WithKeyStore(keys, true)(b)
+
+				origCaller := tc.make(t, a, k)
+				created, err := a.SubmitWithKeyAs(ctx, origCaller, "", "", r7Requests(2), 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-entered:
+				case <-time.After(10 * time.Second):
+					t.Fatal("replica A never sent an item")
+				}
+				expireLease(t, store, created.ID)
+
+				if tc.name == "api_key" {
+					keys.Revoke(k.ID)
+				} else {
+					keys.SyncDelegations(&auth.DelegationSnapshot{Complete: true}, time.Now())
+				}
+
+				if _, err := b.ResumeAs(ctx, origCaller, created.ID, ""); !errors.Is(err, ErrCallerRefused) {
+					t.Fatalf("ResumeAs with revoked submitter err = %v; want ErrCallerRefused", err)
+				}
+				if _, held := b.callers.Load(created.ID); held {
+					t.Fatal("refused ResumeAs stored a caller on replica B")
+				}
+				if n := len(rec.calls()); n != 0 {
+					t.Fatalf("replica B ran %d items for a revoked submitter", n)
+				}
+				releaseOnce()
+				drainAll(t, a, b)
+			})
+		}
+	})
+}
+
+// ResumeAs on an already completed batch returns the completed snapshot without
+// storing a caller or re-running any items.
+func TestReplicatedBatchResumeOnCompletedBatchIsNoOp(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		ctx := context.Background()
+		keys, k := callerTestKeys()
+		a := newSharedProcessor(successHandler, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(a.Stop)
+		WithKeyStore(keys, true)(a)
+		rec := &identityRecorder{}
+		b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(b.Stop)
+		WithKeyStore(keys, true)(b)
+
+		c := apiKeyTestCaller(t, a, k)
+		created, err := a.SubmitWithKeyAs(ctx, c, "", "", r7Requests(1), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDoneFor(t, a, callerTestKeyOrg, created.ID)
+
+		got, err := b.ResumeAs(ctx, c, created.ID, "trace-noop")
+		if err != nil {
+			t.Fatalf("ResumeAs on completed batch failed: %v", err)
+		}
+		if got.GetCompletedAt() == nil {
+			t.Fatal("expected completed batch snapshot")
+		}
+		if _, held := b.callers.Load(created.ID); held {
+			t.Fatal("ResumeAs stored a caller for an already completed batch")
+		}
+		if n := len(rec.calls()); n != 0 {
+			t.Fatalf("replica B ran %d items on a completed batch", n)
+		}
+	})
+}
+
+// A matching delegated idempotency retry attaches its caller on the replica
+// that receives the retry and runs only the item that was not started before
+// the original lease ended.
+func TestReplicatedDelegatedKeyRetryResumesUnstartedItems(t *testing.T) {
+	forEachStore(t, func(t *testing.T, store ReplicatedStore) {
+		ctx := context.Background()
+		keys, _ := callerTestKeys()
+		entered := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+		var first atomic.Bool
+		stalling := func(c context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+			if first.CompareAndSwap(false, true) {
+				entered <- struct{}{}
+				<-release
+			}
+			return successHandler(c, req)
+		}
+		a := newSharedProcessor(stalling, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(a.Stop)
+		WithKeyStore(keys, true)(a)
+		rec := &identityRecorder{}
+		b := newSharedProcessor(rec.handle, store, time.Hour, time.Hour, time.Hour)
+		t.Cleanup(b.Stop)
+		WithKeyStore(keys, true)(b)
+
+		orig := batch733Caller(t, a)
+		created, err := a.SubmitWithKeyAs(ctx, orig, "delegated-retry", "trace-original", r7Requests(2), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the original replica did not start an item")
+		}
+		expireLease(t, store, created.ID)
+
+		resume := batch733Caller(t, b)
+		got, err := b.SubmitWithKeyAs(ctx, resume, "delegated-retry", "trace-retry", r7Requests(2), 1)
+		if err != nil || got.ID != created.ID {
+			t.Fatalf("matching retry = %+v, %v; want %s", got, err, created.ID)
+		}
+		done := waitDoneFor(t, b, batch733Org, created.ID)
+		releaseOnce.Do(func() { close(release) })
+		drainAll(t, a, b)
+		calls := rec.calls()
+		if len(calls) != 1 {
+			t.Fatalf("the retry replica ran %d items, want 1", len(calls))
+		}
+		checkDelegatedItem(t, calls[0], resume)
+		if calls[0].traceID != "trace-retry" {
+			t.Fatalf("resumed item trace id %q, want trace-retry", calls[0].traceID)
+		}
+		interrupted, succeeded := 0, 0
+		for _, result := range done.GetResults() {
+			switch {
+			case result.Status == "error" && result.Error == interruptedMessage:
+				interrupted++
+			case result.Status == "success":
+				succeeded++
+			}
+		}
+		if interrupted != 1 || succeeded != 1 {
+			t.Fatalf("%d interrupted and %d succeeded, want 1 and 1", interrupted, succeeded)
+		}
+	})
 }

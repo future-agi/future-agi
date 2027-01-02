@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "plaid"
-version: "1.0.0"
+version: "1.0.1"
 name: "Plaid"
 description: "Create Link tokens, read connected bank accounts, live balances, and incremental transactions."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://plaid.com/docs/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://plaid.com/docs/api/"

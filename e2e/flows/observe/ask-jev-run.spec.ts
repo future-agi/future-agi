@@ -1,5 +1,5 @@
 import { request } from '@playwright/test';
-import { test, expect } from '../../lib/licensed-customer';
+import { test, expect, signInThroughPage } from '../../lib/licensed-page-sign-in';
 import type { TestActor } from '../../lib/provisioning';
 import { sendTrace } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
@@ -27,6 +27,14 @@ const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-ke
 const PASS_MARKER = 'e2e-decision:pass';
 // InstantEval/EvaluateMenu.jsx action title on the Traces view.
 const ASK_A_QUESTION = /Ask a question/;
+// layouts/dashboard/config-navigation.jsx: the OBSERVE section's "Tracing" item, a link in the
+// sidebar's nav landmark (as INSIGHTSHUB-E2E-011 opens it).
+const TRACING = 'Tracing';
+// page/AskComposer.jsx: with the Insights hub on (the E2E frontend's build) Ask a question opens
+// the hub's composer, whose button reads Ask; what it reads and costs is its tooltip.
+const ASK = 'Ask';
+// page/AskRunView.jsx HubAnswerNumbers: the hub's answer counts, "2 Yes  1 No", as one group.
+const ANSWER_SUMMARY = 'Answer summary';
 
 // The three traces, by their minted input, and the answer each must get. The
 // expected answers are written out, not derived from where the marker is put,
@@ -62,8 +70,10 @@ test('OBS-E2E-065: Ask Jev reads every trace and shows each answer', {
     steps: [
       'send 3 traces to a new Observe project, one whose output the mock answers No',
       'save the org TypeSafe key through the endpoint AI Providers uses',
-      'open the project\'s Traces view, its Evaluate menu, and choose Ask a question',
-      'type a yes/no question and click Ask Jev, which starts at once under the confirm size',
+      'sign in through the sign-in page',
+      'open Tracing from the sidebar and click the project\'s row, which opens its Traces view',
+      'open the Traces view\'s Evaluate menu and choose Ask a question, which opens Ask in the Insights hub',
+      'type a yes/no question and click Ask, which starts at once under the confirm size',
       'watch the run finish: its status line says every trace was answered',
       'read the run\'s traces table',
     ],
@@ -72,13 +82,15 @@ test('OBS-E2E-065: Ask Jev reads every trace and shows each answer', {
       'GET /tracer/instant-eval/rows/ returns exactly the three seeded trace ids, each with its expected answer',
     ],
     browserChecks: [
-      'the status line says 3 traces answered and the counts read 2 Yes · 1 No',
+      'Ask a question opens /dashboard/insights/:id/ask, which says it came from Traces and links back to the Traces view',
+      'the status line says 3 traces answered and the answer summary reads 2 Yes and 1 No',
       'the traces table shows exactly the three seeded traces, each with the same answer as the rows API',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // SPAN_VISIBLE 15 + EVAL_RESULT 90 + five UI_READY browser waits 300 + headroom 15.
-  test.setTimeout(420_000);
+  // SPAN_VISIBLE 15 + EVAL_RESULT 90 + sign-in 2 UI_READY 120 + two navigation steps 120
+  // + five UI_READY browser waits 300 + headroom 15.
+  test.setTimeout(660_000);
   page.setDefaultTimeout(UI_READY);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const projectName = `e2e-ask65-${suffix}`;
@@ -114,16 +126,35 @@ test('OBS-E2E-065: Ask Jev reads every trace and shows each answer', {
 
   await test.step('seed: the org TypeSafe key', () => ensureTypesafeKey(actor));
 
+  await test.step('UI: sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor);
+    // Where sign-in lands (config-global.js PATH_AFTER_LOGIN, under /dashboard/).
+    await ui(page).toHaveURL(/\/dashboard\//);
+  }, { timeout: 2 * UI_READY });
+
+  await test.step('UI: the sidebar\'s Tracing and the project\'s row open its Traces view', async () => {
+    await page.getByRole('navigation').getByRole('link', { name: TRACING, exact: true }).click();
+    await ui(page).toHaveURL(/\/dashboard\/observe\/?(\?|$)/);
+    // sections/project/ObserveListView.jsx: the row's name cell; a row click opens its llm-tracing
+    // page, on the Traces view. The tags cell names the project only in an aria-label.
+    await page.getByRole('row').filter({ hasText: projectName })
+      .getByText(projectName, { exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/llm-tracing`));
+  }, { timeout: 2 * UI_READY });
+
   const { taskId, configId } = await test.step('UI: ask the question; 3 traces start without a confirm', async () => {
-    await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces&selectedTab=trace`,
-      { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
     await page.getByRole('menu').getByRole('menuitem').filter({ hasText: ASK_A_QUESTION }).click();
+    // With the Insights hub on (the E2E frontend's build), the hub is the only
+    // home of Ask (observeHandoff.js askLink), and it names the view it left.
+    await ui(page).toHaveURL(url => url.pathname === `/dashboard/insights/${projectId}/ask`);
+    await ui(page.getByText('From Traces', { exact: true })).toBeVisible();
+    await ui(page.getByRole('link', { name: 'Back to Traces', exact: true }))
+      .toHaveAttribute('href', new RegExp(`^/dashboard/observe/${projectId}/llm-tracing\\?`));
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByTestId('ask-actions')
-      .getByRole('button', { name: `Ask Jev about ${SEED.length} traces`, exact: true }).click();
+    await page.getByTestId('ask-actions').getByRole('button', { name: ASK, exact: true }).click();
     const response = await started;
     const sent = response.request().postDataJSON() as { config_ids: string[] };
     const body = await response.json() as { result: { task_id: string } };
@@ -162,9 +193,12 @@ test('OBS-E2E-065: Ask Jev reads every trace and shows each answer', {
   });
 
   await test.step('UI: the status line, the counts and the traces table agree', async () => {
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask\\?run=${taskId}(&|$)`));
+    await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?run=${taskId}(&|$)`));
     await ui(page.getByText(/^3 traces answered( in .+)?$/)).toBeVisible();
-    await ui(page.getByText(`${COUNTS.Yes} Yes · ${COUNTS.No} No`, { exact: true })).toBeVisible();
+    // Each answer is a big number and its word, side by side: "2 Yes", then "1 No" (an unsure
+    // count or the agreement chip may follow them).
+    await ui(page.getByRole('group', { name: ANSWER_SUMMARY, exact: true }))
+      .toHaveText(new RegExp(`^${COUNTS.Yes} Yes\\s*${COUNTS.No} No`));
     const table = page.getByRole('region', { name: 'Traces asked about' });
     const bodyRows = table.getByRole('rowgroup').nth(1).getByRole('row');
     await ui(bodyRows).toHaveCount(SEED.length);

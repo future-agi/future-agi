@@ -2,7 +2,7 @@ import { Box, Typography } from "@mui/material";
 import React, { useMemo } from "react";
 import BottomAction from "./BottomAction";
 import PropTypes from "prop-types";
-import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { menuesConstant } from "../../constant";
 import CreateFirstDataset from "./CreateFirstDataset";
 import CreateFirstEvaluation from "./CreateFirstEvaluation";
@@ -19,11 +19,11 @@ const componentFilter = {
     componentKey: "key",
   },
   createFirstDataset: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "dataset",
   },
   createFirstEvaluation: {
-    bottomAction: false,
+    bottomAction: true,
     componentKey: "evals",
   },
   RunFirstExperiment: {
@@ -41,7 +41,12 @@ const componentFilter = {
   complete: { bottomAction: false, componentKey: "complete" },
 };
 
-const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
+const InitialSetupOptions = ({
+  currentLabel,
+  setCurrentLabel,
+  data,
+  refetchChecks,
+}) => {
   const { bottomAction, componentKey } = useMemo(() => {
     if (Object.prototype.hasOwnProperty.call(componentFilter, currentLabel)) {
       return componentFilter[currentLabel];
@@ -70,9 +75,8 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
       <Box
         sx={{
           flex: 1,
-          // Without the bottom bar, a step's own button gets the same space
-          // below it as the step has on top.
-          padding: bottomAction ? "16px 16px 0px" : "16px",
+          // Give every step uniform padding around its content above the bottom bar.
+          padding: "16px",
           width: "100%",
         }}
       >
@@ -86,10 +90,11 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
               color: "status.success.fg",
             }}
           >
-            <SvgColor
+            <Iconify
               aria-hidden
-              width={16}
-              src="/assets/icons/navbar/ic_evaluate.svg"
+              width={14}
+              icon="solar:check-circle-linear"
+              data-testid="step-done-check-icon"
             />
             <Typography
               variant="s2"
@@ -113,7 +118,11 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
           <RunFirstExperiment setCurrentLabel={setCurrentLabel} />
         </ShowComponent>
         <ShowComponent condition={componentKey === "observe"}>
-          <SetupObsabilityInApplication setCurrentLabel={setCurrentLabel} />
+          <SetupObsabilityInApplication
+            setCurrentLabel={setCurrentLabel}
+            observeCompleted={Boolean(data?.observe)}
+            refetchChecks={refetchChecks}
+          />
         </ShowComponent>
         <ShowComponent condition={componentKey === "invite"}>
           <InviteTeamMembers />
@@ -136,6 +145,7 @@ InitialSetupOptions.propTypes = {
   currentLabel: PropTypes.string,
   setCurrentLabel: PropTypes.func,
   data: PropTypes.object,
+  refetchChecks: PropTypes.func,
 };
 
 export default InitialSetupOptions;

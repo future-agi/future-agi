@@ -22,9 +22,13 @@ import GatewayDateTimeField from "../components/GatewayDateTimeField";
 import { isoToLocalInput, timeZoneLabel } from "../logs/explorerFilters";
 import { useCreateApiKey } from "./hooks/useApiKeys";
 import AccessListField from "./AccessListField";
+import AllowedIpsField from "./AllowedIpsField";
 import AllowedProvidersField from "./AllowedProvidersField";
+import MetadataEnforcementField from "./MetadataEnforcementField";
 import { LABEL_ABOVE_STYLE } from "./labelAbove";
+import { refusedIpsMessage } from "./refusedIps";
 import { useKeyAccessOptions } from "./useKeyAccessOptions";
+import { smallFieldSx } from "../components/frame/fieldRow";
 
 // Create an API key. The secret comes back once; the page shows it in the
 // one-time reveal (onCreated), never here.
@@ -38,8 +42,10 @@ const CreateKeyDialog = ({
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [showNameRejection, setShowNameRejection] = useState(false);
+  const [metadataEnforcement, setMetadataEnforcement] = useState("off");
   const [allowedModels, setAllowedModels] = useState([]);
   const [allowedProviders, setAllowedProviders] = useState([]);
+  const [allowedIps, setAllowedIps] = useState([]);
   const [expiry, setExpiry] = useState("");
   const [expiryIncomplete, setExpiryIncomplete] = useState(false);
   const [expiryFieldKey, setExpiryFieldKey] = useState(0);
@@ -65,8 +71,10 @@ const CreateKeyDialog = ({
     setName("");
     setNameTouched(false);
     setShowNameRejection(false);
+    setMetadataEnforcement("off");
     setAllowedModels([]);
     setAllowedProviders([]);
+    setAllowedIps([]);
     setExpiry("");
     setExpiryIncomplete(false);
     setExpiryFieldKey((n) => n + 1);
@@ -132,8 +140,10 @@ const CreateKeyDialog = ({
     const payload = {
       gateway_id: gatewayId,
       name: keyName,
+      metadata_enforcement: metadataEnforcement,
       allowed_models: allowedModels,
       allowed_providers: allowedProviders,
+      ...(allowedIps.length ? { allowed_ips: allowedIps } : {}),
       ...(expiryDate ? { expires_at: expiryDate.toISOString() } : {}),
     };
     run(
@@ -202,6 +212,13 @@ const CreateKeyDialog = ({
     errorStatus === 400 && typeof errorMessage === "string"
       ? errorMessage.match(/^name:\s+(.+)$/)?.[1]
       : undefined;
+  // A refused address is shown at its field, until the list is edited.
+  const ipsRefusal =
+    errorStatus === 400 ? refusedIpsMessage(errorMessage) : undefined;
+  const ipsError =
+    ipsRefusal && submitted?.payload.allowed_ips === allowedIps
+      ? ipsRefusal
+      : undefined;
   // Report a failed submission without marking a corrected draft invalid.
   const submittedName = submitted?.payload.name;
   const nameFieldError =
@@ -225,7 +242,7 @@ const CreateKeyDialog = ({
       onClose={creating ? undefined : handleClose}
       disableEscapeKeyDown={creating}
       maxWidth={false}
-      PaperProps={{ sx: { maxWidth: 720 } }}
+      PaperProps={{ sx: { maxWidth: 720, ...smallFieldSx } }}
       fullWidth
     >
       <DialogTitle>Create API key</DialogTitle>
@@ -263,19 +280,30 @@ const CreateKeyDialog = ({
           <Typography typography="s2" color="text.secondary">
             This personal key belongs to your signed-in account.
           </Typography>
+          <MetadataEnforcementField
+            value={metadataEnforcement}
+            onChange={(next) => changeDraft(setMetadataEnforcement, next)}
+            disabled={creating}
+          />
           <AccessListField
             label="Allowed models"
             value={allowedModels}
             onChange={(next) => changeDraft(setAllowedModels, next)}
             options={modelOptions}
             disabled={creating}
-            emptyMeaning="Leave empty to allow every model. Console examples use provider/model IDs. Bare model IDs are separate exact grants; neither grants the other."
+            emptyMeaning="Leave empty to allow every model. Supports * wildcards and leading - to exclude (excludes win). A provider/model ID and a bare model ID are separate grants."
           />
           <AllowedProvidersField
             gatewayId={gatewayId}
             label="Allowed providers"
             value={allowedProviders}
             onChange={(next) => changeDraft(setAllowedProviders, next)}
+            disabled={creating}
+          />
+          <AllowedIpsField
+            value={allowedIps}
+            onChange={(next) => changeDraft(setAllowedIps, next)}
+            error={ipsError}
             disabled={creating}
           />
           <Stack spacing={0.5}>
@@ -310,6 +338,7 @@ const CreateKeyDialog = ({
               </Typography>
               <Button
                 size="small"
+                variant="outlined"
                 onClick={clearExpiry}
                 disabled={creating || (!expiry && !expiryIncomplete)}
                 sx={{ flexShrink: 0 }}
@@ -320,10 +349,10 @@ const CreateKeyDialog = ({
           </Stack>
           {timedOut ? (
             <Alert severity="warning">
-              The server did not reply. Your changes are still here. The key may
-              still be created. Check the key list before you try again.
+              The server did not reply, so the key may still be created. Check
+              the key list before you try again.
             </Alert>
-          ) : error && !rejectedNameMessage ? (
+          ) : error && !rejectedNameMessage && !ipsRefusal ? (
             <Alert severity="error">{errorMessage}</Alert>
           ) : null}
           {createdWithNewerDraft && (

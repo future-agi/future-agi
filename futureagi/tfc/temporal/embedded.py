@@ -57,6 +57,7 @@ from typing import NamedTuple
 
 import structlog
 
+from tfc.temporal.common.lookup_threads import give_lookups_own_threads
 from tfc.utils.env import env_int
 
 logger = structlog.get_logger(__name__)
@@ -76,6 +77,11 @@ _activity_pool: contextvars.ContextVar[concurrent.futures.Executor | None] = (
 
 def enabled() -> bool:
     return os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower() in _TRUE
+
+
+def excluded_queues() -> set[str]:
+    excluded_env = os.getenv("TEMPORAL_EXCLUDED_QUEUES", "simulation_runner")
+    return {queue.strip() for queue in excluded_env.split(",") if queue.strip()}
 
 
 # Activity and workflow-task slots per generic queue. FI_APP_* wins: a .env
@@ -133,8 +139,7 @@ def _worker_plans() -> list[_QueuePlan]:
         get_workflows_for_queue,
     )
 
-    excluded_env = os.getenv("TEMPORAL_EXCLUDED_QUEUES", "simulation_runner")
-    excluded = {queue.strip() for queue in excluded_env.split(",") if queue.strip()}
+    excluded = excluded_queues()
     max_activities = _queue_slots("TEMPORAL_MAX_CONCURRENT_ACTIVITIES")
     max_workflow_tasks = _queue_slots("TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS")
     workflows = get_all_workflows()
@@ -458,6 +463,7 @@ class EmbeddedTemporalWorker:
                 max_workers=threads, thread_name_prefix="temporal-activity"
             )
         )
+        give_lookups_own_threads(loop)
         self._loop = loop
         try:
             loop.run_until_complete(self._supervise())

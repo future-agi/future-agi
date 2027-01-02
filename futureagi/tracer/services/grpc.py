@@ -15,6 +15,8 @@ from rest_framework.permissions import IsAuthenticated
 
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
+from tracer.ee_boundary import check_ingestion_rate
+from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 logger = structlog.get_logger(__name__)
@@ -88,21 +90,13 @@ class ObservationSpanService(generics.GenericService, TraceServiceServicer):
             if not user_id or not organization_id:
                 raise PermissionDenied("User has no organization.")
 
-            # Ingestion rate limit check
-            try:
-                from ee.usage.services.rate_limiter import RateLimiter
-            except ImportError:
-                RateLimiter = None
-
-            if RateLimiter is not None:
-                rl_result = await sync_to_async(RateLimiter.check)(
-                    str(organization_id), "ingestion"
+            rl_result = await sync_to_async(check_ingestion_rate)(str(organization_id))
+            if rl_result is not None and not rl_result.allowed:
+                await context.abort(
+                    grpc.StatusCode.RESOURCE_EXHAUSTED, rl_result.reason
                 )
-                if not rl_result.allowed:
-                    await context.abort(
-                        grpc.StatusCode.RESOURCE_EXHAUSTED, rl_result.reason
-                    )
 
+            sanitize_otlp_proto(request)
             request_bytes = request.SerializeToString()
 
             payload_key = payload_storage.store(request_bytes, ttl=PAYLOAD_DEFAULT_TTL)

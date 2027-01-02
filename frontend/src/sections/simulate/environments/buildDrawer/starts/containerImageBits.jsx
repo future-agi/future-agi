@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { forwardRef } from "react";
 import { alpha } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
+import { useWatch } from "react-hook-form";
 import {
   Box,
   Button,
@@ -21,9 +22,10 @@ import {
   formatInspectDate,
   shortImageDigest,
 } from "src/api/simulate-environments/containerImageWorlds";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
+import { BUILD_TONES } from "src/api/simulate-environments/_fixtures/buildTones";
 import { OUTLINED_BTN_SX, ROW_BOX_SX, T12, T13 } from "../drawerStyles";
-import { Field, MONO } from "../forms/formBits";
+import { MONO } from "../forms/formBits";
+import RegistryCredentialFields from "./containerImage/RegistryCredentialFields";
 import { QuietTag, StartCard } from "./startBits";
 import { listOf } from "./containerImageUtils";
 
@@ -124,7 +126,7 @@ function StageStatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:check-circle-bold"
-        width={15}
+        width={14}
         sx={{ color: BUILD_TONES.green, flexShrink: 0 }}
       />
     );
@@ -142,7 +144,7 @@ function StageStatusIcon({ status }) {
     return (
       <Iconify
         icon="solar:close-circle-bold"
-        width={15}
+        width={14}
         sx={{ color: "error.main", flexShrink: 0 }}
       />
     );
@@ -174,12 +176,12 @@ StageStatusIcon.propTypes = {
   status: PropTypes.oneOf(["done", "running", "failed", "pending"]).isRequired,
 };
 
-export function InspectionStepper({ stages }) {
+export function InspectionStepper({ stages, label = "Inspection progress" }) {
   if (!stages || stages.length === 0) return null;
   return (
     <Box
       component="ol"
-      aria-label="Inspection progress"
+      aria-label={label}
       aria-live="polite"
       sx={{
         ...ROW_BOX_SX,
@@ -250,6 +252,7 @@ export function InspectionStepper({ stages }) {
   );
 }
 InspectionStepper.propTypes = {
+  label: PropTypes.string,
   stages: PropTypes.arrayOf(
     PropTypes.shape({
       id: PropTypes.string.isRequired,
@@ -275,16 +278,8 @@ function formatSupportedRuntimes(runtimes) {
   return listOf(names);
 }
 
-export function InspectionRefusalPanel({
-  failure,
-  busy,
-  registryUsername,
-  registryToken,
-  onRegistryUsernameChange,
-  onRegistryTokenChange,
-  onRetry,
-  onRetryWithAuth,
-}) {
+export function InspectionRefusalPanel({ failure, busy, control, onRetry }) {
+  const registryToken = useWatch({ control, name: "registryToken" });
   if (!failure) return null;
 
   const lookupCode = failure.needsRegistryAuth
@@ -313,7 +308,7 @@ export function InspectionRefusalPanel({
         <Stack direction="row" alignItems="flex-start" spacing={1}>
           <Iconify
             icon="solar:danger-triangle-bold"
-            width={16}
+            width={14}
             sx={{ color: "error.main", mt: 0.2, flexShrink: 0 }}
           />
           <Box flex={1} minWidth={0}>
@@ -342,36 +337,14 @@ export function InspectionRefusalPanel({
               borderColor: "divider",
             }}
           >
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
-              <Field
-                label="Registry username"
-                disabled={busy}
-                value={registryUsername}
-                onChange={onRegistryUsernameChange}
-                placeholder="ci-readonly"
-                sx={{ flex: 1 }}
-              />
-              <Field
-                label="Read-only token"
-                required
-                type="password"
-                disabled={busy}
-                value={registryToken}
-                onChange={onRegistryTokenChange}
-                placeholder="ghp_... or registry token"
-                sx={{ flex: 1 }}
-              />
-            </Stack>
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              Used once to inspect the image; never saved or written to logs.
-            </Typography>
+            <RegistryCredentialFields control={control} disabled={busy} />
             <Box>
               <Button
                 size="small"
                 variant="contained"
                 color="primary"
                 disabled={!canSubmitAuth}
-                onClick={onRetryWithAuth}
+                onClick={onRetry}
               >
                 Retry with read-only access
               </Button>
@@ -408,12 +381,9 @@ InspectionRefusalPanel.propTypes = {
     retryable: PropTypes.bool,
   }),
   busy: PropTypes.bool,
-  registryUsername: PropTypes.string,
-  registryToken: PropTypes.string,
-  onRegistryUsernameChange: PropTypes.func.isRequired,
-  onRegistryTokenChange: PropTypes.func.isRequired,
+  // The image form's, whose registry credentials the retry sends.
+  control: PropTypes.object.isRequired,
   onRetry: PropTypes.func.isRequired,
-  onRetryWithAuth: PropTypes.func.isRequired,
 };
 
 export function LooksRightToggle({
@@ -534,7 +504,7 @@ export function WhatWeDidntReadCard({ items }) {
           >
             <Iconify
               icon="solar:eye-closed-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>
@@ -568,6 +538,7 @@ WhatWeDidntReadCard.propTypes = {
   ),
 };
 
+/** @type {import("react").ForwardRefExoticComponent<{ world: import("./containerImage/imageWorldRules").ImageWorld, onReinspect: () => void } & import("react").RefAttributes<HTMLDivElement>>} */
 export const PublishedWorldBanner = forwardRef(function PublishedWorldBanner(
   { world, onReinspect },
   ref,
@@ -603,7 +574,7 @@ export const PublishedWorldBanner = forwardRef(function PublishedWorldBanner(
           <Stack direction="row" alignItems="flex-start" spacing={1.25}>
             <Iconify
               icon="solar:check-circle-bold"
-              width={18}
+              width={16}
               sx={{ color: BUILD_TONES.green, mt: 0.125, flexShrink: 0 }}
             />
             <Box minWidth={0}>

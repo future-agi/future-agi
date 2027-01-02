@@ -38,9 +38,52 @@ export function columnStats(columns = [], rows = []) {
   return out;
 }
 
+/**
+ * Canonical tie-ranking algorithm shared by board tables, cards, and the run
+ * drawer: standard competition ranking ("1224"), where rank = 1 + count of
+ * strictly better finite values. Tied runs receive the identical rank everywhere.
+ */
+export const TIE_RANKING_ALGORITHM = "competition";
+
+/** Compute competition rank (1 + count of strictly better values) for `value`. */
+export function competitionRank(value, values, dir = "desc") {
+  if (!isNum(value)) return null;
+  const asc = dir === "asc";
+  return (
+    1 +
+    (values ?? []).filter((v) => isNum(v) && (asc ? v < value : v > value))
+      .length
+  );
+}
+
+/**
+ * Assign canonical competition ranks to ranked rows using `sort` (or inferred
+ * metric direction from `columns`). Preserves row order and keeps rows without
+ * a finite value unranked.
+ */
+export function assignCompetitionRanks(rows, sort, columns = []) {
+  const list = rows ?? [];
+  const col = sort?.column;
+  if (!col || !list.length) return list;
+  const colDef = (columns ?? []).find((c) => c?.key === col);
+  const dir =
+    sort?.dir === "asc" || sort?.dir === "desc"
+      ? sort.dir
+      : colDef?.higher_is_better === false
+        ? "asc"
+        : "desc";
+  const values = list.map((r) => r?.values?.[col]).filter(isNum);
+  if (!values.length) return list;
+  return list.map((r) => {
+    const v = r?.values?.[col];
+    if (!isNum(v)) return r;
+    const rank = competitionRank(v, values, dir);
+    return r.rank === rank ? r : { ...r, rank };
+  });
+}
+
 /** The rank of `value` on one metric among `values` (ties share a rank). */
 export function rankOnMetric(def, value, values) {
-  if (!isNum(value)) return null;
-  const lowerBetter = def?.higher_is_better === false;
-  return 1 + values.filter((v) => (lowerBetter ? v < value : v > value)).length;
+  const dir = def?.higher_is_better === false ? "asc" : "desc";
+  return competitionRank(value, values, dir);
 }

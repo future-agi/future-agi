@@ -2,7 +2,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import ExecutionDetailView from "../ExecutionDetailView";
-import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
+import {
+  useGetExecutionDetail,
+  useGetNodeTemplates,
+} from "src/api/agent-playground/agent-playground";
 
 const { detailProps, invalidateQueries } = vi.hoisted(() => ({
   detailProps: vi.fn(),
@@ -11,6 +14,7 @@ const { detailProps, invalidateQueries } = vi.hoisted(() => ({
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetExecutionDetail: vi.fn(),
+  useGetNodeTemplates: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -74,6 +78,18 @@ const execution = (status, subStatus) => ({
 describe("ExecutionDetailView - node detail wiring", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("loads the node templates the step detail renders with, without relying on the graph", () => {
+    useGetExecutionDetail.mockReturnValue({
+      data: execution("success"),
+      isLoading: false,
+      isError: false,
+    });
+
+    render(<ExecutionDetailView graphId="graph-1" executionId="root-exec" />);
+
+    expect(useGetNodeTemplates).toHaveBeenCalled();
   });
 
   it.each(["running", "success"])(
@@ -181,6 +197,111 @@ const subAgentRun = {
   ],
   node_connections: [],
 };
+
+describe("ExecutionDetailView run failure", () => {
+  const show = (data) => {
+    useGetExecutionDetail.mockReturnValue({
+      data,
+      isLoading: false,
+      isError: false,
+    });
+    render(<ExecutionDetailView graphId="graph-1" executionId="exec-root" />);
+  };
+  const reason = "Missing required input: 'w4qa5_audience'";
+
+  it("says why a run failed before any step ran", () => {
+    const nodes = subAgentRun.nodes.map((node) => ({
+      ...node,
+      node_execution: { id: `ne-${node.id}`, status: "skipped" },
+      sub_graph: null,
+    }));
+    show({ ...subAgentRun, status: "failed", error_message: reason, nodes });
+    expect(screen.getByRole("alert")).toHaveTextContent(`Run failed${reason}`);
+    expect(screen.getByTestId("agent-graph")).toBeInTheDocument();
+  });
+
+  const generic = "One or more nodes failed";
+  const step = (id, status, message, subGraph = null) => ({
+    id,
+    type: subGraph ? "subgraph" : "atomic",
+    name: id,
+    node_execution: { id: `ne-${id}`, status, error_message: message },
+    sub_graph: subGraph,
+  });
+  const failedRun = (nodes, message = generic) => ({
+    ...subAgentRun,
+    status: "FAILED",
+    error_message: message,
+    nodes,
+  });
+
+  it.each([generic, ` ${generic.toUpperCase()} `, null])(
+    "shows a skipped step's reason when the run only says %j",
+    (message) => {
+      show(failedRun([step("topic", "SKIPPED", reason)], message));
+      expect(screen.getByRole("alert").textContent).toBe(`Run failed${reason}`);
+    },
+  );
+
+  it("shows the run's own reason when it has no steps", () => {
+    show(failedRun([], reason));
+    expect(screen.getByRole("alert").textContent).toBe(`Run failed${reason}`);
+  });
+
+  it("keeps the run's own specific reason over its steps' reasons", () => {
+    show(failedRun([step("a", "FAILED", "Other")], reason));
+    expect(screen.getByRole("alert").textContent).toBe(`Run failed${reason}`);
+  });
+
+  it("falls back to the generic message when no step gives a reason", () => {
+    show(failedRun([step("a", "SKIPPED", null), step("b", "FAILED", " ")]));
+    expect(screen.getByRole("alert").textContent).toBe(`Run failed${generic}`);
+  });
+
+  it("lists each distinct reason once, without steps skipped as a consequence", () => {
+    show(
+      failedRun([
+        step("a", "FAILED", "Model timed out"),
+        step("b", "SKIPPED", reason),
+        step("c", "SKIPPED", reason),
+        step(
+          "d",
+          "SKIPPED",
+          "Upstream node 1f0c is FAILED, port 'x' has no default value",
+        ),
+        step("e", "SKIPPED", "Branch not taken"),
+        step("f", "SUCCESS", "Not a failure"),
+      ]),
+    );
+    expect(screen.getByRole("alert").textContent).toBe(
+      `Run failedModel timed out; ${reason}`,
+    );
+  });
+
+  it("shows the reason from inside a failed sub-agent", () => {
+    const inner = {
+      ...failedRun([step("inner", "SKIPPED", reason)]),
+      id: "exec-child",
+    };
+    const message = "Child graph execution failed: FAILED";
+    show(failedRun([step("sub", "FAILED", message, inner)]));
+    expect(screen.getByRole("alert").textContent).toBe(`Run failed${reason}`);
+  });
+
+  it("shows no failure on a successful run whose step was skipped", () => {
+    show({
+      ...failedRun([step("topic", "SKIPPED", reason)], null),
+      status: "SUCCESS",
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows no failure on a run that did not fail or gave no reason", () => {
+    show({ ...subAgentRun, error_message: reason });
+    show({ ...subAgentRun, status: "failed" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
 
 describe("ExecutionDetailView node output list", () => {
   beforeEach(() => {

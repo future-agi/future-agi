@@ -27,35 +27,39 @@ OMITTED_BODY_NOTICE = "[email body omitted in console fallback]"
 @pytest.mark.django_db
 class TestRealSignupInviteAndNotificationConsoleFallback:
     @override_settings(EMAIL_BACKEND=CONSOLE_BACKEND)
-    def test_post_registration_signup_mail_omits_password_and_masks_recipient(
+    def test_post_registration_signup_mail_skips_minting_on_console_backend(
         self, organization, capsys
     ):
-        generated_password = "TempSignupPass!987654"
+        from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
         recipient_email = "ada.lovelace@example.com"
         signup_user = User.objects.create_user(
             email=recipient_email,
-            password="unused-initial-password",
+            password=None,
             name="Ada Lovelace",
             organization=organization,
         )
+        signup_user.set_unusable_password()
+        signup_user.save(update_fields=["password"])
 
         with (
             patch.dict("os.environ", {"ENV_TYPE": "local"}),
             patch("accounts.utils._dispatch_demo_seeding"),
             capture_logs() as logs,
         ):
-            _run_post_registration(signup_user.id, generated_password, organization.id)
+            _run_post_registration(signup_user.id, organization_id=organization.id)
 
         captured = capsys.readouterr()
         combined = f"{captured.out}\n{captured.err}\n{logs}"
-        assert generated_password not in combined
         assert recipient_email not in combined
         assert "ada.lovelace" not in combined
+        assert "/auth/jwt/verify/" not in combined
         assert "Temporary Credentials" not in captured.out
         assert "<html" not in captured.out.lower()
-        assert "To: a***@example.com" in captured.out
-        assert OMITTED_BODY_NOTICE in captured.out
-        assert "Welcome to Future AGI" in captured.out
+        assert captured.out == ""
+        assert not AuthToken.objects.filter(
+            user=signup_user, auth_origin=PASSWORD_RESET_ORIGIN
+        ).exists()
 
     @override_settings(EMAIL_BACKEND=CONSOLE_BACKEND)
     def test_invite_email_console_fallback_omits_invite_link_and_masks_recipient(
@@ -235,24 +239,28 @@ class TestConsoleFallbackTemplatesAndDelivery:
         assert "To: a***@example.com" in output
         assert OMITTED_BODY_NOTICE in output
 
+    @pytest.mark.django_db
     @override_settings(EMAIL_BACKEND=LOCMEM_BACKEND)
-    def test_non_console_backend_delivers_full_signup_email(self):
+    def test_non_console_backend_delivers_full_signup_email(self, organization):
         mail.outbox = []
-        generated_password = "RealDeliveryPass!5544"
-
-        send_signup_email(
-            generated_password,
-            "ada.lovelace@example.com",
-            "Ada Lovelace",
+        signup_user = User.objects.create_user(
+            email="ada.lovelace@example.com",
+            password=None,
+            name="Ada Lovelace",
+            organization=organization,
         )
+        signup_user.set_unusable_password()
+        signup_user.save(update_fields=["password"])
+
+        send_signup_email(signup_user)
 
         assert len(mail.outbox) == 1
         message = mail.outbox[0]
         assert message.to == ["ada.lovelace@example.com"]
-        assert generated_password in message.body
+        assert "/auth/jwt/verify/" in message.body
         html_body, mime_type = message.alternatives[0]
         assert mime_type == "text/html"
-        assert generated_password in html_body
+        assert "/auth/jwt/verify/" in html_body
 
 
 @pytest.mark.unit

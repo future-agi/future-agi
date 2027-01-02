@@ -102,7 +102,7 @@ export default function ChartLegend({
             variant="caption"
             sx={{
               color: theme.palette.text.secondary,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               lineHeight: 1,
             }}
@@ -216,7 +216,7 @@ export default function ChartLegend({
                       />
                       <Typography
                         variant="caption"
-                        sx={{ fontSize: "12px", color: "text.primary" }}
+                        sx={{ fontSize: "11px", color: "text.primary" }}
                       >
                         {name}
                       </Typography>
@@ -244,7 +244,7 @@ export default function ChartLegend({
               <Typography
                 variant="caption"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 600,
                   color: theme.palette.text.secondary,
                   lineHeight: 1,

@@ -36,7 +36,8 @@ from model_hub.serializers.ai_filter import (
     AIFilterRequestSerializer,
     AIFilterResponseSerializer,
 )
-from tfc.utils.api_contracts import validated_request
+from model_hub.throttles import PlatformFeatureLimited, SmartFilterThrottle
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -45,6 +46,7 @@ logger = structlog.get_logger(__name__)
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
     422: ApiTextErrorResponseSerializer,
+    429: ApiTextErrorResponseSerializer,
     503: ApiTextErrorResponseSerializer,
     500: ApiTextErrorResponseSerializer,
 }
@@ -185,14 +187,28 @@ def _bounded_completion_content(llm, messages, *, deadline) -> str:
         raise _ai_filter_unavailable() from exc
 
 
-def _grounding_too_broad() -> SmartFilterGroundingError:
+def _grounding_too_broad(
+    *, public_message: str | None = None
+) -> SmartFilterGroundingError:
+    message = public_message or (
+        "AI value grounding needs a more specific value. Refine the query and retry."
+    )
     return SmartFilterGroundingError(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         code="ai_filter_grounding_too_broad",
+        public_message=message,
+    )
+
+
+def _grounding_too_many_values(field_name: str | None) -> SmartFilterGroundingError:
+    normalized_field = (field_name or "").strip()
+    if not normalized_field:
+        return _grounding_too_broad()
+    return _grounding_too_broad(
         public_message=(
-            "AI value grounding needs a more specific value. Refine the query "
-            "and retry."
-        ),
+            f"More than {SMART_FILTER_VALUE_LIMIT} values match for "
+            f"'{normalized_field}'. Use a more specific name and retry."
+        )
     )
 
 
@@ -301,7 +317,7 @@ b. **Negation via is_not.** If the user asks for the OPPOSITE of an existing val
    - user: "non-test calls", returned test_execution values: ["test_run_a", "test_run_b"] → if the user wants to EXCLUDE all, use `is_not` for each, OR use `is_empty` if available
    - user: "failed traces", returned status values: ["success"] → emit `{status, is_not, "success"}`
 
-c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The application will OR them together.
+c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The server combines `is` rows on the same single-valued field into one "is any of" filter, so they mean OR, not AND.
 
 d. **Substring fallback.** If no exact value matches but the user clearly named a substring (e.g. "production" but the only tag is "production-eu-west"), use `contains` instead of `is`.
 
@@ -334,6 +350,37 @@ def _normalize_grounding_search(search_query):
     return value
 
 
+# End-user fields the compiler filters but smart grounding does not read.
+_UNGROUNDED_END_USER_COLUMNS = frozenset({"user_id_hash"})
+
+
+def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
+    """Whether a smart trace row can be answered: typed rows need no values,
+    choice rows carry theirs, other rows only where a value reader exists."""
+    from tracer.services.clickhouse.filter_value_reads import (
+        SYSTEM_FILTER_VALUE_METRICS,
+    )
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
+
+    ftype = field_schema.get("type") or "string"
+    if ftype in _NUMERIC_FIELD_TYPES or ftype in _DATE_FIELD_TYPES:
+        return True
+    if field_schema.get("choices"):
+        return True
+    category = field_schema.get("category") or "system"
+    if category == "attribute":
+        return True
+    return category == "system" and (
+        metric_name in SYSTEM_FILTER_VALUE_METRICS
+        or (
+            metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+        )
+    )
+
+
 def _fetch_trace_field_values(
     project_ids,
     metric_name,
@@ -350,10 +397,11 @@ def _fetch_trace_field_values(
     A finite result is usable only when the underlying selector proves the
     entire searched 12-month window complete. A cap, timeout, or replay gap is
     a typed refusal; it is never converted to an empty list that lets the LLM
-    invent a literal value. Attribute values are read in ``organization``,
-    the request's, so a value holding a URL is served only where the
-    recording verdict of its trace keeps it; a read whose verdict was not
-    reached is refused as incomplete.
+    invent a literal value. End-user fields are read from the whole end-user
+    dimension, with no 12-month window. Attribute values are read in
+    ``organization``, the request's, so a value holding a URL is served only
+    where the recording verdict of its trace keeps it; a read whose verdict
+    was not reached is refused as incomplete.
 
     ``recording_memo``, the request's, is shared by every field the request
     grounds, so the evidence of a trace is read once for all of them. It is
@@ -369,8 +417,13 @@ def _fetch_trace_field_values(
     """
     from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
     from tracer.services.clickhouse.filter_value_reads import (
+        FILTER_VALUE_MAX_PAGE_SIZE,
         SYSTEM_FILTER_VALUE_METRICS,
+        read_end_user_filter_value_cursor_page,
         read_span_system_filter_values,
+    )
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
     )
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
@@ -403,6 +456,38 @@ def _fetch_trace_field_values(
 
     try:
         if metric_type == "system_metric":
+            end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            if (
+                metric_name in end_user_columns
+                and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+            ):
+                # The compiler filters these on the end-user dimension; ground
+                # them on the same column.
+                analytics = V2AnalyticsQueryService()
+                values: list[str] = []
+                value_after: str | None = None
+                while True:
+                    page = read_end_user_filter_value_cursor_page(
+                        analytics,
+                        project_ids=[str(project_id) for project_id in project_ids],
+                        source_column=end_user_columns[metric_name],
+                        page_size=min(
+                            FILTER_VALUE_MAX_PAGE_SIZE,
+                            SMART_FILTER_VALUE_LIMIT + 1 - len(values),
+                        ),
+                        search=search,
+                        value_after=value_after,
+                        deadline=deadline,
+                        organization=organization,
+                    )
+                    values.extend(page.values)
+                    if not page.complete:
+                        raise _grounding_unavailable()
+                    if len(values) > SMART_FILTER_VALUE_LIMIT:
+                        raise _grounding_too_broad()
+                    if not page.has_more:
+                        return values
+                    value_after = page.next_value_after
             if metric_name not in SYSTEM_FILTER_VALUE_METRICS:
                 raise _grounding_too_broad()
             read = read_span_system_filter_values(
@@ -413,6 +498,7 @@ def _fetch_trace_field_values(
                 limit=SMART_FILTER_VALUE_LIMIT,
                 lookback_days=365,
                 deadline=deadline,
+                **({"organization": organization} if organization is not None else {}),
             )
             if not read.query_complete:
                 logger.warning(
@@ -422,7 +508,7 @@ def _fetch_trace_field_values(
                     error_code=read.query_error_code,
                 )
                 if read.query_error_code == "sample_limit":
-                    raise _grounding_too_broad()
+                    raise _grounding_too_many_values(metric_name)
                 raise _grounding_unavailable()
             return list(read.values)
         elif metric_type == "custom_attribute":
@@ -455,6 +541,8 @@ def _fetch_trace_field_values(
                     error_code=read.metadata.query_error_code,
                 )
                 if read.metadata.query_error_code == "sample_limit":
+                    # AttributeReadSelector also sets sample_limit for incomplete
+                    # samples (skipped JSON lane, page/query/deadline caps).
                     raise _grounding_too_broad()
                 raise _grounding_unavailable()
 
@@ -474,7 +562,7 @@ def _fetch_trace_field_values(
                         seen.add(value)
                         values.append(value)
             if len(values) > SMART_FILTER_VALUE_LIMIT:
-                raise _grounding_too_broad()
+                raise _grounding_too_many_values(metric_name)
             return values
         else:
             raise _grounding_too_broad()
@@ -1317,6 +1405,20 @@ _NUMBER_OPS_ALWAYS_ALLOWED = {
 
 _NUMERIC_FIELD_TYPES = {"number", "integer", "float"}
 
+_DATE_FIELD_TYPES = {"date", "datetime", "timestamp"}
+# A list value on array/map means "contains", whose any/all reading is not
+# pinned, and a boolean row keeps only its first value, so same-field `is` rows
+# on these are not merged into one any-of row. The model sees them as string.
+_NO_ANY_OF_FIELD_TYPES = {"array", "map", "boolean"}
+_DATE_OPS_ALWAYS_ALLOWED = {
+    "greater_than",
+    "greater_than_or_equal",
+    "less_than",
+    "less_than_or_equal",
+    "between",
+    "not_between",
+}
+
 
 def _ai_schema_identity(field_schema):
     """Return the logical property identity used inside the AI tool loop.
@@ -1353,6 +1455,9 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
             field_schema
         )
     out = []
+    # Same-field `is` rows mean "any of" (prompt rule c): keep one row per
+    # field whose value lists the distinct grounded values.
+    any_of_rows: dict[str, dict] = {}
     for f in parsed_filters:
         if not isinstance(f, dict):
             continue
@@ -1371,13 +1476,24 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
         identity = _ai_schema_identity(field_schema)
         native_field = str(field_schema.get("field") or "")
         ftype = field_schema.get("type") or "string"
-        if ftype in _NUMERIC_FIELD_TYPES:
+        if ftype in _DATE_FIELD_TYPES:
+            from tracer.services.clickhouse.query_builders.base import _parse_dt
+
+            if operator not in _DATE_OPS_ALWAYS_ALLOWED:
+                continue
+            bounds = value if isinstance(value, list) else [value]
+            expected_len = 2 if operator in {"between", "not_between"} else 1
+            if len(bounds) != expected_len or not all(
+                isinstance(b, str) and _parse_dt(b) is not None for b in bounds
+            ):
+                continue
+        elif ftype in _NUMERIC_FIELD_TYPES:
             if operator not in _NUMBER_OPS_ALWAYS_ALLOWED:
                 continue
         else:
             if operator not in _STRING_OPS_ALWAYS_ALLOWED:
                 continue
-        if ftype not in _NUMERIC_FIELD_TYPES:
+        if ftype not in _NUMERIC_FIELD_TYPES and ftype not in _DATE_FIELD_TYPES:
             grounded_values = tuple(grounded_values_by_field.get(identity, ()))
             normalized_value = str(value or "").casefold()
             if not grounded_values or not normalized_value:
@@ -1406,6 +1522,23 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
         }
         if field_schema.get("property_id"):
             condition["property_id"] = field_schema["property_id"]
+        if (
+            operator == "is"
+            and ftype not in _NUMERIC_FIELD_TYPES
+            and ftype not in _DATE_FIELD_TYPES
+            and ftype not in _NO_ANY_OF_FIELD_TYPES
+        ):
+            first = any_of_rows.get(identity)
+            if first is not None:
+                values = (
+                    first["value"]
+                    if isinstance(first["value"], list)
+                    else [first["value"]]
+                )
+                if value not in values:
+                    first["value"] = [*values, value]
+                continue
+            any_of_rows[identity] = condition
         out.append(condition)
     return out
 
@@ -1459,6 +1592,8 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         label = s.get("label")
         cat = s.get("category") or "system"
         ftype = s.get("type") or "string"
+        if ftype in _NO_ANY_OF_FIELD_TYPES:
+            ftype = "string"
         entry = {"f": property_id, "t": ftype}
         if property_id != fid:
             entry["n"] = fid
@@ -1472,6 +1607,16 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         _ai_schema_identity(s): s
         for s in schema
         if isinstance(s, dict) and s.get("field") and _ai_schema_identity(s)
+    }
+    native_to_ids: dict[str, list[str]] = {}
+    for identity, field_schema in schema_by_id.items():
+        native_name = str(field_schema.get("field") or "")
+        if native_name:
+            native_to_ids.setdefault(native_name, []).append(identity)
+    unique_native_to_id = {
+        native_name: ids[0]
+        for native_name, ids in native_to_ids.items()
+        if len(ids) == 1
     }
 
     # Configured choices are exact metadata and can be inlined. Dynamic values
@@ -1496,7 +1641,7 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
                 entry["v_count"] = len(values)
                 entry["v_searchable"] = True
             continue
-        if entry["t"] not in _NUMERIC_FIELD_TYPES:
+        if entry["t"] not in _NUMERIC_FIELD_TYPES | _DATE_FIELD_TYPES:
             entry["v_searchable"] = True
 
     tools = [
@@ -1574,6 +1719,9 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         "- number: equal_to, not_equal_to, greater_than, "
         "greater_than_or_equal, less_than, less_than_or_equal, "
         "between, not_between\n"
+        "- datetime: greater_than, greater_than_or_equal, less_than, "
+        "less_than_or_equal, between, not_between "
+        "(ISO 8601 date or datetime; between takes [start, end])\n"
         "Field schema entries: "
         "f=stable property id (use this exact value in tools and submit_filter), "
         "n=native adapter field (display context only; omitted when equal to f), "
@@ -1651,24 +1799,92 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         terminated = False
         for tc in tool_calls:
             name = tc.function.name
+            args_invalid = False
             try:
-                args = json.loads(tc.function.arguments or "{}")
+                parsed_args = json.loads(tc.function.arguments or "{}")
+                args = parsed_args if isinstance(parsed_args, dict) else {}
+                if not isinstance(parsed_args, dict):
+                    args_invalid = True
             except json.JSONDecodeError:
                 args = {}
+                args_invalid = True
 
             if name == "get_field_values":
-                fid = args.get("field_id")
-                search_query = args.get("search_query")
-                if fid in schema_by_id:
-                    search_query = _normalize_grounding_search(search_query)
-                    if fid in static_choices_by_field:
-                        vals = static_choices_by_field[fid]
+                raw_fid = args.get("field_id")
+                fid = (
+                    raw_fid
+                    if raw_fid in schema_by_id
+                    else unique_native_to_id.get(str(raw_fid or ""))
+                )
+                if not fid:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "unknown field_id; pass an exact f value"
+                                        " from Available fields"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                if (
+                    fid not in static_choices_by_field
+                    and (schema_by_id[fid].get("type") or "string")
+                    in _NUMERIC_FIELD_TYPES | _DATE_FIELD_TYPES
+                ):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "numeric/date field has no value list;"
+                                        " use a range operator"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                raw_search = str(args.get("search_query") or "").strip()
+                if fid in static_choices_by_field:
+                    vals = static_choices_by_field[fid]
+                    if raw_search:
+                        search_query = _normalize_grounding_search(raw_search)
+                        ranked = _smart_search_values(vals, search_query)
                     else:
-                        vals = fetch_values(fid, search_query=search_query)
+                        search_query = ""
+                        ranked = list(vals[:20])
                 else:
-                    raise _grounding_too_broad()
-                ranked = _smart_search_values(vals, search_query)
-                grounded_values_by_field[fid] = tuple(vals)
+                    if not raw_search:
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": json.dumps(
+                                    {
+                                        "error": (
+                                            "search_query is required; pass a"
+                                            " specific keyword from the query"
+                                        )
+                                    }
+                                ),
+                            }
+                        )
+                        continue
+                    search_query = _normalize_grounding_search(raw_search)
+                    vals = fetch_values(fid, search_query=search_query)
+                    ranked = _smart_search_values(vals, search_query)
+                existing_grounded = grounded_values_by_field.get(fid, ())
+                grounded_values_by_field[fid] = tuple(
+                    dict.fromkeys((*existing_grounded, *vals))
+                )
                 tool_result = {
                     "field_id": fid,
                     "search_query": search_query,
@@ -1684,7 +1900,23 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
                     }
                 )
             elif name == "submit_filter":
-                submitted = args.get("filters", [])
+                if args_invalid or not isinstance(args.get("filters"), list):
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps(
+                                {
+                                    "error": (
+                                        "invalid submit_filter arguments; pass"
+                                        " a JSON object with a filters array"
+                                    )
+                                }
+                            ),
+                        }
+                    )
+                    continue
+                submitted = args["filters"]
                 messages.append(
                     {
                         "role": "tool",
@@ -1730,6 +1962,7 @@ def _authorize_smart_property_schema(
 
     from tracer.utils.property_registry import (
         parse_property_registry_id,
+        property_row_binding_source,
         validate_property_filter_binding,
     )
 
@@ -1747,13 +1980,6 @@ def _authorize_smart_property_schema(
         "custom_attribute",
         "eval_config",
         "annotation",
-    }
-    filter_column_type_by_category = {
-        "system": "SYSTEM_METRIC",
-        "attribute": "SPAN_ATTRIBUTE",
-        "eval": "EVAL_METRIC",
-        "annotation": "ANNOTATION",
-        "dataset_column": "CUSTOM_COLUMN",
     }
     normalized = []
     for raw in schema:
@@ -1778,11 +2004,17 @@ def _authorize_smart_property_schema(
             validate_property_filter_binding(
                 property_id,
                 column_id=native_field,
-                column_type=filter_column_type_by_category[declared_category],
-                source=source,
+                column_type=decoded["filter_column_type"],
+                source=property_row_binding_source(decoded, source),
             )
-        except (KeyError, ValueError) as exc:
+        except ValueError as exc:
             raise _grounding_too_broad() from exc
+
+        if (
+            source in {"dataset", "simulation"}
+            and field_schema.get("type") in _DATE_FIELD_TYPES
+        ):
+            field_schema["type"] = "string"
 
         if source == "dataset":
             if kind != "dataset_column" or not dataset_id:
@@ -1843,16 +2075,15 @@ def _authorize_smart_property_schema(
                     field_schema["choices"] = ["Passed", "Failed"]
                 elif normalized_output_type in {"choice", "choices"}:
                     field_schema["choices"] = list(config.eval_template.choices or [])
-                mapping = config.mapping if isinstance(config.mapping, dict) else {}
-                field_schema["_simulation_eval_key"] = str(
-                    mapping.get("key") or config.id
-                )
+                field_schema["_simulation_eval_key"] = str(config.id)
                 field_schema["_simulation_eval_output_type"] = output_type
             normalized.append(field_schema)
             continue
 
         if source not in {"traces", "sessions"} or kind not in trace_kinds:
             raise _grounding_too_broad()
+        if kind != "system_attribute" and field_schema.get("type") in _DATE_FIELD_TYPES:
+            continue
         if kind == "system_attribute" and decoded.get("definition_source") in {
             "datasets",
             "dataset_column",
@@ -1903,11 +2134,13 @@ def _authorize_smart_property_schema(
             ]
             if authoritative_choices:
                 field_schema["choices"] = authoritative_choices
+        if not _trace_row_groundable(field_schema, decoded["metric_name"]):
+            continue
         normalized.append(field_schema)
     return normalized
 
 
-class AIFilterView(APIView):
+class AIFilterView(PlatformFeatureLimited, APIView):
     """
     POST /model-hub/ai-filter/
 
@@ -1940,6 +2173,7 @@ class AIFilterView(APIView):
 
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+    platform_throttle = SmartFilterThrottle
 
     def dispatch(self, request, *args, **kwargs):
         """Own one wall from APIView dispatch through the finalized response."""
@@ -1966,6 +2200,8 @@ class AIFilterView(APIView):
             response.data = replacement.data
         return response
 
+    # The body carries the query and field schema; the handler only reads.
+    @read_only_post
     @validated_request(
         request_serializer=AIFilterRequestSerializer,
         responses={200: AIFilterResponseSerializer, **ERROR_RESPONSES},
@@ -2011,6 +2247,8 @@ class AIFilterView(APIView):
                             workspace=request.workspace,
                             project_ids=project_ids,
                         )
+                        if not schema:
+                            return self._gm.success_response({"filters": []})
                         # Attribute values are read in the workspace's
                         # organization, for their recording verdicts; none
                         # known reads as unknown, which withholds more.
@@ -2019,6 +2257,9 @@ class AIFilterView(APIView):
                         )
                     from tracer.services.simulation_recordings import (
                         request_recording_memo,
+                    )
+                    from tracer.utils.property_registry import (
+                        parse_property_registry_id,
                     )
 
                     # One memo of the recording lookups and evidence for every
@@ -2036,13 +2277,22 @@ class AIFilterView(APIView):
                         for identity, field_schema in schema_by_identity.items()
                     }
 
+                    def _reader_metric_name(field_schema):
+                        if (field_schema.get("category") or "system") == "system":
+                            prop_id = field_schema.get("property_id")
+                            if prop_id:
+                                return parse_property_registry_id(prop_id)[
+                                    "metric_name"
+                                ]
+                        return field_schema["field"]
+
                     def fetch_values(property_id, *, search_query):
                         field_schema = schema_by_identity.get(property_id)
                         if not field_schema:
                             raise _grounding_too_broad()
                         return _fetch_trace_field_values(
                             project_ids,
-                            field_schema["field"],
+                            _reader_metric_name(field_schema),
                             metric_type_by_id.get(property_id, "system_metric"),
                             search_query=search_query,
                             deadline=grounding_deadline,
@@ -2062,7 +2312,7 @@ class AIFilterView(APIView):
                             if field_schema:
                                 reads.append(
                                     (
-                                        field_schema["field"],
+                                        _reader_metric_name(field_schema),
                                         metric_type_by_id.get(
                                             property_id, "system_metric"
                                         ),

@@ -14,6 +14,7 @@ from tracer.services.eval_tasks.sampling.policy import (
     validate_policy,
 )
 from tracer.services.eval_tasks.sampling.query import READ_SETTINGS, SamplingQuery
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
 
@@ -99,6 +100,58 @@ def test_attribute_sampling_without_project_contact_attribute_names_the_fix():
         contact_attribute="",
     )
     assert explicit["unit_attribute"] == {"source": "span", "key": "contact.id"}
+
+
+SKILL_EVIDENCE_KEYS = (
+    "fi.skill.files_read",
+    "fi.skill.files_read.0.content",
+    "fi.skill",
+    "fi",
+)
+ATTRIBUTE_POSITIONS = ("group_by", "stratum", "unit_attribute")
+
+
+def _naming(position, source, key):
+    item = {"source": source, "key": key}
+    return {
+        "group_by": {"group_by": [item]},
+        "stratum": {"strata": [{"name": "a", "filters": [{**item, "op": "exists"}]}]},
+        "unit_attribute": {"sampling_unit": "attribute", "unit_attribute": item},
+    }[position]
+
+
+@pytest.mark.parametrize("position", ATTRIBUTE_POSITIONS)
+@pytest.mark.parametrize("source", ["span", "resource", "metadata"])
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_skill_file_evidence_keys_are_refused_in_every_attribute_position(
+    position, source, key
+):
+    with pytest.raises(InvalidSamplingPolicy) as refused:
+        validate_policy(policy(**_naming(position, source, key)), now=NOW)
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+
+
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_skill_file_evidence_contact_attribute_is_refused(key):
+    with pytest.raises(InvalidSamplingPolicy) as refused:
+        validate_policy(
+            policy(sampling_unit="attribute"), now=NOW, contact_attribute=key
+        )
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+
+
+@pytest.mark.parametrize("position", ATTRIBUTE_POSITIONS)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read_count",
+        "fi.skills",
+        "fi.skill.name",
+        "fi.simulator.call_execution_id",
+    ],
+)
+def test_neighbouring_keys_remain_sampling_attributes(position, key):
+    assert validate_policy(policy(**_naming(position, "span", key)), now=NOW)
 
 
 @pytest.mark.parametrize(
@@ -210,6 +263,41 @@ def test_real_row_filter_builder_accepts_bounded_policy_window(row_type):
     ).members()
     assert "sp_project" in params
     assert sql.startswith("WITH raw AS")
+
+
+@pytest.mark.parametrize("row_type", ["spans", "traces", "sessions"])
+def test_user_id_task_filter_scopes_sample_to_that_end_user(row_type):
+    """The user page's "Add evaluators" stores the end user as a user_id row."""
+    user_id = "end-user-scope-7f3a"
+    user_row = {
+        "column_id": "user_id",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": user_id,
+        },
+    }
+
+    def members(filters):
+        task = SimpleNamespace(
+            project_id="ba052ed0-921f-4aa9-972d-7bbbc79e5d30",
+            row_type=row_type,
+            filters=filters,
+        )
+        return SamplingQuery(
+            task, validate_policy(policy(), now=NOW), "version", NOW
+        ).members()
+
+    base_sql, _ = members({})
+    sql, params = members({"filters": [user_row]})
+
+    assert user_id not in sql
+    keys = [key for key, value in params.items() if value == user_id]
+    assert keys
+    assert all(f"%({key})s" in sql for key in keys)
+    assert any(f"user_id = %({key})s" in sql for key in keys)
+    assert sql.count("end_user_id IN (") > base_sql.count("end_user_id IN (")
 
 
 def test_closed_late_poll_never_recomputes_bottom_k():
@@ -510,21 +598,39 @@ def test_live_policy_rejects_untracked_non_span_change_domains(kind, key):
     validate_live_filter_sources(validate_policy(policy(), now=NOW), filters)
 
 
+def test_live_policy_rejects_user_id_hash_profile_filter():
+    from tracer.services.eval_tasks.sampling.policy import validate_live_filter_sources
+
+    value = validate_policy(policy(mode="live", default={"rate": 50}), now=NOW)
+    filters = {
+        "filters": [
+            {
+                "column_id": "user_id_hash",
+                "filter_config": {"col_type": "SYSTEM_METRIC"},
+            }
+        ]
+    }
+    with pytest.raises(InvalidSamplingPolicy, match="closed window"):
+        validate_live_filter_sources(value, filters)
+    validate_live_filter_sources(validate_policy(policy(), now=NOW), filters)
+
+
 def test_live_raw_attribute_named_user_id_is_not_a_profile_filter():
     from tracer.services.eval_tasks.sampling.policy import validate_live_filter_sources
 
     value = validate_policy(policy(mode="live", default={"rate": 50}), now=NOW)
-    validate_live_filter_sources(
-        value,
-        {
-            "filters": [
-                {
-                    "column_id": "user_id",
-                    "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
-                }
-            ]
-        },
-    )
+    for column_id in ("user_id", "user_id_hash"):
+        validate_live_filter_sources(
+            value,
+            {
+                "filters": [
+                    {
+                        "column_id": column_id,
+                        "filter_config": {"col_type": "SPAN_ATTRIBUTE"},
+                    }
+                ]
+            },
+        )
     validate_live_filter_sources(value, {"filters": None})
 
 

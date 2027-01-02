@@ -35,7 +35,7 @@ export default function ErrorStatusChip({ status, size = "small", onClick }) {
       status={key}
       label={cfg.label}
       size={size === "medium" ? "md" : "sm"}
-      icon={<Iconify icon={cfg.icon} width={12} />}
+      icon={<Iconify icon={cfg.icon} width={11} />}
       onClick={onClick}
       sx={
         onClick

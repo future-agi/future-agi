@@ -177,7 +177,7 @@ const GuardRail = ({
               <Iconify
                 icon="solar:copy-linear"
                 color="grey"
-                width={20}
+                width={18}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -283,7 +283,7 @@ const GuardRail = ({
                       <Iconify
                         icon="solar:copy-linear"
                         color="grey"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </IconButton>
@@ -340,8 +340,8 @@ const GuardRail = ({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              height={20}
-              width={20}
+              height={18}
+              width={18}
               color="status.danger.fg"
             />
             <Typography

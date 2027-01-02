@@ -193,6 +193,7 @@ def _edited(
                         str(actors[index].get("name") or actor_id), using
                     ),
                     status_code=409,
+                    details={"scenario_names": using},
                 )
         actors[index] = after
         return actors
@@ -202,6 +203,7 @@ def _edited(
             "actor_in_use",
             in_use_problem(str(actors[index].get("name") or actor_id), using),
             status_code=409,
+            details={"scenario_names": using},
         )
     actors.pop(index)
     return actors

@@ -1,7 +1,10 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
-import { normalizeTag } from "src/components/traceDetail/tagUtils";
+import {
+  normalizeTag,
+  normalizeTags,
+} from "src/components/traceDetail/tagUtils";
 import TagChip from "src/components/traceDetail/TagChip";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
 
@@ -16,7 +19,10 @@ const TagsCell = ({
   onTagsUpdated,
 }) => {
   const [anchorEl, setAnchorEl] = useState(null);
-  const tags = Array.isArray(value) ? value : [];
+  const openRef = useRef(false);
+  // The tags stored while the popover is open; null when none were saved.
+  const savedTagsRef = useRef(null);
+  const tags = normalizeTags(value);
 
   // Resolve which single entity this cell tags from the grid context (trace
   // grid vs span grid). A trace row can also carry its root span_id and the
@@ -35,26 +41,40 @@ const TagsCell = ({
   const visible = tags.slice(0, MAX_VISIBLE);
   const overflowCount = tags.length - MAX_VISIBLE;
 
+  const openPopover = (event) => {
+    openRef.current = true;
+    setAnchorEl(event.currentTarget);
+  };
+
   const handleClick = (event) => {
     event.stopPropagation();
-    setAnchorEl(event.currentTarget);
+    openPopover(event);
   };
 
   const handleKeyDown = (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
-      setAnchorEl(event.currentTarget);
+      openPopover(event);
     }
   };
 
+  const handleSaved = (savedTags) => {
+    // Saved after the popover was closed: nothing else will report it.
+    if (!openRef.current) onTagsUpdated?.(savedTags);
+    else savedTagsRef.current = savedTags;
+  };
+
   const handleClose = () => {
+    openRef.current = false;
     setAnchorEl(null);
-    // This grid is AG-Grid server-side: refreshing rebuilds the row and would
-    // unmount this cell. The popover stays open across multiple adds, so we
-    // refresh once on close (mirroring the bulk-tag flow) rather than per save,
-    // which would snap the popover shut after the first tag.
-    onTagsUpdated?.();
+    // Updating the row rebuilds it and would unmount this cell. The popover
+    // stays open across multiple adds, so we report the last saved tags once
+    // on close rather than per save, which would snap the popover shut after
+    // the first tag. Closing without a save reports nothing.
+    const savedTags = savedTagsRef.current;
+    savedTagsRef.current = null;
+    if (savedTags) onTagsUpdated?.(savedTags);
   };
 
   return (
@@ -93,7 +113,7 @@ const TagsCell = ({
         {overflowCount > 0 && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.tertiary",
               fontVariantNumeric: "tabular-nums",
             }}
@@ -102,7 +122,7 @@ const TagsCell = ({
           </Typography>
         )}
         {tags.length === 0 && editable && (
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             + Tag
           </Typography>
         )}
@@ -112,6 +132,7 @@ const TagsCell = ({
           open={Boolean(anchorEl)}
           anchorEl={anchorEl}
           onClose={handleClose}
+          onSuccess={handleSaved}
           traceId={targetTraceId}
           spanId={targetSpanId}
           currentTags={value}
@@ -122,7 +143,7 @@ const TagsCell = ({
 };
 
 TagsCell.propTypes = {
-  value: PropTypes.array,
+  value: PropTypes.oneOfType([PropTypes.array, PropTypes.string]),
   traceId: PropTypes.string,
   spanId: PropTypes.string,
   // "trace" | "span" — which entity this grid tags. Disambiguates rows that
@@ -130,8 +151,8 @@ TagsCell.propTypes = {
   entityType: PropTypes.oneOf(["trace", "span"]),
   // Whether the current role may edit tags; false renders the cell read-only.
   canEditTags: PropTypes.bool,
-  // Called when the popover closes after editing, so the server-side grid can
-  // refresh and show the saved tags.
+  // Called with the stored tags when the popover closes after a save, so the
+  // server-side grid can show them. Not called when nothing was saved.
   onTagsUpdated: PropTypes.func,
 };
 

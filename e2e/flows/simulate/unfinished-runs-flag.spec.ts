@@ -27,7 +27,7 @@ interface ExecutionsPage {
 const STOPPED_ARIA =
   '1 of 2 calls did not finish. · 1 stopped when the run was stopped. Resume them or run again. Click to open the run.';
 const COMPLETED_ARIA =
-  '1 of 2 calls did not finish. · 1 ended by a platform error. Run them again. Click to open the run.';
+  '1 of 2 calls did not finish. · 1 ended by a platform error. Resume them or run again. Click to open the run.';
 
 test('SIM-E2E-065: the Runs table flags runs with unfinished calls by reason, explains them on hover, and opens the run on click', {
   tag: ['@flow'],
@@ -45,7 +45,7 @@ test('SIM-E2E-065: the Runs table flags runs with unfinished calls by reason, ex
     ],
     backendChecks: [
       'GET /simulate/run-tests/{id}/executions/ returns unfinished={count:1, total:2, reasons:[{reason:"stopped", count:1}], resumable:true} for the stopped run',
-      'GET /simulate/run-tests/{id}/executions/ returns unfinished={count:1, total:2, reasons:[{reason:"platform_error", count:1}], resumable:false} for the completed run with result_not_received',
+      'GET /simulate/run-tests/{id}/executions/ returns unfinished={count:1, total:2, reasons:[{reason:"platform_error", count:1}], resumable:true} for the completed run with result_not_received',
     ],
     browserChecks: [
       'both run rows display their unfinished-calls flag button with the full accessible label',
@@ -79,7 +79,7 @@ test('SIM-E2E-065: the Runs table flags runs with unfinished calls by reason, ex
       count: 1,
       total: 2,
       reasons: [{ reason: 'platform_error', count: 1 }],
-      resumable: false,
+      resumable: true,
     });
   });
 

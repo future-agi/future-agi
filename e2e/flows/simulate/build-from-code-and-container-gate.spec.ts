@@ -3,13 +3,12 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
 
 // Coverage this flow does not claim, and what covers it instead:
-// - Enabled container-image inspect/review/prove/publish lifecycle and refusal states:
+// - Full container-image inspect/review/prove/publish lifecycle against a live registry:
 //   futureagi/simulate/tests/test_harness_image_worlds.py (backend integration) and
 //   frontend/src/sections/simulate/environments/buildDrawer/__tests__/ContainerImageForm.test.jsx.
-//   The container-image flow is intentionally gated behind default-off flags
-//   (HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED / VITE_CONTAINER_IMAGE_WORLDS_ENABLED)
-//   until container inspection runs in hosted sandboxes; this E2E flow verifies the
-//   unconditionally live "Build from code" drawer AND the default-off container-image gate.
+//   Both HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED and VITE_CONTAINER_IMAGE_WORLDS_ENABLED
+//   are enabled by default; this E2E flow verifies the unconditionally live "Build from code"
+//   drawer AND the default-on "From your container image" entry point and API surface.
 
 // One browser action's first-paint budget (see e2e/README.md "UI_READY").
 const UI_READY = 60_000;
@@ -31,28 +30,22 @@ const PYTHON_NEEDS = 'Needs futureagi 0.9.0+ (pip install --upgrade futureagi).'
 const MCP_ADD_CMD =
   'claude mcp add futureagi --transport http https://api.futureagi.com/mcp';
 
-// Pinned from futureagi/simulate/urls.py, views/harness_image_world.py (HarnessImageWorldViewSet.initial),
-// and services/hosted_harness.py (HostedHarnessError.as_dict).
+// Pinned from futureagi/simulate/urls.py and views/harness_image_world.py.
 const IMAGE_WORLDS_LIST = '/simulate/api/harness-image-worlds/';
 const IMAGE_WORLDS_INSPECT = '/simulate/api/harness-image-worlds/inspect/';
-const DISABLED_ENVELOPE = {
-  error: 'container_image_worlds_disabled',
-  message: 'Container image worlds are not enabled in this deployment.',
-  retryable: false,
-};
 
 test(
-  'SIM-E2E-091: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/MCP setup, and container image worlds stay gated off by default',
+  'SIM-E2E-091: Empty My environments tab shows Build options inline, Build from code shows verified CLI/Python/MCP setup, and container image worlds are enabled by default',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-091',
       area: 'simulate',
       userGoal:
-        'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, opens Build from code across CLI, Python SDK, and Connect with MCP with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
+        'A developer opening an empty Environments tab sees the Build environment options directly inline with no redundant Build buttons, sees From your container image enabled by default, opens Build from code across CLI, Python SDK, and Connect with MCP with verified commands, and can reach the container image worlds API while unsupported runtimes fail validation without writing rows',
       steps: [
         'open /dashboard/simulate/environments on a fresh empty workspace',
-        'verify Build options render inline with outlined Open setup, no Build environment / Build an environment buttons, and From your container image hidden while default-off',
+        'verify Build options render inline with outlined Open setup and From your container image (outlined Inspect an image), and no Build environment / Build an environment buttons',
         'click Open setup and inspect the CLI tab',
         'switch to Python SDK and verify the futureagi>=0.9.0 snippet',
         'switch to Connect with MCP and verify MCP command, Settings link, and personal-key prompt',
@@ -60,7 +53,7 @@ test(
         'call GET /simulate/api/harness-image-worlds/ and POST /simulate/api/harness-image-worlds/inspect/ through the API',
       ],
       browserChecks: [
-        'empty My environments tab renders Build from code (outlined Open setup) inline, hides From your container image while default-off, and omits both Build environment and Build an environment buttons',
+        'empty My environments tab renders Build from code (outlined Open setup) and From your container image (outlined Inspect an image) inline, and omits both Build environment and Build an environment buttons',
         'clicking Open setup updates the URL to ?build=from-code and renders the exact mode toggle [CLI, Python SDK, Connect with MCP]',
         'CLI tab shows verified @future-agi/cli 0.3.1+ commands and no legacy brew/Planned placeholders',
         'Python SDK tab shows verified futureagi 0.9.0+ client.simulation.* calls and no legacy client.sim.environments placeholder',
@@ -68,8 +61,8 @@ test(
         'navigating directly to /dashboard/simulate/environments?build=from-code opens the From code panel',
       ],
       backendChecks: [
-        'GET /simulate/api/harness-image-worlds/ answers 503 with error container_image_worlds_disabled',
-        'POST /simulate/api/harness-image-worlds/inspect/ with a pinned digest answers 503 with error container_image_worlds_disabled',
+        'GET /simulate/api/harness-image-worlds/ answers 200 with a results array',
+        'POST /simulate/api/harness-image-worlds/inspect/ with an unsupported runtime answers 400 with error runtime_unsupported and failed_stage detect_runtime',
         'simulate_harness_image_world_inspection exists in Postgres and has 0 rows for the minted image ref',
       ],
     }),
@@ -127,10 +120,18 @@ test(
         await expect(openSetupBtn).toHaveClass(/MuiButton-outlined/, {
           timeout: UI_READY,
         });
-        // Default-off VITE_CONTAINER_IMAGE_WORLDS_ENABLED keeps the container-image card hidden.
-        await expect(
-          page.getByRole('listitem', { name: 'From your container image' }),
-        ).toHaveCount(0);
+        // Default-on VITE_CONTAINER_IMAGE_WORLDS_ENABLED shows the container-image card.
+        const containerImageRow = page.getByRole('listitem', {
+          name: 'From your container image',
+        });
+        await expect(containerImageRow).toBeVisible({ timeout: UI_READY });
+        const inspectBtn = containerImageRow.getByRole('button', {
+          name: 'Inspect an image',
+        });
+        await expect(inspectBtn).toBeVisible({ timeout: UI_READY });
+        await expect(inspectBtn).toHaveClass(/MuiButton-outlined/, {
+          timeout: UI_READY,
+        });
       },
       { timeout: UI_READY },
     );
@@ -231,13 +232,13 @@ test(
       { timeout: UI_READY },
     );
 
-    // API + Postgres storage lane: default-off HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED gate.
-    const listRes = await actor.api.request<Record<string, unknown>>(
+    // API + Postgres storage lane: default-on HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED surface.
+    const listRes = await actor.api.request<{ results?: unknown[] }>(
       'get',
       IMAGE_WORLDS_LIST,
     );
-    expect(listRes.status).toBe(503);
-    expect(listRes.body).toEqual(DISABLED_ENVELOPE);
+    expect(listRes.status).toBe(200);
+    expect(Array.isArray(listRes.body?.results)).toBe(true);
 
     const inspectRes = await actor.api.request<Record<string, unknown>>(
       'post',
@@ -245,12 +246,13 @@ test(
       {
         data: {
           image_ref: mintedImageRef,
-          runtime: 'sqlite_mcp',
+          runtime: 'oracle_rest',
         },
       },
     );
-    expect(inspectRes.status).toBe(503);
-    expect(inspectRes.body).toEqual(DISABLED_ENVELOPE);
+    expect(inspectRes.status).toBe(400);
+    expect(inspectRes.body?.error).toBe('runtime_unsupported');
+    expect(inspectRes.body?.failed_stage).toBe('detect_runtime');
 
     const rows = await probe.pg<{ total: string }>(
       'SELECT count(*)::text AS total FROM simulate_harness_image_world_inspection WHERE organization_id = $1 AND image_ref = $2',

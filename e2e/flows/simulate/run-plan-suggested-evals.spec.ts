@@ -14,6 +14,9 @@ const UI_READY = 60_000;
 const ENVIRONMENT = (env: string) => `/simulate/api/harness-environments/${env}/`;
 const EVALUATIONS = (env: string) => `${ENVIRONMENT(env)}evaluations/`;
 const RUN = (env: string) => `${ENVIRONMENT(env)}run/`;
+// The run plan's readiness read, pinned from frontend/src/api/simulate-environments/readiness.js (capabilitiesPath).
+// A named selection reads it with a POST body; the plan reads it again when the add's job update is pushed.
+const READINESS = (env: string) => `${ENVIRONMENT(env)}capabilities/`;
 // Catalog evals offered for the seed's voice environment: tagged Conversation or Voice and asking only for the
 // conversation (futureagi/model_hub/system_evals/agent/*.yaml; simulate/services/harness_evals.py offered_templates).
 const PICKED = 'conversation_coherence';
@@ -82,10 +85,11 @@ test(
     await expect(row.getByRole('button', { name: addSuggested(LEFT) })).toBeVisible({ timeout: UI_READY });
     await expect(row.getByText('None added')).toHaveCount(0);
 
-    // Check 1 records every mutating simulate request from the click to its answer.
+    // Check 1 records every mutating simulate request from the click to its answer. The readiness POST is a read.
     const sent: { method: string; path: string; body: unknown }[] = [];
     const record = (request: Request) => {
-      if (request.method() !== 'GET' && request.url().includes('/simulate/')) {
+      if (request.method() !== 'GET' && request.url().includes('/simulate/')
+        && new URL(request.url()).pathname !== READINESS(env)) {
         sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: request.postDataJSON() });
       }
     };

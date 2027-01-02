@@ -1,10 +1,18 @@
 import Section from "src/components/section";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Skeleton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { OTHER_ID, buildAreaSeries } from "./insightsDistribution";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { OTHER_ID, REST_ID, buildAreaSeries } from "./insightsDistribution";
 import { formatCount, formatPercent, formatWhen } from "./insightsFormat";
 import { nearestIndex, tickLabels, trendGeometry } from "./insightsTrend";
 import { StackedBar, Swatch } from "./parts";
@@ -56,7 +64,7 @@ function TrendTooltip({ row, series, afresh }) {
         component="div"
         sx={{ mb: 0.75 }}
       >
-        {formatCount(row.n)} analysed · click to open this run
+        {formatCount(row.n)} in the report · click to open this run
       </Typography>
       {afresh && (
         <Typography
@@ -293,7 +301,93 @@ TrendChart.propTypes = {
   onSelectRun: PropTypes.func.isRequired,
 };
 
-function TrendLegend({ items, onCategory }) {
+/**
+ * The categories folded into the legend's "N more", each with its share of
+ * the run, largest first; [] for any other item.
+ */
+function restMembers(item) {
+  if (item?.id !== REST_ID || !Array.isArray(item.members)) return [];
+  const total = item.share > 0 ? item.count / item.share : 0;
+  return item.members
+    .map((member) => ({
+      ...member,
+      color: member.color || item.color,
+      share: total ? (member.count || 0) / total : undefined,
+    }))
+    .sort((a, b) => (b.count || 0) - (a.count || 0));
+}
+
+function RestItem({ item, open, onToggle }) {
+  const members = restMembers(item);
+  const tip = members
+    .map((member) =>
+      Number.isFinite(member.share)
+        ? `${member.name} · ${formatPercent(member.share)}`
+        : member.name,
+    )
+    .join("\n");
+  return (
+    <Stack component="li" direction="row" spacing={0.75} alignItems="center">
+      <Swatch color={item.color} size={8} />
+      <Tooltip
+        title={<Box sx={{ whiteSpace: "pre-line" }}>{tip}</Box>}
+        arrow
+        describeChild
+      >
+        <Typography
+          variant="caption"
+          component="button"
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          sx={{
+            p: 0,
+            border: 0,
+            bgcolor: "transparent",
+            font: "inherit",
+            typography: "s1",
+            color: "text.secondary",
+            cursor: "pointer",
+            "&:hover": { color: "text.primary" },
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+            },
+          }}
+        >
+          {open ? "Show fewer" : item.name}
+        </Typography>
+      </Tooltip>
+      {!open && item.share !== undefined && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
+        >
+          {formatPercent(item.share)}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+RestItem.propTypes = {
+  item: PropTypes.object.isRequired,
+  open: PropTypes.bool.isRequired,
+  onToggle: PropTypes.func.isRequired,
+};
+
+function TrendLegend({ items, onCategory, expandRest = false }) {
+  // The run's bar: its "N more" opens into the categories it holds, each
+  // one clickable.
+  const [restOpen, setRestOpen] = useState(false);
+  const opens = (item) =>
+    expandRest && item.id === REST_ID && restMembers(item).length > 0;
+  const shown = restOpen
+    ? items.flatMap((item) =>
+        opens(item) ? [...restMembers(item), item] : [item],
+      )
+    : items;
   return (
     <Stack
       direction="row"
@@ -304,7 +398,16 @@ function TrendLegend({ items, onCategory }) {
       component="ul"
       sx={{ m: 0, p: 0, listStyle: "none" }}
     >
-      {items.map((item) => {
+      {shown.map((item) => {
+        if (opens(item))
+          return (
+            <RestItem
+              key={item.id}
+              item={item}
+              open={restOpen}
+              onToggle={() => setRestOpen((value) => !value)}
+            />
+          );
         const clickable =
           onCategory && item.id !== OTHER_ID && !item.muted && !item.absent;
         return (
@@ -372,14 +475,17 @@ function TrendLegend({ items, onCategory }) {
 TrendLegend.propTypes = {
   items: PropTypes.array.isRequired,
   onCategory: PropTypes.func,
+  // The one run's bar: "N more" names and opens the categories it holds.
+  expandRest: PropTypes.bool,
 };
 
-function RunPager({ runs, runId, onSelectRun }) {
-  const index = runs.findIndex((run) => run.id === runId);
-  if (index < 0) return null;
-  const older = runs[index + 1];
-  const newer = runs[index - 1];
-  const current = runs[index];
+function RunPager({ run, onSelectRun }) {
+  const olderId = run?.previous_run_id ?? null;
+  const newerId = run?.next_run_id ?? null;
+  const hasCounts =
+    run &&
+    typeof run.run_number === "number" &&
+    typeof run.run_count === "number";
   return (
     <Stack
       direction="row"
@@ -391,29 +497,33 @@ function RunPager({ runs, runId, onSelectRun }) {
       <Button
         size="small"
         color="inherit"
-        disabled={!older}
-        onClick={() => onSelectRun(older.id)}
-        startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+        disabled={!olderId}
+        onClick={() => olderId && onSelectRun(olderId)}
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Older
       </Button>
-      <Typography
-        variant="body2"
-        sx={{ fontVariantNumeric: "tabular-nums", typography: "m3" }}
-      >
-        {formatWhen(current.finished_at || current.created_at)}
-        <Box component="span" sx={{ color: "text.secondary" }}>
-          {" "}
-          · Run {formatCount(runs.length - index)} of {formatCount(runs.length)}
-        </Box>
-      </Typography>
+      {hasCounts ? (
+        <Typography
+          variant="body2"
+          sx={{ fontVariantNumeric: "tabular-nums", typography: "m3" }}
+        >
+          {formatWhen(run.finished_at || run.created_at)}
+          <Box component="span" sx={{ color: "text.secondary" }}>
+            {" "}
+            · Run {formatCount(run.run_number)} of {formatCount(run.run_count)}
+          </Box>
+        </Typography>
+      ) : (
+        <Skeleton width={160} height={20} />
+      )}
       <Button
         size="small"
         color="inherit"
-        disabled={!newer}
-        onClick={() => onSelectRun(newer.id)}
-        endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+        disabled={!newerId}
+        onClick={() => newerId && onSelectRun(newerId)}
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Newer
@@ -423,8 +533,15 @@ function RunPager({ runs, runId, onSelectRun }) {
 }
 
 RunPager.propTypes = {
-  runs: PropTypes.array.isRequired,
-  runId: PropTypes.string,
+  run: PropTypes.shape({
+    id: PropTypes.string,
+    created_at: PropTypes.string,
+    finished_at: PropTypes.string,
+    previous_run_id: PropTypes.string,
+    next_run_id: PropTypes.string,
+    run_number: PropTypes.number,
+    run_count: PropTypes.number,
+  }),
   onSelectRun: PropTypes.func.isRequired,
 };
 
@@ -440,6 +557,7 @@ RunPager.propTypes = {
  */
 export default function TrendCard({
   runs,
+  run,
   runId,
   order,
   taxonomy,
@@ -451,24 +569,28 @@ export default function TrendCard({
 }) {
   const theme = useTheme();
   const mode = theme.palette.mode;
+  const { inHub } = useInsightsHub();
   // The report's colour order and saved categories decide which categories
-  // the chart names, so each keeps its name and colour from the report.
+  // the chart names, so each keeps its name and colour from the report. In
+  // the hub the ones it doesn't name are a series of their own, as the bar's
+  // "N more" is, so Other is only what matched no category.
   const { series, rows } = useMemo(
-    () => buildAreaSeries(runs, { order, mode, taxonomy }),
-    [runs, order, mode, taxonomy],
+    () => buildAreaSeries(runs, { order, mode, taxonomy, foldRest: inHub }),
+    [runs, order, mode, taxonomy, inHub],
   );
   const current = rows.find((row) => row.runId === runId);
   const chart = rows.length >= 2;
   const breaks = rows.filter((row, i) => i > 0 && row.fresh).length;
-  // The pager below counts every run: beside it, say why only one shows,
-  // rather than that there is only one. A completed run can show none: one
-  // whose lens left every unit out has no categories.
-  const completed = runs.filter((run) => run.status === "completed").length;
+  const shown = run?.id === runId ? run : null;
+  // The sentence covers the runs on the chart (newest window), while the
+  // pager below covers every run. A completed run can show none when its
+  // lens left every unit out.
+  const completed = runs.filter((r) => r.status === "completed").length;
   const soFar =
     completed > 1
       ? "Only one run has categories so far."
       : runs.length > 1
-        ? `Only one of ${formatCount(runs.length)} runs completed so far.`
+        ? `Only one of the last ${formatCount(runs.length)} runs completed so far.`
         : "One run so far.";
 
   if (!chart && !currentSegments?.length) return null;
@@ -568,17 +690,20 @@ export default function TrendCard({
                           : undefined,
                     };
                   })
-                  // Largest first in the run on screen; Other after them, and
-                  // other runs' categories last.
+                  // Largest first in the run on screen; the categories it
+                  // doesn't name and Other after them, Other last, and other
+                  // runs' categories at the end.
                   .sort(
                     (a, b) =>
                       Number(a.absent) - Number(b.absent) ||
                       Number(Boolean(a.muted)) - Number(Boolean(b.muted)) ||
+                      Number(a.id === OTHER_ID) - Number(b.id === OTHER_ID) ||
                       (b.share || 0) - (a.share || 0),
                   )
               : currentSegments
           }
           onCategory={onCategory}
+          expandRest={!chart}
         />
       </Box>
 
@@ -591,7 +716,7 @@ export default function TrendCard({
             borderColor: "divider",
           }}
         >
-          <RunPager runs={runs} runId={runId} onSelectRun={onSelectRun} />
+          <RunPager run={shown} onSelectRun={onSelectRun} />
         </Box>
       )}
     </Box>
@@ -600,6 +725,15 @@ export default function TrendCard({
 
 TrendCard.propTypes = {
   runs: PropTypes.array.isRequired,
+  run: PropTypes.shape({
+    id: PropTypes.string,
+    created_at: PropTypes.string,
+    finished_at: PropTypes.string,
+    previous_run_id: PropTypes.string,
+    next_run_id: PropTypes.string,
+    run_number: PropTypes.number,
+    run_count: PropTypes.number,
+  }),
   runId: PropTypes.string,
   order: PropTypes.array.isRequired,
   taxonomy: PropTypes.shape({ tops: PropTypes.array }),

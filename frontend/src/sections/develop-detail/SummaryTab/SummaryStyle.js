@@ -34,7 +34,7 @@ const CustomTab = styled(Tab)(({ theme }) => ({
 }));
 
 const CustomLabel = styled(Typography)(({ theme }) => ({
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: typography.fontWeightBold,
   color: theme.palette.text.disabled,
   paddingLeft: "5px",
@@ -43,7 +43,7 @@ const CustomLabel = styled(Typography)(({ theme }) => ({
 
 const CustomTabButton = styled(Button)(({ theme }) => ({
   width: "100%",
-  fontSize: "12px",
+  fontSize: "11px",
   fontWeight: typography.fontWeightRegular,
   justifyContent: "flex-start",
   color: theme.palette.text.primary,
@@ -89,7 +89,7 @@ const CustomText = styled(Typography)(({ theme }) => ({
   borderTop: 0,
   color: theme.palette.text.primary,
   fontWeight: typography.fontWeightRegular,
-  fontSize: "12px",
+  fontSize: "11px",
   marginTop: "-2px",
   padding: "15px 25px",
 }));

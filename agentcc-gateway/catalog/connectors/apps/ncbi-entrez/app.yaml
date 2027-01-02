@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ncbi-entrez"
-version: "1.0.0"
+version: "1.0.1"
 name: "NCBI Entrez"
 description: "Search PubMed literature, GenBank sequences, ClinVar variants, and Gene records via NCBI."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.ncbi.nlm.nih.gov/books/NBK25501/"

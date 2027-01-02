@@ -367,3 +367,100 @@ def test_sync_build_questions_uses_hosted_source_acquirer_on_real_gateway(
     conv = HostedHarnessConversation.no_workspace_objects.get(job=job)
     assert conv.blocking_input is not None
     assert conv.blocking_input["question_id"] == qid
+
+
+def test_warm_non_secret_env_var_answer_on_versioned_job_delivers_answer_and_sets_pending_version(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.models import (
+        AgentDefinition,
+        AgentVersion,
+        HarnessAgentVersionRuntime,
+    )
+    from simulate.services.harness_agent_versions import (
+        create_agent_version,
+        stored_version_values,
+    )
+    from simulate.services.harness_build_questions import verified_pending_agent_version
+
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+    definition = AgentDefinition.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        agent_name="Warm Env Agent",
+        inbound=False,
+    )
+    parent = create_agent_version(
+        definition,
+        parent=None,
+        env=None,
+        source={"kind": "github", "repository": "acme/bot"},
+        secret_values={"OPENAI_API_KEY": "sk-warm-parent-0000000000"},
+        trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+        user=user,
+        activate=False,
+    )
+    parent.status = AgentVersion.StatusChoices.ACTIVE
+    parent.save(update_fields=["status", "updated_at"])
+
+    job, attempt = _make_job_and_attempt(organization, workspace)
+    job.agent_version = parent
+    job.save(update_fields=["agent_version", "updated_at"])
+
+    sandbox = _FakeSandbox()
+    client = _FakeClient(sandbox)
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+    archive = _make_archive()
+    monkeypatch.setattr(
+        HostedSourceAcquirer, "acquire", lambda _self, _job: (archive, "a" * 40)
+    )
+    monkeypatch.setattr(gateway, "_sync_offline_control", lambda *a, **kw: None)
+    monkeypatch.setattr(gateway, "_sync_authoring_progress", lambda *a, **kw: None)
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+
+    qid = "q_abcdef0123450001"
+    sandbox.files[REQUEST_PATH] = json.dumps(
+        {
+            "schema_version": 1,
+            "question_id": qid,
+            "type": "supply_missing_env_var",
+            "subject": "MAP_REGION",
+            "secret": False,
+            "options": [],
+            "evidence": [{"path": "app.py", "line": 2}],
+            "reason_code": "runtime_env_var_missing",
+            "asked_at": 1765450000.0,
+        }
+    ).encode("utf-8")
+
+    gateway.inspect(attempt)
+    conv = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    answer_build_question(
+        conv,
+        question_id=qid,
+        value="us-east-1",
+        user=user,
+        sandbox=sandbox,
+    )
+
+    job.refresh_from_db()
+    # Warm non-secret still delivers {"action": "answer", "value": ...} directly to sandbox.
+    answer_uploads = [body for p, body in sandbox.uploads if p == ANSWER_PATH]
+    assert len(answer_uploads) == 1
+    assert json.loads(answer_uploads[0].decode()) == {
+        "schema_version": 1,
+        "question_id": qid,
+        "action": "answer",
+        "value": "us-east-1",
+    }
+    # And persists MAP_REGION onto a verified pending child AgentVersion.
+    pending = verified_pending_agent_version(job)
+    assert pending is not None
+    assert pending.id != parent.id
+    assert stored_version_values(pending.id)["MAP_REGION"] == "us-east-1"
+    assert job.payload["metadata"]["build_inputs"][qid]["secret_ref_alias"] is None
+    assert job.payload["metadata"]["build_inputs"][qid]["value"] == "us-east-1"
+    assert "MAP_REGION" in job.payload["agent"]["secret_refs"]

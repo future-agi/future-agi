@@ -18,6 +18,8 @@ Run with:
     python -m pytest agentic_eval/core_evals/run_prompt/tests/test_model_pricing.py -v -m unit
 """
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
@@ -25,12 +27,16 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     DEFAULT_TTS_FALLBACK_PRICING,
     calculate_total_cost,
 )
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_info,
     get_model_pricing,
     list_available_models,
 )
+
+# Gemini Flash rates change on 1 Jan 2027; the 2026 amounts below are priced in 2026.
+PRICED_IN_2026 = datetime(2026, 6, 1, tzinfo=UTC)
 
 # =============================================================================
 # Pytest Configuration - Register Custom Markers
@@ -117,6 +123,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["prompt_cost"] == 0.00021
@@ -135,6 +142,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["prompt_cost"] == 0.00021
@@ -150,6 +158,7 @@ class TestTokenBasedPricing:
                 "cached_input_tokens": 800,
                 "completion_tokens": 100,
             },
+            at=PRICED_IN_2026,
         )
 
         assert result["total_cost"] == 0.000585
@@ -245,8 +254,8 @@ class TestCharacterBasedPricing:
 # Unit Tests - Per-1k-Character Pricing (Gemini chat/embedding models)
 # =============================================================================
 
-# A catalog chat row priced per 1k characters. Rates are read from the catalog,
-# so a later catalog rate edit does not invalidate the calculator tests.
+# A chat row priced per 1k characters until its token prices start. Rates are
+# read back through get_model_pricing, with the clock before that start.
 PER_1K_CHARACTER_MODEL = "gemini/gemini-2.5-pro"
 PER_1K_CHARACTER_KEYS = {"input_per_1k_characters", "output_per_1k_characters"}
 
@@ -266,11 +275,18 @@ PER_1K_CHARACTER_ROWS = sorted(
 )
 
 
+@pytest.fixture
+def before_gemini_token_prices(monkeypatch):
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
+
+
 def _per_1k_cost(characters, rate):
     return round((characters / 1_000) * rate, 6)
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("before_gemini_token_prices")
 class TestPer1kCharacterPricing:
     """Test per-1k-character pricing.
 
@@ -346,7 +362,7 @@ class TestPer1kCharacterPricing:
         assert result["total_cost"] == 0.0
 
     def test_calculate_cost_per_1k_char_handles_na_placeholder_price(self, monkeypatch):
-        """A non-numeric per-1k rate is an unknown unit: $0 plus the warning."""
+        """A non-numeric per-1k placeholder reports unknown pricing instead of verified $0."""
         token_usage = {"input_characters": 1000, "output_characters": 0}
         warnings = []
         monkeypatch.setattr(
@@ -356,20 +372,27 @@ class TestPer1kCharacterPricing:
 
         result = calculate_total_cost("text-multilingual-embedding-002", token_usage)
 
-        assert result["pricing_source"] == "available_models"
-        assert result["total_cost"] == 0.0
-        assert result["prompt_cost"] == 0.0
-        assert result["completion_cost"] == 0.0
-        assert any("Unknown pricing structure" in str(message) for message in warnings)
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
 
 
 @pytest.mark.unit
-def test_catalog_has_per_1k_character_rows():
-    assert PER_1K_CHARACTER_MODEL in PER_1K_CHARACTER_ROWS
+def test_no_catalogue_chat_row_is_priced_per_character():
+    chat_rows = {
+        model["model_name"] for model in AVAILABLE_MODELS if model.get("mode") == "chat"
+    }
+
+    assert chat_rows.isdisjoint(PER_1K_CHARACTER_ROWS)
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("model", PER_1K_CHARACTER_ROWS)
+@pytest.mark.usefixtures("before_gemini_token_prices")
+@pytest.mark.parametrize(
+    "model", sorted({*PER_1K_CHARACTER_ROWS, *model_pricing._PRICES_BEFORE})
+)
 @pytest.mark.parametrize("side", ["input", "output"])
 def test_per_1k_character_catalog_rows_bill_each_side(model, side):
     """Every numeric per-1k-character catalog row bills each side at its own rate.
@@ -1010,8 +1033,10 @@ class TestUnknownPricingUnitsStayZero:
 
     def test_unrecognized_pricing_stays_zero_with_warning(self, monkeypatch):
         """A numeric dict with no known unit spelling stays $0 plus the warning."""
-        unrecognized = {"input_per_1M_tokens": 5.0}
-        monkeypatch.setattr(self.UNRECOGNIZED_PRICING_MOD, lambda name: unrecognized)
+        unrecognized = {"per_1000_requests": 5.0}
+        monkeypatch.setattr(
+            self.UNRECOGNIZED_PRICING_MOD, lambda name, at=None: unrecognized
+        )
         warnings = self._capture_warnings(monkeypatch)
 
         result = calculate_total_cost(
@@ -1028,7 +1053,7 @@ class TestUnknownPricingUnitsStayZero:
     def test_unrecognized_pricing_ignores_custom_token_fallback(self, monkeypatch):
         """Unknown units do not apply a caller-supplied token rate."""
         monkeypatch.setattr(
-            self.UNRECOGNIZED_PRICING_MOD, lambda name: {"per_1000_pairs": 2.0}
+            self.UNRECOGNIZED_PRICING_MOD, lambda name, at=None: {"per_1000_pairs": 2.0}
         )
         warnings = self._capture_warnings(monkeypatch)
         custom_fallback = {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 2.0}
@@ -1047,7 +1072,10 @@ class TestUnknownPricingUnitsStayZero:
         """A real $0 from a recognized unit stays source 'available_models'."""
         monkeypatch.setattr(
             self.UNRECOGNIZED_PRICING_MOD,
-            lambda name: {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
+            lambda name, at=None: {
+                "input_per_1M_tokens": 0.0,
+                "output_per_1M_tokens": 0.0,
+            },
         )
         token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         result = calculate_total_cost("free-model", token_usage)
@@ -1055,22 +1083,36 @@ class TestUnknownPricingUnitsStayZero:
         assert result["pricing_source"] == "available_models"
         assert result["total_cost"] == 0.0
 
-    def test_placeholder_catalog_entries_stay_zero_with_warning(self, monkeypatch):
-        """Placeholder catalog pricing is returned as-is and costs $0."""
+    def test_placeholder_catalog_entries_report_unknown_not_zero(self, monkeypatch):
+        """Placeholder-only catalog dicts stay readable via get_model_pricing for
+        catalog history, but calculate_total_cost treats them as unpriced instead
+        of claiming verified available_models $0."""
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _has_numeric_pricing,
+        )
+
         azure_pricing = get_model_pricing("azure_ai/mistral-large")
         together_pricing = get_model_pricing("together-ai-8.1b-21b")
         assert azure_pricing is not None
-        assert "details" in azure_pricing
+        assert not _has_numeric_pricing(azure_pricing)
         assert together_pricing == {"per_1M_tokens": "pay-per-token"}
+        assert not _has_numeric_pricing(together_pricing)
 
         warnings = self._capture_warnings(monkeypatch)
         token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         for model_name in ("azure_ai/mistral-large", "together-ai-8.1b-21b"):
             result = calculate_total_cost(model_name, token_usage)
-            assert result["pricing_source"] == "available_models"
-            assert result["total_cost"] == 0.0
+            assert result["pricing_source"] == "unknown"
+            assert result["total_cost"] is None
 
-        assert any("Unknown pricing structure" in str(message) for message in warnings)
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
+
+        custom_fallback = {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 4.0}
+        fb = calculate_total_cost(
+            "azure_ai/mistral-large", token_usage, fallback_pricing=custom_fallback
+        )
+        assert fb["pricing_source"] == "fallback"
+        assert fb["total_cost"] == pytest.approx(0.004)
 
     def test_real_pricing_unchanged(self):
         """Sanity: a normally-priced model is unaffected by the fix."""

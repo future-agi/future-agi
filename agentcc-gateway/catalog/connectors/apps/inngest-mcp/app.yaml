@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "inngest-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Inngest Durable Functions MCP"
 description: "Remote MCP server for inspecting Inngest event runs, step retries, and durable function logs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.inngest.com/docs/ai-patterns/mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.inngest.com/docs/ai-patterns/mcp"

@@ -1,0 +1,146 @@
+list_dashboards:
+  title: List dashboards
+  description: >
+    List every dashboard of the current workspace: id, name, description, who made and
+    changed it, and widget_count. Use it to find a dashboard by name and get the ID for
+    get_dashboard. It has no search and no pages, and it returns no charts or numbers.
+  keywords:
+    [panel, report, saved view, overview board, tile, health, widget chart, latency line, ops, add
+     widget]
+get_dashboard:
+  title: Open a dashboard
+  description: >
+    Return one dashboard with all its widgets: what each one measures (query_config) and
+    how it is drawn (chart_config). It returns no numbers: query_dashboard_widget runs one
+    widget. For a dashboard with many widgets list_dashboard_widgets gives them page by
+    page.
+  keywords: [panels, tile, board setup, metric definition, number shown, widget chart]
+  params:
+    id: "UUID: id in list_dashboards."
+create_dashboard:
+  title: Create dashboard
+  description: Create an empty dashboard in the current workspace. Add widgets with create_dashboard_widget; this changes shared workspace state.
+  keywords: [new board, chart board, setup, monday report, daily numbers, team overview]
+  params:
+    name: Dashboard name shown to workspace members.
+    description: Optional text explaining what this dashboard tracks.
+update_dashboard:
+  title: Rename dashboard
+  description: Update a dashboard name or description for the workspace. Dashboard id comes from list_dashboards; widgets and their queries stay unchanged.
+  keywords: [rename board, edit dashboard, change title]
+  params:
+    id: Dashboard UUID from list_dashboards.
+    name: New dashboard name.
+    description: New dashboard description.
+list_dashboard_widgets:
+  title: List dashboard widgets
+  description: List saved widgets on one dashboard, including layout and query configuration. Get dashboard_pk from list_dashboards; this does not run the queries.
+  keywords: [charts, panels, tile, board overview, filter, count, latency line, wrong number]
+  params:
+    dashboard_pk: Dashboard UUID from list_dashboards.
+    page: One-based page number.
+    limit: Widgets per page.
+get_dashboard_widget:
+  title: Read dashboard widget
+  description: Return one saved widget and its complete query_config and chart_config. Use dashboard_pk and widget id from list_dashboard_widgets; this reads configuration without executing it.
+  keywords: [panel config, query, tile, filter, swap line bar, always zero, board]
+  params:
+    dashboard_pk: Dashboard UUID from list_dashboards.
+    id: Widget UUID from list_dashboard_widgets.
+create_dashboard_widget:
+  title: Add dashboard widget
+  description: Add a chart to a dashboard that everyone in the workspace sees. query_config takes the same time_range, metrics, filters and breakdowns as query_dashboard_metrics, so a query that works there can be saved here. A query without metrics or with an unknown metric name is refused.
+  keywords:
+    [add panel, new graph, save chart, plot, board, error rate, p95 latency, daily volume,
+     tile]
+  require: [query_config]
+  params:
+    dashboard_pk: Dashboard UUID from list_dashboards.
+    name: Widget name shown on the dashboard.
+    description: Optional explanation of the chart.
+    position: Zero-based layout position.
+    width: Grid width from 1 to 12.
+    height: Grid height in grid rows.
+    query_config: 'The query as sent to query_dashboard_metrics, without refresh. Example: {"time_range":{"preset":"7D"},"metrics":[{"name":"cost","type":"system_metric","aggregation":"sum"}],"breakdowns":[{"name":"model"}]}'
+    chart_config: 'For example {"chart_type":"line"}. Types: line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric.'
+update_dashboard_widget:
+  title: Update dashboard widget
+  description: Change a saved widget's name, size, query or chart type. Fields left out stay as they are, but a query_config or chart_config that is sent replaces the whole saved one; get_dashboard_widget returns the current one.
+  keywords: [edit chart, replace query, panel layout]
+  params:
+    dashboard_pk: Dashboard UUID from list_dashboards.
+    id: Widget UUID from list_dashboard_widgets.
+    name: New widget name.
+    description: New widget description.
+    position: New zero-based layout position.
+    width: Grid width from 1 to 12.
+    height: Grid height in grid rows.
+    query_config: The complete new query, with time_range, at least one metric and every filter to keep.
+    chart_config: 'The complete new chart settings, for example {"chart_type":"bar"}.'
+query_dashboard_widget:
+  title: Run saved widget
+  description: Run a saved widget's query and return its values. For another time range or metric use query_dashboard_metrics. query_status pending means the values are not ready and the same call has to be repeated; it does not mean there is no data. Widgets made from SQL or Insights cannot be run here.
+  keywords: [run chart, panel data, graph numbers, tile, always zero, count on board]
+  drop: [allow_sampled]
+  params:
+    dashboard_pk: Dashboard UUID from list_dashboards.
+    id: Widget UUID from list_dashboard_widgets.
+    refresh: true recomputes; leave false while repeating a pending call.
+query_dashboard_metrics:
+  title: Query dashboard metrics
+  description: >
+    Return latency, cost, token, error, count or eval values over time from traces, datasets or simulations, optionally split by model, project or an attribute. Names come from list_dashboard_metrics. Latency counts whole requests (root spans); for every span, or for one-off totals and rankings, use run_sql. query_status pending means the values are not ready and the same call has to be repeated; it does not mean there is no data. Every series has one value per time bucket, so few series and wide buckets keep the answer small.
+  keywords:
+    [p95 latency, cost trend, cost by model, error rate, pass rate chart, token volume, traffic per year, compare
+     months, average per user, slow requests, total spend]
+  drop: [allow_sampled]
+  params:
+    time_range: 'Either a preset (30m, 6h, today, yesterday, 7D, 30D, 3M, 6M, 12M), for example {"preset":"7D"}, or custom_start and custom_end together in ISO 8601.'
+    metrics: 'One to five, for example {"name":"latency","type":"system_metric","aggregation":"p95"}. A trace attribute has type custom_attribute and attribute_key. Dataset and simulation metrics need source datasets or simulation.'
+    filters: 'All must match. Example: {"column_id":"model","filter_config":{"col_type":"SYSTEM_METRIC","filter_type":"text","filter_op":"equals","filter_value":"gpt-4.1"}}. For a trace attribute col_type is SPAN_ATTRIBUTE. The value for project is a project ID; project_ids is simpler.'
+    breakdowns: 'One series per value, at most 100 series. Example: [{"name":"model","type":"system_metric"}] or [{"name":"plan_tier","type":"custom_attribute"}]. An attribute splits only the spans that carry it. Cost and tokens are often on other spans of the trace and then show as 0: for cost or tokens by attribute use run_sql, whose sql parameter has an example. The same goes for filters.'
+    group_by: 'The top values of one trace attribute, and the rest as other, for example {"type":"attribute","key":"plan_tier","limit":5}. Replaces breakdowns.'
+    granularity: Bucket size minute, hour, day, week or month; default day.
+    project_ids: Array of project UUIDs from list_projects; omit for all projects in the workspace.
+    workflow: observability for traces (default), dataset or simulation. Set it together with the source of each metric.
+    query_mode: time_series (default) or distribution, which returns score buckets for one numeric eval metric with aggregation count and no breakdowns.
+    refresh: true computes the values again instead of using stored ones; false when repeating a pending call.
+list_dashboard_metrics:
+  title: List chartable metrics
+  description: >
+    Find the names that query_dashboard_metrics accepts: built-in metrics, evals, annotation labels, dataset columns and trace attributes. In a query an item's category becomes type, and its name, source and property_id are copied; its own type is only the data type. search or category finds one quickly, because a workspace can have hundreds.
+  keywords:
+    [eval score, dimension field, chart, token volume, cost per model, error rate, p95 latency,
+     daily traffic, total requests, split by user]
+  drop: [workflow, context, level, role, dashboard_query, cursor_mode, cursor]
+  params:
+    search: Part of a metric or attribute name, for example latency.
+    category: system_metric, eval_metric, annotation_metric, custom_attribute, custom_column or derived_metric.
+    source: traces, datasets, simulation, both (annotation labels) or all (evals).
+    page: One-based page number; continue while has_more is true.
+    page_size: Items per page, 1 to 100, default 50.
+    project_ids: Comma-separated project UUIDs in one string, for example "uuid1,uuid2".
+    exclude_custom_attributes: true leaves out trace attributes to shorten the list.
+    per_eval_config: true lists each eval as configured on a project instead of each eval template.
+    agent_definition_id: Agent definition UUID; adds the evals of its simulations.
+get_dashboard_filter_values:
+  title: List filter values
+  description: List the values that a metric or trace attribute has, such as model names, statuses or customer tiers. Needs property_id or metric_name. Only recent data is read, about the last 7 to 14 days; query_window_start and query_window_end show the exact period, and an empty list says nothing about older data.
+  keywords: [distinct values, choices, attribute values, which environments, which models, users]
+  params:
+    property_id: property_id from list_dashboard_metrics, such as system_attribute:traces:model or custom_attribute:plan_tier.
+    metric_name: Name of the metric or attribute when property_id is not sent.
+    metric_type: Goes with metric_name. custom_attribute for a trace attribute; default system_metric.
+    source: Source of the item in list_dashboard_metrics, default traces.
+    project_ids: Comma-separated project UUIDs in one string.
+    dataset_id: Dataset UUID when reading a dataset column.
+    search: Return only values containing this text.
+    page_size: 1 to 50. Leave it out for the usual list; with it values come in pages, and a page can be empty while has_more is true.
+    cursor: next_cursor from the previous page, with the other arguments unchanged.
+    attribute_type: Data type of a trace attribute, when one name has several.
+delete_dashboard:
+  title: Delete dashboard
+  description: Delete a dashboard and all its widgets for everyone in the workspace. No tool restores them; traces and other source data are unaffected. Confirm the dashboard id from list_dashboards before using this destructive action.
+  keywords: [remove board, destroy dashboard, delete charts]
+  params:
+    id: Dashboard UUID from list_dashboards.

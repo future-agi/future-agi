@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: moltmentions
+version: 1.0.0
+name: MoltMentions
+description: 'AI visibility API: track how AI Engines mention and cite your brand.'
+vendor:
+  name: MoltMentions
+  domains:
+  - moltmentions.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://moltmentions.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://moltmentions.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

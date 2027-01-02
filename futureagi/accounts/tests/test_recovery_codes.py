@@ -1,5 +1,9 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
+from django.utils import timezone
 
 from accounts.models.recovery_code import RecoveryCode
 from accounts.models.webauthn_credential import WebAuthnCredential
@@ -17,7 +21,14 @@ class TestRecoveryCodes:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = response.json()["secret"]
         totp = pyotp.TOTP(secret)
-        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        setup_time = timezone.now() - timedelta(seconds=30)
+        with patch(
+            "accounts.services.totp_service.timezone.now", return_value=setup_time
+        ):
+            response = signed_in_client.post(
+                "/accounts/2fa/totp/confirm/", {"code": totp.at(setup_time)}
+            )
+        assert response.status_code == 200, response.content
         return secret
 
     def test_recovery_codes_generated_on_2fa_setup(self, signed_in_client, user):
@@ -180,6 +191,30 @@ class TestRecoveryCodes:
         assert data["message"] == data["detail"]
         assert data["error"] == data["detail"]
         assert data["result"] == data["detail"]
+
+    def test_passkey_only_without_a_password_regenerates_with_a_recovery_code(
+        self, signed_in_client, user
+    ):
+        """A provider sign-up has no password; a remaining code stands in."""
+        self._setup_passkey_only_user(user)
+        [first, *_rest] = generate_recovery_codes(user)
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        url = "/accounts/2fa/recovery-codes/regenerate/"
+
+        for refused in ({}, {"password": "testpassword123"}):
+            response = signed_in_client.post(url, refused)
+            assert response.status_code == 400
+            assert "no password" in response.json()["message"]
+        response = signed_in_client.post(url, {"code": "aaaa-bbbb"})
+        assert response.status_code == 400
+        assert response.json()["message"] == "Invalid code."
+
+        response = signed_in_client.post(url, {"code": first})
+        assert response.status_code == 200, response.content
+        fresh = response.json()["recovery_codes"]
+        assert len(fresh) == 10
+        assert first not in fresh
 
     def test_passkey_only_regenerate_wrong_password_rejected(
         self, signed_in_client, user

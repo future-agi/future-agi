@@ -81,8 +81,8 @@ export function parseConsoleCommands(list) {
 
 /**
  * Links into the Console's pages that exist as routes on this build: the
- * Console home and Console chat (the post-login landing route). For a viewer
- * they carry the product switcher's own hint (the tab shows the viewer panel).
+ * Console home and Console chat (the post-login landing route). For a viewer or
+ * an operator they carry the product switcher's own hint (the tab shows a panel).
  * @param {{viewer?: boolean}} [options]
  */
 export const consoleLinks = ({ viewer = false } = {}) =>
@@ -95,7 +95,7 @@ export const consoleLinks = ({ viewer = false } = {}) =>
     label,
     keywords: ["console", "omega", "chat", "agents", href],
     ...(viewer ? { hint: VIEWER_SWITCHER_DETAIL } : {}),
-    icon: "mdi:robot-outline",
+    icon: "solar:bot-linear",
     href,
     // Listed in Recent only while the Console is still offered.
     requiresLiveRegistration: true,
@@ -173,7 +173,7 @@ export function useConsolePaletteBridge({
           label: c.title,
           keywords: c.keywords ?? [],
           hint: c.group,
-          icon: "mdi:robot-outline",
+          icon: "solar:bot-linear",
           requiresLiveRegistration: true,
           run: () => runInConsole(c.id),
         })),

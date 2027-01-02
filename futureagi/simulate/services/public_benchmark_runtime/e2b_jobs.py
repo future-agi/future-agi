@@ -31,6 +31,7 @@ from simulate.models import (
     HarnessBenchmarkImport,
     HarnessEnvironmentRelease,
     HarnessSuiteRelease,
+    HostedHarnessAttempt,
     HostedHarnessJob,
 )
 from simulate.services.harness_releases import (
@@ -41,7 +42,7 @@ from simulate.services.harness_releases import (
     release_manifest_digest,
     upload_release_archive,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, publication_refused
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
 logger = structlog.get_logger(__name__)
@@ -990,15 +991,22 @@ def _apply_import_failure(
 
 
 def record_benchmark_job(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob,
+    output: Path | None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Settle an E2B public benchmark parity or seal worker job from its output directory.
 
     Validates archives and uploads them to object storage BEFORE acquiring DB row
-    locks so object-storage I/O never holds a Postgres transaction open.
+    locks so object-storage I/O never holds a Postgres transaction open. ``attempt`` is
+    the one that left the output: a job queued again since then, and its import, are
+    left as they are.
     """
     job.refresh_from_db()
-    if benchmark_job_settled(job):
+    if benchmark_job_settled(job) or (
+        attempt is not None and publication_refused(attempt, job)
+    ):
         return job
 
     meta = benchmark_job_of(job)
@@ -1035,7 +1043,9 @@ def record_benchmark_job(
 
     with transaction.atomic():
         locked_job = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
-        if benchmark_job_settled(locked_job):
+        if benchmark_job_settled(locked_job) or (
+            attempt is not None and publication_refused(attempt, locked_job)
+        ):
             return locked_job
 
         canceled = bool(locked_job.cancel_requested_at or locked_job.deleted)
@@ -1241,14 +1251,22 @@ def record_benchmark_job(
                 "updated_at",
             ]
         )
+        from simulate.services.hosted_harness_key_retirement import (
+            schedule_job_sandbox_key_retirement,
+        )
+
+        schedule_job_sandbox_key_retirement(locked_job.id)
         return locked_job
 
 
 def complete_benchmark_job(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob,
+    output: Path | None,
+    *,
+    attempt: HostedHarnessAttempt | None = None,
 ) -> HostedHarnessJob:
     """Finish an E2B benchmark parity/seal job from `/work/benchmark-output`."""
-    return record_benchmark_job(job, output)
+    return record_benchmark_job(job, output, attempt=attempt)
 
 
 def reconcile_benchmark_job_failure(job: HostedHarnessJob) -> None:

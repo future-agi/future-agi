@@ -571,11 +571,12 @@ def test_a_run_kept_at_metadata_only_is_unmeasured_without_any_evaluator_call(
         2,
         0,
     )
-    assert question["by_kind"]["tool_calls"] == {
-        "present": 10,
-        "not_applicable": 0,
-        "not_captured": {Cause.LEVEL_FORBIDS.value: 2},
-    }
+    tool_counts = question["by_kind"]["tool_calls"]
+    assert tool_counts["present"] == 10
+    assert tool_counts["not_applicable"] == 0
+    assert tool_counts["not_captured"] == {Cause.LEVEL_FORBIDS.value: 2}
+    assert len(tool_counts["trials_by_cause"][Cause.LEVEL_FORBIDS.value]) == 2
+    assert tool_counts["not_applicable_trials"] == []
     assert check["requested"] == len(traced) + len(bare)
     assert check["answers"] == 10
 
@@ -1000,6 +1001,41 @@ def test_credits_the_organisation_lacks_are_refused(organization, workspace):
     check.assert_called_once_with(organization, 5.0)
     assert refused.value.code == "BUDGET_PAUSED"
     assert "paused" in refused.value.message
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error_code", "reason"),
+    [
+        ("", ""),
+        # What metering.check_usage says on the Free plan, in cents.
+        (
+            "FREE_TIER_LIMIT",
+            "Free tier AI Credits limit reached (1,998.00 / 2,000.00 credits)",
+        ),
+    ],
+)
+def test_a_refusal_names_the_price_in_the_credits_the_run_page_counts_in(
+    organization, workspace, error_code, reason
+):
+    from types import SimpleNamespace
+
+    with (
+        patch("evaluations.engine.instance._get_typesafe_api_key", return_value="k"),
+        patch("tracer.services.instant_eval_run.credits_per_answer", return_value=0.5),
+        patch(
+            "tracer.services.instant_eval_run.check_credits",
+            return_value=SimpleNamespace(
+                error_code=error_code, reason=reason, allowed=False
+            ),
+        ),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        _gate(organization, workspace, answers=10)
+
+    # 10 answers of half a cent: $0.05, at $1 a credit.
+    assert "needs about 0.05 credits" in refused.value.message
+    assert "2,000" not in refused.value.message
 
 
 @pytest.mark.django_db
@@ -1660,3 +1696,102 @@ def test_a_plain_runs_check_reads_the_version_and_the_workspace_once(
     many = _plain_queries_for(organization, workspace, second, scenario, version, 8)
 
     assert (many - few) / 6 <= PLAIN_QUERIES_PER_CALL, (few, many)
+
+
+@pytest.mark.django_db
+def test_check_before_launch_names_skipped_trials_by_cause_and_not_applicable(
+    organization, workspace, run, scenario
+):
+    from simulate.serializers.run_ask import AskKindCountsSerializer
+
+    _calls(run, scenario, 2, recording_url="https://example.com/r.mp3")
+    frozen = _freeze(organization, workspace, SelectionKind.RUNS, [run])
+    question = Question(
+        name="Did the agent verify the order?",
+        kinds=(Kind.TRANSCRIPT, Kind.WORLD_CHANGES),
+        decision_model="jev-latest",
+    )
+
+    check = check_before_launch(
+        frozen, [question], organization=organization, workspace_id=workspace.id
+    )
+    (counted,) = check["questions"]
+    transcript_row = counted["by_kind"]["transcript"]
+    world_row = counted["by_kind"]["world_changes"]
+
+    expected_labels = [scenario.name, scenario.name]
+    assert transcript_row["not_captured"] == {"no_record": 2}
+    assert transcript_row["trials_by_cause"] == {"no_record": expected_labels}
+    assert transcript_row["not_applicable_trials"] == []
+
+    assert world_row["not_applicable"] == 2
+    assert world_row["not_applicable_trials"] == expected_labels
+    assert world_row["trials_by_cause"] == {}
+
+    for row in (transcript_row, world_row):
+        serializer = AskKindCountsSerializer(data=row)
+        assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_check_before_launch_uses_harness_scenario_key_and_trial_index_matching_ask_results(
+    organization, workspace, run, scenario
+):
+    from simulate.selectors.run_asks import _call_name
+
+    scenario.name = "Refund"
+    scenario.save(update_fields=["name"])
+
+    entries = [
+        ("refund_over_limit", 2),
+        ("refund_over_limit", 3),
+        ("cancel_order", 1),
+    ]
+    created = []
+    for scenario_key, trial_index in entries:
+        (call,) = _calls(
+            run,
+            scenario,
+            1,
+            recording_url="https://example.com/r.mp3",
+            call_metadata={
+                "harness_scenario_key": scenario_key,
+                "harness_trial_index": trial_index,
+            },
+        )
+        created.append(call)
+
+    frozen = _freeze(
+        organization, workspace, SelectionKind.CALLS, [run], call_ids=_ids(created)
+    )
+    question = Question(
+        name="Did the agent verify the order?",
+        kinds=(Kind.TRANSCRIPT, Kind.WORLD_CHANGES),
+        decision_model="jev-latest",
+    )
+
+    check = check_before_launch(
+        frozen, [question], organization=organization, workspace_id=workspace.id
+    )
+    (counted,) = check["questions"]
+    expected_labels = [
+        _call_name(
+            {
+                "call_execution__call_metadata__harness_scenario_key": key,
+                "call_execution__scenario__name": scenario.name,
+                "call_execution__call_metadata__harness_trial_index": trial,
+            }
+        )
+        for key, trial in entries
+    ]
+    assert expected_labels == [
+        "refund_over_limit · Trial 2",
+        "refund_over_limit · Trial 3",
+        "cancel_order · Trial 1",
+    ]
+    assert counted["by_kind"]["transcript"]["trials_by_cause"] == {
+        "no_record": expected_labels
+    }
+    assert counted["by_kind"]["world_changes"]["not_applicable_trials"] == (
+        expected_labels
+    )

@@ -25,6 +25,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.services.attachments.references import is_attachment_key
 from tracer.utils import pii_scrubber
 from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
@@ -215,7 +216,7 @@ class TestObservationSpanWorkspaceScopeAPI:
             {"observation_span_id": other_span.id},
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_eval_detail_rejects_same_org_other_workspace_config_before_ch(
         self,
@@ -619,6 +620,69 @@ class TestObservationSpanCreateAPI:
         observation_span.refresh_from_db()
         assert observation_span.project_id != other_project.id
 
+    def test_single_span_writes_and_tree_readback_drop_file_evidence(
+        self, auth_client, project, trace, observation_span
+    ):
+        """Create, update and the PG tree readback keep file-read text out."""
+        from tracer.views.observation_span import fetch_children
+
+        private = {
+            "fi.skill.files_read.path": "/home/user/private/notes.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        clean = {"normal": False}
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        response = auth_client.post(
+            "/tracer/observation-span/",
+            {
+                "id": span_id,
+                "project": str(project.id),
+                "trace": str(trace.id),
+                "parent_span_id": observation_span.id,
+                "name": "skill.load",
+                "observation_type": "tool",
+                "span_events": [{"name": "read", "attributes": private}],
+            },
+            format="json",
+        )
+        assert response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        assert saved.span_events == [{"name": "read", "attributes": clean}]
+
+        response = auth_client.patch(
+            f"/tracer/observation-span/{span_id}/",
+            {"span_events": [{"name": "reread", "attributes": private}]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved.refresh_from_db()
+        assert saved.span_events == [{"name": "reread", "attributes": clean}]
+
+        # A row stored before writes were sanitized is cleaned when read back.
+        legacy = ObservationSpan.objects.create(
+            id=f"span_{uuid.uuid4().hex[:16]}",
+            project=project,
+            trace=trace,
+            parent_span_id=observation_span.id,
+            name="skill.load",
+            observation_type="tool",
+            span_events=[{"name": "read", "attributes": private}],
+        )
+        with patch("tracer.views.observation_span.close_old_connections"):
+            children = fetch_children(observation_span)
+        events = {
+            child["observation_span"]["id"]: child["observation_span"]["span_events"]
+            for child in children
+        }
+        assert set(events) == {span_id, legacy.id}
+        for value in events.values():
+            stored = json.loads(value) if isinstance(value, str) else value
+            assert [event["attributes"] for event in stored] == [clean]
+        assert "private" not in json.dumps(events)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -666,6 +730,44 @@ class TestObservationSpanBulkCreateAPI:
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
+
+    def test_bulk_create_persists_only_allowed_file_evidence(
+        self, auth_client, session_trace
+    ):
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        attrs = {
+            "fi.skill.files_read.path": "private.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.dropped_count": "invalid",
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        row = {
+            "id": span_id,
+            "project": str(session_trace.project_id),
+            "trace": str(session_trace.id),
+            "name": "skill.load",
+            "observation_type": "tool",
+            "cost": 0,
+            "span_attributes": attrs,
+            "eval_attributes": attrs,
+            "resource_attributes": attrs,
+            "span_events": [{"name": "read", "attributes": attrs}],
+        }
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/", {"spans": [row]}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        expected = {
+            "normal": False,
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+        }
+        assert saved.span_attributes == saved.eval_attributes == expected
+        assert saved.resource_attributes == {"normal": False}
+        assert saved.span_events == [{"name": "read", "attributes": {"normal": False}}]
 
     def test_bulk_create_rejects_same_org_other_workspace_project(
         self, auth_client, organization, user
@@ -805,6 +907,54 @@ class TestObservationSpanBulkCreateAPI:
             assert isinstance(stored, str)
             decoded = json.loads(stored)
             assert decoded == {"fi.span.kind": "CHAIN"}
+
+    @pytest.mark.parametrize("text_layers", [0, 1, 2])
+    def test_bulk_create_stores_no_attachment_attribute(
+        self, auth_client, project, trace, text_layers
+    ):
+        """A bulk row keeps its generic attributes and no attachment reference,
+        whether they were sent as an object, as JSON text or as quoted JSON text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            "turn.audio": "fi-attachment:87654321-4321-4321-4321-cba987654321",
+            "fi.attachment.schema_version": 1,
+            "fi.attachment.refs": "[]",
+            "fi.attachment.capture_session_id": "12345678-1234-1234-1234-123456789abc",
+            "fi.attachment.correlation_nonce": "87654321-4321-4321-4321-cba987654321",
+            "fi.\x00attachment.refs": "[]",
+            "FI.Attachment.anything": True,
+        }
+        sent = attributes
+        for _ in range(text_layers):
+            sent = json.dumps(sent)
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Attachment Span",
+                        "observation_type": "chain",
+                        "span_attributes": sent,
+                        "eval_attributes": sent,
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str) is bool(text_layers)
+            kept = json.loads(stored) if text_layers else stored
+            # Content that names an attachment is content, not a reference.
+            for key in ("fi.span.kind", "turn.audio"):
+                assert kept.pop(key) == attributes[key]
+            assert not [key for key in kept if is_attachment_key(key)]
 
 
 @pytest.mark.integration
@@ -1653,6 +1803,178 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
         label.refresh_from_db()
         assert label.deleted is True
 
+    def test_delete_annotation_label_archives_keeps_scores_and_restores(
+        self, auth_client, organization, workspace, observation_span, user
+    ):
+        """Drawer delete archives the label without deleting scores so restore
+        brings the label back with its existing annotations intact."""
+        from model_hub.models.annotation_queues import QueueItemSourceType
+        from model_hub.models.score import Score
+
+        label = AnnotationsLabels.objects.create(
+            name=f"Archive Keep Score {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        score = Score.objects.create(
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span=observation_span,
+            label=label,
+            value={"value": "up"},
+            annotator=user,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        del_resp = auth_client.delete(
+            f"/tracer/observation-span/delete_annotation_label/?label_id={label.id}",
+        )
+        assert del_resp.status_code == status.HTTP_200_OK
+        label.refresh_from_db()
+        score.refresh_from_db()
+        assert label.deleted is True
+        assert score.deleted is False
+
+        archived_resp = auth_client.get(
+            "/model-hub/annotations-labels/?archived=true&include_usage_count=true"
+        )
+        assert archived_resp.status_code == status.HTTP_200_OK
+        archived_result = get_result(archived_resp)
+        items = (
+            archived_result.get("results", archived_result)
+            if isinstance(archived_result, dict)
+            else archived_result
+        )
+        match = next(
+            (item for item in items if str(item.get("id")) == str(label.id)),
+            None,
+        )
+        assert match is not None
+        assert match.get("annotation_count", 0) >= 1
+
+        restore_resp = auth_client.post(
+            f"/model-hub/annotations-labels/{label.id}/restore/",
+            {},
+            format="json",
+        )
+        assert restore_resp.status_code == status.HTTP_200_OK
+        label.refresh_from_db()
+        assert label.deleted is False
+
+        scores_resp = auth_client.get(
+            "/model-hub/scores/for-source/",
+            {
+                "source_type": QueueItemSourceType.OBSERVATION_SPAN.value,
+                "source_id": str(observation_span.id),
+            },
+        )
+        assert scores_resp.status_code == status.HTTP_200_OK
+        scores_result = get_result(scores_resp)
+        score_ids = {str(item["id"]) for item in scores_result}
+        assert str(score.id) in score_ids
+
+    def test_delete_annotation_label_in_use_guard_and_labels_page_archive(
+        self, auth_client, organization, workspace
+    ):
+        """Drawer endpoint refuses labels in active annotation tasks; Labels
+        page DELETE archives the same label with 204."""
+        from model_hub.models.develop_annotations import Annotations
+
+        label = AnnotationsLabels.objects.create(
+            name=f"In Use Label {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.TEXT.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        task = Annotations.objects.create(
+            name=f"Active Task {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+        )
+        task.labels.add(label)
+
+        drawer_resp = auth_client.delete(
+            f"/tracer/observation-span/delete_annotation_label/?label_id={label.id}",
+        )
+        assert drawer_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Cannot delete label: it is in use by active annotation tasks" in str(
+            drawer_resp.json()
+        )
+        label.refresh_from_db()
+        assert label.deleted is False
+
+        labels_resp = auth_client.delete(f"/model-hub/annotations-labels/{label.id}/")
+        assert labels_resp.status_code == status.HTTP_204_NO_CONTENT
+        label.refresh_from_db()
+        assert label.deleted is True
+
+    def test_delete_annotation_label_workspace_archive_owner_restore_keeps_score(
+        self, auth_client, organization, workspace, observation_span, user
+    ):
+        """Archiving in workspace A then restoring as an owner with no
+        workspace bound still returns the preserved score."""
+        from rest_framework.test import APIClient
+
+        from model_hub.models.annotation_queues import QueueItemSourceType
+        from model_hub.models.score import Score
+        from model_hub.views.develop_annotations import AnnotationsLabelsViewSet
+        from tfc.middleware.workspace_context import workspace_context
+
+        label = AnnotationsLabels.objects.create(
+            name=f"WS Archive Owner Restore {uuid.uuid4().hex[:8]}",
+            type=AnnotationTypeChoices.THUMBS_UP_DOWN.value,
+            organization=organization,
+            workspace=workspace,
+        )
+        score = Score.objects.create(
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span=observation_span,
+            label=label,
+            value={"value": "up"},
+            annotator=user,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        del_resp = auth_client.delete(
+            f"/tracer/observation-span/delete_annotation_label/?label_id={label.id}",
+        )
+        assert del_resp.status_code == status.HTTP_200_OK
+
+        owner_client = APIClient()
+        owner_client.force_authenticate(user=user)
+        original_initial = AnnotationsLabelsViewSet.initial
+
+        def bind_org_without_workspace(view_self, request, *args, **kwargs):
+            request.organization = organization
+            request.workspace = None
+            return original_initial(view_self, request, *args, **kwargs)
+
+        with (
+            patch.object(
+                AnnotationsLabelsViewSet, "initial", bind_org_without_workspace
+            ),
+            workspace_context(None, organization=organization, user=user),
+        ):
+            restore_resp = owner_client.post(
+                f"/model-hub/annotations-labels/{label.id}/restore/",
+                {},
+                format="json",
+            )
+
+        assert restore_resp.status_code == status.HTTP_200_OK
+        scores_resp = auth_client.get(
+            "/model-hub/scores/for-source/",
+            {
+                "source_type": QueueItemSourceType.OBSERVATION_SPAN.value,
+                "source_id": str(observation_span.id),
+            },
+        )
+        assert scores_resp.status_code == status.HTTP_200_OK
+        score_ids = {str(item["id"]) for item in get_result(scores_resp)}
+        assert str(score.id) in score_ids
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1668,9 +1990,23 @@ class TestObservationSpanRetrieveLoadingAPI:
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_retrieve_loading_missing_span_id(self, auth_client):
-        """Retrieve loading fails without span ID."""
+        """Retrieve loading fails with 400 without observation_span_id."""
         response = auth_client.get("/tracer/observation-span/retrieve_loading/")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_retrieve_loading_missing_span_returns_404_without_exception_log(
+        self, auth_client
+    ):
+        """Retrieve loading answers 404 without a stack trace for a missing span."""
+        from unittest.mock import patch
+
+        with patch("tracer.views.observation_span.logger.exception") as exc_log:
+            response = auth_client.get(
+                "/tracer/observation-span/retrieve_loading/",
+                {"observation_span_id": str(uuid.uuid4())},
+            )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        exc_log.assert_not_called()
 
     def test_retrieve_loading_success(self, auth_client, observation_span):
         """Retrieve loading state for a span."""

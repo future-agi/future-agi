@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "airdata-uav"
-version: "1.0.0"
+version: "1.0.1"
 name: "AirData UAV"
 description: "Audit commercial drone flight logs, LiPo battery health, maintenance checklists, and FAA compliance."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://app.airdata.com/wiki/Help/API"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://app.airdata.com/wiki/Help/API"

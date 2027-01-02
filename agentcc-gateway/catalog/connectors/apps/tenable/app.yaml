@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tenable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Tenable Vulnerability Mgmt"
 description: "Exposure management and Nessus cloud vulnerability scanning with VPR risk prioritization."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.tenable.com/reference/navigate"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.tenable.com/reference/navigate"

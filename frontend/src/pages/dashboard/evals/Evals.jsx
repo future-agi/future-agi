@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Box, Button, Drawer } from "@mui/material";
+import { Box, Button } from "@mui/material";
 import { Helmet } from "react-helmet-async";
 import { useLocation, useNavigate, useOutlet } from "react-router";
 import EvalsListView from "src/sections/evals/components/EvalsListView";
 import PageHeader from "src/components/page-header";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { EvalDrawerContext } from "./evalDrawerContext";
 
 const Evals = () => {
@@ -13,65 +12,90 @@ const Evals = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const normalizedPath = location.pathname.replace(/\/+$/, "");
-  const drawerOpen =
+  // Create and detail take the whole page; the list is not mounted behind them.
+  const childPageOpen =
     Boolean(outlet) && normalizedPath !== "/dashboard/evaluations";
-  const covered = useDrawerCovered(drawerOpen);
-  const [drawerDirty, setDrawerDirty] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
-  const [escapeSuppressedCount, setEscapeSuppressedCount] = useState(0);
 
   useEffect(() => {
-    if (!drawerOpen) {
-      setDrawerDirty(false);
+    if (!childPageOpen) {
+      setIsDirty(false);
       setConfirmDiscardOpen(false);
-      setEscapeSuppressedCount(0);
     }
-  }, [drawerOpen]);
+  }, [childPageOpen]);
 
-  const registerEscapeSuppress = useCallback(() => {
-    setEscapeSuppressedCount((count) => count + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      setEscapeSuppressedCount((count) => Math.max(0, count - 1));
-    };
-  }, []);
-
-  const closeImmediately = useCallback(() => {
-    setDrawerDirty(false);
+  const leaveImmediately = useCallback(() => {
+    setIsDirty(false);
     setConfirmDiscardOpen(false);
     navigate("/dashboard/evaluations");
   }, [navigate]);
 
-  const handleCloseDrawer = useCallback(() => {
-    if (drawerDirty) {
+  const requestLeave = useCallback(() => {
+    if (isDirty) {
       setConfirmDiscardOpen(true);
       return;
     }
-    closeImmediately();
-  }, [closeImmediately, drawerDirty]);
+    leaveImmediately();
+  }, [isDirty, leaveImmediately]);
 
   const handleKeepEditing = useCallback(() => {
     setConfirmDiscardOpen(false);
   }, []);
 
-  const drawerContextValue = useMemo(
+  const contextValue = useMemo(
     () => ({
-      setDrawerDirty,
-      requestCloseDrawer: handleCloseDrawer,
-      registerEscapeSuppress,
+      setDrawerDirty: setIsDirty,
+      requestCloseDrawer: requestLeave,
     }),
-    [handleCloseDrawer, registerEscapeSuppress],
+    [requestLeave],
   );
+
+  if (childPageOpen) {
+    return (
+      <>
+        <Box
+          data-testid="evaluation-full-page"
+          sx={{
+            backgroundColor: "background.paper",
+            width: "100%",
+            height: "100%",
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <EvalDrawerContext.Provider value={contextValue}>
+            {outlet}
+          </EvalDrawerContext.Provider>
+        </Box>
+
+        <ConfirmDialog
+          open={confirmDiscardOpen}
+          onClose={handleKeepEditing}
+          title="Discard unsaved changes?"
+          content="You have unsaved changes to this evaluation. Discard them and leave this page?"
+          action={
+            <Button
+              size="small"
+              variant="contained"
+              color="error"
+              onClick={leaveImmediately}
+            >
+              Discard
+            </Button>
+          }
+        />
+      </>
+    );
+  }
 
   return (
     <>
-      {!drawerOpen && (
-        <Helmet>
-          <title>Evaluations</title>
-        </Helmet>
-      )}
+      <Helmet>
+        <title>Evaluations</title>
+      </Helmet>
       <Box
         sx={{
           backgroundColor: "background.paper",
@@ -90,49 +114,6 @@ const Evals = () => {
         />
         <EvalsListView />
       </Box>
-
-      <Drawer
-        anchor="right"
-        open={drawerOpen}
-        disableEscapeKeyDown={escapeSuppressedCount > 0}
-        onClose={handleCloseDrawer}
-        sx={coveredDrawerSx(covered)}
-        PaperProps={{
-          "data-testid": "evaluation-detail-drawer",
-          sx: (theme) => ({
-            width: { xs: "100vw", md: "min(1120px, 88vw)" },
-            maxWidth: "100vw",
-            height: "100vh",
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-            boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-          }),
-        }}
-      >
-        <EvalDrawerContext.Provider value={drawerContextValue}>
-          {outlet}
-        </EvalDrawerContext.Provider>
-      </Drawer>
-
-      <ConfirmDialog
-        open={confirmDiscardOpen}
-        onClose={handleKeepEditing}
-        title="Discard unsaved changes?"
-        content="You have unsaved changes to this evaluation. Discard them and close the drawer?"
-        action={
-          <Button
-            size="small"
-            variant="contained"
-            color="error"
-            onClick={closeImmediately}
-          >
-            Discard
-          </Button>
-        }
-      />
     </>
   );
 };

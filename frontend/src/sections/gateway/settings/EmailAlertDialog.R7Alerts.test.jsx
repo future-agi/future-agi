@@ -1,8 +1,9 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import EmailAlertDialog from "./EmailAlertDialog";
+import { GatewayContext } from "../context/GatewayContext";
 import EmailAlertsCard from "./EmailAlertsCard";
 
 // The alerts are listed on the gateway grid; its stand-in draws each alert
@@ -42,7 +43,19 @@ async function fillRequired(user) {
   await user.type(screen.getByLabelText(/Alert name/), "R7 alert");
   const recipients = screen.getByLabelText(/Recipients/);
   await user.type(recipients, "ops@example.com{Enter}");
+  await user.type(screen.getByLabelText(/API key/i), "sg.test");
+  await user.type(screen.getByLabelText(/From email/), "alerts@example.com");
 }
+
+const mockOrganization = vi.hoisted(() => ({ orgLevel: 8 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => mockOrganization,
+}));
+const mockGateway = vi.hoisted(() => ({ config: undefined }));
+vi.mock("../providers/hooks/useGatewayConfig", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGatewayConfig: () => ({ data: mockGateway.config }),
+}));
 
 describe("EmailAlertDialog (R7 alerts)", () => {
   beforeEach(() => {
@@ -51,7 +64,7 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     mockAlerts.data = [];
   });
 
-  it("offers the six produced events and states when each is sent", () => {
+  it("offers the six produced events and states when each is sent", async () => {
     render(<EmailAlertDialog open onClose={vi.fn()} />);
 
     for (const label of EVENT_LABELS) {
@@ -60,12 +73,18 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     // Both halves of the dedupe (contract K1): a refusal that names its budget
     // level is sent once per level and period, one that does not (the gateway
     // before R7-BUDGET) once per error code per UTC day.
+    // The full timing sits in the info tip.
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "When alert events send" }),
+    );
     expect(
-      screen.getByText(
+      await screen.findByText(
         /once per budget level per budget period, or, when the gateway does not name the level, once per error code per UTC day\./i,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/checked every minute/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/checked every minute/i).length).toBeGreaterThan(
+      0,
+    );
   });
 
   it("states the cooldown: one email per window, later events in the next email", () => {
@@ -139,7 +158,11 @@ describe("EmailAlertDialog (R7 alerts)", () => {
           events: ["latency.spike"],
           thresholds: { latency_ms: 2500, window_minutes: 10, legacy_key: 1 },
           provider: "smtp",
-          provider_config: { host: "smtp.example.com", port: 587 },
+          provider_config: {
+            host: "smtp.example.com",
+            port: 587,
+            from_email: "alerts@example.com",
+          },
           cooldown_minutes: 15,
           is_active: true,
         }}
@@ -173,7 +196,11 @@ describe("EmailAlertDialog (R7 alerts)", () => {
           events: ["error.occurred"],
           thresholds: { error_rate_percent: 0, cost_usd: 3, legacy_key: 2 },
           provider: "smtp",
-          provider_config: { host: "smtp.example.com", port: 587 },
+          provider_config: {
+            host: "smtp.example.com",
+            port: 587,
+            from_email: "alerts@example.com",
+          },
           cooldown_minutes: 5,
           is_active: true,
         }}
@@ -200,10 +227,9 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     const rate = screen.getByLabelText(/Error rate \(%\)/);
     await user.clear(rate);
     await user.type(rate, "150");
+    await user.tab();
 
-    await user.click(screen.getByRole("button", { name: "Create" }));
-
-    expect(mockCreateMutate).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(
       screen.getByText(/error rate must be above 0 and at most 100/i),
     ).toBeInTheDocument();
@@ -248,5 +274,87 @@ describe("EmailAlertsCard (R7 alerts)", () => {
     expect(budget.getByText(/Never sent/)).toBeInTheDocument();
     expect(budget.getByText(/Last delivery failed/)).toBeInTheDocument();
     expect(budget.getByText(/HTTP 401/)).toBeInTheDocument();
+  });
+
+  const alert = {
+    id: "a1",
+    name: "Errors",
+    recipients: ["ops@example.com"],
+    events: ["error.occurred"],
+    provider: "smtp",
+    is_active: true,
+    cooldown_minutes: 5,
+  };
+
+  it("leaves a Viewer nothing to press, and says why", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 1;
+    render(<EmailAlertsCard />);
+    for (const name of [
+      "Add alert",
+      "Send a test email for Errors",
+      "Edit Errors",
+      "Delete Errors",
+    ]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(
+      screen.getByRole("checkbox", { name: "Errors active" }),
+    ).toBeDisabled();
+    expect(
+      screen.getAllByLabelText("Owner, Admin or Member only").length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("lets a Member change alerts, as the server does", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 3;
+    render(<EmailAlertsCard />);
+    expect(screen.getByRole("button", { name: "Add alert" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Send a test email for Errors" }),
+    ).toBeEnabled();
+  });
+
+  it("says when a mail server's certificate could not be verified", () => {
+    mockAlerts.data = [{ ...alert, certificate_unverified: true }];
+    mockOrganization.orgLevel = 8;
+    const { unmount } = render(<EmailAlertsCard />);
+    expect(
+      screen.getByText(/certificate could not be verified.*use Send test/),
+    ).toBeInTheDocument();
+    unmount();
+    mockAlerts.data = [{ ...alert, certificate_unverified: false }];
+    render(<EmailAlertsCard />);
+    expect(screen.queryByText(/certificate/)).toBeNull();
+  });
+
+  it("says that no email comes while request logging is off", () => {
+    mockAlerts.data = [alert];
+    mockOrganization.orgLevel = 8;
+    mockGateway.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: false },
+    };
+    const card = (
+      <GatewayContext.Provider value={{ gatewayId: "gw-1" }}>
+        <EmailAlertsCard />
+      </GatewayContext.Provider>
+    );
+    const { unmount } = render(card);
+    expect(
+      screen.getByTestId("gateway-email-alerts-log-storage-off"),
+    ).toHaveTextContent(
+      "Request logging is off, so requests, errors, guardrails and budgets send no emails. Send test still works. Check Gateway settings.",
+    );
+    unmount();
+    mockGateway.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false },
+    };
+    render(card);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-log-storage-off"),
+    ).toBeNull();
   });
 });

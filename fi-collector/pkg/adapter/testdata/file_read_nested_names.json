@@ -1,0 +1,245 @@
+{
+  "description": "Shared cases for keys whose own name is in the file-read namespace, or is a container key, nested under an outer key whose path does not lead into the namespace, and for JSON text under an ordinary key that names the namespace. The Go adapter (Split) and Python ingestion (file_attributes_as_sent, directly and after OTLP conversion) load the same attributes and must store the expected attributes. Values are text only, so both sides read them alike; a top-level value stored as JSON text compares as the object it reads as. JSON text under an ordinary key is cleaned when it reads as an object or a list, and dropped when it only looks like JSON (its first character after whitespace is {, [ or \") and it or its key path names the containers (fi, then skill); in a list such text becomes null. The cases named control: are stored as sent: keys outside the namespace that only contain the letters files_read, prose that mentions it, text that only looks like JSON and holds files_read under no container, and JSON text without it. A case's long_text values are built by both loaders (head, then unit repeated times, then tail) and added to both its attributes and its expected attributes; each is over max_escaped_length and holds a backslash.",
+  "cases": [
+    {
+      "name": "a dotted evidence key under a dotted container",
+      "attributes": {
+        "fi.skill": {"fi.skill.files_read.path": "/Users/example/private/notes.md", "load": "skill-kept"},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "fi.skill": {"load": "skill-kept"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "one level deeper",
+      "attributes": {
+        "fi.skill": {"meta": {"fi.skill.files_read.path": "/Users/example/private/notes.md", "note": "meta-kept"}},
+        "fi": {"skill": {"fi.skill": {"fi.skill.files_read": {"path": "/Users/example/private/notes.md"}, "load": "deep-kept"}}},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "fi.skill": {"meta": {"note": "meta-kept"}},
+        "fi": {"skill": {"fi.skill": {"load": "deep-kept"}}},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "inside an array item",
+      "attributes": {
+        "custom.items": [
+          {"fi.skill.files_read.path": "/Users/example/private/notes.md", "name": "first-kept"},
+          {"fi.skill": {"fi.skill.files_read.path": "/Users/example/private/notes.md", "load": "item-kept"}},
+          "text-item-kept"
+        ],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.items": [
+          {"name": "first-kept"},
+          {"fi.skill": {"load": "item-kept"}},
+          "text-item-kept"
+        ],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "a container key by its own name under an ordinary key",
+      "attributes": {
+        "custom.meta": {"fi": {"skill": {"files_read": {"path": "/Users/example/private/notes.md"}, "load": "container-kept"}}},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.meta": {"fi": {"skill": {"load": "container-kept"}}},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "inside eval_attributes",
+      "attributes": {
+        "eval_attributes": {
+          "fi.skill": {"fi.skill.files_read.path": "/Users/example/private/notes.md", "load": "eval-skill-kept"},
+          "custom.meta": {"fi.skill.files_read.path": "/Users/example/private/notes.md", "note": "eval-meta-kept"},
+          "kept": "eval-kept"
+        },
+        "kept": "span-kept"
+      },
+      "expected": {
+        "eval_attributes": {
+          "fi.skill": {"load": "eval-skill-kept"},
+          "custom.meta": {"note": "eval-meta-kept"},
+          "kept": "eval-kept"
+        },
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as JSON text under a container",
+      "attributes": {
+        "fi.skill": "{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\", \"load\": \"text-kept\"}",
+        "kept": "span-kept"
+      },
+      "expected": {
+        "fi.skill": {"load": "text-kept"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as JSON text in eval_attributes",
+      "attributes": {
+        "eval_attributes": "{\"fi\": {\"skill\": {\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\", \"load\": \"eval-text-kept\"}}, \"kept\": \"eval-kept\"}",
+        "kept": "span-kept"
+      },
+      "expected": {
+        "eval_attributes": {"fi": {"skill": {"load": "eval-text-kept"}}, "kept": "eval-kept"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: keys outside the namespace are kept",
+      "attributes": {
+        "other.files_read.path": "control-1",
+        "custom.meta": {"files_read": {"path": "control-2"}, "other.files_read.path": "control-3", "fi.skill.files_reader": "control-4"},
+        "custom.items": [{"files_read": "control-5"}],
+        "fi.skill": {"load.files_read_count": "control-6", "load": "control-7"},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "other.files_read.path": "control-1",
+        "custom.meta": {"files_read": {"path": "control-2"}, "other.files_read.path": "control-3", "fi.skill.files_reader": "control-4"},
+        "custom.items": [{"files_read": "control-5"}],
+        "fi.skill": {"load.files_read_count": "control-6", "load": "control-7"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as JSON text under an ordinary key",
+      "attributes": {
+        "x": "{\"fi.skill.files_read.path\":\"/Users/example/private/notes.md\"}",
+        "custom.note": "{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\", \"load\": \"text-kept\"}",
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.note": {"load": "text-kept"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as doubly encoded JSON text under an ordinary key",
+      "attributes": {
+        "custom.quoted": "\"{\\\"fi.skill.files_read.path\\\": \\\"/Users/example/private/notes.md\\\", \\\"load\\\": \\\"quoted-kept\\\"}\"",
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.quoted": {"load": "quoted-kept"},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as JSON text in an array item",
+      "attributes": {
+        "custom.items": [
+          "{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\"}",
+          "text-item-kept",
+          {"name": "map-item-kept"}
+        ],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.items": [null, "text-item-kept", {"name": "map-item-kept"}],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "as text that only looks like JSON",
+      "attributes": {
+        "custom.cut": "{\"fi.skill.files_read.path\":\"/Users/example/private/notes.md",
+        "custom.cut_list": "  [{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md\"",
+        "custom.cut_nested": "{\"fi\": {\"skill\": {\"name\": \"pdf\", \"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "custom.cut_repr": "{'fi': {'skill': {'files_read': {'path': '/Users/example/private/notes.md'}}}}",
+        "custom.escaped_container": "{\"\\u0066i\": {\"skill\": {\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "x.fi.skill": "{\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "x.fi": "{\"skill\": {\"files_read\": {\"path\": \"/Users/example/private/notes.md",
+        "custom.quoted_note": "\"see fi.skill.files_read\"",
+        "custom.items": ["{\"fi.skill.files_read.path\": \"/Users/example/private/notes.md", "text-item-kept"],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.items": [null, "text-item-kept"],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: text that only looks like JSON and holds files_read outside the containers",
+      "attributes": {
+        "input.value": "{'files_read': ['a.py'], 'query': 'x'}",
+        "output.value": "{\"skill\": \"pdf\", \"files_read\": [\"a.py\", \"b.p",
+        "custom.quoted_note": "\"how many files_read so far?\"",
+        "custom.items": ["[{\"files_read\": \"a.py\"", "text-item-kept"],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "input.value": "{'files_read': ['a.py'], 'query': 'x'}",
+        "output.value": "{\"skill\": \"pdf\", \"files_read\": [\"a.py\", \"b.p",
+        "custom.quoted_note": "\"how many files_read so far?\"",
+        "custom.items": ["[{\"files_read\": \"a.py\"", "text-item-kept"],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: prose that mentions the namespace is kept as sent",
+      "attributes": {
+        "custom.prompt": "List the keys under fi.skill.files_read before you answer.",
+        "custom.code": "files_read = []",
+        "custom.log": "[INFO] files_read: 3 files",
+        "custom.items": ["files_read is a word", {"note": "see fi.skill.files_read.ordinal"}],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.prompt": "List the keys under fi.skill.files_read before you answer.",
+        "custom.code": "files_read = []",
+        "custom.log": "[INFO] files_read: 3 files",
+        "custom.items": ["files_read is a word", {"note": "see fi.skill.files_read.ordinal"}],
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: a container key below the top level holding text or a list without the namespace",
+      "attributes": {
+        "labels": {"en": "Hello", "fi": "Hei"},
+        "custom.meta": {"labels": {"fi": ["Hei", "Moi"]}},
+        "kept": "span-kept"
+      },
+      "expected": {
+        "labels": {"en": "Hello", "fi": "Hei"},
+        "custom.meta": {"labels": {"fi": ["Hei", "Moi"]}},
+        "kept": "span-kept"
+      }
+    },
+    {
+      "name": "control: text over the escaped length limit that does not decode and never shows the namespace",
+      "long_text": {
+        "input.value": {"head": "[{'role': 'user', 'content': '", "unit": "line\\n", "times": 180000, "tail": "'}]"},
+        "output.value": {"head": "{\"messages\": [{\"role\": \"assistant\", \"content\": \"", "unit": "line\\n", "times": 180000, "tail": ""}
+      },
+      "attributes": {"kept": "span-kept"},
+      "expected": {"kept": "span-kept"}
+    },
+    {
+      "name": "control: JSON text without the namespace is kept as sent",
+      "attributes": {
+        "custom.list": "[{\"note\":  \"no evidence here\"}, \"second\"]",
+        "custom.object": "{\"note\":  \"no evidence here\"}",
+        "custom.items": ["[\"first\",  \"second\"]"],
+        "kept": "span-kept"
+      },
+      "expected": {
+        "custom.list": "[{\"note\":  \"no evidence here\"}, \"second\"]",
+        "custom.object": "{\"note\":  \"no evidence here\"}",
+        "custom.items": ["[\"first\",  \"second\"]"],
+        "kept": "span-kept"
+      }
+    }
+  ]
+}

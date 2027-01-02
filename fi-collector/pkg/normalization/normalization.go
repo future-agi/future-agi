@@ -45,7 +45,7 @@ var registry = func() contract {
 	return r
 }()
 
-var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "llm.request.type", "openinference.span.kind"}
+var kindKeys = []string{"fi.span.kind", "gen_ai.span.kind", "traceloop.span.kind", "llm.request.type", "openinference.span.kind"}
 
 func ProfileFor(scope pcommon.InstrumentationScope) *Profile {
 	for i := range registry.Profiles {
@@ -69,6 +69,15 @@ func NonAdditive(attrs pcommon.Map) bool { return String(attrs, "fi.usage.contri
 // Normalize preserves native trace/span/parent IDs and original operation and
 // conversation attributes. It is idempotent, including across adapter passes.
 func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
+	normalizeProfile(attrs, profile, names...)
+	// A Langfuse span is qualified by its own langfuse.* namespace, not by
+	// scope, and only fills keys the profile pass above left absent.
+	normalizeLangfuse(attrs)
+	moveSummaryUsage(attrs)
+}
+
+func normalizeProfile(attrs pcommon.Map, profile *Profile, names ...string) {
+	NormalizeAttachmentRefs(attrs)
 	op := String(attrs, "gen_ai.operation.name")
 	if profile != nil {
 		attrs.PutStr("fi.normalization.profile", profile.ID)
@@ -112,6 +121,11 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 			attrs.PutStr("session.id", session)
 		}
 	}
+}
+
+// moveSummaryUsage keeps the usage of a span that repeats its children's under
+// fi.source.summary.*, so it is not counted twice.
+func moveSummaryUsage(attrs pcommon.Map) {
 	if !NonAdditive(attrs) {
 		return
 	}
@@ -147,7 +161,7 @@ func RequiresAdmission(td ptrace.Traces) bool {
 		for j := 0; j < scopes.Len(); j++ {
 			spans := scopes.At(j).Spans()
 			for k := 0; k < spans.Len(); k++ {
-				if v, ok := spans.At(k).Attributes().Get("fi.usage.contribution"); ok && (v.Type() != pcommon.ValueTypeStr || v.Str() != "none") {
+				if v, ok := spans.At(k).Attributes().Get("fi.usage.contribution"); ok && (v.Type() != pcommon.ValueTypeStr || (v.Str() != "none" && v.Str() != "additive")) {
 					return true
 				}
 				for _, key := range registry.AdmissionKeys {
@@ -178,7 +192,32 @@ func IngestionHold(td ptrace.Traces) string {
 
 // Prepare is shared by the authenticated ingestion budget pass and converter.
 // Conversion also invokes it for callers using the converter without a server.
-func Prepare(td ptrace.Traces) {
+//
+// It returns the OTLP protobuf bytes that the Langfuse mapping added: second
+// copies, under our names, of values the sender's langfuse.* attributes hold.
+// Usage leaves them out (see measuredBytes in pkg/server). A second pass adds
+// nothing and returns 0.
+func Prepare(td ptrace.Traces) int64 {
+	langfuse := false
+	eachSpan(td, func(span ptrace.Span, profile *Profile) {
+		normalizeProfile(span.Attributes(), profile, span.Name())
+		langfuse = langfuse || isLangfuse(span.Attributes())
+	})
+	var added int64
+	if langfuse {
+		sizer := &ptrace.ProtoMarshaler{}
+		before := sizer.TracesSize(td)
+		eachSpan(td, func(span ptrace.Span, _ *Profile) { normalizeLangfuse(span.Attributes()) })
+		added = int64(sizer.TracesSize(td) - before)
+	}
+	eachSpan(td, func(span ptrace.Span, _ *Profile) {
+		moveSummaryUsage(span.Attributes())
+		StoreDetails(span)
+	})
+	return added
+}
+
+func eachSpan(td ptrace.Traces, visit func(ptrace.Span, *Profile)) {
 	rss := td.ResourceSpans()
 	for i := 0; i < rss.Len(); i++ {
 		scopes := rss.At(i).ScopeSpans()
@@ -186,9 +225,7 @@ func Prepare(td ptrace.Traces) {
 			ss := scopes.At(j)
 			profile := ProfileFor(ss.Scope())
 			for k := 0; k < ss.Spans().Len(); k++ {
-				span := ss.Spans().At(k)
-				Normalize(span.Attributes(), profile, span.Name())
-				StoreDetails(span)
+				visit(ss.Spans().At(k), profile)
 			}
 		}
 	}

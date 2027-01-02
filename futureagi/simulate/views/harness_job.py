@@ -11,6 +11,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
+from simulate.constants.hosted_harness import EGRESS_BLOCKED
+from simulate.credential_validation import validate_google_service_account
 from simulate.selectors.held_back import (
     coding_agent_failure_message,
     coding_agent_key,
@@ -56,13 +59,23 @@ from simulate.serializers.sandbox_logs import (
     SandboxLogQuerySerializer,
     SandboxLogResponseSerializer,
 )
+from simulate.services.agent_answers import compact_build
+from simulate.services.github_app_tenancy import platform_github_app_refused
 from simulate.services.harness_credentials import (
     credential_file_ref,
     request_scope,
     staged_file_key,
     store_credential_file,
 )
-from simulate.services.harness_provider import _scoped_job, get_harness_provider
+from simulate.services.harness_provider import (
+    _scoped_job,
+    get_harness_provider,
+    request_organization,
+)
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessBundleUploadThrottle
 from simulate.views.sandbox_logs import (
@@ -79,7 +92,21 @@ from tfc.utils.api_serializers import (
 )
 
 
-class HarnessJobViewSet(viewsets.ViewSet):
+def _build_answer(request, response: Response) -> Response:
+    """A build as its caller reads it. An agent polls it, and gets it back from every
+    repeat of a create, and the whole one outgrows the MCP size limit."""
+    if not getattr(request, "mcp_response", False) or response.status_code >= 300:
+        return response
+    return Response(
+        compact_build(response.data),
+        status=response.status_code,
+        headers=dict(response.items()),
+    )
+
+
+class HarnessJobViewSet(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, viewsets.ViewSet
+):
     """Provider-neutral control plane for hosted ALK harness jobs.
 
     Validates the v1.6 request contract and delegates execution to the public backend selected by
@@ -97,7 +124,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
         reject_unknown_fields=True,
     )
     def create(self, request):
-        return get_harness_provider().create(request)
+        return _build_answer(request, get_harness_provider().create(request))
 
     @swagger_auto_schema(responses={200: HarnessJobReadSerializer(many=True)})
     def list(self, request):
@@ -238,20 +265,8 @@ class HarnessJobViewSet(viewsets.ViewSet):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if not isinstance(secret_document, dict):
-                    return Response(
-                        {"detail": "Google credential JSON must contain an object"},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                required_fields = {"type", "project_id", "client_email", "private_key"}
-                missing_fields = sorted(
-                    field for field in required_fields if not secret_document.get(field)
-                )
-                if secret_document.get("type") != "service_account" or missing_fields:
-                    detail = (
-                        "Google credential file must be service-account JSON containing "
-                        "type, project_id, client_email, and private_key"
-                    )
+                detail = validate_google_service_account(secret_document)
+                if detail is not None:
                     return Response(
                         {"detail": detail}, status=status.HTTP_400_BAD_REQUEST
                     )
@@ -403,7 +418,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
         audience = viewer_audience(request)
         if not (attribution_enabled() and audience != "staff"):
             failure = job_status.get("failure")
-            if isinstance(failure, dict) and failure.get("message"):
+            if isinstance(failure, dict) and (
+                failure.get("message") or failure.get("code") == EGRESS_BLOCKED
+            ):
                 metadata = (response.data.get("job") or {}).get("metadata") or {}
                 message = (
                     coding_agent_failure_message(failure)
@@ -418,7 +435,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
                     )
                 )
                 job_status["failure"] = {**failure, "person_message": message}
-        return response
+        return _build_answer(request, response)
 
     @viewer_denied("cancel a build")
     @validated_request(
@@ -428,7 +445,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
-        return get_harness_provider().cancel(request, pk)
+        return _build_answer(request, get_harness_provider().cancel(request, pk))
 
     @viewer_denied("change a build")
     @validated_request(
@@ -526,6 +543,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
             422: RunLimitRefusalSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"])
     def runs(self, request, pk=None):
@@ -593,4 +611,23 @@ class HarnessJobViewSet(viewsets.ViewSet):
 
     @action(detail=False, methods=["get"])
     def health(self, request):
-        return Response(get_harness_provider().health())
+        """The provider's health, and whether a private GitHub source is offered.
+
+        ``private_github_available`` is false exactly where job creation refuses a
+        private GitHub source, so the source panel can say so before a submit.
+        The internal sandbox ``snapshot`` identity is included only for
+        certification-allowlisted organizations.
+        """
+        from simulate.services.certification import is_org_allowlisted
+        from simulate.services.hosted_sandbox import sandbox_runtime_reference
+
+        provider = get_harness_provider()
+        body = {
+            **provider.health(),
+            "private_github_available": not platform_github_app_refused(),
+        }
+        org = request_organization(request)
+        if provider.name == "hosted" and is_org_allowlisted(org):
+            runtime_name, runtime_build_id = sandbox_runtime_reference()
+            body["snapshot"] = {"name": runtime_name, "digest": runtime_build_id}
+        return Response(body)

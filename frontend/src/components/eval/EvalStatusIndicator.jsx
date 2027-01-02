@@ -62,7 +62,7 @@ const EvalStatusIndicator = ({ status, skippedReason }) => {
             borderRadius: "8px",
             bgcolor: "status.info.bg",
             color: "status.info.fg",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             lineHeight: 1.4,
             whiteSpace: "nowrap",

@@ -80,7 +80,7 @@ class TestDefaultRequestLogStorageMode:
 
     @pytest.mark.parametrize("mode", ["off", "OFF", "zdr", "ZDR"])
     def test_explicit_zdr_off_returns_off_and_skips_storage(self, mode):
-        org = SimpleNamespace(id="org-zdr-1")
+        org = SimpleNamespace(id=str(uuid.uuid4()))
         fake_policy = SimpleNamespace(gateway_log_storage_mode=mode)
         fake_qs = MagicMock()
         fake_qs.only.return_value.first.return_value = fake_policy
@@ -97,6 +97,7 @@ class TestDefaultRequestLogStorageMode:
                 },
             ),
             patch.object(log_ingestion, "_save_request_logs") as save_mock,
+            patch("agentcc.services.request_metrics._take", side_effect=set),
         ):
             assert log_ingestion._gateway_log_storage_mode(org) == "off"
             stored = log_ingestion._ingest_org_logs(
@@ -112,6 +113,7 @@ class TestDefaultRequestLogStorageMode:
             assert stored == 0
             save_mock.assert_not_called()
 
+    @pytest.mark.django_db  # the rows are saved in a transaction
     def test_fresh_org_ingests_and_stores_first_gateway_call(self):
         org = Organization(id=uuid.uuid4(), name="Fresh Test Org")
         fake_qs = MagicMock()
@@ -126,6 +128,7 @@ class TestDefaultRequestLogStorageMode:
             for idx, obj in enumerate(objs, start=1):
                 obj.id = f"log-{idx}"
             saved_objects.extend(objs)
+            return set(), set()
 
         filter_qs = MagicMock()
         filter_qs.values_list.return_value = ["log-1"]
@@ -152,8 +155,8 @@ class TestDefaultRequestLogStorageMode:
             patch.object(log_ingestion, "_save_request_logs", side_effect=fake_save),
             patch.object(
                 log_ingestion.AgentccRequestLog.no_workspace_objects,
-                "filter",
-                return_value=filter_qs,
+                "using",
+                return_value=MagicMock(filter=MagicMock(return_value=filter_qs)),
             ),
             patch.object(log_ingestion, "_dispatch_webhook_events"),
             patch.object(log_ingestion, "_send_email_alerts"),
@@ -339,6 +342,52 @@ class TestRemoveGuardrailRule:
         assert resp_ok.data["result"]["version"] == 3
         assert cfg.guardrails["rules"] == []
 
+    def test_removes_builtin_and_partner_rules_while_preserving_policy_checks(self):
+        from agentcc.views.gateway import (
+            _GuardrailRuleNotFound,
+            _remove_guardrail_rule,
+        )
+
+        cfg = SimpleNamespace(
+            guardrails={
+                "enabled": True,
+                "checks": [
+                    {
+                        "name": "pii-detector",
+                        "enabled": True,
+                        "action": "block",
+                        "_policy": "policy-1",
+                    }
+                ],
+                "rules": [
+                    {
+                        "name": "input-validation",
+                        "enabled": True,
+                        "action": "block",
+                        "config": {"deny_regex": ["forbidden-[0-9]+"]},
+                    },
+                    {
+                        "name": "futureagi-eval",
+                        "enabled": True,
+                        "action": "block",
+                        "config": {"eval_templates": ["toxicity"]},
+                    },
+                ],
+            }
+        )
+        org = SimpleNamespace(id="org-1")
+
+        _remove_guardrail_rule(org, cfg, "input-validation")
+        assert [r["name"] for r in cfg.guardrails["rules"]] == ["futureagi-eval"]
+        assert len(cfg.guardrails["checks"]) == 1
+
+        _remove_guardrail_rule(org, cfg, "futureagi-eval")
+        assert cfg.guardrails["rules"] == []
+        assert len(cfg.guardrails["checks"]) == 1
+
+        with pytest.raises(_GuardrailRuleNotFound):
+            _remove_guardrail_rule(org, cfg, "futureagi-eval")
+
 
 class TestKeyScopedPolicyPreservesOrgWideRules:
     """Bug 4: Saving or syncing key-scoped policies never wipes org-wide rules."""
@@ -420,6 +469,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
                     __exit__=MagicMock(return_value=False),
                 ),
             ),
+            patch("agentcc.views.guardrail_policy.lock_org_payload"),
             patch(
                 "agentcc.views.guardrail_policy.get_or_create_org_config",
                 return_value=active_cfg,
@@ -434,7 +484,7 @@ class TestKeyScopedPolicyPreservesOrgWideRules:
             ),
         ):
             policy, synced = view._save_and_push(
-                org, lambda: key_policy, old_scope=None, new_scope="key"
+                org, None, lambda: key_policy, old_scope=None, new_scope="key"
             )
 
         assert policy is key_policy

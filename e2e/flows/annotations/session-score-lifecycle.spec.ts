@@ -6,7 +6,7 @@ import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { readJsonWithin } from '../../lib/response-body';
 
-// InlineAnnotator + api/scores/scores.js; model_hub/serializers/scores.py.
+// TracesDrawer/useAnswers.js + api/scores/scores.js; model_hub/serializers/scores.py.
 const SCORES = '/model-hub/scores/';
 // model_hub/serializers/{develop_annotations,annotation_queues}.py.
 const LABELS = '/model-hub/annotations-labels/';
@@ -108,9 +108,9 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     id: 'ANNOT-E2E-004', area: 'annotations',
     userGoal: 'Submit and correct all six native session annotations, then find only sessions with current, authorized scores',
     steps: ['ingest two sessions and a same-named sibling-project session; configure six projectless labels on the default queue',
-      'open Session History and submit all six native controls with Annotate and Save',
+      'open the session, press Annotate and answer all six labels, each saved by itself as it is given',
       'discover configured choices and select each annotation in the real session filter',
-      'use Edit and Save to correct the same scores, replay each UI-built filter through the list API with the old and new value, and select the corrected multi-choice value in the real session filter',
+      'open the answers again and correct the same scores, replay each UI-built filter through the list API with the old and new value, and select the corrected multi-choice value in the real session filter',
       'verify sibling-project and explicit organization/workspace isolation',
       'soft-delete only the synthetic scores through the public endpoint and reload the retained session filter'],
     backendChecks: [
@@ -118,7 +118,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       'six UI-created Scores have exact session, label, annotator, queue, tenant and typed values; trace/span references are null',
       'latest ClickHouse Scores equal exact Postgres identities and typed state',
       'definition choices and actual UI/list results agree for every annotation type; after the correction the list API matches only the new value for every type, and the UI-built multi-choice filter equals the replayed one',
-      'correction preserves Score IDs and appends exactly the previous typed value/history timestamp',
+      'correction preserves Score IDs; the history holds every value given before, in order, with the previous one at its own time',
       'public soft deletion excludes retained predicates without changing source spans',
       'sibling project, owner B organization and owner A explicit other workspace cannot read target Scores/catalog/results',
     ],
@@ -476,53 +476,68 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   let initial: Score[] = [];
   let current: Score[] = [];
   let previousTimes: { id: string; at: Date }[] = [];
+  // By label: every value that was given, in order, and what the last one came back as.
+  const given = new Map<string, Value[]>();
+  const answers = new Map<string, ScoreApi>();
   try {
     for (const phase of [0, 1] as const) {
-      await test.step(`check ${phase ? 5 : 2}: Session History ${phase ? 'Edit' : 'Annotate'} and Save all six values`, async () => {
+      await test.step(`check ${phase ? 5 : 2}: Annotate ${phase ? 'corrects' : 'answers'} all six labels, each saved as it is given`, async () => {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
         await expect.poll(mainUi.rowsInGrid, { timeout: UI_READY }).toEqual(initialGrid);
         await page.locator(`.ag-row[row-id="${sessionId}"] [col-id="session_id"]:visible`).click();
         await expect(drawer).toHaveCount(1, { timeout: UI_READY });
-        await expect(drawer.getByRole('tab', { name: 'Session History', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
-        await drawer.getByRole('button', { name: phase ? 'Edit' : 'Annotate', exact: true }).click();
-        // Fill debounced text first, then operate the other five native controls.
-        await drawer.getByPlaceholder(`${prefix}-text-input`).fill(String(labels[2].filter[phase]));
-        for (const label of labels.filter(l => l.type !== 'text')) {
-          const heading = drawer.getByText(`${label.name}*`, { exact: true });
-          const control = heading.locator('..').locator('..'); // LabelInput's header -> input container.
-          await heading.click();
-          if (label.type === 'numeric') await control.getByRole('spinbutton').fill(String(label.filter[phase]));
-          else if (label.type === 'star') {
-            // StarInput renders one ButtonBase per rating in its inner Stack.
-            // InlineAnnotator does not pass focused, so numeric hints are absent.
-            const stars = control.locator('.MuiStack-root > .MuiStack-root > .MuiButtonBase-root');
-            await expect(stars).toHaveCount(Number(label.settings.no_of_stars), { timeout: UI_READY });
-            await stars.nth(Number(label.filter[phase]) - 1).click();
-          }
-          else if (label.type === 'thumbs_up_down') await control.getByText(phase ? 'No' : 'Yes', { exact: true }).click();
-          else {
-            if (phase && label.settings.multi_choice) for (const choice of (label.old as { selected: string[] }).selected)
-              await control.getByText(choice, { exact: true }).click();
-            for (const choice of ((phase ? label.next : label.old) as { selected: string[] }).selected)
-              await control.getByText(choice, { exact: true }).click();
+        await expect(drawer.getByRole('tab', { name: 'Conversation', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+        // The button says how many of the answers are one's own.
+        const annotate = drawer.getByRole('button', { name: phase ? /^Annotate\s*6$/ : 'Annotate', exact: true });
+        await annotate.click();
+        const form = drawer.getByTestId('session-annotate-form');
+        const kept = form.getByTestId('session-annotate-kept');
+        await expect(kept).toHaveText(phase ? '6 of 6 answered, saved' : 'Saved as you answer', { timeout: UI_READY });
+        // Each answer is saved by itself, the moment it is given.
+        const save = async (label: Label, value: Value, give: () => Promise<void>) => {
+          const savedResponse = page.waitForResponse(r => new URL(r.url()).pathname === `${SCORES}bulk/`
+            && r.request().method() === 'POST', { timeout: UI_READY });
+          await give();
+          const response = await savedResponse;
+          expect(response.status()).toBe(200);
+          const outgoing = response.request().postDataJSON();
+          expect(outgoing).toEqual({ source_type: 'trace_session', source_id: sessionId, notes: '',
+            scores: [{ label_id: label.id, value, notes: '', score_source: 'human' }] });
+          const body = await response.json() as { result: { scores: ScoreApi[]; errors: unknown[] } };
+          expect(body.result.errors).toEqual([]);
+          expect(body.result.scores.map(s => s.label_id)).toEqual([label.id]);
+          given.set(label.id, [...(given.get(label.id) ?? []), value]);
+          answers.set(label.id, body.result.scores[0]);
+          await testInfo.attach(`answer-${phase}-${label.type}`, { body: JSON.stringify({ outgoing, body }), contentType: 'application/json' });
+        };
+        for (const label of labels) {
+          const card = form.getByRole('group', { name: new RegExp(`^${label.name}, label \\d of 6$`) });
+          const wanted = phase ? label.next : label.old;
+          if (label.type === 'text' || label.type === 'numeric') {
+            // Kept once one leaves the field.
+            const field = card.getByRole(label.type === 'text' ? 'textbox' : 'spinbutton', { name: label.name, exact: true });
+            await field.fill(String(label.filter[phase]));
+            await save(label, wanted, () => field.blur());
+          } else if (label.type === 'star') {
+            await save(label, wanted, () => card.getByRole('button',
+              { name: `${label.filter[phase]} of ${label.settings.no_of_stars}`, exact: true }).click());
+          } else if (label.type === 'thumbs_up_down') {
+            await save(label, wanted, () => card.getByRole('button', { name: phase ? 'No' : 'Yes', exact: true }).click());
+          } else if (!label.settings.multi_choice) {
+            const [choice] = (wanted as { selected: string[] }).selected;
+            await save(label, wanted, () => card.getByRole('radio', { name: choice, exact: true }).click());
+          } else {
+            // Choice by choice: first those that come, then those that go.
+            let selected = phase ? (label.old as { selected: string[] }).selected : [];
+            const { selected: after } = wanted as { selected: string[] };
+            const presses = [...after, ...selected.filter(choice => !after.includes(choice))];
+            for (const choice of presses) {
+              selected = selected.includes(choice) ? selected.filter(one => one !== choice) : [...selected, choice];
+              await save(label, { selected }, () => card.getByRole('checkbox', { name: choice, exact: true }).click());
+            }
           }
         }
-        const savedResponse = page.waitForResponse(r => new URL(r.url()).pathname === `${SCORES}bulk/`
-          && r.request().method() === 'POST', { timeout: UI_READY });
-        await drawer.getByRole('button', { name: 'Save', exact: true }).click();
-        const response = await savedResponse;
-        expect(response.status()).toBe(200);
-        const outgoing = response.request().postDataJSON();
-        expect(outgoing).toMatchObject({ source_type: 'trace_session', source_id: sessionId });
-        expect(outgoing).not.toHaveProperty('queue_item_id');
-        expect(outgoing.scores.map((s: { label_id: string; value: Value; score_source: string }) => s)
-          .sort((a: { label_id: string }, b: { label_id: string }) => a.label_id.localeCompare(b.label_id)))
-          .toEqual(labels.map(l => ({ label_id: l.id, value: phase ? l.next : l.old, notes: '', score_source: 'human' }))
-            .sort((a, b) => a.label_id.localeCompare(b.label_id)));
-        const body = await response.json() as { result: { scores: ScoreApi[]; errors: unknown[] } };
-        expect(body.result.errors).toEqual([]);
-        expect(body.result.scores.map(s => s.label_id).sort()).toEqual(labelIds);
-        await testInfo.attach(`bulk-${phase}`, { body: JSON.stringify({ outgoing, body }), contentType: 'application/json' });
+        await expect(kept).toHaveText('6 of 6 answered, saved', { timeout: UI_READY });
         current = await readPG();
         expect(current.map(s => s.label_id)).toEqual(labelIds);
         const items = await probe.pg<{ id: string; queue_id: string; source_type: string; trace_session_id: string;
@@ -539,27 +554,32 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
             tracer_project_id: projectId, organization_id: actor.organizationId, workspace_id: actor.workspaceId,
             annotator_id: actor.userId, queue_item_id: items[0].id, score_source: 'human', deleted: 0, has_delete_timestamp: 0,
             value: phase ? label.next : label.old });
-          expect(body.result.scores.find(s => s.label_id === label.id)).toMatchObject({ id: fact.id,
+          expect(answers.get(label.id)).toMatchObject({ id: fact.id,
             source_type: 'trace_session', source_id: sessionId, queue_item: items[0].id, queue_id: queue.id, value: fact.value });
-          expect(fact.value_history.map(h => h.value)).toEqual(phase ? [label.old] : []);
+          // Every value but the one that stands, in the order they were given.
+          expect(fact.value_history.map(h => h.value)).toEqual(given.get(label.id)!.slice(0, -1));
           if (phase) {
-            expect(fact.id).toBe(initial.find(s => s.label_id === label.id)!.id);
-            expect(Date.parse(fact.value_history[0].at)).toBe(previousTimes.find(s => s.id === fact.id)!.at.getTime());
+            const before = initial.find(s => s.label_id === label.id)!;
+            expect(fact.id).toBe(before.id);
+            const replaced = fact.value_history[before.value_history.length];
+            expect(replaced.value).toEqual(label.old);
+            expect(Date.parse(replaced.at)).toBe(previousTimes.find(s => s.id === fact.id)!.at.getTime());
           }
         }
         if (!phase) {
           initial = current;
           previousTimes = await probe.pg<{ id: string; at: Date }>('SELECT id, updated_at AS at FROM model_hub_score WHERE id = ANY($1)', [initial.map(s => s.id)]);
         }
-        await expect(drawer.getByRole('button', { name: 'Edit', exact: true })).toBeVisible({ timeout: UI_READY });
-        // ScoreValueChip uses native glyphs/text, truncating text only after 40 characters.
+        // The form closes, and what was answered stands beside the words.
+        await form.getByRole('button', { name: 'Close annotations', exact: true }).click();
+        await expect(form).toHaveCount(0, { timeout: UI_READY });
+        const answered = drawer.getByTestId('session-annotations');
         for (const label of labels) {
           const value = phase ? label.next : label.old;
-          const display = 'rating' in value ? '★'.repeat(value.rating) + '☆'.repeat(5 - value.rating)
-            : 'selected' in value ? value.selected.join(', ') : 'text' in value
-              ? (value.text.length > 40 ? `${value.text.slice(0, 40)}…` : value.text)
-              : label.type === 'thumbs_up_down' ? (phase ? '👎' : '👍') : String(value.value);
-          await expect(drawer.getByText(label.name, { exact: true }).locator('..').locator('.MuiChip-label'))
+          const display = 'rating' in value ? `${value.rating} of 5`
+            : 'selected' in value ? value.selected.join(', ') : 'text' in value ? value.text
+              : label.type === 'thumbs_up_down' ? (phase ? 'No' : 'Yes') : String(value.value);
+          await expect(answered.getByText(label.name, { exact: true }).locator('..').locator('dd'))
             .toHaveText(display, { timeout: UI_READY });
         }
       });

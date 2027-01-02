@@ -12,12 +12,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.serializers.provider_credential import (
+    AgentccProviderCredentialCreateSerializer,
+    AgentccProviderCredentialUpdateSerializer,
     changes_destination,
     new_credentials_error,
 )
@@ -28,6 +31,7 @@ from agentcc.services.config_push import (
     OrgConfigRejected,
     OrgPayloadUnbuildable,
     _assemble_providers,
+    clear_last_bulk_sync,
     measure_org_payload,
     org_left_out_of_last_bulk,
     push_org_config,
@@ -35,6 +39,7 @@ from agentcc.services.config_push import (
     rendered_org_payload,
     validate_org_config,
 )
+from agentcc.services.provider_key_hint import strip_key_hint
 from agentcc.views.gateway import SAVED_CREDENTIALS_UNREADABLE
 from integrations.services.credentials import CredentialManager
 
@@ -89,9 +94,9 @@ def dns(provider_dns):
 def no_bulk_record():
     # The record of the last bulk sync is kept in the cache, which outlives
     # one test.
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 def _credential(org, credentials=None, **fields):
@@ -562,7 +567,25 @@ class TestTextThatIsNotValidUtf8:
         )
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
+
+    @pytest.mark.parametrize(
+        "serializer_class",
+        [
+            AgentccProviderCredentialCreateSerializer,
+            AgentccProviderCredentialUpdateSerializer,
+        ],
+    )
+    def test_extra_config_checks_utf8_before_the_secret_check(self, serializer_class):
+        bad = {"api_key\ud800": "x"}
+
+        with pytest.raises(ValidationError) as caught:
+            serializer_class().validate_extra_config(bad)
+
+        message = str(caught.value.detail[0])
+        assert "not valid UTF-8" in message
+        assert "cannot hold a key" not in message
+        assert "\ud800" not in message
 
     def test_update_config_refuses_it_with_a_fixed_message(
         self, auth_client, organization
@@ -1228,7 +1251,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_patch_asks_for_the_key_to_change_a_blank_format_prefix(
         self, auth_client, organization
@@ -1251,7 +1274,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert "Re-enter the API key" in response.json()["message"]
         push.assert_not_called()
         cred.refresh_from_db()
-        assert cred.extra_config == {}
+        assert strip_key_hint(cred.extra_config) == {}
 
     def test_update_provider_asks_for_the_key_to_change_a_blank_format_prefix(
         self, auth_client, organization
@@ -1272,7 +1295,7 @@ class TestMoveCheckFollowsTheGatewayUrl:
         assert same_prefix.status_code == 200, same_prefix.json()
         push.assert_called_once()
         cred.refresh_from_db()
-        assert cred.extra_config == {"api_path_prefix": "/v1"}
+        assert strip_key_hint(cred.extra_config) == {"api_path_prefix": "/v1"}
         assert cred.models_list == ["model-b"]
 
     @pytest.mark.parametrize("provider_name", ["custom", "deepgram"])
@@ -1349,3 +1372,116 @@ def test_the_last_bulk_record_names_only_the_orgs_left_out():
 
     remember_last_bulk_unbuilt([])
     assert org_left_out_of_last_bulk(left_out) is False
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.cohere.com/compatibility/v1",
+        "https://api.cohere.ai/compatibility/v1/",
+    ],
+)
+def test_create_serializer_refuses_cohere_format_on_compatibility_url(base_url):
+    serializer = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": base_url,
+            "api_format": "cohere",
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert "api_format" in serializer.errors
+
+
+def test_create_serializer_allows_openai_on_compatibility_and_cohere_on_native():
+    compat = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": "https://api.cohere.com/compatibility/v1",
+            "api_format": "openai",
+        }
+    )
+    native = AgentccProviderCredentialCreateSerializer(
+        data={
+            "provider_name": "cohere",
+            "credentials": {"api_key": "cohere-test-key"},
+            "base_url": "https://api.cohere.com",
+            "api_format": "cohere",
+        }
+    )
+
+    assert compat.is_valid(), compat.errors
+    assert native.is_valid(), native.errors
+
+
+def test_update_serializer_refuses_cohere_format_mismatch_but_allows_unrelated_patch():
+    compat_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com/compatibility/v1",
+        api_format="openai",
+    )
+    bad_format = AgentccProviderCredentialUpdateSerializer(
+        instance=compat_row,
+        data={"api_format": "cohere"},
+        partial=True,
+    )
+    assert not bad_format.is_valid()
+    assert "api_format" in bad_format.errors
+
+    native_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com",
+        api_format="cohere",
+    )
+    bad_url = AgentccProviderCredentialUpdateSerializer(
+        instance=native_row,
+        data={"base_url": "https://api.cohere.com/compatibility/v1"},
+        partial=True,
+    )
+    assert not bad_url.is_valid()
+    assert "api_format" in bad_url.errors
+
+    legacy_row = _row(
+        provider_name="cohere",
+        base_url="https://api.cohere.com/compatibility/v1",
+        api_format="cohere",
+    )
+    unrelated = AgentccProviderCredentialUpdateSerializer(
+        instance=legacy_row,
+        data={"is_active": False},
+        partial=True,
+    )
+    assert unrelated.is_valid(), unrelated.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.cohere.com/compatibility/v1",
+        "https://api.cohere.ai/compatibility/v1/",
+    ],
+)
+def test_update_provider_refuses_cohere_format_on_compatibility_url(
+    auth_client, organization, base_url
+):
+    with patch(GATEWAY_PUSH, return_value=True) as push:
+        response = auth_client.post(
+            UPDATE_URL,
+            {
+                "name": "cohere",
+                "config": {
+                    "base_url": base_url,
+                    "api_format": "cohere",
+                    "api_key": "cohere-test-key",
+                },
+            },
+            format="json",
+        )
+
+    assert response.status_code == 400, response.json()
+    assert "/compatibility/v1" in response.json()["message"]
+    push.assert_not_called()

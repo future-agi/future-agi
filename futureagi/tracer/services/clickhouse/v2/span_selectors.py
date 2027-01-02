@@ -5,7 +5,7 @@ implementation of the typed-attribute merge and heavy-content flattening.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from django.conf import settings
@@ -94,6 +94,8 @@ def flatten_span_attributes_into_entry(
     entry: dict[str, Any],
     row: dict[str, Any],
     attrs: dict[str, Any] | None = None,
+    *,
+    keys: Collection[str] | None = None,
 ) -> None:
     """Surface a span's merged attributes as top-level keys on `entry` for custom columns.
 
@@ -101,9 +103,19 @@ def flatten_span_attributes_into_entry(
     payloads are skipped/truncated. ``attrs``, when given, are the row's
     attributes as the caller serves them (``merged_row_span_attributes``,
     then any withholding); otherwise they are merged from the row here.
+    ``keys``, when given, limits the surfaced attributes to those keys (an
+    empty collection surfaces none); ``None`` surfaces every attribute.
+    Attachment references are never surfaced as columns
+    (``without_attachment_attributes``).
     """
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
     if attrs is None:
         attrs = merged_row_span_attributes(row)
+    if keys is not None:
+        wanted = frozenset(keys)
+        attrs = {key: value for key, value in attrs.items() if key in wanted}
+    attrs = without_attachment_attributes(attrs)
     # Span-list rows use canonical identity keys. Their optional detail aliases
     # must not be fabricated from custom attributes: a conflicting `id`, for
     # example, makes the client's exact physical reference unverifiable.

@@ -177,9 +177,10 @@ var (
 	// (auth.MaxNewProjectVersionsPerRequest, auth.ErrTooManyNewProjectVersions).
 	rejectNewProjectVersions = &rejection{reason: "new_project_versions", kind: rejectBusy,
 		msg: fmt.Sprintf("more than %d new project versions in one request; up to %d are added per request, retry", auth.MaxNewProjectVersionsPerRequest, auth.MaxNewProjectVersionsPerRequest)}
-	// rejectQuotaUnavailable: the quota backend did not answer the request's
-	// quota check (auth.CheckResult.Unavailable). Retryable, with a fixed
-	// message; the metering log has the detail.
+	// rejectQuotaUnavailable: PostgreSQL did not answer the plan or allowance
+	// lookup of the request's quota check (auth.CheckResult.Unavailable).
+	// Retryable, with a fixed message; the metering log has the detail. A
+	// Redis counter outage does not refuse: the check fails open.
 	rejectQuotaUnavailable = &rejection{reason: "quota_unavailable", kind: rejectBusy,
 		msg: "quota check temporarily unavailable, retry later"}
 )
@@ -193,11 +194,21 @@ func quotaRejection(reason string) *rejection {
 }
 
 // usageRejection answers a quota check that did not allow the request: a
-// check the quota backend could not answer is retryable (rejectQuotaUnavailable);
+// check whose plan lookup could not be answered is retryable (rejectQuotaUnavailable);
 // anything else is over quota or paused (quotaRejection).
+// paymentRejection is a request refused because the organization has an unpaid
+// invoice pause (HTTP 402, gRPC PERMISSION_DENIED).
+func paymentRejection(reason string) *rejection {
+	return &rejection{reason: "payment_paused", kind: rejectBusy, status: http.StatusPaymentRequired,
+		code: codes.PermissionDenied, msg: reason}
+}
+
 func usageRejection(check auth.CheckResult) *rejection {
 	if check.Unavailable {
 		return rejectQuotaUnavailable
+	}
+	if check.ErrorCode == "PAYMENT_PAUSED" {
+		return paymentRejection(check.Reason)
 	}
 	return quotaRejection(check.Reason)
 }

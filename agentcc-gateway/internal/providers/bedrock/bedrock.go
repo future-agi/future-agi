@@ -1,9 +1,8 @@
 package bedrock
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -51,13 +51,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	region := extractRegion(cfg.BaseURL, cfg.Headers, cfg.AWSRegion)
 
@@ -78,6 +78,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // UpstreamModelName is the id every call sends Bedrock for model
 // (providers.UpstreamModelNamer).
 func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
@@ -94,21 +97,38 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// LackedTool is the refusal of a request for its custom tools, which Bedrock does not have:
+// a call of one in the history, or a choice that needs one.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolPolicy(req)
+	return common.LackedTool(err)
+}
+
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("bedrock", req), common.RefuseCustomChoice("bedrock", req)); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeToolChoice(req)
 	if err != nil {
 		return nil, err
 	}
-	converse := isInferenceProfile(resolveModelName(req.Model))
+	modelID := askedModelID(req.Model)
+	converse := usesConverse(modelID)
+	claudesNone := converse && takesClaudesNone(modelID, normalized)
+	if claudesNone && normalized.ParallelToolCalls != nil { // no call at all is not two at once
+		alone := *normalized
+		alone.ParallelToolCalls = nil
+		normalized = &alone
+	}
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoneChoice: claudesNone, NoCustomTools: true,
 	})
 	if err != nil || !converse {
 		return prepared, err
@@ -136,28 +156,31 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	req = prepared
 
+	// A call that waits for its files must not hold a slot.
+	modelID := askedModelID(req.Model)
+	var body *invokeBody
+	if !usesConverse(modelID) {
+		var err error
+		if body, err = newInvokeBody(ctx, req); err != nil {
+			return nil, err
+		}
+		defer body.close()
+	}
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
-	modelID := resolveModelName(req.Model)
-	if isInferenceProfile(modelID) {
+	if body == nil {
 		return p.chatCompletionConverse(ctx, req)
-	}
-
-	br, _ := translateRequest(req)
-
-	body, err := json.Marshal(br)
-	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
 	}
 
 	reqURL := fmt.Sprintf("%s/model/%s/invoke", p.baseURL, url.PathEscape(modelID))
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+	httpReq, err := body.request(ctx, reqURL)
 	if err != nil {
-		return nil, models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+		return nil, err
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -176,17 +199,17 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "bedrock: reading response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var br2 bedrockResponse
-	if err := json.Unmarshal(respBody, &br2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &br2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("bedrock: parsing response: %v", err))
 	}
 
@@ -213,59 +236,46 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		}
 		req = prepared
 
+		// A call that waits for its files must not hold a slot.
+		modelID := askedModelID(req.Model)
+		var body *invokeBody
+		if !usesConverse(modelID) {
+			var err error
+			if body, err = newInvokeBody(ctx, req); err != nil {
+				errs <- err
+				return
+			}
+			defer body.close()
+		}
+
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
-		modelID := resolveModelName(req.Model)
-		if isInferenceProfile(modelID) {
+		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
-			for {
+			// All that came goes out before the error: the server ends the stream at an
+			// error, with what it has by then.
+			for chunk := range ch {
 				select {
+				case chunks <- chunk:
 				case <-ctx.Done():
-					return
-				case chunk, ok := <-ch:
-					if !ok {
-						ch = nil
-					} else {
-						select {
-						case chunks <- chunk:
-						case <-ctx.Done():
-							return
-						}
-					}
-				case err, ok := <-er:
-					if !ok {
-						er = nil
-					} else {
-						select {
-						case errs <- err:
-						case <-ctx.Done():
-							return
-						}
-					}
-				}
-				if ch == nil && er == nil {
 					return
 				}
 			}
-		}
-
-		br, _ := translateRequest(req)
-
-		body, err := json.Marshal(br)
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: marshaling request: %v", err))
+			if err := <-er; err != nil {
+				errs <- err
+			}
 			return
 		}
 
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
 
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(body))
+		httpReq, err := body.request(ctx, reqURL)
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("bedrock: creating request: %v", err))
+			errs <- err
 			return
 		}
 
@@ -277,7 +287,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			return
 		}
 
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("bedrock: request timed out")
@@ -295,11 +305,13 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("bedrock: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseBedrockError(resp.StatusCode, respBody)
+			errs <- p.refusal(resp, respBody)
 			return
 		}
+		models.MarkStreamAccepted(ctx)
 
-		state := newBedrockStreamState(modelID)
+		state := newBedrockStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 
 		for {
 			select {
@@ -310,23 +322,34 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			msg, err := readEventStreamMessage(resp.Body)
 			if err != nil {
-				if ctx.Err() == nil {
+				if end.ReadFailed(ctx, err) {
 					errs <- common.ReadError(err, 0, "bedrock: stream read")
 				}
 				return
 			}
-			if msg == nil {
-				return // EOF.
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
+				return
 			}
 
-			chunk, done, err := state.parseStreamPayload(msg)
+			var chunk *models.StreamChunk
+			var done bool
+			answer.EventInTurn(ctx, len(msg.Payload), func() { chunk, done, err = state.parseStreamPayload(msg) })
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
+			if state.active {
+				models.StreamActivity(ctx)
+			}
 			if err != nil {
 				slog.Warn("bedrock: error parsing stream event",
-					"error", models.RedactSecrets(err.Error()),
+					"error", models.RedactForContext(ctx, err.Error(), p.logSecrets()...),
 					"provider", p.id,
 				)
-				// Bedrock exceptions are fatal.
-				if msg.Headers[":message-type"] == "exception" {
+				// Bedrock exceptions and malformed chunk events are fatal.
+				if msg.Headers[":message-type"] == "exception" || msg.Headers[":event-type"] == "chunk" {
 					errs <- models.ErrUpstreamProvider(0, err.Error())
 					return
 				}
@@ -334,6 +357,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -344,6 +368,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(msg.Payload))
 		}
 	}()
 
@@ -361,4 +386,40 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+func (p *Provider) errorSecrets() []string {
+	if p == nil || p.credentials == nil {
+		return nil
+	}
+	return []string{
+		p.credentials.AccessKeyID,
+		p.credentials.SecretAccessKey,
+		p.credentials.SessionToken,
+	}
+}
+
+func (p *Provider) logSecrets() []string {
+	if p == nil || p.credentials == nil {
+		return nil
+	}
+	var out []string
+	if p.credentials.AccessKeyID != "" {
+		out = append(out, p.credentials.AccessKeyID)
+	}
+	if p.credentials.SecretAccessKey != "" {
+		out = append(out, p.credentials.SecretAccessKey)
+	}
+	if p.credentials.SessionToken != "" {
+		out = append(out, p.credentials.SessionToken)
+	}
+	return out
+}
+
+// refusal is resp, an answer of Bedrock's with an error status, and its body as an error,
+// with the time to wait that Bedrock names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseBedrockError(resp.StatusCode, body, p.errorSecrets()...)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }

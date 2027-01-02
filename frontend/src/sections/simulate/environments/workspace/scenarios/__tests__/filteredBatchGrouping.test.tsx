@@ -216,4 +216,67 @@ describe("PagedScenarioViews filtered batch grouping", () => {
     expect(screen.getByText(/Written from the agent/)).toBeInTheDocument();
     expect(screen.queryByText("Earlier scenarios")).not.toBeInTheDocument();
   });
+
+  it("shows no version header with a 0 count while the page has no rows yet", () => {
+    renderViews({
+      pageData: { ...makePageData([]), loading: true },
+      filters: {},
+    });
+
+    expect(
+      screen.queryByText("System built the environment"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Hide 0/ })).toBeNull();
+  });
+
+  it("never shows added 0 scenarios or Hide 0 when server batch count lags behind rendered rows", () => {
+    const manualRow = {
+      ...AUTHORED_ROW,
+      id: "s-manual-1",
+      scenarioKey: "manual-1",
+      name: "Manual edge case",
+      batch: {
+        id: "batch-manual-1",
+        label: "1 scenario added",
+        source: SCENARIO_BATCH_SOURCE.MANUAL,
+        version_label: "v2",
+        added_by: { id: "u-1", name: "Alex" },
+        added_at: "2026-12-09T10:00:00Z",
+      },
+    };
+    renderViews({
+      pageData: {
+        ...makePageData([manualRow]),
+        groupBy: "batch",
+        groupCountsByKey: { "batch-manual-1": 0 },
+      },
+      filters: {},
+    });
+
+    expect(screen.getByText("Alex added 1 scenario")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide 1" })).toBeInTheDocument();
+    expect(screen.queryByText(/added 0 scenarios/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Hide 0" })).toBeNull();
+  });
+
+  it("uses at least the rendered row count on the version-level header when total is 0", () => {
+    const legacyRow = {
+      ...IMPORTED_ROW,
+      id: "s-legacy-zero-total",
+      keywords: [],
+      provenanceSource: null,
+      batch: null,
+    };
+    renderViews({
+      pageData: {
+        ...makePageData([legacyRow]),
+        total: 0,
+      },
+      filters: {},
+      suiteHasBatches: false,
+    });
+
+    expect(screen.getByRole("button", { name: "Hide 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Hide 0" })).toBeNull();
+  });
 });

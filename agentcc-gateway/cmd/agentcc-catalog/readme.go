@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/bundle"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/emit"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/liveness"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
 
@@ -15,7 +16,7 @@ const distReadmePath = "dist/README.md"
 
 // distReadme describes the generated files, for the bundle they belong to,
 // and names each server oss-registry.json and server-json leave out.
-func distReadme(b *bundle.Bundle, ossLeftOut []emit.OSSLeftOut, serverJSONLeftOut []emit.ServerJSONLeftOut) []byte {
+func distReadme(b *bundle.Bundle, ossLeftOut []emit.OSSLeftOut, serverJSONLeftOut []emit.ServerJSONLeftOut, prune liveness.PruneSummary) []byte {
 	return append([]byte(fmt.Sprintf(`# Generated connector catalog files
 
 Written by `+"`go run ./cmd/agentcc-catalog build`"+` (run from agentcc-gateway/) from the records in `+"`apps/`"+` and `+"`platforms/`"+`. Do not edit them: `+"`agentcc-catalog check`"+` fails when any of them differs from what build writes.
@@ -49,7 +50,18 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 `+"`version`"+` is YYYY.MM.DD.N: unchanged records keep it, and changed ones take the next one for the build date.
 `, b.Version, b.SHA256, b.SourceCommit,
 		bundle.Schema, emit.GatewaySchema, emit.EEAppsSchema, emit.EEAppsV2Schema, emit.EESettingsSchema, emit.EEMaxSettingsApps, emit.OSSRegistrySchema)),
-		append(ossLeftOutSection(ossLeftOut), serverJSONLeftOutSection(serverJSONLeftOut)...)...)
+		append(append(ossLeftOutSection(ossLeftOut), serverJSONLeftOutSection(serverJSONLeftOut)...), deadHostsPrunedSection(prune)...)...)
+}
+
+func deadHostsPrunedSection(prune liveness.PruneSummary) []byte {
+	if len(prune.RemovedProviders) == 0 && len(prune.ComingSoonApps) == 0 && len(prune.UpdatedDefaults) == 0 {
+		return nil
+	}
+	var sb strings.Builder
+	sb.WriteString("\n## Dead-host filtering (`dead-hosts.json`)\n\n")
+	fmt.Fprintf(&sb, "Offline liveness filtering pruned %d dead provider(s), re-elected %d `defaultProvider` value(s), and marked %d app(s) with no surviving reachable provider as coming soon.\n",
+		len(prune.RemovedProviders), len(prune.UpdatedDefaults), len(prune.ComingSoonApps))
+	return []byte(sb.String())
 }
 
 // serverJSONLeftOutSection lists the servers emit/server-json leaves out,

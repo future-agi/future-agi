@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sidequest
+version: 1.0.0
+name: SideQuest World Events
+description: Live public events in 5,800+ cities — free search, For You ranking, live verify & agent Huddles.
+vendor:
+  name: SideQuest World Events
+  domains:
+  - riahstudio.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://events.riahstudio.com/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://events.riahstudio.com/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

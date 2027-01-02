@@ -12,14 +12,14 @@ import {
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
 import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
-import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 import {
   FOLDER_KIND,
   ZIP_KIND,
   kindOf,
   uploadDetailsOf,
   uploadIconOf,
-} from "./uploadKind";
+} from "src/sections/common/agents/uploadKind";
 
 /**
  * Pick a folder or a ZIP and upload it as one archive. Reports the stored
@@ -65,11 +65,14 @@ export default function FolderUploadField({
     setProgress(0);
     try {
       const uploaded = await uploadSourceFolder(prepared, setProgress);
+      const uploadedName =
+        typeof uploaded?.name === "string" ? uploaded.name.trim() : "";
       const stored = {
         ...summary,
         files: uploaded.file_count ?? summary.files,
         bytes: uploaded.total_bytes ?? summary.bytes,
         sourceId: uploaded.source_id,
+        ...(uploadedName ? { uploadedName } : {}),
       };
       setPicked(stored);
       onUploaded(stored);
@@ -130,7 +133,7 @@ export default function FolderUploadField({
         <Stack direction="row" alignItems="center" spacing={1.25}>
           <Iconify
             icon={uploadIconOf(shown)}
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
           <Box flex={1} minWidth={0}>

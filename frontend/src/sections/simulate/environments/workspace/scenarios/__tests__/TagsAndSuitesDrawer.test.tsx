@@ -69,11 +69,9 @@ describe("TagsAndSuitesDrawer", () => {
 
     await user.click(screen.getByRole("tab", { name: "Tags (2)" }));
     expect(screen.getByRole("dialog", { name: "Tags" })).toBeInTheDocument();
+    expect(screen.getByText("Tags — describe and filter")).toBeInTheDocument();
     expect(
-      screen.getByText("Tags — describe and filter"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/tags never decide what runs/i),
+      screen.getByText(/they never decide what runs/i),
     ).toBeInTheDocument();
   });
 
@@ -234,5 +232,80 @@ describe("TagsAndSuitesDrawer", () => {
 
     await user.click(screen.getByRole("tab", { name: "Tags (0)" }));
     expect(screen.getByText(/No tags yet/)).toBeInTheDocument();
+  });
+
+  it("shows server conflict error inline on New suite name, keeps input intact, and clears on edit or retry", async () => {
+    const user = userEvent.setup();
+    const conflictMessage =
+      "A suite named 'Smoke' already exists in this environment";
+    const onCreateSuite = vi
+      .fn()
+      .mockResolvedValueOnce(conflictMessage)
+      .mockResolvedValueOnce(true);
+
+    render(
+      <TagsAndSuitesDrawer
+        open
+        onClose={vi.fn()}
+        suites={SUITES}
+        tags={TAGS}
+        onCreateSuite={onCreateSuite}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "New suite" }));
+    const input = screen.getByPlaceholderText("New suite name");
+    fireEvent.change(input, { target: { value: "Smoke" } });
+    await user.click(screen.getByRole("button", { name: "Create suite" }));
+
+    expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
+    expect(input).toHaveValue("Smoke");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+
+    // Editing clears the inline error
+    fireEvent.change(input, { target: { value: "Smoke v2" } });
+    expect(screen.queryByText(conflictMessage)).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "false");
+
+    // Retrying with a non-conflicting name succeeds and closes the form
+    await user.click(screen.getByRole("button", { name: "Create suite" }));
+    expect(onCreateSuite).toHaveBeenLastCalledWith({
+      name: "Smoke v2",
+      description: "",
+    });
+    expect(
+      screen.queryByPlaceholderText("New suite name"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps rename input open with inline error when onRenameSuite fails", async () => {
+    const user = userEvent.setup();
+    const conflictMessage =
+      "A suite named 'Smoke' already exists in this environment";
+    const onRenameSuite = vi.fn().mockResolvedValueOnce(conflictMessage);
+
+    render(
+      <TagsAndSuitesDrawer
+        open
+        onClose={vi.fn()}
+        suites={SUITES}
+        tags={TAGS}
+        onRenameSuite={onRenameSuite}
+      />,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "Rename Refund release gate" }),
+    );
+    const renameInput = screen.getByLabelText("Suite name");
+    fireEvent.change(renameInput, { target: { value: "Smoke" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
+    expect(renameInput).toHaveValue("Smoke");
+    expect(renameInput).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.change(renameInput, { target: { value: "Smoke unique" } });
+    expect(screen.queryByText(conflictMessage)).not.toBeInTheDocument();
   });
 });

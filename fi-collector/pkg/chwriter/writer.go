@@ -10,7 +10,8 @@
 //
 // Reliability guarantees:
 //   - Each batch is retried up to `MaxRetries` with exponential backoff +
-//     jitter. Non-retryable HTTP statuses (4xx other than 429) skip retries.
+//     jitter. Non-retryable HTTP statuses (4xx other than 429) skip retries,
+//     and so does a refusal of a block with too many partitions.
 //     An unconfirmed HTTP 200 also skips retries: the canonical insert may
 //     already have committed. Reconcile the source before any replay; do not
 //     hand off observations merely because the response status was 200.
@@ -18,12 +19,13 @@
 //     dead-letter file (one JSONEachRow line per row) so the operator can
 //     replay it later via `clickhouse-client --database <db>
 //     --input_format_skip_unknown_fields=1 --input_format_null_as_default=1
+//     --type_json_skip_duplicated_paths=1
 //     -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl`, with
 //     <db> the writer's Config.Database (the README's "Replaying the
-//     dead-letter file" section is the source of truth). There is no replay
-//     command in the collector; pass both settings explicitly rather than
-//     relying on the server's or profile's defaults (see the next item for
-//     why).
+//     dead-letter file" section is the source of truth). Prefer the
+//     fi-dead-letter-replay command, which skips rows ClickHouse already
+//     has; by hand, pass the settings explicitly rather than relying on the
+//     server's or profile's defaults (see the next item for why).
 //   - A row that cannot be JSON-encoded (a NaN/±Inf float, an unsupported
 //     type) is left out of its insert, counted (Stats.RowsUnencodable), and
 //     dead-lettered with those values as null (left out of a float map) plus
@@ -77,6 +79,16 @@ type Config struct {
 	// Optional basic-auth credentials. Empty disables.
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
+	// Optional authentication mode ("password" [default] or "token") and path to
+	// a mounted token file re-read on each request so secret rotations apply
+	// without restarting the collector.
+	AuthMode  string `yaml:"auth_mode"`
+	TokenFile string `yaml:"token_file"`
+	// Optional PEM CA bundle for private-CA HTTPS ClickHouse endpoints (TLS
+	// verification and hostname checks stay enabled). Plain http to an external
+	// host is logged as a warning at startup unless AllowInsecureHTTP is set.
+	CACertFile        string `yaml:"ca_cert_file"`
+	AllowInsecureHTTP bool   `yaml:"allow_insecure_http"`
 	// Database + table. The exporter pins the table because schema is owned
 	// by the migration runner — runtime config can't change shape.
 	Database string `yaml:"database"`
@@ -143,11 +155,16 @@ type Stats struct {
 	// unencodable rows (span or curated) left out by the log rate limit. The
 	// rows themselves are still counted above.
 	UnencodableLogsSuppressed uint64
+}
 
-	// Durable trajectory_items path (Phase 1 content-addressed dedup).
-	TrajectoryBatchesInserted uint64
-	TrajectoryItemsInserted   uint64
-	TrajectoryBatchesFailed   uint64
+// WriterMetrics is the low-cardinality state used by the collector metrics
+// endpoint. It combines the exported failed-batch counter with timing and queue
+// observations without changing the health payload or its equality semantics.
+type WriterMetrics struct {
+	BatchesFailed                 uint64
+	QueueDepth                    uint64
+	LastBatchFlushDurationSeconds float64
+	IngestLagSeconds              float64
 }
 
 // Writer is safe to use from multiple goroutines. The HTTP client is
@@ -156,14 +173,11 @@ type Writer struct {
 	cfg    Config
 	client *http.Client
 	url    string // pre-built insert URL incl. query string
-	// strictURL is url plus input_format_skip_unknown_fields=0, for batches
-	// whose rows carry trajectory pointer columns (InsertOptions.StrictColumns).
-	strictURL string
-	dlMu      sync.Mutex // serialise dead-letter writes
-	dlFile    *os.File   // lazily opened
-	stats     Stats
-	rng       *rand.Rand
-	rngMu     sync.Mutex // rng isn't safe for concurrent use
+	dlMu   sync.Mutex
+	dlFile *os.File // lazily opened
+	stats  Stats
+	rng    *rand.Rand
+	rngMu  sync.Mutex // rng isn't safe for concurrent use
 	// maxInsertBytes, when positive, splits a span batch into inserts of
 	// about this many bytes (SetMaxInsertBytes).
 	maxInsertBytes int
@@ -184,6 +198,15 @@ type Writer struct {
 	// curatedDL is the curated dead-letter file, opened on first use and
 	// written under dlMu like dlFile.
 	curatedDL *os.File
+
+	queueMu             sync.Mutex
+	queueDepth          uint64
+	queueSince          time.Time
+	lastFlushNanos      atomic.Uint64
+	ingestLagNanos      atomic.Uint64
+	healthBatchesFailed atomic.Uint64
+	closed              atomic.Bool
+	queueMetricSeq      uint64
 }
 
 // The per-row log lines about unencodable rows are rate-limited: at most
@@ -270,10 +293,16 @@ func New(cfg Config) (*Writer, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("chwriter: URL is required")
 	}
-	// Fail here rather than on every batch. Leave the URL and the parse error
-	// out: url.Error echoes the URL verbatim, password included.
-	if _, err := url.Parse(cfg.URL); err != nil {
-		return nil, fmt.Errorf("chwriter: URL cannot be parsed (not shown: it may hold a password)")
+	externalHTTP, err := validateTransportURL(cfg.URL)
+	if err != nil {
+		return nil, err
+	}
+	transport, err := buildHTTPTransport(cfg.CACertFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateAuthConfig(cfg.AuthMode, cfg.TokenFile); err != nil {
+		return nil, err
 	}
 	if cfg.Database == "" {
 		cfg.Database = "default"
@@ -326,14 +355,21 @@ func New(cfg Config) (*Writer, error) {
 	} else {
 		q += "&async_insert=0"
 	}
+	// One insert holds rows of many organizations. Without this setting,
+	// ClickHouse refuses all of them when one row repeats a path in a JSON
+	// column (resource_attrs); with it, the first value is stored.
+	q += "&type_json_skip_duplicated_paths=1"
 
 	w := &Writer{
-		cfg:       cfg,
-		log:       cfg.Logger,
-		client:    &http.Client{Timeout: cfg.RequestTimeout},
-		url:       cfg.URL + q,
-		strictURL: cfg.URL + q + "&input_format_skip_unknown_fields=0",
-		rng:       rand.New(rand.NewSource(time.Now().UnixNano())),
+		cfg:    cfg,
+		log:    cfg.Logger,
+		client: &http.Client{Timeout: cfg.RequestTimeout, Transport: transport},
+		url:    cfg.URL + q,
+		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+	if externalHTTP && !cfg.AllowInsecureHTTP {
+		w.logger().Warn("chwriter: ClickHouse is an external host and its URL is plain http, so rows and the password travel unencrypted; " +
+			"use https, or set allow_insecure_http or FI_CH_ALLOW_INSECURE_HTTP=true to accept this")
 	}
 	w.restrictDeadLetterModes()
 	return w, nil
@@ -354,7 +390,7 @@ func (w *Writer) restrictDeadLetterModes() {
 
 	if w.cfg.DeadLetterFile == defaultDeadLetterFile {
 		if err := restrictOwnedMode(dfd, unix.S_IFDIR, 0o700); err != nil {
-			w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+			w.logDeadLetterDirMode(dfd)
 		}
 	}
 	for _, path := range []string{w.cfg.DeadLetterFile, w.curatedDeadLetterFile()} {
@@ -372,6 +408,31 @@ func (w *Writer) restrictDeadLetterModes() {
 	}
 }
 
+// logDeadLetterDirMode reports a dead-letter directory whose mode was left
+// as is, with its owner and mode but never its path. A directory owned by
+// another user that others cannot write (a volume mount root, owned by root
+// with an fsGroup) is expected and logged at INFO: the files in it are still
+// kept 0600. Anything else is a WARN.
+func (w *Writer) logDeadLetterDirMode(dfd int) {
+	var st unix.Stat_t
+	if err := unix.Fstat(dfd, &st); err != nil {
+		w.logger().Warn("chwriter: could not restrict dead-letter directory permissions")
+		return
+	}
+	level, msg := deadLetterDirModeLevel(st, os.Geteuid())
+	w.logger().Log(context.Background(), level, msg,
+		"event", "chwriter_dead_letter_dir_mode", "owner_uid", st.Uid, "mode", fmt.Sprintf("%04o", st.Mode&0o7777))
+}
+
+// deadLetterDirModeLevel is the level and message logDeadLetterDirMode uses
+// for a directory with stat st, seen by a collector running as euid.
+func deadLetterDirModeLevel(st unix.Stat_t, euid int) (slog.Level, string) {
+	if int(st.Uid) != euid && uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && st.Mode&0o002 == 0 {
+		return slog.LevelInfo, "chwriter: dead-letter directory is owned by another user (a volume mount root?); its mode is left as is, dead-letter files stay 0600"
+	}
+	return slog.LevelWarn, "chwriter: could not restrict dead-letter directory permissions"
+}
+
 // Check the same inode we chmod. Even a privileged collector must leave
 // foreign owners, sticky shared directories and multiply-linked files alone.
 func restrictOwnedMode(fd int, kind, mode uint32) error {
@@ -387,8 +448,9 @@ func restrictOwnedMode(fd int, kind, mode uint32) error {
 }
 
 // Insert serialises `rows` to JSONEachRow request bodies (one, or several of
-// about SetMaxInsertBytes bytes each) and POSTs each with retry/backoff into
-// the writer's PINNED table (cfg.Table — `spans`). Returns nil only when every
+// about SetMaxInsertBytes bytes and at most maxPartitionsPerInsert start_time
+// days each) and POSTs each with retry/backoff into the writer's PINNED table
+// (cfg.Table — `spans`). Returns nil only when every
 // insert got a complete, exception-free HTTP 200 response. Explicit
 // AsyncInsert still means acceptance, not commit confirmation. An insert that
 // fails dead-letters its own rows; Insert then returns an error, including
@@ -402,7 +464,7 @@ func restrictOwnedMode(fd int, kind, mode uint32) error {
 // dead-letter is preferable to blocking the receiver loop indefinitely.
 func (w *Writer) Insert(ctx context.Context, rows []map[string]any) error {
 	// Hot path: use the pre-built URL (no per-batch string-concat).
-	return w.insert(ctx, w.url, rows, nil, nil)
+	return w.insert(ctx, w.url, rows, nil)
 }
 
 // InsertConfirmed has Insert's retry/dead-letter semantics, and additionally
@@ -412,42 +474,9 @@ func (w *Writer) Insert(ctx context.Context, rows []map[string]any) error {
 // is complete only on return, after all started inserts have finished; callers
 // must retain their row leases through any sidecar handoff that follows.
 func (w *Writer) InsertConfirmed(ctx context.Context, rows []map[string]any) ([]bool, error) {
-	confirmed, _, err := w.InsertConfirmedWith(ctx, rows, InsertOptions{})
+	confirmed := make([]bool, len(rows))
+	err := w.insert(ctx, w.url, rows, confirmed)
 	return confirmed, err
-}
-
-// InsertOptions changes how InsertConfirmedWith sends a span batch. The zero
-// value is InsertConfirmed: the pre-built URL, byte for byte.
-type InsertOptions struct {
-	// StrictColumns adds input_format_skip_unknown_fields=0, so ClickHouse
-	// refuses a row whose keys name a column the table does not have instead
-	// of dropping the key. Used for batches holding trajectory pointer rows:
-	// a dropped pointer column would store a preview as the whole payload.
-	StrictColumns bool
-	// HoldSchemaRefusals keeps rows ClickHouse refused because of the
-	// table's columns (IsSchemaMismatch) out of the dead-letter file: the
-	// refused insert's rows, and the batch's rows not sent yet, are reported
-	// as held instead, for the caller to rewrite and send again (with
-	// InsertConfirmed, which dead-letters them if that fails too). Any other
-	// failure is dead-lettered as usual, and a row left out as unencodable
-	// is dead-lettered, never held.
-	HoldSchemaRefusals bool
-}
-
-// InsertConfirmedWith is InsertConfirmed with options. held is nil unless
-// opts.HoldSchemaRefusals; then it marks the positions that were neither
-// stored nor dead-lettered, and err carries the refusal.
-func (w *Writer) InsertConfirmedWith(ctx context.Context, rows []map[string]any, opts InsertOptions) (confirmed, held []bool, err error) {
-	confirmed = make([]bool, len(rows))
-	target := w.url
-	if opts.StrictColumns {
-		target = w.strictURL
-	}
-	if opts.HoldSchemaRefusals {
-		held = make([]bool, len(rows))
-	}
-	err = w.insert(ctx, target, rows, confirmed, held)
-	return confirmed, held, err
 }
 
 // isSkipped reports whether position i of the batch was left out of its
@@ -466,17 +495,6 @@ func markSkipped(skip []bool, i, n int) []bool {
 	}
 	skip[i] = true
 	return skip
-}
-
-// markHeld marks rows [start, end) as held, except the positions marked in
-// skip (rows left out as unencodable, already dead-lettered); a nil held
-// marks nothing.
-func markHeld(held []bool, start, end int, skip []bool) {
-	for i := start; i < end && i < len(held); i++ {
-		if !isSkipped(skip, i) {
-			held[i] = true
-		}
-	}
 }
 
 // confirm marks disjoint chunk positions, except the positions marked in skip
@@ -511,18 +529,35 @@ func keptRows(rows []map[string]any, start, end int, skip []bool, nskip int) []m
 
 // InsertBestEffort inserts `rows` into a NON-pinned curated table
 // (`end_users` / `trace_sessions` / `traces`). It retries like InsertTable
-// (transport errors, 429 and 5xx; not another 4xx or an unconfirmed 200), all
-// attempts within one request timeout, so an outage delays a drain no longer
-// than one request would. Each attempt gets at most a third of it (a half with
-// MaxRetries 1), so a timed-out attempt leaves time for another. Rows it could
-// not insert are dead-lettered to the
-// curated dead-letter file (deadLetterCurated), never the spans one: a spans
-// replay must not read them. Only Curated* counters move, so /healthz stays
+// (transport errors, 429 and 5xx; not a refused body or an unconfirmed
+// 200), all attempts within one request timeout, so an outage delays a drain no
+// longer than one request would. Each attempt gets at most a third of it (a
+// half with MaxRetries 1), so a timed-out attempt leaves time for another. Rows
+// that touch more partitions than one insert may hold (InsertBlocks) go out as
+// several inserts, which share that one request timeout. Rows it could not
+// insert are dead-lettered to the curated dead-letter file (deadLetterCurated),
+// never the spans one: a spans replay must not read them. Only Curated* counters move, so /healthz stays
 // span-only. A row that cannot be encoded is left out and not dead-lettered.
 func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[string]any) error {
 	if len(rows) == 0 {
 		return nil
 	}
+	budget, cancel := context.WithTimeout(ctx, w.cfg.RequestTimeout)
+	defer cancel()
+	blocks := InsertBlocks(table, rows)
+	if blocks == nil {
+		return w.insertCurated(budget, table, rows)
+	}
+	var errs error
+	for _, block := range blocks {
+		errs = errors.Join(errs, w.insertCurated(budget, table, pick(rows, block)))
+	}
+	return errs
+}
+
+// insertCurated is one insert of InsertBestEffort; budget bounds all its
+// attempts.
+func (w *Writer) insertCurated(budget context.Context, table string, rows []map[string]any) error {
 	// A row that cannot be encoded is left out and the others are sent.
 	body, skipped := encodeBatch(rows)
 	var skipErr error
@@ -539,10 +574,8 @@ func (w *Writer) InsertBestEffort(ctx context.Context, table string, rows []map[
 		atomic.AddUint64(&w.stats.CuratedBatchesFailed, 1)
 		return skipErr
 	}
-	budget, cancel := context.WithTimeout(ctx, w.cfg.RequestTimeout)
 	opts := TableInsertOptions{AttemptTimeout: w.cfg.RequestTimeout / time.Duration(min(w.cfg.MaxRetries+1, 3))}
 	err := w.insertTableChunk(budget, table, w.insertURL(table), body, opts)
-	cancel()
 	if err == nil {
 		atomic.AddUint64(&w.stats.CuratedBatchesInserted, 1)
 		return skipErr
@@ -580,14 +613,12 @@ func (w *Writer) deadLetterCurated(table string, rows []map[string]any, cause er
 	return fmt.Errorf("chwriter: curated insert into %s failed; %d rows dead-lettered: %w", table, len(rows), cause)
 }
 
-// InsertTable inserts `rows` durably (chunked by maxInsertBytes, with full
-// retry/backoff) into an arbitrary non-pinned table such as `trajectory_items`.
+// InsertTable inserts `rows` synchronously (chunked by maxInsertBytes, with
+// full retry/backoff) into a non-pinned table.
 //
 // Unlike Insert(), failed chunks do NOT write into the spans dead-letter file
 // (whose replay command is `INSERT INTO spans`). Instead, InsertTable returns
-// an error immediately so the caller (`drainNow`) can atomically fall back to
-// writing the dependent spans inline (`payload_encoding = 'inline'`) with zero
-// data loss.
+// an error so the caller handles failure directly.
 func (w *Writer) InsertTable(ctx context.Context, table string, rows []map[string]any) error {
 	return w.InsertTableWith(ctx, table, rows, TableInsertOptions{})
 }
@@ -595,9 +626,7 @@ func (w *Writer) InsertTable(ctx context.Context, table string, rows []map[strin
 // TableInsertOptions changes InsertTableWith's request settings and retry
 // budget. The zero value is InsertTable.
 type TableInsertOptions struct {
-	// Settings are extra ClickHouse settings added to the insert URL (for
-	// trajectory_items: insert_quorum, insert_quorum_timeout,
-	// distributed_foreground_insert).
+	// Settings are extra ClickHouse settings added to the insert URL.
 	Settings url.Values
 	// MaxAttempts caps the attempts of each chunk (0: MaxRetries + 1).
 	MaxAttempts int
@@ -610,9 +639,6 @@ func (w *Writer) InsertTableWith(ctx context.Context, table string, rows []map[s
 	if len(rows) == 0 {
 		return nil
 	}
-	// Item-first durability contract: trajectory_items MUST commit synchronously
-	// before dependent spans reference their hashes, even if AsyncInsert is enabled
-	// on the hot spans writer.
 	insertURL := w.insertSyncURL(table)
 	if len(opts.Settings) > 0 {
 		insertURL += "&" + opts.Settings.Encode()
@@ -626,34 +652,28 @@ func (w *Writer) InsertTableWith(ctx context.Context, table string, rows []map[s
 	buf.Grow(size)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	start := 0
 	for i, r := range rows {
 		if err := enc.Encode(r); err != nil {
-			atomic.AddUint64(&w.stats.TrajectoryBatchesFailed, 1)
 			return fmt.Errorf("chwriter: %s encode row %d: %w", table, i, err)
 		}
 		if i == len(rows)-1 || (limit > 0 && buf.Len() >= limit) {
-			chunkLen := i - start + 1
 			if err := w.insertTableChunk(ctx, table, insertURL, buf.Bytes(), opts); err != nil {
-				atomic.AddUint64(&w.stats.TrajectoryBatchesFailed, 1)
 				return err
 			}
-			atomic.AddUint64(&w.stats.TrajectoryBatchesInserted, 1)
-			atomic.AddUint64(&w.stats.TrajectoryItemsInserted, uint64(chunkLen))
 			buf = bytes.Buffer{}
 			if i < len(rows)-1 {
 				buf.Grow(size)
 			}
-			start = i + 1
 		}
 	}
 	return nil
 }
 
 // insertTableChunk POSTs one body with retry/backoff (transport errors, 429,
-// 5xx) and stops at once on another 4xx or an unconfirmed 200. When ctx ends
-// during a backoff, the error joins the last attempt's error with ctx's, so a
-// ClickHouse status is not lost. The caller counts the outcome.
+// 5xx) and stops at once on a refused body (bodyRefused) or an unconfirmed
+// 200. When ctx ends during a backoff, the error joins the last attempt's
+// error with ctx's, so a ClickHouse status is not lost. The caller counts the
+// outcome.
 func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, body []byte, opts TableInsertOptions) error {
 	attempts := opts.MaxAttempts
 	if attempts <= 0 {
@@ -681,7 +701,7 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 			lastErr = fmt.Errorf("chwriter: %s insert not confirmed: %w", table, err)
 			break
 		}
-		if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
+		if bodyRefused(status, err) {
 			lastErr = fmt.Errorf("chwriter: %s non-retryable status %d: %w", table, status, err)
 			break
 		}
@@ -695,15 +715,47 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 // insert is the body behind Insert (the pinned span hot path): encode →
 // POST with retry/backoff → dead-letter on exhaustion, one chunk of about
 // maxInsertBytes at a time. `url` selects the target table. The curated path
-// (InsertBestEffort) has its own retry budget and dead-letter file. A non-nil
-// held holds schema refusals (InsertOptions.HoldSchemaRefusals).
-func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+// (InsertBestEffort) has its own retry budget and dead-letter file.
+//
+// A batch whose rows touch more start_time days than one insert may hold is
+// sent grouped into blocks of days, no insert spanning two blocks. confirmed
+// is always by the caller's positions.
+func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed []bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
+	started := w.clock()
+	defer func() {
+		d := w.clock().Sub(started)
+		if d < 0 {
+			d = 0
+		}
+		w.lastFlushNanos.Store(uint64(d))
+	}()
+	send := w.insertSequentially
 	if w.inserts != nil {
-		return w.insertConcurrently(ctx, url, rows, confirmed, held)
+		send = w.insertConcurrently
 	}
+	blocks := spanPartition.blocks(rows)
+	if blocks == nil {
+		return send(ctx, url, rows, batchOrder{}, confirmed)
+	}
+	order := newBatchOrder(blocks, len(rows))
+	// send marks positions in the order sent. It returns once every insert it
+	// started has ended, so the marks are final when they are copied back.
+	var sentConfirmed []bool
+	if confirmed != nil {
+		sentConfirmed = make([]bool, len(rows))
+	}
+	err := send(ctx, url, pick(rows, order.at), order, sentConfirmed)
+	order.restore(confirmed, sentConfirmed)
+	return err
+}
+
+// insertSequentially sends the inserts of a batch one after another. rows and
+// confirmed are in the order sent; order ends inserts at its blocks and maps
+// positions back to the caller's for errors.
+func (w *Writer) insertSequentially(ctx context.Context, url string, rows []map[string]any, order batchOrder, confirmed []bool) error {
 	limit := w.maxInsertBytes
 	// Estimate ~512 B/row so we avoid 5+ buffer-grow re-allocs; with chunks,
 	// a chunk's worth.
@@ -730,9 +782,9 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		if err := enc.Encode(r); err != nil {
 			skip = markSkipped(skip, i, len(rows))
 			nskip++
-			excluded = append(excluded, newUnencodableRow(r, i))
+			excluded = append(excluded, newUnencodableRow(r, order.position(i)))
 		}
-		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
+		if i < len(rows)-1 && !order.endsBlock(i) && (limit <= 0 || buf.Len() < limit) {
 			continue
 		}
 		// The insert's rows are encoded: dead-letter its unencodable ones in
@@ -746,18 +798,11 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			start, nskip = i+1, 0
 			continue
 		}
-		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skip, nskip), held != nil)
+		unavailable, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skip, nskip))
 		if err == nil {
 			w.confirm(confirmed, start, i+1, skip)
 		}
 		firstErr = keepInsertError(firstErr, err)
-		if refused {
-			// The table refused this insert's columns: every later
-			// insert of the batch would be refused too. Hold the rest
-			// unsent for the caller.
-			markHeld(held, start, len(rows), skip)
-			return joinDropped(firstErr, dropErr)
-		}
 		if unavailable && i < len(rows)-1 {
 			// ClickHouse did not take this insert after every retry
 			// (or the drain was cancelled): each remaining insert
@@ -777,15 +822,13 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 	return joinDropped(firstErr, dropErr)
 }
 
-// insertConcurrently is insert with SetMaxConcurrentInserts: each insert of
-// the batch is sent as soon as it is encoded and a slot is free, while the
-// next is encoded. As in insert, once an insert gives up because ClickHouse
-// is unavailable, the rows not sent yet are dead-lettered at once; inserts
-// already in flight finish on their own (each dead-letters its own rows if it
-// fails). Once an insert is refused because of the table's columns (with a
-// non-nil held), the rows not sent yet are held instead. It returns only
-// when every insert it started has ended.
-func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+// insertConcurrently is insertSequentially with SetMaxConcurrentInserts: each
+// insert of the batch is sent as soon as it is encoded and a slot is free,
+// while the next is encoded. As there, once an insert gives up because
+// ClickHouse is unavailable, the rows not sent yet are dead-lettered at once;
+// inserts already in flight finish on their own (each dead-letters its own rows
+// if it fails). It returns only when every insert it started has ended.
+func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, order batchOrder, confirmed []bool) error {
 	limit := w.maxInsertBytes
 	size := len(rows) * 512
 	if limit > 0 {
@@ -796,7 +839,6 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		mu          sync.Mutex
 		firstErr    error
 		unavailable atomic.Bool
-		refused     atomic.Bool
 	)
 	fail := func(err error) {
 		mu.Lock()
@@ -808,8 +850,8 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 	buf.Grow(size)
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	// As in insert: dropErr collects the rows left out as unencodable, skip
-	// marks their positions in the batch (made on the first), nskip counts
+	// As in insertSequentially: dropErr collects the rows left out as
+	// unencodable, skip marks their positions in the batch (made on the first), nskip counts
 	// them in the current insert, and excluded holds the rows until the
 	// insert's one dead-letter write. Only this goroutine writes them. Each
 	// insert's goroutine gets its own copy of the skip slice header, taken
@@ -824,9 +866,9 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		if err := enc.Encode(r); err != nil {
 			skip = markSkipped(skip, i, len(rows))
 			nskip++
-			excluded = append(excluded, newUnencodableRow(r, i))
+			excluded = append(excluded, newUnencodableRow(r, order.position(i)))
 		}
-		if i < len(rows)-1 && (limit <= 0 || buf.Len() < limit) {
+		if i < len(rows)-1 && !order.endsBlock(i) && (limit <= 0 || buf.Len() < limit) {
 			continue
 		}
 		if len(excluded) > 0 {
@@ -839,22 +881,11 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			continue
 		}
 		part := keptRows(rows, start, i+1, skip, nskip)
-		stop := refused.Load() || unavailable.Load() || w.inserts.Acquire(ctx, 1) != nil
-		if !stop && refused.Load() {
-			// Refused while this insert waited for a slot.
-			w.inserts.Release(1)
-			stop = true
-		}
+		stop := unavailable.Load() || w.inserts.Acquire(ctx, 1) != nil
 		if stop {
 			wg.Wait()
 			mu.Lock()
 			defer mu.Unlock()
-			if refused.Load() && !unavailable.Load() {
-				// An earlier insert of the batch was refused because of
-				// the table's columns: hold what is left for the caller.
-				markHeld(held, start, len(rows), skip)
-				return joinDropped(firstErr, dropErr)
-			}
 			// ClickHouse did not take an earlier insert of the batch after
 			// every retry, or the drain was cancelled: dead-letter what is
 			// left, this insert's rows included, so the drain ends. Rows
@@ -871,15 +902,11 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		go func() {
 			defer wg.Done()
 			defer w.inserts.Release(1)
-			gaveUp, wasRefused, err := w.insertChunk(ctx, url, body, part, held != nil)
+			gaveUp, err := w.insertChunk(ctx, url, body, part)
 			if err != nil {
 				fail(err)
 			} else {
 				w.confirm(confirmed, first, end, partSkip)
-			}
-			if wasRefused {
-				markHeld(held, first, end, partSkip)
-				refused.Store(true)
 			}
 			if gaveUp {
 				unavailable.Store(true)
@@ -925,10 +952,11 @@ func keepInsertError(kept, err error) error {
 
 // deadLetterUnsent dead-letters rows that were never sent.
 func (w *Writer) deadLetterUnsent(rows []map[string]any) error {
+	atomic.AddUint64(&w.stats.BatchesFailed, 1)
 	if err := w.appendDeadLetter(rows); err != nil {
 		return fmt.Errorf("chwriter: dead-letter write failed for %d unsent rows: %w", len(rows), err)
 	}
-	atomic.AddUint64(&w.stats.BatchesFailed, 1)
+	w.healthBatchesFailed.Add(1)
 	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(rows)))
 	return fmt.Errorf("chwriter: %d rows dead-lettered unsent: an earlier insert of the batch could not reach ClickHouse", len(rows))
 }
@@ -1118,10 +1146,8 @@ func encodableValue(v any) any {
 // insertChunk POSTs one insert body with retry/backoff and dead-letters its
 // rows if it cannot be confirmed. unavailable reports that it gave up
 // because ClickHouse kept failing (transport errors, 429 or 5xx) or the
-// context ended, not because of this body. With hold, a refusal because of
-// the table's columns (IsSchemaMismatch) is not dead-lettered: refused
-// reports it and the caller owns the rows.
-func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any, hold bool) (unavailable, refused bool, err error) {
+// context ended, not because of this body (bodyRefused).
+func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any) (unavailable bool, err error) {
 	var lastErr error
 	attempts := 0
 	unavailable = true
@@ -1138,7 +1164,7 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 		if err == nil && status == http.StatusOK {
 			atomic.AddUint64(&w.stats.BatchesInserted, 1)
 			atomic.AddUint64(&w.stats.RowsInserted, uint64(len(rows)))
-			return false, false, nil
+			return false, nil
 		}
 		lastErr = err
 		if status == http.StatusOK {
@@ -1148,12 +1174,10 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 			unavailable = false
 			break
 		}
-		// 4xx (except 429) is non-retryable — schema or data bug. Dead-letter
+		// 4xx (except 429) is non-retryable — schema or data bug — and so is a
+		// block with too many partitions (a 500). Dead-letter
 		// immediately so we don't loop on a guaranteed failure.
-		if status >= 400 && status < 500 && status != http.StatusTooManyRequests {
-			if hold && IsSchemaMismatch(err) {
-				return false, true, fmt.Errorf("chwriter: %d rows refused by the table's columns, held for the caller: %w", len(rows), err)
-			}
+		if bodyRefused(status, err) {
 			lastErr = fmt.Errorf("chwriter: non-retryable status %d: %w", status, err)
 			unavailable = false
 			break
@@ -1162,12 +1186,13 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 
 	// Exhausted retries — persist verbatim and surface error so the caller
 	// (and any /healthz reader) sees the failure.
-	if dlErr := w.appendDeadLetter(rows); dlErr != nil {
-		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %w (original: %w)", dlErr, lastErr)
-	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
+	if dlErr := w.appendDeadLetter(rows); dlErr != nil {
+		return unavailable, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %w (original: %w)", dlErr, lastErr)
+	}
+	w.healthBatchesFailed.Add(1)
 	atomic.AddUint64(&w.stats.RowsDeadLettered, uint64(len(rows)))
-	return unavailable, false, fmt.Errorf("chwriter: batch dead-lettered after %d attempts: %w", attempts, lastErr)
+	return unavailable, fmt.Errorf("chwriter: batch dead-lettered after %d attempts: %w", attempts, lastErr)
 }
 
 // insertURL builds an INSERT URL for an arbitrary table, mirroring the
@@ -1185,7 +1210,7 @@ func (w *Writer) insertURL(table string) string {
 }
 
 // insertSyncURL builds a strictly synchronous INSERT URL (async_insert=0) for
-// tables that must be durably committed before dependent rows (e.g., trajectory_items).
+// non-pinned table inserts.
 func (w *Writer) insertSyncURL(table string) string {
 	q := fmt.Sprintf("?database=%s&query=%s&async_insert=0",
 		urlEscape(w.cfg.Database),
@@ -1203,8 +1228,8 @@ func (w *Writer) doRequest(ctx context.Context, url string, body []byte) (int, e
 	if err != nil {
 		return 0, err
 	}
-	if w.cfg.Username != "" {
-		req.SetBasicAuth(w.cfg.Username, w.cfg.Password)
+	if err := w.applyAuth(req); err != nil {
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/x-ndjson")
 	req.Header.Set("X-ClickHouse-Format", "JSONEachRow")
@@ -1267,7 +1292,9 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // appendDeadLetter atomically appends each row as a single JSON line to the
 // dead-letter file. Atomicity is per-line; concurrent batches are serialized
 // behind dlMu so two batches' rows don't interleave mid-line. On disk we
-// keep this file uncompressed for grep-ability; rotation is left to logrotate.
+// keep this file uncompressed for grep-ability. A file renamed away (by
+// fi-dead-letter-replay --rotate, or logrotate without copytruncate) is
+// noticed on the next write, which starts a new file at the path.
 //
 // A row that cannot be encoded (an unsent row of a batch given up on) is
 // written with those values as null instead of ending the file write there;
@@ -1322,12 +1349,18 @@ func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodable
 }
 
 // writeDeadLetterTo is writeDeadLetter into the file at path, kept open in
-// *dl (guarded by dlMu).
-func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]any) (converted []unencodableRow, err error) {
+// *file (guarded by dlMu).
+func (w *Writer) writeDeadLetterTo(file **os.File, path string, rows []map[string]any) (converted []unencodableRow, err error) {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
-	if *dl == nil {
+	if *file != nil && movedFrom(*file, path) {
+		// The file was renamed away (a replay snapshot) or replaced: append to
+		// a new file at path. Every write was synced, so nothing is pending.
+		(*file).Close()
+		*file = nil
+	}
+	if *file == nil {
 		// Never follow a symlink in place of the file name, as at startup, and
 		// never block on a FIFO planted there: only a regular file is used.
 		f, err := os.OpenFile(path,
@@ -1348,7 +1381,7 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 		if err := restrictOwnedMode(int(f.Fd()), unix.S_IFREG, 0o600); err != nil {
 			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway")
 		}
-		*dl = f
+		*file = f
 	}
 
 	for i, r := range rows {
@@ -1362,19 +1395,36 @@ func (w *Writer) writeDeadLetterTo(dl **os.File, path string, rows []map[string]
 			atomic.AddUint64(&w.stats.RowsUnencodable, 1)
 			converted = append(converted, u)
 		}
-		if _, err := (*dl).Write(append(b, '\n')); err != nil {
+		if _, err := (*file).Write(append(b, '\n')); err != nil {
 			return converted, err
 		}
 	}
 	// Sync the dead-letter before reporting the upstream error. A crash before
 	// this completes can lose these rows; this is not a durable pre-ack queue
 	// and does not provide automatic replay or an exactly-once guarantee.
-	return converted, (*dl).Sync()
+	return converted, (*file).Sync()
+}
+
+// movedFrom reports whether path no longer names the open file f, without
+// following a symlink at path. A file that cannot be stat'ed is kept: its
+// write fails and is reported as before.
+func movedFrom(f *os.File, path string) bool {
+	open, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	at, err := os.Lstat(path)
+	return err != nil || !os.SameFile(open, at)
 }
 
 // Close flushes the dead-letter files. The HTTP client transport doesn't
 // need explicit shutdown; the std-lib pool is GC-friendly.
 func (w *Writer) Close() error {
+	w.closed.Store(true)
+	w.queueMu.Lock()
+	w.queueDepth = 0
+	w.queueSince = time.Time{}
+	w.queueMu.Unlock()
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 	var err error
@@ -1423,6 +1473,74 @@ func (w *Writer) CountAccepted(n int) {
 	}
 }
 
+// Clock returns the injected writer clock used for metric timing.
+func (w *Writer) Clock() time.Time { return w.clock() }
+
+// SetClock installs a clock for deterministic queue timing and diagnostics.
+// Passing nil restores the wall clock.
+func (w *Writer) SetClock(now func() time.Time) { w.now = now }
+
+// SetQueueMetrics publishes the server-owned pending queue state. The server
+// updates this while holding its pending lock, before a drain can filter or
+// resend rows, so each row is removed from depth exactly once.
+func (w *Writer) SetQueueMetrics(depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	w.setQueueMetrics(0, false, depth, pendingSince, ingestLag)
+}
+
+// SetQueueMetricsAt publishes a drain observation in swap order. Older
+// concurrent drains cannot overwrite a newer lag sample.
+func (w *Writer) SetQueueMetricsAt(seq uint64, depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	w.setQueueMetrics(seq, true, depth, pendingSince, ingestLag)
+}
+
+func (w *Writer) setQueueMetrics(seq uint64, ordered bool, depth uint64, pendingSince time.Time, ingestLag time.Duration) {
+	if ingestLag < 0 {
+		ingestLag = 0
+	}
+	w.queueMu.Lock()
+	if ordered && seq < w.queueMetricSeq {
+		w.queueMu.Unlock()
+		return
+	}
+	if ordered {
+		w.queueMetricSeq = seq
+	}
+	w.queueDepth = depth
+	w.queueSince = pendingSince
+	if depth == 0 || ingestLag > 0 {
+		w.ingestLagNanos.Store(uint64(ingestLag))
+	}
+	w.queueMu.Unlock()
+}
+
+// MetricsSnapshot returns queue and timing observations for /metrics. All
+// values are safe to read while inserts, enqueues, or shutdown are running.
+func (w *Writer) MetricsSnapshot() WriterMetrics {
+	if w == nil {
+		return WriterMetrics{}
+	}
+	lag := time.Duration(w.ingestLagNanos.Load())
+	w.queueMu.Lock()
+	if w.closed.Load() {
+		w.queueMu.Unlock()
+		return WriterMetrics{}
+	}
+	depth := w.queueDepth
+	if depth > 0 && !w.queueSince.IsZero() {
+		lag = w.clock().Sub(w.queueSince)
+		if lag < 0 {
+			lag = 0
+		}
+	}
+	w.queueMu.Unlock()
+	return WriterMetrics{
+		BatchesFailed:                 atomic.LoadUint64(&w.stats.BatchesFailed),
+		QueueDepth:                    depth,
+		LastBatchFlushDurationSeconds: float64(w.lastFlushNanos.Load()) / float64(time.Second),
+		IngestLagSeconds:              float64(lag) / float64(time.Second),
+	}
+}
+
 // Snapshot returns a copy of the lifetime stats. Cheap; safe to call often.
 func (w *Writer) Snapshot() Stats {
 	return Stats{
@@ -1441,10 +1559,16 @@ func (w *Writer) Snapshot() Stats {
 		CuratedRowsDeadLettered:   atomic.LoadUint64(&w.stats.CuratedRowsDeadLettered),
 		CuratedRowsLost:           atomic.LoadUint64(&w.stats.CuratedRowsLost),
 		UnencodableLogsSuppressed: atomic.LoadUint64(&w.stats.UnencodableLogsSuppressed),
-		TrajectoryBatchesInserted: atomic.LoadUint64(&w.stats.TrajectoryBatchesInserted),
-		TrajectoryItemsInserted:   atomic.LoadUint64(&w.stats.TrajectoryItemsInserted),
-		TrajectoryBatchesFailed:   atomic.LoadUint64(&w.stats.TrajectoryBatchesFailed),
 	}
+}
+
+// HealthSnapshot preserves the historical readiness contract. A terminal
+// batch whose dead-letter write failed is included in Snapshot for metrics,
+// while /healthz counts only failures that were durably dead-lettered.
+func (w *Writer) HealthSnapshot() Stats {
+	s := w.Snapshot()
+	s.BatchesFailed = w.healthBatchesFailed.Load()
+	return s
 }
 
 // encodeBatch builds a JSONEachRow request body: one JSON object per row,

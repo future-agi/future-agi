@@ -61,7 +61,7 @@ export default function EditKnowledgeBaseNameDialog({
     },
     onSuccess: (data) => {
       enqueueSnackbar(
-        `Knowledge base name has been update to ${data.data?.result?.name}`,
+        `Knowledge base name has been updated to ${data.data?.result?.name}`,
         { variant: "info" },
       );
       queryClient.invalidateQueries({ queryKey: ["knowledge-base"] });

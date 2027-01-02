@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "holistics"
-version: "1.0.0"
+version: "1.0.1"
 name: "Holistics"
 description: "Analytics-as-code BI platform with AML semantic modeling and scheduled reports."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.holistics.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.holistics.io"

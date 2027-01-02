@@ -31,9 +31,16 @@ from model_hub.utils.dataset_optimization import (
     update_dataset_optimization_step,
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
-from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
+from tfc.capabilities.optimization import check_self_hosted_optimization
+from tfc.ee_loader import is_missing_ee
+from tfc.temporal.common.evaluation_denials import (
+    terminal_evaluation_denial,
+    terminal_missing_package,
+)
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import is_missing_prompt_opt
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
 
@@ -43,6 +50,17 @@ def _safe_close_db():
         close_old_connections()
     except Exception:
         pass
+
+
+def _import_failure(exc: ImportError, ee_package: str) -> ApplicationError:
+    """Say which package is missing: ee itself, or one that ee uses."""
+    if is_missing_prompt_opt(exc):
+        return terminal_missing_package(exc)
+    if is_missing_ee(exc):
+        message = f"Dataset optimization requires {ee_package} (EE)."
+    else:
+        message = f"Dataset optimization could not load the `{exc.name}` package."
+    return ApplicationError(message, type="FeatureUnavailable", non_retryable=True)
 
 
 _COLUMN_UUID_PATTERN = re.compile(
@@ -91,61 +109,15 @@ def _compute_total_trials(optimizer_algorithm: str, config: Dict[str, Any]) -> i
     """
     Calculate total trials based on optimizer type and configuration.
 
-    Each optimizer has different loop structures:
-    - random_search: num_variations trials (simple iteration)
-    - metaprompt: num_rounds trials (iterative refinement)
-    - bayesian: n_trials trials (Optuna-driven search)
-    - protegi: Expansion-based with beam search (multiple evals per round)
-    - promptwizard: Mutation + refinement phases (multiple evals per iteration)
-    - gepa: max_metric_calls (evolutionary optimization)
+    Settings outside the allowed limits fail the run without retries: another
+    attempt would read the same stored configuration.
     """
-    optimizer_algorithm = optimizer_algorithm.lower()
-
-    if optimizer_algorithm == "random_search":
-        return int(config.get("num_variations", 3))
-
-    elif optimizer_algorithm == "metaprompt":
-        return int(config.get("num_rounds", 5))
-
-    elif optimizer_algorithm == "bayesian":
-        return int(config.get("n_trials", 10))
-
-    elif optimizer_algorithm == "protegi":
-        num_rounds = int(config.get("num_rounds", 3))
-        beam_size = int(config.get("beam_size", 3))
-        num_gradients = int(config.get("num_gradients", 4))
-        prompts_per_gradient = int(config.get("prompts_per_gradient", 1))
-
-        total = 0
-        current_beam = 1
-        for round_num in range(num_rounds):
-            expanded = current_beam * num_gradients * prompts_per_gradient
-            candidate_pool_size = current_beam + expanded
-            total += candidate_pool_size
-            current_beam = min(beam_size, candidate_pool_size)
-
-        return total
-
-    elif optimizer_algorithm == "promptwizard":
-        refine_iterations = int(config.get("refine_iterations", 2))
-        mutate_rounds = int(config.get("mutate_rounds", 3))
-        beam_size = int(config.get("beam_size", 1))
-        thinking_styles = 2
-
-        total = 0
-        for _ in range(refine_iterations):
-            mutated_count = mutate_rounds * thinking_styles
-            total += 1 + mutated_count
-            refined_count = beam_size
-            total += 1 + refined_count
-
-        return total
-
-    elif optimizer_algorithm == "gepa":
-        return int(config.get("max_metric_calls", 150))
-
-    else:
-        return 0
+    try:
+        return count_optimiser_trials(optimizer_algorithm, config)
+    except OptimiserSettingsError as exc:
+        raise ApplicationError(
+            str(exc), type="InvalidOptimiserSettings", non_retryable=True
+        ) from exc
 
 
 def _calc_best_from_trials(run: OptimizeDataset):
@@ -202,6 +174,13 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except OptimizeDataset.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            check_self_hosted_optimization(activity=True)
+            optimizer_algorithm = run.optimizer_algorithm
+            configuration = run.optimizer_config or {}
+
+            # Settings outside the limits fail the run before any work starts
+            total_trials = _compute_total_trials(optimizer_algorithm, configuration)
+
             # Update status if not already running
             if run.status != OptimizeDataset.StatusType.RUNNING:
                 run.mark_as_running()
@@ -212,11 +191,6 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             update_dataset_optimization_step(
                 steps, 1, status=DatasetOptimizationStep.Status.RUNNING
             )
-
-            optimizer_algorithm = run.optimizer_algorithm
-            configuration = run.optimizer_config or {}
-
-            total_trials = _compute_total_trials(optimizer_algorithm, configuration)
 
             # Check for existing trials (resume case)
             latest_trial = (
@@ -297,6 +271,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except OptimizeDataset.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            total_trials = _compute_total_trials(
+                run.optimizer_algorithm, run.optimizer_config or {}
+            )
+
             steps = get_dataset_optimization_steps(run_id)
 
             # Update step 2 (baseline) to running
@@ -322,9 +300,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Calculate remaining trials
             completed = latest_trial.trial_number if latest_trial else -1
-            total_trials = _compute_total_trials(
-                run.optimizer_algorithm, run.optimizer_config or {}
-            )
             remaining = max(0, total_trials - max(0, completed))
 
             if remaining <= 0:
@@ -514,12 +489,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Import the optimizer agent
             try:
                 from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
-            except ImportError:
-                raise ApplicationError(
-                    "Dataset optimization requires ee.agenthub (EE).",
-                    type="FeatureUnavailable",
-                    non_retryable=True,
-                )
+            except ImportError as exc:
+                raise _import_failure(exc, "ee.agenthub") from exc
 
             # Get organization and workspace for API keys
             organization = dataset.organization
@@ -562,12 +533,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     extract_template_variables,
                     normalize_prompt_text,
                 )
-            except ImportError:
-                raise ApplicationError(
-                    "Dataset optimization requires ee.agent_opt (EE).",
-                    type="FeatureUnavailable",
-                    non_retryable=True,
-                )
+            except ImportError as exc:
+                raise _import_failure(exc, "ee.agent_opt") from exc
 
             initial_prompt = normalize_prompt_text(initial_prompt)
 
@@ -699,6 +666,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Completed trials are checkpointed, but a partial baseline/trial
             # is not. Retrying would repeat provider calls and successful judges.
             raise terminal_evaluation_denial(denial) from denial
+        except ImportError as exc:
+            if not is_missing_prompt_opt(exc):
+                raise
+            raise terminal_missing_package(exc) from exc
 
 
 def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_prompt):
@@ -707,9 +678,10 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
     This adapts the dataset structure to the format expected by FixYourAgent.optimize_from_execution.
     """
     from model_hub.models.develop_dataset import Cell, Column, Row
+    from model_hub.services.dataset_row_state import shown_rows
 
-    # Get rows and cells for the dataset
-    rows = Row.objects.filter(dataset=dataset).order_by("order")
+    # Get rows and cells for the dataset, without the archived rows
+    rows = shown_rows(Row.objects.filter(dataset=dataset)).order_by("order")
 
     # Build a mapping of column UUID -> column name for converting mappings
     column_id_to_name = {

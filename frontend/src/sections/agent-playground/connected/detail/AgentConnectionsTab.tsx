@@ -2,15 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
-import {
-  Alert,
-  Box,
-  Button,
-  Link,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -21,33 +13,34 @@ import {
   useAgentVersion,
   useChangeVersion,
   useDeleteAgent,
-  useEditAgentConnection,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
-import { noCodeChangesLabel } from "./versionLabels";
+import { noCodeChangesLabel } from "src/sections/common/agents/versionLabels";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
+import { chatTransportLabel } from "../../connect/chatTransport";
 import {
   isProviderSource,
   isTestedByEnvironment,
   sourceLabel,
-} from "../connectedAgentLabels";
+} from "src/sections/common/agents/connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import { deleteBlockedReason } from "./agentDelete";
 import { agentDetailPath } from "./agentDetailTabs";
 import {
+  agentChannel,
   ConnectionAgent,
   ConnectionVersion,
   connectionCategoryOf,
+  currentEndpointMaskedKey,
   currentHostedMaskedKey,
   currentHostedTargetId,
   isHostedPlatformAgent,
   isLiveKitProvider,
-  isValidEndpointUrl,
   normalizePlatformId,
   providerDisplayName,
 } from "./agentConnections";
@@ -58,6 +51,7 @@ import {
   simulationTracesCopy,
 } from "./autoTracerCatalog";
 import { Card, LineSkeleton, Pill } from "./bits";
+import EndpointReachEditor from "./EndpointReachEditor";
 import { MONO, ago, effectiveSourceCheckedAt, syncedText } from "./format";
 import LinkTracingProjectPanel from "./LinkTracingProjectPanel";
 import MoveAgentDialog from "./MoveAgentDialog";
@@ -195,7 +189,6 @@ export default function AgentConnectionsTab() {
   }>;
 
   const change = useChangeVersion(agentId);
-  const editConnection = useEditAgentConnection(agentId);
   const deleteAgent = useDeleteAgent(agentId);
 
   const canUpdate = Boolean(
@@ -215,8 +208,6 @@ export default function AgentConnectionsTab() {
 
   // Endpoint inline URL edit (D10)
   const [editingEndpoint, setEditingEndpoint] = useState(false);
-  const [endpointDraft, setEndpointDraft] = useState("");
-  const [endpointError, setEndpointError] = useState<string | null>(null);
 
   useEffect(() => {
     setReplacingKey(false);
@@ -225,7 +216,6 @@ export default function AgentConnectionsTab() {
     setTracingPanelMode(null);
     setConfirmDelete(false);
     setEditingEndpoint(false);
-    setEndpointError(null);
   }, [agentId]);
 
   if (!agent) {
@@ -250,6 +240,9 @@ export default function AgentConnectionsTab() {
   const platformLogo = PLATFORM_LOGOS[platformId];
   const hostedTargetId = currentHostedTargetId(agent, displayVersion);
   const maskedKey = currentHostedMaskedKey(agent, displayVersion);
+  const endpointMaskedKey = currentEndpointMaskedKey(agent, displayVersion);
+  const hasEndpointKey = Boolean(endpointMaskedKey);
+  const chatTransport = displayVersion?.chatTransport ?? null;
   const livekitUrl =
     agent.livekitUrl || displayVersion?.config?.livekit_url || null;
   const lastCheckedAt = effectiveSourceCheckedAt(agent, {
@@ -299,35 +292,6 @@ export default function AgentConnectionsTab() {
     );
   };
 
-  const startEndpointEdit = () => {
-    setEndpointDraft(agent.websocketUrl || "");
-    setEndpointError(null);
-    setEditingEndpoint(true);
-  };
-
-  const saveEndpointEdit = () => {
-    const trimmed = endpointDraft.trim();
-    if (!isValidEndpointUrl(trimmed)) {
-      setEndpointError("Enter a valid http:// or https:// endpoint URL.");
-      return;
-    }
-    setEndpointError(null);
-    editConnection.mutate(
-      { websocket_url: trimmed },
-      {
-        onSuccess: () => {
-          enqueueSnackbar("Endpoint URL saved.", { variant: "success" });
-          setEditingEndpoint(false);
-        },
-        onError: (err) => {
-          setEndpointError(
-            errorMessage(err) || "Couldn't save the endpoint URL.",
-          );
-        },
-      },
-    );
-  };
-
   const handleDelete = () => {
     deleteAgent.mutate(undefined, {
       onSuccess: () => {
@@ -354,6 +318,7 @@ export default function AgentConnectionsTab() {
   const deleteBlocked = deleteBlockedReason(agent, environments);
   const testedByEnvs = isTestedByEnvironment(agent);
 
+  const isChat = agentChannel(agent) === "chat";
   const callSummaryParts = [
     typeof agent.inbound === "boolean"
       ? agent.inbound
@@ -362,8 +327,10 @@ export default function AgentConnectionsTab() {
       : null,
     typeof agent.targetSpeaksFirst === "boolean"
       ? agent.targetSpeaksFirst
-        ? "Agent speaks first"
-        : "Caller speaks first"
+        ? `Agent ${isChat ? "writes" : "speaks"} first`
+        : isChat
+          ? "User writes first"
+          : "Caller speaks first"
       : null,
   ].filter(Boolean);
 
@@ -427,59 +394,14 @@ export default function AgentConnectionsTab() {
     // Endpoint or MCP
     if (editingEndpoint) {
       return (
-        <Stack spacing={1} sx={{ width: "100%" }}>
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={1}
-            alignItems={{ sm: "center" }}
-          >
-            <TextField
-              size="small"
-              fullWidth
-              placeholder="https://agent.example.com/chat"
-              value={endpointDraft}
-              onChange={(e) => {
-                setEndpointDraft(e.target.value);
-                setEndpointError(null);
-              }}
-              error={Boolean(endpointError)}
-              disabled={editConnection.isPending}
-              inputProps={{
-                "aria-label": "Endpoint URL",
-                "data-testid": "connections-endpoint-input",
-                style: { fontFamily: MONO },
-              }}
-            />
-            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                disabled={editConnection.isPending || !endpointDraft.trim()}
-                onClick={saveEndpointEdit}
-                data-testid="connections-endpoint-save"
-              >
-                Save
-              </Button>
-              <Button
-                size="small"
-                color="inherit"
-                disabled={editConnection.isPending}
-                onClick={() => {
-                  setEditingEndpoint(false);
-                  setEndpointError(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </Stack>
-          </Stack>
-          {endpointError && (
-            <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
-              {endpointError}
-            </Typography>
-          )}
-        </Stack>
+        <EndpointReachEditor
+          key={agent.id}
+          agentId={agent.id}
+          currentUrl={agent.websocketUrl}
+          hasStoredKey={hasEndpointKey}
+          onSaved={() => setEditingEndpoint(false)}
+          onCancel={() => setEditingEndpoint(false)}
+        />
       );
     }
 
@@ -533,7 +455,7 @@ export default function AgentConnectionsTab() {
                       variant="outlined"
                       color="inherit"
                       disabled={!canEditConnection}
-                      onClick={startEndpointEdit}
+                      onClick={() => setEditingEndpoint(true)}
                       data-testid="connections-endpoint-edit"
                     >
                       {agent.websocketUrl ? "Edit" : "Add"}
@@ -604,6 +526,28 @@ export default function AgentConnectionsTab() {
                   Write-only secret stored encrypted — never shown in full.
                 </Typography>
               </Stack>
+            </KvRow>
+          )}
+
+          {category === "endpoint" && chatTransport && (
+            <KvRow label="Transport" testId="connections-transport-row">
+              <Typography sx={{ typography: "s1" }}>
+                {chatTransportLabel(chatTransport)}
+              </Typography>
+            </KvRow>
+          )}
+
+          {editableEndpoint && (
+            <KvRow label="API key" testId="connections-endpoint-key-row">
+              <Typography
+                sx={{
+                  typography: "s1",
+                  fontFamily: endpointMaskedKey ? MONO : undefined,
+                  color: endpointMaskedKey ? "text.primary" : "text.secondary",
+                }}
+              >
+                {endpointMaskedKey || "Not saved"}
+              </Typography>
             </KvRow>
           )}
 
@@ -721,7 +665,7 @@ export default function AgentConnectionsTab() {
 
           {(isHosted || category === "phone") &&
             callSummaryParts.length > 0 && (
-              <KvRow label="Calls">
+              <KvRow label={isChat ? "Chat" : "Calls"}>
                 <Typography sx={{ typography: "s1" }}>
                   {callSummaryParts.join(" · ")}
                 </Typography>
@@ -818,7 +762,7 @@ export default function AgentConnectionsTab() {
                   variant="outlined"
                   color="inherit"
                   disabled={!canUpdate || change.isPending}
-                  startIcon={<Iconify icon={nextAction.icon} width={16} />}
+                  startIcon={<Iconify icon={nextAction.icon} width={14} />}
                   onClick={() =>
                     nextAction.kind === "sync"
                       ? handleSync()
@@ -1116,7 +1060,7 @@ export default function AgentConnectionsTab() {
                 startIcon={
                   <Iconify
                     icon="solar:trash-bin-minimalistic-linear"
-                    width={16}
+                    width={14}
                   />
                 }
                 onClick={() => setConfirmDelete(true)}

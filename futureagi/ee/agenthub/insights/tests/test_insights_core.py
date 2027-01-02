@@ -4,10 +4,12 @@ Category settlement uses real PG rows because it rechecks completed-run
 liveness and persists taxonomy under row locks; other pieces are DB-free.
 """
 
+import re
+
 import numpy as np
 import pytest
 
-from ee.agenthub.insights import clustering, llm, pipeline, summary
+from ee.agenthub.insights import clustering, facets, llm, pipeline, summary
 from ee.agenthub.insights.facets import clean_attributes, included, normalise
 from ee.agenthub.insights.pipeline import sample_evenly, sampling_method
 from ee.agenthub.insights.stats import benjamini_hochberg, measure, wilson
@@ -171,6 +173,42 @@ class TestFacets:
             {"lens_answer": "x", "attributes": {"refund": True}}, "usage", attrs
         )
 
+    @pytest.mark.parametrize("said", ["'none'", '"None."', "NONE", " none. ", "`none`"])
+    def test_none_means_no_failure_however_it_is_written(self, said):
+        reading = {"lens_answer": said, "failure_present": True, "attributes": {}}
+        assert not included(reading, "failures", [])
+        assert facets.normalise({"failure_mode": said}, [])["failure_mode"] == "none"
+
+    def test_a_quoted_not_applicable_is_no_answer(self):
+        reading = {"lens_answer": "'Not applicable'.", "attributes": {}}
+        assert not included(reading, "custom", [])
+        assert included({**reading, "lens_answer": "'No'."}, "custom", [])
+
+    def test_the_reader_is_told_which_text_this_analysis_shortened(self, monkeypatch):
+        """By the very note a cut leaves in the text."""
+        from ee.agenthub.insights import units
+
+        told = {}
+
+        def fake(system, prompt, **_):
+            told.update(system=system, prompt=prompt)
+            return {}
+
+        monkeypatch.setattr(facets, "chat_json", fake)
+        answer = units._message("word " * 1000, 900)
+        facets.extract(
+            "sessions",
+            f"[Turn 1] User: Hi\nAssistant: {answer}",
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+        )
+        assert units.CUT_NOTE.search(told["prompt"])
+        assert units._cut_note(850) in told["system"]
+        assert "a note never means that the agent stopped" in told["system"]
+
     def test_the_failures_lens_takes_only_backed_failures(self):
         mistake = "Agent promised a refund timeline no tool returned."
         assert included(
@@ -236,6 +274,8 @@ class TestClustering:
                 }
             return {"name": f"Group {abs(hash(prompt)) % 1000}", "description": "about"}
 
+        # The model designs no categories: they are found by their vectors.
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
         monkeypatch.setattr(clustering, "chat_json", fake_chat)
         texts = (
             [f"agent asked for the order number again {i}" for i in range(30)]
@@ -248,12 +288,236 @@ class TestClustering:
         assert sum(len(s.members) for s in subs) == len(items)
         assert {s.parent_id for s in subs} <= {t.id for t in tops}
 
-    def test_classify_maps_unknown_answers_to_none(self, monkeypatch):
-        monkeypatch.setattr(
-            clustering,
-            "chat_json",
-            lambda *a, **k: {"assignments": {"1": "s1", "2": "made-up", "3": "none"}},
+    def test_each_item_goes_to_the_named_group_it_fits(self, monkeypatch):
+        """Clusters hold what is worded alike. Once they are named, an item
+        goes to the one it fits, one that fits none stays, and a cluster with
+        no theme is no category."""
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        orders = [f"agent asked for the order number again {i}" for i in range(12)]
+        accounts = [
+            f"agent changed the account email without checks {i}" for i in range(12)
+        ]
+        loose = [f"weather poem riddle number {i} was odd" for i in range(12)]
+        # Worded as the orders are, about an account; and one of no group.
+        astray = "agent asked for the order number again to close the account"
+        alone = "agent asked for the order number again in a rude tone"
+        texts = [*orders, astray, alone, *accounts, *loose]
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 3)
+
+        def fake_chat(system, prompt, *, tier, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                ids = {
+                    line.split('": ')[1].split(":")[0]: line.split('"')[1]
+                    for line in prompt.splitlines()
+                    if line.startswith('- "')
+                }
+                # Never offered as a category to sort into.
+                assert set(ids) == {"Orders", "Accounts"}
+                fits = {}
+                for line in prompt.split("Statements:\n")[1].splitlines():
+                    number, _, text = line.partition(". ")
+                    if text == astray or text in accounts or text == loose[0]:
+                        fits[number] = ids["Accounts"]
+                    elif text in orders:
+                        fits[number] = ids["Orders"]
+                return {"assignments": fits}
+            inside = prompt.split("Nearby statements")[0]
+            for word, name in (("riddle", "Mixed"), ("email", "Accounts")):
+                if word in inside:
+                    return {"name": name, "description": "about"}
+            return {"name": "Orders", "description": "about"}
+
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        items = [clustering.Item(key=text, text=text) for text in texts]
+        tops, subs, _ = clustering.discover(items, context="c", spend=llm.Spend())
+
+        held = {sub.name: set(sub.members) for sub in subs}
+        assert set(held) == {"Orders", "Accounts"}
+        assert {astray, loose[0], *accounts} <= held["Accounts"]
+        assert {alone, *orders} <= held["Orders"]
+        # Every item is in one group still, also of the group that went.
+        assert sorted([*held["Orders"], *held["Accounts"]]) == sorted(texts)
+        assert {top.name: set(top.members) for top in tops} == held
+
+    def test_the_named_groups_stand_where_the_model_does_not_sort(self, monkeypatch):
+        """One reply that can't be used does not cost the report what was read
+        and named. A setup that no call can work with still ends it."""
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        orders = [f"agent asked for the order number again {i}" for i in range(12)]
+        accounts = [
+            f"agent changed the account email without checks {i}" for i in range(12)
+        ]
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 2)
+        failure = llm.InsightModelError("No usable answer", unavailable=True)
+
+        def fake_chat(system, prompt, *, tier, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                raise failure
+            inside = prompt.split("Nearby statements")[0]
+            name = "Accounts" if "email" in inside else "Orders"
+            return {"name": name, "description": "about"}
+
+        monkeypatch.setattr(clustering, "_designed", lambda *_: None)
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        items = [clustering.Item(key=text, text=text) for text in [*orders, *accounts]]
+        tops, _, _ = clustering.discover(items, context="c", spend=llm.Spend())
+        held = {top.name: sorted(top.members) for top in tops}
+        assert held == {"Orders": sorted(orders), "Accounts": sorted(accounts)}
+
+        failure = llm.InsightModelSetupError("No model", llm.MODEL_SETUP)
+        with pytest.raises(llm.InsightModelSetupError):
+            clustering.discover(items, context="c", spend=llm.Spend())
+
+    @pytest.fixture
+    def designed(self, monkeypatch):
+        """The model's designed categories, and where it sorts a statement:
+        into the one its first word names. ``asked`` keeps the statements the
+        design was made from."""
+        from ee.agenthub.topics import choose, design
+
+        asked = {}
+
+        def drafted(name, *parts):
+            subtopics = [drafted(part) for part in parts]
+            return {"name": name, "description": f"{name}.", "subtopics": subtopics}
+
+        def fake_design(system, prompt, **_):
+            asked.setdefault("prompts", []).append(prompt)
+            if "exist already" in prompt:
+                return {"topics": []}
+            return {"topics": [drafted("Code", "Syntax", "Apis"), drafted("Facts")]}
+
+        def by_first_word(listing, statements):
+            return {
+                number: listing.get(text.split()[0], "none")
+                for number, text in re.findall(r"^(\d+)\. (.+)$", statements, re.M)
+            }
+
+        def fake_choose(system, prompt, **_):
+            listing, statements = prompt.split("Statements:\n")
+            topics = re.findall(r"^(T\d+): ([^.]+)\.", listing, re.M)
+            return by_first_word({name: t for t, name in topics}, statements)
+
+        def fake_classify(system, prompt, **_):
+            listing, statements = prompt.split("Statements:\n")
+            subs = re.findall(r'^- "([^"]+)": ([^:]+): ', listing, re.M)
+            names = {name: sub_id for sub_id, name in subs}
+            return {"assignments": by_first_word(names, statements)}
+
+        monkeypatch.setattr(design, "chat_json", fake_design)
+        monkeypatch.setattr(choose, "chat_json", fake_choose)
+        monkeypatch.setattr(clustering, "chat_json", fake_classify)
+        return asked
+
+    def discover(self, counts, **options):
+        items = [
+            clustering.Item(key=f"{word}-{n}", text=f"{word} went wrong {n}")
+            for word, count in counts.items()
+            for n in range(count)
+        ]
+        options = {"question": "Where does it fall short?", **options}
+        return clustering.discover(
+            items, context="Report question: q", spend=llm.Spend(), **options
         )
+
+    def test_the_categories_are_designed_from_all_statements_at_once(self, designed):
+        counts = {"Syntax": 9, "Apis": 6, "Code": 2, "Facts": 8, "Odd": 1}
+        tops, subs, info = self.discover(counts, silence=False)
+
+        assert info == {"method": "designed", "namer": "builtin"}
+        assert len(designed["prompts"]) == 1
+        assert "26 statements, one per conversation" in designed["prompts"][0]
+        assert '"unobserved"' not in designed["prompts"][0]
+        assert {t.name: len(t.members) for t in tops} == {"Code": 17, "Facts": 8}
+        parent = {t.id: t.name for t in tops}
+        # Each statement is below its category too: what fits none of its
+        # parts beside them, and a category without parts below itself.
+        assert {(parent[s.parent_id], s.name, len(s.members)) for s in subs} == {
+            ("Code", "Syntax", 9),
+            ("Code", "Apis", 6),
+            ("Code", "Other Code", 2),
+            ("Facts", "Facts", 8),
+        }
+        assert {s.level for s in subs} == {2} and {t.level for t in tops} == {1}
+        placed = [key for sub in subs for key in sub.members]
+        assert len(placed) == len(set(placed)) == 25 and "Odd-0" not in placed
+
+    def test_a_large_report_is_designed_from_an_even_sample(
+        self, designed, monkeypatch
+    ):
+        from ee.agenthub.topics import discover
+
+        monkeypatch.setattr(discover, "SAMPLE_SIZE", 40)
+        counts = {"Syntax": 30, "Apis": 30, "Facts": 30, "Odd": 3}
+        tops, subs, _ = self.discover(counts)
+
+        # Every third of 93, from the first to the last.
+        listed = re.findall(r"^- (\w+) went wrong", designed["prompts"][0], re.M)
+        assert (len(listed), set(listed)) == (31, {"Syntax", "Apis", "Facts", "Odd"})
+        assert {s.name: len(s.members) for s in subs} == {
+            "Syntax": 30,
+            "Apis": 30,
+            "Facts": 30,
+        }
+        assert {t.name: len(t.members) for t in tops} == {"Code": 60, "Facts": 30}
+
+    def test_a_large_report_is_clustered_where_its_rest_is_not_sorted(
+        self, designed, monkeypatch
+    ):
+        """One reply that can't be used does not cost the report what was
+        read. A setup that no call can work with still ends it."""
+        from agentic_eval.core.embeddings import serving_client
+        from ee.agenthub.topics import discover
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        monkeypatch.setattr(discover, "SAMPLE_SIZE", 40)
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 2)
+        failure = llm.InsightModelError("No usable answer", unavailable=True)
+
+        def fake_chat(system, prompt, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                raise failure
+            inside = prompt.split("Nearby statements")[0]
+            name = "Facts" if "Facts" in inside else "Syntax"
+            return {"name": name, "description": "about"}
+
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        tops, _, info = self.discover({"Syntax": 30, "Facts": 30})
+        assert (info["method"], info["namer"]) == ("tfidf", "builtin")
+        assert len(designed["prompts"]) >= 1
+        assert len({key for top in tops for key in top.members}) == 60
+
+        failure = llm.InsightModelSetupError("No model", llm.MODEL_SETUP)
+        with pytest.raises(llm.InsightModelSetupError):
+            self.discover({"Syntax": 30, "Facts": 30})
+
+    def test_the_agents_names_are_asked_for_its_clusters(self, designed, monkeypatch):
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        named = []
+
+        def namer(clusters, target):
+            named.extend(clusters)
+            return {"subs": [{"id": c["id"], "name": c["id"]} for c in clusters]}
+
+        _, _, info = self.discover({"Syntax": 9, "Facts": 9}, namer=namer)
+        assert named and info["namer"] == "agent"
+        assert designed == {}
+
+    def test_classify_maps_unknown_answers_to_none(self, monkeypatch):
+        rooms = []
+
+        def answer(*_args, max_tokens, **_kwargs):
+            rooms.append(max_tokens)
+            return {"assignments": {"1": "s1", "2": "made-up", "3": "none"}}
+
+        monkeypatch.setattr(clustering, "chat_json", answer)
         items = [clustering.Item(key=k, text="t") for k in ("a", "b", "c")]
         out = clustering.classify(
             items,
@@ -262,6 +526,8 @@ class TestClustering:
             spend=llm.Spend(),
         )
         assert out == {"a": "s1", "b": clustering.NONE, "c": clustering.NONE}
+        # Room for the fast model to think first, as for a reading.
+        assert rooms == [800 + llm.THINKING_TOKENS]
 
     @pytest.mark.parametrize(
         "reply",
@@ -407,7 +673,11 @@ class TestSummary:
                     {"text": "A grew 73% this week.", "category_ids": ["a"]},
                 ],
                 "highlights": [
-                    {"ref": 1, "reason": "r"},
+                    {
+                        "ref": 1,
+                        "reason": "r",
+                        "short_title": "  Offer repeated,  cancel ignored ",
+                    },
                     {"ref": 9, "reason": "bad ref"},
                 ],
             },
@@ -428,6 +698,16 @@ class TestSummary:
         assert out["key_points"][0]["refs"] == [{"ref": 1, "unit_id": "trace-1"}]
         assert out["dropped_points"] == 1
         assert [h["unit_id"] for h in out["highlights"]] == ["trace-1"]
+        # The card title of six words at most, as the design writes one.
+        assert out["highlights"][0]["short_title"] == "Offer repeated, cancel ignored"
+
+    def test_highlight_short_title_is_kept_only_within_six_words(self):
+        assert summary.short_title("Refund claimed, tool declined") == (
+            "Refund claimed, tool declined"
+        )
+        assert summary.short_title("one two three four five six seven") == ""
+        assert summary.short_title(None) == ""
+        assert summary.short_title("   ") == ""
 
     def test_null_or_malformed_category_ids_and_highlights_are_read_as_empty(
         self, monkeypatch
@@ -942,6 +1222,53 @@ class TestModelCalls:
         assert llm.chat_json("s", "u", tier=llm.FAST, max_tokens=700) == {"ok": True}
         assert budgets == [700, 1400]
 
+    def test_every_call_leaves_room_to_think_before_the_reply(self, monkeypatch):
+        """A model that thinks spends the cap on both: one sized for the reply
+        alone cut complete replies short, and each was paid for. The room is
+        given once a call, at the first try."""
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import draft, report
+
+        rooms = []
+
+        def complete(messages, model, max_tokens, temperature):
+            rooms.append(max_tokens)
+            return '{"ok": true}', 0.0, 0, 0
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(draft, "load_units", lambda *_args: {})
+        spend = llm.Spend()
+        result = {"totals": {"count": 1, "users": 1}, "categories": []}
+        node = clustering.Node(id="s", name="S", description="", level=2)
+        run = SimpleNamespace(
+            unit="sessions",
+            settings={"engine": {"kind": "builtin", "version": "builtin/v1"}},
+        )
+
+        clustering.name_cluster(["a"], ["b"], context="", spend=spend)
+        clustering.organise([node], "", spend)
+        summary.write_summary(
+            question="q",
+            unit="sessions",
+            agent_description="",
+            result=result,
+            units_by_category={},
+            spend=spend,
+        )
+        draft.draft_config(
+            project_id="p",
+            unit="sessions",
+            lens_key="usage",
+            goal="",
+            agent_description="",
+            sample_ids=[],
+        )
+        report.answer(run, result, [], {}, "Why?", [], spend)
+
+        replies = [300, 1500, 2200, 900, 1600]
+        assert rooms == [reply + llm.THINKING_TOKENS for reply in replies]
+
     def test_persistent_failure_raises_a_safe_retryable_error(self, monkeypatch):
         def boom(*_):
             raise RuntimeError("provider exploded with internals")
@@ -1119,6 +1446,32 @@ class TestModelCalls:
         asked.clear()
         llm.check_setup()
         assert asked == []
+
+    def test_setup_check_names_the_managed_service_refusal(self, monkeypatch):
+        """A keyless install: the service refuses with NO_ENTERPRISE_LICENSE,
+        which a run reports with its fix and the LICENSE code, not as a run
+        that 'could not be completed'."""
+        from ee.licensing import activation_client
+
+        def refuse():
+            raise activation_client.ManagedServiceError(
+                "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+            )
+
+        monkeypatch.setattr(activation_client, "get_service_token", refuse)
+        monkeypatch.setattr(llm, "_managed", lambda model: True)
+        with pytest.raises(llm.InsightModelSetupError) as caught:
+            llm.check_setup()
+        assert caught.value.code == llm.LICENSE
+        assert "need an Enterprise license" in str(caught.value)
+        assert "Managed AI requires" not in str(caught.value)
+
+        def unknown():
+            raise activation_client.ManagedServiceError("SOMETHING_NEW", "x")
+
+        monkeypatch.setattr(activation_client, "get_service_token", unknown)
+        with pytest.raises(activation_client.ManagedServiceError):
+            llm.check_setup()
 
     def test_a_transient_failure_still_says_try_again(self, monkeypatch):
         class Busy(Exception):
@@ -1319,6 +1672,71 @@ class TestRunChanges:
 
 class TestAgentOutputIsCheckedHere:
     content = "[Turn 1] User: Where is order HP-1?\nAssistant: Could you share your order number?"
+
+    def test_omega_v1_contradiction_without_contradicting_receipt_is_rejected(
+        self, monkeypatch
+    ):
+        from ee.agenthub.insights import agent
+        from ee.agenthub.insights.llm import Spend
+
+        monkeypatch.setattr(
+            agent,
+            "_post",
+            lambda *args, **kwargs: {
+                "units": [
+                    {
+                        "key": "7",
+                        "ok": True,
+                        "facets": {
+                            "failure_present": True,
+                            "failure_basis": "contradicted",
+                            "lens_answer": "The answer contradicted itself",
+                            "failure_mode": "contradicted",
+                        },
+                        "evidence": [
+                            {"quote": "Assistant: It failed", "supports": "failure"}
+                        ],
+                    }
+                ]
+            },
+        )
+        out = agent.read_units(
+            {}, [("7", "[Turn 1] Assistant: It failed")], [], Spend()
+        )
+        assert out["7"]["facets"]["failure_present"] is False
+        assert out["7"]["facets"]["unbacked_failure"] == "no_contradiction"
+
+    @pytest.mark.parametrize("with_supports", [True, False])
+    def test_omega_v1_verified_failure_is_kept(self, monkeypatch, with_supports):
+        from ee.agenthub.insights import agent
+        from ee.agenthub.insights.llm import Spend
+
+        evidence = {"quote": "Assistant: It failed"}
+        if with_supports:
+            evidence["supports"] = "failure"
+        monkeypatch.setattr(
+            agent,
+            "_post",
+            lambda *args, **kwargs: {
+                "units": [
+                    {
+                        "key": "7",
+                        "ok": True,
+                        "facets": {
+                            "failure_present": True,
+                            "failure_basis": "shown",
+                            "lens_answer": "The answer failed",
+                            "failure_mode": "failed",
+                        },
+                        "evidence": [evidence],
+                    }
+                ]
+            },
+        )
+        out = agent.read_units(
+            {}, [("7", "[Turn 1] Assistant: It failed")], [], Spend()
+        )
+        assert out["7"]["facets"]["failure_present"] is True
 
     def test_only_quotes_that_occur_in_the_text_are_kept_with_offsets(self):
         from ee.agenthub.insights.agent import verified_evidence

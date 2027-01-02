@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: data
+version: 1.0.0
+name: Exchange Atlas data
+description: 'Dated copies of ESMA''s MiCA crypto register: look up firms, plus exchange fee and licence tables.'
+vendor:
+  name: Exchange Atlas data
+  domains:
+  - exchangeatlas.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://exchangeatlas.io/developers/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://exchangeatlas.io/developers/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

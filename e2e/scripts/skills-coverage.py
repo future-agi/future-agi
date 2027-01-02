@@ -97,17 +97,22 @@ ERROR_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:Error|Exception)\b")
 # The first line of a Playwright locator/expect failure names the action and the
 # locator from the (public) spec; expected/received values follow on later lines.
 PLAYWRIGHT_LINE = re.compile(r"^(?:[A-Za-z]*Error: )?(?:locator\.|page\.|expect\(|Timed out \d+ms waiting for expect)")
-# A driver's fixed assertion code (e.g. j5_public_api_503): lowercase words joined by
-# underscores, each short. Credentials (hex/base64 runs) have no such word structure.
-ASSERTION_CODE = re.compile(r"^(?:AssertionError(?: \[ERR_ASSERTION\])?: )?([a-z][a-z0-9]{0,19}(?:_[a-z0-9]{1,20}){1,7})$")
+# Only fixed driver codes and one bounded reason are public. A probe can
+# otherwise include the entire command line, stderr or a private path.
+CODE = r"[a-z][a-z0-9]{0,19}(?:_[a-z0-9]{1,20}){1,7}"
+ASSERTION_CODE = re.compile(
+    rf"(?:(?:AssertionError(?: \[ERR_ASSERTION\])?|Error): )?({CODE}(?::(?:{CODE}|timeout))?)"
+)
+CREDENTIAL = re.compile(r"(?:^|[:_])(?:sk|pk|fi|gh[pousr]|github_pat|xox[baprs])_|[a-f0-9]{8}|eyj[a-z0-9_]{8,}")
 TOKENISH = re.compile(r"[A-Za-z0-9_\-]{24,}|eyJ[A-Za-z0-9_\-.]+|(?:sk|pk|fi)[-_][A-Za-z0-9_\-]{8,}")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def safe_detail(message):
-    first = ANSI.sub("", str(message)).strip().splitlines()[0] if str(message).strip() else ""
-    code = ASSERTION_CODE.match(first)
-    if code:
+    lines = ANSI.sub("", str(message)).strip().splitlines()
+    first = lines[0] if lines else ""
+    code = ASSERTION_CODE.fullmatch(first)
+    if code and len(code[1]) <= 200 and not CREDENTIAL.search(code[1]):
         return code[1]
     if not PLAYWRIGHT_LINE.match(first):
         return ""
@@ -148,8 +153,8 @@ def observations(report):
 def failure_summary(report):
     """Allowlisted outcome of every Skills test: identity, status, error type and location.
 
-    Error messages, stdout/stderr and attachments can carry request details, so
-    only the error's class name and its spec file:line are emitted.
+    Include only safe_detail from the message. Runner locations can refer to
+    transformed modules, so also name the source assertion for native failures.
     """
     lines = []
     for spec in specs(report.get("suites", [])):
@@ -162,11 +167,13 @@ def failure_summary(report):
                 loc = error.get("location") or {}
                 if loc.get("file"):
                     where = f"{Path(loc['file']).name}:{loc.get('line', '?')}"
-                found = ERROR_NAME.search(str(error.get("message", ""))[:120])
+                found = ERROR_NAME.search(ANSI.sub("", str(error.get("message", "")))[:120])
                 kind = found[0] if found else "Error"
                 detail = safe_detail(error.get("message", ""))
                 if detail:
                     kind = f"{kind} [{detail}]"
+                    if where.startswith("j5.mjs:") and detail.startswith("load_check_failed:"):
+                        where = f"assertNativeCapture (runner {where})"
                 break
             lines.append(f"{identity(spec)} | {status} | {last.get('status', 'not run')} | {kind} {where}".rstrip())
     for error in report.get("errors", []):
@@ -176,8 +183,9 @@ def failure_summary(report):
 
 
 # These cases run in skills-e2e-journeys.yml, one ephemeral runner per case:
-# the GitHub-hosted ubuntu-24.04 runner by default, or Blacksmith when the
-# repository variable SKILLS_JOURNEY_RUNNER is 'blacksmith'. Exactly these two
+# the GitHub-hosted ubuntu-24.04 runner by default, or Blacksmith when
+# SKILLS_JOURNEY_RUNNER is 'blacksmith' and allow_blacksmith is true (never on
+# a fork or unresolvable merge group). Exactly these two (environment, runner)
 # (environment, runner) identities are accepted, as pairs. Their reporter
 # checks the exact Playwright test, expected status and single attempt before
 # emitting its allowlisted result.

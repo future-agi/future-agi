@@ -1,7 +1,15 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useTheme } from "@mui/material/styles";
-import { Box, Button, ButtonBase, Stack, Typography, Tab } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Collapse,
+  Stack,
+  Typography,
+  Tab,
+} from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -70,6 +78,8 @@ export default function CapabilityGraph({
   // The graph is one more view of the same tools, so it stays folded until
   // asked for.
   const [open, setOpen] = useState(defaultOpen);
+  // The card stays built until its close animation ends, and isn't built while folded.
+  const [cardBuilt, setCardBuilt] = useState(defaultOpen);
   const contract = contractFor(env);
 
   // Non-backed fallback: personas derived from scenario personas (deduped).
@@ -138,311 +148,325 @@ export default function CapabilityGraph({
 
   if (!branches.length) return null;
 
-  if (!open) {
-    return (
-      <ButtonBase
-        onClick={() => setOpen(true)}
-        aria-expanded={false}
+  const folded = (
+    <ButtonBase
+      onClick={() => {
+        setCardBuilt(true);
+        setOpen(true);
+      }}
+      aria-expanded={false}
+      sx={{
+        ...focusRing,
+        width: "100%",
+        justifyContent: "flex-start",
+        gap: 1,
+        px: 2,
+        py: 1.25,
+        borderRadius: 1,
+        border: "1px solid",
+        borderColor: "divider",
+        "&:hover": { bgcolor: "action.hover" },
+      }}
+    >
+      <Iconify
+        icon="solar:graph-new-linear"
+        width={14}
+        sx={{ color: "text.tertiary" }}
+      />
+      <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+        Capability graph
+      </Typography>
+      <Typography
         sx={{
-          ...focusRing,
-          width: "100%",
-          justifyContent: "flex-start",
-          gap: 1,
-          px: 2,
-          py: 1.25,
-          borderRadius: 1,
-          border: "1px solid",
-          borderColor: "divider",
-          "&:hover": { bgcolor: "action.hover" },
+          typography: "s3",
+          color: "text.tertiary",
+          flex: 1,
+          textAlign: "left",
         }}
       >
-        <Iconify
-          icon="solar:graph-new-linear"
-          width={16}
-          sx={{ color: "text.tertiary" }}
-        />
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-          Capability graph
-        </Typography>
-        <Typography
-          sx={{
-            typography: "s3",
-            color: "text.tertiary",
-            flex: 1,
-            textAlign: "left",
-          }}
-        >
-          Tools, flows, personas and guardrails as one picture
-        </Typography>
-        <Iconify
-          icon="solar:alt-arrow-down-linear"
-          width={14}
-          sx={{ color: "text.tertiary" }}
-        />
-      </ButtonBase>
-    );
-  }
+        Tools, flows, personas and guardrails as one picture
+      </Typography>
+      <Iconify
+        icon="solar:alt-arrow-down-linear"
+        width={13}
+        sx={{ color: "text.tertiary" }}
+      />
+    </ButtonBase>
+  );
 
   return (
     <Box>
-      <SectionCard
-        roomy
-        title="Capability graph"
-        subtitle="Everything read from your agent, as one object rather than four lists"
-        action={
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{ flexShrink: 0 }}
-          >
-            <SegmentedTabs
-              value={focused || "all"}
-              onChange={(_, v) => setFocus(v === "all" ? null : v)}
-              variant="scrollable"
-              scrollButtons={false}
-            >
-              <Tab value="all" label="All" />
-              {branches.map((b) => (
-                <Tab key={b.id} value={b.id} label={b.label} />
-              ))}
-            </SegmentedTabs>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setOpen(false)}
-              startIcon={
-                <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+      <Collapse in={!open} unmountOnExit>
+        {folded}
+      </Collapse>
+      <Collapse in={open} onExited={() => setCardBuilt(false)}>
+        {cardBuilt && (
+          <>
+            <SectionCard
+              roomy
+              title="Capability graph"
+              subtitle="Everything read from your agent, as one object rather than four lists"
+              action={
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ flexShrink: 0 }}
+                >
+                  <SegmentedTabs
+                    value={focused || "all"}
+                    onChange={(_, v) => setFocus(v === "all" ? null : v)}
+                    variant="scrollable"
+                    scrollButtons={false}
+                  >
+                    <Tab value="all" label="All" />
+                    {branches.map((b) => (
+                      <Tab key={b.id} value={b.id} label={b.label} />
+                    ))}
+                  </SegmentedTabs>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setOpen(false)}
+                    startIcon={
+                      <Iconify icon="solar:alt-arrow-up-linear" width={13} />
+                    }
+                    sx={{ color: "text.primary", borderColor: "divider" }}
+                  >
+                    Hide
+                  </Button>
+                </Stack>
               }
-              sx={{ color: "text.primary", borderColor: "divider" }}
             >
-              Hide
-            </Button>
-          </Stack>
-        }
-      >
-        <Box sx={{ p: 2.5, overflowX: "auto" }}>
-          <svg
-            width={W}
-            height={H}
-            viewBox={`0 0 ${W} ${H}`}
-            style={{ maxWidth: "100%", height: "auto", display: "block" }}
-          >
-            {placed.map((b) => (
-              <path
-                key={`e-${b.id}`}
-                d={`M 150 ${agentY} C 200 ${agentY}, ${colX - 60} ${b.hubY}, ${colX - 10} ${b.hubY}`}
-                fill="none"
-                stroke={b.color}
-                strokeOpacity={0.5}
-                strokeWidth={1.5}
-              />
-            ))}
+              <Box sx={{ p: 2.5, overflowX: "auto" }}>
+                <svg
+                  width={W}
+                  height={H}
+                  viewBox={`0 0 ${W} ${H}`}
+                  style={{ maxWidth: "100%", height: "auto", display: "block" }}
+                >
+                  {placed.map((b) => (
+                    <path
+                      key={`e-${b.id}`}
+                      d={`M 150 ${agentY} C 200 ${agentY}, ${colX - 60} ${b.hubY}, ${colX - 10} ${b.hubY}`}
+                      fill="none"
+                      stroke={b.color}
+                      strokeOpacity={0.5}
+                      strokeWidth={1.5}
+                    />
+                  ))}
 
-            <rect
-              x={16}
-              y={agentY - 21}
-              width={134}
-              height={42}
-              rx={8}
-              fill={theme.palette.action.selected}
-              stroke={theme.palette.divider}
-              strokeWidth={1}
-            />
-            <text
-              x={83}
-              y={agentY - 3}
-              textAnchor="middle"
-              fill={strong}
-              fontSize={12}
-              fontWeight={medium}
-            >
-              {env.name.length > 18 ? `${env.name.slice(0, 17)}…` : env.name}
-            </text>
-            <text
-              x={83}
-              y={agentY + 12}
-              textAnchor="middle"
-              fill={dim}
-              fontSize={11}
-            >
-              read from your agent
-            </text>
-
-            {placed.map((b) => {
-              const leaves = b.items.slice(0, cap);
-              const hidden = b.items.slice(cap);
-              return (
-                <g key={b.id}>
                   <rect
-                    x={colX - 10}
-                    y={b.top}
-                    width={130}
-                    height={headH - 6}
-                    rx={6}
-                    fill={theme.palette.background.neutral}
-                    stroke={b.color}
-                    strokeOpacity={0.45}
+                    x={16}
+                    y={agentY - 21}
+                    width={134}
+                    height={42}
+                    rx={8}
+                    fill={theme.palette.action.selected}
+                    stroke={theme.palette.divider}
                     strokeWidth={1}
                   />
                   <text
-                    x={colX + 2}
-                    y={b.top + 18}
-                    fill={b.color}
+                    x={83}
+                    y={agentY - 3}
+                    textAnchor="middle"
+                    fill={strong}
                     fontSize={11}
                     fontWeight={medium}
                   >
-                    {b.label}
+                    {env.name.length > 18
+                      ? `${env.name.slice(0, 17)}…`
+                      : env.name}
                   </text>
                   <text
-                    x={colX + 112}
-                    y={b.top + 18}
-                    textAnchor="end"
-                    fill={b.color}
-                    fontSize={11}
-                    fontWeight={medium}
+                    x={83}
+                    y={agentY + 12}
+                    textAnchor="middle"
+                    fill={dim}
+                    fontSize={10}
                   >
-                    {b.items.length}
+                    read from your agent
                   </text>
 
-                  {leaves.map((item, j) => {
-                    const y = b.top + headH + j * rowH + 8;
+                  {placed.map((b) => {
+                    const leaves = b.items.slice(0, cap);
+                    const hidden = b.items.slice(cap);
                     return (
-                      <g key={item}>
-                        <path
-                          d={`M ${colX + 120} ${b.hubY} C ${colX + 160} ${b.hubY}, ${leafX - 30} ${y}, ${leafX - 6} ${y}`}
-                          fill="none"
-                          stroke={line}
+                      <g key={b.id}>
+                        <rect
+                          x={colX - 10}
+                          y={b.top}
+                          width={130}
+                          height={headH - 6}
+                          rx={6}
+                          fill={theme.palette.background.neutral}
+                          stroke={b.color}
+                          strokeOpacity={0.45}
                           strokeWidth={1}
                         />
-                        <circle
-                          cx={leafX - 3}
-                          cy={y}
-                          r={2.5}
-                          fill={b.color}
-                          fillOpacity={0.8}
-                        />
                         <text
-                          x={leafX + 8}
-                          y={y + 4}
-                          fill={dim}
-                          fontSize={11}
-                          fontFamily={
-                            b.id === "tools"
-                              ? "ui-monospace, Menlo, monospace"
-                              : "inherit"
-                          }
+                          x={colX + 2}
+                          y={b.top + 18}
+                          fill={b.color}
+                          fontSize={10}
+                          fontWeight={medium}
                         >
-                          {item.length > 74 ? `${item.slice(0, 73)}…` : item}
-                          {item.length > 74 && <title>{item}</title>}
+                          {b.label}
                         </text>
+                        <text
+                          x={colX + 112}
+                          y={b.top + 18}
+                          textAnchor="end"
+                          fill={b.color}
+                          fontSize={10}
+                          fontWeight={medium}
+                        >
+                          {b.items.length}
+                        </text>
+
+                        {leaves.map((item, j) => {
+                          const y = b.top + headH + j * rowH + 8;
+                          return (
+                            <g key={item}>
+                              <path
+                                d={`M ${colX + 120} ${b.hubY} C ${colX + 160} ${b.hubY}, ${leafX - 30} ${y}, ${leafX - 6} ${y}`}
+                                fill="none"
+                                stroke={line}
+                                strokeWidth={1}
+                              />
+                              <circle
+                                cx={leafX - 3}
+                                cy={y}
+                                r={2.5}
+                                fill={b.color}
+                                fillOpacity={0.8}
+                              />
+                              <text
+                                x={leafX + 8}
+                                y={y + 4}
+                                fill={dim}
+                                fontSize={10}
+                                fontFamily={
+                                  b.id === "tools"
+                                    ? "ui-monospace, Menlo, monospace"
+                                    : "inherit"
+                                }
+                              >
+                                {item.length > 74
+                                  ? `${item.slice(0, 73)}…`
+                                  : item}
+                                {item.length > 74 && <title>{item}</title>}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {hidden.length > 0 && (
+                          <CustomTooltip
+                            show
+                            arrow
+                            size="small"
+                            placement="right"
+                            title={
+                              <Box
+                                sx={{
+                                  maxWidth: 320,
+                                  maxHeight: 280,
+                                  overflowY: "auto",
+                                }}
+                              >
+                                {hidden.map((item) => (
+                                  <Stack
+                                    key={item}
+                                    direction="row"
+                                    spacing={0.75}
+                                    sx={{ py: 0.125 }}
+                                  >
+                                    <Box
+                                      component="span"
+                                      sx={{
+                                        color: b.color,
+                                        flexShrink: 0,
+                                        lineHeight: 1.55,
+                                      }}
+                                    >
+                                      •
+                                    </Box>
+                                    <Typography
+                                      sx={{
+                                        typography: "s3",
+                                        fontFamily:
+                                          b.id === "tools"
+                                            ? "ui-monospace, Menlo, monospace"
+                                            : "inherit",
+                                      }}
+                                    >
+                                      {item}
+                                    </Typography>
+                                  </Stack>
+                                ))}
+                              </Box>
+                            }
+                          >
+                            <text
+                              x={leafX + 8}
+                              y={b.top + headH + leaves.length * rowH + 12}
+                              fill={b.color}
+                              fontSize={10}
+                              fontWeight={medium}
+                              style={{ cursor: "default" }}
+                            >
+                              + {hidden.length} more
+                            </text>
+                          </CustomTooltip>
+                        )}
                       </g>
                     );
                   })}
+                </svg>
+              </Box>
 
-                  {hidden.length > 0 && (
-                    <CustomTooltip
-                      show
-                      arrow
-                      size="small"
-                      placement="right"
-                      title={
-                        <Box
-                          sx={{
-                            maxWidth: 320,
-                            maxHeight: 280,
-                            overflowY: "auto",
-                          }}
-                        >
-                          {hidden.map((item) => (
-                            <Stack
-                              key={item}
-                              direction="row"
-                              spacing={0.75}
-                              sx={{ py: 0.125 }}
-                            >
-                              <Box
-                                component="span"
-                                sx={{
-                                  color: b.color,
-                                  flexShrink: 0,
-                                  lineHeight: 1.55,
-                                }}
-                              >
-                                •
-                              </Box>
-                              <Typography
-                                sx={{
-                                  typography: "s3",
-                                  fontFamily:
-                                    b.id === "tools"
-                                      ? "ui-monospace, Menlo, monospace"
-                                      : "inherit",
-                                }}
-                              >
-                                {item}
-                              </Typography>
-                            </Stack>
-                          ))}
-                        </Box>
-                      }
-                    >
-                      <text
-                        x={leafX + 8}
-                        y={b.top + headH + leaves.length * rowH + 12}
-                        fill={b.color}
-                        fontSize={11}
-                        fontWeight={medium}
-                        style={{ cursor: "default" }}
-                      >
-                        + {hidden.length} more
-                      </text>
-                    </CustomTooltip>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
-        </Box>
-
-        <Stack
-          direction="row"
-          spacing={1.25}
-          alignItems="center"
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderTop: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Iconify
-            icon="solar:info-circle-linear"
-            width={15}
-            sx={{ color: "text.subtitle", flexShrink: 0 }}
-          />
-          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            Tools and guardrails are read from the source. Flows are derived
-            from them. Personas are the callers the agent serves.
-          </Typography>
-        </Stack>
-      </SectionCard>
-      <ButtonBase
-        onClick={() => setOpen(false)}
-        aria-expanded
-        sx={{
-          ...focusRing,
-          mt: 0.75,
-          px: 0.5,
-          typography: "s3",
-          fontWeight: "fontWeightMedium",
-          color: "text.secondary",
-          borderRadius: 0.5,
-          "&:hover": { color: "text.primary" },
-        }}
-      >
-        Hide capability graph
-      </ButtonBase>
+              <Stack
+                direction="row"
+                spacing={1.25}
+                alignItems="center"
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Iconify
+                  icon="solar:info-circle-linear"
+                  width={14}
+                  sx={{ color: "text.subtitle", flexShrink: 0 }}
+                />
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  Tools and guardrails are read from the source. Flows are
+                  derived from them. Personas are the callers the agent serves.
+                </Typography>
+              </Stack>
+            </SectionCard>
+            <ButtonBase
+              onClick={() => setOpen(false)}
+              aria-expanded
+              sx={{
+                ...focusRing,
+                mt: 0.75,
+                px: 0.5,
+                typography: "s3",
+                fontWeight: "fontWeightMedium",
+                color: "text.secondary",
+                borderRadius: 0.5,
+                "&:hover": { color: "text.primary" },
+              }}
+            >
+              Hide capability graph
+            </ButtonBase>
+          </>
+        )}
+      </Collapse>
     </Box>
   );
 }

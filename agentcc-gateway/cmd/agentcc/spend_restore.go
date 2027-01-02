@@ -9,6 +9,12 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
+// loadSpendSummary performs a bounded-retry control-plane spend fetch.
+// Production startup restoration runs through spendSeeder (main.go), which
+// keeps blocking org budgets fail-closed (503 budget_state_unavailable) via
+// budget.Plugin.RequireSpendSeed until the initial summary succeeds while
+// keeping /readyz at 200 with a visible "budgets" hold status so non-budgeted
+// traffic continues serving.
 func loadSpendSummary(url, token, period string) *tenant.SpendSummary {
 	backoff := 2 * time.Second
 	const maxAttempts = 5

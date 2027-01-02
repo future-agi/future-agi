@@ -1,8 +1,13 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { takesArrowStep } from "src/utils/arrowStep";
+
+const VIEWER_SHARE_LOCK = "You don't have permission to share calls.";
 
 const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
@@ -18,7 +23,7 @@ const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -45,7 +50,7 @@ const NavButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={20} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={18} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -70,21 +75,20 @@ const VoiceDrawerHeader = ({
   onOpenNewTab,
   onDownload,
   onShare,
+  canShare,
   idLabel = "Call ID",
   copyTooltip = "Copy Call ID",
   copyToastMessage = "Call ID copied",
   leading = null,
 }) => {
+  const { canEdit } = useSimulationAccess();
+  const shareAllowed = canShare ?? canEdit;
   // Keyboard: ArrowUp = previous call, ArrowDown = next call.
   // Arrows (not j/k) because TranscriptView owns j/k for turn-level nav inside a call.
+  const headerRef = useRef(null);
   const handleKeyDown = useCallback(
     (e) => {
-      if (
-        e.target.tagName === "INPUT" ||
-        e.target.tagName === "TEXTAREA" ||
-        e.target.isContentEditable
-      )
-        return;
+      if (!takesArrowStep(e, headerRef.current)) return;
 
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
@@ -114,6 +118,7 @@ const VoiceDrawerHeader = ({
 
   return (
     <Stack
+      ref={headerRef}
       direction="row"
       alignItems="center"
       justifyContent="space-between"
@@ -144,7 +149,7 @@ const VoiceDrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -155,7 +160,7 @@ const VoiceDrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               whiteSpace: "nowrap",
               minWidth: 0,
@@ -171,7 +176,7 @@ const VoiceDrawerHeader = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -222,20 +227,40 @@ const VoiceDrawerHeader = ({
               onClick={onDownload}
             />
           )}
-          {onShare && (
-            <HeaderButton
-              icon="solar:share-linear"
-              tooltip="Share call"
-              onClick={onShare}
-            />
-          )}
+          {onShare &&
+            (shareAllowed ? (
+              <HeaderButton
+                icon="solar:share-linear"
+                tooltip="Share call"
+                onClick={onShare}
+              />
+            ) : (
+              <ViewerLock locked title={VIEWER_SHARE_LOCK}>
+                <IconButton
+                  size="small"
+                  disabled
+                  aria-label="Share call"
+                  sx={{
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "background.paper",
+                  }}
+                >
+                  <Iconify
+                    icon="solar:share-linear"
+                    width={14}
+                    sx={{ color: "text.disabled" }}
+                  />
+                </IconButton>
+              </ViewerLock>
+            ))}
         </Stack>
 
         <Tooltip title="Close (Esc)" arrow placement="bottom">
           <IconButton size="small" onClick={onClose} aria-label="Close">
             <Iconify
               icon="solar:close-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.primary" }}
             />
           </IconButton>
@@ -257,6 +282,7 @@ VoiceDrawerHeader.propTypes = {
   onOpenNewTab: PropTypes.func,
   onDownload: PropTypes.func,
   onShare: PropTypes.func,
+  canShare: PropTypes.bool,
   idLabel: PropTypes.string,
   copyTooltip: PropTypes.string,
   copyToastMessage: PropTypes.string,

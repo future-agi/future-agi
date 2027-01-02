@@ -1551,7 +1551,11 @@ describe("RunTraceTable", () => {
         };
       });
     };
-    const VOICE_ONLY = ["AI interruptions", "Stop latency"];
+    const VOICE_ONLY = [
+      "AI interruptions",
+      "Stop latency",
+      "Background noise",
+    ];
     const headers = () =>
       VOICE_ONLY.map((name) => screen.queryByRole("columnheader", { name }));
     const pickerItems = async (user) => {
@@ -1722,6 +1726,36 @@ describe("RunTraceTable", () => {
     expect(onLoadErrorChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("asks for the calls again from Try again and shows it is retrying until the answer", async () => {
+    const user = userEvent.setup();
+    let answer;
+    const refetch = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    useRunCalls.mockReturnValue({
+      tasks: [],
+      columns: [],
+      groups: [],
+      facets: {},
+      count: 0,
+      totalPages: 1,
+      isLoading: false,
+      error: new Error("Not found"),
+      refetch,
+    });
+    renderTable();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+
+    await act(async () => answer());
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
   it("adds no column menu without eval actions", () => {
     renderTable();
     expect(
@@ -1757,5 +1791,52 @@ describe("RunTraceTable", () => {
     expect(onRerun).toHaveBeenCalledWith([{ id: "eval-1" }]);
     await user.click(screen.getByRole("button", { name: "menu edit" }));
     expect(onEdit).toHaveBeenCalledWith({ id: "eval-1" });
+  });
+
+  it("preserves run-wide scenario result chip counts across pages under finishedOnly by subtracting dropped rows", () => {
+    useRunCalls.mockReturnValue({
+      tasks: [
+        { ...TASKS[0], id: "c1", status: "passed", scenarioResult: "passed" },
+        { ...TASKS[1], id: "c2", status: "failed", scenarioResult: "failed" },
+        { ...TASKS[2], id: "c3", status: "cancelled", scenarioResult: "not_scored" },
+      ],
+      columns: COLUMNS,
+      groups: [],
+      facets: {},
+      count: 83,
+      totalPages: 2,
+      statusCounts: { passed: 60, failed: 12, inconclusive: 11 },
+      scenarioStatusCounts: {
+        passed: 60,
+        failed: 12,
+        flaky: 3,
+        not_scored: 8,
+        running: 5,
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    renderTable({
+      finishedOnly: true,
+      liveTrials: [
+        { call_execution_id: "c1", state: "done" },
+        { call_execution_id: "c2", state: "done" },
+        { call_execution_id: "c3", state: "interrupted" },
+      ],
+    });
+
+    expect(screen.getByRole("button", { name: "Passed" })).toHaveTextContent(
+      "60",
+    );
+    expect(screen.getByRole("button", { name: "Failed" })).toHaveTextContent(
+      "12",
+    );
+    expect(screen.getByRole("button", { name: "Flaky" })).toHaveTextContent(
+      "3",
+    );
+    expect(
+      screen.getByRole("button", { name: "Not scored" }),
+    ).toHaveTextContent("7");
   });
 });

@@ -26,8 +26,8 @@ const DeleteAction = ({
       <SvgColor
         src="/assets/icons/ic_delete.svg"
         sx={{
-          width: "20px",
-          height: "20px",
+          width: "18px",
+          height: "18px",
           color: isDisabled ? "text.disabled" : "text.primary",
         }}
       />

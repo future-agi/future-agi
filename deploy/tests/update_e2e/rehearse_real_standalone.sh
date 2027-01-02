@@ -26,7 +26,8 @@
 #   5. git checkout TO_VERSION, re-overlay, ./bin/install --no-up -y (must not
 #      restart anything), check (update available, verified), a tampered
 #      manifest (refused), apply --dry-run (changes nothing), apply; then the
-#      backup, the receipt, the .env diff (FUTURE_AGI_VERSION only), the
+#      backup, the receipt, the .env diff (FUTURE_AGI_VERSION, the secrets
+#      and binds the update must fill in, and nothing else), the
 #      running image digest (= the signed one), /health/, the UI, the same
 #      account signing in, and check/apply reporting "up to date"; then a
 #      later ./bin/install -y of the pinned install, which must start nothing
@@ -87,6 +88,10 @@
 #                        the installer and bin/update wait longer for the
 #                        first migrations on a slow host (300-7200; default:
 #                        unset, the installer's own default)
+#   REHEARSAL_MEMBERS=1  after the install, add members to the organization
+#                        (some write, some never sign in, some are removed);
+#                        after the update, check what each can do
+#                        (member_access.py; FROM_VERSION v1.58.0 or later)
 #   KEEP_STACK=1        skip step 9 (inspect the stack; then run the
 #                        --cleanup-only command it prints, same settings)
 #   REHEARSAL_COMPOSE    a docker-compose binary (say Compose v2.24.0, the
@@ -329,6 +334,13 @@ app_container() {
   docker ps -q --no-trunc --filter "label=com.docker.compose.project=$PROJECT" \
     --filter "label=com.docker.compose.service=app" | head -n 1
 }
+# The bind lines the next bin/update run must write (standalone_rehearsal_env.sh),
+# from the app as it runs now and TO_VERSION's Compose model.
+next_binds() {
+  local bindings
+  bindings=$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$(app_container)") || return 1
+  wide_binds_to_keep "$CHECKOUT" "$TO_VERSION" "$bindings" "${DC[@]}"
+}
 # The app container's image: "id|version label|repo digests|Config.Image".
 app_image_facts() {
   local cid image
@@ -393,6 +405,18 @@ expect_running() { # step, label, version, digest
 
 source "$SCRIPT_DIR/standalone_digest.sh" || exit 2
 
+member_checks() { # step, log, member_access.py arguments...: one result per line it prints
+  local step=$1 log=$2 rc status label
+  shift 2
+  MEMBERS_OWNER_EMAIL="$ADMIN_EMAIL" MEMBERS_OWNER_PASSWORD="$ADMIN_PASSWORD" \
+    python3 "$SCRIPT_DIR/member_access.py" "$@" >"$RUN_DIR/$log" 2>&1 </dev/null
+  rc=$?
+  while IFS=$'\t' read -r status label; do
+    case "$status" in PASS | FAIL | INFO) record "$status" "$step" "members: $label" "$log" ;; esac
+  done <"$RUN_DIR/$log"
+  check "$step" "members: member_access.py $1 exits 0" "exit $rc ($log)" test "$rc" = 0
+}
+
 # Copy bin/update and deploy/update/ into DEST when its release lacks them.
 overlay_updater() {
   local dest=$1
@@ -403,6 +427,13 @@ overlay_updater() {
   install -m 0755 "$UPDATER_SRC/bin/update" "$dest/bin/update" || return 1
   rm -rf "$dest/deploy/update" && mkdir -p "$dest/deploy/update" || return 1
   (cd "$UPDATER_SRC/deploy/update" && tar --exclude='__pycache__' -cf - .) | (cd "$dest/deploy/update" && tar -xf -)
+}
+# Take the copy out again: a release that ships these paths cannot be checked
+# out over untracked files of the same names.
+remove_overlay() {
+  local dest=$1
+  [[ -z "$(git -C "$dest" ls-files -- bin/update)" ]] || return 0
+  rm -rf "$dest/bin/update" "$dest/deploy/update"
 }
 # Copy the updater under test from SRC into DEST once; its Python must parse.
 snapshot_updater() {
@@ -562,7 +593,7 @@ finish() {
     cat "$RUN_DIR/summary.txt" >&2
     log "Logs: $RUN_DIR"
   fi
-  rmdir "$BASE/.lock" 2>/dev/null
+  rm -f "$BASE/.lock" 2>/dev/null
   if ((FAILS > 0)); then exit 1; fi
   exit "$code"
 }
@@ -575,7 +606,7 @@ esac
 [[ "$BASE" == /* ]] || { echo "REHEARSAL_BASE must be absolute" >&2; exit 2; }
 mkdir -p "$RUN_DIR" "$SECRETS" "$KEYS" "$BACKUPS" || exit 2
 chmod 700 "$SECRETS" "$KEYS" "$BACKUPS"
-if ! mkdir "$BASE/.lock" 2>/dev/null; then
+if ! (set -C; : >"$BASE/.lock") 2>/dev/null; then
   echo "another rehearsal holds $BASE/.lock (remove it if none runs)" >&2
   exit 2
 fi
@@ -636,17 +667,27 @@ check 1 "checkout at $FROM_VERSION with bin/update" "$(git -C "$CHECKOUT" descri
 # (step 4) and the rollback (step 7) name them, as listed text and as the
 # shell words of the `git checkout` commands they print.
 DEPLOYMENT_ENTRIES=()
-DRIFT_LISTED=""
+CHECK_LISTED="" # as check names them: all of them, sorted
+DRIFT_LISTED="" # as rollback names them: without those FROM_VERSION does not have
 DRIFT_WORDS=""
+FROM_ENTRIES=()
 while IFS= read -r entry; do
   DEPLOYMENT_ENTRIES+=("$entry")
+  in_from=0
+  if git -C "$CHECKOUT" cat-file -e "$FROM_VERSION:$entry" 2>/dev/null; then
+    in_from=1
+    FROM_ENTRIES+=("$entry")
+  fi
   git -C "$CHECKOUT" diff --quiet "$FROM_VERSION" "$TO_VERSION" -- "$entry" && continue
+  CHECK_LISTED+="$entry"$'\n'
+  ((in_from)) || continue
   DRIFT_LISTED+="${DRIFT_LISTED:+, }$entry"
   DRIFT_WORDS+="${DRIFT_WORDS:+ }$(py_quote "$entry")"
 done < <(deployment_entries)
 ((${#DEPLOYMENT_ENTRIES[@]} > 0)) || die "$CHECKOUT/deploy/update/deployment-files.txt lists no files"
+CHECK_LISTED=$(printf '%s' "$CHECK_LISTED" | LC_ALL=C sort | paste -sd, - | sed 's/,/, /g')
 [[ -n "$DRIFT_WORDS" ]] || die "steps 4 and 7 need releases with different deployment files"
-check 1 "$FROM_VERSION and $TO_VERSION differ in deployment files" "${DRIFT_LISTED:-none}" test -n "$DRIFT_LISTED"
+check 1 "$FROM_VERSION and $TO_VERSION differ in deployment files" "${CHECK_LISTED:-none}" test -n "$CHECK_LISTED"
 # Commands printed for a shell outside the checkout start with this.
 CD_CHECKOUT="cd $(py_quote "$(cd "$CHECKOUT" && pwd -P)") && "
 
@@ -682,6 +723,8 @@ if [[ "$MODE" == full ]]; then
   account_checks 2 "after install"
   FINGERPRINT_INSTALL="$FINGERPRINT"
   expect_running 2 "after install" "$FROM_VERSION" ""
+  [[ "${REHEARSAL_MEMBERS:-0}" != 1 ]] ||
+    member_checks 2 22-members-seed.log seed "$SECRETS/members-$STAMP.json" "http://localhost:$API_PORT"
   FROM_DIGEST=$(app_image_facts | cut -d'|' -f3 | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1)
   record INFO 2 "$FROM_VERSION repo digest on this host" "${FROM_DIGEST:-none}"
   project_containers >"$RUN_DIR/21-containers-after-install.txt"
@@ -738,7 +781,7 @@ log "Step 4: check and apply at $FROM_VERSION (deployment drift)"
 run 40-check-drift.log ./bin/update check
 check 4 "check exits 3 at $FROM_VERSION" "exit $RC" test "$RC" = 3
 check 4 "check names the deployment drift" "40-check-drift.log" contains 40-check-drift.log "deployment files differ from $TO_VERSION"
-check 4 "check names the drifted files" "$DRIFT_LISTED" contains 40-check-drift.log "differ from $TO_VERSION's ($DRIFT_LISTED)"
+check 4 "check names the drifted files" "$CHECK_LISTED" contains 40-check-drift.log "differ from $TO_VERSION's ($CHECK_LISTED)"
 check 4 "check tells the user to git checkout $TO_VERSION" "40-check-drift.log" contains 40-check-drift.log "git checkout $TO_VERSION"
 check 4 "check reports the signature verified" "40-check-drift.log" contains 40-check-drift.log "Signature     verified (public key"
 record INFO 4 "check duration" "${ELAPSED}s"
@@ -753,6 +796,7 @@ check 4 ".env still selects $FROM_VERSION" "" test "$(env_get "$CHECKOUT/.env" F
 log "Step 5: git checkout $TO_VERSION, bin/install --no-up, check, apply"
 cp -p "$CHECKOUT/.env" "$RUN_DIR/env.before-checkout"
 project_containers >"$RUN_DIR/50-containers-before-noup.txt"
+remove_overlay "$CHECKOUT" || die "cannot remove the overlay"
 (cd "$CHECKOUT" && git checkout --quiet "$TO_VERSION") >"$RUN_DIR/50-git-checkout.log" 2>&1
 check 5 "git checkout $TO_VERSION over the overlay" "50-git-checkout.log" test "$(git -C "$CHECKOUT" describe --tags)" = "$TO_VERSION"
 overlay_updater "$CHECKOUT" || die "re-overlay failed"
@@ -805,6 +849,7 @@ project_containers >"$RUN_DIR/55-containers-before-apply.txt"
 backups_before=$(find "$BACKUPS" -type f | wc -l | tr -d ' ')
 touch "$RUN_DIR/55-marker"
 sleep 1
+binds=$(next_binds) || die "cannot read the app's port bindings before the apply"
 require_standalone_telemetry "$TO_VERSION"
 run 55-apply.log ./bin/update apply
 check 5 "apply exits 0" "exit $RC (55-apply.log)" test "$RC" = 0
@@ -821,14 +866,20 @@ receipt_leaks "$CHECKOUT/.env" "${receipt:-/nonexistent}" >"$RUN_DIR/55-receipt-
 leak_rc=$?
 check 5 "the receipt holds no .env secret" "$(cat "$RUN_DIR/55-receipt-secrets.txt")" test "$leak_rc" = 0
 env_changes "$RUN_DIR/env.before-apply" "$CHECKOUT/.env" >"$RUN_DIR/55-env-changes.txt"
-check 5 "apply changed only FUTURE_AGI_VERSION in .env" "$(tr '\n' ' ' <"$RUN_DIR/55-env-changes.txt")" \
-  test "$(cat "$RUN_DIR/55-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
+check_update_env "$RUN_DIR/env.before-apply" "$CHECKOUT/.env" "$FROM_VERSION" "$TO_VERSION" apply "$binds" \
+  >"$RUN_DIR/55-env-check.txt" 2>&1
+env_rc=$?
+check 5 "apply changed exactly the .env keys it must" "$(cat "$RUN_DIR/55-env-check.txt")" test "$env_rc" = 0
 check 5 ".env keeps mode 0600" "$(env_mode "$CHECKOUT/.env")" test "$(env_mode "$CHECKOUT/.env")" = 600
 expect_running 5 "after apply" "$TO_VERSION" "$SIGNED_DIGEST"
 kept_containers 5 55-containers-before-apply.txt 55-containers-after-apply.txt
 account_checks 5 "after apply"
 check 5 "the account's data survived (API key fingerprint)" "${FINGERPRINT_INSTALL:-?} vs ${FINGERPRINT:-?}" \
   test -n "$FINGERPRINT" -a "$FINGERPRINT" = "${FINGERPRINT_INSTALL:-}"
+[[ "${REHEARSAL_MEMBERS:-0}" != 1 ]] ||
+  member_checks 5 56-members-verify.log verify "$SECRETS/members-$STAMP.json" "http://localhost:$API_PORT" \
+    docker exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
+    -e NO_STARTUP_DB_MUTATIONS=false "$(app_container)" python manage.py
 run 56-check-up-to-date.log ./bin/update check
 check 5 "check after apply exits 0" "exit $RC" test "$RC" = 0
 check 5 "check after apply: up to date" "56-check-up-to-date.log" contains 56-check-up-to-date.log "up to date, nothing to do"
@@ -903,7 +954,7 @@ check 7 "the refusal prints the git checkout to run before updating again" "${ag
 paste_command 72-paste-restore.log "$BASE" "$restore_command"
 check 7 "the pasted restore command exits 0" "exit $RC (72-paste-restore.log)" test "$RC" = 0
 check 7 "the checkout has $FROM_VERSION's deployment files" "git diff $FROM_VERSION -- <deployment files>" \
-  git -C "$CHECKOUT" diff --quiet "$FROM_VERSION" -- "${DEPLOYMENT_ENTRIES[@]}"
+  git -C "$CHECKOUT" diff --quiet "$FROM_VERSION" -- "${FROM_ENTRIES[@]}"
 run 73-rollback-no-yes.log ./bin/update rollback
 check 7 "rollback without --yes exits 3" "exit $RC" test "$RC" = 3
 check 7 "rollback without --yes asks for --yes" "73-rollback-no-yes.log" contains 73-rollback-no-yes.log "rerun with --yes"
@@ -965,6 +1016,7 @@ if ((ROLLBACK_RC == 0)); then
   backups_before=$(count_backups)
   touch "$RUN_DIR/82-marker"
   sleep 1
+  binds=$(next_binds) || die "cannot read the app's port bindings before the stage"
   run 82-apply-stage.log ./bin/update apply --stage
   check 8 "apply --stage exits 0" "exit $RC (82-apply-stage.log)" test "$RC" = 0
   record INFO 8 "apply --stage duration" "${ELAPSED}s"
@@ -981,8 +1033,11 @@ if ((ROLLBACK_RC == 0)); then
   pulled=$(docker image inspect --format '{{.Id}}|{{json .RepoDigests}}' "$RELEASE_IMAGE" 2>&1)
   check 8 "the pulled $RELEASE_IMAGE has the signed digest" "$pulled" grep -qF "futureagi/standalone@$SIGNED_DIGEST" <<<"$pulled"
   env_changes "$RUN_DIR/env.before-stage" "$CHECKOUT/.env" >"$RUN_DIR/82-env-changes.txt"
-  check 8 "apply --stage changed only FUTURE_AGI_VERSION in .env" "$(tr '\n' ' ' <"$RUN_DIR/82-env-changes.txt")" \
-    test "$(cat "$RUN_DIR/82-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
+  # The rollback kept what the first apply filled in, so this is the version alone.
+  check_update_env "$RUN_DIR/env.before-stage" "$CHECKOUT/.env" "$FROM_VERSION" "$TO_VERSION" stage "$binds" \
+    >"$RUN_DIR/82-env-check.txt" 2>&1
+  env_rc=$?
+  check 8 "apply --stage changed exactly the .env keys it must" "$(cat "$RUN_DIR/82-env-check.txt")" test "$env_rc" = 0
   staged=$(newest_receipt 82-marker)
   [[ -n "$staged" ]] && cp "$staged" "$RUN_DIR/82-receipt.json"
   check 8 "a receipt with status staged" "${staged:-none}" receipt_is "${staged:-/nonexistent}" 'r["status"] == "staged"'

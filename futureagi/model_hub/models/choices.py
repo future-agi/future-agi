@@ -176,6 +176,7 @@ class ScoreSource(Enum):
     API = "api"
     AUTO = "auto"
     IMPORTED = "imported"
+    END_USER = "end_user"
 
     @classmethod
     def get_choices(cls):
@@ -294,6 +295,19 @@ class SourceChoices(Enum):
     @classmethod
     def get_choices(cls):
         return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+# Excluded column sources when listing or copying dataset columns for scenarios.
+EXCLUDED_SCENARIO_SOURCES: tuple[str, ...] = (
+    SourceChoices.EXPERIMENT.value,
+    SourceChoices.EXPERIMENT_EVALUATION.value,
+    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION.value,
+    SourceChoices.EVALUATION_TAGS.value,
+    SourceChoices.EVALUATION_REASON.value,
+    SourceChoices.OPTIMISATION_EVALUATION.value,
+    SourceChoices.OPTIMISATION_EVALUATION_TAGS.value,
+)
 
 
 class DatasetSourceChoices(Enum):
@@ -1386,6 +1400,7 @@ class LiteLlmModelProvider(Enum):
     LMNT = "lmnt"
     # Jev evaluator models (System One API); keys are used by ee.jev, not LiteLLM.
     TYPESAFE = "typesafe"
+    XAI = "xai"
     # VERTEX_AI_CHAT_MODELS = "vertex_ai-chat-models"
     # VERTEX_AI_CODE_CHAT_MODELS = "vertex_ai-code-chat-models"
 
@@ -1406,6 +1421,7 @@ class LiteLlmModelProvider(Enum):
 _PROVIDER_DISPLAY_NAMES = {
     LiteLlmModelProvider.TYPESAFE.value: "TypeSafe",
     LiteLlmModelProvider.OPENROUTER.value: "OpenRouter",
+    LiteLlmModelProvider.XAI.value: "xAI",
 }
 
 
@@ -1554,6 +1570,26 @@ class EvalTemplateType(Enum):
     LLM = "Llm"
     FUTUREAGI = "Futureagi"
     FUNCTION = "Function"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportJobStatus(Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+class AnnotationExportFormat(Enum):
+    JSON = "json"
+    CSV = "csv"
 
     @classmethod
     def get_choices(cls):

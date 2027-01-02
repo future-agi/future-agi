@@ -129,6 +129,12 @@ def _kind(sql: str) -> str:
     return "evidence"
 
 
+def _reads_tags(sql: str) -> bool:
+    """Whether ``sql`` reads the tags of the trace's own row, for the header of a
+    trace that exists only in the store. It takes no part in the evidence."""
+    return "argMax(tags, _version)" in sql
+
+
 class _Sent(NamedTuple):
     """One statement as the stand-ins of the trace store recorded it: the way
     it came (``route``: ``"analytics"``, the detail's analytics service, or
@@ -251,7 +257,7 @@ def _paths(document: Any, prefix: str = "") -> Iterator[str]:
             yield from _paths(value, f"{path}.")
 
 
-def _candidate(row: _Row) -> bool:
+def _candidate(row: _Row, *, provider_ids: bool = True) -> bool:
     """Whether a stored row is a candidate of the evidence read, as the
     stand-in of the trace store answers the candidate probe. Never narrower
     than the read's own test (``evidence_candidate_aliases``): an attribute
@@ -261,10 +267,12 @@ def _candidate(row: _Row) -> bool:
     ``raw_log`` attribute (``ev_c_s_raw``); or such a path of the metadata
     (``ev_c_m``) or of the resource attributes (``ev_c_r``)."""
     attributes, metadata, resources = row
-    tokens = (
-        *simulation_recordings._EXTRA_TOKENS,
-        *simulation_recordings._TEXT_TOKENS,
+    extra_tokens = (
+        simulation_recordings._EXTRA_TOKENS
+        if provider_ids
+        else simulation_recordings._EXTRA_TOKENS_WITHOUT_RAW_LOG
     )
+    tokens = (*extra_tokens, *simulation_recordings._TEXT_TOKENS)
     texts = [
         json.dumps(attributes, default=str),
         *(value for value in attributes.values() if isinstance(value, str)),
@@ -272,7 +280,7 @@ def _candidate(row: _Row) -> bool:
     return (
         any(_named(str(key)) for key in attributes)
         or any(token in text for text in texts for token in tokens)
-        or simulation_recordings._RAW_LOG_KEY in attributes
+        or (provider_ids and simulation_recordings._RAW_LOG_KEY in attributes)
         or any(_named(path) for path in _paths(metadata))
         or any(_named(path) for path in _paths(resources))
     )
@@ -302,6 +310,10 @@ _OVERFLOW_MODES = (
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
     ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
+    ("ev_set_overflow", "set_overflow_mode"),
+    ("ev_group_by_overflow", "group_by_overflow_mode"),
+    ("ev_result_overflow", "result_overflow_mode"),
+    ("ev_distinct_overflow", "distinct_overflow_mode"),
 )
 _OVERFLOW_COLUMNS = tuple(name for name, _ in _OVERFLOW_MODES)
 
@@ -321,9 +333,18 @@ _STOPPING_MODES = [
 _ROW_SETTINGS = (
     ("ev_final", "getSetting('final')"),
     ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
+    ("ev_limit", "getSetting('limit')"),
+    ("ev_offset", "getSetting('offset')"),
+    ("ev_result_filter", "toString(getSetting('additional_result_filter'))"),
 )
 _ROW_SETTING_COLUMNS = tuple(name for name, _ in _ROW_SETTINGS)
-_ROW_DEFAULTS: dict[str, Any] = {"ev_final": 0, "ev_table_filters": "{}"}
+_ROW_DEFAULTS: dict[str, Any] = {
+    "ev_final": 0,
+    "ev_table_filters": "{}",
+    "ev_limit": 0,
+    "ev_offset": 0,
+    "ev_result_filter": "",
+}
 
 
 def _modes(given: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -347,6 +368,9 @@ _PROBE_COLUMNS = [
     *((name, "String") for name in _OVERFLOW_COLUMNS),
     ("ev_final", "Bool"),
     ("ev_table_filters", "String"),
+    ("ev_limit", "UInt64"),
+    ("ev_offset", "UInt64"),
+    ("ev_result_filter", "String"),
 ]
 
 
@@ -440,7 +464,6 @@ def _evidence(
     answer = evidence_execute_for({trace_id: rows[-1:]})
     # Decided here, so the stand-ins called inside the detail, which answers
     # any failure with 503, only record and return.
-    candidate = int(any(_candidate(row) for row in rows))
     count = len(rows) if counted is None else counted
     modes = _modes(ran_under)
 
@@ -451,6 +474,10 @@ def _evidence(
     def probe_rows(sql: str, params: dict) -> list[dict[str, Any]]:
         if _kind(sql) != "candidate":
             return []
+        include_raw_log = "mapContains(attrs_string, 'raw_log')" in sql
+        candidate = int(
+            any(_candidate(row, provider_ids=include_raw_log) for row in rows)
+        )
         return [
             {
                 "ev_project_id": project_id,
@@ -477,6 +504,8 @@ def _evidence(
     def probe(
         sql: str, params: dict, settings: Any, timeout_ms: Any, cap_ms: Any
     ) -> list:
+        if _reads_tags(sql):
+            return []
         record(_Sent("analytics", sql, params, settings, timeout_ms, cap_ms))
         if probe_error is not None:
             raise probe_error
@@ -486,6 +515,8 @@ def _evidence(
         # The read-only client's driver. The read policy a statement is sent
         # under tells the way it came: the analytics service's, or the
         # evidence read's own.
+        if _reads_tags(query):
+            return [], [("tags", "String")]
         route = "analytics" if is_application_read() else "evidence_execute"
         record(_Sent(route, query, params, kwargs.get("settings"), None))
         if probe_error is not None:
@@ -650,7 +681,10 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
     )
     row_settings = (
         "any(getSetting('final')) AS ev_final, "
-        "any(toString(getSetting('additional_table_filters'))) AS ev_table_filters"
+        "any(toString(getSetting('additional_table_filters'))) AS ev_table_filters, "
+        "any(getSetting('limit')) AS ev_limit, "
+        "any(getSetting('offset')) AS ev_offset, "
+        "any(toString(getSetting('additional_result_filter'))) AS ev_result_filter"
     )
     assert row_settings == ", ".join(
         f"any({expression}) AS {name}" for name, expression in _ROW_SETTINGS
@@ -791,7 +825,9 @@ def test_the_detail_read_sends_only_the_probe_where_no_stored_row_is_a_candidate
     # One candidate probe, under one wall, and no evidence read.
     assert _kinds(sent) == ["candidate"]
     (probe,) = sent
-    assert probe.sql == simulation_recordings.capped_candidate_probe_statement()
+    assert probe.sql == simulation_recordings.capped_candidate_probe_statement(
+        provider_ids=False
+    )
     assert probe.params["ev_pairs"] == ((project_id, trace_id), ("", ""))
     # Sent as the detail sends its other statements, and the server is asked
     # to stop it at what is left of the wall.
@@ -1183,6 +1219,9 @@ def test_the_detail_read_runs_where_the_candidate_probe_ran_with_a_table_filter(
         pytest.param({"ev_final": "false"}, id="final-false-text"),
         pytest.param({"ev_table_filters": "{}"}, id="filters-empty-map"),
         pytest.param({"ev_table_filters": ""}, id="filters-empty-text"),
+        pytest.param({"ev_limit": "0"}, id="limit-zero-text"),
+        pytest.param({"ev_offset": "0"}, id="offset-zero-text"),
+        pytest.param({"ev_result_filter": ""}, id="result-filter-empty"),
     ],
 )
 def test_the_detail_read_is_skipped_where_the_probe_ran_with_final_off_and_no_filter(
@@ -1386,7 +1425,9 @@ def test_the_candidate_probe_runs_on_a_client_that_keeps_the_servers_read_only_m
     # setting, so with none of its caps or time limit; the evidence read sent
     # nothing.
     ((args, kwargs),) = driver.execute.call_args_list
-    assert args[0] == simulation_recordings.candidate_probe_statement()
+    assert args[0] == simulation_recordings.candidate_probe_statement(
+        provider_ids=False
+    )
     assert kwargs["settings"] is None
 
 
@@ -1421,7 +1462,9 @@ def test_the_candidate_probe_carries_the_read_caps_and_the_wall_to_the_server(
 
     assert evidence == simulation_recordings.DetailTraceEvidence()
     ((args, kwargs),) = driver.execute.call_args_list
-    assert args[0] == simulation_recordings.capped_candidate_probe_statement()
+    assert args[0] == simulation_recordings.capped_candidate_probe_statement(
+        provider_ids=False
+    )
     caps = simulation_recordings.evidence_statement_settings(1)
     clause = args[0].rsplit("\nSETTINGS ", 1)[1]
     assert f"max_bytes_to_read = {caps['max_bytes_to_read']}," in clause
@@ -1980,6 +2023,9 @@ def test_trace_detail_is_unavailable_on_a_read_only_store_whose_probe_may_stop_e
             {"ev_table_filters": "{'futureagi.spans':'project_id = 0'}"},
             id="table-filter",
         ),
+        pytest.param({"ev_limit": 1}, id="limit-nonzero"),
+        pytest.param({"ev_offset": 1}, id="offset-nonzero"),
+        pytest.param({"ev_result_filter": "1 = 0"}, id="result-filter-nonempty"),
     ],
 )
 def test_trace_detail_is_unavailable_on_a_read_only_store_whose_probe_hides_rows(
@@ -3238,3 +3284,106 @@ def test_voice_call_detail_is_unavailable_when_the_run_lookup_fails(
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert sent == []
+
+
+def test_known_org_without_calls_skips_evidence_read_for_raw_log_only_candidate(
+    organization: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _assert_no_run(organization)
+    sent: list[_Sent] = []
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    raw_log_only = _older(
+        attributes={"raw_log": json.dumps({"call_id": "vapi-call-only-123"})}
+    )
+    analytics = _evidence(monkeypatch, trace_id, raw_log_only, sent)
+
+    evidence = simulation_recordings.read_detail_trace_evidence(
+        organization,
+        [({}, {}, None)],
+        project_id,
+        trace_id,
+        unserved_rows=True,
+        deadline=ReadDeadline.start(5_000),
+        analytics=analytics,
+    )
+
+    assert evidence == simulation_recordings.DetailTraceEvidence()
+    assert _kinds(sent) == ["candidate"]
+    assert "mapContains(attrs_string, 'raw_log')" not in sent[0].sql
+    assert "multiSearchAny(attrs_string['raw_log']," in sent[0].sql
+
+    # A raw_log carrying an actual direct call-link token still triggers the read.
+    sent_linked: list[_Sent] = []
+    linked_raw_log = _older(
+        attributes={
+            "raw_log": json.dumps(
+                {"call_id": "vapi-call-123", SIMULATION_MARK_KEY: str(uuid.uuid4())}
+            )
+        }
+    )
+    analytics_linked = _evidence(monkeypatch, trace_id, linked_raw_log, sent_linked)
+
+    evidence_linked = simulation_recordings.read_detail_trace_evidence(
+        organization,
+        [({}, {}, None)],
+        project_id,
+        trace_id,
+        unserved_rows=True,
+        deadline=ReadDeadline.start(5_000),
+        analytics=analytics_linked,
+    )
+
+    _assert_probe_then_read(sent_linked)
+    assert len(evidence_linked.elements) == 1
+
+
+def test_known_org_with_calls_still_runs_evidence_read_for_raw_log_candidate(
+    organization: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda org, memo=None: True,
+    )
+    sent: list[_Sent] = []
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    raw_log_only = _older(
+        attributes={"raw_log": json.dumps({"call_id": "vapi-call-with-org-calls"})}
+    )
+    analytics = _evidence(monkeypatch, trace_id, raw_log_only, sent)
+
+    evidence = simulation_recordings.read_detail_trace_evidence(
+        organization,
+        [({}, {}, None)],
+        project_id,
+        trace_id,
+        unserved_rows=True,
+        deadline=ReadDeadline.start(5_000),
+        analytics=analytics,
+    )
+
+    assert _kinds(sent) == ["probe", "evidence"]
+    assert len(evidence.elements) == 1
+
+
+def test_unknown_org_still_runs_evidence_read_for_raw_log_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[_Sent] = []
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    raw_log_only = _older(
+        attributes={"raw_log": json.dumps({"call_id": "vapi-call-unknown-org"})}
+    )
+    analytics = _evidence(monkeypatch, trace_id, raw_log_only, sent)
+
+    evidence = simulation_recordings.read_detail_trace_evidence(
+        None,
+        [({}, {}, None)],
+        project_id,
+        trace_id,
+        unserved_rows=True,
+        deadline=ReadDeadline.start(5_000),
+        analytics=analytics,
+    )
+
+    assert _kinds(sent) == ["probe", "evidence"]
+    assert len(evidence.elements) == 1

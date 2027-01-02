@@ -1,5 +1,6 @@
 import { statusColors } from "src/utils/runStatus";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -13,12 +14,13 @@ import ChartLegend from "./ChartLegend";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import { useDashboardQuery } from "src/hooks/useDashboards";
-import { format } from "date-fns";
 import {
   escapeHtml,
+  formatBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
+  getBucketDateFormat,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
   getPlottedChartSeries,
@@ -29,11 +31,14 @@ import {
   getChartMarkerSizes,
   isAbsentChartPoint,
   isDistributionQuery,
+  isSubDayGranularity,
+  patchApexTimeScaleMidnightTick,
   buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   resolveWidgetAxisPlan,
   groupPieSeries,
@@ -59,6 +64,14 @@ import {
 } from "src/utils/queryReadState";
 import { NO_DATA_FOR_RANGE_MESSAGE } from "./constants";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
+import {
+  dashboardWidgetQueryKey,
+  getCalendarDayCacheScope,
+  getFreshCachedWidgetQuery,
+  invalidateCachedWidgetQuery,
+  setCachedWidgetQuery,
+  useNearViewport,
+} from "./hooks/useDashboardWidgetQueryCache";
 import ContentSkeleton from "src/components/content-skeleton";
 import { seriesColors } from "src/theme/data-colors";
 import {
@@ -86,9 +99,21 @@ function QueryReadStatus({
   hasSnapshot,
   retryUnavailable,
   pollingPaused,
+  omittedGroups = 0,
 }) {
   if (!unavailable || (hasSnapshot && !retryUnavailable && !pollingPaused)) {
-    return null;
+    if (!omittedGroups) return null;
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ width: "100%", px: 1, pt: 0.5, textAlign: "center" }}
+      >
+        {omittedGroups === 1
+          ? "1 group with a link is not shown because it could not be checked for private recordings."
+          : `${omittedGroups} groups with links are not shown because they could not be checked for private recordings.`}
+      </Typography>
+    );
   }
 
   return (
@@ -112,6 +137,7 @@ QueryReadStatus.propTypes = {
   hasSnapshot: PropTypes.bool,
   retryUnavailable: PropTypes.bool,
   pollingPaused: PropTypes.bool,
+  omittedGroups: PropTypes.number,
 };
 
 const getDashboardSnapshot = (response, signature) => {
@@ -135,6 +161,7 @@ export default function WidgetChart({
   onRestoreSavedWindow,
 }) {
   const theme = useTheme();
+  const queryClient = useContext(QueryClientContext);
   const queryMutation = useDashboardQuery();
   const mutateDashboardQuery = queryMutation.mutate;
   const rawQueryConfig = widget.query_config;
@@ -198,12 +225,21 @@ export default function WidgetChart({
       ),
     [queryConfig],
   );
+  const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
+  const calendarDayCacheScope = getCalendarDayCacheScope(queryConfig);
+  const queryCacheKey = useMemo(
+    () => dashboardWidgetQueryKey(querySignature, calendarDayCacheScope),
+    [querySignature, calendarDayCacheScope],
+  );
+  const hasEnteredViewport = useNearViewport(containerRef, hasRunnableQuery);
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
-  const initialSnapshot = getDashboardSnapshot(
-    queryMutation.data,
-    querySignature,
-  );
+  const initialCachedResponse =
+    queryMutation.data || !hasRunnableQuery
+      ? null
+      : getFreshCachedWidgetQuery(queryClient, queryCacheKey);
+  const initialResponse = queryMutation.data || initialCachedResponse;
+  const initialSnapshot = getDashboardSnapshot(initialResponse, querySignature);
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
   const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
@@ -236,14 +272,15 @@ export default function WidgetChart({
   }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
-    unavailable: Boolean(queryMutation.data && !initialSnapshot),
+    unavailable: Boolean(initialResponse && !initialSnapshot),
     retryUnavailable: false,
     pollingPaused: false,
   }));
   const [acknowledgedRequest, setAcknowledgedRequest] = useState(() =>
-    queryMutation.data ? { signature: querySignature, refreshRequestId } : null,
+    initialResponse ? { signature: querySignature, refreshRequestId } : null,
   );
   const previousRefreshRequestRef = useRef(refreshRequestId);
+  const pendingDeferredRefreshRef = useRef(null);
   const onQuerySettledRef = useRef(onQuerySettled);
   onQuerySettledRef.current = onQuerySettled;
 
@@ -255,6 +292,63 @@ export default function WidgetChart({
     const isManualRefresh =
       refreshRequestId > previousRefreshRequestRef.current;
     previousRefreshRequestRef.current = refreshRequestId;
+
+    if (!hasEnteredViewport) {
+      if (isManualRefresh) {
+        invalidateCachedWidgetQuery(queryClient, queryCacheKey);
+        pendingDeferredRefreshRef.current = querySignature;
+        onQuerySettledRef.current?.({
+          dashboardId,
+          widgetId: widget.id,
+          refreshRequestId,
+          manualRefresh: true,
+          exact: true,
+          pollingPaused: false,
+          updatedAt: null,
+        });
+      } else if (pendingDeferredRefreshRef.current !== querySignature) {
+        pendingDeferredRefreshRef.current = null;
+      }
+      return undefined;
+    }
+
+    const shouldForceRefresh =
+      isManualRefresh || pendingDeferredRefreshRef.current === querySignature;
+    pendingDeferredRefreshRef.current = null;
+
+    if (!shouldForceRefresh) {
+      const cachedResponse = getFreshCachedWidgetQuery(
+        queryClient,
+        queryCacheKey,
+      );
+      const cachedSnapshot = getDashboardSnapshot(
+        cachedResponse,
+        querySignature,
+      );
+      if (cachedSnapshot) {
+        setLastRenderableSnapshot(cachedSnapshot);
+        setAcknowledgedRequest({ signature: querySignature, refreshRequestId });
+        setLatestOutcome({
+          signature: querySignature,
+          unavailable: false,
+          retryUnavailable: false,
+          pollingPaused: false,
+        });
+        onQuerySettledRef.current?.({
+          dashboardId,
+          widgetId: widget.id,
+          refreshRequestId,
+          manualRefresh: false,
+          exact: cachedSnapshot.exact,
+          pollingPaused: false,
+          updatedAt: cachedSnapshot.exact
+            ? cachedSnapshot.updatedAt || null
+            : null,
+        });
+        return undefined;
+      }
+    }
+
     let active = true;
     let pollTimer = null;
     let requestTimer = null;
@@ -370,7 +464,7 @@ export default function WidgetChart({
               refreshRequestId,
             });
             const snapshot = getDashboardSnapshot(response, querySignature);
-            const { isRefreshing, refreshFailed } =
+            const { isRefreshing, refreshFailed, isQueued } =
               getAggregationRefreshState(response);
             const readState = getExactAggregationReadState(response);
             pollingController.recordSuccess();
@@ -388,6 +482,11 @@ export default function WidgetChart({
                 pollingPaused: false,
               });
               refreshWasQueued = true;
+              if (isQueued) {
+                // Open the window first so the note is not cleared by start().
+                pollingController.start();
+                pollingController.noteQueued();
+              }
               schedulePoll();
               return;
             }
@@ -402,6 +501,7 @@ export default function WidgetChart({
               return;
             }
             if (snapshot) {
+              setCachedWidgetQuery(queryClient, queryCacheKey, response);
               setLatestOutcome({
                 signature: querySignature,
                 unavailable: false,
@@ -440,7 +540,7 @@ export default function WidgetChart({
       );
     };
 
-    executeQuery(isManualRefresh);
+    executeQuery(shouldForceRefresh);
 
     return () => {
       active = false;
@@ -452,6 +552,9 @@ export default function WidgetChart({
   }, [
     mutateDashboardQuery,
     dashboardId,
+    hasEnteredViewport,
+    queryCacheKey,
+    queryClient,
     queryConfig,
     querySignature,
     refreshRequestId,
@@ -470,7 +573,6 @@ export default function WidgetChart({
       }),
     [result?.metrics, isDistribution],
   );
-  const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
   // Until a complete renderable snapshot exists, the query is unresolved—not empty. This
   // also covers the first paint before the mutation effect starts and the
   // render between changing a widget query and receiving its new response.
@@ -512,16 +614,7 @@ export default function WidgetChart({
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    const ranked = series
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(series, MAX_CHART_SERIES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, savedVisibleKey]);
 
@@ -635,6 +728,12 @@ export default function WidgetChart({
     };
   }, [axisConfig?.leftY, renderableMetrics]);
 
+  // The metrics of a widget share its groups, so the largest count names them.
+  const omittedCounts = renderableMetrics.map(
+    ({ metric }) => metric?.breakdown_values_omitted || 0,
+  );
+  const omittedGroups = Math.max(0, ...omittedCounts);
+
   const isDark = theme.palette.mode === "dark";
   const makeFormatter =
     (cfg, fallbackDecimals = autoDecimals, includeUnit = true) =>
@@ -647,11 +746,12 @@ export default function WidgetChart({
   // current query scope is terminal, render the retry state instead of letting
   // the adapter's stale pending flag mask it forever.
   if (
-    queryMutation.isPending &&
-    !renderableSnapshot &&
-    !hasAcknowledgedCurrentRequest &&
-    !retryUnavailable &&
-    !pollingPaused
+    (!hasEnteredViewport && hasRunnableQuery && !renderableSnapshot) ||
+    (queryMutation.isPending &&
+      !renderableSnapshot &&
+      !hasAcknowledgedCurrentRequest &&
+      !retryUnavailable &&
+      !pollingPaused)
   ) {
     return (
       <Box
@@ -721,6 +821,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {showHistogram && (
           <Box
@@ -763,6 +864,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -794,6 +896,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -827,6 +930,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Stack
           direction="row"
@@ -858,7 +962,11 @@ export default function WidgetChart({
               configMetric.derived_run_id
                 ? configMetric
                 : null;
-            const value = getSeriesScalar(s.data, s.aggregation);
+            const value = getSeriesScalar(
+              s.data,
+              s.aggregation,
+              s.aggregateValue,
+            );
             const cellConfig = s.unit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(s.unit) }
               : leftAxisFormatConfig;
@@ -948,17 +1056,11 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const granLabel = (queryConfig?.granularity || "day").toLowerCase();
-    const dateFmt =
-      granLabel === "minute"
-        ? "HH:mm"
-        : granLabel === "hour"
-          ? "MMM d, HH:mm"
-          : granLabel === "month"
-            ? "MMM yyyy"
-            : granLabel === "week"
-              ? "'W'w MMM d"
-              : "MMM d";
+    const tableGranularity = result?.granularity || queryConfig?.granularity;
+    const dateFmt = getBucketDateFormat(tableGranularity, {
+      variant: "compact",
+      series,
+    });
 
     return (
       <Box
@@ -975,12 +1077,13 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <table
           style={{
             width: "100%",
             borderCollapse: "collapse",
-            fontSize: "12px",
+            fontSize: "11px",
           }}
         >
           <thead>
@@ -990,7 +1093,7 @@ export default function WidgetChart({
                   textAlign: "left",
                   padding: "6px 10px",
                   fontWeight: 600,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   borderBottom: `2px solid ${theme.palette.divider}`,
                   position: "sticky",
@@ -1008,7 +1111,7 @@ export default function WidgetChart({
                     sx={{
                       display: "block",
                       fontWeight: 400,
-                      fontSize: "11px",
+                      fontSize: "10px",
                       color: "text.disabled",
                       whiteSpace: "nowrap",
                     }}
@@ -1024,7 +1127,7 @@ export default function WidgetChart({
                     textAlign: "right",
                     padding: "6px 10px",
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: theme.palette.text.secondary,
                     borderBottom: `2px solid ${theme.palette.divider}`,
                     position: "sticky",
@@ -1089,7 +1192,7 @@ export default function WidgetChart({
                     style={{
                       padding: "5px 10px",
                       fontWeight: 500,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: theme.palette.text.primary,
                       position: "sticky",
                       left: 0,
@@ -1098,7 +1201,12 @@ export default function WidgetChart({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {format(new Date(pt.x), dateFmt)}
+                    {formatBucketTimestamp(
+                      pt.x,
+                      dateFmt,
+                      tableGranularity,
+                      series,
+                    )}
                   </td>
                   {series.map((s, si) => {
                     const val = s.data[ri]?.y;
@@ -1112,7 +1220,7 @@ export default function WidgetChart({
                           textAlign: "right",
                           padding: "5px 10px",
                           fontVariantNumeric: "tabular-nums",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color:
                             val && val !== 0
                               ? theme.palette.text.primary
@@ -1149,6 +1257,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <WidgetPieCharts
           groups={pieGroups}
@@ -1183,6 +1292,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {/* Legend */}
         <Stack
@@ -1208,7 +1318,7 @@ export default function WidgetChart({
                 sx={{
                   color: "text.secondary",
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {s.name}
@@ -1234,7 +1344,7 @@ export default function WidgetChart({
               flexShrink: 0,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Metric
@@ -1245,7 +1355,7 @@ export default function WidgetChart({
               flex: 1,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Value
@@ -1276,7 +1386,7 @@ export default function WidgetChart({
                     minWidth: 140,
                     flexShrink: 0,
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.primary",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -1306,13 +1416,8 @@ export default function WidgetChart({
                     }}
                   >
                     {row.segments.map((seg, segIdx) => {
-                      const pct =
-                        maxVal > 0
-                          ? (Math.abs(seg.numericValue) / maxVal) * 100
-                          : 0;
-                      const segWidth = isStacked
-                        ? pct
-                        : Math.max(pct, 1);
+                      const segWidth =
+                        (Math.abs(seg.numericValue) / maxVal) * 100;
                       return (
                         <Box
                           key={seg.key}
@@ -1344,7 +1449,7 @@ export default function WidgetChart({
                       minWidth: 60,
                       textAlign: "right",
                       fontWeight: 600,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                       fontVariantNumeric: "tabular-nums",
                       flexShrink: 0,
@@ -1382,6 +1487,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Alert severity="warning" sx={{ width: "100%" }}>
           {outOfRangeWarning}
@@ -1389,6 +1495,12 @@ export default function WidgetChart({
       </Box>
     );
   }
+
+  const chartGranularity = result?.granularity || queryConfig?.granularity;
+  const useLocalTime = isSubDayGranularity(chartGranularity, chartSeries);
+  const tooltipDateFmt = getBucketDateFormat(chartGranularity, {
+    series: chartSeries,
+  });
 
   const options = {
     chart: {
@@ -1402,6 +1514,7 @@ export default function WidgetChart({
         speed: 400,
       },
       events: {
+        beforeMount: patchApexTimeScaleMidnightTick,
         mouseMove: (event, chartContext, config) => {
           const el = chartContext?.el;
           if (!el) return;
@@ -1514,8 +1627,8 @@ export default function WidgetChart({
       ...(!isHorizontal && chartTimeWindow ? chartTimeWindow : {}),
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
-        datetimeUTC: false,
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+        datetimeUTC: !useLocalTime,
         ...(!isHorizontal && {
           datetimeFormatter: {
             year: "MMMM",
@@ -1530,7 +1643,7 @@ export default function WidgetChart({
       ...(axisConfig?.xAxis?.label && {
         title: {
           text: axisConfig.xAxis.label,
-          style: { fontSize: "12px", color: theme.palette.text.secondary },
+          style: { fontSize: "11px", color: theme.palette.text.secondary },
         },
       }),
       crosshairs: {
@@ -1567,11 +1680,11 @@ export default function WidgetChart({
           ...(leftCfg.label && {
             title: {
               text: leftCfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: formatVal,
           },
         };
@@ -1598,11 +1711,11 @@ export default function WidgetChart({
           ...(cfg.label && {
             title: {
               text: cfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: makeFormatter(cfg),
           },
         };
@@ -1654,9 +1767,15 @@ export default function WidgetChart({
           shared: true,
           intersect: false,
           theme: theme.palette.mode,
-          style: { fontSize: "12px" },
+          style: { fontSize: "11px" },
           x: {
-            format: "MMM dd, yyyy",
+            formatter: (val) =>
+              formatBucketTimestamp(
+                val,
+                tooltipDateFmt,
+                chartGranularity,
+                chartSeries,
+              ),
           },
           y: {
             formatter: (val, { seriesIndex, dataPointIndex, w } = {}) => {
@@ -1666,7 +1785,13 @@ export default function WidgetChart({
               const cfg = seriesUnit
                 ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }
                 : leftAxisFormatConfig;
-              return makeFormatter(cfg)(val);
+              return escapeHtml(String(makeFormatter(cfg)(val) ?? ""));
+            },
+            title: {
+              formatter: (seriesName) =>
+                seriesName != null && String(seriesName) !== ""
+                  ? `${escapeHtml(String(seriesName))}: `
+                  : "",
             },
           },
         }
@@ -1683,7 +1808,14 @@ export default function WidgetChart({
             const prevVal =
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
-            const dateStr = ts ? format(new Date(ts), "MMM dd, yyyy") : "";
+            const dateStr = ts
+              ? formatBucketTimestamp(
+                  ts,
+                  tooltipDateFmt,
+                  chartGranularity,
+                  chartSeries,
+                )
+              : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;
             const perSeriesCfg = seriesUnit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(seriesUnit) }
@@ -1701,14 +1833,14 @@ export default function WidgetChart({
                 theme,
                 pct >= 0 ? "success" : "danger",
               ).fg;
-              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
+              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:13px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:11px">from previous</span></div>`;
             }
             return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                             <div style="padding:14px 16px;flex:1">
-                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
-                <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
+                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
+                <div style="font-size:11px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                 <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                  <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                  <span style="font-weight:600;font-size:18px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                 </div>
                 ${changeHtml}
               </div>
@@ -1761,6 +1893,7 @@ export default function WidgetChart({
         hasSnapshot={Boolean(renderableSnapshot)}
         retryUnavailable={retryUnavailable}
         pollingPaused={pollingPaused}
+        omittedGroups={omittedGroups}
       />
       {legendNames.length > 1 && (
         <ChartLegend

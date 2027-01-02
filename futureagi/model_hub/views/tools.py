@@ -4,9 +4,11 @@ import traceback
 import yaml
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers.tools import ToolsSerializer
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -15,6 +17,12 @@ class ToolsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     _gm = GeneralMethods()
     serializer_class = ToolsSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
 
     def get_queryset(self):
         # Get base queryset with automatic filtering from mixin

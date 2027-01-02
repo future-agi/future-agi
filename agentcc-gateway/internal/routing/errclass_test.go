@@ -49,6 +49,7 @@ func TestClassifyErrorTable(t *testing.T) {
 		{"context length by code", apiErr(400, "invalid_request_error", "context_length_exceeded", "too long"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"context length by message", apiErr(400, "invalid_request_error", "", "This model's maximum context length is 8192 tokens"), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"anthropic prompt too long", apiErr(400, "invalid_request_error", "", "prompt is too long: 210000 tokens > 200000 maximum"), 0, models.ErrClassContextLength, models.OriginUpstream},
+		{"groq prompt too long", apiErr(400, "invalid_request_error", "", "Please reduce the length of the messages or completion."), 0, models.ErrClassContextLength, models.OriginUpstream},
 		{"content filter by code", apiErr(400, "invalid_request_error", "content_filter", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"content policy by code", apiErr(400, "invalid_request_error", "content_policy_violation", "blocked"), 0, models.ErrClassContentFilter, models.OriginUpstream},
 		{"context canceled", context.Canceled, 0, models.ErrClassCancelled, models.OriginClient},
@@ -196,5 +197,107 @@ func TestAttemptStatusPrefersUpstreamStatus(t *testing.T) {
 		if class, _ := ClassifyError(c.err, 0); class != c.class {
 			t.Errorf("ClassifyError(%v) = %q, want %q", c.err, class, c.class)
 		}
+	}
+}
+
+func TestShouldAutoFallback(t *testing.T) {
+	modelParam := "model"
+	tempParam := "temperature"
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"openai 401 invalid_api_key", &models.APIError{Status: 401, ProviderStatus: 401, Code: "invalid_api_key", Message: "Incorrect API key provided"}, true},
+		{"mistral 402 billing", &models.APIError{Status: 402, ProviderStatus: 402, Code: "billing_no_api_budget_configured", Message: "No API budget configured"}, true},
+		{"provider 403 auth", &models.APIError{Status: 403, ProviderStatus: 403, Code: "permission_denied", Message: "API key lacks access"}, true},
+		{"provider 403 model banned", &models.APIError{Status: 403, ProviderStatus: 403, Code: "model_not_allowed", Message: "Model is banned"}, true},
+		{"cohere 404 not found", &models.APIError{Status: 404, ProviderStatus: 404, Code: "provider_404", Message: "model not found"}, true},
+		{"mistral 400 invalid model", &models.APIError{Status: 400, ProviderStatus: 400, Type: "invalid_model", Code: "1500", Message: "Invalid model: mistral-tiny"}, true},
+		{"google 400 invalid api key", &models.APIError{Status: 400, ProviderStatus: 400, Code: "INVALID_ARGUMENT", Message: "API key not valid. Please pass a valid API key."}, true},
+		{"google 400 api_key_invalid code", &models.APIError{Status: 400, ProviderStatus: 400, Code: "API_KEY_INVALID", Message: "Request failed"}, true},
+		{"google 400 expired api key", &models.APIError{Status: 400, ProviderStatus: 400, Code: "INVALID_ARGUMENT", Message: "API key is expired. Please renew the API key."}, true},
+		{"groq 400 decommissioned model", &models.APIError{Status: 400, ProviderStatus: 400, Code: "model_decommissioned", Message: "The model has been decommissioned"}, true},
+		{"openai 410 model gone", &models.APIError{Status: 410, ProviderStatus: 410, Code: "model_not_found", Message: "The model has been deprecated"}, true},
+		{"openai 400 deprecated model, without a code", &models.APIError{Status: 400, ProviderStatus: 400, Message: "The model `gpt-4-turbo` has been deprecated"}, true},
+		{"openai 400 model_deprecated", &models.APIError{Status: 400, ProviderStatus: 400, Code: "model_deprecated", Message: "Use another one"}, true},
+		{"410 about a file", &models.APIError{Status: 410, ProviderStatus: 410, Message: "The file is no longer available"}, false},
+		{"openai 400 model param", &models.APIError{Status: 400, ProviderStatus: 400, Param: &modelParam, Message: "bad value"}, true},
+		{"rate limit 429", &models.APIError{Status: 429, ProviderStatus: 429, Code: "rate_limit_exceeded"}, true},
+		{"upstream 502", &models.APIError{Status: 502, ProviderStatus: 500, Code: "server_error"}, true},
+		{"circuit open", ErrCircuitOpen, true},
+		{"local circuit open", models.ErrProviderCircuitOpen(), true},
+		{"timeout", context.DeadlineExceeded, true},
+		{"client payload 400 temperature", &models.APIError{Status: 400, ProviderStatus: 400, Param: &tempParam, Message: "temperature must be between 0 and 2"}, false},
+		{"client payload 400 messages", &models.APIError{Status: 400, ProviderStatus: 400, Code: "invalid_request_error", Message: "messages: field required"}, false},
+		{"400 that is answered as a 502", &models.APIError{Status: 502, ProviderStatus: 400, Code: "provider_400", Message: "refused"}, true},
+		{"422 that is answered as a 502", &models.APIError{Status: 502, ProviderStatus: 422, Code: "provider_422", Message: "refused"}, true},
+		{"400 in another form than the error object", &models.APIError{Status: 400, ProviderStatus: 400, Code: "provider_400", Message: "refused", FailoverAs502: true}, true},
+		{"422 in another form than the error object", &models.APIError{Status: 422, ProviderStatus: 422, Code: "provider_422", Message: "refused", FailoverAs502: true}, true},
+		{"moderation 403 in another form", &models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "refused", ContentModerated: true, FailoverAs502: true}, false},
+		{"moderation 403 that is answered as a 502", &models.APIError{Status: 502, ProviderStatus: 403, Code: "provider_403", Message: "refused", ContentModerated: true}, false},
+		{"content filter 400", &models.APIError{Status: 400, ProviderStatus: 400, Code: "content_filter", Message: "Blocked by content filter"}, false},
+		{"content filter 400 that is answered as a 502", &models.APIError{Status: 502, ProviderStatus: 400, Code: "provider_400", Message: "Blocked by content filter"}, false},
+		{"moderation block 403", &models.APIError{Status: 403, ProviderStatus: 403, Code: "moderation_blocked", Message: "Flagged by moderation"}, false},
+		{"403 that the provider marks as moderation", &models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "Your input was flagged", ContentModerated: true}, false},
+		{"the same 403 without the mark", &models.APIError{Status: 403, ProviderStatus: 403, Code: "403", Message: "Your input was flagged"}, true},
+		{"client canceled", context.Canceled, false},
+		{"gateway tool refusal", models.ErrToolRefusal("unsupported_tool_choice", "unsupported"), false},
+		{"gateway skipped credits", SkipHop(errors.New("prev"), models.ReasonSkippedInsufficientCredits), false},
+	}
+	for _, tc := range cases {
+		if got := ShouldAutoFallback(tc.err); got != tc.want {
+			t.Errorf("%s: ShouldAutoFallback = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Only an answer about the model itself says that it is gone.
+func TestIsModelGone(t *testing.T) {
+	param := func(name string) *string { return &name }
+	for _, tc := range []struct {
+		name string
+		err  models.APIError
+		want bool
+	}{
+		{"OpenAI's code", models.APIError{ProviderStatus: 404, Code: "model_not_found", Message: "The model has been deprecated, learn more here"}, true},
+		{"the code with a file in the text", models.APIError{ProviderStatus: 400, Code: "model_not_found", Message: "The file does not exist for this model"}, true},
+		{"no code: does not exist", models.APIError{ProviderStatus: 404, Message: "The model `gpt-4-turbo` does not exist or you do not have access to it."}, true},
+		{"no code: decommissioned", models.APIError{ProviderStatus: 400, Message: "The model `llama3-70b` has been decommissioned and is no longer supported."}, true},
+		{"no code: no longer available", models.APIError{ProviderStatus: 404, Param: param("model"), Message: "This model is no longer available."}, true},
+		{"the status for a code", models.APIError{ProviderStatus: 404, Code: "404", Message: "Model gpt-4.1-nano was retired."}, true},
+		{"a code made by us", models.APIError{ProviderStatus: 404, Code: "provider_404", Message: "The requested model was shut down"}, true},
+
+		{"Azure's status", models.APIError{ProviderStatus: 410, Code: "SomeCode", Message: "This model is retired."}, true},
+		{"Azure's status, of a deployment", models.APIError{ProviderStatus: 410, Message: "The deployment is no longer served."}, true},
+		{"OpenRouter's sentence", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found for mistralai/codestral-2508."}, true},
+
+		{"another thing is gone", models.APIError{ProviderStatus: 410, Message: "The file is no longer available"}, false},
+		{"no endpoint with a feature", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found that support tool use."}, false},
+		{"no endpoint for a policy", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found matching your data policy."}, false},
+		{"no endpoint for a model with a feature", models.APIError{ProviderStatus: 404, Code: "404", Message: "No endpoints found for mistralai/codestral-2508 with image input."}, false},
+		{"Azure has no such deployment", models.APIError{ProviderStatus: 404, Code: "DeploymentNotFound", Message: "The API deployment for this resource does not exist."}, false},
+		{"nil status", models.APIError{Code: "model_not_found"}, false},
+		{"another code", models.APIError{ProviderStatus: 400, Code: "invalid_value", Message: "The model `x` does not exist"}, false},
+		{"another parameter", models.APIError{ProviderStatus: 400, Param: param("file"), Message: "The model `x` does not exist"}, false},
+		{"a file", models.APIError{ProviderStatus: 400, Message: "The file 'file-abc' attached for model gpt-4-turbo does not exist."}, false},
+		{"a file, the model first", models.APIError{ProviderStatus: 400, Message: "The model gpt-4-turbo was given a file that does not exist."}, false},
+		{"a parameter", models.APIError{ProviderStatus: 400, Message: "The parameter 'functions' is no longer available for this model"}, false},
+		{"content filter", models.APIError{ProviderStatus: 400, Code: "content_filter", Message: "The model does not exist"}, false},
+		{"context length", models.APIError{ProviderStatus: 400, Code: "context_length_exceeded", Message: "This model's maximum context length is 8192 tokens"}, false},
+		{"no access", models.APIError{ProviderStatus: 403, Code: "model_not_found", Message: "Project `p` does not have access to model `gpt-4-turbo`"}, false},
+		{"no key", models.APIError{ProviderStatus: 401, Code: "model_not_found", Message: "The model does not exist"}, false},
+		{"a time limit", models.APIError{ProviderStatus: 408, Message: "The model does not exist"}, false},
+		{"a conflict", models.APIError{ProviderStatus: 409, Message: "The model does not exist"}, false},
+		{"a rate limit", models.APIError{ProviderStatus: 429, Message: "The model gpt-4-turbo is no longer available at this rate"}, false},
+		{"an organization to verify", models.APIError{ProviderStatus: 404, Code: "model_not_found", Message: "Your organization must be verified to use the model `gpt-4-turbo`."}, false},
+		{"the provider is down", models.APIError{ProviderStatus: 503, Code: "model_not_found", Message: "The model does not exist"}, false},
+	} {
+		if got := IsModelGone(&tc.err); got != tc.want {
+			t.Errorf("%s: %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	if IsModelGone(nil) {
+		t.Error("nil")
 	}
 }

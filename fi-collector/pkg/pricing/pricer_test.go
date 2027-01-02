@@ -310,3 +310,75 @@ func TestOpenRouterTokenCost_DashedRouterKey(t *testing.T) {
 		t.Errorf("direct rate expected: got %v ok=%v, want 0.002", got, ok)
 	}
 }
+
+// OpenRouter traffic prefers the openrouter/<slug> entry over a provider-qualified
+// direct entry (anthropic/<slug>) for both dotted and dashed spellings.
+func TestOpenRouterTokenCost_PrefersRouterRateOverQualifiedDirectKey(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"openrouter/anthropic/claude-sonnet-5-5": {"input_cost_per_token": 3e-6, "litellm_provider": "openrouter"},
+		"anthropic/claude-sonnet-5-5": {"input_cost_per_token": 2e-6, "litellm_provider": "anthropic"}
+	}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := observePricingContext()
+	p := New(tbl, nil)
+	for _, slug := range []string{"anthropic/claude-sonnet-5.5", "anthropic/claude-sonnet-5-5"} {
+		if got, ok := p.OpenRouterTokenCost(ctx, "org", slug, 1000, 0, "project"); !ok || !nearCost(got, 0.003) {
+			t.Errorf("OpenRouterTokenCost(%s): got %v ok=%v, want 0.003", slug, got, ok)
+		}
+		if got, ok := p.TokenCost(ctx, "org", slug, 1000, 0, "project"); !ok || !nearCost(got, 0.002) {
+			t.Errorf("TokenCost(%s): got %v ok=%v, want 0.002", slug, got, ok)
+		}
+	}
+}
+
+// Outside Observe, custom-rate overrides on provider-prefixed catalogue aliases
+// use per-million units (matching Django), while uncatalogued models keep
+// legacy per-thousand units.
+func TestTokenCost_CustomOverrideProviderAliasPerMillionOutsideObserve(t *testing.T) {
+	tbl, err := parseTable([]byte(`{
+		"claude-sonnet-5-5": {"input_cost_per_token": 2e-6, "output_cost_per_token": 1e-5, "litellm_provider": "anthropic"}
+	}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(tbl, NewCustomPricing(&fakeDB{rows: map[[3]string]fakeRow{
+		{"org", "anthropic/claude-sonnet-5-5", "workspace"}: {in: 5, out: 25},
+		{"org", "anthropic/claude-sonnet-5.5", "workspace"}: {in: 5, out: 25},
+		{"org", "custom-uncatalogued", "workspace"}:         {in: 5, out: 25},
+	}}, time.Hour, slog.Default()))
+	ctx := observePricingContext()
+	for _, model := range []string{"anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"} {
+		if got, ok := p.TokenCost(ctx, "org", model, 1_000_000, 1_000_000, "experiment"); !ok || !nearCost(got, 30.0) {
+			t.Errorf("%s: got %v ok=%v, want 30.0 (per-million)", model, got, ok)
+		}
+	}
+	if got, ok := p.TokenCost(ctx, "org", "custom-uncatalogued", 1_000_000, 1_000_000, "experiment"); !ok || !nearCost(got, 30000.0) {
+		t.Errorf("custom-uncatalogued: got %v ok=%v, want 30000.0 (per-thousand)", got, ok)
+	}
+}
+
+func TestTokenCost_CustomScheduledPriceAtSpanTime(t *testing.T) {
+	t0 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Hour)
+	db := &fakeDB{rows: map[[3]string]fakeRow{
+		{"org", "acme-scheduled", "workspace"}: {
+			in:    1,
+			out:   2,
+			froms: []time.Time{t0, t1},
+			ins:   []float64{1, 100},
+			outs:  []float64{2, 200},
+		},
+	}}
+	p := newTestPricer(t, db)
+	beforeCtx := WithPricedAt(observePricingContext(), t0.Add(time.Minute))
+	afterCtx := WithPricedAt(observePricingContext(), t1.Add(time.Minute))
+
+	if got, ok := p.TokenCost(beforeCtx, "org", "acme-scheduled", 1_000_000, 0, "project"); !ok || !nearCost(got, 1.0) {
+		t.Fatalf("before effective_from: got %v ok=%v, want 1.0", got, ok)
+	}
+	if got, ok := p.TokenCost(afterCtx, "org", "acme-scheduled", 1_000_000, 0, "project"); !ok || !nearCost(got, 100.0) {
+		t.Fatalf("after effective_from: got %v ok=%v, want 100.0", got, ok)
+	}
+}

@@ -27,33 +27,51 @@ class UserSignupSerializer(serializers.ModelSerializer):
         models.EmailField: IDNAEmailField,
     }
     company_name = serializers.CharField(write_only=True, allow_blank=True)
-    full_name = serializers.CharField(write_only=True)
+    # Stored as User.name, so it has that column's length.
+    full_name = serializers.CharField(write_only=True, max_length=255)
 
     class Meta:
         model = User
         fields = ["email", "full_name", "password", "company_name"]
+        # Omitted when the person signs up without one (Cloud form, SSO): the
+        # account then gets an unusable password and the welcome email a
+        # link to set one.
+        extra_kwargs = {"password": {"required": False}}
 
     def validate(self, attrs):
-        candidate = User(email=attrs["email"], name=attrs["full_name"])
-        try:
-            django_validate_password(attrs["password"], user=candidate)
-        except DjangoValidationError as exc:
-            raise serializers.ValidationError({"password": exc.messages}) from exc
+        password = attrs.get("password")
+        if password:
+            candidate = User(email=attrs["email"], name=attrs["full_name"])
+            try:
+                django_validate_password(password, user=candidate)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"password": exc.messages}) from exc
         return attrs
 
     def create(self, validated_data):
         validated_data.pop("company_name")
         name = validated_data.pop("full_name")
+        password = validated_data.get("password")
         user = User.objects.create_user(
             email=validated_data["email"],
             name=name,
-            password=validated_data["password"],
+            password=password,
             organization_role=OrganizationRoles.OWNER,
         )
+        if not password:
+            user.set_unusable_password()
+            user.save(update_fields=["password"])
         return user
 
     def update(self, instance, validated_data):
         raise NotImplementedError("UserSignupSerializer does not support updates.")
+
+
+class SignupValuesSerializer(UserSignupSerializer):
+    """The field and password checks of UserSignupSerializer, without the one
+    that requires the address to be unused."""
+
+    email = IDNAEmailField(max_length=254)
 
 
 class UserSerializer(serializers.ModelSerializer):

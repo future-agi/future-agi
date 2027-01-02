@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: scoutfly
+version: 1.0.0
+name: Scoutfly
+description: 'Recruiting workspace: candidates and jobs from your ATS, call transcripts. Changes need a yes.'
+vendor:
+  name: Scoutfly
+  domains:
+  - scoutfly.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://scoutfly.ai/api
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://scoutfly.ai/api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

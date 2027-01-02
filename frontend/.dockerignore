@@ -27,7 +27,15 @@ coverage/
 .vitest-cache/
 playwright-report/
 test-results/
-scripts/
+scripts/*
+!scripts/public-bundle-plugin.mjs
+!scripts/local-monaco-plugin.mjs
+!scripts/offline-vendor-plugin.mjs
+!scripts/offline-icon-plugin.mjs
+!scripts/collect-offline-icons.mjs
+!scripts/collect-backend-icons.mjs
+!scripts/backend-icon-consumers.mjs
+!scripts/prototype-leak-scan.mjs
 src/__tests__/
 **/*.test.*
 **/*.spec.*

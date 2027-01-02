@@ -1,12 +1,14 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useRef,
 } from "react";
 import { flushSync } from "react-dom";
 import PropTypes from "prop-types";
+import { useEventCallback } from "@mui/material/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
@@ -100,6 +102,15 @@ const sameVersionName = (a, b) =>
   b != null &&
   String(a).replace(/^v/i, "") === String(b).replace(/^v/i, "");
 
+const postPrompt = (promptId, payload) => {
+  // An unsaved prompt has no name yet. Keep the draft's own name.
+  if (!payload.name) delete payload.name;
+  return axios.post(
+    endpoints.develop.runPrompt.runTemplatePrompt(promptId),
+    payload,
+  );
+};
+
 const isUnversionedDraft = (column) => column?.isDraft && !column.version;
 const runColumnKey = (column, index) => column?.id ?? index;
 
@@ -122,6 +133,22 @@ const finishAllDraftCreations = (pending) => {
   for (const columnId of pending.keys()) finishDraftCreation(pending, columnId);
 };
 
+// The page CreatePrompt shows in place of the editor when the prompt can't be
+// read: `no_saved_version` (a viewer opened a prompt nobody saved yet),
+// `forbidden`, or `not_found` (a deleted prompt or a wrong link). Null for any
+// other failure. A new prompt has no id and is never read, so it has none.
+const promptAccessStateOf = (error) => {
+  const status = error?.statusCode ?? error?.response?.status ?? error?.status;
+  if (status === 404) return "not_found";
+  if (status !== 403) return null;
+  const code =
+    error?.code ??
+    error?.error_code ??
+    error?.response?.data?.code ??
+    error?.response?.data?.error_code;
+  return code === "no_saved_version" ? "no_saved_version" : "forbidden";
+};
+
 const WorkbenchProvider = ({ children }) => {
   const { id } = useParams();
   const location = useLocation();
@@ -134,6 +161,8 @@ const WorkbenchProvider = ({ children }) => {
     promptIdRef.current = id;
   }
   const createDraftPromiseRef = useRef(null);
+  // The folder the new prompt was started from.
+  const promptFolderRef = useRef(null);
   const mountedRef = useRef(false);
   // Own waits by column identity, not position: Compare can move the columns
   // or replace them while a draft is being created.
@@ -206,6 +235,12 @@ const WorkbenchProvider = ({ children }) => {
   const [isImportDatasetDrawerOpen, setImportDatasetDrawerOpen] =
     useState(false);
   const [variableData, setVariableData] = useState({});
+  const variableDataRef = useRef(variableData);
+  useLayoutEffect(() => {
+    variableDataRef.current = variableData;
+  }, [variableData]);
+  const pendingVariableCommits = useRef(new Set()).current;
+  const editedVariableColumns = useRef(new Set());
   // `Open in Prompts with this row ↗` (results drawer, PRODUCT-SPEC M12;
   // L7b G8): the router state is read ONCE at mount (a later navigate that
   // writes the selected versions into the URL drops location.state) and
@@ -243,17 +278,47 @@ const WorkbenchProvider = ({ children }) => {
   const skipLatestLoadOnce = useRef(false);
   const getPromptStreamUrl = usePromptStreamUrl();
 
+  // On exit there is no next render. Flush before the debounce cleanup and
+  // keep a final edit tied to the draft being created, even after navigation.
+  const flushVariablesOnExit = useEventCallback(() => {
+    pendingVariableCommits.forEach((commit) => commit());
+    selectedVersions.forEach((column, index) => {
+      if (!editedVariableColumns.current.has(column.id)) return;
+      const entry = draftCreation.current.get(column.id);
+      if (entry?.status === "queued") {
+        void createDrafts([{ entry, prompt: draftPrompt(index) }]);
+      } else if (entry?.dirty) {
+        const payload = getSaveTemplatePayload(index, false);
+        const save = (version) => {
+          if (!version) {
+            logger.error("Prompt draft creation failed");
+            return;
+          }
+          postPrompt(id, { ...payload, version }).catch((error) =>
+            logger.error("Prompt save failed", error),
+          );
+        };
+        if (entry.version) save(entry.version);
+        else entry.saveOnExit = save;
+      } else if (column.isDraft && column.version) {
+        // The debouncer logs any rejection.
+        void debouncedSaveOrRunPromptTemplate.flush(index).catch(() => {});
+      }
+    });
+  });
+
   // Close all active sockets on unmount to prevent leaks
   useEffect(() => {
     mountedRef.current = true;
     const pendingDrafts = draftCreation.current;
     return () => {
       mountedRef.current = false;
+      flushVariablesOnExit();
       Object.values(activeSocketsRef.current).forEach((s) => s?.close());
       activeSocketsRef.current = {};
       finishAllDraftCreations(pendingDrafts);
     };
-  }, []);
+  }, [flushVariablesOnExit]);
 
   // const { socket, sendMessage: sendSocketMessage } = useSocket();
   const { enqueueSnackbar } = useSnackbar();
@@ -365,7 +430,12 @@ const WorkbenchProvider = ({ children }) => {
 
   const resultCache = useRef({});
 
-  const { data, isPending, isLoading } = useQuery({
+  const {
+    data,
+    error: promptLoadError,
+    isPending,
+    isLoading,
+  } = useQuery({
     queryKey: ["prompt-latest-version", id],
     queryFn: async () => {
       const res = await axios.get(endpoints.develop.runPrompt.getPrompt(id));
@@ -373,8 +443,17 @@ const WorkbenchProvider = ({ children }) => {
     },
     gcTime: 0,
     staleTime: Infinity,
+    retry: (failureCount, err) => {
+      const status = err?.statusCode ?? err?.response?.status ?? err?.status;
+      if (status === 403 || status === 404) return false;
+      return failureCount < 2;
+    },
     enabled: !isNewPromptDraft && selectedVersions.length <= 1,
+    // CreatePrompt says these on the page; any other failure keeps its toast.
+    meta: { errorHandled: (err) => promptAccessStateOf(err) !== null },
   });
+
+  const promptAccessState = promptAccessStateOf(promptLoadError);
 
   const {
     data: compareVersionData,
@@ -457,7 +536,8 @@ const WorkbenchProvider = ({ children }) => {
   const getStreamingIds = useCallback((versions) => {
     return Object.entries(streamingIds.current || {}).reduce(
       (acc, [version, id]) => {
-        if (versions.includes(version)) {
+        // A version whose run is over keeps a null id: it has no session.
+        if (id && versions.includes(version)) {
           acc.push(id);
         }
         return acc;
@@ -686,7 +766,10 @@ const WorkbenchProvider = ({ children }) => {
               isAnimating: false,
             }));
 
-            streamingIds.current[version] = null;
+            // One row of a run over several rows is done; the run goes on
+            // under the same session until `all_completed`. Dropping the id
+            // here left Stop Generating nothing to stop.
+            if (noOfResult === 1) streamingIds.current[version] = null;
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
             });
@@ -746,6 +829,9 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
+    // Read now: location.state is dropped once the selected versions are in
+    // the URL, long before the first edit creates the draft.
+    promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
       {
@@ -787,6 +873,18 @@ const WorkbenchProvider = ({ children }) => {
     setVariableData({});
   }, [isNewPromptDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What a page handed over in the router state (the window to open, the folder,
+  // a row's values) is used once. useUrlState keeps that state when it writes
+  // the address, so it is dropped here once the open version is in it: a reload,
+  // Back or a switch of tabs must not apply it again.
+  useEffect(() => {
+    if (!location.state || !selectedVersions.length) return;
+    navigate(
+      { search: window.location.search },
+      { replace: true, state: null },
+    );
+  }, [location.state, navigate, selectedVersions.length]);
+
   const ensurePromptDraft = useCallback(
     async (overrides = {}) => {
       if (promptIdRef.current && promptIdRef.current !== "new") {
@@ -795,7 +893,7 @@ const WorkbenchProvider = ({ children }) => {
       if (createDraftPromiseRef.current) {
         return createDraftPromiseRef.current;
       }
-      const promptFolder = location?.state?.promptFolder;
+      const promptFolder = promptFolderRef.current;
       const body = {
         ...createDraftPayload,
         ...(promptFolder &&
@@ -1204,7 +1302,7 @@ const WorkbenchProvider = ({ children }) => {
 
       const finalVariables = getVariables(
         currentPrompts,
-        variableData,
+        variableDataRef.current,
         templateFormat,
       );
 
@@ -1248,7 +1346,6 @@ const WorkbenchProvider = ({ children }) => {
       prompts,
       promptName,
       selectedVersions,
-      variableData,
       placeholders,
       placeholderData,
       templateFormat,
@@ -1348,6 +1445,11 @@ const WorkbenchProvider = ({ children }) => {
     async ({ index, startRun }) => {
       if (startRun) {
         const payload = getSaveTemplatePayload(index, "prompt");
+        // saveAndRun has saved every edit, so run the stored version, as the
+        // socket does. For a committed version whose stored configuration has
+        // fewer fields, sending this one would run a new draft instead, and
+        // the poll below would show this version's old answer.
+        delete payload.prompt_config;
         await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current),
           payload,
@@ -1375,13 +1477,7 @@ const WorkbenchProvider = ({ children }) => {
         return Promise.resolve(null);
       }
       const payload = getSaveTemplatePayload(index, isRun);
-      // An unsaved prompt has no name yet; let the backend keep the draft's own.
-      if (!payload.name) delete payload.name;
-      const post = (promptId) =>
-        axios.post(
-          endpoints.develop.runPrompt.runTemplatePrompt(promptId),
-          payload,
-        );
+      const post = (promptId) => postPrompt(promptId, payload);
       if (promptIdRef.current && promptIdRef.current !== "new") {
         return post(promptIdRef.current);
       }
@@ -1612,7 +1708,7 @@ const WorkbenchProvider = ({ children }) => {
 
       const queued = indexesToRun.filter((index) => saveEdit(index));
 
-      if (queued.length) {
+      if (queued.length && mountedRef.current) {
         setSelectedVersions((pre) =>
           pre.map((version, idx) =>
             queued.includes(idx)
@@ -1645,6 +1741,7 @@ const WorkbenchProvider = ({ children }) => {
 
     drafts.forEach(({ entry }, i) => {
       const { columnId, from } = entry;
+      entry.saveOnExit?.(created?.[i]?.template_version);
       if (pending.get(columnId) !== entry) return;
       if (!mountedRef.current || promptIdRef.current !== id) {
         finishDraftCreation(pending, columnId);
@@ -1681,6 +1778,15 @@ const WorkbenchProvider = ({ children }) => {
     });
   };
 
+  const draftPrompt = (index) => {
+    const payload = getSaveTemplatePayload(index, false);
+    return {
+      variable_names: payload.variable_names,
+      prompt_config: payload.prompt_config,
+      evaluation_configs: [],
+    };
+  };
+
   // Create each queued draft from this render's editor, including any edits
   // made in the same event. Release waiting runs only once the new version is
   // rendered, so the run and autosave mutations use it in their payloads.
@@ -1699,15 +1805,7 @@ const WorkbenchProvider = ({ children }) => {
       } else if (!isUnversionedDraft(column)) {
         finishDraftCreation(pending, columnId);
       } else if (entry.status === "queued") {
-        const payload = getSaveTemplatePayload(index, false);
-        queued.push({
-          entry,
-          prompt: {
-            variable_names: payload.variable_names,
-            prompt_config: payload.prompt_config,
-            evaluation_configs: [],
-          },
-        });
+        queued.push({ entry, prompt: draftPrompt(index) });
       }
     }
     if (queued.length) void createDrafts(queued);
@@ -1723,6 +1821,7 @@ const WorkbenchProvider = ({ children }) => {
   }, [templateFormat]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onRestoreVersion = (version) => {
+    editedVariableColumns.current.delete(selectedVersions[0]?.id);
     finishDraftCreation(draftCreation.current, selectedVersions[0]?.id);
     setSelectedVersionByIndex(0, (prev) => {
       return {
@@ -1809,7 +1908,13 @@ const WorkbenchProvider = ({ children }) => {
     let cancelled = false;
     axios
       .get(endpoints.develop.runPrompt.getPromptVersions(), {
-        params: { template_id: id, page: 1 },
+        // Ask for this version by name: the list is paged, so an older
+        // version may not be on its first page.
+        params: {
+          template_id: id,
+          template_version: `v${want.replace(/^v/i, "")}`,
+          page: 1,
+        },
       })
       .then((res) => {
         const hit = (res?.data?.results ?? []).find((v) =>
@@ -1817,6 +1922,10 @@ const WorkbenchProvider = ({ children }) => {
         );
         if (cancelled) return;
         if (!hit) {
+          enqueueSnackbar(
+            `Version ${want} was not found. Showing the latest version.`,
+            { variant: "warning" },
+          );
           setVersionSettled(true);
           return;
         }
@@ -2063,10 +2172,28 @@ const WorkbenchProvider = ({ children }) => {
     finishDraftCreation(draftCreation.current, selectedVersions[index]?.id);
   };
 
+  const flushInlineVariables = () => {
+    if (pendingVariableCommits.size) {
+      flushSync(() => pendingVariableCommits.forEach((commit) => commit()));
+    }
+  };
+
   const saveAndRun = async (index) => {
-    const promptId = await ensurePromptDraft();
+    flushInlineVariables();
     const targets =
       index === undefined ? selectedVersions.map((_, idx) => idx) : [index];
+    // A failed creation restores the committed version. Retry with the
+    // displayed variables before allowing Run to use that column.
+    const retry = targets.filter((i) => {
+      const column = selectedVersionsRef.current[i];
+      return (
+        column &&
+        !column.isDraft &&
+        editedVariableColumns.current.has(column.id)
+      );
+    });
+    if (retry.length) saveAndDraftAll(retry);
+    const promptId = await ensurePromptDraft();
     const columns = targets.map((target) => selectedVersions[target]);
     if (!columns.length || columns.some((column) => !column)) return;
     const keys = columns.map((column, i) => runColumnKey(column, targets[i]));
@@ -2118,6 +2245,7 @@ const WorkbenchProvider = ({ children }) => {
         keys.every(owns) &&
         !columnsChanged(selectedVersionsRef.current)
       ) {
+        flushInlineVariables();
         const busy = targets.filter((target) =>
           debouncedSaveOrRunPromptTemplate.isPending(target),
         );
@@ -2168,6 +2296,7 @@ const WorkbenchProvider = ({ children }) => {
       return;
     }
 
+    keys.forEach((key) => editedVariableColumns.current.delete(key));
     // If no index we run all
     if (index === undefined) {
       runningVersionIndexMapping.current = current.reduce(
@@ -2220,16 +2349,24 @@ const WorkbenchProvider = ({ children }) => {
   };
 
   const setVariableDataModified = useCallback(
-    (...v) => {
-      setVariableData(...v);
+    (update) => {
+      if (!isNewPromptDraft && promptIdRef.current !== id) return;
+      // Several rows can commit before React renders. Merge each into the
+      // previous edit, including any columns and extra rows from the drawer.
+      const next =
+        typeof update === "function" ? update(variableDataRef.current) : update;
+      variableDataRef.current = next;
+      if (mountedRef.current) setVariableData(next);
       const saveDraftIndexes = prompts.reduce(
         (acc, { prompts: currentPrompts }, i) => {
           const finalVariables = getVariables(
             currentPrompts,
-            v[0],
+            next,
             templateFormat,
           );
           if (Object.keys(finalVariables).length) {
+            const column = selectedVersionsRef.current[i];
+            if (column) editedVariableColumns.current.add(column.id);
             acc.push(i);
           }
           return acc;
@@ -2239,7 +2376,7 @@ const WorkbenchProvider = ({ children }) => {
 
       saveAndDraftAll(saveDraftIndexes);
     },
-    [saveAndDraftAll, setVariableData, prompts, templateFormat],
+    [id, isNewPromptDraft, saveAndDraftAll, prompts, templateFormat],
   );
 
   const setPlaceholdersDataModified = useCallback(
@@ -2266,6 +2403,7 @@ const WorkbenchProvider = ({ children }) => {
         modelConfig,
         variableDrawerOpen,
         setVariableDrawerOpen,
+        pendingVariableCommits,
         variableData,
         setVariableData: setVariableDataModified,
         placeholderData,
@@ -2338,6 +2476,7 @@ const WorkbenchProvider = ({ children }) => {
         setModelConfig,
         ensurePromptDraft,
         isNewPromptDraft,
+        promptAccessState,
         templateFormat,
         setTemplateFormat: (v) => {
           templateFormatUserChanged.current = true;

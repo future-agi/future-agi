@@ -1,5 +1,13 @@
-import React, { useMemo, useCallback, useEffect, useRef } from "react";
-import { Box, Paper, useTheme, Alert } from "@mui/material";
+import React, {
+  useMemo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import PropTypes from "prop-types";
+import { LoadingScreen } from "src/components/loading-screen";
+import { Box, Paper, useTheme, Alert, Button } from "@mui/material";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 
 import { useObserveHeader } from "../project/context/ObserveHeaderContext";
@@ -11,16 +19,23 @@ import {
   ViewConfigModal,
   TabContextMenu,
 } from "src/components/observe-tabs";
-import { useTabStoreShallow } from "./LLMTracing/tabStore";
+import { useTabStore, useTabStoreShallow } from "./LLMTracing/tabStore";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { ProjectDetailTracesContext } from "src/api/project/projectDetailTracesContext";
 import { useQueryClient } from "@tanstack/react-query";
-import { useGetSavedViews, SAVED_VIEWS_KEY } from "src/api/project/saved-views";
+import {
+  useGetSavedViews,
+  useGetSavedView,
+  savedViewsKey,
+  classifySavedViewError,
+  removeSavedViewFromCache,
+} from "src/api/project/saved-views";
 import ReplayDrawer from "./ReplayDrawer/ReplayDrawer";
 import {
   resetReplaySessionsStore,
   resetSessionsGridStore,
 } from "./SessionsView/ReplaySessions/store";
-import { resetTraceGridStore } from "./LLMTracing/states";
+import { resetTraceGridStore, useLLMTracingStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
 import { withLiveGridApi } from "src/utils/gridApi";
 import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
@@ -28,7 +43,7 @@ import ResourceUnavailable from "src/sections/common/ResourceUnavailable/Resourc
 import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { paths } from "src/routes/paths";
 import TabErrorBoundary from "src/components/tab-error-boundary";
-import { OldPageMovedNotice } from "src/sections/insights-hub/MovedToInsightsNotice";
+import { useIsObserveViewer } from "./utils/observeAccess";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
@@ -36,6 +51,8 @@ const TAB_TO_ROUTE = {
   sessions: { route: "sessions", params: {} },
   users: { route: "users", params: {} },
   query: { route: "query", params: {} },
+  "score-analytics": { route: "score-analytics", params: {} },
+  downloads: { route: "downloads", params: {} },
   insights: { route: "insights", params: {} },
 };
 
@@ -45,8 +62,18 @@ const ObservePage = React.memo(() => {
   const location = useLocation();
   const navigate = useNavigate();
   const { observeId } = useParams();
+  const isViewer = useIsObserveViewer();
+  const currentRouteSegment = useMemo(() => {
+    const segments = location.pathname.split("/").filter(Boolean);
+    return segments[segments.length - 1] || "llm-tracing";
+  }, [location.pathname]);
+  const isTracingRoute =
+    location.pathname.includes("/llm-tracing") ||
+    (Boolean(observeId) && currentRouteSegment === observeId);
   const { data: projectDetail, error: projectDetailError } =
-    useGetProjectDetails(observeId);
+    useGetProjectDetails(observeId, true, false, {
+      includeHasVoiceCalls: isTracingRoute,
+    });
   const { data: savedViewsData } = useGetSavedViews(observeId);
   const queryClient = useQueryClient();
 
@@ -55,6 +82,7 @@ const ObservePage = React.memo(() => {
     createModalOpen,
     editModalView,
     contextMenuAnchor,
+    openEditModal,
     closeCreateModal,
     closeContextMenu,
     startRenaming,
@@ -62,6 +90,7 @@ const ObservePage = React.memo(() => {
     createModalOpen: s.createModalOpen,
     editModalView: s.editModalView,
     contextMenuAnchor: s.contextMenuAnchor,
+    openEditModal: s.openEditModal,
     closeCreateModal: s.closeCreateModal,
     closeContextMenu: s.closeContextMenu,
     startRenaming: s.startRenaming,
@@ -69,11 +98,39 @@ const ObservePage = React.memo(() => {
 
   // Active tab for the new tab system
   const [activeTab, setActiveTab] = useUrlState("tab", "traces");
-
-  const currentRouteSegment = useMemo(() => {
-    const segments = location.pathname.split("/").filter(Boolean);
-    return segments[segments.length - 1] || "llm-tracing";
-  }, [location.pathname]);
+  const linkedViewId = new URLSearchParams(location.search)
+    .get("tab")
+    ?.replace(/^view-/, "");
+  const isNamedLink = new URLSearchParams(location.search)
+    .get("tab")
+    ?.startsWith("view-");
+  const viewDetail = useGetSavedView(
+    observeId,
+    isNamedLink ? linkedViewId : null,
+  );
+  const [unavailableId, setUnavailableId] = useState(null);
+  const unavailable =
+    isNamedLink &&
+    (unavailableId === linkedViewId ||
+      (viewDetail.isError &&
+        classifySavedViewError(viewDetail.error).kind ===
+          "unavailable_record"));
+  useEffect(() => {
+    if (unavailable && unavailableId !== linkedViewId) {
+      setUnavailableId(linkedViewId);
+      lastHydratedTabRef.current = null;
+      setHydratedTab(null);
+      removeSavedViewFromCache(queryClient, linkedViewId);
+      setActiveViewConfig(null);
+      resetTabStore();
+    }
+  }, [
+    unavailable,
+    unavailableId,
+    linkedViewId,
+    queryClient,
+    setActiveViewConfig,
+  ]);
 
   // Derive active tab from URL on initial load / route changes
   useEffect(() => {
@@ -87,6 +144,10 @@ const ObservePage = React.memo(() => {
     if (tab && tab.startsWith("view-")) return;
     if (currentRouteSegment === "query") {
       setActiveTab("query");
+    } else if (currentRouteSegment === "score-analytics") {
+      setActiveTab("score-analytics");
+    } else if (currentRouteSegment === "downloads") {
+      setActiveTab("downloads");
     } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
@@ -112,21 +173,51 @@ const ObservePage = React.memo(() => {
   // changes; the value for `tab=view-<id>` is stable across saved-views
   // refetches so we don't churn the apply effect on every mutation invalidate.
   const lastHydratedTabRef = useRef(null);
+  const [hydratedTab, setHydratedTab] = useState(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const tab = params.get("tab");
     if (!tab || !tab.startsWith("view-")) {
       lastHydratedTabRef.current = null;
+      setHydratedTab(null);
       return;
     }
     if (lastHydratedTabRef.current === tab) return;
-    const customViews = savedViewsData?.custom_views ?? [];
-    if (!customViews.length) return;
-    const view = customViews.find((v) => `view-${v.id}` === tab);
+    const view = viewDetail.data;
+    if (viewDetail.isPending || viewDetail.isError) return;
     if (!view?.config) return;
+    if (view.id != null && String(view.id) !== linkedViewId) return;
     lastHydratedTabRef.current = tab;
+    setHydratedTab(tab);
     setActiveViewConfig(view.config);
-  }, [location.search, savedViewsData, setActiveViewConfig]);
+    const route =
+      view.tab_type === "users" || view.tab_type === "user_detail"
+        ? "users"
+        : view.tab_type === "sessions"
+          ? "sessions"
+          : "llm-tracing";
+    const selected = view.tab_type === "spans" ? "spans" : "trace";
+    if (
+      currentRouteSegment !== route ||
+      (route === "llm-tracing" && params.get("selectedTab") !== selected)
+    ) {
+      const canonical = new URLSearchParams({ tab });
+      if (route === "llm-tracing") canonical.set("selectedTab", selected);
+      navigate(`/dashboard/observe/${observeId}/${route}?${canonical}`, {
+        replace: true,
+      });
+    }
+  }, [
+    location.search,
+    linkedViewId,
+    viewDetail.data,
+    viewDetail.isPending,
+    viewDetail.isError,
+    setActiveViewConfig,
+    currentRouteSegment,
+    navigate,
+    observeId,
+  ]);
 
   // Handle tab change from ObserveTabBar
   const handleTabChange = useCallback(
@@ -143,7 +234,7 @@ const ObservePage = React.memo(() => {
       let viewTabType = "traces";
       if (tabKey.startsWith("view-")) {
         const viewId = tabKey.replace("view-", "");
-        const cached = queryClient.getQueryData([SAVED_VIEWS_KEY, observeId]);
+        const cached = queryClient.getQueryData(savedViewsKey(observeId));
         const customViews = cached?.custom_views ?? [];
         const view = customViews.find((v) => v.id === viewId);
         activeConfig = view?.config || null;
@@ -164,13 +255,15 @@ const ObservePage = React.memo(() => {
         params.set("tab", tabKey);
 
         if (isUsersView) {
-          // Users-typed views use a different config schema (config.filters is
-          // an object, not an array) and its own URL-state key pair.
-          if (activeConfig?.filters?.dateFilter) {
-            params.set(
-              "userDateFilter",
-              JSON.stringify(activeConfig.filters.dateFilter),
-            );
+          // Users views keep their date in display.dateFilter (UsersView
+          // getConfig; migration 0078 moved the legacy filters.dateFilter
+          // there). Seed it with the tab so the list does not render, and
+          // query, the default date between the switch and applyConfig.
+          const userDateFilter =
+            activeConfig?.display?.dateFilter ??
+            activeConfig?.filters?.dateFilter;
+          if (userDateFilter) {
+            params.set("userDateFilter", JSON.stringify(userDateFilter));
           }
         } else if (isSessionsView) {
           // Sessions uses sessionFilter / sessionDateFilter URL keys.
@@ -301,7 +394,12 @@ const ObservePage = React.memo(() => {
       resetReplaySessionsStore();
       resetSessionsGridStore();
       resetTraceGridStore();
+      const tracing = useLLMTracingStore.getState();
+      tracing.resetStates();
+      tracing.initUrlState_traceDetailDrawerOpen();
+      tracing.initUrlState_spanDetailDrawerOpen();
       resetTabStore();
+      setActiveViewConfig(null);
       withLiveGridApi(headerConfig?.gridApi, (api) => api.deselectAll?.());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -319,9 +417,12 @@ const ObservePage = React.memo(() => {
 
   // The legacy 400 can also mean a transient failure. Keep cached content in
   // that case, but honor a definitive refusal even after a successful load.
-  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
-    acceptLegacy400: !projectDetail,
-  });
+  const projectUnavailableKind = getResourceUnavailableKind(
+    projectDetailError,
+    {
+      acceptLegacy400: !projectDetail,
+    },
+  );
   if (projectUnavailableKind) {
     return (
       <Box sx={containerStyles}>
@@ -339,18 +440,20 @@ const ObservePage = React.memo(() => {
     <Box sx={containerStyles}>
       {/* Header Section */}
       <Paper sx={headerPaperStyles}>
-        <ObserveHeader
-          text={headerConfig.text}
-          filterTrace={headerConfig.filterTrace}
-          filterSpan={headerConfig.filterSpan}
-          selectedTab={headerConfig.selectedTab}
-          filterSession={headerConfig.filterSession}
-          filterUsers={headerConfig.filterUsers}
-          searchUsers={headerConfig.searchUsers}
-          sortUsers={headerConfig.sortUsers}
-          refreshData={headerConfig.refreshData}
-          resetFilters={headerConfig.resetFilters}
-        />
+        <ProjectDetailTracesContext.Provider value={isTracingRoute}>
+          <ObserveHeader
+            text={headerConfig.text}
+            filterTrace={headerConfig.filterTrace}
+            filterSpan={headerConfig.filterSpan}
+            selectedTab={headerConfig.selectedTab}
+            filterSession={headerConfig.filterSession}
+            filterUsers={headerConfig.filterUsers}
+            searchUsers={headerConfig.searchUsers}
+            sortUsers={headerConfig.sortUsers}
+            refreshData={headerConfig.refreshData}
+            resetFilters={headerConfig.resetFilters}
+          />
+        </ProjectDetailTracesContext.Provider>
       </Paper>
 
       {/* Tabs Section */}
@@ -360,8 +463,10 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
+          projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
-          canSaveView={currentRouteSegment !== "ask"}
+          canSaveView={currentRouteSegment !== "ask" && !isViewer}
+          canManageViews={!isViewer}
         />
       </Paper>
 
@@ -371,17 +476,48 @@ const ObservePage = React.memo(() => {
         sx={{ px: 2, flexShrink: 0, bgcolor: "background.paper" }}
       />
 
-      {/* The old Insights and Ask pages point to their Insights hub tabs. */}
-      <OldPageMovedNotice
-        segment={currentRouteSegment}
-        projectId={observeId}
-      />
-
       {/* Content Section */}
       <Box sx={contentStyles}>
-        <TabErrorBoundary resetKey={currentRouteSegment}>
-          <Outlet />
-        </TabErrorBoundary>
+        {isNamedLink && (unavailable || viewDetail.isError) ? (
+          <Box role="alert" sx={{ p: 6, textAlign: "center" }}>
+            <Box sx={{ fontWeight: 600, mb: 1 }}>
+              {unavailable
+                ? "This view is unavailable"
+                : "Could not load this view"}
+            </Box>
+            <Box sx={{ color: "text.secondary", mb: 2 }}>
+              {unavailable
+                ? "It may have been deleted, made private, or belong to a different project."
+                : "Please retry. Your connection may be unavailable."}
+            </Box>
+            <Button
+              onClick={() => {
+                setUnavailableId(null);
+                viewDetail.refetch();
+              }}
+            >
+              Retry
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => handleTabChange("traces")}
+            >
+              Go to traces
+            </Button>
+          </Box>
+        ) : isNamedLink &&
+          (!viewDetail.data || hydratedTab !== `view-${linkedViewId}`) ? (
+          <LoadingScreen
+            variant="orbit"
+            sx={{ minHeight: "60vh", backgroundColor: "background.paper" }}
+          />
+        ) : (
+          <TabErrorBoundary resetKey={currentRouteSegment}>
+            <ProjectDetailTracesContext.Provider value={isTracingRoute}>
+              <Outlet />
+            </ProjectDetailTracesContext.Provider>
+          </TabErrorBoundary>
+        )}
       </Box>
       <ReplayDrawer
         gridApi={headerConfig?.gridApi}
@@ -395,16 +531,21 @@ const ObservePage = React.memo(() => {
         onClose={closeCreateModal}
         mode={editModalView ? "edit" : "create"}
         initialValues={editModalView}
+        projectName={projectDetail?.name}
+        isActiveView={activeTab === `view-${editModalView?.id}`}
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {
+            if (newView.config !== undefined) {
+              setActiveViewConfig(newView.config);
+            }
             handleTabChange(`view-${newView.id}`);
           }
         }}
       />
 
       {/* Tab context menu (right-click on custom view tabs) */}
-      {contextMenuAnchor && (
+      {contextMenuAnchor && !isViewer && (
         <TabContextMenu
           anchorPosition={contextMenuAnchor}
           view={
@@ -413,7 +554,11 @@ const ObservePage = React.memo(() => {
             ) ?? null
           }
           projectId={observeId}
+          projectName={projectDetail?.name}
+          activeTab={activeTab}
+          isDirty={useTabStore.getState().isDirty}
           onClose={closeContextMenu}
+          onEdit={openEditModal}
           onRename={startRenaming}
           onTabChange={handleTabChange}
         />

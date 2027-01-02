@@ -106,12 +106,14 @@ describe("Request detail drawer, timeline", () => {
     expect(dialog.textContent).not.toContain("01M5CASWE8X9X18KSVMAQ7Z3PE");
     await user.click(screen.getByRole("button", { name: "Copy reference" }));
     expect(writeText).toHaveBeenCalledWith("01M5CASWE8X9X18KSVMAQ7Z3PE");
-    const summary = within(screen.getByRole("list", { name: "Summary" }));
+    const summary = within(screen.getByRole("group", { name: "Summary" }));
     expect(summary.getByText("470 ms")).toBeInTheDocument();
     expect(summary.getByText("7 in / 7 out")).toBeInTheDocument();
     expect(summary.getByText("$0.000005")).toBeInTheDocument();
     expect(summary.getByText("Own key")).toBeInTheDocument();
-    expect(screen.getByText("gpt-4-turbo → gpt-4o-mini")).toBeInTheDocument();
+    expect(
+      screen.getByText("gpt-4-turbo routed to gpt-4o-mini"),
+    ).toBeInTheDocument();
   });
 
   it("draws attempts and the fallback on one time axis", () => {
@@ -130,7 +132,7 @@ describe("Request detail drawer, timeline", () => {
     expect(rows[1]).toHaveTextContent("502 · Upstream 5xx");
     expect(rows[1]).toHaveTextContent("+2 ms");
     expect(rows[1]).toHaveTextContent("214 ms");
-    expect(rows[2]).toHaveTextContent("Model fallback · openai / gpt-4o-mini");
+    expect(rows[2]).toHaveTextContent("Model fallback · OpenAI / gpt-4o-mini");
     expect(rows[2]).toHaveTextContent("Billed");
     // Bars are placed and sized on the request's axis (470 ms).
     const bar = rows[1].querySelector("[data-bar]");

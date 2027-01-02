@@ -133,7 +133,7 @@ def test_lock_is_verified_idempotent_and_does_not_expose_hidden_content(
     assert lock.document["test"] >= 4
     assert lock.document["environment"] == environment.digest
     assert lock.document["scorer"]["suite"] == suite.digest
-    row = releases.list_releases(organization)[0]["suites"][0]
+    row = releases.list_releases(organization, releases.ANY_WORKSPACE)[0]["suites"][0]
     assert row["lock"]["digest"] == lock.digest
     assert row["lock"]["rl_access"] is False
     assert "splits" not in row["lock"]
@@ -181,7 +181,7 @@ def test_private_customization_stays_unlocked(package, organization):
     _, copy = package(organization=organization)
     with pytest.raises(HostedHarnessError, match="private copy"):
         lock_release(copy)
-    rows = releases.list_releases(organization)
+    rows = releases.list_releases(organization, releases.ANY_WORKSPACE)
     assert (
         len(rows) == 1
     )  # identical published content is deduplicated by the catalogue

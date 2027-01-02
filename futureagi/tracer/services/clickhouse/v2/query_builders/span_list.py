@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from django.conf import settings
 
@@ -26,25 +27,35 @@ from tracer.services.clickhouse.query_builders.filter_seed_witness import (
     ceil_hour,
     floor_hour,
 )
+from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    UnsupportedFilterShapeError,
     _parts,
     partition_span_filter_plans,
+    span_bookmark_predicate,
 )
 from tracer.services.clickhouse.query_builders.span_list import (
     SpanListQueryBuilder,
     _unix_microseconds,
+)
+from tracer.services.clickhouse.v2.env_release_columns import (
+    environment_release_columns_exist,
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
     rewrite_v1_sql_to_v2,
 )
+from tracer.services.trace_bookmarks import (
+    bookmarked_trace_pairs,
+    is_span_bookmark_filter,
+)
 
 # Every stored CH25 ``spans`` column every install has, in the declared order
 # of ``v2/schema/002_spans_v2.sql`` followed by ``028_environment_release.sql``
 # / ``039_environment_release_default_expr_and_indexes.sql`` — that is, the set
 # an ordinary ``SELECT *`` returns there (MATERIALIZED and ALIAS columns are
-# excluded; the 040 trajectory pointer columns are listed apart, below). The
+# excluded). The
 # latest-state collapse that replaced ``FROM spans FINAL`` projects this set
 # verbatim, so no consumer of the former source loses a column.
 # ``test_span_latest_state_argmax`` pins it against the schema files; a stored
@@ -104,19 +115,6 @@ _PHYSICAL_SPAN_COLUMNS = (
 # named in ``CH_INSERT_COLUMNS``. Exported for replay-projection parity checks.
 _ENVIRONMENT_RELEASE_COLUMNS = ("environment", "release")
 
-# Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
-# once 040 is applied, so they join the packed set only while the read flag is
-# on; with it off a dotted filter key such as ``metadata.payload_encoding`` must
-# never pull a bare pointer column into the collapse.
-_TRAJECTORY_POINTER_COLUMNS = (
-    "input_item_hashes",
-    "output_item_hashes",
-    "tool_def_hashes",
-    "item_scope_id",
-    "payload_encoding",
-    "payload_envelope",
-)
-
 # The deployed ReplacingMergeTree sorting key, in its declared order. The hour
 # is a key *expression*, so it is grouped rather than selected; the other five
 # are plain key columns and pass through the collapse unchanged.
@@ -144,9 +142,6 @@ _PHYSICAL_SPAN_FLOOR_COLUMNS = frozenset(
 )
 _PHYSICAL_SPAN_COLUMN_REFERENCE_RE = re.compile(
     r"\b(" + "|".join(_PHYSICAL_SPAN_COLUMNS) + r")\b"
-)
-_TRAJECTORY_POINTER_REFERENCE_RE = re.compile(
-    r"\b(" + "|".join(_TRAJECTORY_POINTER_COLUMNS) + r")\b"
 )
 
 
@@ -198,6 +193,78 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         "service_name",
     )
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._request_filters = self.filters
+        self.bookmark_filter_truncated = False
+        self.bounded_filter_scope_empty = False
+        bookmark = next(
+            (item for item in self.filters if is_span_bookmark_filter(item)), None
+        )
+        if bookmark is None:
+            return
+
+        # Bind once after project authorization. The cursor and attestation
+        # still describe the public filter, never the list of private keys.
+        projects = self.project_ids or ([self.project_id] if self.project_id else [])
+        if not projects or not all(projects):
+            raise UnsupportedFilterShapeError("Span bookmarks require a project")
+        pairs, self.bookmark_filter_truncated = bookmarked_trace_pairs(projects)
+        keys = tuple(pairs)
+        self.bounded_filter_scope_empty = not keys
+        self.filters = [
+            item for item in self.filters if not is_span_bookmark_filter(item)
+        ]
+        self.filters.append({**bookmark, "_bookmarked_trace_keys": keys})
+
+    def _translate_span_filters(
+        self, fb: ClickHouseFilterBuilder
+    ) -> tuple[str, dict[str, Any]]:
+        # build(), build_count_query() and build_id_query() use row predicates.
+        # Handle bookmarks here so the generic translator cannot skip one.
+        ordinary = []
+        bookmark = None
+        for item in self.filters:
+            if is_span_bookmark_filter(item):
+                bookmark = item
+            else:
+                ordinary.append(item)
+        if bookmark is None:
+            return super()._translate_span_filters(fb)
+        scope, binds = span_bookmark_predicate(
+            bookmark.get("_bookmarked_trace_keys"),
+            multi_project=self.project_ids is not None,
+            param="bookmarked_traces",
+        )
+        if any(
+            not (item.get("filter_config") or item.get("filterConfig"))
+            for item in ordinary
+        ):
+            raise UnsupportedFilterShapeError("Missing span filter configuration")
+        where, params = fb.translate(ordinary, strict=True)
+        return (f"({where}) AND {scope}" if where else scope), {**params, **binds}
+
+    def parse_time_range(  # type: ignore[override]
+        self, filters: list[dict]
+    ) -> tuple[datetime, datetime]:
+        # The selector still has the public filters. Both it and the SQL must
+        # use the same default end time, even after binding the bookmarks.
+        start, end = (
+            self._bounded_request_window
+            if filters is self._request_filters
+            else super().parse_time_range(filters)
+        )
+        if start is None or end is None:
+            raise UnsupportedFilterShapeError("Span queries require a bounded window")
+        return start, end
+
+    @staticmethod
+    def _plan_uses_indexed_anchor(plan: Any) -> bool:
+        # An empty bookmark set needs no candidate scan, even on a busy page.
+        if plan.seed_predicate == "0":
+            return True
+        return SpanListQueryBuilder._plan_uses_indexed_anchor(plan)
+
     def supports_filter_population_time_discovery(self):
         """Thin raw-column gap discovery, independent of statement abort caps.
 
@@ -216,7 +283,9 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         )
 
     def _filter_population_plans(self):
-        plans, _ = partition_span_filter_plans(self.filters)
+        plans, _ = partition_span_filter_plans(
+            self.filters, project_ids=self.project_ids or self.project_id
+        )
         return [
             plan
             for plan in plans
@@ -799,21 +868,16 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         """
         rewritten = rewrite_v1_sql_to_v2(consumer_sql)
         referenced = set(_PHYSICAL_SPAN_COLUMN_REFERENCE_RE.findall(rewritten))
-        packed = tuple(
+        if (
+            not referenced.isdisjoint(_ENVIRONMENT_RELEASE_COLUMNS)
+            and not environment_release_columns_exist()
+        ):
+            referenced.difference_update(_ENVIRONMENT_RELEASE_COLUMNS)
+        return tuple(
             column
             for column in _PHYSICAL_SPAN_COLUMNS
             if column not in _PHYSICAL_SPAN_KEY_COLUMNS
             and (column in _PHYSICAL_SPAN_FLOOR_COLUMNS or column in referenced)
-        )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            is_trajectory_store_read_enabled,
-        )
-
-        if not is_trajectory_store_read_enabled():
-            return packed
-        pointers = set(_TRAJECTORY_POINTER_REFERENCE_RE.findall(rewritten))
-        return packed + tuple(
-            column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
         )
 
     def _latest_state_source_sql(
@@ -1002,6 +1066,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
     def build_content_query(
         self, span_ids, *, span_identities=None, include_trajectory: bool = False
     ):
+        del include_trajectory
         identities = self._normalize_span_identities(span_identities)
         ids = tuple(dict.fromkeys(str(value) for value in span_ids if value))
         if not ids or identities == ():
@@ -1036,7 +1101,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
-            "attrs_string, attrs_number, attrs_bool, "
+            "attrs_string, attrs_number, attrs_bool, tags, "
             "toJSONString(metadata) AS metadata"
         )
         identity_sql = "project_id, observation_type, service_name, trace_id, id"
@@ -1049,16 +1114,6 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                 GROUP BY {identity_sql}
                 HAVING max({recording_resource_path_sql()})
             )) AS has_resource_mark"""
-        if include_trajectory:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TRAJECTORY_SPAN_COLUMNS,
-                is_trajectory_store_read_enabled,
-            )
-
-            if is_trajectory_store_read_enabled():
-                content_columns_sql = (
-                    f"{content_columns_sql}, {', '.join(TRAJECTORY_SPAN_COLUMNS)}"
-                )
         source = self._filter_match_source_sql(
             scope, consumer_sql=f"{content_columns_sql} {project_version}"
         )

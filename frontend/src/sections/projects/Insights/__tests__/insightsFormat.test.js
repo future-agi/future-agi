@@ -9,6 +9,8 @@ vi.mock("src/utils/axios", () => ({
 import { insightsErrorMessage } from "../insightsApi";
 import {
   estimateMinutes,
+  formatClock,
+  formatCost,
   formatCount,
   formatLatency,
   formatPercent,
@@ -18,8 +20,13 @@ import {
   runOutcome,
   runReadAny,
 } from "../insightsFormat";
-import { attributeError, facetChips } from "../insightsLenses";
-import { sessionTracesLink, unitLink, userPageLink } from "../insightsLinks";
+import {
+  ATTRIBUTE_KEY,
+  MAX_ATTRIBUTE_KEY_LENGTH,
+  attributeError,
+  facetChips,
+} from "../insightsLenses";
+import { unitLink, userPageLink } from "../insightsLinks";
 
 describe("a run that ended without a report", () => {
   it("accounts for every unit it read", () => {
@@ -30,10 +37,10 @@ describe("a run that ended without a report", () => {
       skipped_count: 2,
     };
     expect(runOutcome(run, "failures")).toBe(
-      "11 analysed (4 had no failure) · 1 couldn't be read · 2 skipped",
+      "15 analysed (4 had no failure) · 1 couldn't be read · 2 skipped",
     );
     expect(runOutcome(run, "custom")).toBe(
-      "11 analysed (4 not relevant to the question) · 1 couldn't be read · 2 skipped",
+      "15 analysed (4 not relevant to the question) · 1 couldn't be read · 2 skipped",
     );
     expect(runOutcome({ analysed_count: 3, skipped_count: 0 })).toBe(
       "3 analysed · 0 skipped",
@@ -57,11 +64,28 @@ describe("formatting", () => {
     expect(formatLatency(640)).toBe("640 ms");
   });
 
+  it("formats spend with thousands separators, as counts are", () => {
+    expect(formatCost(1274.96)).toBe("$1,274.96");
+    expect(formatCost(1070.63)).toBe("$1,070.63");
+    expect(formatCost(12345678.9)).toBe("$12,345,678.90");
+    expect(formatCost(0.4213)).toBe("$0.42");
+    expect(formatCost(100.5)).toBe("$100.50");
+    // A fraction of a cent keeps four decimals; nothing reads $0.
+    expect(formatCost(0.0062)).toBe("$0.0062");
+    expect(formatCost(0)).toBe("$0");
+    expect(formatCost(undefined)).toBe("–");
+  });
+
   it("formats elapsed time and estimates", () => {
     const now = new Date("2026-10-15T12:00:00Z");
     expect(relativeTime("2026-10-15T10:00:00Z", now)).toBe("2h ago");
     expect(relativeTime("2026-10-15T11:59:40Z", now)).toBe("just now");
     expect(formatSpan(165)).toBe("2m 45s");
+    // The follow-up's live timer reads as a clock, as the design's "0:12".
+    expect(formatClock(7)).toBe("0:07");
+    expect(formatClock(165)).toBe("2:45");
+    expect(formatClock(0)).toBe("0:00");
+    expect(formatClock(undefined)).toBe("");
     expect(estimateMinutes(108)).toBe("about 3 minutes");
     expect(estimateMinutes(10)).toBe("about 2 minutes");
     expect(humanizeKey("attr:asked_for_human")).toBe("Asked for human");
@@ -235,7 +259,23 @@ describe("unit facets and links", () => {
   });
 
   it("checks attribute keys", () => {
+    expect(attributeError({ key: "a" }, [])).toBe("");
     expect(attributeError({ key: "asked_for_human" }, [])).toBe("");
+    expect(
+      attributeError({ key: "a".repeat(MAX_ATTRIBUTE_KEY_LENGTH) }, []),
+    ).toBe("");
+    expect(
+      attributeError({ key: "a".repeat(MAX_ATTRIBUTE_KEY_LENGTH + 1) }, []),
+    ).toMatch(/40 characters/);
+    expect(attributeError({ key: "asked_for_human_" }, [])).toMatch(
+      /underscore/i,
+    );
+    expect(attributeError({ key: "a_" }, [])).toMatch(/underscore/i);
+    expect(ATTRIBUTE_KEY.test("a".repeat(MAX_ATTRIBUTE_KEY_LENGTH))).toBe(true);
+    expect(ATTRIBUTE_KEY.test("a".repeat(MAX_ATTRIBUTE_KEY_LENGTH + 1))).toBe(
+      false,
+    );
+    expect(ATTRIBUTE_KEY.test("foo_")).toBe(false);
     expect(attributeError({ key: "Asked" }, [])).toMatch(/Lowercase/);
     const dup = [{ key: "a" }, { key: "a" }];
     expect(attributeError(dup[0], dup)).toMatch(/own key/);
@@ -248,24 +288,11 @@ describe("unit facets and links", () => {
     expect(
       unitLink("p1", "users", { unit_id: "uuid", user_id: "cust 1" }).href,
     ).toBe("/dashboard/users/cust%201?userTab=sessions");
-    const session = new URL(
-      sessionTracesLink("p1", "s1", "2026-10-09T10:31:29Z"),
-      "https://app.test",
-    );
-    expect(session.pathname).toBe("/dashboard/observe/p1/llm-tracing");
-    expect(JSON.parse(session.searchParams.get("observeLinkFilter"))).toEqual([
-      {
-        column_id: "session_id",
-        filter_config: {
-          filter_type: "text",
-          filter_op: "equals",
-          filter_value: "s1",
-        },
-      },
-    ]);
-    expect(session.searchParams.get("primaryTraceDateFilter")).toContain(
-      "Custom",
-    );
+    // A session on its own page, as everywhere else a session opens.
+    expect(unitLink("p1", "sessions", { unit_id: "s1" })).toEqual({
+      href: "/dashboard/observe/p1/session/s1",
+      label: "Open session",
+    });
     expect(unitLink("p1", "users", { unit_id: "uuid" })).toBeNull();
   });
 

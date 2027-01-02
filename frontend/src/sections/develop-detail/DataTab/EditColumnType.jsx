@@ -192,7 +192,7 @@ const EditColumnType = () => {
                 justifyContent: "space-between",
               }}
             >
-              <Typography fontWeight={600} fontSize="16px">
+              <Typography fontWeight={600} fontSize="14px">
                 Update Column Type
               </Typography>
             </Box>

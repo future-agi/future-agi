@@ -219,7 +219,7 @@ export default function DraftList({
           >
             {REVIEW_COPY.notShown(more)}
           </Typography>
-          <Button size="small" variant="text" onClick={onShowMore}>
+          <Button size="small" variant="outlined" onClick={onShowMore}>
             {REVIEW_COPY.showMore(Math.min(more, PAGE_ROWS))}
           </Button>
         </Stack>

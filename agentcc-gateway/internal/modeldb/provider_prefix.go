@@ -27,8 +27,16 @@ func DBPrefix(providerID string) string {
 // own "<provider>/<model>" entry, then the entry under the provider's model
 // database prefix when its id is a preset that maps to another
 // ("together_ai/<model>" for "together"), then the model's general entry
-// (Get).
+// (Get). Its price is the one a call there is charged (ConnectionPriced).
 func (db *ModelDB) ForProvider(providerID, model string) (*ModelInfo, bool) {
+	info, ok := db.entryForProvider(providerID, model)
+	if !ok {
+		return nil, false
+	}
+	return db.ConnectionPriced(info, providerID, model), true
+}
+
+func (db *ModelDB) entryForProvider(providerID, model string) (*ModelInfo, bool) {
 	if db == nil {
 		return nil, false
 	}
@@ -38,7 +46,7 @@ func (db *ModelDB) ForProvider(providerID, model string) (*ModelInfo, bool) {
 		}
 		if prefix := DBPrefix(providerID); prefix != providerID {
 			if info, ok := db.models[prefix+"/"+model]; ok {
-				return info, true
+				return db.datedInfo(info, Now()), true
 			}
 		}
 	}

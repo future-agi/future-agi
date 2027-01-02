@@ -14,6 +14,7 @@ from ee.falcon_ai.modes import (
     CORE_TOOLS,
     MODES,
     PAGE_TO_MODE,
+    chosen_focus,
     detect_mode,
     drop_unentitled_tools,
     filter_tools_for_message,
@@ -79,11 +80,57 @@ def test_general_mode_mixes_catalog_and_native_tools():
     assert not {"add_columns", "get_cost_breakdown", "list_alert_monitors"} & names
 
 
+def test_general_mode_keeps_every_tool_and_those_of_the_skill():
+    skill = SimpleNamespace(tool_names=["web_search"])
+    names = _names(load_tools_for_mode("general", active_skill=skill))
+
+    for category in ALL_CATEGORIES:
+        assert _names(registry.list_by_category(category)) <= names, category
+    assert "web_search" in names
+
+
+@pytest.mark.parametrize("mode", ["general", "tracing", "evaluations"])
+def test_eval_tasks_alert_rules_and_error_issues_can_be_changed(mode):
+    assert {
+        "create_eval_task",
+        "pause_eval_task",
+        "create_alert_rule",
+        "update_error_cluster",
+    } <= _names(load_tools_for_mode(mode))
+
+
 def test_imagine_mode_is_where_render_widget_is_offered():
     """The other half of keeping render_widget out of general chat: Imagine is
     the one mode that still offers it."""
     assert detect_mode("imagine", "build me a widget") == "imagine"
     assert "render_widget" in _names(load_tools_for_mode("imagine"))
+
+
+@pytest.mark.parametrize(
+    ("mode", "focus", "chosen"),
+    [
+        ("imagine", "datasets", "datasets"),
+        ("imagine", "agents", "agents"),
+        # Nothing picked, nothing to add, or not a context at all.
+        ("imagine", None, None),
+        ("imagine", "auto", None),
+        ("imagine", "general", None),
+        ("imagine", "imagine", None),
+        ("imagine", ["datasets"], None),
+        # Elsewhere the page itself carries the pick.
+        ("tracing", "datasets", None),
+    ],
+)
+def test_only_an_imagine_chat_takes_a_second_context(mode, focus, chosen):
+    assert chosen_focus(mode, {"page": mode, "focus": focus}) == chosen
+
+
+def test_focus_only_adds_tools():
+    plain = _names(load_tools_for_mode("imagine"))
+    focused = _names(load_tools_for_mode("imagine", focus="datasets"))
+    assert chosen_focus("imagine", None) is None
+    assert plain < focused
+    assert {"add_dataset_rows", "get_eval_template"} <= focused - plain
 
 
 def test_tracing_mode_includes_error_feed_and_dashboards():
@@ -111,6 +158,18 @@ def test_skill_tool_names_are_loaded():
 
     names = _names(load_tools_for_mode("prompts", active_skill=Skill()))
     assert {"evaluate_with_agent", "get_dashboard"} <= names
+
+
+def test_skill_render_widget_is_offered_only_in_imagine_mode():
+    class Skill:
+        tool_names = ["render_widget", "get_dashboard"]
+
+    general = _names(load_tools_for_mode("general", active_skill=Skill()))
+    imagine = _names(load_tools_for_mode("imagine", active_skill=Skill()))
+
+    assert "render_widget" not in general
+    assert "get_dashboard" in general
+    assert "render_widget" in imagine
 
 
 def test_simulation_can_actually_be_executed():
@@ -203,8 +262,39 @@ def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
         "list_skills",
         "list_datasets",
     } <= names
-    # One check per load, for the caller's organization.
-    assert checked == [("fix_my_agent", str(organization.id))]
+    # One check per relevant feature per load, for the caller's organization.
+    org_id = str(organization.id)
+    assert set(checked) == {
+        ("error_feed", org_id),
+        ("fix_my_agent", org_id),
+        ("optimization", org_id),
+    }
+    assert len(checked) == len(set(checked))
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_optimization_tools_without_entitlement(
+    monkeypatch: pytest.MonkeyPatch, cloud: bool
+) -> None:
+    def deny(feature: str, **_: object) -> None:
+        raise FeatureUnavailable(feature)
+
+    monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", deny)
+    monkeypatch.setattr(
+        "tfc.capabilities.optimization.uses_cloud_optimization_plan", lambda: cloud
+    )
+    tools = load_tools_for_mode("prompts")
+    existing = {
+        "list_optimization_runs",
+        "get_optimization_run",
+        "stop_optimization_run",
+    }
+    optimization = existing | {"create_optimization_run"}
+    organization = SimpleNamespace(id=uuid.uuid4())
+    names = _names(drop_unentitled_tools(tools, organization))
+
+    assert names & optimization == (set() if cloud else existing)
+    assert not (_names(drop_unentitled_tools(tools, None)) & optimization)
 
 
 def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):
@@ -273,3 +363,23 @@ def test_usage_tools_follow_cloud_availability(monkeypatch, cloud_available):
 def test_datasets_mode_offers_eval_template_tools():
     names = _names(load_tools_for_mode("datasets"))
     assert {"create_eval_template", "get_eval_template"} <= names
+
+
+def test_evaluations_mode_can_find_what_it_can_change():
+    names = _names(load_tools_for_mode("evaluations"))
+    assert {
+        "list_eval_tasks",
+        "get_eval_task",
+        "list_eval_task_errors",
+        "list_eval_configs",
+        "list_alert_rules",
+    } <= names
+
+
+def test_message_filter_keeps_its_limit_after_many_recent_tools():
+    tools = load_tools_for_mode("general")
+    recent = [tool.name for tool in tools][:45]
+    filtered = filter_tools_for_message(tools, "run the evaluation again", recent)
+    assert set(recent) <= _names(filtered)
+    # Only the recent tools and the fixed core, none by relevance.
+    assert len(filtered) < 70

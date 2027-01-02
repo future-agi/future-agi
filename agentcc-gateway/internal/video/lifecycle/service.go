@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -33,18 +35,30 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// ManagedCreditLedger is the managed-credit ledger seam wired from the server
+// when managed credits are configured. Nil keeps video 100% inert/BYOK.
+type ManagedCreditLedger interface {
+	Reserve(ctx context.Context, org, holdID string, micros int64, ttl time.Duration, mode billing.ReserveMode) (billing.ReserveResult, error)
+	Settle(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error)
+	Void(ctx context.Context, org, holdID string, rec billing.Settlement) (billing.SettleResult, error)
+	MarkNeedsPush(ctx context.Context, org string) error
+}
+
 type Options struct {
-	Config      config.VideoConfig
-	Store       video.Store
-	Redis       *redisstate.Client
-	Budget      *redisstate.BudgetStore
-	Adapters    *provider.Registry
-	Artifacts   artifacts.Store
-	Engine      *pipeline.Engine
-	Clock       Clock
-	Hooks       Hooks
-	Prefix      string
-	DeniedHosts []string
+	Config                config.VideoConfig
+	Store                 video.Store
+	Redis                 *redisstate.Client
+	Budget                *redisstate.BudgetStore
+	Adapters              *provider.Registry
+	Artifacts             artifacts.Store
+	Engine                *pipeline.Engine
+	Clock                 Clock
+	Hooks                 Hooks
+	Prefix                string
+	DeniedHosts           []string
+	ManagedLedger         ManagedCreditLedger
+	RequireManagedCredits bool
+	ManagedMarkupBps      int
 }
 type Service struct {
 	metrics                           *metrics.Registry
@@ -66,6 +80,10 @@ type Service struct {
 	limiter                           *redisstate.RateLimiter
 	sweeper                           *artifacts.Sweeper
 	deniedHosts                       []string
+	managedMu                         sync.RWMutex
+	managedLedger                     ManagedCreditLedger
+	requireManagedCredits             bool
+	managedMarkupBps                  int
 }
 
 func New(o Options) (*Service, error) {
@@ -81,13 +99,40 @@ func New(o Options) (*Service, error) {
 	if o.Prefix == "" {
 		o.Prefix = "video:v1:"
 	}
-	s := &Service{cfg: o.Config, store: o.Store, redis: o.Redis, budget: o.Budget, adapters: o.Adapters, blobs: o.Artifacts, engine: o.Engine, clock: o.Clock, hooks: o.Hooks, prefix: o.Prefix, deniedHosts: append([]string(nil), o.DeniedHosts...)}
+	s := &Service{cfg: o.Config, store: o.Store, redis: o.Redis, budget: o.Budget, adapters: o.Adapters, blobs: o.Artifacts, engine: o.Engine, clock: o.Clock, hooks: o.Hooks, prefix: o.Prefix, deniedHosts: append([]string(nil), o.DeniedHosts...), managedLedger: o.ManagedLedger, requireManagedCredits: o.RequireManagedCredits, managedMarkupBps: o.ManagedMarkupBps}
 	s.limiter = redisstate.NewRateLimiter(o.Redis, nil, o.Prefix+"ratelimit:")
 	if o.Redis != nil {
 		s.sweeper = artifacts.NewSweeper(o.Redis, o.Artifacts, o.Prefix+"artifacts:")
 	}
 	return s, nil
 }
+
+// SetManagedCredits wires the org managed-credit ledger after startup (order
+// independent from configureVideo vs EnableManaged). Passing nil disables
+// managed credit holds and settlements.
+func (s *Service) SetManagedCredits(ledger ManagedCreditLedger, requireCredits bool, markupBps int) {
+	s.managedMu.Lock()
+	s.managedLedger = ledger
+	s.requireManagedCredits = requireCredits
+	s.managedMarkupBps = markupBps
+	s.managedMu.Unlock()
+}
+
+func (s *Service) managedCredits() (ManagedCreditLedger, bool, int) {
+	s.managedMu.RLock()
+	defer s.managedMu.RUnlock()
+	return s.managedLedger, s.requireManagedCredits, s.managedMarkupBps
+}
+
+func withMarkupMicros(micros int64, markupBps int) int64 {
+	if micros <= 0 || markupBps <= 0 {
+		return micros
+	}
+	return micros + (micros*int64(markupBps)+9999)/10000
+}
+
+func videoHoldKey(jobID string) string { return "video:" + jobID }
+
 func api(status int, code string) *models.APIError {
 	typ := models.ErrTypeInvalidRequest
 	if status >= 500 {
@@ -232,7 +277,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	if _, ok := s.adapters.Get(service); !ok {
 		return fail(api(503, "provider_not_configured"))
 	}
-	if allowed := rc.Metadata["auth_allowed_providers"]; allowed != "" && !slices.Contains(strings.Split(allowed, ","), service) {
+	if allowed := rc.Metadata["auth_allowed_providers"]; allowed != "" && !auth.MatchesPatternCSV(allowed, service) {
 		return fail(api(403, "provider_not_allowed"))
 	}
 	if s.redis != nil {
@@ -266,10 +311,18 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	if err != nil {
 		return fail(err)
 	}
+	managedLedger, requireManagedCredits, managedMarkupBps := s.managedCredits()
+	managed := rc.Metadata["billing_mode"] == models.BillingModeManaged && managedLedger != nil
 	estimate, err := tariff.Estimate(resolved, tariff.Options{MinTokensWithVideoInput: pc.MinTokensWithVideoInput})
 	priced := err == nil && pc.TariffRevision != "" && pc.TariffRevision == tariff.RevisionFor(service)
-	if !priced && !pc.AllowUnpricedModels {
-		return fail(api(503, "tariff_missing"))
+	if !priced {
+		// Managed credits never allow unpriced video jobs (fail closed).
+		if managed {
+			return fail(models.ErrForbidden("model pricing is not available for Future AGI credits"))
+		}
+		if !pc.AllowUnpricedModels {
+			return fail(api(503, "tariff_missing"))
+		}
 	}
 	r := resolved.Request
 	for i := range r.Inputs {
@@ -307,21 +360,88 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 		j.ReservedMicros = estimate.Micros
 		j.TariffRevision = estimate.TariffRevision
 		if estimate.Rate.USDPerMillion <= 0 || estimate.Rate.Unit != estimate.Unit {
+			if managed {
+				return fail(models.ErrForbidden("model pricing is not available for Future AGI credits"))
+			}
 			return fail(api(503, "tariff_missing"))
 		}
 		j.RateUSDPerMillion = estimate.Rate.USDPerMillion
 	} else {
 		j.SettlementState = video.SettlementUnsettled
 	}
+	// Check existing idempotency binding BEFORE taking a fresh managed hold so
+	// retries on tight credit balances replay cleanly instead of hitting 402.
+	if lookup, ok := s.store.(video.IdempotencyLookup); ok {
+		if existing, found, lerr := lookup.LookupIdempotency(ctx, org, string(resolved.Operation), idem, fp); lerr != nil {
+			return fail(lerr)
+		} else if found {
+			rc.Metadata[models.MetadataVideoID] = existing.Job.ID
+			rc.TraceID = existing.Job.TraceID
+			return existing, nil
+		}
+	}
+	managedHeld := false
+	if managed {
+		j.ManagedBilling = true
+		j.ManagedMarkupBps = managedMarkupBps
+		if requireManagedCredits {
+			holdMicros := withMarkupMicros(estimate.Micros, managedMarkupBps)
+			if holdMicros <= 0 && estimate.Micros > 0 {
+				holdMicros = 1
+			}
+			if holdMicros <= 0 {
+				return fail(models.ErrForbidden("model pricing is not available for Future AGI credits"))
+			}
+			holdTTL := max(75*time.Minute, s.cfg.Submit.Deadline+pc.Deadlines.Run+75*time.Minute)
+			res, rerr := managedLedger.Reserve(ctx, org, videoHoldKey(id), holdMicros, holdTTL, billing.ReserveNew)
+			if rerr != nil {
+				return fail(&models.APIError{Status: 503, Type: models.ErrTypeServer, Code: "managed_billing_unavailable", Message: "Future AGI credit billing is temporarily unavailable"})
+			}
+			switch res.Status {
+			case billing.ReserveOK:
+				j.ManagedHoldMicros = holdMicros
+				managedHeld = true
+			case billing.ReserveNoAccount:
+				_ = managedLedger.MarkNeedsPush(context.Background(), org)
+				return fail(&models.APIError{Status: 503, Type: models.ErrTypeServer, Code: "account_state_missing", Message: "Future AGI credit account state is syncing; please retry"})
+			default:
+				return fail(&models.APIError{Status: 402, Type: models.ErrTypeInsufficientQuota, Code: "insufficient_credits", Message: "Insufficient Future AGI credits for this video request"})
+			}
+		}
+	}
+	voidUnusedHold := func() {
+		if !managedHeld {
+			return
+		}
+		_, _ = managedLedger.Void(context.Background(), org, videoHoldKey(id), billing.Settlement{
+			OrgID: org, RequestID: videoHoldKey(id), Model: j.Model, Provider: j.Service, HoldMicros: j.ManagedHoldMicros,
+		})
+	}
 	result, err := s.store.Accept(ctx, video.AcceptRequest{Job: j, Operation: string(resolved.Operation), IdempotencyKey: idem, Reservations: scopes, OrgMaxActive: s.cfg.Limits.OrgMaxActiveJobs, AccountMaxActive: pc.Limits.MaxActiveTasks})
 	if err != nil {
 		keep = errors.Is(err, video.ErrReservationUncertain)
+		if keep && managedHeld {
+			// Verify whether this job ID actually persisted; if confirmed absent
+			// or superseded by a different idempotent job, release our hold.
+			checkCtx, checkCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, getErr := s.store.GetAccounting(checkCtx, id)
+			checkCancel()
+			if errors.Is(getErr, video.ErrVideoJobNotFound) {
+				keep = false
+			}
+		}
+		if !keep {
+			voidUnusedHold()
+		}
 		return fail(err)
 	}
 	// A lost create reply can replay this invocation's committed job.
 	// Only a different job ID owns a duplicate attempt whose uploads we discard.
 	keep = result.Job.ID == id
 	if result.Replay {
+		if !keep {
+			voidUnusedHold()
+		}
 		j.ID = result.Job.ID
 		j.TraceID = result.Job.TraceID
 		j.TraceParentID = result.Job.TraceParentID
@@ -478,4 +598,55 @@ func (s *Service) adapterFor(j *video.VideoJob) (provider.Adapter, bool) {
 		return nil, false
 	}
 	return a, true
+}
+
+// ModelConfigured reports whether req names an enabled configured video
+// provider and listed model ID with a registered adapter.
+func (s *Service) ModelConfigured(req provider.Request) bool {
+	if s == nil {
+		return false
+	}
+	service, _, ok := strings.Cut(strings.TrimSpace(req.Model), "/")
+	if !ok || service == "" {
+		return false
+	}
+	pc, exists := s.cfg.Providers[service]
+	if !exists || !pc.Enabled {
+		return false
+	}
+	if _, hasAdapter := s.adapters.Get(service); !hasAdapter {
+		return false
+	}
+	resolved, err := capability.NewRegistry().Normalize(req, pc.Region)
+	if err != nil {
+		_, modelID, _ := strings.Cut(strings.TrimSpace(req.Model), "/")
+		return slices.Contains(pc.Models, modelID)
+	}
+	return slices.Contains(pc.Models, resolved.ModelID)
+}
+
+// EstimateManagedCostUSD returns the conservative marked-up USD estimate for
+// req when its provider tariff is configured, or (0, false) otherwise.
+func (s *Service) EstimateManagedCostUSD(req provider.Request) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	service, _, ok := strings.Cut(strings.TrimSpace(req.Model), "/")
+	if !ok || service == "" {
+		return 0, false
+	}
+	pc, exists := s.cfg.Providers[service]
+	if !exists || !pc.Enabled {
+		return 0, false
+	}
+	resolved, err := capability.NewRegistry().Normalize(req, pc.Region)
+	if err != nil {
+		return 0, false
+	}
+	estimate, err := tariff.Estimate(resolved, tariff.Options{MinTokensWithVideoInput: pc.MinTokensWithVideoInput})
+	if err != nil || pc.TariffRevision == "" || pc.TariffRevision != tariff.RevisionFor(service) || estimate.Micros <= 0 {
+		return 0, false
+	}
+	_, _, markupBps := s.managedCredits()
+	return float64(withMarkupMicros(estimate.Micros, markupBps)) / 1e6, true
 }

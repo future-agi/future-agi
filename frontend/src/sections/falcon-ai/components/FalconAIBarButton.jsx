@@ -3,13 +3,14 @@ import IconButton from "@mui/material/IconButton";
 import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "./FalconIcon";
 import useFalconLauncher from "../hooks/useFalconLauncher";
+import { FALCON_ARIA_KEYSHORTCUTS } from "../shortcut";
 
 // The Falcon AI launcher as a button in the Omega mobile bar (Agent
 // infrastructure routes below md). A floating button there covered page
 // content at phone width (MA-N4 gap 4); in the bar it sits in sticky chrome,
 // out of the content flow. Same action and same hiding rules as the floating
-// button, and drawn for everyone as it is. It binds no key: Cmd/Ctrl+K is
-// the command palette's.
+// button, and drawn for everyone as it is. It binds no key itself:
+// FalconAIFab binds Cmd/Ctrl+I, and Cmd/Ctrl+K is the command palette's.
 export default function FalconAIBarButton() {
   const { openFalconAI, hidden } = useFalconLauncher();
   if (hidden) return null;
@@ -20,7 +21,7 @@ export default function FalconAIBarButton() {
         size="small"
         onClick={openFalconAI}
         aria-label="Falcon AI"
-        aria-keyshortcuts="Meta+K Control+K"
+        aria-keyshortcuts={FALCON_ARIA_KEYSHORTCUTS}
         data-testid="falcon-ai-launcher"
         data-placement="bar"
         sx={{
@@ -35,7 +36,7 @@ export default function FalconAIBarButton() {
           },
         }}
       >
-        <FalconIcon sx={{ fontSize: 16 }} />
+        <FalconIcon sx={{ fontSize: 14 }} />
       </IconButton>
     </CustomTooltip>
   );

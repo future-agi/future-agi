@@ -96,8 +96,8 @@ const PerformanceDetails = () => {
               icon={
                 <Iconify
                   icon="solar:check-circle-linear"
-                  width={20}
-                  height={20}
+                  width={18}
+                  height={18}
                   sx={{ color: "status.info.fg" }}
                 />
               }
@@ -108,8 +108,8 @@ const PerformanceDetails = () => {
               icon={
                 <Iconify
                   icon="solar:users-group-rounded-linear"
-                  width={20}
-                  height={20}
+                  width={18}
+                  height={18}
                   sx={{ color: "primary.main" }}
                 />
               }
@@ -120,8 +120,8 @@ const PerformanceDetails = () => {
               icon={
                 <Iconify
                   icon="solar:minus-circle-linear"
-                  width={20}
-                  height={20}
+                  width={18}
+                  height={18}
                   sx={{ color: "status.danger.fg" }}
                 />
               }

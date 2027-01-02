@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 
 import {
+  addCasesMessage,
   heldBackNote,
   testSplitKeys,
   countsLine,
@@ -26,7 +27,7 @@ import {
 import { heldBackOf } from "../epochBlockers";
 
 const LIMITS = {
-  budget_credits_max: 50000,
+  budget_credits_max: 500,
   max_minutes_max: 1440,
   scenarios_min: 1,
   cases_min: 1,
@@ -302,11 +303,11 @@ describe("review sentence", () => {
 
 describe("budget and time choices", () => {
   it("stay within the limits and include the default", () => {
-    expect(budgetSteps(1500, { ...LIMITS, budget_credits_max: 5000 })).toEqual([
-      500, 1000, 1500, 2500, 5000,
+    expect(budgetSteps(15, LIMITS)).toEqual([5, 10, 15, 25, 50, 100, 250, 500]);
+    expect(budgetSteps(15, { ...LIMITS, budget_credits_max: 50 })).toEqual([
+      5, 10, 15, 25, 50,
     ]);
-    expect(budgetSteps(1800, LIMITS)).toContain(1800);
-    expect(Math.max(...budgetSteps(1500, LIMITS))).toBe(50000);
+    expect(budgetSteps(18, LIMITS)).toContain(18);
     expect(minuteSteps(150, { ...LIMITS, max_minutes_max: 120 })).toEqual([
       15, 30, 60, 120,
     ]);
@@ -364,6 +365,37 @@ describe("launch checks", () => {
     ],
   ])("passes a valid pick and refuses the rest %#", (input, message) => {
     expect(launchError(input)).toBe(message);
+  });
+
+  it("asks the builder for more cases only when the run has too few to fix", () => {
+    const scenario = (key, failing = []) => ({
+      key,
+      failing_sub_goals: failing,
+    });
+    const run = (...scenarios) => ({ scenarios, limits: FLOOR });
+    expect(
+      addCasesMessage(
+        run(
+          scenario("refund", ["escalated", "policy_cited"]),
+          scenario("eta", ["eta_quoted"]),
+          scenario("ok"),
+        ),
+      ),
+    ).toBe(
+      "Add 3 more cases like each of these, which fail in this run, checking the same sub-goals: refund (escalated, policy_cited); eta (eta_quoted). Improving the agent needs at least 3 failing cases.",
+    );
+    // Enough to pick from, or nothing to model new cases on.
+    const failing = ["escalated"];
+    expect(
+      addCasesMessage(
+        run(
+          scenario("a", failing),
+          scenario("b", failing),
+          scenario("c", failing),
+        ),
+      ),
+    ).toBeNull();
+    expect(addCasesMessage(run(scenario("ok")))).toBeNull();
   });
 });
 

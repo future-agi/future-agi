@@ -28,6 +28,7 @@ const AddNewDataset = ({
   selectedSpans,
   selectAll,
   selectAllFilters,
+  selectAllTopic,
   currentTab,
   onSuccess,
 }) => {
@@ -35,7 +36,8 @@ const AddNewDataset = ({
   const [dataset, setDataset] = useState("");
   const theme = useTheme();
   const navigate = useNavigate();
-  const { observeId } = useParams();
+  const { observeId, projectId } = useParams();
+  const activeProjectId = observeId || projectId;
 
   const generateNewDatasetMapping = (observationFields) => {
     const newMappedColumns = observationFields.map((field) => ({
@@ -165,6 +167,18 @@ const AddNewDataset = ({
         span_field: name,
       }));
 
+    const selection = selectedNode
+      ? {
+          span_ids: [selectedNode],
+        }
+      : currentTab === LLM_TABS.TRACE
+        ? {
+            trace_ids: selectedTraces,
+          }
+        : {
+            span_ids: selectedSpans,
+          };
+
     addToDatasetMutation({
       new_dataset_name: dataset,
       model_type: "BinaryClassification",
@@ -176,14 +190,13 @@ const AddNewDataset = ({
       ...(selectAll && Array.isArray(selectAllFilters)
         ? { filters: selectAllFilters }
         : {}),
-      project: observeId,
-      ...(currentTab === LLM_TABS.TRACE
-        ? {
-            trace_ids: selectedTraces,
-          }
-        : {
-            span_ids: selectedNode ? [selectedNode] : selectedSpans,
-          }),
+      // The Trace list's topic narrows a trace select-all to the topic's
+      // traces, as the grid's count does.
+      ...(selectAll && selectAllTopic && "trace_ids" in selection
+        ? { list_topic: selectAllTopic }
+        : {}),
+      ...(activeProjectId ? { project: activeProjectId } : {}),
+      ...selection,
     });
   };
 
@@ -359,6 +372,7 @@ AddNewDataset.propTypes = {
   selectedSpans: PropTypes.array,
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
+  selectAllTopic: PropTypes.string,
   currentTab: PropTypes.string,
   onSuccess: PropTypes.func,
 };

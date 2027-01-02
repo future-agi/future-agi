@@ -39,7 +39,7 @@ export default function BuildPhaseTable({ rows }) {
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <Iconify
                     icon={mark.icon}
-                    width={14}
+                    width={13}
                     sx={{ color: mark.color, flexShrink: 0 }}
                   />
                   <Typography

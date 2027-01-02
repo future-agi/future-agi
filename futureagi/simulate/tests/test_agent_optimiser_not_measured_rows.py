@@ -45,7 +45,7 @@ def case(db, organization, workspace):
         name="Not measured calls", organization=organization, workspace=workspace
     )
     execution = TestExecution.no_workspace_objects.create(
-        run_test=run_test, status="completed"
+        run_test=run_test, agent_optimiser=agent, status="completed"
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
         name="Not measured calls",

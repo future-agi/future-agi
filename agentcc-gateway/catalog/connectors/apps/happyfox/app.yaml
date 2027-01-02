@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "happyfox"
-version: "1.0.0"
+version: "1.0.1"
 name: "HappyFox"
 description: "Cloud helpdesk platform for multi-channel ticketing, smart rules, and canned agent actions."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.happyfox.com/kb/article/242-api-for-happyfox/"

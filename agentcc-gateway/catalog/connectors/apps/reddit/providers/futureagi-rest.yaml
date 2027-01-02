@@ -1,72 +1,296 @@
-schema: "connector-manifest/v1#provider"
-app: "reddit"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: reddit
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/reddit/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/reddit/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+- user
 auth:
-  kind: "oauth2"
-  help: "Supply a Reddit OAuth2 access token."
+  kind: oauth2
+  help: Supply a Reddit OAuth2 access token.
   oauth2:
-    authorizeUrl: "https://www.reddit.com/api/v1/authorize"
-    tokenUrl: "https://www.reddit.com/api/v1/access_token"
+    authorizeUrl: https://www.reddit.com/api/v1/authorize
+    tokenUrl: https://www.reddit.com/api/v1/access_token
     scopes:
-      - "identity"
-      - "read"
-      - "submit"
+    - identity
+    - read
+    - submit
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: basic
+    extraAuthorizeParams:
+      duration: permanent
+    refresh:
+      supported: true
+      rotates: false
+    revocation:
+      url: https://www.reddit.com/api/v1/revoke_token
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: basic
+    registration:
+    - preregistered
+    clientGroup: reddit
+    clientSources:
+    - org
+    - platform
   verify:
-    tool: "get_identity"
+    tool: get_identity
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  items:
+  - name: get_identity
+    title: Get Reddit user identity
+    description: Return username, karma, and account details of the authenticated
+      Reddit user.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - identity
+    - read
+    - submit
+    operation:
+      method: GET
+      path: /api/v1/me
+    inputSchema:
+      type: object
+      properties: {}
+      additionalProperties: false
+      x-origin: https://oauth.reddit.com
+    response:
+      maxBytes: 65536
+  - name: list_subreddit_hot
+    title: List hot subreddit posts
+    description: Fetch top hot posts from a Reddit subreddit.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - identity
+    - read
+    - submit
+    operation:
+      method: GET
+      path: /r/{subreddit}/hot
+    inputSchema:
+      type: object
+      properties:
+        subreddit:
+          type: string
+          description: Subreddit name without r/
+        limit:
+          type: integer
+          description: Max posts
+          minimum: 1
+          maximum: 100
+      additionalProperties: false
+      required:
+      - subreddit
+      x-origin: https://oauth.reddit.com
+    response:
+      maxBytes: 65536
+  - name: search_subreddit
+    title: Search Reddit subreddit
+    description: Search posts inside a subreddit by query and time range.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - identity
+    - read
+    - submit
+    operation:
+      method: GET
+      path: /r/{subreddit}/search
+    inputSchema:
+      type: object
+      properties:
+        subreddit:
+          type: string
+          description: Subreddit name
+        q:
+          type: string
+          description: Search query
+        restrict_sr:
+          type: boolean
+          description: Restrict to subreddit
+        sort:
+          type: string
+          description: Sort
+          enum:
+          - relevance
+          - hot
+          - top
+          - new
+      additionalProperties: false
+      required:
+      - subreddit
+      - q
+      x-origin: https://oauth.reddit.com
+    response:
+      maxBytes: 65536
+  - name: submit_post
+    title: Submit Reddit post
+    description: Publish a text or link submission to a subreddit.
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - identity
+    - read
+    - submit
+    operation:
+      method: POST
+      path: /api/submit
+    inputSchema:
+      type: object
+      properties:
+        body:
+          type: object
+          properties:
+            sr:
+              type: string
+              description: Subreddit name
+            kind:
+              type: string
+              description: Kind
+              enum:
+              - self
+              - link
+            title:
+              type: string
+              description: Post title
+            text:
+              type: string
+              description: Markdown text body
+            url:
+              type: string
+              description: Link URL
+          additionalProperties: false
+          required:
+          - sr
+          - kind
+          - title
+      additionalProperties: false
+      required:
+      - body
+      x-origin: https://oauth.reddit.com
+      x-bodyEncoding: form
+    response:
+      maxBytes: 65536
+  - name: add_comment
+    title: Post Reddit comment
+    description: Reply to a Reddit post or comment fullname (thing_id).
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - identity
+    - read
+    - submit
+    operation:
+      method: POST
+      path: /api/comment
+    inputSchema:
+      type: object
+      properties:
+        body:
+          type: object
+          properties:
+            thing_id:
+              type: string
+              description: Parent fullname (t3_... or t1_...)
+            text:
+              type: string
+              description: Markdown reply text
+          additionalProperties: false
+          required:
+          - thing_id
+          - text
+      additionalProperties: false
+      required:
+      - body
+      x-origin: https://oauth.reddit.com
+      x-bodyEncoding: form
+    response:
+      maxBytes: 65536
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://www.reddit.com/dev/api/"
-    format: "openapi-3"
-    sha256: "3887648624b149b95d99bca212ef7620f16f874e7592d499e546babfa4ef62d8"
-    licence: "Vendor API specification at reddit.com"
+    url: https://www.reddit.com/dev/api/
+    format: openapi-3
+    sha256: 3887648624b149b95d99bca212ef7620f16f874e7592d499e546babfa4ef62d8
+    licence: Vendor API specification at reddit.com
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://www.reddit.com/dev/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://www.reddit.com/dev/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://www.reddit.com/dev/api/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://www.reddit.com/dev/api/"
-    fetchedAt: "2026-12-03"
+- fact: upstream.spec
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.authorizeUrl
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.tokenUrl
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.scopes
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.pkce
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.clientAuth
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.refresh
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.revocation.url
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.registration
+  url: https://www.reddit.com/dev/api/
+  fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

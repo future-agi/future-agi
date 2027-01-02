@@ -290,8 +290,16 @@ class _Evidence:
 
     def __call__(self, sql, params, settings, timeout_ms):
         rows = self.inner(sql, params, settings, timeout_ms)
-        self.sent.append({"sql": sql, "rows": rows})
+        self.sent.append({"sql": sql, "params": params, "rows": rows})
         return rows
+
+    def listed(self) -> list[list[str]]:
+        """The trace ids each statement listed (each list ends with one empty
+        pair, left out here)."""
+        return [
+            [trace for _, trace in sent["params"]["ev_pairs"] if trace]
+            for sent in self.sent
+        ]
 
     def counted(self) -> int:
         """The most rows the size probes counted of one trace, or one cell of
@@ -985,15 +993,21 @@ class _World:
         """A call of the organization whose run keeps recordings at ``level``."""
         return linked_call(self.organization, self.workspace, level)
 
+    def record_evidence(self, inner=None) -> _Evidence:
+        """Record the evidence read's statements, each sent to ``inner`` (the
+        read's own executor where none is given)."""
+        self.evidence = _Evidence(inner or simulation_recordings.evidence_execute)
+        self.monkeypatch.setattr(
+            simulation_recordings, "evidence_execute", self.evidence
+        )
+        return self.evidence
+
     def run(self, surface, shapes, *, shadow=None):
         """Seed each of ``shapes`` (name, shape), read them on ``surface`` with
         the evidence read recorded, and check that the read ran and counted
         every span of the large trace. ``shadow`` is a call a trace of
         another organization, sharing the large trace's id, links."""
-        self.evidence = _Evidence(surface.inner(self))
-        self.monkeypatch.setattr(
-            simulation_recordings, "evidence_execute", self.evidence
-        )
+        self.record_evidence(surface.inner(self))
         for name, shape in shapes:
             surface.add(self, name, shape)
         if shadow is not None and surface.shadows:
@@ -1178,3 +1192,74 @@ def test_large_trace_of_a_no_recording_run_with_mentioning_metadata_is_withheld(
     )
 
     assert_strict(world, adapter, read, "big")
+
+
+# --- Rows strict mode leaves as they are: the session list and its CSV -------------
+
+# The surfaces built from a session page's rows, where a row strict mode leaves
+# as it is needs no verdict.
+ROW_SURFACES = ("traces-of-session", "trace-csv")
+
+
+def _mixed_page(world, adapter, call):
+    """Two traces whose child span links ``call``: ``free``, whose root holds
+    no URL, and ``held``, whose root holds recordings."""
+    seeded = adapter.seeded(world)
+    link = {SIMULATION_MARK_KEY: str(call.id), "tts.voice": "alloy"}
+    seeded.add(
+        "free",
+        {"tts.voice": "alloy", "note": "plain"},
+        observation_type=adapter.root_type,
+        children=[dict(link)],
+    )
+    seeded.add(
+        "held",
+        linked_attributes(None),
+        observation_type=adapter.root_type,
+        children=[dict(link)],
+    )
+    return seeded
+
+
+@pytest.mark.parametrize("surface", ROW_SURFACES)
+def test_a_url_free_row_of_a_withheld_trace_is_served_as_stored(world, surface):
+    adapter = SURFACES[surface]
+    seeded = _mixed_page(world, adapter, world.call("traces"))
+    evidence = world.record_evidence()
+
+    read = adapter.read(world, ["free", "held"])
+
+    assert not read.unavailable, read.body
+    free, held = read.rows["free"], read.rows["held"]
+    # Its trace is withheld, but strict mode leaves its row as it is.
+    assert free and free["note"] == "plain"
+    assert "://" not in _dump(free)
+    # The URL-holding row is served in strict mode.
+    assert held and "://" not in _dump(held)
+    assert _recording_keyed_urls(held) == []
+    # The URL-holding trace is read first; it names the call, so the URL-free
+    # trace is read after it.
+    held_id, free_id = seeded.trace_ids["held"], seeded.trace_ids["free"]
+    assert evidence.listed() == [[held_id], [held_id], [free_id], [free_id]]
+
+
+@pytest.mark.parametrize("surface", ROW_SURFACES)
+def test_a_failed_gate_serves_no_row_of_a_mixed_page(world, surface):
+    from clickhouse_driver.errors import NetworkError
+
+    adapter = SURFACES[surface]
+    seeded = _mixed_page(world, adapter, world.call("traces"))
+
+    def unavailable(sql, params, settings, timeout_ms):
+        raise NetworkError("store unavailable")
+
+    world.record_evidence(unavailable)
+
+    read = adapter.read(world, ["free", "held"])
+
+    # The page is unavailable: no row is served, the one that needed no
+    # verdict included.
+    assert read.unavailable
+    for name in ("free", "held"):
+        assert seeded.trace_ids[name] not in read.body
+    assert "plain" not in read.body

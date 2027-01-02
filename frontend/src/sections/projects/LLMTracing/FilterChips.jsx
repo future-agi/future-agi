@@ -9,6 +9,7 @@ import {
   skillGroupChipText,
   skillGroupOf,
 } from "./skillFilters";
+import { isScoreFilter, scoreFilterChip } from "./scoreFilter";
 
 // A chip's operator: comparisons as symbols, the rest in the filter panel's
 // words.
@@ -137,7 +138,9 @@ export function buildFilterChips(extraFilters, fieldLabelMap) {
       chips.push(chip);
       return;
     }
-    const parts = buildChipParts(filter, fieldLabelMap);
+    const parts = isScoreFilter(filter)
+      ? scoreFilterChip(filter)
+      : buildChipParts(filter, fieldLabelMap);
     if (parts) chips.push({ ...filter, kind: "filter", _idx: idx, indices: [idx], parts });
   });
   return chips.map((chip) => {
@@ -343,7 +346,7 @@ const FilterChips = ({
             },
           }}
         >
-          <Iconify icon="solar:add-linear" width={14} />
+          <Iconify icon="solar:add-linear" width={13} />
         </Box>
       </Box>
 
@@ -371,18 +374,24 @@ const FilterChips = ({
           Clear
         </Button>
         {onSave && (
-          <Button
-            size="small"
-            onClick={onSave}
-            sx={{
-              color: "primary.dark",
-              minWidth: "auto",
-              p: 0,
-              "&:hover": { bgcolor: "transparent" },
-            }}
+          <Tooltip
+            title="Keep these filters for this project next time"
+            describeChild
+            arrow
           >
-            Save
-          </Button>
+            <Button
+              size="small"
+              onClick={onSave}
+              sx={{
+                color: "primary.dark",
+                minWidth: "auto",
+                p: 0,
+                "&:hover": { bgcolor: "transparent" },
+              }}
+            >
+              Save
+            </Button>
+          </Tooltip>
         )}
       </Box>
     </Box>

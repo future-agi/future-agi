@@ -4,6 +4,14 @@
 
 import { formatExactMoney } from "src/sections/common/format/money";
 
+import {
+  STATEMENT_FAMILIES,
+  UNRECOGNIZED_FAMILY,
+  familyForDimension,
+  isListedByDefault,
+  isPrepaidDimension,
+} from "./statement-families";
+
 export const PLAN_SHORT_LABEL = Object.freeze({
   developer: "Developer",
   free: "Developer",
@@ -22,107 +30,16 @@ export const PERIOD_OPTIONS = Object.freeze([
   { value: "12", label: "Last 12 months" },
 ]);
 
-// Every metered dimension belongs to exactly one product group. A key the
-// map does not know lands in "Other" so the rows still add up to the total.
-// `optional` groups only show once they have usage or cost.
+// The groups of the breakdown table and the daily chart: the statement
+// families, and after them the meters this build does not know yet.
 export const PRODUCT_GROUPS = Object.freeze([
-  {
-    key: "models",
-    label: "Models & AI Gateway",
-    colorIndex: 0,
-    dimensions: [
-      "ai_credits",
-      "gateway_requests",
-      "gateway_cache_hits",
-      "gateway_logs_gb",
-      "mcp_tool_calls",
-      "mcp_byo_calls",
-      "mcp_managed_calls",
-      "trigger_events",
-      "protect_ai_checks",
-      "model_passthrough_usd",
-      "paid_tool_upstream_usd",
-    ],
-  },
-  {
-    key: "sandboxes",
-    label: "Sandboxes & Deployments",
-    colorIndex: 1,
-    dimensions: [
-      "sandbox_compute",
-      "sandbox_minutes",
-      "sandbox_vcpu_hours",
-      "sandbox_ram_gib_hours",
-      "deployment_vcpu_hours",
-      "deployment_ram_gib_hours",
-      "deployment_edge_requests",
-    ],
-  },
-  {
-    key: "observe",
-    label: "Observe & Evaluations",
-    colorIndex: 2,
-    dimensions: [
-      "tracing_events",
-      "observe_ingestion",
-      "observe_ingest_gb",
-      "retention_extended_gb_month",
-      "error_feed_traces",
-      "eval_runs",
-      "eval_code_checks",
-      "eval_judge_runs",
-      "text_sim_tokens",
-      "voice_sim_minutes",
-      "real_call_scoring_minutes",
-    ],
-  },
-  {
-    key: "storage",
-    label: "Storage & Memory",
-    colorIndex: 3,
-    optional: true,
-    dimensions: [
-      "storage",
-      "living_memory",
-      "memory_storage_gb_month",
-      "memory_extraction_tokens",
-      "memory_vault_tokens",
-      "memory_dreaming_tokens",
-    ],
-  },
-  {
-    key: "other",
-    label: "Other",
-    colorIndex: 4,
-    optional: true,
-    dimensions: [],
-  },
+  ...STATEMENT_FAMILIES,
+  UNRECOGNIZED_FAMILY,
 ]);
-
-const GROUP_BY_DIMENSION = new Map(
-  PRODUCT_GROUPS.flatMap((group) =>
-    group.dimensions.map((key) => [key, group.key]),
-  ),
-);
 
 /** The product group key a usage dimension rolls up into. */
 export function groupKeyForDimension(dimensionKey) {
-  const direct = GROUP_BY_DIMENSION.get(dimensionKey);
-  if (direct) return direct;
-  const key = String(dimensionKey || "");
-  if (key.startsWith("sandbox_") || key.startsWith("deployment_")) {
-    return "sandboxes";
-  }
-  if (key.startsWith("memory_")) {
-    return "storage";
-  }
-  if (key.startsWith("observe_") || key.startsWith("eval_")) {
-    return "observe";
-  }
-  if (key.startsWith("mcp_") || key.startsWith("gateway_")) {
-    return "models";
-  }
-  return "other";
+  return familyForDimension(dimensionKey).key;
 }
 
 const cost = (dim) => {
@@ -130,21 +47,20 @@ const cost = (dim) => {
   return Number.isFinite(value) ? value : 0;
 };
 
-const hasActivity = (dim) =>
-  cost(dim) > 0 || Number(dim?.current_usage || 0) > 0;
-
 /**
  * Product group rows for the breakdown table: each group's dimensions, cost
- * and share of `total`. Groups with no dimensions are left out, and optional
- * groups (Storage & Memory, Other) only appear once they have usage or cost.
+ * and share of `total`. Groups without usage or cost are left out, and so is
+ * prepaid usage, which is in no total.
  */
 export function buildProductGroups(dimensions = [], total) {
   const byGroup = new Map(PRODUCT_GROUPS.map((g) => [g.key, []]));
-  (dimensions || []).forEach((dim) => {
+  const billed = (dimensions || []).filter(
+    (dim) => !isPrepaidDimension(dim.key),
+  );
+  billed.forEach((dim) => {
     byGroup.get(groupKeyForDimension(dim.key)).push(dim);
   });
-  const rowsTotal =
-    total ?? (dimensions || []).reduce((sum, dim) => sum + cost(dim), 0);
+  const rowsTotal = total ?? billed.reduce((sum, dim) => sum + cost(dim), 0);
   return PRODUCT_GROUPS.map((group) => {
     const dims = byGroup.get(group.key);
     const groupCost = dims.reduce((sum, dim) => sum + cost(dim), 0);
@@ -155,7 +71,7 @@ export function buildProductGroups(dimensions = [], total) {
       dimensions: dims,
       cost: groupCost,
       share: rowsTotal > 0 ? (groupCost / rowsTotal) * 100 : 0,
-      visible: dims.length > 0 && (!group.optional || dims.some(hasActivity)),
+      visible: dims.some(isListedByDefault),
     };
   }).filter((group) => group.visible);
 }
@@ -169,6 +85,7 @@ export function buildGroupSpendSeries(dimensions = [], seriesByKey = {}) {
   const totals = new Map();
   const dates = new Set();
   (dimensions || []).forEach((dim) => {
+    if (isPrepaidDimension(dim.key)) return;
     const points = seriesByKey[dim.key];
     if (!Array.isArray(points) || points.length === 0) return;
     const usageSum = points.reduce((s, p) => s + Number(p.usage || 0), 0);
@@ -319,27 +236,46 @@ export function buildSpendSeries(dimensions = [], seriesByKey = {}) {
 
 /**
  * Spend per workspace across dimensions: each dimension's estimated cost is
- * split by that dimension's per-workspace usage share.
+ * split by that dimension's per-workspace usage share. The cost of usage
+ * without a workspace id, and a cost that no usage explains, stay visible as
+ * one last row of their own, so the rows always add up to the cost of the
+ * dimensions.
  */
 export function buildWorkspaceAttribution(
   dimensions = [],
   workspacesByKey = {},
 ) {
   const totals = new Map();
+  let unattributed = 0;
   dimensions.forEach((dim) => {
-    const rows = workspacesByKey[dim.key];
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    const usageSum = rows.reduce((s, r) => s + Number(r.usage || 0), 0);
-    if (usageSum <= 0) return;
     const cost = Number(dim.estimated_cost || 0);
+    const rows = workspacesByKey[dim.key] || [];
+    const usageSum = rows.reduce((s, r) => s + Number(r.usage || 0), 0);
+    if (usageSum <= 0) {
+      unattributed += cost;
+      return;
+    }
     rows.forEach((r) => {
-      const id = r.workspace_id || r.workspace_name;
+      const id = r.workspace_id;
+      const spend = (Number(r.usage || 0) / usageSum) * cost;
+      // Usage without a workspace has no id, but the server names it "Default".
+      if (!id) {
+        unattributed += spend;
+        return;
+      }
       const prev = totals.get(id) || { id, name: r.workspace_name, spend: 0 };
-      prev.spend += (Number(r.usage || 0) / usageSum) * cost;
+      prev.spend += spend;
       totals.set(id, prev);
     });
   });
   const list = [...totals.values()].sort((a, b) => b.spend - a.spend);
+  if (unattributed > 0) {
+    list.push({
+      id: "unattributed",
+      name: "Not linked to a workspace",
+      spend: unattributed,
+    });
+  }
   const sum = list.reduce((s, r) => s + r.spend, 0);
   return list.map((r) => ({
     ...r,

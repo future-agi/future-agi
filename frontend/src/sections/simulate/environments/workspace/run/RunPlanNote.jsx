@@ -3,6 +3,7 @@ import { Box, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 
 // A quiet note of the run plan: a small icon and grey text, no box. Its actions sit on the right.
+/** @param {import("@mui/material").StackProps & { severity?: "info" | "warning", action?: import("react").ReactNode }} props */
 export default function RunPlanNote({
   severity = "info",
   action = null,
@@ -17,7 +18,7 @@ export default function RunPlanNote({
             ? "solar:danger-triangle-linear"
             : "solar:info-circle-linear"
         }
-        width={14}
+        width={13}
         sx={{
           mt: "1px",
           flexShrink: 0,

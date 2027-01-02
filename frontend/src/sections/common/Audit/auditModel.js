@@ -1,6 +1,7 @@
 // Audit words (W4-7). Pure: the drawer's day groups, sentences, before /
 // after rows and the period filter. Entries come from GET /model-hub/audit/
 // ({action_label, summary, diff} are the server's words).
+import { REASONS } from "src/components/oss-upgrade-gate/constants";
 
 export const PERIODS = Object.freeze([
   { key: "7", label: "Last 7 days", days: 7 },
@@ -47,9 +48,14 @@ export function groupByDay(entries = [], now = Date.now()) {
   return groups;
 }
 
-/** "Maya Chen changed access". */
+/**
+ * "Maya Chen changed access". A run start without a name (the person left the
+ * organization, or no person started it) points at nobody.
+ */
 export const sentenceOf = (e) =>
-  `${e.actor?.name ?? "Someone"} ${e.action_label ?? e.action}`;
+  !e.actor?.name && e.action === "experiment.run_started"
+    ? "A run was started"
+    : `${e.actor?.name ?? "Someone"} ${e.action_label ?? e.action}`;
 
 /** Before / after rows: the server's `diff`, else derived from `changes`. */
 export function diffRows(e) {
@@ -103,6 +109,20 @@ export function auditParams({
 /** Settings › Audit log's scope: the workspace (W4 §9, M6). */
 export const workspaceAuditScope = (workspaceId) =>
   workspaceId ? `workspace:${workspaceId}` : null;
+
+/**
+ * The code of a failed read that a license or plan would allow, else null. A
+ * failed entitlement lookup can also return 402. Keep Retry for those.
+ */
+export function auditAccessDenial(error) {
+  if (error?.statusCode !== 402) return null;
+  const { code } = error;
+  const needsAccess =
+    code === "PLAN_FEATURE_MISSING" ||
+    code === "EE_CODE_UNAVAILABLE" ||
+    REASONS[code]?.toLicense;
+  return needsAccess ? code : null;
+}
 
 /** Export CSV's columns (W4-7; W4 §9 W3 B integration, M6), through writers.js. */
 export const AUDIT_CSV_COLUMNS = Object.freeze([

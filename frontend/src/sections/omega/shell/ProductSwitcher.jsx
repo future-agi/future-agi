@@ -10,6 +10,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha } from "@mui/material/styles";
 import { useNavigate } from "react-router";
 
+import { useAuthContext } from "src/auth/hooks";
 import Logo from "src/components/logo";
 import { usePathname } from "src/routes/hooks";
 import { GatewayIcon } from "src/sections/gateway/shell/gateway-icons";
@@ -18,12 +19,18 @@ import { InboxCount, TriggerDot } from "./ConsoleSwitcherParts";
 import { inboxLabel, useConsoleInbox } from "./console-inbox";
 import { OmegaIcon } from "./icons";
 import {
-  CONSOLE_ACCESS,
+  isConsoleClosed,
   useConsoleAccess,
   VIEWER_SWITCHER_DETAIL,
 } from "./omega-access";
-import { PRODUCT, PRODUCTS, pathForProduct, productForPath } from "./products";
-import { OMEGA_PRODUCT } from "./rollout";
+import {
+  PRODUCT,
+  PRODUCTS,
+  pathForProduct,
+  productForPath,
+  writeLastProduct,
+} from "./products";
+import { OMEGA_PRODUCT, PRODUCT_STATUS } from "./rollout";
 import { useOmegaProducts } from "./useOmegaProducts";
 
 // The Future AGI top-left mark, turned into a product switcher:
@@ -64,11 +71,15 @@ function ProductName({ productId }) {
     <Typography
       component="span"
       sx={{
-        fontSize: 16,
-        lineHeight: "24px",
+        fontSize: 14,
+        lineHeight: "22px",
         fontWeight: 600,
         color: "text.primary",
         whiteSpace: "nowrap",
+        // A long name gives way before the chevron leaves the pill.
+        minWidth: 0,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
       }}
     >
       {PRODUCTS.find((product) => product.id === productId)?.label}
@@ -156,6 +167,7 @@ export default function ProductSwitcher({
   sx,
 }) {
   const navigate = useNavigate();
+  const { user } = useAuthContext() || {};
   // Below 640px every product menu is full width minus the gutters, whichever
   // bar or drawer head opened it (SHELL-CONTRACT-1122 section 5).
   const narrow = useMediaQuery("(max-width:639.95px)");
@@ -166,7 +178,15 @@ export default function ProductSwitcher({
   const [openedBy, setOpenedBy] = useState("mouse");
   const menuId = useId();
   const omegaProducts = useOmegaProducts();
-  const current = productForPath(pathname);
+  const consoleStatus = omegaProducts.statusOf(OMEGA_PRODUCT.CONSOLE);
+  const productHere = productForPath(pathname);
+  // Not admitted, the Console does not run at its address: a page of Future
+  // AGI stands there and says why (ProductGate).
+  const current =
+    productHere === PRODUCT.OMEGA_CONSOLE &&
+    consoleStatus !== PRODUCT_STATUS.ADMITTED
+      ? PRODUCT.FUTURE_AGI
+      : productHere;
   const currentLabel = PRODUCTS.find((p) => p.id === current)?.label;
   // Fail closed: list Omega Console only when /api/capabilities/ admits it
   // (admitted or paused), matching ProductGate on /dashboard/console/*.
@@ -180,7 +200,7 @@ export default function ProductSwitcher({
   // "Products" label, no notifications block (SHELL-CONTRACT-1122 section 2).
   const consoleOffered = options.some((p) => p.id === PRODUCT.OMEGA_CONSOLE);
   const { access } = useConsoleAccess();
-  const viewer = access === CONSOLE_ACCESS.VIEWER;
+  const viewer = isConsoleClosed(access);
   const inbox = useConsoleInbox();
   // Elsewhere in Future AGI the trigger says when the Console has approvals
   // waiting; on the Console page the Console's own sidebar shows them.
@@ -203,7 +223,16 @@ export default function ProductSwitcher({
   const choose = (productId) => {
     setOpen(false);
     if (productId === current) return;
-    navigate(pathForProduct(productId));
+    // Persist Future AGI and AI Gateway immediately on switcher selection.
+    // Omega Console is persisted only by OmegaConsoleLayout once the frame is
+    // actually connected for an admitted, allowed user.
+    if (
+      productId === PRODUCT.FUTURE_AGI ||
+      productId === PRODUCT.AI_GATEWAY
+    ) {
+      writeLastProduct(user?.id, productId);
+    }
+    navigate(pathForProduct(productId, user?.id));
   };
 
   const trigger = collapsed ? (
@@ -252,8 +281,10 @@ export default function ProductSwitcher({
         ...(waiting ? { position: "relative" } : {}),
         display: "inline-flex",
         alignItems: "center",
-        gap: "6px",
+        gap: "4px",
         minWidth: 0,
+        // Fills the brand row up to the collapse toggle.
+        flex: 1,
         ml: "8px",
         height: 32,
         px: "4px",
@@ -304,7 +335,9 @@ export default function ProductSwitcher({
         size={20}
         sx={{
           color: "text.primary",
-          ml: "2px",
+          flexShrink: 0,
+          // The chevron sits at the pill's right edge, like the workspace row.
+          ml: "auto",
           transition: "transform 150ms ease",
           transform: open ? "rotate(180deg)" : "none",
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },
@@ -381,7 +414,7 @@ export default function ProductSwitcher({
             px: 2,
             pt: 0.75,
             pb: 0.5,
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             // text.secondary, not text.disabled: 11 px text needs 4.5:1 in
             // both themes (axe color-contrast, CP A11Y1). Sentence case, as
@@ -424,8 +457,8 @@ export default function ProductSwitcher({
               <ProductTile productId={product.id} />
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
-                  fontSize={14}
-                  lineHeight="20px"
+                  fontSize={13}
+                  lineHeight="18px"
                   fontWeight={500}
                   color="text.primary"
                   noWrap
@@ -433,8 +466,8 @@ export default function ProductSwitcher({
                   {product.label}
                 </Typography>
                 <Typography
-                  fontSize={12}
-                  lineHeight="16px"
+                  fontSize={11}
+                  lineHeight="14px"
                   color="text.secondary"
                   data-testid={`omega-product-detail-${product.id}`}
                   sx={{

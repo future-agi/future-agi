@@ -12,7 +12,6 @@ from model_hub.services.dataset_validators import (
     MAX_EMPTY_ROWS_PER_REQUEST,
     MAX_FILE_SIZE_BYTES,
     NON_EDITABLE_SOURCE_TYPES,
-    cleanup_annotation_metadata,
     validate_and_convert_cell_value,
     validate_column_is_editable,
     validate_num_rows,

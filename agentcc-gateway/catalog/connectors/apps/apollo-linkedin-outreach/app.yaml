@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: apollo-linkedin-outreach
+version: 1.0.0
+name: LinkedIn Outreach for Apollo.io by GTM Works
+description: 'LinkedIn campaigns fed from Apollo.io: results, the queue, previewed refills, new campaign drafts.'
+vendor:
+  name: LinkedIn Outreach for Apollo.io by GTM Works
+  domains:
+  - gtmworks.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.gtmworks.ai/services/linkedin-managed-outreach
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gtmworks.ai/services/linkedin-managed-outreach
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

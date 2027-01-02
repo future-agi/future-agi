@@ -457,7 +457,7 @@ export default function CreateBlockedPanel({
       <Stack direction="row" alignItems="flex-start" spacing={1}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={16}
+          width={14}
           aria-hidden="true"
           sx={{ color: "warning.main", flexShrink: 0 }}
         />

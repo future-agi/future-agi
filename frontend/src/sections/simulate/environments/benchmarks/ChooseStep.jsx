@@ -31,6 +31,8 @@ import { ImportOutcomeSummary } from "./ImportExplainer";
 
 function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
   const needsAccess = entry.accessStatus === "needs_access";
+  const comingSoon = entry.accessStatus === "coming_soon";
+  const unavailable = needsAccess || comingSoon;
   const splitsLine = splitsSummaryOf(entry.defaultSplits, entry.testOnly);
   const sourceLabel = sourceModeLabelOf(entry.sourceMode);
   const graderLabel = graderLabelOf(entry.graderKind, entry.graderLabel);
@@ -46,13 +48,13 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
         border: "1px solid",
         borderColor: selected ? "primary.main" : "divider",
         borderRadius: "8px",
-        bgcolor: needsAccess
+        bgcolor: unavailable
           ? "background.neutral"
           : selected
             ? "action.selected"
             : "background.paper",
-        opacity: needsAccess ? 0.8 : 1,
-        cursor: needsAccess ? "not-allowed" : "pointer",
+        opacity: unavailable ? 0.8 : 1,
+        cursor: unavailable ? "not-allowed" : "pointer",
         transition: "border-color 120ms ease",
       }}
     >
@@ -61,7 +63,7 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
           id={radioId}
           size="small"
           value={entry.id}
-          disabled={needsAccess}
+          disabled={unavailable}
           inputProps={{ "aria-label": `Select ${entry.name}` }}
           sx={{ p: 0.25, mt: 0.125 }}
         />
@@ -106,17 +108,23 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
               status={entry.accessLabel}
               label={
                 entry.accessLabel ||
-                (needsAccess ? "Listed · Needs access" : "Public")
+                (needsAccess
+                  ? "Listed · Needs access"
+                  : comingSoon
+                    ? "Coming soon"
+                    : "Public")
               }
-              role={needsAccess ? "warning" : "success"}
+              role={needsAccess ? "warning" : comingSoon ? "info" : "success"}
               variant="badge"
               size="sm"
               dot={false}
               icon={
                 needsAccess ? (
-                  <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                  <Iconify icon="solar:lock-keyhole-linear" width={11} />
+                ) : comingSoon ? (
+                  <Iconify icon="solar:clock-circle-linear" width={11} />
                 ) : (
-                  <Iconify icon="solar:globe-linear" width={12} />
+                  <Iconify icon="solar:globe-linear" width={11} />
                 )
               }
             />
@@ -190,7 +198,7 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
             )}
           </Stack>
 
-          {needsAccess && entry.accessNote && (
+          {unavailable && entry.accessNote && (
             <Stack
               direction="row"
               spacing={0.75}
@@ -199,7 +207,7 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -207,7 +215,7 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
               </Typography>
             </Stack>
           )}
-          {selected && !needsAccess && (
+          {selected && !unavailable && (
             <ImportOutcomeSummary benchmark={entry} />
           )}
         </Box>
@@ -309,7 +317,9 @@ export default function ChooseStep({
       selectedId
         ? benchmarks.find(
             (entry) =>
-              entry.id === selectedId && entry.accessStatus !== "needs_access",
+              entry.id === selectedId &&
+              entry.accessStatus !== "needs_access" &&
+              entry.accessStatus !== "coming_soon",
           ) || null
         : null,
     [benchmarks, selectedId],
@@ -335,7 +345,7 @@ export default function ChooseStep({
         variant="outlined"
         action={
           onRetry ? (
-            <Button size="small" color="inherit" onClick={onRetry}>
+            <Button variant="outlined" size="small" color="inherit" onClick={onRetry}>
               Retry
             </Button>
           ) : null
@@ -405,7 +415,7 @@ export default function ChooseStep({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.tertiary" }}
                 />
               </InputAdornment>
@@ -421,7 +431,7 @@ export default function ChooseStep({
                     searchInputRef.current?.focus();
                   }}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </InputAdornment>
             ) : null,
@@ -471,7 +481,11 @@ export default function ChooseStep({
           value={selectedId || ""}
           onChange={(_, value) => {
             const picked = benchmarks.find((entry) => entry.id === value);
-            if (picked && picked.accessStatus !== "needs_access") {
+            if (
+              picked &&
+              picked.accessStatus !== "needs_access" &&
+              picked.accessStatus !== "coming_soon"
+            ) {
               onSelect(picked);
             }
           }}
@@ -485,8 +499,10 @@ export default function ChooseStep({
               />
             )}
             {filteredBenchmarks.map((entry) => {
-              const needsAccess = entry.accessStatus === "needs_access";
-              const selected = !needsAccess && entry.id === selectedId;
+              const unavailable =
+                entry.accessStatus === "needs_access" ||
+                entry.accessStatus === "coming_soon";
+              const selected = !unavailable && entry.id === selectedId;
               return (
                 <BenchmarkChoiceCard
                   key={entry.id}

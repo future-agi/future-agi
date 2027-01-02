@@ -14,8 +14,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CHART = REPO_ROOT / "deploy" / "helm" / "futureagi"
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def _render_chart(*extra_args: str) -> list[dict]:
-    cmd = ["helm", "template", "futureagi", str(CHART), *extra_args]
+    cmd = ["helm", "template", "futureagi", str(CHART), *RENDER_ONLY_PEPPER, *extra_args]
     res = subprocess.run(cmd, check=True, capture_output=True, text=True)
     return [doc for doc in yaml.safe_load_all(res.stdout) if doc]
 

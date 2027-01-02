@@ -65,6 +65,8 @@ export function createChannelBindings({
   const entries = new Map();
   // group -> digests in mint order. Every removal goes through drop(), so the two maps never disagree.
   const groups = new Map();
+  // digest -> callbacks invoked when the binding is dropped (forget, expiry or eviction).
+  const forgetListeners = new Map();
 
   const drop = (key) => {
     const entry = entries.get(key);
@@ -73,6 +75,15 @@ export function createChannelBindings({
     const members = groups.get(entry.group);
     members?.delete(key);
     if (members?.size === 0) groups.delete(entry.group);
+    const listeners = forgetListeners.get(key);
+    if (listeners) {
+      forgetListeners.delete(key);
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch {}
+      }
+    }
   };
 
   const prune = () => {
@@ -93,6 +104,7 @@ export function createChannelBindings({
       bound,
       conversationId,
       computerId,
+      sandboxId,
       generation,
       expiresAt,
       claims,
@@ -107,7 +119,7 @@ export function createChannelBindings({
       const key = digest(token);
       drop(key);
       const kept = keptClaims(claims);
-      const group = groupOf(kept, computerId);
+      const group = groupOf(kept, computerId ?? sandboxId);
       const members = groups.get(group) ?? new Set();
       // The same principal's oldest entries for this computer go first, as EE retires them.
       while (members.size >= perPrincipal) drop(members.values().next().value);
@@ -152,6 +164,25 @@ export function createChannelBindings({
     /** EE refused it, or its computer ended. */
     forget(token) {
       drop(digest(token));
+    },
+    /** Register a callback invoked if this binding is forgotten, expired or evicted. */
+    onForget(token, listener) {
+      if (typeof token !== "string" || typeof listener !== "function")
+        return () => {};
+      const key = digest(token);
+      if (!entries.has(key)) return () => {};
+      let listeners = forgetListeners.get(key);
+      if (!listeners) {
+        listeners = new Set();
+        forgetListeners.set(key, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const set = forgetListeners.get(key);
+        if (!set) return;
+        set.delete(listener);
+        if (set.size === 0) forgetListeners.delete(key);
+      };
     },
     size: () => entries.size,
     /** Live and expired-but-not-yet-dropped entries one principal holds for one computer (tests, metrics). */

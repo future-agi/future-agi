@@ -1,14 +1,8 @@
 import { ClosableDialog } from "src/components/custom-dialog";
 import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
-import {
-  Box,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-} from "@mui/material";
+import { Box, DialogContent, DialogTitle } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "../iconify";
 
 const LoomDialog = ({ open, onClose, title, loomUrl }) => {
   return (
@@ -20,17 +14,6 @@ const LoomDialog = ({ open, onClose, title, loomUrl }) => {
       PaperProps={{ sx: { maxWidth: 960 } }}
     >
       <DialogTitle sx={{ padding: 2 }}>{title}</DialogTitle>
-      <IconButton
-        onClick={onClose}
-        sx={{
-          position: "absolute",
-          top: "12px",
-          right: "12px",
-          color: "text.primary",
-        }}
-      >
-        <Iconify icon="solar:close-linear" />
-      </IconButton>
       <DialogContent sx={{ padding: 2, paddingTop: 0 }}>
         <Box
           sx={{

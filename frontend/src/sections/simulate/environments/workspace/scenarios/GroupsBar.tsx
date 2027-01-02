@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -15,6 +15,7 @@ import Iconify from "src/components/iconify";
 import {
   NAMED_SUITE_NAME_MAX_LENGTH,
   behindLatestKeysOf,
+  namedSuiteErrorMessage,
   type NamedSuite,
 } from "src/api/simulate-environments/namedSuites";
 
@@ -23,7 +24,11 @@ export interface GroupsBarProps {
   readonly totalCount: number;
   readonly activeSuiteId: string | null;
   readonly onSelect: (suiteId: string | null) => void;
-  readonly onCreate: (name: string) => void;
+  // Resolves to false or an error message string when creation fails, so the
+  // popover stays open and renders the error inline on the name input.
+  readonly onCreate: (
+    name: string,
+  ) => Promise<boolean | string | void> | boolean | string | void;
   readonly onPinLatest?: (suite: NamedSuite, behindKeys: string[]) => void;
   readonly onRunSuite?: (suite: NamedSuite) => void;
   readonly onOpenManager?: () => void;
@@ -62,7 +67,147 @@ function formatCreateHelperText(
     const noun = filteredCount === 1 ? "scenario" : "scenarios";
     return `Saves the ${filteredCount} ${noun} your filter shows, as they are now. Scenarios that match later don't join by themselves.`;
   }
-  return "Starts empty — select scenarios and choose Organise → Add to suite, or filter the list first.";
+  return "Starts empty. Select scenarios and choose Organise → Add to suite, or filter the list first.";
+}
+
+interface CreateSuitePopoverProps {
+  readonly anchorEl: HTMLElement | null;
+  readonly helperText: string;
+  readonly creating: boolean;
+  readonly onCreate: GroupsBarProps["onCreate"];
+  readonly onClose: () => void;
+}
+
+interface SubmissionState {
+  readonly pending: boolean;
+  readonly error: string | null;
+}
+
+const IDLE_SUBMISSION: SubmissionState = { pending: false, error: null };
+
+function CreateSuitePopover({
+  anchorEl,
+  helperText,
+  creating,
+  onCreate,
+  onClose,
+}: CreateSuitePopoverProps) {
+  const [draftName, setDraftName] = useState("");
+  const [submission, setSubmission] =
+    useState<SubmissionState>(IDLE_SUBMISSION);
+  const attemptRef = useRef(0);
+  const busy = creating || submission.pending;
+
+  const closeAndReset = () => {
+    attemptRef.current += 1;
+    setDraftName("");
+    setSubmission(IDLE_SUBMISSION);
+    onClose();
+  };
+
+  const handleSubmitCreate = async () => {
+    const trimmed = draftName.trim();
+    if (!trimmed || busy) return;
+    const attemptId = ++attemptRef.current;
+    setSubmission({ pending: true, error: null });
+    try {
+      const result = await onCreate(trimmed);
+      if (attemptRef.current !== attemptId) return;
+      if (typeof result === "string") {
+        setSubmission({ pending: false, error: result });
+        return;
+      }
+      if (result === false) {
+        setSubmission(IDLE_SUBMISSION);
+        return;
+      }
+      closeAndReset();
+    } catch (err) {
+      if (attemptRef.current !== attemptId) return;
+      setSubmission({
+        pending: false,
+        error: namedSuiteErrorMessage(err, "Couldn't create suite. Try again"),
+      });
+    }
+  };
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void handleSubmitCreate();
+    }
+  };
+
+  return (
+    <Popover
+      open={Boolean(anchorEl)}
+      anchorEl={anchorEl}
+      onClose={busy ? undefined : closeAndReset}
+      anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+      slotProps={{
+        paper: {
+          sx: {
+            p: 1.5,
+            width: 300,
+            mt: 0.5,
+            borderRadius: "8px",
+            bgcolor: "background.paper",
+            backgroundImage: "none",
+          },
+        },
+      }}
+    >
+      <Typography sx={{ typography: "s1", fontWeight: 600, mb: 0.75 }}>
+        New suite
+      </Typography>
+      <TextField
+        size="small"
+        autoFocus
+        fullWidth
+        placeholder="Refund release gate"
+        value={draftName}
+        disabled={busy}
+        error={Boolean(submission.error)}
+        helperText={submission.error ?? undefined}
+        inputProps={{
+          "aria-label": "New suite name",
+          maxLength: NAMED_SUITE_NAME_MAX_LENGTH,
+        }}
+        onChange={(event) => {
+          setDraftName(event.target.value);
+          if (submission.error) setSubmission(IDLE_SUBMISSION);
+        }}
+        onKeyDown={handleInputKeyDown}
+      />
+      <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
+        {helperText}
+      </Typography>
+      <Stack
+        direction="row"
+        justifyContent="flex-end"
+        spacing={1}
+        sx={{ mt: 1.25 }}
+      >
+        <Button
+          size="small"
+          color="inherit"
+          disabled={busy}
+          onClick={closeAndReset}
+        >
+          Cancel
+        </Button>
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          disabled={!draftName.trim() || busy}
+          onClick={() => void handleSubmitCreate()}
+        >
+          Create suite
+        </Button>
+      </Stack>
+    </Popover>
+  );
 }
 
 export default function GroupsBar({
@@ -79,35 +224,15 @@ export default function GroupsBar({
   creating = false,
 }: GroupsBarProps) {
   const [popoverAnchor, setPopoverAnchor] = useState<HTMLElement | null>(null);
-  const [draftName, setDraftName] = useState("");
 
   const activeSuite =
     activeSuiteId !== null
-      ? (suites.find((suite) => suite.id === activeSuiteId) ?? null)
+      ? suites.find((suite) => suite.id === activeSuiteId) ?? null
       : null;
   const activeBehindKeys = activeSuite ? behindLatestKeysOf(activeSuite) : [];
 
   const handleOpenPopover = (event: MouseEvent<HTMLButtonElement>) => {
     setPopoverAnchor(event.currentTarget);
-  };
-
-  const handleClosePopover = () => {
-    setPopoverAnchor(null);
-    setDraftName("");
-  };
-
-  const handleSubmitCreate = () => {
-    const trimmed = draftName.trim();
-    if (!trimmed || creating) return;
-    onCreate(trimmed);
-    handleClosePopover();
-  };
-
-  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      handleSubmitCreate();
-    }
   };
 
   const createButtonLabel =
@@ -156,7 +281,7 @@ export default function GroupsBar({
             >
               <Iconify
                 icon="solar:folder-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Box component="span">{suite.name}</Box>
@@ -191,7 +316,7 @@ export default function GroupsBar({
           variant="outlined"
           color="inherit"
           onClick={handleOpenPopover}
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
         >
           {createButtonLabel}
@@ -237,7 +362,7 @@ export default function GroupsBar({
               color="inherit"
               disabled={readOnly || activeSuite.scenario_keys.length === 0}
               onClick={() => onRunSuite(activeSuite)}
-              startIcon={<Iconify icon="solar:play-bold" width={14} />}
+              startIcon={<Iconify icon="solar:play-bold" width={13} />}
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {"Run " + activeSuite.name}
@@ -246,64 +371,16 @@ export default function GroupsBar({
         </Tooltip>
       )}
 
-      <Popover
-        open={Boolean(popoverAnchor)}
+      <CreateSuitePopover
         anchorEl={popoverAnchor}
-        onClose={handleClosePopover}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: {
-              p: 1.5,
-              width: 300,
-              mt: 0.5,
-              borderRadius: "8px",
-              bgcolor: "background.paper",
-              backgroundImage: "none",
-            },
-          },
-        }}
-      >
-        <Typography sx={{ typography: "s1", fontWeight: 600, mb: 0.75 }}>
-          New suite
-        </Typography>
-        <TextField
-          size="small"
-          autoFocus
-          fullWidth
-          placeholder="Refund release gate"
-          value={draftName}
-          inputProps={{ maxLength: NAMED_SUITE_NAME_MAX_LENGTH }}
-          onChange={(event) => setDraftName(event.target.value)}
-          onKeyDown={handleInputKeyDown}
-        />
-        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
-          {formatCreateHelperText(selectedCount, activeSuite ? 0 : filteredCount)}
-        </Typography>
-        <Stack
-          direction="row"
-          justifyContent="flex-end"
-          spacing={1}
-          sx={{ mt: 1.25 }}
-        >
-          <Button
-            size="small"
-            color="inherit"
-            onClick={handleClosePopover}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!draftName.trim() || creating}
-            onClick={handleSubmitCreate}
-          >
-            Create suite
-          </Button>
-        </Stack>
-      </Popover>
+        helperText={formatCreateHelperText(
+          selectedCount,
+          activeSuite ? 0 : filteredCount,
+        )}
+        creating={creating}
+        onCreate={onCreate}
+        onClose={() => setPopoverAnchor(null)}
+      />
     </Stack>
   );
 }

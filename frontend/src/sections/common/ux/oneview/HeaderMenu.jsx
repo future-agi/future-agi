@@ -39,7 +39,7 @@ export const isMenuKey = (e) =>
 export function useHeaderMenu(layout, opts = {}) {
   const [state, setState] = useState(null); // {columnId, anchorPosition}
   const [columnsAt, setColumnsAt] = useState(null); // anchorPosition
-  const { sort, onSort, group, onGroup } = opts;
+  const { sort, onSort, group, onGroup, canFreeze } = opts;
 
   const close = useCallback(() => setState(null), []);
   const open = useCallback((columnId, target) => {
@@ -53,13 +53,14 @@ export function useHeaderMenu(layout, opts = {}) {
         onSort,
         group,
         onGroup,
+        canFreeze,
         onColumns: () => {
           // A ColumnsMenu / ViewMenu on the page opens; else our own panel.
           const at = state?.anchorPosition ?? null;
           if (!layout.openMenu?.()) setColumnsAt(at ?? { top: 120, left: 320 });
         },
       }),
-    [layout, sort, onSort, group, onGroup, state],
+    [layout, sort, onSort, group, onGroup, canFreeze, state],
   );
 
   const headerProps = useCallback(
@@ -187,7 +188,7 @@ export function HeaderMenuButton({ label, open = false, onOpen, sx }) {
         ...sx,
       }}
     >
-      <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
+      <Iconify icon="solar:menu-dots-vertical-linear" width={14} />
     </IconButton>
   );
 }

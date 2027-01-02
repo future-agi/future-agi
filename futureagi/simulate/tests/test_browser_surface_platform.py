@@ -561,7 +561,7 @@ def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots()
         content_type="image/png",
     )
 
-    def _fake_read(art, *, field):
+    def _fake_read(art, *, field, prefetched_bytes=None):
         return timeline_doc if art.kind == "visual_timeline" else guards_doc
 
     metadata: dict = {}
@@ -625,7 +625,10 @@ def test_private_visual_artifacts_omit_stored_urls_and_presign_on_read() -> None
     assert stored["screenshots"][0]["private"] is True
     assert "url" not in stored["screenshots"][0]
 
-    call = SimpleNamespace(call_metadata=metadata)
+    call = SimpleNamespace(
+        call_metadata=metadata,
+        test_execution=SimpleNamespace(run_test=SimpleNamespace(organization_id="org")),
+    )
     with patch(
         "simulate.services.hosted_harness_ingestion.artifact_read_url",
         side_effect=lambda key: f"https://signed.example.com/{key}?X-Amz-Signature=ok",
@@ -657,6 +660,7 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
         id=uuid.uuid4(),
         scenario_id=uuid.uuid4(),
         scenario_key="desktop-cua-refund-pass",
+        name="",
         scenario=SimpleNamespace(
             name="Retry Invoice INV-2291",
             prompt="Settle INV-2291 and save report.",
@@ -669,6 +673,7 @@ def test_harness_environment_scenarios_project_surface_task_and_persona() -> Non
         id=uuid.uuid4(),
         scenario_id=uuid.uuid4(),
         scenario_key="voice-refund-check",
+        name="",
         scenario=SimpleNamespace(
             name="Voice Refund Check",
             prompt="Ask for a refund.",
@@ -1085,3 +1090,169 @@ def test_visual_ingestion_omits_step_when_timeline_step_has_no_number() -> None:
     assert shots[1]["frame_ref"] == f"frames/{sha_b[:16]}.png"
     assert shots[1]["frame_role"] == "before"
     assert shots[1]["at"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "payload,expected_browser,expected_desktop",
+    [
+        (None, False, False),
+        ({}, False, False),
+        ({"metadata": {}}, False, False),
+        # UI Page mode + Local World ON (default in BrowserSurfaceFields / ConnectCodeForm)
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "page",
+                    "browser_viewport": {"width": 1280, "height": 800},
+                    "browser_local_world": True,
+                    "browser_read_only_writes": True,
+                }
+            },
+            True,
+            False,
+        ),
+        # UI Page mode + Local World OFF + canonical allowed_sites
+        (
+            {
+                "browser": {"allowed_sites": ["shop.example.com"]},
+                "metadata": {
+                    "surface_works_by": "page",
+                    "browser_local_world": False,
+                },
+            },
+            True,
+            False,
+        ),
+        # UI Page mode + Local World OFF + NO sites/simulated/remote -> ALK would refuse
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "page",
+                    "browser_local_world": False,
+                }
+            },
+            False,
+            False,
+        ),
+        # UI Screen mode / desktop-only (desktop sandbox includes Chromium/browser)
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "screen",
+                    "desktop_environment": {"width": 1280, "height": 800},
+                    "browser_local_world": False,
+                }
+            },
+            True,
+            True,
+        ),
+        # Screen mode with desktop_environment explicitly disabled -> False (matches ALK desktop_config)
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "screen",
+                    "desktop_environment": {"enabled": False},
+                    "browser_local_world": False,
+                }
+            },
+            False,
+            False,
+        ),
+        (
+            {
+                "metadata": {
+                    "surface_works_by": "screen",
+                    "desktop_environment": None,
+                }
+            },
+            False,
+            False,
+        ),
+        # Canonical surface / surface_overrides sites
+        ({"surface": {"allowed_sites": ["shop.example.com"]}}, True, False),
+        ({"surface_overrides": {"allowed_sites": ["shop.example.com"]}}, True, False),
+        # surface_overrides clearing sites with no other runtime -> False
+        (
+            {
+                "browser": {"allowed_sites": ["shop.example.com"]},
+                "surface_overrides": {"allowed_sites": []},
+            },
+            False,
+            False,
+        ),
+        # Simulated sites (valid .test host vs malformed/empty)
+        ({"metadata": {"simulated_sites": [{"host": "shop.test"}]}}, True, False),
+        ({"metadata": {"simulated_sites": "shop.test"}}, False, False),
+        ({"metadata": {"simulated_sites": []}}, False, False),
+        ({"metadata": {"simulated_sites": [{}]}}, False, False),
+        # Remote browser (valid provider vs empty/blank)
+        ({"metadata": {"remote_browser": {"provider": "browserbase"}}}, True, False),
+        ({"metadata": {"remote_browser": {}}}, False, False),
+        ({"metadata": {"remote_browser": {"provider": "  "}}}, False, False),
+        # Spoofed metadata.contract must never self-approve a plain chat job
+        (
+            {"metadata": {"contract": {"environment_needs": ["browser", "desktop"]}}},
+            False,
+            False,
+        ),
+        # Untrusted metadata-only browser_allowed_sites (stripped before dispatch)
+        (
+            {"metadata": {"browser_allowed_sites": ["shop.example.com"]}},
+            False,
+            False,
+        ),
+        # Bare browser_first_page / browser_host_overrides without a runtime -> False
+        (
+            {"metadata": {"browser_first_page": "https://shop.example.com"}},
+            False,
+            False,
+        ),
+        (
+            {
+                "metadata": {
+                    "browser_host_overrides": {"shop.example.com": "127.0.0.1:4101"}
+                }
+            },
+            False,
+            False,
+        ),
+    ],
+)
+def test_browser_and_desktop_runtime_environment_truth_table(
+    payload: dict | None, expected_browser: bool, expected_desktop: bool
+) -> None:
+    from simulate.services.browser_surface import (
+        has_browser_runtime_environment,
+        has_desktop_runtime_environment,
+    )
+
+    assert has_browser_runtime_environment(payload) is expected_browser
+    assert has_desktop_runtime_environment(payload) is expected_desktop
+
+
+def test_guest_dispatch_preserves_local_world_for_ui_browser_sandbox_job() -> None:
+    from simulate.services.browser_sites import browser_sites_at_pin
+    from simulate.services.hosted_harness_gateway import (
+        _with_browser_allowed_sites,
+        guest_job_document,
+    )
+
+    ui_payload = {
+        "schema_version": "1.0",
+        "source": {"kind": "archive", "archive_artifact_id": "art-1"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "artifacts": {"level": "traces-and-recordings", "max_artifact_bytes": 1024},
+        "metadata": {
+            "surface_works_by": "page",
+            "browser_viewport": {"width": 1280, "height": 800},
+            "browser_local_world": True,
+            "browser_read_only_writes": True,
+        },
+    }
+    dispatched = _with_browser_allowed_sites(
+        guest_job_document(ui_payload),
+        browser_sites_at_pin(ui_payload),
+    )
+    assert dispatched["metadata"]["browser_local_world"] is True
+    assert dispatched["metadata"]["surface_works_by"] == "page"
+    assert "browser_allowed_sites" not in dispatched["metadata"]

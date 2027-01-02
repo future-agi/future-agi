@@ -32,8 +32,16 @@ import {
 // Type config — icon path + color
 // ---------------------------------------------------------------------------
 import { getTypeConfig } from "./spanTypeConfig";
-import { getOwnEvalScores } from "./evalScores";
+import {
+  collectSubtreeEvals,
+  countEvalStatuses,
+  evalPassOf,
+  evalStatusWord,
+  getOwnEvalScores,
+} from "./evalScores";
+import { passedOfTotal } from "./evalPassWording";
 import { timingSpanIds, withoutTimingSpans } from "./timingSpans";
+import { shownRowIds } from "./spanTreeKeyboard";
 import {
   getSummaryRootSpanId,
   resolveSpanUsageMetrics,
@@ -50,30 +58,6 @@ function countErrors(entry) {
     for (const child of entry.children) count += countErrors(child);
   }
   return count;
-}
-
-/** Collect all eval scores from a subtree (recursive) */
-function collectSubtreeEvals(entry) {
-  const evals = getOwnEvalScores(entry);
-  let pass = 0;
-  let fail = 0;
-  let total = evals.length;
-  for (const e of evals) {
-    const score =
-      e?.score ?? (e?.result === true ? 100 : e?.result === false ? 0 : null);
-    if (score === null || score === undefined) continue;
-    if (score >= 50 || score === true || score === 100) pass++;
-    else fail++;
-  }
-  if (entry.children?.length) {
-    for (const child of entry.children) {
-      const childEvals = collectSubtreeEvals(child);
-      pass += childEvals.pass;
-      fail += childEvals.fail;
-      total += childEvals.total;
-    }
-  }
-  return { pass, fail, total };
 }
 
 function getRootLatency(spans) {
@@ -144,6 +128,7 @@ const TreeToolbar = ({
   totalSpanCount = 0,
   treeMode = "all",
   onTreeModeChange,
+  searchInputRef,
 }) => {
   const isKeyPath = treeMode === "key_path" && keyStepCount >= 2;
 
@@ -170,7 +155,7 @@ const TreeToolbar = ({
         ) : (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               letterSpacing: "0.03em",
@@ -193,7 +178,7 @@ const TreeToolbar = ({
               <IconButton size="small" onClick={onRefresh}>
                 <Iconify
                   icon="solar:refresh-linear"
-                  width={14}
+                  width={13}
                   color="text.disabled"
                 />
               </IconButton>
@@ -219,7 +204,7 @@ const TreeToolbar = ({
                         ? "solar:chevrons-up-down-linear"
                         : "solar:chevrons-down-up-linear"
                     }
-                    width={14}
+                    width={13}
                     color="text.disabled"
                   />
                 </IconButton>
@@ -237,7 +222,7 @@ const TreeToolbar = ({
                     icon={
                       showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
                     }
-                    width={14}
+                    width={13}
                     color="text.disabled"
                   />
                 </IconButton>
@@ -259,9 +244,10 @@ const TreeToolbar = ({
             borderRadius: "6px",
           }}
         >
-          <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
+          <Iconify icon="solar:magnifier-linear" width={11} color="text.disabled" />
           <Box
             component="input"
+            ref={searchInputRef}
             placeholder="Search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -269,7 +255,7 @@ const TreeToolbar = ({
               border: "none",
               outline: "none",
               flex: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               bgcolor: "transparent",
               fontFamily: "inherit",
@@ -296,6 +282,7 @@ TreeToolbar.propTypes = {
   totalSpanCount: PropTypes.number,
   treeMode: PropTypes.oneOf(["all", "key_path"]),
   onTreeModeChange: PropTypes.func,
+  searchInputRef: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -351,16 +338,10 @@ const TreeNodeRow = ({
   // Eval scores — roll up from entire subtree (includes self + all children)
   const subtreeEvals = useMemo(() => collectSubtreeEvals(entry), [entry]);
   const evalPassCount = subtreeEvals.pass;
-  const evalFailCount = subtreeEvals.fail;
+  const evalFailCount = subtreeEvals.fail + subtreeEvals.error;
   const evalTotal = subtreeEvals.total;
 
-  // This span's own evals — check if THIS span has failed evals (for red dot indicator)
   const ownEvals = getOwnEvalScores(entry);
-  const hasOwnFailedEval = ownEvals.some((e) => {
-    const score =
-      e?.score ?? (e?.result === true ? 100 : e?.result === false ? 0 : null);
-    return score != null && score < 50;
-  });
 
   // Search filtering
   const matchesSearch =
@@ -454,8 +435,8 @@ const TreeNodeRow = ({
         <SvgColor
           src={cfg.icon}
           sx={{
-            width: 13,
-            height: 13,
+            width: 12,
+            height: 12,
             color: cfg.color,
             flexShrink: 0,
             mt: "2px",
@@ -482,9 +463,9 @@ const TreeNodeRow = ({
             <Typography
               noWrap
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: isSelected ? 600 : 500,
-                lineHeight: "16px",
+                lineHeight: "14px",
                 color: "text.primary",
               }}
             >
@@ -497,7 +478,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: getLatencyColor(latency, rootLatency),
                     display: "inline-flex",
                     alignItems: "center",
@@ -512,7 +493,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
@@ -527,7 +508,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     display: "inline-flex",
                     alignItems: "center",
@@ -542,7 +523,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "accent.fail",
                     fontWeight: 600,
                     display: "inline-flex",
@@ -559,7 +540,7 @@ const TreeNodeRow = ({
                 <Typography
                   component="span"
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: evalFailCount > 0 ? "accent.fail" : "accent.pass",
                     fontWeight: 500,
                     display: "inline-flex",
@@ -592,17 +573,9 @@ const TreeNodeRow = ({
               {!isRoot &&
                 ownEvals.length > 0 &&
                 (() => {
-                  const ownPass = ownEvals.filter((e) => {
-                    const s =
-                      e?.score ??
-                      (e?.result === true
-                        ? 100
-                        : e?.result === false
-                          ? 0
-                          : null);
-                    return s != null && s >= 50;
-                  }).length;
-                  const ownFail = ownEvals.length - ownPass;
+                  const ownCounts = countEvalStatuses(ownEvals);
+                  const ownPass = ownCounts.pass;
+                  const ownFail = ownCounts.fail + ownCounts.error;
                   return (
                     <CustomTooltip
                       card
@@ -614,12 +587,15 @@ const TreeNodeRow = ({
                         <Box sx={{ p: 0.25, minWidth: 120 }}>
                           <Typography
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               color: "rgba(255,255,255,0.5)",
                               mb: 0.25,
                             }}
                           >
-                            {ownPass}/{ownEvals.length} passed
+                            {passedOfTotal(
+                              ownPass,
+                              ownCounts.total || ownEvals.length,
+                            )}
                           </Typography>
                           {ownEvals.map((e, i) => {
                             const s =
@@ -629,7 +605,14 @@ const TreeNodeRow = ({
                                 : e?.result === false
                                   ? 0
                                   : null);
-                            const pass = s != null && s >= 50;
+                            const verdict = evalPassOf(e);
+                            const pass = verdict === true;
+                            const tone =
+                              verdict === null
+                                ? "text.secondary"
+                                : pass
+                                  ? "status.success.solid"
+                                  : "status.danger.solid";
                             return (
                               <Box
                                 key={i}
@@ -642,20 +625,18 @@ const TreeNodeRow = ({
                               >
                                 <Iconify
                                   icon={
-                                    pass
-                                      ? "solar:check-circle-linear"
-                                      : "solar:danger-circle-linear"
+                                    verdict === null
+                                      ? "solar:minus-circle-linear"
+                                      : pass
+                                        ? "solar:check-circle-linear"
+                                        : "solar:danger-circle-linear"
                                   }
-                                  width={12}
-                                  sx={{
-                                    color: pass
-                                      ? "status.success.solid"
-                                      : "status.danger.solid",
-                                  }}
+                                  width={11}
+                                  sx={{ color: tone }}
                                 />
                                 <Typography
                                   sx={{
-                                    fontSize: 12,
+                                    fontSize: 11,
                                     color: "text.primary",
                                     flex: 1,
                                   }}
@@ -664,14 +645,16 @@ const TreeNodeRow = ({
                                 </Typography>
                                 <Typography
                                   sx={{
-                                    fontSize: 12,
-                                    color: pass
-                                      ? "status.success.solid"
-                                      : "status.danger.solid",
+                                    fontSize: 11,
+                                    color: tone,
                                     fontWeight: 600,
                                   }}
                                 >
-                                  {s != null ? `${s}%` : "—"}
+                                  {verdict === null
+                                    ? evalStatusWord(e)
+                                    : s != null
+                                      ? `${s}%`
+                                      : "—"}
                                 </Typography>
                               </Box>
                             );
@@ -682,9 +665,14 @@ const TreeNodeRow = ({
                       <Typography
                         component="span"
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           fontWeight: 600,
-                          color: ownFail > 0 ? "accent.fail" : "accent.pass",
+                          color:
+                            ownFail > 0
+                              ? "accent.fail"
+                              : ownPass > 0
+                                ? "accent.pass"
+                                : "text.disabled",
                           display: "inline-flex",
                           alignItems: "center",
                           gap: "2px",
@@ -695,7 +683,9 @@ const TreeNodeRow = ({
                           icon={
                             ownFail > 0
                               ? "solar:shield-warning-linear"
-                              : "solar:shield-check-linear"
+                              : ownPass > 0
+                                ? "solar:shield-check-linear"
+                                : "solar:shield-linear"
                           }
                           width={12}
                         />
@@ -720,7 +710,7 @@ const TreeNodeRow = ({
           >
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               color="text.disabled"
               sx={{
                 transform: isExpanded ? "rotate(0deg)" : "rotate(-90deg)",
@@ -795,6 +785,7 @@ const TraceTreeV2 = ({
   summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef(null);
   const [issueMenuAnchor, setIssueMenuAnchor] = useState(null);
   const [showTimingLocal, setShowTimingLocal] = useState(false);
   const showTimingSpans = showTimingProp ?? showTimingLocal;
@@ -807,6 +798,7 @@ const TraceTreeV2 = ({
     () => (showTimingSpans ? spans : withoutTimingSpans(spans || [])),
     [spans, showTimingSpans],
   );
+  const normalizedSearchQuery = searchQuery.trim();
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
   // Use prop if provided, otherwise use local state
   const showMetrics =
@@ -815,6 +807,11 @@ const TraceTreeV2 = ({
     onToggleMetricsProp || (() => setShowMetricsLocal((p) => !p));
   const [expandedSet, setExpandedSet] = useState(() =>
     spans ? collectAllIds(spans) : new Set(),
+  );
+  const hasSearchMatches = useMemo(
+    () =>
+      shownRowIds(visibleSpans, expandedSet, normalizedSearchQuery).length > 0,
+    [visibleSpans, expandedSet, normalizedSearchQuery],
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
@@ -867,6 +864,10 @@ const TraceTreeV2 = ({
   const handleSearchChange = useCallback((nextQuery) => {
     setSearchQuery(nextQuery);
   }, []);
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery("");
+    searchInputRef.current?.focus();
+  }, []);
 
   const activeIssue =
     traceIssues.find((iss) => iss.cluster_id === activeClusterId) ||
@@ -908,7 +909,7 @@ const TraceTreeV2 = ({
   if (!spans?.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
-        <Typography color="text.disabled" sx={{ fontSize: 12 }}>
+        <Typography color="text.disabled" sx={{ fontSize: 11 }}>
           No spans in this trace
         </Typography>
       </Box>
@@ -941,6 +942,7 @@ const TraceTreeV2 = ({
         totalSpanCount={allIds.size}
         treeMode={treeMode}
         onTreeModeChange={handleTreeModeChange}
+        searchInputRef={searchInputRef}
       />
       {showIssueSwitcher && activeIssue && (
         <Stack
@@ -1020,7 +1022,7 @@ const TraceTreeV2 = ({
             {traceIssues.length > 1 && (
               <Iconify
                 icon="solar:alt-arrow-down-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
             )}
@@ -1040,7 +1042,7 @@ const TraceTreeV2 = ({
                 onClick={() => onOpenIssue(activeIssue.cluster_id)}
                 sx={{ p: 0.25, color: "text.secondary" }}
               >
-                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                <Iconify icon="solar:arrow-right-up-linear" width={13} />
               </IconButton>
             </CustomTooltip>
           )}
@@ -1096,7 +1098,7 @@ const TraceTreeV2 = ({
           color="inherit"
           aria-pressed={showTimingSpans}
           onClick={() => setShowTimingSpans(!showTimingSpans)}
-          startIcon={<Iconify icon="solar:clock-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:clock-circle-linear" width={13} />}
           sx={{
             alignSelf: "flex-start",
             mx: 1,
@@ -1109,7 +1111,26 @@ const TraceTreeV2 = ({
         </Button>
       )}
       <Box sx={{ flex: 1, overflow: "auto" }}>
-        {isKeyPath ? (
+        {!isKeyPath && normalizedSearchQuery && !hasSearchMatches ? (
+          <Stack
+            role="status"
+            alignItems="center"
+            justifyContent="center"
+            spacing={0.75}
+            sx={{ p: 2, minHeight: 120, textAlign: "center" }}
+          >
+            <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+              No spans match this search
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleClearSearch}
+            >
+              Clear search
+            </Button>
+          </Stack>
+        ) : isKeyPath ? (
           <Box>
             {keySteps.map((st, idx) => {
               const selected = selectedSpanId === st.id;
@@ -1227,7 +1248,7 @@ const TraceTreeV2 = ({
               showMetrics={showMetrics}
               visibleMetrics={visibleMetrics}
               rootLatency={rootLatency}
-              searchQuery={searchQuery}
+              searchQuery={normalizedSearchQuery}
               summaryRootSpanId={summaryRootSpanId}
               traceSummary={traceSummary}
             />

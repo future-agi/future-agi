@@ -274,9 +274,10 @@ class TestRevokedBearerTokens:
 
         _revoke_access_token(provider, revoked)
 
-        # Base64 decoding skips the stray character, so the respelled copy of
-        # the other token still decrypts and authenticates.
-        assert _authenticate(f"{kept}!") is not None
+        # Non-canonical token spellings are rejected before decrypt or cache
+        # lookup so revocation digests cannot be bypassed via base64 padding/stray bytes.
+        assert _authenticate(kept) is not None
+        assert _authenticate(f"{kept}!") is None
         assert _authenticate(f"{revoked}!") is None
 
     def test_cache_error_while_checking_revocation_propagates(

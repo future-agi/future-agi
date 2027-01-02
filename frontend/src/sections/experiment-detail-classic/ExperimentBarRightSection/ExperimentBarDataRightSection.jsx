@@ -61,7 +61,7 @@ const ExperimentBarDataRightSection = ({
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <SvgColor
             src="/icons/datasets/diff_pencil.svg"
-            sx={{ height: "16px", width: "16px", color: "status.danger.fg" }}
+            sx={{ height: "14px", width: "14px", color: "status.danger.fg" }}
           />
           <Typography
             variant="s3"
@@ -74,7 +74,7 @@ const ExperimentBarDataRightSection = ({
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
           <SvgColor
             src="/icons/datasets/diff_pencil.svg"
-            sx={{ height: "16px", width: "16px", color: "status.success.fg" }}
+            sx={{ height: "14px", width: "14px", color: "status.success.fg" }}
           />
           <Typography
             variant="s3"
@@ -139,7 +139,7 @@ const ExperimentBarDataRightSection = ({
           />
         }
         endIcon={
-          <Iconify icon="mdi:chevron-down" height={"16px"} width={"16px"} />
+          <Iconify icon="solar:alt-arrow-down-linear" height={"16px"} width={"16px"} />
         }
         sx={{ padding: "8px 12px" }}
       >

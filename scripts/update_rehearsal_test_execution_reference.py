@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+import runpy
 import time
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
+
+# By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
+# with runpy from futureagi/, where `scripts` is futureagi/scripts.
+_INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
+shape_check, check_shapes, check_written = (
+    _INVENTORY['shape_check'],
+    _INVENTORY['check_shapes'],
+    _INVENTORY['check_written'],
+)
+insert_check = _INVENTORY['insert_check']
 
 TEST_EXECUTION_REFERENCE_MODELS = {
     ("simulate", "TestExecution"): "simulate_test_execution"
@@ -11,33 +23,54 @@ CHUNK_ROWS = 2500
 BLOCK_ROWS = 100000
 RUNS_PER_BLOCK = 1000
 SCENARIOS = 4
-TEST_EXECUTION_FIELDS = [
-    "id",
-    "created_at",
-    "updated_at",
-    "deleted",
-    "deleted_at",
-    "run_test",
-    "status",
-    "started_at",
-    "completed_at",
-    "total_scenarios",
-    "scenario_ids",
-    "trials",
-    "total_calls",
-    "completed_calls",
-    "failed_calls",
-    "execution_metadata",
-    "picked_up_by_executor",
-    "simulator_agent",
-    "agent_definition",
-    "agent_version",
-    "eval_explanation_summary",
-    "eval_explanation_summary_last_updated",
-    "eval_explanation_summary_status",
-    "agent_optimiser",
-    "error_reason",
-]
+# Reviewed field shapes (scripts/update_rehearsal_inventory.py): one shape from
+# v1.66.0 to dev. The seed writes only the fields every shape shares.
+TEST_EXECUTION_INVENTORY = check_shapes(
+    {
+        "TestExecution": {
+            "v1.66.0": (
+                "id",
+                "created_at",
+                "updated_at",
+                "deleted",
+                "deleted_at",
+                "run_test",
+                "status",
+                "started_at",
+                "completed_at",
+                "total_scenarios",
+                "scenario_ids",
+                "trials",
+                "total_calls",
+                "completed_calls",
+                "failed_calls",
+                "execution_metadata",
+                "picked_up_by_executor",
+                "simulator_agent",
+                "agent_definition",
+                "agent_version",
+                "eval_explanation_summary",
+                "eval_explanation_summary_last_updated",
+                "eval_explanation_summary_status",
+                "agent_optimiser",
+                "error_reason",
+            )
+        }
+    }
+)
+TEST_EXECUTION_FIELDS = list(TEST_EXECUTION_INVENTORY["TestExecution"]["v1.66.0"])
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+TEST_EXECUTION_WRITTEN = check_written(TEST_EXECUTION_INVENTORY, {
+    "TestExecution": (
+        "id", "created_at", "updated_at", "deleted", "deleted_at", "run_test", "status",
+        "started_at", "completed_at", "total_scenarios", "scenario_ids", "trials",
+        "total_calls", "completed_calls", "failed_calls", "execution_metadata",
+        "picked_up_by_executor", "eval_explanation_summary",
+        "eval_explanation_summary_last_updated", "eval_explanation_summary_status",
+        "error_reason",
+    ),
+})
 COHORTS = ("completed", "failed", "cancelled")
 
 
@@ -166,6 +199,7 @@ def payloads(start,stop):
 
 COMMON = (
     ROWS
+    + insert_check("test_execution", TEST_EXECUTION_WRITTEN)
     + """
 from collections import Counter
 from django.apps import apps
@@ -186,7 +220,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'test_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -231,8 +265,11 @@ def bounds():
 
 PREPARE = (
     COMMON
-    + "\nTEST_EXECUTION_FIELDS = "
-    + repr(TEST_EXECUTION_FIELDS)
+    + shape_check("test_execution")
+    + "\nINVENTORY = "
+    + repr(TEST_EXECUTION_INVENTORY)
+    + "\nWRITTEN = "
+    + repr(TEST_EXECUTION_WRITTEN)
     + """
 assert connection.vendor=='postgresql', 'test_execution_reference: PostgreSQL required'
 tables=dict(Scenario='simulate_scenarios',Run='simulate_run_test',Test='simulate_test_execution')
@@ -247,7 +284,8 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'test_execution_reference: missing physical column '+kind
         if kind=='Test':
-            assert {f.name for f in fields}==set(TEST_EXECUTION_FIELDS) and mapped==columns, 'test_execution_reference: execution source inventory drift'
+            inventory_shape(model,INVENTORY['TestExecution'],WRITTEN['TestExecution'])
+            assert mapped==columns, 'test_execution_reference: execution source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'test_execution_reference: physical pk drift '+kind
     link_columns={c.name for c in connection.introspection.get_table_description(cursor,Link._meta.db_table)}
@@ -312,72 +350,157 @@ CALL_EXECUTION_REFERENCE_MODELS = {
 CALLS_PER_EXECUTION = 4
 # Reviewed source inventory: BaseModel fields plus every CallExecution field,
 # including the deprecated vapi_cost_cents that Django still maps.
-CALL_EXECUTION_FIELDS = [
-    "id",
-    "created_at",
-    "updated_at",
-    "deleted",
-    "deleted_at",
-    "test_execution",
-    "simulation_call_type",
-    "scenario",
-    "phone_number",
-    "service_provider_call_id",
-    "status",
-    "started_at",
-    "completed_at",
-    "duration_seconds",
-    "recording_url",
-    "cost_cents",
-    "call_metadata",
-    "error_message",
-    "provider_call_data",
-    "monitor_call_data",
-    "logs_ingested_at",
-    "logs_summary",
-    "customer_logs_summary",
-    "stereo_recording_url",
-    "customer_log_url",
-    "call_summary",
-    "ended_reason",
-    "stt_cost_cents",
-    "llm_cost_cents",
-    "tts_cost_cents",
-    "storage_cost_cents",
-    "vapi_cost_cents",
-    "overall_score",
-    "response_time_ms",
-    "assistant_id",
-    "customer_number",
-    "call_type",
-    "ended_at",
-    "analysis_data",
-    "evaluation_data",
-    "message_count",
-    "transcript_available",
-    "recording_available",
-    "row_id",
-    "eval_outputs",
-    "tool_outputs",
-    "agent_version",
-    "customer_call_id",
-    "customer_cost_cents",
-    "customer_cost_breakdown",
-    "customer_latency_metrics",
-    "avg_agent_latency_ms",
-    "user_interruption_count",
-    "user_interruption_rate",
-    "user_wpm",
-    "bot_wpm",
-    "talk_ratio",
-    "ai_interruption_count",
-    "ai_interruption_rate",
-    "avg_stop_time_after_interruption_ms",
-    "conversation_metrics_data",
-]
-# Added by simulate.0171: absent on v1.67.0 sources, present on post-0171
-# sources and in the live database test against HEAD.
-CALL_EXECUTION_OPTIONAL_FIELDS = ("surface_measurement_status",)
+# Reviewed field shapes (scripts/update_rehearsal_inventory.py), labelled by the
+# first release with each; the last is dev's. v1.68.0 adds the nullable
+# surface_measurement_status, which the seed does not write.
+CALL_EXECUTION_INVENTORY = check_shapes(
+    {
+        "CallExecution": {
+            "v1.66.0": (
+                "id",
+                "created_at",
+                "updated_at",
+                "deleted",
+                "deleted_at",
+                "test_execution",
+                "simulation_call_type",
+                "scenario",
+                "phone_number",
+                "service_provider_call_id",
+                "status",
+                "started_at",
+                "completed_at",
+                "duration_seconds",
+                "recording_url",
+                "cost_cents",
+                "call_metadata",
+                "error_message",
+                "provider_call_data",
+                "monitor_call_data",
+                "logs_ingested_at",
+                "logs_summary",
+                "customer_logs_summary",
+                "stereo_recording_url",
+                "customer_log_url",
+                "call_summary",
+                "ended_reason",
+                "stt_cost_cents",
+                "llm_cost_cents",
+                "tts_cost_cents",
+                "storage_cost_cents",
+                "vapi_cost_cents",
+                "overall_score",
+                "response_time_ms",
+                "assistant_id",
+                "customer_number",
+                "call_type",
+                "ended_at",
+                "analysis_data",
+                "evaluation_data",
+                "message_count",
+                "transcript_available",
+                "recording_available",
+                "row_id",
+                "eval_outputs",
+                "tool_outputs",
+                "agent_version",
+                "customer_call_id",
+                "customer_cost_cents",
+                "customer_cost_breakdown",
+                "customer_latency_metrics",
+                "avg_agent_latency_ms",
+                "user_interruption_count",
+                "user_interruption_rate",
+                "user_wpm",
+                "bot_wpm",
+                "talk_ratio",
+                "ai_interruption_count",
+                "ai_interruption_rate",
+                "avg_stop_time_after_interruption_ms",
+                "conversation_metrics_data",
+            ),
+            "v1.68.0": (
+                "id",
+                "created_at",
+                "updated_at",
+                "deleted",
+                "deleted_at",
+                "test_execution",
+                "simulation_call_type",
+                "scenario",
+                "phone_number",
+                "service_provider_call_id",
+                "status",
+                "surface_measurement_status",
+                "started_at",
+                "completed_at",
+                "duration_seconds",
+                "recording_url",
+                "cost_cents",
+                "call_metadata",
+                "error_message",
+                "provider_call_data",
+                "monitor_call_data",
+                "logs_ingested_at",
+                "logs_summary",
+                "customer_logs_summary",
+                "stereo_recording_url",
+                "customer_log_url",
+                "call_summary",
+                "ended_reason",
+                "stt_cost_cents",
+                "llm_cost_cents",
+                "tts_cost_cents",
+                "storage_cost_cents",
+                "vapi_cost_cents",
+                "overall_score",
+                "response_time_ms",
+                "assistant_id",
+                "customer_number",
+                "call_type",
+                "ended_at",
+                "analysis_data",
+                "evaluation_data",
+                "message_count",
+                "transcript_available",
+                "recording_available",
+                "row_id",
+                "eval_outputs",
+                "tool_outputs",
+                "agent_version",
+                "customer_call_id",
+                "customer_cost_cents",
+                "customer_cost_breakdown",
+                "customer_latency_metrics",
+                "avg_agent_latency_ms",
+                "user_interruption_count",
+                "user_interruption_rate",
+                "user_wpm",
+                "bot_wpm",
+                "talk_ratio",
+                "ai_interruption_count",
+                "ai_interruption_rate",
+                "avg_stop_time_after_interruption_ms",
+                "conversation_metrics_data",
+            ),
+        }
+    }
+)
+CALL_EXECUTION_FIELDS = list(CALL_EXECUTION_INVENTORY["CallExecution"]["v1.68.0"])
+# The fields every row the seed inserts carries (measured from the seed's own
+# inserts); every other field of the model must be nullable or defaulted.
+CALL_EXECUTION_WRITTEN = check_written(CALL_EXECUTION_INVENTORY, {
+    "CallExecution": (
+        "id", "created_at", "updated_at", "deleted", "deleted_at", "test_execution",
+        "simulation_call_type", "scenario", "phone_number", "service_provider_call_id",
+        "status", "started_at", "completed_at", "duration_seconds", "recording_url",
+        "cost_cents", "call_metadata", "error_message", "provider_call_data", "call_summary",
+        "ended_reason", "overall_score", "response_time_ms", "call_type", "ended_at",
+        "message_count", "transcript_available", "recording_available", "eval_outputs",
+        "avg_agent_latency_ms", "user_interruption_count", "talk_ratio",
+        "conversation_metrics_data",
+    ),
+})
 CALL_COHORTS = tuple(
     f"{kind}:{status}" for kind in ("voice", "text") for status in COHORTS
 )
@@ -480,6 +603,7 @@ def call_payloads(start,stop):
 
 CALL_COMMON = (
     CALL_ROWS
+    + insert_check("call_execution", CALL_EXECUTION_WRITTEN)
     + """
 from django.apps import apps
 from django.db import connection, transaction
@@ -498,7 +622,7 @@ def matching(kind,objects,expected):
     assert actual==expected, 'call_execution_reference: incompatible existing '+kind
 
 def instances(rows):
-    return {kind:[models[kind](**row) for row in data] for kind,data in rows.items()}
+    return {kind:[build(models[kind],**row) for row in data] for kind,data in rows.items()}
 
 def values(kind,objects):
     fields=value_fields(kind)
@@ -534,10 +658,11 @@ def bounds():
 
 CALL_PREPARE = (
     CALL_COMMON
-    + "\nCALL_EXECUTION_FIELDS = "
-    + repr(CALL_EXECUTION_FIELDS)
-    + "\nCALL_EXECUTION_OPTIONAL_FIELDS = "
-    + repr(CALL_EXECUTION_OPTIONAL_FIELDS)
+    + shape_check("call_execution")
+    + "\nINVENTORY = "
+    + repr(CALL_EXECUTION_INVENTORY)
+    + "\nWRITTEN = "
+    + repr(CALL_EXECUTION_WRITTEN)
     + """
 # Refuse a mismatched model, schema or missing parent fixture. Unlike the test
 # execution PREPARE, this program writes nothing.
@@ -554,10 +679,8 @@ with connection.cursor() as cursor:
         mapped={f.column for f in fields}
         assert mapped<=columns, 'call_execution_reference: missing physical column '+kind
         if kind=='Call':
-            actual_fields={f.name for f in fields}
-            assert (set(CALL_EXECUTION_FIELDS)<=actual_fields
-                <=set(CALL_EXECUTION_FIELDS)|set(CALL_EXECUTION_OPTIONAL_FIELDS)
-                and mapped==columns), 'call_execution_reference: call source inventory drift'
+            inventory_shape(model,INVENTORY['CallExecution'],WRITTEN['CallExecution'])
+            assert mapped==columns, 'call_execution_reference: call source inventory drift'
         constraints[kind]=connection.introspection.get_constraints(cursor,table)
         assert model._meta.pk.column in {c for key in constraints[kind].values() if key['primary_key'] for c in key['columns']}, 'call_execution_reference: physical pk drift '+kind
 for name,target in [('test_execution','Test'),('scenario','Scenario')]:

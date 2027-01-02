@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "strapi"
-version: "1.0.0"
+version: "1.0.1"
 name: "Strapi"
 description: "Leading open-source headless CMS for customizable content types, localization, and media."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.strapi.io/dev-docs/api/rest"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.strapi.io/dev-docs/api/rest"

@@ -169,8 +169,12 @@ const BaselinePicker = ({
 
   return (
     <>
+      {/* Held closed, not left out, while the list is open: without the
+          tooltip React builds the button again, and the list then hangs on
+          the old one, in the corner of the window. */}
       <CustomTooltip
-        show={!open}
+        show
+        open={open ? false : undefined}
         size="small"
         placement="bottom"
         describeChild
@@ -181,12 +185,11 @@ const BaselinePicker = ({
           variant="outlined"
           size="small"
           onClick={() => setOpen(true)}
-          endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           aria-haspopup="dialog"
           aria-label={`Baseline ${triggerLabel}. Change baseline`}
           sx={{
             px: 1.25,
-            height: 32,
             gap: 0.75,
             flexShrink: 0,
             whiteSpace: "nowrap",
@@ -357,8 +360,8 @@ const BaselinePicker = ({
                 <Box sx={{ width: 16, display: "flex" }}>
                   {value === NO_BASELINE && (
                     <Iconify
-                      icon="mdi:check"
-                      width={16}
+                      icon="solar:check-linear"
+                      width={14}
                       sx={{ color: "primary.main" }}
                     />
                   )}
@@ -392,8 +395,8 @@ const BaselinePicker = ({
               }}
             >
               <Iconify
-                icon={canUnpin ? "mdi:pin-off-outline" : "mdi:pin-outline"}
-                width={16}
+                icon={canUnpin ? "solar:flag-bold" : "solar:flag-linear"}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
               <Typography typography="s1">

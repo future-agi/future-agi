@@ -101,6 +101,7 @@ describe("index.html address check unit", () => {
   it.each([
     "https://app.test/auth/jwt/verify/u/t",
     "https://app.test/shared/t",
+    "https://app.test/review/t",
     "https://app.test/%73hared/t",
     "https://app.test//shared/t",
     "https://app.test/auth/jwt/invitation/set-password/u/t",

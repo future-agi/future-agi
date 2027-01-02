@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { Box, IconButton, Button, Typography, Stack } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState, useEffect, useMemo } from "react";
@@ -54,6 +55,7 @@ const RunOptimizationForm = ({
   onColumnChange,
   onSuccess,
 }) => {
+  const runAccess = useOptimizationAccess();
   const { role } = useAuthContext();
   const { dataset } = useParams();
   const { refreshGrid } = useDevelopDetailContext();
@@ -209,6 +211,7 @@ const RunOptimizationForm = ({
     });
 
   const handleSubmitForm = (data) => {
+    if (runAccess.blocked) return;
     if (!data?.userEvalTemplateIds?.length) {
       enqueueSnackbar("Add evaluations before starting your optimization run", {
         variant: "error",
@@ -273,7 +276,7 @@ const RunOptimizationForm = ({
                     );
                   }}
                   startIcon={
-                    <SvgColor width={16} src="/assets/icons/ic_paper.svg" />
+                    <SvgColor width={14} src="/assets/icons/ic_paper.svg" />
                   }
                 >
                   View Docs
@@ -438,12 +441,12 @@ const RunOptimizationForm = ({
                 color="primary"
                 loading={isCreatingOptimization}
                 onClick={handleSubmit(handleSubmitForm)}
-                disabled={!isValid}
+                disabled={runAccess.blocked || !isValid}
                 startIcon={
                   <SvgColor src="/assets/icons/navbar/ic_get_started.svg" />
                 }
               >
-                Start Optimization
+                {runAccess.label("Start Optimization")}
               </LoadingButton>
             </Box>
           </Box>

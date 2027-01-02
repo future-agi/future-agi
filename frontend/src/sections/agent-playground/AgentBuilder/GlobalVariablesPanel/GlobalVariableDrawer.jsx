@@ -54,12 +54,15 @@ function escapeKeys(obj) {
 
 /**
  * Derive form variables from dataset API response.
- * Maps columns to keys and first row's cells to values.
+ * Maps columns to keys and one row's cells to values: the row with `rowId`,
+ * or the first row without it.
  * Returns cellMap: { [columnName]: cellObject } for save lookups.
  */
-function deriveVariablesFromDataset(dataset) {
+function deriveVariablesFromDataset(dataset, rowId) {
   if (!dataset?.columns?.length) return { variables: {}, cellMap: {} };
-  const row = dataset.rows?.[0] || null;
+  const row = rowId
+    ? dataset.rows?.find((r) => r.id === rowId)
+    : dataset.rows?.[0];
   const variables = {};
   const cellMap = {};
   for (const col of dataset.columns) {
@@ -79,6 +82,7 @@ function Header({
   currentView,
   onOpenImportDatasetDrawer,
   disabled,
+  rowNumber,
 }) {
   return (
     <Stack
@@ -100,7 +104,9 @@ function Header({
           fontWeight="fontWeightRegular"
           color="text.secondary"
         >
-          Define values for your prompt variables
+          {rowNumber > 1
+            ? `Define values for your prompt variables in row ${rowNumber}`
+            : "Define values for your prompt variables"}
         </Typography>
       </Stack>
       <Stack direction={"row"} alignItems={"center"} gap={1.5}>
@@ -116,7 +122,7 @@ function Header({
           <SvgColor
             // @ts-ignore
             src="/assets/icons/ic_close.svg"
-            sx={{ height: "24px", width: "24px", bgcolor: "text.primary" }}
+            sx={{ height: "22px", width: "22px", bgcolor: "text.primary" }}
           />
         </IconButton>
       </Stack>
@@ -131,6 +137,7 @@ Header.propTypes = {
   currentView: PropTypes.string,
   onOpenImportDatasetDrawer: PropTypes.func,
   disabled: PropTypes.bool,
+  rowNumber: PropTypes.number,
 };
 
 export default function GlobalVariableDrawer({ open, onClose }) {
@@ -152,6 +159,7 @@ export default function GlobalVariableDrawer({ open, onClose }) {
     importDatasetDrawerOpen,
     setImportDatasetDrawerOpen,
     setPendingRun,
+    targetRow,
   } = useGlobalVariablesDrawerStoreShallow((state) => ({
     setUploadedJson: state.setUploadedJson,
     uploadedJson: state.uploadedJson,
@@ -162,19 +170,25 @@ export default function GlobalVariableDrawer({ open, onClose }) {
     importDatasetDrawerOpen: state.importDatasetDrawerOpen,
     setImportDatasetDrawerOpen: state.setImportDatasetDrawerOpen,
     setPendingRun: state.setPendingRun,
+    targetRow: state.targetRow,
   }));
 
   // Fetch dataset when drawer is open — always refetch so variables are fresh
   const { data: datasetData, isLoading: isDatasetLoading } = useGetGraphDataset(
     graphId,
     versionId,
-    { enabled: open, refetchOnMount: "always", staleTime: 0 },
+    {
+      enabled: open,
+      refetchOnMount: "always",
+      staleTime: 0,
+      params: targetRow?.params,
+    },
   );
 
   // Derive variables and cellMap from dataset
   const { variables: datasetVariables, cellMap } = useMemo(
-    () => deriveVariablesFromDataset(datasetData),
-    [datasetData],
+    () => deriveVariablesFromDataset(datasetData, targetRow?.id),
+    [datasetData, targetRow?.id],
   );
 
   // Sync dataset variables to store (for other consumers like useConnectedNodeVariables)
@@ -399,6 +413,7 @@ export default function GlobalVariableDrawer({ open, onClose }) {
         currentView={currentView}
         onOpenImportDatasetDrawer={handleOpenImportDatasetDrawer}
         disabled={variableKeys.length === 0}
+        rowNumber={targetRow?.number}
       />
       <Divider sx={{ my: 1.5 }} />
 

@@ -1,10 +1,7 @@
-import type { BrowserContext, Page, TestInfo } from '@playwright/test';
+import { expect, type Page, type TestInfo } from '@playwright/test';
 import { E2E } from '../../lib/env';
-import { expect } from '../../lib/fixtures';
 import { POLL } from '../../lib/state-probe';
 
-// GuardrailManagementSection.jsx TAB_SLUGS ("policies") and paths.dashboard.gateway.guardrails.policies.
-export const POLICIES_ROUTE = '/dashboard/gateway/guardrails/policies';
 // agentcc/urls.py: AgentccGuardrailPolicyViewSet and AgentccOrgConfigViewSet.
 export const POLICIES = '/agentcc/guardrail-policies/';
 export const CONFIGS = '/agentcc/org-configs/';
@@ -47,12 +44,14 @@ export type BuiltinCase = {
   valid: Record<string, unknown>;
   error: string;
   help: string;
+  /** The configuration that a new check starts with, {} when it is left out. */
+  starts?: Record<string, unknown>;
 };
 
 // guardrailChecks.js SELECTORS/selectedConfigErrors/BUILTIN_CONFIG_HELP and
 // AgentccGuardrailPolicySerializer: independent invalid/valid authored examples.
 export const BUILTIN_CASES: BuiltinCase[] = [
-  { name: 'pii-detection', label: 'PII Detection', invalid: { entities: [42] }, valid: { entities: ['email'] }, error: 'entities must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
+  { name: 'pii-detection', label: 'PII Detection', invalid: { entities: [42] }, valid: { entities: ['email'] }, error: 'entities must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.', starts: { international_formats: true } },
   { name: 'content-moderation', label: 'Content Moderation', invalid: { categories: [42] }, valid: { categories: ['toxicity'] }, error: 'categories must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
   { name: 'secret-detection', label: 'Secret Detection', invalid: { types: [42] }, valid: { types: ['github_token'] }, error: 'types must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
   { name: 'language-detection', label: 'Language Detection', invalid: { allowed_scripts: 'latin' }, valid: { allowed_scripts: ['latin'] }, error: 'allowed_scripts must be an array of strings.', help: 'Empty settings impose no restriction.' },
@@ -60,15 +59,23 @@ export const BUILTIN_CASES: BuiltinCase[] = [
   { name: 'input-validation', label: 'Input Validation', invalid: { deny_patterns: ['['] }, valid: { min_message_length: 0, max_message_length: 200, max_total_length: 400, deny_patterns: ['forbidden-marker'], require_patterns: ['plain'] }, error: 'deny_patterns: Pattern has an unterminated character class.', help: 'zero disables a limit.' },
 ];
 
-export async function blockExternalTraffic(context: BrowserContext): Promise<string[]> {
-  const blockedURLs: string[] = [];
-  await context.route('**/*', route => {
-    const host = new URL(route.request().url()).hostname;
-    if (['localhost', '127.0.0.1', 'backend', 'frontend', 'mock-llm', 'agentcc-gateway'].includes(host)) return route.continue();
-    blockedURLs.push(route.request().url());
-    return route.abort();
-  });
-  return blockedURLs;
+export async function openPoliciesPage(page: Page, { refresh = false } = {}): Promise<void> {
+  const policiesTab = page.getByRole('tab', { name: 'Policies', exact: true });
+  if (await policiesTab.isVisible()) {
+    if (refresh) {
+      // A policy written outside this page (the API) shows after a reload, as
+      // for a user; switching tabs keeps the cached list.
+      await page.reload();
+    }
+    await policiesTab.click({ timeout: UI_READY });
+  } else {
+    await page.getByTestId('omega-product-switcher').click({ timeout: UI_READY });
+    await page.getByRole('menuitem', { name: /AI Gateway/i }).click({ timeout: UI_READY });
+    await page.getByRole('link', { name: 'Guardrails', exact: true }).click({ timeout: UI_READY });
+    await policiesTab.click({ timeout: UI_READY });
+  }
+  await expect(page).toHaveURL(/\/dashboard\/gateway\/guardrails\/policies\/?$/, { timeout: UI_READY });
+  await expect(page.getByRole('button', { name: 'New policy', exact: true }).first()).toBeVisible({ timeout: UI_READY });
 }
 
 export async function savePolicy(current: Page): Promise<Policy> {

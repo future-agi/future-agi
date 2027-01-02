@@ -96,7 +96,7 @@ const JsonOutputRenderer = ({
             sx={{
               color: "text.disabled",
               fontStyle: "italic",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             {"<max depth reached>"}
@@ -108,7 +108,7 @@ const JsonOutputRenderer = ({
         return (
           <Typography
             component="span"
-            sx={{ color: "error.main", fontSize: "12px" }}
+            sx={{ color: "error.main", fontSize: "11px" }}
           >
             null
           </Typography>
@@ -119,7 +119,7 @@ const JsonOutputRenderer = ({
         return (
           <Typography
             component="span"
-            sx={{ color: "warning.main", fontSize: "12px" }}
+            sx={{ color: "warning.main", fontSize: "11px" }}
           >
             {value.toString()}
           </Typography>
@@ -130,7 +130,7 @@ const JsonOutputRenderer = ({
         return (
           <Typography
             component="span"
-            sx={{ color: "info.main", fontSize: "12px" }}
+            sx={{ color: "info.main", fontSize: "11px" }}
           >
             {value}
           </Typography>
@@ -143,7 +143,7 @@ const JsonOutputRenderer = ({
         return (
           <Typography
             component="span"
-            sx={{ color: "success.dark", fontSize: "12px" }}
+            sx={{ color: "success.dark", fontSize: "11px" }}
           >
             &quot;{displayValue}&quot;
           </Typography>
@@ -165,12 +165,12 @@ const JsonOutputRenderer = ({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
             <Typography
               component="span"
-              sx={{ color: "text.secondary", fontSize: "12px" }}
+              sx={{ color: "text.secondary", fontSize: "11px" }}
             >
               Array[{value.length}]
             </Typography>
@@ -221,12 +221,12 @@ const JsonOutputRenderer = ({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
             <Typography
               component="span"
-              sx={{ color: "text.secondary", fontSize: "12px" }}
+              sx={{ color: "text.secondary", fontSize: "11px" }}
             >
               {"{"}
               {keys.length} keys
@@ -264,7 +264,7 @@ const JsonOutputRenderer = ({
       }
 
       return (
-        <Typography component="span" sx={{ fontSize: "12px" }}>
+        <Typography component="span" sx={{ fontSize: "11px" }}>
           {String(value)}
         </Typography>
       );
@@ -299,28 +299,28 @@ const JsonOutputRenderer = ({
       );
     }
     return (
-      <Typography color="error" fontSize="12px">
+      <Typography color="error" fontSize="11px">
         Invalid JSON
       </Typography>
     );
   }
 
   return (
-    <Box sx={{ fontFamily: "monospace", fontSize: "12px" }}>
+    <Box sx={{ fontFamily: "monospace", fontSize: "11px" }}>
       <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
         <Tooltip title="Expand all">
           <IconButton size="small" onClick={expandAll}>
-            <Iconify icon="solar:chevrons-up-down-linear" width={20} />
+            <Iconify icon="solar:chevrons-up-down-linear" width={18} />
           </IconButton>
         </Tooltip>
         <Tooltip title="Collapse all">
           <IconButton size="small" onClick={collapseAll}>
-            <Iconify icon="solar:chevrons-down-up-linear" width={20} />
+            <Iconify icon="solar:chevrons-down-up-linear" width={18} />
           </IconButton>
         </Tooltip>
         <Tooltip title="Copy all">
           <IconButton size="small" onClick={() => handleCopyValue(parsedData)}>
-            <Iconify icon="solar:copy-linear" width={20} />
+            <Iconify icon="solar:copy-linear" width={18} />
           </IconButton>
         </Tooltip>
       </Box>
@@ -372,7 +372,7 @@ const JsonKeyValue = ({
           color: "primary.main",
           fontWeight: 500,
           mr: 1,
-          fontSize: "12px",
+          fontSize: "11px",
         }}
       >
         {keyName}:
@@ -395,7 +395,7 @@ const JsonKeyValue = ({
               onClick={() => onCopyPath(path)}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="solar:code-linear" width={14} />
+              <Iconify icon="solar:code-linear" width={13} />
             </IconButton>
           </Tooltip>
           <Tooltip title="Copy value">
@@ -404,7 +404,7 @@ const JsonKeyValue = ({
               onClick={() => onCopyValue(value)}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="solar:copy-linear" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
           </Tooltip>
         </Box>

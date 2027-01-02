@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import React, { useCallback } from "react";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useGetPromptLabels } from "src/api/prompt/prompt-labels";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import LabelSelectContent from "./LabelSelectContent";
 
 const LabelSelectPopover = ({
@@ -13,6 +14,7 @@ const LabelSelectPopover = ({
   onSuccess = () => {},
   versionId,
 }) => {
+  const { currentWorkspaceId } = useWorkspace();
   const {
     data: labels = [],
     isPending,
@@ -38,7 +40,9 @@ const LabelSelectPopover = ({
         display: "none",
       }}
     >
+      {/* Picked labels belong to one workspace: another one starts empty. */}
       <LabelSelectContent
+        key={currentWorkspaceId}
         promptId={promptId}
         versionId={versionId}
         selectedLabels={selectedLabels}

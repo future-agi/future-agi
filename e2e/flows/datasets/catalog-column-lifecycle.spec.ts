@@ -40,14 +40,16 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
   const newValue = `catalog-north-${suffix}`;
 
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  await page.getByRole('button', { name: 'New dataset', exact: true }).click();
+  await page.getByRole('button', {
+    name: 'Upload a file CSV, JSON or JSONL, up to 25 MB CSV format (opens in a new tab)', exact: true,
+  }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploaded = page.waitForResponse(r => new URL(r.url()).pathname === UPLOAD
     && r.request().method() === 'POST', { timeout: UI_READY });
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const uploadResponse = await uploaded;
   expect(uploadResponse.status()).toBe(200);
   const datasetId: string = (await uploadResponse.json()).result.dataset_id;
@@ -88,7 +90,9 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
   expect(editResponse.request().postDataJSON()).toEqual({ column_id: columnId, row_id: editedCell.row_id, new_value: newValue });
 
   // EditColumnName.jsx / common.js menu: preserve the ID through a native rename.
-  await page.locator(`.ag-header-cell[col-id="${columnId}"]`).getByRole('button').click();
+  // The header also holds the role/stats line (a second button), so name the menu button.
+  await page.locator(`.ag-header-cell[col-id="${columnId}"]`)
+    .getByRole('button', { name: 'region column menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Edit Column Name', exact: true }).click();
   const renameDialog = page.getByRole('dialog').filter({ has: page.getByText('Edit Column Name', { exact: true }) });
   await renameDialog.getByPlaceholder('Enter column name').fill(columnName);
@@ -129,7 +133,7 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     expect(values.result.values.map(v => v.value).sort()).toEqual([newValue, 'catalog-west'].sort());
     await testInfo.attach('current-discovery', { body: JSON.stringify({ catalog, values }), contentType: 'application/json' });
     await expect(regionCells).toHaveText(['catalog-west', newValue, 'catalog-west'], { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
     const property = page.locator(`[data-filter-property-option="${columnId}"]`);
     // The option also renders a dataset badge; assert its exact label child.
@@ -153,10 +157,11 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     // Dataset filters are unsaved; reload resets them before testing removal.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(regionCells).toHaveText(['catalog-west', newValue, 'catalog-west'], { timeout: UI_READY });
-    await page.locator(`.ag-header-cell[col-id="${columnId}"]`).getByRole('button').click();
+    await page.locator(`.ag-header-cell[col-id="${columnId}"]`)
+      .getByRole('button', { name: `${columnName} column menu`, exact: true }).click();
     await page.getByRole('menuitem', { name: 'Delete Column', exact: true }).click();
     const deleteColumnDialog = page.getByRole('dialog').filter({
-      has: page.getByText('Are you sure you want to delete this column?', { exact: true }) });
+      has: page.getByText(`Delete column “${columnName}”?`, { exact: true }) });
     const removed = page.waitForResponse(r => new URL(r.url()).pathname ===
       `/model-hub/develops/${datasetId}/delete_column/${columnId}/` && r.request().method() === 'DELETE', { timeout: UI_READY });
     await deleteColumnDialog.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -175,10 +180,10 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     const remainingCatalog = { ...catalogParams, role: 'metric', search: quantityId };
     expect((await actor.api.post<MetricPage>(METRICS, remainingCatalog)).result.metrics.map(m => m.property_id))
       .toEqual([`dataset_column:${quantityId}`]);
-    await page.getByRole('button', { name: 'Configure', exact: true }).click();
-    const configureDialog = page.getByRole('dialog').filter({ has: page.getByText('Configure Dataset', { exact: true }) });
-    await configureDialog.getByRole('button', { name: 'Delete', exact: true }).click();
-    const deleteDatasetDialog = page.getByRole('dialog').filter({ has: page.getByText('Delete Dataset', { exact: true }) });
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const deleteDatasetDialog = page.getByRole('dialog').filter({
+      has: page.getByText(`Delete "${datasetName}"?`, { exact: true }) });
     const parentRemoved = page.waitForResponse(r => new URL(r.url()).pathname === DELETE_DATASET
       && r.request().method() === 'DELETE', { timeout: UI_READY });
     await deleteDatasetDialog.getByRole('button', { name: 'Delete', exact: true }).click();

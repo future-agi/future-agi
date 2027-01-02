@@ -11,7 +11,7 @@ import {
 } from "src/api/agents/agentDetail";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import {
   MOVE_PROJECT_WARNING,
   ProjectLinkConflict,
@@ -22,7 +22,7 @@ import {
 import { MONO } from "./format";
 import ObserveProjectPicker, {
   ObserveProjectOption,
-} from "./ObserveProjectPicker";
+} from "src/sections/common/agents/ObserveProjectPicker";
 
 export interface TracingNoteAgent {
   id: string;
@@ -149,7 +149,7 @@ export default function AgentTracingProjectNote({
           >
             <Iconify
               icon="solar:graph-new-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -195,7 +195,7 @@ export default function AgentTracingProjectNote({
       >
         <Iconify
           icon="solar:check-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.success.fg", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -318,7 +318,7 @@ export default function AgentTracingProjectNote({
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>

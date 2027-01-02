@@ -75,7 +75,7 @@ const AddEvals = ({
           justifyContent: "space-between",
         }}
       >
-        <Typography fontWeight={500} fontSize="12px" color="text.primary">
+        <Typography fontWeight={500} fontSize="11px" color="text.primary">
           Added Evaluations
         </Typography>
         <Box
@@ -121,11 +121,11 @@ const AddEvals = ({
                 backgroundColor: "background.paper",
               }}
             >
-              <Iconify icon="solar:close-linear" width={30} />
+              <Iconify icon="solar:close-linear" width={27} />
             </IconButton>
             <Typography
               fontWeight="600"
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               sx={{
                 position: "absolute",

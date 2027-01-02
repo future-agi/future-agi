@@ -80,7 +80,6 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       REDIS_PORT:6379 \
       MINIO_API_PORT:9005 \
       MINIO_CONSOLE_PORT:9006 \
-      TEMPORAL_PORT:7233 \
       PROPERTY_CATALOG_KAFKA_PORT:29092 \
       FI_COLLECTOR_OTLP_PORT:4317 \
       FI_COLLECTOR_OTLP_HTTP_PORT:4318 \
@@ -101,6 +100,10 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
       FI_COLLECTOR_OTLP_HTTP_PORT:4318 \
       AGENTCC_GATEWAY_PORT:8090 \
       MINIO_API_PORT:9005
+  fi
+  # Published by the Omega overlay's gateway.
+  if [[ "$profiles" == *,omega,* ]]; then
+    printf '%s\n' OMEGA_GATEWAY_PORT:8088 OMEGA_CONSOLE_PORT:8089
   fi
 }
 
@@ -132,7 +135,7 @@ held_by_project() { # port, project
 # compose retries 3× on what's actually a structural conflict. A taken port
 # gets a free one in .env, asked for unless non-interactive; the run stops
 # while any stays taken.
-check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
+check_host_ports() { # distributed (0|1), project, non_interactive (0|1), COMPOSE_PROFILES
   local distributed="$1" project="$2" non_interactive="$3"
   local entry i j var port holder suggestion apply answer host_api c
   local -a port_vars=() port_values=() unresolved=() moved=()
@@ -141,7 +144,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
   while IFS= read -r entry; do
     port_vars+=("${entry%%:*}")
     port_values+=("$(env_value "${entry%%:*}" "${entry##*:}")")
-  done < <(stack_ports "$distributed" "$(env_value COMPOSE_PROFILES "")")
+  done < <(stack_ports "$distributed" "$4")
   RESERVED_PORTS=("${port_values[@]}")
 
   for i in "${!port_vars[@]}"; do
@@ -248,4 +251,108 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
     say "  to a free port, then re-run ${BOLD}./bin/install${RESET}."
     exit 1
   fi
+}
+
+# Releases up to v1.68.0 published the UI and the LLM gateway on every
+# interface (IPv4 and IPv6), and so do the compose files while FI_UI_BIND and
+# FI_GATEWAY_BIND are unset. When this project's container publishes one of
+# them on every interface today and its variable is unset in .env and not
+# exported, record that bind in .env, where the operator sees it:
+# - empty (`VAR=`) when the running container has an unspecified dual-stack
+#   HostIp (`""`), or both IPv4 (`0.0.0.0`) and IPv6 (`::`), so Compose keeps
+#   listening on both IPv4 and IPv6;
+# - `0.0.0.0` when only IPv4 wildcard (`0.0.0.0`) is bound;
+# - `::` when only IPv6 wildcard (`::`) is bound.
+# An install without such a container, one already on 127.0.0.1 and any value
+# set in .env (even empty) or exported keep what they have.
+keep_wide_binds() { # project
+  local project="$1" entry var service port id published rows bind_val
+  # VAR:service:container port, for Standalone (app) and Distributed (whose
+  # frontend listened on 80 up to v1.68.0 and on 8080 now).
+  for entry in FI_UI_BIND:app:3000 FI_UI_BIND:frontend:80 FI_UI_BIND:frontend:8080 \
+    FI_GATEWAY_BIND:app:8080 FI_GATEWAY_BIND:agentcc-gateway:8080; do
+    IFS=: read -r var service port <<<"$entry"
+    # Compose already takes an explicit assignment in .env (including empty
+    # `VAR=` for dual-stack) or an exported shell variable.
+    if _env_exported "$var" || _env_raw "$var"; then
+      continue
+    fi
+    while read -r id; do
+      [[ -n "$id" ]] || continue
+      # " 3000/tcp=[] 8000/tcp=[] ...": each port with the HostIp of its
+      # bindings, empty for every interface (no address in the compose file).
+      # The $ names are docker's Go template variables, not the shell's.
+      # shellcheck disable=SC2016
+      published=" $(docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{$p}}={{range $b}}[{{.HostIp}}]{{end}} {{end}}' "$id" 2>/dev/null || true)"
+      rows=${published#*" ${port}/tcp="}
+      [[ "$rows" != "$published" ]] || continue
+      rows=${rows%% *}
+      bind_val="__NONE__"
+      if [[ "$rows" == *"[]"* || ( "$rows" == *"[0.0.0.0]"* && "$rows" == *"[::]"* ) ]]; then
+        bind_val=""
+      elif [[ "$rows" == *"[0.0.0.0]"* ]]; then
+        bind_val="0.0.0.0"
+      elif [[ "$rows" == *"[::]"* ]]; then
+        bind_val="::"
+      fi
+      if [[ "$bind_val" != "__NONE__" ]]; then
+        if set_env_var "$var" "$bind_val"; then
+          if [[ -z "$bind_val" ]]; then
+            warn "${var}= (all IPv4/IPv6 interfaces) written to .env: this install publishes it on every interface, as before. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+          else
+            warn "${var}=${bind_val} written to .env: this install publishes it on every interface, as before. Set ${var}=127.0.0.1 in .env to keep it to this machine."
+          fi
+        fi
+        break
+      fi
+    done < <(docker ps -aq --filter "label=com.docker.compose.project=${project}" \
+      --filter "label=com.docker.compose.service=${service}" 2>/dev/null || true)
+  done
+}
+
+# Up to v1.68 Standalone ran Python code evals inside the app container,
+# where they could call an API or a webhook; code-executor now runs them
+# without a network unless CODE_EXECUTOR_ALLOW_NETWORK=true. Writes that for
+# an upgraded install whose app container still maps `code-executor` to
+# itself, as only those releases' compose file did, when code evals ran there:
+# not with COMPOSE_PROFILES=sandbox (no network before either) and not with an
+# executor of the operator's own (CODE_EXECUTOR_URL). A fresh install, one made
+# by this release and any value set in .env (even empty) or exported keep what
+# they have. ./bin/update apply does the same (deploy/update/eval_network.py).
+keep_eval_network() { # project
+  local project="$1" var=CODE_EXECUTOR_ALLOW_NETWORK url id hosts seen=0
+  if _env_exported "$var" || _env_raw "$var"; then return 0; fi
+  case ",$(env_value COMPOSE_PROFILES),${COMPOSE_PROFILES:-}," in
+    *[,\ ]sandbox[,\ ]*) return 0 ;;
+  esac
+  url=$(compose_env_value CODE_EXECUTOR_URL http://code-executor:8060)
+  if [[ "${url%/}" != http://code-executor:8060 ]]; then return 0; fi
+  while read -r id; do
+    [[ -n "$id" ]] || continue
+    seen=1
+    # "[code-executor:127.0.0.1][...]": the names the compose file maps.
+    hosts=$(docker inspect --format '{{range .HostConfig.ExtraHosts}}[{{.}}]{{end}}' "$id" 2>/dev/null || true)
+    if [[ "$hosts" == *"[code-executor:127.0.0.1]"* || "$hosts" == *"[code-executor=127.0.0.1]"* ]]; then
+      if set_env_var "$var" true; then
+        warn "${var}=true written to .env: this install's Python code evals could reach the network before, and the release runs them without one by default. Set ${var}=false in .env to run them without a network."
+      fi
+      return 0
+    fi
+  done < <(docker ps -aq --filter "label=com.docker.compose.project=${project}" \
+    --filter "label=com.docker.compose.service=app" 2>/dev/null || true)
+  if (( seen == 0 )); then
+    warn "This install has no app container, so the installer cannot tell which release it ran. If that was v1.68 or earlier and your Python code evals call an API or a webhook, set ${var}=true in .env: code evals run without a network by default."
+  fi
+}
+
+# A new install publishes the UI and the LLM gateway on this machine only,
+# unless .env or the shell already says where. deploy/setup.sh writes the same
+# into a new production file.
+bind_new_install_to_loopback() {
+  local var
+  for var in FI_UI_BIND FI_GATEWAY_BIND; do
+    if ! _env_exported "$var" && ! _env_raw "$var"; then
+      set_env_var "$var" 127.0.0.1
+    fi
+  done
 }

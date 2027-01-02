@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "cornerstone-ondemand"
-version: "1.0.0"
+version: "1.0.1"
 name: "Cornerstone OnDemand"
 description: "Enterprise learning management, compliance curricula, and workforce skills tracking."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://help.csod.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.csod.com"

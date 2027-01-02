@@ -55,7 +55,7 @@ describe("AutoRoutingSection: managed candidates read Future AGI managed", () =>
   it("names the managed choice Future AGI managed, not its upstream", () => {
     renderDecision(decision());
     expect(modelRow()).toHaveTextContent(
-      "auto anthropic/claude-sonnet-5.5 via Future AGI",
+      "auto routed to anthropic/claude-sonnet-5.5 via Future AGI",
     );
     expect(modelRow()).not.toHaveTextContent("openrouter");
     expect(modelRow()).not.toHaveTextContent(/Future AGI managed/);
@@ -69,7 +69,7 @@ describe("AutoRoutingSection: managed candidates read Future AGI managed", () =>
     expect(managed).not.toHaveTextContent("openrouter");
     expect(managed).not.toHaveTextContent(/Future AGI managed/);
     // The org's own OpenRouter key is a provider of its own.
-    expect(ownKey).toHaveTextContent("openrouter");
+    expect(ownKey).toHaveTextContent("OpenRouter");
     expect(ownKey).not.toHaveTextContent("Future AGI");
     expect(unmarked).toHaveTextContent("operator");
   });
@@ -78,7 +78,7 @@ describe("AutoRoutingSection: managed candidates read Future AGI managed", () =>
     renderDecision(
       decision({ model: "gpt-4o", provider: "operator", billing: "byok" }),
     );
-    expect(modelRow()).toHaveTextContent("auto gpt-4o via operator");
+    expect(modelRow()).toHaveTextContent("auto routed to gpt-4o via operator");
   });
 
   // A gateway that records no billing marks (none on the choice, none on a
@@ -89,12 +89,12 @@ describe("AutoRoutingSection: managed candidates read Future AGI managed", () =>
     unmarked.ranked = unmarked.ranked.map(({ billing: _b, ...rest }) => rest);
     const { container } = renderDecision(unmarked);
     expect(modelRow()).toHaveTextContent(
-      "auto anthropic/claude-sonnet-5.5 via openrouter",
+      "auto routed to anthropic/claude-sonnet-5.5 via OpenRouter",
     );
     const table = screen.getByRole("table", { name: "Auto routing ranking" });
     const [, first, second, third] = within(table).getAllByRole("row");
-    expect(first).toHaveTextContent("openrouter");
-    expect(second).toHaveTextContent("openrouter");
+    expect(first).toHaveTextContent("OpenRouter");
+    expect(second).toHaveTextContent("OpenRouter");
     expect(third).toHaveTextContent("operator");
     expect(container).not.toHaveTextContent("Future AGI");
     expect(container).not.toHaveTextContent("Own key");

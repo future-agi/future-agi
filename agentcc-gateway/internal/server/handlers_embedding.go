@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
@@ -29,6 +32,11 @@ import (
 func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -37,7 +45,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -65,6 +73,9 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// req.User goes to the provider, and names the user for the limits that count
+	// embeddings (ratelimit.requestUserID). It is not rc.UserID: an embeddings call
+	// belongs to the key's owner in budgets, routing rules and logs.
 	rc.Model = req.Model
 	rc.EmbeddingRequest = &req
 	// The checks on the request read its text (rc.PassThrough, in the chat
@@ -73,7 +84,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.PassThrough = requestview.Embedding(&req)
 
 	setAuthMetadataFromRequest(rc, r)
-	applyCallerMetadata(rc, r, nil)
+	applyCallerMetadata(rc, r, models.FieldValue(body, "metadata"))
 	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
@@ -83,7 +94,13 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, rc.EndpointType); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -101,40 +118,35 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
+	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				rc.Metadata["billing_mode"] = billingBYOK // the org's own key: free to it, still metered
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			resolved := provider
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-			if provider != resolved {
-				rc.Metadata["billing_mode"] = billingBYOK
-			}
-		}
-	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
 	}
 
 	// Type-assert to EmbeddingProvider.
@@ -144,11 +156,11 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support embeddings", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support embeddings", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
-	if apiErr := inputTypeSupported(ep, rc.Provider, &req); apiErr != nil {
+	if apiErr := inputTypeSupported(ep, publicProviderLabel(rc, rc.Provider), &req); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
 	}
@@ -158,8 +170,8 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The provider forwards the typed request, not this inspection projection.
-	var inspectable bool
-	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
+	view, inspectable := embeddingGuardrailRequest(&req)
+	rc.SetSelectedGuardrailRequest(view)
 	if !inspectable {
 		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
 	}
@@ -182,7 +194,7 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerEmbeddingSpace, embeddingSpace(rc.Provider, rc.EmbeddingRequest, rc.EmbeddingResponse))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.EmbeddingResponse)
+	writeAnswer(ctx, w, rc.EmbeddingResponse)
 }
 
 // embedOnce makes the request's one upstream attempt on the resolved target
@@ -191,16 +203,32 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 // usage_estimated, so the cost plugin never prices a paid call at $0; the
 // caller then sees the estimate as the usage.
 func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep providers.EmbeddingProvider) error {
+	hold, rlErr := h.admitProviderRateLimit(ctx, rc, rc.Provider, h.isOrgOwnedProvider(rc, rc.Provider, ep))
+	if rlErr != nil {
+		h.recordProviderRateLimitRejection(rc, rlErr)
+		return rlErr
+	}
 	req := rc.EmbeddingRequest
-	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc))
-	resp, err := ep.CreateEmbedding(attemptCtx, req)
+	var selected []providers.Provider
+	if prov, ok := ep.(providers.Provider); ok {
+		selected = append(selected, prov)
+	}
+	attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, req.Model, credentialType(rc), selected...)
+	var sent dispatchTrace
+	resp, err := ep.CreateEmbedding(sent.trace(attemptCtx), req)
 	if err == nil && resp == nil {
 		err = models.ErrInternal("no response from provider")
 	}
 	if err != nil {
+		unanswered := credentialType(rc) == models.CredentialManaged && sent.isNonChatUnanswered(attemptCtx, err)
+		hold.Rollback()
 		finish(nil, nil, err)
+		if unanswered {
+			markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+		}
 		return err
 	}
+	hold.Attach(rc)
 	estimated := false
 	if resp.Usage == nil {
 		if est, ok := ep.(embeddingUsageEstimator); ok {
@@ -214,8 +242,40 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		prompt, zero := resp.Usage.PromptTokens, 0
 		usage = models.NewUsage(&prompt, &zero)
 		usage.TotalTokens = resp.Usage.TotalTokens
+		if extra := resp.Usage.ReportedCostExtra(); len(extra) > 0 {
+			cleanExtra := make(map[string]json.RawMessage, len(extra))
+			for k, v := range extra {
+				cleanExtra[k] = v
+			}
+			if raw, merr := json.Marshal(cleanExtra); merr == nil {
+				var vendor models.Usage
+				if json.Unmarshal(raw, &vendor) == nil {
+					if vendor.Cost != nil && (*vendor.Cost < 0 || math.IsNaN(*vendor.Cost) || math.IsInf(*vendor.Cost, 0) || *vendor.Cost > costplugin.MaxReportedCostUSD) {
+						vendor.Cost = nil
+						delete(cleanExtra, "cost")
+					}
+					usage.Cost, usage.CostDecimal, usage.IsByok, usage.CostDetails = vendor.Cost, vendor.CostDecimal, vendor.IsByok, vendor.CostDetails
+				}
+			}
+			if len(cleanExtra) > 0 {
+				usage.Extra = cleanExtra
+			}
+		}
+	}
+	missingManagedUsage := false
+	if credentialType(rc) == models.CredentialManaged {
+		card := rc.Billing.ReservePrice
+		tokenPriced := card == nil || (!card.ExplicitFree && card.Request == 0)
+		missingManagedUsage = usage == nil || (tokenPriced && usage.PromptTokens == 0 && usage.TotalTokens == 0 && !usage.HasReportedCost())
+		if missingManagedUsage {
+			usage = nil
+		}
 	}
 	finish(resp, usage, nil)
+	if missingManagedUsage {
+		markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+		rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+	}
 	if estimated {
 		// The cost plugin reads the request's flag; the attempt carries its
 		// own, so the log marks the estimate even with cost tracking off.
@@ -223,6 +283,11 @@ func (h *Handlers) embedOnce(ctx context.Context, rc *models.RequestContext, ep 
 		if attempts := rc.AttemptsSnapshot(); len(attempts) > 0 {
 			rc.UpdateAttempt(attempts[len(attempts)-1].AttemptID, func(a *models.Attempt) { a.UsageEstimated = true })
 		}
+	}
+	recordServedBy(rc, ep)
+	rc.EmbeddingServedModel = providers.EmbeddingModelName(ep, req.Model)
+	if n, ok := ep.(interface{ EmbeddingPriceTableName() string }); ok {
+		rc.EmbeddingPriceTable = n.EmbeddingPriceTableName()
 	}
 	rc.EmbeddingResponse = resp
 	return nil

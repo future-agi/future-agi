@@ -249,8 +249,8 @@ const ShowModelToolsChild = ({ onClose, handleApply, tools }) => {
                     <SvgColor
                       src="/assets/prompt/editPencil.svg"
                       sx={{
-                        height: "16px",
-                        width: "16px",
+                        height: "14px",
+                        width: "14px",
                         color: "text.primary",
                       }}
                     />
@@ -262,8 +262,8 @@ const ShowModelToolsChild = ({ onClose, handleApply, tools }) => {
                     <Iconify
                       icon="solar:close-linear"
                       color="text.primary"
-                      width={16}
-                      height={16}
+                      width={14}
+                      height={14}
                     />
                   </IconButton>
                 </Box>

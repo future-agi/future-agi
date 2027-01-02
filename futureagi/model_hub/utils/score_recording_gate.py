@@ -21,6 +21,7 @@ recordings) without breaking the analytics or score read response.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -706,11 +707,15 @@ class ScoreRecordingGate:
                 label_dist[lid] = {
                     "name": row["label__name"],
                     "type": row["label__type"],
+                    # "pairwise": its A and B name the two runs of a review.
+                    "kind": row["label__settings__kind"],
                     "values": {},
                 }
             served_value = self.serve_value(target, row["value"])
             val_key = (
-                str(served_value) if not isinstance(served_value, str) else served_value
+                served_value
+                if isinstance(served_value, str)
+                else json.dumps(served_value, sort_keys=True, default=str)
             )
             values_map: dict[str, int] = label_dist[lid]["values"]
             values_map[val_key] = values_map.get(val_key, 0) + 1

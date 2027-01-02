@@ -136,7 +136,7 @@ new `timed_out`. Anything that compared an eval's `status` with `completed` or
 `error` must switch to the new values. The runs table does not yet have a
 `timed_out` case: `UnscoredEval` (`traceCells.jsx`) shows such an eval as
 "N/A" with the tooltip "Not applicable to this scenario" and does not show its
-`reason`, until it gets one (TH-8098).
+`reason`.
 
 Four things to expect:
 

@@ -216,6 +216,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "last_discovery_at",
     )
     # Readonly credential columns are NOT rendered either (including ciphertext).
+    # The page version is a hidden field: the page must post it back.
     fields = (
         "id",
         "name",
@@ -225,6 +226,7 @@ class MCPConnectorAdmin(admin.ModelAdmin):
         "is_verified",
         "created_at",
         "updated_at",
+        PAGE_VERSION_FIELD,
     )
 
     def has_add_permission(self, request):

@@ -14,7 +14,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { render, screen, waitFor, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import CreateAlertRuleDialog from "../../monitoring/CreateAlertRuleDialog";
@@ -172,8 +172,18 @@ describe("NG-34 alerting callers on gateway_synced:false", () => {
   it("Delete rule: the warning, no 'deleted' and no 'Failed to delete' toast", async () => {
     const user = userEvent.setup();
     renderWithClient(<AlertingMonitoringSection />);
+    // Delete sits in the row's actions menu, which names the row.
     await user.click(
-      await screen.findByRole("button", { name: "Delete rule high-errors" }),
+      (
+        await screen.findAllByRole("button", {
+          name: "Actions for high-errors",
+        })
+      )[0],
+    );
+    await user.click(
+      within(screen.getAllByRole("menu").at(-1)).getByRole("menuitem", {
+        name: "Delete",
+      }),
     );
     expect(snackbars).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Delete rule" }));
@@ -185,8 +195,14 @@ describe("NG-34 alerting callers on gateway_synced:false", () => {
     route.tab = "channels";
     const user = userEvent.setup();
     renderWithClient(<AlertingMonitoringSection />);
+    // Delete sits in the row's actions menu, which names the row.
     await user.click(
-      await screen.findByRole("button", { name: "Delete channel ops" }),
+      (await screen.findAllByRole("button", { name: "Actions for ops" }))[0],
+    );
+    await user.click(
+      within(screen.getAllByRole("menu").at(-1)).getByRole("menuitem", {
+        name: "Delete",
+      }),
     );
     expect(snackbars).toHaveLength(0);
     await user.click(screen.getByRole("button", { name: "Delete channel" }));

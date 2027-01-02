@@ -100,14 +100,14 @@ function BoardCard({ card, index, title, ctx, onAction }) {
           {...listeners}
           sx={{ cursor: "grab" }}
         >
-          <Iconify icon="mdi:drag" width={18} />
+          <Iconify icon="solar:hamburger-menu-linear" width={16} />
         </IconButton>
         <IconButton
           size="small"
           aria-label={`Actions for ${title}`}
           onClick={(e) => setAnchor(e.currentTarget)}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         </IconButton>
         <Menu
           anchorEl={anchor}
@@ -200,7 +200,7 @@ function AddChart({ measures, groups, onAdd, disabled }) {
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="mdi:plus" width={16} />}
+        startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
         disabled={disabled}
         onClick={(e) => {
           setDraft((d) => ({ ...d, measure: d.measure || measures[0]?.key }));

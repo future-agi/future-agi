@@ -2,7 +2,7 @@ import React, { useCallback, useEffect } from "react";
 import PropTypes from "prop-types";
 import { useLocation } from "react-router-dom";
 import Box from "@mui/material/Box";
-import Drawer from "@mui/material/Drawer";
+import SideDrawer from "src/components/side-drawer";
 import { enqueueSnackbar } from "src/components/snackbar";
 import useFalconStore from "./store/useFalconStore";
 import { captureFalconRequest } from "./store/falconRequestGuard";
@@ -185,14 +185,14 @@ export default function FalconAISidebar({ variant = "docked" }) {
   if (!overlay) return panel;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open
       onClose={closeSidebar}
-      PaperProps={{ sx: { width: SIDEBAR_WIDTH, maxWidth: "100vw" } }}
+      size="sm"
+      PaperProps={{ sx: { width: SIDEBAR_WIDTH } }}
     >
       {panel}
-    </Drawer>
+    </SideDrawer>
   );
 }
 

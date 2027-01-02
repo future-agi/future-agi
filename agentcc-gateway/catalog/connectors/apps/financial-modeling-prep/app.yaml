@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "financial-modeling-prep"
-version: "1.0.0"
+version: "1.0.1"
 name: "Financial Modeling Prep"
 description: "Fundamental equity API providing 30-year financials, DCF values, 13F filings, and transcripts."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://site.financialmodelingprep.com/developer/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://site.financialmodelingprep.com/developer/docs"

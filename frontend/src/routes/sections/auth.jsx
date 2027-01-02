@@ -3,7 +3,7 @@
 import React from "react";
 import { Suspense } from "react";
 import lazyWithRetry from "src/utils/lazyWithRetry";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import {
   AuthGuard,
@@ -18,18 +18,37 @@ import { SplashScreen } from "src/components/loading-screen";
 // ----------------------------------------------------------------------
 
 // JWT
-const JwtLoginPage = lazyWithRetry(() => import("src/pages/auth/jwt/login"));
-const JwtRegisterPage = lazyWithRetry(
-  () => import("src/pages/auth/jwt/register"),
-);
+const loadJwtLoginPage = () => import("src/pages/auth/jwt/login");
+const loadJwtRegisterPage = () => import("src/pages/auth/jwt/register");
+const loadSetupOrgPage = () => import("src/sections/auth/jwt/setup-org");
+const JwtLoginPage = lazyWithRetry(loadJwtLoginPage);
+const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
+
+// Preload the active auth page chunk in parallel with deployment-info and auth
+// bootstrap so cold loads do not wait serially for the route chunk after boot.
+export const preloadAuthRouteForPath = (pathname) => {
+  if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
+  if (pathname === "/auth/jwt/register" || pathname === "/auth/signup")
+    return loadJwtRegisterPage();
+  if (pathname === "/auth/jwt/setup-org" || pathname === "/setup-org")
+    return loadSetupOrgPage();
+  return null;
+};
+
+if (typeof window !== "undefined") {
+  preloadAuthRouteForPath(window.location?.pathname)?.catch(() => {});
+}
 const ForgetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/forget-password"),
 );
 const ResetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/reset-password"),
 );
+const UnlockAccount = lazyWithRetry(
+  () => import("src/pages/auth/jwt/unlock-account"),
+);
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
-const SetupOrg = lazyWithRetry(() => import("src/sections/auth/jwt/setup-org"));
+const SetupOrg = lazyWithRetry(loadSetupOrgPage);
 const Waitlist = lazyWithRetry(
   () => import("src/sections/auth/jwt/waitlist-view"),
 );
@@ -41,6 +60,9 @@ const TwoFactorPage = lazyWithRetry(
 );
 const InviteAccepted = lazyWithRetry(
   () => import("src/sections/auth/jwt/invite-accepted"),
+);
+const InviteAcceptExisting = lazyWithRetry(
+  () => import("src/sections/auth/jwt/invite-accept-existing"),
 );
 
 // ----------------------------------------------------------------------
@@ -77,6 +99,10 @@ const authJwt = {
       ),
     },
     {
+      path: "invitation/accept-existing/:token",
+      element: <InviteAcceptExisting />,
+    },
+    {
       path: "invitation/set-password/:uuid/:token",
       element: <InviteAccepted />,
     },
@@ -105,6 +131,11 @@ const authJwt = {
           <ResetPassword />
         </AuthClassicLayout>,
       ),
+    },
+    {
+      // The emailed sign-in unlock link (accounts/services/signin_unlock.py).
+      path: "unlock-account",
+      element: protoSignIn(<UnlockAccount />),
     },
     {
       path: "register",
@@ -163,9 +194,20 @@ const authJwt = {
   ],
 };
 
+function SignupRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`/auth/jwt/register${search}${hash}`} replace />;
+}
+
 export const authRoutes = [
   {
     path: "auth",
-    children: [authJwt],
+    children: [
+      authJwt,
+      {
+        path: "signup",
+        element: <SignupRedirect />,
+      },
+    ],
   },
 ];

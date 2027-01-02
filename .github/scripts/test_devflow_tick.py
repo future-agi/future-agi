@@ -100,6 +100,12 @@ class Cascade(unittest.TestCase):
         jobs = {run["id"]: [overlay, *shard_failed()] for run in runs}
         self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
 
+    def test_report_only_drift_job_does_not_trip_but_shard_still_does(self):
+        runs = [group(pr, pr, str(pr) * 40) for pr in (1, 2, 3)]
+        drift = {**shard_failed()[0], "name": "backend / API response drift (report)"}
+        jobs = {run["id"]: [drift, *shard_failed()] for run in runs}
+        self.assertEqual(self.trips(runs, jobs), [{"job": SHARD, "prs": [1, 2, 3]}])
+
     def test_report_only_overlay_on_dev_push_is_not_a_base_signal(self):
         runs = [
             {**group(run_id, run_id, str(run_id) * 40), "head_branch": "dev"}
@@ -108,6 +114,24 @@ class Cascade(unittest.TestCase):
         jobs = [
             {**shard_failed()[0], "name": name}
             for name in ("Extended overlay cloud tests", "pytest shard 3")
+        ]
+        failures = [
+            failure
+            for i, run in enumerate(runs)
+            for failure in t.queue_failures(
+                [run], {run["id"]: jobs}, "backend / ", dev=True, prior=bool(i)
+            )
+        ]
+        self.assertEqual(self.trips([], {}, failures), [{"job": SHARD, "prs": [], "dev": 2}])
+
+    def test_released_migrations_dev_push_is_not_a_base_signal(self):
+        runs = [
+            {**group(run_id, run_id, str(run_id) * 40), "head_branch": "dev"}
+            for run_id in (1, 2)
+        ]
+        jobs = [
+            {**shard_failed()[0], "name": name}
+            for name in ("Released migrations (dev push)", "pytest shard 3")
         ]
         failures = [
             failure

@@ -1,5 +1,7 @@
 from datetime import timedelta
+from time import monotonic, sleep
 
+from django.db import close_old_connections, connection
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
@@ -10,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import workspace_read_only
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
@@ -47,6 +50,7 @@ from tracer.sql_workbench.runner import (
     derived_metrics_availability,
     sql_connection_availability,
 )
+from tracer.utils.agent_wait import place_to_wait
 
 # Optional saved-query settings a PATCH changes only when the body names them.
 SAVED_QUERY_SETTINGS = frozenset({"visibility", "chart", "window_hours"})
@@ -100,8 +104,40 @@ class SQLViewMixin:
                 build_error_envelope(str(exc), status_code=status), status=status
             )
         elif isinstance(exc, service.AdmissionFull):
-            return Response(build_error_envelope(str(exc), status_code=429), status=429)
+            return Response(
+                build_error_envelope(str(exc), status_code=429, code=exc.code),
+                status=429,
+            )
         return super().handle_exception(exc)
+
+
+# How long run_sql waits for its rows before it answers with the job.
+MCP_WAIT_SECONDS = 12.0
+
+
+def _wait_for_mcp_job(actor, project_id, job):
+    """The job once it finished, or as it stands after ``MCP_WAIT_SECONDS``.
+
+    When enough other calls of this process already wait, the job is returned as
+    it stands. Only its PostgreSQL row is read, with a fresh access check each
+    time, and the connection is given back before each sleep.
+    """
+    if connection.in_atomic_block:
+        # The job is sent to the worker when this transaction commits.
+        return job
+    if job.state in service.TERMINAL_STATES:
+        return job
+    with place_to_wait() as may_wait:
+        if not may_wait:
+            return job
+        wait_until = monotonic() + MCP_WAIT_SECONDS
+        delay = 0.1
+        while job.state not in service.TERMINAL_STATES and monotonic() < wait_until:
+            close_old_connections()
+            sleep(delay)
+            delay = min(delay * 1.5, 0.5)
+            job = service.execution(actor, project_id, job.id)
+    return job
 
 
 @workspace_read_only
@@ -148,8 +184,22 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
     )
     def run(self, request):
         receipt = service.submit_receipt(self.actor(), **request.validated_data)
+        job = receipt.job
+        if getattr(request, "mcp_response", False):
+            # A model needs the rows in this answer; the browser polls the job.
+            job = _wait_for_mcp_job(
+                self.actor(), request.validated_data["project_id"], job
+            )
+            snapshot = {**service.snapshot(job), "reused": receipt.reused}
+            if snapshot["state"] in service.TERMINAL_STATES:
+                return self.execution_response(snapshot)
+            snapshot["error"] = (
+                "The query is not finished yet; call get_sql_result with id "
+                f"{job.id} and the same project_id."
+            )
+            return self.execution_response(snapshot, status=202)
         return self.execution_response(
-            {**service.snapshot(receipt.job), "reused": receipt.reused}, status=202
+            {**service.snapshot(job), "reused": receipt.reused}, status=202
         )
 
     @action(detail=False, methods=["post"])
@@ -245,7 +295,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
         return response
 
 
-class SavedSQLQueryViewSet(SQLViewMixin, ViewSet):
+class SavedSQLQueryViewSet(RefusesSupportWritesMixin, SQLViewMixin, ViewSet):
     @validated_request(
         query_serializer=SQLListSerializer, responses={200: SQLSavedListSerializer}
     )

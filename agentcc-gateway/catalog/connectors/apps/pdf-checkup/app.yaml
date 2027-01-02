@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-checkup
+version: 1.0.0
+name: PDF Checkup
+description: 'Check a PDF for accessibility: WCAG 2.1 AA and PDF/UA-1 (veraPDF) report with pages and fixes.'
+vendor:
+  name: PDF Checkup
+  domains:
+  - pdfcheckup.com
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://pdfcheckup.com/for-ai-agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://pdfcheckup.com/for-ai-agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

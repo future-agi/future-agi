@@ -17,6 +17,7 @@ import {
   useSaveOtlpForwarding,
   useTestOtlpForwarding,
 } from "src/api/project/otlp-forwarding";
+import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 
 const emptyRow = () => ({ name: "", value: "" });
 
@@ -93,10 +94,11 @@ const OtlpForwardingSettings = ({ projectId }) => {
     save(payload, {
       onError: (err) =>
         setSaveError(
-          err?.result?.error ||
-            err?.response?.data?.error ||
-            err?.response?.data?.detail ||
+          getInlineActionErrorMessage(
+            err,
             "Could not save trace forwarding settings",
+            { allowPermissionDenied: true },
+          ),
         ),
     });
   };
@@ -112,9 +114,11 @@ const OtlpForwardingSettings = ({ projectId }) => {
       ? `Test span delivered${testResult.status_code ? ` (HTTP ${testResult.status_code})` : ""}`
       : `Test failed: ${testResult.error || "unknown error"}${testResult.status_code ? ` (HTTP ${testResult.status_code})` : ""}`;
   } else if (testError) {
-    testMessage =
-      testError?.response?.data?.detail ||
-      "Test failed: could not reach the server";
+    testMessage = getInlineActionErrorMessage(
+      testError,
+      "Test failed: could not reach the server",
+      { allowPermissionDenied: true },
+    );
   }
 
   return (
@@ -153,6 +157,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
         {hasHeaders && !headersTouched && (
           <Typography typography="s3" color="text.secondary">
             N/A - saved headers hidden. Add headers below to replace them.
+            Changing the endpoint URL needs the headers again.
           </Typography>
         )}
         {rows.map((row, index) => (
@@ -185,7 +190,7 @@ const OtlpForwardingSettings = ({ projectId }) => {
                 setRows((prev) => prev.filter((_, i) => i !== index));
               }}
             >
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </IconButton>
           </Box>
         ))}

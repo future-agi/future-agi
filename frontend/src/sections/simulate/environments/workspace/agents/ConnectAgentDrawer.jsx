@@ -21,7 +21,7 @@ import {
   Typography,
 } from "@mui/material";
 import FormProvider from "src/components/hook-form";
-import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import DebouncedSearchField from "src/components/FormSearchField/DebouncedSearchField";
 import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
 import ContentSkeleton from "src/components/content-skeleton";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -36,13 +36,17 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
+import { uiOnlyText } from "../../uiOnlyText";
 import SyncVersionButton from "./SyncVersionButton";
 import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { useInView } from "src/hooks/use-in-view";
-import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
-import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import {
+  connectItemsFor,
+  connectNoteFor,
+} from "../../buildDrawer/buildDrawerCatalog";
 import useConnectWays from "../../buildDrawer/useConnectWays";
 import {
   ConnectModeContext,
@@ -86,7 +90,8 @@ const LIVE_CODE = new Set(["github", "upload"]);
 const LIVE_SOURCE = { github: "github", upload: "archive" };
 const liveFlowOf = (item, modality) => {
   if (
-    (item?.setup?.panel === "hosted" || item?.setup?.panel === "chat_endpoint") &&
+    (item?.setup?.panel === "hosted" ||
+      item?.setup?.panel === "chat_endpoint") &&
     LIVE_PLATFORMS[item.id]
   )
     return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
@@ -126,7 +131,7 @@ function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
         >
           <Iconify
             icon="solar:alt-arrow-left-linear"
-            width={20}
+            width={18}
             sx={{ color: "text.secondary" }}
           />
         </IconButton>
@@ -150,7 +155,7 @@ function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
       <IconButton aria-label="Close" size="small" onClick={onClose}>
         <Iconify
           icon="solar:close-circle-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
       </IconButton>
@@ -245,8 +250,7 @@ const LIST_MAX_HEIGHT = 440;
 function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const word = TYPE_WORD[modality];
   const reduce = usePrefersReducedMotion();
-  const [query, setQuery] = useState("");
-  const search = useDebounce(query.trim(), 300);
+  const [search, setSearch] = useState("");
   const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } =
     useConnectedAgentsInfinite({
       pageSize: PAGE_SIZE,
@@ -302,7 +306,7 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
       >
         <Iconify
           icon="solar:link-circle-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -318,7 +322,7 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
         </Box>
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       </ButtonBase>
@@ -337,12 +341,10 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
               ? "Or pick one you've connected"
               : `Or pick one you've connected · ${count}`}
           </Typography>
-          {(query || total > SEARCH_FROM) && (
-            <FormSearchField
-              size="small"
-              placeholder="Search"
-              searchQuery={query}
-              onChange={(event) => setQuery(event.target.value)}
+          {(search || total > SEARCH_FROM) && (
+            <DebouncedSearchField
+              label="Search"
+              onSearch={(text) => setSearch(text.trim())}
               sx={{ width: 180 }}
             />
           )}
@@ -455,8 +457,8 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
           </Box>
         ) : (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {query
-              ? `No ${word} agent matches "${query.trim()}".`
+            {search
+              ? `No ${word} agent matches "${search}".`
               : `No ${word} agents are connected yet.`}
           </Typography>
         )}
@@ -688,7 +690,10 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
         onConnected: (agent) => {
           setSamples((s) => [agent, ...s]);
           enqueueSnackbar(
-            `UI only: ${agent.name} is connected as a sample agent.`,
+            uiOnlyText(
+              `UI only: ${agent.name} is connected as a sample agent.`,
+              `${agent.name} was added.`,
+            ),
             { variant: "info" },
           );
           connecting.onConnected?.(agent);
@@ -763,7 +768,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   };
   const onConnected = useCallback(() => {
     refreshFollowers(queryClient, env.id);
-    queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
     enqueueSnackbar(`${connection?.agent.name} is connected to ${env.name}.`, {
       variant: "success",
     });
@@ -845,6 +850,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                         sx={T12}
                         action={
                           <Button
+                            variant="outlined"
                             size="small"
                             color="inherit"
                             onClick={() => fitQuery.retry()}
@@ -991,6 +997,8 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                   />
                 )}
                 availabilityNote={ways.note}
+                availabilityHint={ways.operatorHint}
+                channelNote={connectNoteFor(modality)}
                 head={false}
                 selectedId={pickedWay}
                 onPick={(item) => setConnecting((c) => ({ ...c, item }))}

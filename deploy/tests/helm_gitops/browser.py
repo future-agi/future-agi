@@ -44,6 +44,11 @@ def error_details(error: Exception) -> ErrorDetails:
 def main():
     from playwright.sync_api import expect, sync_playwright
 
+    # page.set_default_timeout does not reach expect(), which otherwise waits
+    # only 5s. After first-login onboarding the profile page can take longer to
+    # render on a loaded kind node, so give assertions the same 30s budget.
+    expect.set_options(timeout=30000)
+
     config = json.load(sys.stdin)
     output = Path(config["output"])
     origin = config["ui"]

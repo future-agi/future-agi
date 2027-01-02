@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "docket-alarm"
-version: "1.0.0"
+version: "1.0.1"
 name: "Docket Alarm"
 description: "Automated court docket tracking and litigation analytics across PACER, PTAB, TTAB, and ITC."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.docketalarm.com/api/v1/docs/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.docketalarm.com/api/v1/docs/"

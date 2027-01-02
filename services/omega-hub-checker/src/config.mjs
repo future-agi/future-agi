@@ -26,6 +26,11 @@ export function loadConfig(env = process.env) {
     baseUrl: env.OMEGA_HUB_URL ?? "http://127.0.0.1:8740",
     token,
     checkerId: env.OMEGA_HUB_CHECKER_ID ?? `${hostname()}-${process.pid}`,
+    // Labels this replica's sandbox containers so a restart reaps only its own leftovers. It must
+    // survive a restart of the worker, so no pid: the Helm chart sets OMEGA_HUB_CHECKER_ID to the pod
+    // name; elsewhere the host name (a Compose container's id). Set OMEGA_HUB_CHECKER_ID per replica
+    // when several checkers share one host.
+    containerOwner: env.OMEGA_HUB_CHECKER_ID ?? hostname(),
     image,
     pollMs,
     timeoutMs: parseNumber("OMEGA_HUB_SANDBOX_TIMEOUT_MS", env.OMEGA_HUB_SANDBOX_TIMEOUT_MS, 240_000),

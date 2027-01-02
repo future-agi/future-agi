@@ -16,6 +16,11 @@ class _RuntimeFields(serializers.Serializer):
         }
 
 
+# The page sends its own clock's now as the end of the window, and a computer's
+# clock can run a little ahead of the server's.
+CLOCK_MARGIN = timedelta(minutes=5)
+
+
 class RuntimeWindowQuery(_RuntimeFields):
     to = serializers.DateTimeField()
     cursor = serializers.CharField(required=False, max_length=2048)
@@ -28,7 +33,11 @@ class RuntimeWindowQuery(_RuntimeFields):
 
     def validate(self, attrs):
         start, end = attrs["from"], attrs["to"]
-        if start >= end or end - start > timedelta(days=30) or end > timezone.now():
+        if (
+            start >= end
+            or end - start > timedelta(days=30)
+            or end > timezone.now() + CLOCK_MARGIN
+        ):
             raise serializers.ValidationError(
                 "Choose a nonempty window of at most 30 days ending now or earlier."
             )
@@ -45,6 +54,7 @@ class RuntimeFilterValuesQuery(RuntimeWindowQuery):
             "skill.service",
             "skill.requested_label",
             "skill.context_id",
+            "skill.file",
         )
     )
     skill_id = serializers.UUIDField(required=False)
@@ -59,6 +69,11 @@ class RuntimeFilterValuesQuery(RuntimeWindowQuery):
         attrs = super().validate(attrs)
         if attrs["load_result"] == "failed" and attrs["field"] == "skill.version_id":
             raise serializers.ValidationError("Failed loads have no resolved version.")
+        if attrs["field"] == "skill.file":
+            if attrs["load_result"] == "failed":
+                raise serializers.ValidationError("Failed loads have no files read.")
+            if "skill_id" not in attrs:
+                raise serializers.ValidationError("Choose a skill to list its files.")
         return attrs
 
 
@@ -84,7 +99,7 @@ class RuntimeUsageQuery(RuntimeWindowQuery):
     resource_id = serializers.UUIDField(required=False)
     kind = serializers.ChoiceField(choices=("skill", "agent_context"), default="skill")
     group_by = serializers.ChoiceField(
-        choices=("skill", "version", "agent", "context"), default="version"
+        choices=("skill", "version", "agent", "context", "file"), default="version"
     )
     project_ids = serializers.CharField(required=False, max_length=1900)
     project_id = serializers.UUIDField(required=False)
@@ -127,6 +142,10 @@ class RuntimeUsageQuery(RuntimeWindowQuery):
             raise serializers.ValidationError(
                 "A context version requires a context resource."
             )
+        if attrs["group_by"] == "file" and (
+            attrs["kind"] != "skill" or "resource_id" not in attrs
+        ):
+            raise serializers.ValidationError("Choose a skill to break down by file.")
         return attrs
 
 
@@ -246,6 +265,11 @@ class RuntimeComparisonResult(_RuntimeFields):
     next_cursor = serializers.CharField(allow_null=True)
     truncated = serializers.BooleanField()
     totals_note = serializers.CharField()
+    # The settled outcome the scheduled job recorded for this move, if any.
+    consequence = serializers.DictField(allow_null=True, required=False)
+    # Skill moves only: which other skills loaded in the same traces. Null for a
+    # context; absent from older backends.
+    attribution = serializers.DictField(allow_null=True, required=False)
 
 
 class LatestLoadQuery(serializers.Serializer):

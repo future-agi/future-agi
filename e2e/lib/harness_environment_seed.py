@@ -1,8 +1,8 @@
 """Seed one built, versioned Environment the way production gets one, with no sandbox.
 
-``e2e/lib/simulate-seed.ts`` copies this file into the stack's backend container and
-runs it there. The stack starts no simulation runner, so an Environment cannot be
-built for real. Instead this does what a finished build leaves behind and what the
+``e2e/lib/simulate-seed.ts`` packages this entry point and its source fixture for
+execution in the stack's backend container. Instead of waiting for a build, this
+creates what a finished build leaves behind and what the
 versions backfill reads, as the backend tests build one
 (``simulate/tests/test_harness_versioning_backfill.py::_legacy``):
 
@@ -27,6 +27,47 @@ Every row belongs to the given organization and workspace. Prints one JSON line.
 import json
 import os
 import sys
+from pathlib import Path
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+try:
+    from fixture_github_source import fixture_github_source  # noqa: E402
+except ModuleNotFoundError:
+    _FIXTURE_COMMIT = "a" * 40
+
+    def fixture_github_source(
+        organization, workspace, suffix, *, refuse_at_launch=False
+    ):
+        """Standalone fallback when copied into a container without sibling helpers."""
+        from simulate.services.code_archives import (
+            store_commit_archive,
+            stored_commit_archive,
+        )
+        from simulate.services.harness_versioning.archives import pack_archive
+
+        source = {
+            "kind": "github",
+            "repository": f"e2e/agent-{suffix}",
+            "ref": "e2e..invalid" if refuse_at_launch else "main",
+            "visibility": "public",
+        }
+        if refuse_at_launch:
+            return source
+        source["commit_sha"] = _FIXTURE_COMMIT
+        identity = {
+            "organization_id": organization.id,
+            "workspace_id": workspace.id,
+            "repository": source["repository"],
+            "commit_sha": source["commit_sha"],
+        }
+        body = pack_archive({"source/agent.py": b"# Fixture agent\n"})
+        stored = store_commit_archive(**identity, body=body)
+        if not stored or stored_commit_archive(**identity) != body:
+            raise RuntimeError("Environment seed could not store and read its source")
+        return source
 
 TOOLS = ("lookup_order", "issue_refund")
 SUB_GOALS = [
@@ -224,15 +265,10 @@ TRIAL_STATES = {
 }
 
 
-def _payload(count):
+def _payload(count, source):
     return {
         "schema_version": "futureagi.harness-job.v1",
-        "source": {
-            "kind": "github",
-            "repository": "acme/agent",
-            "ref": "main",
-            "visibility": "public",
-        },
+        "source": source,
         "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
         "scenario_count": count,
         "seed": 42,
@@ -493,6 +529,7 @@ def seed_environment(
     refunds=1,
     lookups=1,
     certified=True,
+    refuse_source_at_launch=False,
     production_only=None,
     failed_check=None,
     pending_check=False,
@@ -511,6 +548,7 @@ def seed_environment(
     must_pass_keys=None,
     use_cases=None,
     suggested_evals=None,
+    harness_managed_eval=None,
 ):
     """A completed, backfilled Environment of ``refunds`` + ``lookups`` scenarios; ``trial`` picks a
     ``TRIAL_STATES`` variant for its finished trial.
@@ -531,6 +569,7 @@ def seed_environment(
     # Refused before anything is written, so a refused call leaves no Environment behind.
     if chat_calls is not None and not chat_calls:
         raise ValueError("chat_calls needs at least one call; leave it out for no run")
+    _check_harness_managed_eval(harness_managed_eval)
     from simulate.models import (
         AgentDefinition,
         AgentVersion,
@@ -563,9 +602,12 @@ def seed_environment(
         for document in documents:
             if document["scenario_key"] in resolved_must_pass:
                 document["must_pass"] = True
+    source = fixture_github_source(
+        organization, workspace, suffix, refuse_at_launch=refuse_source_at_launch
+    )
     environment, _ = create_hosted_job(
         organization,
-        _payload(len(documents)),
+        _payload(len(documents), source),
         idempotency_key=f"e2e-harness-seed-{suffix}",
         workspace=workspace,
     )
@@ -689,7 +731,13 @@ def seed_environment(
     seeded_batches = (
         _seed_batches(environment, documents, batches) if batches else None
     )
+    harness_eval = (
+        _harness_managed_eval_config(environment, harness_managed_eval)
+        if harness_managed_eval is not None
+        else None
+    )
     payload_out = {
+        "runTestId": str(environment.run_test_id),
         **trial_ids,
         **pending,
         "environmentId": str(environment.id),
@@ -700,6 +748,8 @@ def seed_environment(
         "refundKeys": [d["scenario_key"] for d in documents[:refunds]],
         "lookupKeys": [d["scenario_key"] for d in documents[refunds:]],
     }
+    if harness_eval is not None:
+        payload_out["harnessManagedEvalConfigId"] = str(harness_eval.id)
     if completed_run_ids is not None:
         payload_out["completedRuns"] = completed_run_ids
     if seeded_batches is not None:
@@ -1019,6 +1069,42 @@ def _chat_eval_template_name(name):
     """A user eval's name is lowercase letters, digits, '-' and '_' (model_hub.utils.eval_validators)."""
     slug = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "-" for ch in name.lower())
     return f"{slug.strip('-') or 'e2e-eval'}-template"
+
+
+def _check_harness_managed_eval(harness_managed_eval):
+    if harness_managed_eval is None:
+        return
+    if not isinstance(harness_managed_eval, dict):
+        raise ValueError("harness_managed_eval must be a dict with a non-empty name")
+    name = harness_managed_eval.get("name")
+    if not (isinstance(name, str) and name.strip()):
+        raise ValueError("harness_managed_eval needs a non-empty name")
+
+
+def _harness_managed_eval_config(environment, harness_managed_eval):
+    """A harness-managed result column bound through the real ingestion helper."""
+    _check_harness_managed_eval(harness_managed_eval)
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import RunTest
+    from simulate.services.alk_simulate_ingestion import (
+        _get_or_create_harness_eval_config,
+    )
+
+    name = harness_managed_eval["name"].strip()
+    template = EvalTemplate.objects.create(
+        name=_chat_eval_template_name(f"{name}-harness"),
+        config={"prompt": "Check harness result", "required_keys": ["conversation"]},
+        output_type_normalized="pass_fail",
+        owner=OwnerChoices.USER.value,
+        model="gpt-4o-mini",
+        organization=environment.organization,
+        workspace=environment.workspace,
+    )
+    run_test = getattr(environment, "run_test", None) or RunTest.objects.get(
+        id=environment.run_test_id
+    )
+    return _get_or_create_harness_eval_config(run_test, template, name)
 
 
 def _chat_eval_config(environment, chat_eval):

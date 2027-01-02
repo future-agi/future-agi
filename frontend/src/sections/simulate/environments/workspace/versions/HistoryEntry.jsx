@@ -19,7 +19,7 @@ import { VERSIONS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { PreflightBadge } from "../agents/PreflightStatus";
-import { named } from "../agents/agentVersionStatus";
+import { named, numbered } from "../agents/agentVersionStatus";
 import MakeDefaultConfirm from "./MakeDefaultConfirm";
 import { VersionBadge } from "./VersionBadge";
 import VersionDetail from "./VersionDetail";
@@ -138,7 +138,7 @@ export default function HistoryEntry({
               color: "text.secondary",
             }}
           >
-            <Iconify icon={KIND_ICON[piece]} width={15} />
+            <Iconify icon={KIND_ICON[piece]} width={14} />
           </Box>
           <Box flex={1} minWidth={0}>
             <Stack
@@ -203,7 +203,7 @@ export default function HistoryEntry({
           onClick={(e) => setMenu(e.currentTarget)}
           sx={{ mt: 1.25 }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Stack>
       <Collapse in={refused} unmountOnExit timeout={reduceMotion ? 0 : "auto"}>
@@ -239,7 +239,7 @@ export default function HistoryEntry({
               }}
             >
               {rollsBack
-                ? rollBack.action(rollBack.pieces[piece], named(version))
+                ? rollBack.action(rollBack.pieces[piece], numbered(version))
                 : VERSIONS_COPY.makeDefault.action}
             </MenuItem>
           </ViewerLock>

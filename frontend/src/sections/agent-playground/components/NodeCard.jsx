@@ -2,6 +2,7 @@ import { Box, Typography, Stack } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import SvgColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { NODE_TYPES } from "../utils/constants";
 
@@ -63,14 +64,18 @@ export default function NodeCard({
             flexShrink: 0,
           }}
         >
-          <SvgColor
-            src={node?.iconSrc}
-            sx={{
-              width: 16,
-              height: 16,
-              bgcolor: node?.color,
-            }}
-          />
+          {node?.icon && !node?.iconSrc ? (
+            <Iconify icon={node.icon} width={16} sx={{ color: node?.color }} />
+          ) : (
+            <SvgColor
+              src={node?.iconSrc}
+              sx={{
+                width: 16,
+                height: 16,
+                bgcolor: node?.color,
+              }}
+            />
+          )}
         </Box>
         <Stack sx={{ flex: 1, overflow: "hidden" }} gap={0}>
           <Typography
@@ -117,8 +122,8 @@ export default function NodeCard({
             <SvgColor
               src="/assets/icons/custom/lucide--chevron-right.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 bgcolor: "text.secondary",
               }}
             />
@@ -134,7 +139,8 @@ NodeCard.propTypes = {
     id: PropTypes.string.isRequired,
     title: PropTypes.string.isRequired,
     description: PropTypes.string.isRequired,
-    iconSrc: PropTypes.string.isRequired,
+    iconSrc: PropTypes.string,
+    icon: PropTypes.string,
     color: PropTypes.string.isRequired,
     node_template_id: PropTypes.string,
   }).isRequired,

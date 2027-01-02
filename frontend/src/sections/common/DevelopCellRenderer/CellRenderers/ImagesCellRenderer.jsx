@@ -65,6 +65,7 @@ const ImagesCellRenderer = ({
         if (processed === validFiles.length) {
           onCellValueChanged?.({
             ...params,
+            oldValue: params.value,
             newValue: JSON.stringify(newImages),
           });
         }
@@ -107,7 +108,11 @@ const ImagesCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged?.({ ...params, newValue: null });
+      onCellValueChanged?.({
+        ...params,
+        oldValue: params.value,
+        newValue: null,
+      });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the images:", err);
@@ -210,7 +215,7 @@ const ImagesCellRenderer = ({
                     cursor: "pointer",
                     typography: "s3",
                     fontWeight: 500,
-                    lineHeight: "20px",
+                    lineHeight: "18px",
                     bgcolor: "action.hover",
                     color: "text.secondary",
                   }}
@@ -250,10 +255,15 @@ const ImagesCellRenderer = ({
                     color="text.primary"
                     textAlign="center"
                   >
-                    <label
-                      htmlFor="file-upload"
-                      style={{
-                        color: "var(--primary-main)",
+                    <Box
+                      component="button"
+                      type="button"
+                      sx={{
+                        border: 0,
+                        p: 0,
+                        bgcolor: "transparent",
+                        font: "inherit",
+                        color: "primary.main",
                         cursor: "pointer",
                       }}
                       onClick={(e) => {
@@ -263,7 +273,7 @@ const ImagesCellRenderer = ({
                       }}
                     >
                       Click here
-                    </label>{" "}
+                    </Box>{" "}
                     to upload images or <br />
                     drop image files here
                   </Typography>
@@ -297,8 +307,8 @@ const ImagesCellRenderer = ({
                 <SvgColor
                   src={`/assets/icons/ic_edit.svg`}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     pointerEvents: "none",
                   }}
@@ -317,8 +327,8 @@ const ImagesCellRenderer = ({
                 <SvgColor
                   src={"/assets/icons/components/ic_delete.svg"}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     pointerEvents: "none",
                   }}

@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 import React, { useEffect, useState } from "react";
 import {
   Box,
@@ -24,7 +25,6 @@ import {
   // getModelParamsDefaultValue,
   getModelParamsDisplayString,
 } from "./common";
-import CustomAudioDialog from "../CustomAudioDialog";
 import {
   getReasoningFormValues,
   transformParameterType,
@@ -156,7 +156,6 @@ export default function ModelFieldItem({
 }) {
   const [voiceAnchorEl, setVoiceAnchorEl] = useState(null);
   const [modelAnchorEl, setModelAnchorEl] = useState(null);
-  const [customAudioOpen, setCustomAudioOpen] = useState(false);
   const { data: voiceOptions, isLoading: loadingVoices } = useVoiceOptions({
     model: selectedModel?.value,
     enabled: modelType === MODEL_TYPES.TTS,
@@ -242,18 +241,6 @@ export default function ModelFieldItem({
     selectedModel?.value,
   ]);
 
-  const addNewVoice = (newVoice) => {
-    const existing = currentVoiceValue || [];
-    setValue(voiceFieldName, [...existing, newVoice], {
-      shouldValidate: true,
-      shouldDirty: true,
-    });
-  };
-  const handleSuccessCustomAudio = (res) => {
-    const customId = res?.data?.result?.id;
-    if (!customId) return;
-    addNewVoice(customId);
-  };
   return (
     <>
       <Box
@@ -275,7 +262,7 @@ export default function ModelFieldItem({
         >
           <Stack direction={"row"} gap={0.75} alignItems={"center"}>
             <Image
-              src={selectedModel?.logoUrl}
+              src={localProviderLogo(selectedModel)}
               alt={selectedModel?.value}
               width="16px"
               disableThemeFilter={
@@ -298,8 +285,8 @@ export default function ModelFieldItem({
             <SvgColor
               sx={{
                 bgcolor: "text.secondary",
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
               }}
               src={"/assets/icons/ic_close.svg"}
             />
@@ -327,8 +314,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "12px",
-                  width: "12px",
+                  height: "11px",
+                  width: "11px",
                   bgcolor: "text.primary",
                 }}
                 src="/assets/icons/ic_voice.svg"
@@ -363,8 +350,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                 }}
                 src={"/assets/icons/custom/lucide--chevron-down.svg"}
               />
@@ -399,8 +386,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "12px",
-                  width: "12px",
+                  height: "11px",
+                  width: "11px",
                   bgcolor: "text.primary",
                 }}
                 src="/assets/icons/ic_model_settings.svg"
@@ -443,8 +430,8 @@ export default function ModelFieldItem({
             >
               <SvgColor
                 sx={{
-                  height: "16px",
-                  width: "16px",
+                  height: "14px",
+                  width: "14px",
                 }}
                 src={"/assets/icons/custom/lucide--chevron-down.svg"}
               />
@@ -453,34 +440,13 @@ export default function ModelFieldItem({
         </ShowComponent>
       </Box>
 
-      {/* Custom Audio Dialog */}
-      <CustomAudioDialog
-        open={customAudioOpen}
-        onClose={() => {
-          setCustomAudioOpen(false);
-        }}
-        selectedModel={{
-          value: selectedModel?.value,
-          providers: selectedModel?.providers,
-        }}
-        onSuccess={handleSuccessCustomAudio}
-      />
-
       {/* Voice Selector Popover */}
       {Boolean(voiceAnchorEl) && (
         <VoiceSelectorPopover
           anchorEl={voiceAnchorEl}
           setAnchorEl={setVoiceAnchorEl}
           control={control}
-          isCustomAudio={voiceOptions?.isCustomAudio}
           fieldName={voiceFieldName}
-          openModal={() => {
-            if (customAudioOpen) {
-              return;
-            }
-            setVoiceAnchorEl(null);
-            setCustomAudioOpen(true);
-          }}
           options={voiceOptions?.voices}
           setValue={setValue}
           currentValue={currentVoiceValue}

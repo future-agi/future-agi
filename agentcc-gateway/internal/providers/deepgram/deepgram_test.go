@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -717,7 +718,7 @@ func TestNewDefaultsEmptyBaseURLToDeepgram(t *testing.T) {
 	if provider.BaseURL() != "https://api.deepgram.com" {
 		t.Fatalf("BaseURL() = %q, want https://api.deepgram.com", provider.BaseURL())
 	}
-	provider.httpClient.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	provider.httpClient.Transport.(interface{ Unwrap() http.RoundTripper }).Unwrap().(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 
 	transcription, err := provider.CreateTranscription(context.Background(), &models.TranscriptionRequest{
 		Model:    "deepgram/nova-3",
@@ -750,5 +751,201 @@ func TestNewDefaultsEmptyBaseURLToDeepgram(t *testing.T) {
 	}
 	if strings.Join(gotPaths, ",") != "/v1/listen,/v1/speak" {
 		t.Errorf("paths = %v, want [/v1/listen /v1/speak]", gotPaths)
+	}
+}
+
+const redirectOrigin = "deepgram.test"
+
+type redirectHop struct {
+	scheme string
+	host   string
+	path   string
+	auth   string
+}
+
+// redirectUpstream stands in for every host a redirect names. It records each address dialed and each request received.
+type redirectUpstream struct {
+	mu    sync.Mutex
+	dials []string
+	hops  []redirectHop
+}
+
+func (u *redirectUpstream) seen() ([]string, []redirectHop) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.dials), slices.Clone(u.hops)
+}
+
+// newRedirectProvider returns a provider at https://deepgram.test whose API paths redirect to location, or answer directly when it is empty. Port 80 is served over plain HTTP and every other port over TLS.
+func newRedirectProvider(t *testing.T, status int, location string) (*Provider, *redirectUpstream) {
+	t.Helper()
+	upstream := &redirectUpstream{}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		upstream.mu.Lock()
+		upstream.hops = append(upstream.hops, redirectHop{scheme: scheme, host: r.Host, path: r.URL.Path, auth: r.Header.Get("Authorization")})
+		upstream.mu.Unlock()
+
+		if location != "" && r.URL.Path != "/moved" {
+			w.Header().Set("Location", location)
+			w.WriteHeader(status)
+			return
+		}
+		w.Header().Set("Content-Type", contentTypeJSON)
+		_, _ = io.WriteString(w, `{"results":{"channels":[{"alternatives":[{"transcript":"hello world"}]}]}}`)
+	})
+	tlsServer := httptest.NewTLSServer(handler)
+	t.Cleanup(tlsServer.Close)
+	plainServer := httptest.NewServer(handler)
+	t.Cleanup(plainServer.Close)
+
+	provider, err := New("deepgram", config.ProviderConfig{
+		BaseURL: "https://" + redirectOrigin,
+		APIKey:  "k",
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			upstream.mu.Lock()
+			upstream.dials = append(upstream.dials, addr)
+			upstream.mu.Unlock()
+			server := tlsServer
+			if strings.HasSuffix(addr, ":80") {
+				server = plainServer
+			}
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, network, server.Listener.Addr().String())
+		},
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	t.Cleanup(func() { _ = provider.Close() })
+	provider.httpClient.Transport.(interface{ Unwrap() http.RoundTripper }).Unwrap().(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return provider, upstream
+}
+
+var redirectCalls = []struct {
+	name string
+	path string
+	call func(provider *Provider) error
+}{
+	{name: "transcription", path: listenPath, call: func(provider *Provider) error {
+		_, err := provider.CreateTranscription(context.Background(), &models.TranscriptionRequest{
+			Model:    "deepgram/nova-3",
+			FileData: []byte("audio"),
+		})
+		return err
+	}},
+	{name: "speech", path: speakPath, call: func(provider *Provider) error {
+		stream, _, err := provider.CreateSpeech(context.Background(), &models.SpeechRequest{
+			Model: "deepgram/aura-2",
+			Voice: "thalia-en",
+			Input: "hello",
+		})
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+		_, err = io.Copy(io.Discard, stream)
+		return err
+	}},
+}
+
+func TestUnsafeRedirectsAreRefused(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		location string
+	}{
+		{name: "301 to http on the same host", status: http.StatusMovedPermanently, location: "http://deepgram.test/moved"},
+		{name: "302 to http on the same host", status: http.StatusFound, location: "http://deepgram.test/moved"},
+		{name: "303 to http on the same host", status: http.StatusSeeOther, location: "http://deepgram.test/moved"},
+		{name: "307 to http on the same host", status: http.StatusTemporaryRedirect, location: "http://deepgram.test/moved"},
+		{name: "308 to http on the same host", status: http.StatusPermanentRedirect, location: "http://deepgram.test/moved"},
+		{name: "http on another host", status: http.StatusTemporaryRedirect, location: "http://speech.test/moved"},
+		{name: "metadata address", status: http.StatusTemporaryRedirect, location: "https://169.254.169.254/moved"},
+		{name: "loopback address", status: http.StatusTemporaryRedirect, location: "https://127.0.0.1/moved"},
+		{name: "private address", status: http.StatusTemporaryRedirect, location: "https://10.0.0.5/moved"},
+		{name: "userinfo in the URL", status: http.StatusTemporaryRedirect, location: "https://user:pass@deepgram.test/moved"},
+	}
+
+	for _, call := range redirectCalls {
+		for _, testCase := range cases {
+			t.Run(call.name+"/"+testCase.name, func(t *testing.T) {
+				provider, upstream := newRedirectProvider(t, testCase.status, testCase.location)
+
+				err := call.call(provider)
+				var apiErr *models.APIError
+				if !errors.As(err, &apiErr) {
+					t.Fatalf("error = %v, want *models.APIError", err)
+				}
+				if apiErr.Status != http.StatusBadGateway {
+					t.Errorf("Status = %d, want %d", apiErr.Status, http.StatusBadGateway)
+				}
+
+				dials, hops := upstream.seen()
+				for _, addr := range dials {
+					if addr != redirectOrigin+":443" {
+						t.Errorf("dialed %q, want only %q", addr, redirectOrigin+":443")
+					}
+				}
+				want := []redirectHop{{scheme: "https", host: redirectOrigin, path: call.path, auth: "Token k"}}
+				if !slices.Equal(hops, want) {
+					t.Errorf("requests = %+v, want %+v", hops, want)
+				}
+				if occupied := len(provider.semaphore); occupied != 0 {
+					t.Errorf("semaphore occupied after refusal = %d, want 0", occupied)
+				}
+			})
+		}
+	}
+}
+
+func TestRedirectsSendTheKeyOnlyToTheConfiguredOrigin(t *testing.T) {
+	cases := []struct {
+		name     string
+		location string
+		target   []redirectHop
+	}{
+		{name: "no redirect"},
+		{
+			name:     "same origin",
+			location: "https://deepgram.test/moved",
+			target:   []redirectHop{{scheme: "https", host: "deepgram.test", path: "/moved", auth: "Token k"}},
+		},
+		{
+			name:     "another port",
+			location: "https://deepgram.test:8443/moved",
+			target:   []redirectHop{{scheme: "https", host: "deepgram.test:8443", path: "/moved"}},
+		},
+		{
+			name:     "subdomain",
+			location: "https://eu.deepgram.test/moved",
+			target:   []redirectHop{{scheme: "https", host: "eu.deepgram.test", path: "/moved"}},
+		},
+		{
+			name:     "another host",
+			location: "https://speech.test/moved",
+			target:   []redirectHop{{scheme: "https", host: "speech.test", path: "/moved"}},
+		},
+	}
+
+	for _, call := range redirectCalls {
+		for _, testCase := range cases {
+			t.Run(call.name+"/"+testCase.name, func(t *testing.T) {
+				provider, upstream := newRedirectProvider(t, http.StatusTemporaryRedirect, testCase.location)
+
+				if err := call.call(provider); err != nil {
+					t.Fatalf("call error = %v", err)
+				}
+
+				_, hops := upstream.seen()
+				want := append([]redirectHop{{scheme: "https", host: redirectOrigin, path: call.path, auth: "Token k"}}, testCase.target...)
+				if !slices.Equal(hops, want) {
+					t.Errorf("requests = %+v, want %+v", hops, want)
+				}
+			})
+		}
 	}
 }

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "catalyst-cs"
-version: "1.0.0"
+version: "1.0.1"
 name: "Catalyst"
 description: "Customer growth platform empowering CS teams with account health, expansion, and renewal tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.catalyst.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.catalyst.io/"

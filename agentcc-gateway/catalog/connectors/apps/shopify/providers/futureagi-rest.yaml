@@ -18,8 +18,9 @@
 schema: "connector-manifest/v1#provider"
 app: shopify
 id: futureagi-rest
-version: 1.1.1
+version: 1.2.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus: { label: unknown }
 transport:
@@ -89,3 +90,95 @@ x-gateway:
     schemaVersion: 1
     enabled: true
     operations: [connect, list_tools, invoke]
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Shopify-Hmac-Sha256: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "orders/create"
+      description: "Occurs whenever an order is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Shopify-Hmac-Sha256"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Shopify-Webhook-Id"
+        eventTypeHeader: "X-Shopify-Topic"
+      sources:
+        - { fact: event, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+    - event: "products/update"
+      description: "Occurs whenever a product is updated."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Shopify-Hmac-Sha256"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Shopify-Webhook-Id"
+        eventTypeHeader: "X-Shopify-Topic"
+      sources:
+        - { fact: event, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+    - event: "customers/create"
+      description: "Occurs whenever a customer is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Shopify-Hmac-Sha256"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "X-Shopify-Webhook-Id"
+        eventTypeHeader: "X-Shopify-Topic"
+      sources:
+        - { fact: event, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://shopify.dev/docs/api/webhooks/latest", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://shopify.dev/docs/apps/build/webhooks/delivery-structure", fetchedAt: 2026-12-31 }

@@ -332,7 +332,14 @@ class TestNodeTemplateDetailSerializer:
         list_data = list_serializer.data
         detail_data = detail_serializer.data
 
-        # All list fields should be in detail
-        for field in list_data:
+        # Every stored list field is in detail; the builder contract is list-only
+        contract_fields = {
+            "contract_version",
+            "presentation",
+            "form",
+            "ports",
+            "availability",
+        }
+        for field in set(list_data) - contract_fields:
             assert field in detail_data
             assert list_data[field] == detail_data[field]

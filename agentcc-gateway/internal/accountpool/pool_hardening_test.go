@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -511,7 +512,7 @@ func (f *fakeRedisClient) TxPipelined(ctx context.Context, fn func(redis.Pipelin
 }
 
 func (f *fakeRedisClient) EvalSha(ctx context.Context, sha1 string, keys []string, args ...interface{}) *redis.Cmd {
-	return f.Eval(ctx, "", keys, args...)
+	return f.Eval(ctx, sha1, keys, args...)
 }
 
 func (f *fakeRedisClient) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
@@ -608,6 +609,18 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 		delete(f.hashes[legacyHash], acctID)
 		return redis.NewCmdResult([]any{"ok", ""}, nil)
 	}
+	if len(keys) == 1 {
+		// Emulate updatePendingIfExistsLua atomically while preserving expiry (KEEPTTL).
+		pendingKey := keys[0]
+		e, ok := f.kv[pendingKey]
+		if !ok || (!e.expiry.IsZero() && time.Now().After(e.expiry)) {
+			delete(f.kv, pendingKey)
+			return redis.NewCmdResult(int64(0), nil)
+		}
+		e.val = stringVal(args[0])
+		f.kv[pendingKey] = e
+		return redis.NewCmdResult(int64(1), nil)
+	}
 	// Emulate consumePendingLua atomically.
 	pendingKey := keys[0]
 	indexKey := keys[1]
@@ -626,8 +639,11 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 	if obj.WorkspaceID != wantWS || (obj.OwnerUserID != "" && obj.OwnerUserID != wantUser) {
 		return redis.NewCmdResult([]any{"forbidden", ""}, nil)
 	}
-	delete(f.kv, pendingKey)
-	delete(f.zsets[indexKey], state)
+	isPeek := script == peekPendingLua.Hash() || (strings.Contains(script, "GET") && !strings.Contains(script, "DEL"))
+	if !isPeek {
+		delete(f.kv, pendingKey)
+		delete(f.zsets[indexKey], state)
+	}
 	return redis.NewCmdResult([]any{"ok", e.val}, nil)
 }
 
@@ -763,13 +779,14 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	defer mgr.Stop()
 	mgr.refreshClient = anthSrv.Client()
 	mgr.providerBaseOverrides = map[string]string{
-		"xai":    anthSrv.URL,
-		"google": failingGoogleSrv.URL,
+		"xai":          anthSrv.URL,
+		"google":       failingGoogleSrv.URL,
+		"openai-codex": failingGoogleSrv.URL,
 	}
 
 	admin := Caller{WorkspaceID: "ws-refresh", UserID: "alice", IsAdmin: true}
 
-	// 1. Create xAI (default unverified models), Google (will 401), and OpenAI Codex (static fallback).
+	// 1. Create xAI (default unverified models), Google (will 401), OpenAI Codex (will 401) and GitHub (has no list).
 	anthAcct, err := mgr.CreateAccount(admin, CreateAccountRequest{
 		Provider:         "xai",
 		Label:            "xAI OAuth",
@@ -801,22 +818,32 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAccount codex: %v", err)
 	}
+	if _, err := mgr.CreateAccount(admin, CreateAccountRequest{
+		Provider: "github-models", AuthType: AuthTypeOAuth2, Scope: ScopeWorkspacePool, OAuthAccessToken: "oa-github-static-1111",
+	}); err != nil {
+		t.Fatalf("CreateAccount github: %v", err)
+	}
 
 	// RefreshModels MUST report:
-	// - live_synced == 1 (ONLY Anthropic, NOT Codex static fallback, NOT failing Google!)
-	// - live_failed == 1 (Google HTTP 401)
-	// - static_fallback_count > 0 (Codex models)
-	// - connected_provider_count == 3 (NOT 16!)
+	// - live_synced == 1 (ONLY Anthropic, NOT GitHub static models, NOT failing Google and Codex!)
+	// - live_failed == 2 (Google and Codex HTTP 401)
+	// - static_fallback_count > 0 (GitHub models)
+	// - connected_provider_count == 4 (NOT 16!)
 	// - LastRefreshedAt != nil (because Anthropic succeeded live)
 	res, err := mgr.RefreshModels(context.Background(), admin)
 	if err != nil {
 		t.Fatalf("RefreshModels: %v", err)
 	}
-	if res.LiveSynced != 1 || res.LiveFailed != 1 || res.ConnectedProviderCount != 3 || res.StaticFallbackCount == 0 || res.LastRefreshedAt == nil {
+	if res.LiveSynced != 1 || res.LiveFailed != 2 || res.ConnectedProviderCount != 4 || res.StaticFallbackCount == 0 || res.LastRefreshedAt == nil {
 		t.Fatalf("RefreshModels dishonest counts: %+v", res)
 	}
-	if len(res.Errors) != 1 || res.Errors[0].AccountID != googleAcct.ID || !strings.Contains(res.Errors[0].Error, "HTTP 401") {
-		t.Fatalf("expected sanitized Google 401 error, got %+v", res.Errors)
+	if len(res.Errors) != 2 {
+		t.Fatalf("expected the Google and Codex errors, got %+v", res.Errors)
+	}
+	for i, id := range []string{googleAcct.ID, codexAcct.ID} {
+		if res.Errors[i].AccountID != id || !strings.Contains(res.Errors[i].Error, "HTTP 401") {
+			t.Fatalf("expected a sanitized 401 error of %s, got %+v", id, res.Errors[i])
+		}
 	}
 
 	// Anthropic's unverified default models MUST be replaced by live response (dropping old defaults).
@@ -829,10 +856,10 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 	if googleView.ModelsVerified || !strings.Contains(googleView.LastModelsSyncError, "HTTP 401") {
 		t.Fatalf("Google account sync error missing: %+v", googleView)
 	}
-	// Codex account MUST remain ModelsVerified=false (static fallback).
+	// Codex account MUST remain ModelsVerified=false and say why.
 	codexView, _ := mgr.GetAccount(admin, codexAcct.ID)
-	if codexView.ModelsVerified {
-		t.Fatalf("Codex static fallback must not be marked ModelsVerified=true")
+	if codexView.ModelsVerified || !strings.Contains(codexView.LastModelsSyncError, "HTTP 401") {
+		t.Fatalf("a refused Codex account must not be verified and must keep its error: %+v", codexView)
 	}
 
 	// 2. Workspace with ONLY failing account MUST keep LastRefreshedAt == nil (never fake success!).
@@ -887,6 +914,38 @@ func TestW22_RFC8252LoopbackRedirectAcceptedWhilePrivateLANRejected(t *testing.T
 	// Ensure token_url/auth_url still reject loopback in production.
 	if isSafeOAuthURL("http://localhost:3000/token") {
 		t.Fatalf("isSafeOAuthURL must still reject loopback token_url in prod")
+	}
+}
+
+func TestOpenRouterPKCEStartEmbedsStateInCallbackURLWithoutClientID(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(false)
+	mgr := NewOAuthManager(nil)
+	caller := Caller{WorkspaceID: "ws-1", UserID: "u-1", IsAdmin: true}
+	resp, err := mgr.StartAuthorization(caller, OAuthStartRequest{
+		Provider:    "openrouter-oauth",
+		Scope:       ScopePersonal,
+		RedirectURI: "http://127.0.0.1:3000/dashboard/gateway/accounts",
+	})
+	if err != nil {
+		t.Fatalf("StartAuthorization openrouter-oauth failed: %v", err)
+	}
+	authURL, err := url.Parse(resp.AuthorizationURL)
+	if err != nil {
+		t.Fatalf("parse authorization_url: %v", err)
+	}
+	if authURL.Query().Get("client_id") != "" {
+		t.Fatalf("openrouter-oauth must not include client_id in authorize URL: %s", resp.AuthorizationURL)
+	}
+	if authURL.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("missing S256 code_challenge_method in %s", resp.AuthorizationURL)
+	}
+	cbRaw := authURL.Query().Get("callback_url")
+	cbURL, err := url.Parse(cbRaw)
+	if err != nil {
+		t.Fatalf("parse callback_url %q: %v", cbRaw, err)
+	}
+	if cbURL.Query().Get("state") != resp.State {
+		t.Fatalf("callback_url state=%q, want %q", cbURL.Query().Get("state"), resp.State)
 	}
 }
 

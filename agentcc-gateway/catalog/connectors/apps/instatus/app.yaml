@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "instatus"
-version: "1.0.0"
+version: "1.0.1"
 name: "Instatus"
 description: "Update Instatus public and private status pages, component health, incidents, and custom metrics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://instatus.com/help/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://instatus.com/help/api"

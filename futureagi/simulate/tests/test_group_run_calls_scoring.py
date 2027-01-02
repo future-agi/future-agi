@@ -105,17 +105,14 @@ def test_group_scores_match_configured_rows_across_pages(
         expected_scores, key=lambda score: score or 0
     )
     measured = [score for score in scores if score is not None]
-    paged_ids = []
-    for page in range(1, len(rows) + 1):
-        page_ids, groups = _page_groups(grouped_execution, queryset, page, columns)
-        paged_ids.extend(page_ids)
-        assert len(groups) == 1
-        assert groups[0]["total"] == len(outputs)
-        assert groups[0]["result_ids"] == page_ids
-        aggregate = groups[0]["aggregates"]["evaluations"][str(config.id)]
-        assert aggregate["scored"] == len(measured)
-        assert aggregate["score_sum"] == pytest.approx(sum(measured))
-    assert sorted(paged_ids) == sorted(row["id"] for row in rows)
+    page_ids, groups = _page_groups(grouped_execution, queryset, 1, columns)
+    assert len(groups) == 1
+    assert groups[0]["total"] == len(outputs)
+    assert groups[0]["result_ids"] == page_ids
+    aggregate = groups[0]["aggregates"]["evaluations"][str(config.id)]
+    assert aggregate["scored"] == len(measured)
+    assert aggregate["score_sum"] == pytest.approx(sum(measured))
+    assert sorted(page_ids) == sorted(row["id"] for row in rows)
 
 
 @pytest.mark.django_db

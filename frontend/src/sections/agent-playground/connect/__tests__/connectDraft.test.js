@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { preflightChoiceGroups } from "../connectDraft";
+import { preflightEnvSources, mergeEnvSources } from "../connectDraft";
 
 const withChoices = (credential_choices) => ({
   credentials: { credential_choices },
@@ -61,5 +62,43 @@ describe("preflightChoiceGroups", () => {
   it("is empty without a preflight result", () => {
     expect(preflightChoiceGroups(undefined)).toEqual([]);
     expect(preflightChoiceGroups({ credentials: {} })).toEqual([]);
+  });
+});
+
+describe("preflightEnvSources and mergeEnvSources", () => {
+  it("extracts deduplicated file origins from preflight credential requirements", () => {
+    const result = {
+      credentials: {
+        requirements: [
+          {
+            environment_name: "DEV_TOKEN",
+            required: true,
+            source_files: [".env.dev", ".env.dev", "agent/main.py"],
+          },
+          {
+            environment_name: "EXAMPLE_KEY",
+            required: true,
+            source_file: ".env.example",
+          },
+          {
+            environment_name: "NO_SOURCE",
+            required: false,
+          },
+        ],
+      },
+    };
+    expect(preflightEnvSources(result)).toEqual({
+      DEV_TOKEN: [".env.dev", "agent/main.py"],
+      EXAMPLE_KEY: [".env.example"],
+    });
+    expect(
+      mergeEnvSources(
+        { DEV_TOKEN: [".env.local"] },
+        preflightEnvSources(result),
+      ),
+    ).toEqual({
+      DEV_TOKEN: [".env.local", ".env.dev", "agent/main.py"],
+      EXAMPLE_KEY: [".env.example"],
+    });
   });
 });

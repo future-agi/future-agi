@@ -32,7 +32,17 @@ type CallOptions struct {
 	// per-user token), or nil.
 	Auth *AuthOverride
 	// Timeout bounds the call; 0 leaves the caller's deadline.
-	Timeout       time.Duration
+	Timeout time.Duration
+	// MaxTimeout caps how long upstream progress notifications may extend a
+	// call; 0 uses the default bounded ceiling (up to 3x Timeout, capped at
+	// DefaultMaxProgressCeiling).
+	MaxTimeout time.Duration
+	// Longest bounds the call with the time for which its answer waits for the
+	// gateway's memory, which Timeout does not count; 0: no such bound.
+	Longest time.Duration
+	// GoOn is asked when the time of a call is over and nobody set that time: for how
+	// long it may go on, or why not. leave ends that. nil: the time is final.
+	GoOn          func() (more time.Duration, leave func(), full string)
 	ProgressToken string
 	// Meta entries are added to the outgoing params._meta (traceparent).
 	Meta map[string]json.RawMessage
@@ -54,6 +64,11 @@ type AuthOverride struct {
 	Version   int
 	// Check fences each dispatch against invalidation on any replica.
 	Check func(context.Context) error
+	// Admit is set for a request that is sent outside MCP, whose own checks do not
+	// run. The override has no Header then: Admit lets the request in under the
+	// operator's limits on tool calls and gives the override with the caller's
+	// credential. done must be told whether the request was sent.
+	Admit func(context.Context) (admitted *AuthOverride, done func(sent bool), d *Denial)
 }
 
 // String names the override's headers and hides their values.
@@ -128,6 +143,11 @@ func (l *legacyClient) GetPrompt(ctx context.Context, name string, args json.Raw
 }
 
 func (l *legacyClient) Healthy() bool { return l.c.Healthy() }
+
+// Unwrap is the Client underneath, which reads its server's lists on its own clock.
+func (l *legacyClient) Unwrap() *Client { return l.c }
+
+func (l *legacyClient) Fault() error { return l.c.Fault() }
 
 func (l *legacyClient) Close() error { return l.c.Close() }
 

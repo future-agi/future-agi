@@ -1,13 +1,9 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { z } from "zod";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import {
-  loadedOpenApiContract,
-  loadOpenApiContract,
-} from "src/api/contracts/openapi-contract-lazy";
+import { hostUpdateStatusResponseSchema } from "./host-update-status.schema";
 import { useAuthContext } from "src/auth/hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
@@ -84,69 +80,9 @@ const unavailable = (
   age_seconds: null,
 });
 
-const timezone = z
-  .string()
-  .max(64)
-  .refine((value) => {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: value });
-      return true;
-    } catch {
-      return false;
-    }
-  });
-const clock = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/);
-const windowSchema = z
-  .discriminatedUnion("kind", [
-    z.object({ kind: z.literal("always"), timezone }).strict(),
-    z
-      .object({
-        kind: z.literal("interval"),
-        timezone,
-        days_of_week: z.array(z.number().int().min(1).max(7)).min(1).max(7),
-        start: clock,
-        end: clock,
-      })
-      .strict(),
-  ])
-  .nullable();
-
-// The shared OpenAPI validator handles closed objects/types/enums/bounds, but
-// deliberately does not enforce string patterns, formats or oneOf. Enforce the
-// display-sensitive additions here using the generated schema, not a copied API.
-function safeScalars(value, schema) {
-  if (value == null) return true;
-  if (typeof value === "string") {
-    if (schema.pattern && !new RegExp(schema.pattern).test(value)) return false;
-    if (schema.format === "date-time") {
-      const time = new Date(value);
-      if (
-        !Number.isFinite(time.getTime()) ||
-        time.toISOString() !== value.replace("Z", ".000Z")
-      )
-        return false;
-    }
-  }
-  if (Array.isArray(value)) {
-    if (schema.uniqueItems && new Set(value).size !== value.length)
-      return false;
-    return value.every((item) => safeScalars(item, schema.items || {}));
-  }
-  if (typeof value === "object") {
-    return Object.entries(value).every(([key, item]) =>
-      safeScalars(item, schema.properties?.[key] || {}),
-    );
-  }
-  return true;
-}
-
-// Needs the generated contract: fetchHostUpdateStatus() loads it first.
+// Validates /api/host-update-status/ synchronously with its dedicated Zod
+// schema instead of downloading the full OpenAPI contract bundle at runtime.
 export function normalizeHostUpdateStatus(data) {
-  const loadedContract = loadedOpenApiContract();
-  if (!loadedContract) {
-    throw new Error("Host update status contract is not loaded.");
-  }
-  const { validation, contract } = loadedContract;
   if (
     (Number.isInteger(data?.result?.api_schema_version) &&
       data.result.api_schema_version !== 1) ||
@@ -155,15 +91,7 @@ export function normalizeHostUpdateStatus(data) {
   ) {
     return unavailable("unsupported_schema", "unsupported");
   }
-  const valid = validation.validateContractedResponse({
-    data,
-    status: 200,
-    config: { url: STATUS_URL, method: "get" },
-  });
-  if (
-    !valid.ok ||
-    !safeScalars(data, contract.definitions.HostUpdateStatusResponse)
-  ) {
+  if (!hostUpdateStatusResponseSchema.safeParse(data).success) {
     return unavailable("malformed");
   }
   const result = data.result;
@@ -171,52 +99,10 @@ export function normalizeHostUpdateStatus(data) {
   if (result.availability !== "available") {
     return unavailable(result.reason_code || "malformed", result.availability);
   }
-  if (
-    !snapshot ||
-    result.reason_code !== null ||
-    result.age_seconds === null ||
-    !windowSchema.safeParse(snapshot.automation.maintenance_window).success
-  ) {
+  if (!snapshot || result.reason_code !== null || result.age_seconds === null) {
     return unavailable("malformed");
   }
   const { discovery, download, versions, safety, last_run: run } = snapshot;
-  // These are required objects in both legacy and restore-backed reports.
-  if (safety == null || snapshot.operation == null)
-    return unavailable("malformed");
-  // Swagger 2 flattens the two exact legacy/restore object alternatives.
-  // Restore the complete-group constraint here; enums/scalars remain generated.
-  for (const [value, keys] of [
-    [
-      safety,
-      [
-        "fallback_strategy",
-        "restore_state",
-        "snapshot_at",
-        "loss_window_start",
-        "loss_window_end",
-        "loss_window_qualification",
-        "guidance_id",
-        "estimates",
-        "failed_target_version",
-      ],
-    ],
-    [
-      run,
-      [
-        "forward_result",
-        "restore_result",
-        "effective_version",
-        "failed_target_version",
-      ],
-    ],
-  ]) {
-    if (
-      value &&
-      keys.some((key) => Object.hasOwn(value, key)) &&
-      !keys.every((key) => Object.hasOwn(value, key))
-    )
-      return unavailable("malformed");
-  }
   if (
     (safety.loss_window_end != null &&
       (safety.loss_window_start == null ||
@@ -397,14 +283,11 @@ export function automaticNoticeForStatus(data) {
 
 export async function fetchHostUpdateStatus({ signal, organizationId }) {
   try {
-    const [response] = await Promise.all([
-      axios.get(STATUS_URL, {
-        signal,
-        timeout: 5000,
-        headers: { "X-Organization-Id": organizationId },
-      }),
-      loadOpenApiContract(),
-    ]);
+    const response = await axios.get(STATUS_URL, {
+      signal,
+      timeout: 5000,
+      headers: { "X-Organization-Id": organizationId },
+    });
     return normalizeHostUpdateStatus(response.data);
   } catch (error) {
     const status = error?.statusCode ?? error?.response?.status;

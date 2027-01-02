@@ -10,6 +10,9 @@ class InsightUnitType(models.TextChoices):
     TRACES = "traces", "Traces"
     SESSIONS = "sessions", "Sessions"
     USERS = "users", "Users"
+    # The calls of one simulation run. Only a report with a test_execution has
+    # this unit, and every such report has it (a check on each table).
+    CALLS = "calls", "Calls"
 
 
 class InsightLens(models.TextChoices):
@@ -61,11 +64,29 @@ class InsightConfig(BaseModel):
     taxonomy = models.JSONField(default=dict, blank=True)
     scope = models.JSONField(default=dict, blank=True)
     sample_size = models.PositiveIntegerField(default=300)
+    # The simulation run a report reads the calls of; empty for Observe's own
+    # reports. A real key: the report goes with its run.
+    test_execution = models.ForeignKey(
+        "simulate.TestExecution",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="insight_configs",
+    )
 
     class Meta:
         db_table = "tracer_insight_config"
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["project", "deleted"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(unit="calls", test_execution__isnull=False)
+                    | (~models.Q(unit="calls") & models.Q(test_execution__isnull=True))
+                ),
+                name="insight_config_calls_iff_run",
+            ),
+        ]
 
     def __str__(self):
         return f"Insights config {self.name}"
@@ -125,6 +146,15 @@ class InsightRun(BaseModel):
     finished_at = models.DateTimeField(null=True, blank=True)
     # Oldest source contributing text or a reused taxonomy; never the run time.
     source_created_at = models.DateTimeField(null=True, blank=True)
+    # The simulation run a report reads the calls of; empty for Observe's own
+    # reports. A real key: the report goes with its run.
+    test_execution = models.ForeignKey(
+        "simulate.TestExecution",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="insight_runs",
+    )
 
     class Meta:
         db_table = "tracer_insight_run"
@@ -135,6 +165,15 @@ class InsightRun(BaseModel):
             models.Index(
                 fields=["organization", "source_created_at"],
                 name="insight_run_org_source_idx",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(unit="calls", test_execution__isnull=False)
+                    | (~models.Q(unit="calls") & models.Q(test_execution__isnull=True))
+                ),
+                name="insight_run_calls_iff_run",
             ),
         ]
 

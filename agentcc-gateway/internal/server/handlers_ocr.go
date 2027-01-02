@@ -28,7 +28,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -93,19 +93,28 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 	req.Model = rc.Model
 	h.resolveContentMode(rc, orgCfg)
 	req.KeepText = rc.Privacy.ContentMode == models.ContentModeFull && orgOptedIntoFullContent(orgCfg)
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider from model.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, orgCfg, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
-				rc.Metadata["billing_mode"] = billingBYOK // the org's own key
 				req.Model = upstream
 				err = nil
 			}
@@ -117,14 +126,13 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	} else {
 		req.Model = upstreamModel
 		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+			provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 		}
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -146,6 +154,7 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		recordServedBy(rc, provider)
 		rc.OCRResponse = resp
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
@@ -171,10 +180,10 @@ func (h *Handlers) OCR(w http.ResponseWriter, r *http.Request) {
 	// Mistral) get their own body back: the gateway decoded it only to meter
 	// it, and re-encoding would drop every field it does not model.
 	if raw := rc.OCRResponse.Raw(); len(raw) > 0 {
-		w.Write(raw)
+		sendAnswer(ctx, w, raw)
 		return
 	}
-	json.NewEncoder(w).Encode(rc.OCRResponse)
+	writeAnswer(ctx, w, rc.OCRResponse)
 }
 
 // orgOptedIntoFullContent reports whether the org itself set

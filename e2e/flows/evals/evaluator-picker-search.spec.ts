@@ -4,7 +4,7 @@ import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 // ModelSelector.jsx ordinary-model query and useDecisionModels.js catalog query.
 const MODELS = '/model-hub/api/models_list/';
-// EvalCreatePage drafts on mount; KeysDrawer/KeyCard read status and write keys.
+// EvalCreatePage drafts lazily on first edit; KeysDrawer/KeyCard read status and write keys.
 const TEMPLATES = '/model-hub/eval-templates/';
 const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
 const API_KEYS = '/model-hub/api-keys/';
@@ -74,16 +74,19 @@ test('EVAL-E2E-013: a Jev choice stays under the pointer while ordinary model se
         await route.fulfill({ response });
       });
       await test.step(`draft at ${height}px`, async () => {
+        await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+        const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+        await ui(llmTab).toBeVisible();
         const draft = page.waitForResponse(response => response.request().method() === 'POST' &&
           new URL(response.url()).pathname === `${TEMPLATES}create-v2/`, { timeout: UI_READY });
-        await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+        await llmTab.click();
+        await page.getByPlaceholder('Eg: Hallucination detector').fill(`e2e-picker-${height}-${testInfo.workerIndex}`);
         const response = await draft;
         expect(response.status()).toBe(200);
         const draftId = ((await response.json()) as { result: { id: string } }).result.id;
         await testInfo.attach(`draft-${height}`, { contentType: 'application/json',
           body: JSON.stringify({ draftId, organizationId: actor.organizationId, height }) });
         await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${draftId}$`));
-        await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
       }, { timeout: UI_READY });
 
       const search = page.getByPlaceholder('Search models...');

@@ -86,11 +86,12 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
         started_at="2026-12-10T10:00:00Z",
         ended_at="2026-12-10T10:01:00Z",
         call_type="inbound",
+        system_phone_number="+15550002222",
         customer_phone_number="+15550001111",
         raw_log={
             ProviderChoices.VAPI.value: {
                 "artifact": None,
-                "messages": None,
+                "messages": [{"role": "user", "message": "hello support"}],
             }
         },
     )
@@ -101,8 +102,10 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
             "startedAt": "2026-12-10T10:00:01Z",
             "endedAt": "2026-12-10T10:01:01Z",
             "artifact": None,
-            "messages": None,
-            "customer": {"number": "+15550001111"},
+            # Our "user" is the customer's own assistant, there the "bot".
+            "messages": [{"role": "bot", "message": "hello support"}],
+            "phoneNumber": {"number": "+15550001111"},
+            "customer": {"number": "+15550002222"},
         },
         {
             "id": "cand-2",
@@ -111,7 +114,8 @@ def test_vapi_find_client_call_handles_null_artifact_and_bounds_list_calls():
             "endedAt": "2026-12-10T10:01:05Z",
             "artifact": None,
             "messages": None,
-            "customer": {"number": "+15550001111"},
+            "phoneNumber": {"number": "+15550001111"},
+            "customer": {"number": "+15550002222"},
         },
     ]
 
@@ -151,11 +155,12 @@ def test_retell_and_bland_rehost_forward_provider_call_id():
 
     exec_id = uuid4()
     org_id = uuid4()
+    ws_id = uuid4()
     proj_id = uuid4()
     op = SimpleNamespace(project_id=proj_id)
     test_exec = SimpleNamespace(
         agent_definition=SimpleNamespace(observability_provider=op),
-        run_test=SimpleNamespace(organization_id=org_id),
+        run_test=SimpleNamespace(organization_id=org_id, workspace_id=ws_id),
     )
 
     retell_call = SimpleNamespace(
@@ -181,24 +186,33 @@ def test_retell_and_bland_rehost_forward_provider_call_id():
         test_execution=test_exec,
     )
 
+    emitted = []
     with (
         patch(
             "simulate.models.test_execution.CallExecution.objects.select_related"
         ) as mock_sr,
         patch(
             "simulate.temporal.utils.async_storage.convert_audio_url_to_s3_async_with_size",
-            new=AsyncMock(return_value=("https://s3.test/rec2.mp3", 0)),
+            new=AsyncMock(return_value=("https://s3.test/rec2.mp3", 4096)),
         ) as mock_conv,
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
     ):
         mock_sr.return_value.aget = AsyncMock(return_value=retell_call)
         asyncio.run(
             RetellService(api_key="k").extract_and_persist_recordings(str(exec_id))
         )
         assert mock_conv.call_args.kwargs["provider_call_id"] == "retell_call_2"
+        assert len(emitted) == 1
+        assert emitted[0].amount == 4096
+        assert emitted[0].properties["workspace_id"] == str(ws_id)
 
+        emitted.clear()
         mock_conv.reset_mock()
         mock_sr.return_value.aget = AsyncMock(return_value=bland_call)
         asyncio.run(
             BlandService(api_key="k").extract_and_persist_recordings(str(exec_id))
         )
         assert mock_conv.call_args.kwargs["provider_call_id"] == "bland_call_2"
+        assert len(emitted) == 1
+        assert emitted[0].amount == 4096
+        assert emitted[0].properties["workspace_id"] == str(ws_id)

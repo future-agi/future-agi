@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "returngo"
-version: "1.0.0"
+version: "1.0.1"
 name: "ReturnGO"
 description: "AI-powered ecommerce returns and exchanges portal automating RMAs, store credit, and rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.returngo.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.returngo.ai/"

@@ -44,8 +44,12 @@ export default function ResponseTransform({ http, onChange }) {
           onClick={() => setOpen((v) => !v)}
           startIcon={
             <Iconify
-              icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
-              width={14}
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={13}
             />
           }
           data-testid="http-transform-toggle"

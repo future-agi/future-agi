@@ -22,9 +22,15 @@ from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
     DEFAULT_API_PATH_PREFIX,
     MASKED_PLACEHOLDER,
+    holds_saved_credentials,
     normalized_api_path_prefix,
 )
-from agentcc.services.config_push import _assemble_providers
+from agentcc.services.config_push import (
+    _assemble_providers,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
+)
+from agentcc.services.provider_key_hint import public_key_hint, strip_key_hint
 from integrations.services.credentials import CredentialManager
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -200,11 +206,17 @@ def dns(provider_dns):
 
 
 @pytest.fixture(autouse=True)
-def gateway():
+def gateway(organization):
     """The gateway client config_push sends to, recording every push."""
     client = MagicMock()
-    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
-        yield client
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=client
+        ):
+            yield client
+    finally:
+        clear_last_bulk_sync()
 
 
 @pytest.fixture(autouse=True)
@@ -382,7 +394,8 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
 
     response, entry = _config_entry(auth_client, seed["provider_name"])
 
-    assert entry == {
+    has_api_key = holds_saved_credentials(cred)
+    expected = {
         "id": str(cred.id),
         "name": seed["provider_name"],
         "display_name": seed["provider_name"],
@@ -394,7 +407,11 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
         "default_timeout": 60,
         "max_concurrent": 100,
         "conn_pool_size": 100,
+        "has_api_key": has_api_key,
     }
+    if has_api_key:
+        expected["key_hint"] = public_key_hint(cred)
+    assert entry == expected
     body = response.content.decode()
     for secret in seed["secrets"]:
         assert secret not in body
@@ -422,6 +439,27 @@ def test_gateway_config_read_gives_no_weight(auth_client, organization, extra_co
     _, entry = _config_entry(auth_client, ROWS["no_stored_prefix"]["provider_name"])
 
     assert "weight" not in entry
+
+
+def test_generated_gateway_config_provider_contract_omits_weight():
+    import re
+    from pathlib import Path
+
+    schemas_path = (
+        Path(__file__).resolve().parents[3]
+        / "frontend"
+        / "src"
+        / "generated"
+        / "api-contracts"
+        / "api.schemas.ts"
+    )
+    schemas_text = schemas_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"export interface GatewayConfigProviderApi \{([^}]*)\}",
+        schemas_text,
+    )
+    assert match is not None, "GatewayConfigProviderApi interface not found"
+    assert re.search(r"^\s*weight\??\s*:", match.group(1), re.MULTILINE) is None
 
 
 # ----------------------------------------------------------------------------
@@ -655,7 +693,7 @@ def test_new_credentials_drop_the_old_secrets_the_push_reads(
     assert response.status_code == 200, response.json()
     saved = _saved(cred)
     assert saved["credentials"] == {"api_key": NEW_KEY}
-    assert saved["extra_config"] == {"weight": 2}
+    assert strip_key_hint(saved["extra_config"]) == {"weight": 2}
     pushed = _pushed(gateway, organization, name)
     assert pushed["api_key"] == NEW_KEY
     assert "aws_access_key_id" not in pushed

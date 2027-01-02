@@ -6,6 +6,7 @@ import { useFieldArray } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const CustomConfigurationField = ({
   control,
@@ -24,8 +25,8 @@ const CustomConfigurationField = ({
         <Typography
           sx={{
             fontWeight: 600,
-            fontSize: "12px",
-            lineHeight: "18px",
+            fontSize: "11px",
+            lineHeight: "16px",
           }}
         >
           Add Custom Configuration
@@ -62,6 +63,7 @@ const CustomConfigurationField = ({
             />
             <FormTextFieldV2
               {...comonAttribute}
+              {...replayBlockProps(comonAttribute?.className)}
               control={control}
               fieldName={`${fieldName}.${index}.value`}
               label="Custom Value"

@@ -44,27 +44,21 @@ func responseDropsLogger(t *testing.T) (*logging.Plugin, func(string)) {
 	}))
 	t.Cleanup(hook.Close)
 	logs := logging.New(config.RequestLoggingConfig{Enabled: true}, nil)
-	flusher := logging.NewLogFlusher(hook.URL, "", time.Hour, 1)
+	flusher := logging.NewLogFlusher(hook.URL, "", time.Hour, 100)
 	logs.SetFlusher(flusher)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		flusher.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-		logs.Close()
-	})
+	t.Cleanup(logs.Close)
 	return logs, func(want string) {
 		t.Helper()
+		// Flush synchronously so webhook delivery does not race a fixed timer on a busy runner.
+		if !flusher.Flush() {
+			t.Fatal("request log flush failed")
+		}
 		select {
 		case row := <-rows:
 			if got := row["translation_drops"]; got != want {
 				t.Errorf("request log translation_drops = %q, want %q", got, want)
 			}
-		case <-time.After(5 * time.Second):
+		default:
 			t.Fatal("request log not delivered")
 		}
 	}
@@ -112,7 +106,7 @@ func captureResponsesWarning(t *testing.T) func(string) {
 				}
 				return true
 			})
-		case <-time.After(5 * time.Second):
+		case <-time.After(20 * time.Second):
 			t.Fatal("provider drop warning absent")
 		}
 	}

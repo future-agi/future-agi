@@ -1,22 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
+import axiosInstance, { endpoints } from "src/utils/axios";
 import * as generatedApi from "src/generated/api-contracts/api";
-const experimentRunRead = (...args) => {
-  if (typeof generatedApi.experimentRunRead !== "function") {
-    throw new Error("Endpoint experimentRunRead is not available in this backend contract.");
+
+const hasExperimentRunRead = () =>
+  typeof generatedApi.experimentRunRead === "function";
+
+const experimentRunTracesList = (runId, params, options) => {
+  if (typeof generatedApi.experimentRunTracesList === "function") {
+    return generatedApi.experimentRunTracesList(runId, params, options);
   }
-  return generatedApi.experimentRunRead(...args);
-};
-const experimentRunTracesList = (...args) => {
-  if (typeof generatedApi.experimentRunTracesList !== "function") {
-    throw new Error("Endpoint experimentRunTracesList is not available in this backend contract.");
-  }
-  return generatedApi.experimentRunTracesList(...args);
+  return axiosInstance.get(endpoints.develop.experimentRuns.traces(runId), {
+    ...options,
+    params,
+  });
 };
 
-// One experiment run (SRV-3) and its traces, joined by run id:
-// GET /model-hub/experiment-runs/{run_id}/ and .../traces/. An SDK run's
-// traces are stored in an Observe project, so the run page finds them by the
-// run id the SDK writes on every span, never by project or project version.
+// One experiment run's traces, joined by run id:
+// GET /model-hub/experiment-runs/{run_id}/traces/. An SDK run's traces are
+// stored in an Observe project, so the run page finds them by the run id the
+// SDK writes on every span, never by project or project version. Optional run
+// header metadata is requested only when generatedApi.experimentRunRead is
+// provided by the backend contract.
 
 export const experimentRunTraceKeys = {
   run: (runId) => ["experiment-run", runId],
@@ -27,18 +31,28 @@ export const experimentRunTraceKeys = {
     limit,
     offset,
   ],
+  items: (runId, limit, offset) => [
+    "experiment-run",
+    runId,
+    "items",
+    limit,
+    offset,
+  ],
 };
 
 const resultOf = (response) => response?.data?.result ?? null;
 
-export const useExperimentRunHeader = (runId, options = {}) =>
-  useQuery({
+export const useExperimentRunHeader = (runId, options = {}) => {
+  const { enabled = true, ...restOptions } = options;
+  const supported = hasExperimentRunRead();
+  return useQuery({
     queryKey: experimentRunTraceKeys.run(runId),
-    queryFn: ({ signal }) => experimentRunRead(runId, { signal }),
+    queryFn: ({ signal }) => generatedApi.experimentRunRead(runId, { signal }),
     select: resultOf,
-    enabled: Boolean(runId),
-    ...options,
+    enabled: supported && Boolean(runId) && Boolean(enabled),
+    ...restOptions,
   });
+};
 
 export const useExperimentRunTraces = (
   runId,
@@ -52,6 +66,20 @@ export const useExperimentRunTraces = (
     select: resultOf,
     enabled: Boolean(runId),
     ...options,
+  });
+
+// The run's recorded answers and scores: GET /model-hub/experiment-runs/{run_id}/items/.
+export const useExperimentRunItems = (runId, { limit = 50, offset = 0 } = {}) =>
+  useQuery({
+    queryKey: experimentRunTraceKeys.items(runId, limit, offset),
+    queryFn: ({ signal }) =>
+      generatedApi.experimentRunItemsList(
+        runId,
+        { limit, offset, max_value_bytes: 4096 },
+        { signal },
+      ),
+    select: resultOf,
+    enabled: Boolean(runId),
   });
 
 // The header's ordinal, label and app_url are nullable (SRV-4): a run made

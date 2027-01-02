@@ -217,7 +217,12 @@ def test_get_user_does_not_misattribute_inviter_after_home_org_changes_to_older_
     member.refresh_from_db()
     assert member.invited_by_id is None
 
-    ctx = ToolContext(user=inviter, organization=org_older, workspace=ws_older)
+    ctx = ToolContext(
+        user=inviter,
+        organization=org_older,
+        workspace=ws_older,
+        support_session=False,
+    )
     result = run_tool("get_user", {"user_id": str(member.id)}, ctx)
     assert not result.is_error, result.content
     assert "**Invited By:** —" in result.content
@@ -454,3 +459,183 @@ def test_dataset_cells_column_config_and_experiment_writes_enforce_workspace_sco
     )
     resp_loc = CellErrorLocalizerView.as_view()(req_loc, cell_id=cell_b.id)
     assert resp_loc.status_code == 404
+
+
+# =====================================================================
+# 6. Error localizer status reads use the same workspace scope as its runs
+# =====================================================================
+
+
+def _make_scoped_user(org, email_prefix, role, level, workspace=None):
+    user = _make_user(org, email_prefix, role)
+    OrganizationMembership.objects.create(
+        user=user, organization=org, role=role, level=level, is_active=True
+    )
+    if workspace is not None:
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=workspace,
+            user=user,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+    return user
+
+
+def _make_localized_cell(org, workspace, text, *, with_task=True, link_dataset=True):
+    """An evaluation cell whose finished localizer result holds ``text``."""
+    from model_hub.models.develop_dataset import (
+        Cell,
+        Column,
+        Dataset,
+        Row,
+        SourceChoices,
+    )
+    from model_hub.models.error_localizer_model import (
+        ErrorLocalizerStatus,
+        ErrorLocalizerTask,
+    )
+
+    dataset = Dataset.objects.create(
+        name=f"DS-{uuid4().hex[:8]}", organization=org, workspace=workspace
+    )
+    column = Column.objects.create(
+        name="Eval",
+        dataset=dataset,
+        data_type="text",
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(uuid4()),
+    )
+    result = {
+        "input_data": {"question": text},
+        "error_analysis": {"question": [{"reason": text}]},
+    }
+    cell = Cell.objects.create(
+        dataset=dataset if link_dataset else None,
+        column=column,
+        row=Row.objects.create(dataset=dataset, order=1),
+        value="Failed",
+        value_infos={} if with_task else result,
+    )
+    if with_task:
+        ErrorLocalizerTask.objects.create(
+            source_id=cell.id,
+            organization=org,
+            workspace=workspace,
+            status=ErrorLocalizerStatus.COMPLETED,
+            **result,
+        )
+    return cell
+
+
+def _get_localizer_status(cell, user, org, workspace):
+    from model_hub.views.separate_evals import CellErrorLocalizerView
+
+    request = APIRequestFactory().get(
+        f"/model-hub/cells/{cell.id}/run-error-localizer/"
+    )
+    force_authenticate(request, user=user)
+    request.organization = org
+    request.workspace = workspace
+    return CellErrorLocalizerView.as_view()(request, cell_id=cell.id)
+
+
+def _assert_localizer_result(response, text):
+    assert response.status_code == 200
+    result = response.data["result"]
+    assert result["status"] == "completed"
+    assert result["input_data"] == {"question": text}
+    assert result["error_analysis"] == {"question": [{"reason": text}]}
+
+
+def _assert_cell_not_found(response, text):
+    assert response.status_code == 404
+    assert response.data["result"] == "Cell not found."
+    assert text not in str(response.data)
+
+
+@pytest.mark.parametrize("with_task", [True, False])
+def test_error_localizer_status_is_limited_to_the_request_workspace(with_task):
+    org = _make_org("LocalizerOrg")
+    ws_a = Workspace.objects.create(name="WS-A", organization=org, is_default=False)
+    ws_b = Workspace.objects.create(name="WS-B", organization=org, is_default=False)
+    member = _make_scoped_user(
+        org, "loc-member", OrganizationRoles.MEMBER, Level.MEMBER, ws_a
+    )
+    cell_a = _make_localized_cell(org, ws_a, "text-ws-a", with_task=with_task)
+    cell_b = _make_localized_cell(org, ws_b, "text-ws-b", with_task=with_task)
+
+    _assert_localizer_result(
+        _get_localizer_status(cell_a, member, org, ws_a), "text-ws-a"
+    )
+    _assert_cell_not_found(
+        _get_localizer_status(cell_b, member, org, ws_a), "text-ws-b"
+    )
+
+
+def test_error_localizer_status_scopes_cells_without_a_dataset_link():
+    org = _make_org("LocalizerOrg")
+    other_org = _make_org("OtherLocalizerOrg")
+    ws_a = Workspace.objects.create(name="WS-A", organization=org, is_default=False)
+    ws_b = Workspace.objects.create(name="WS-B", organization=org, is_default=False)
+    other_ws = Workspace.objects.create(
+        name="WS-Other", organization=other_org, is_default=False
+    )
+    member = _make_scoped_user(
+        org, "loc-member", OrganizationRoles.MEMBER, Level.MEMBER, ws_a
+    )
+    own = _make_localized_cell(org, ws_a, "text-own", link_dataset=False)
+    _assert_localizer_result(_get_localizer_status(own, member, org, ws_a), "text-own")
+
+    for owner_org, owner_ws in ((org, ws_b), (other_org, other_ws)):
+        cell = _make_localized_cell(
+            owner_org, owner_ws, "text-elsewhere", link_dataset=False
+        )
+        _assert_cell_not_found(
+            _get_localizer_status(cell, member, org, ws_a), "text-elsewhere"
+        )
+
+
+def test_error_localizer_status_default_workspace_reads_unassigned_datasets():
+    org = _make_org("LocalizerOrg")
+    default_ws = Workspace.objects.create(
+        name="WS-Default", organization=org, is_default=True
+    )
+    ws_b = Workspace.objects.create(name="WS-B", organization=org, is_default=False)
+    member = _make_scoped_user(
+        org, "loc-member", OrganizationRoles.MEMBER, Level.MEMBER, default_ws
+    )
+    unassigned = _make_localized_cell(org, None, "text-unassigned")
+    cell_b = _make_localized_cell(org, ws_b, "text-ws-b")
+
+    _assert_localizer_result(
+        _get_localizer_status(unassigned, member, org, default_ws), "text-unassigned"
+    )
+    _assert_cell_not_found(
+        _get_localizer_status(cell_b, member, org, default_ws), "text-ws-b"
+    )
+
+
+def test_error_localizer_status_without_a_workspace_is_for_org_admins_only():
+    org = _make_org("LocalizerOrg")
+    other_org = _make_org("OtherLocalizerOrg")
+    ws_a = Workspace.objects.create(name="WS-A", organization=org, is_default=False)
+    other_ws = Workspace.objects.create(
+        name="WS-Other", organization=other_org, is_default=False
+    )
+    admin = _make_scoped_user(org, "loc-admin", OrganizationRoles.ADMIN, Level.ADMIN)
+    member = _make_scoped_user(
+        org, "loc-member", OrganizationRoles.MEMBER, Level.MEMBER, ws_a
+    )
+    cell_a = _make_localized_cell(org, ws_a, "text-ws-a")
+    other_cell = _make_localized_cell(other_org, other_ws, "text-other-org")
+
+    _assert_localizer_result(
+        _get_localizer_status(cell_a, admin, org, None), "text-ws-a"
+    )
+    _assert_cell_not_found(
+        _get_localizer_status(cell_a, member, org, None), "text-ws-a"
+    )
+    _assert_cell_not_found(
+        _get_localizer_status(other_cell, admin, org, None), "text-other-org"
+    )

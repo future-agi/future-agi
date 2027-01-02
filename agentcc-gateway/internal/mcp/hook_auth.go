@@ -45,6 +45,7 @@ func resolvePrincipal(s *Server, cc *CallContext) *Denial {
 	}
 	p := caller.principal
 	p.Scopes = append([]string(nil), p.Scopes...)
+	p.Groups = append([]string(nil), p.Groups...)
 	p.AllowedTools = append([]string(nil), p.AllowedTools...)
 	cc.Principal = p
 	return s.checkTokenScope(cc)

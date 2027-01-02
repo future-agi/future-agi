@@ -20,6 +20,10 @@ const ORG_SETUP = '/accounts/team/users/';
 // frontend/src/utils/axios.js endpoints.errorFeed.list; its `search` param comes
 // from useErrorFeedStore.searchQuery (pages/dashboard/error-feed/store.js).
 const FEED = '/tracer/feed/issues/';
+// components/websocket/use-socket.jsx requestWebSocketUrl: a socket ticket is fetched with
+// the bearer alone and no organization header; the scope it asks for is in its body
+// ({path, query: {organization_id} or {workspace_id}}), so that is what is checked.
+const WS_TICKET = '/accounts/handoff/ws-ticket/';
 // Error Feed is Enterprise-gated in OSS; use e2e-licensed-* accounts here
 // (e2e/stack/backend/settings_e2e.py) so both accounts can open and search
 // Error Feed while ordinary orgs stay locked for SET-E2E-009.
@@ -66,6 +70,8 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
 
   // ---- seed two accounts in two organizations -------------------------------
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+  // Both sign up as licensed customers (lib/licensed-customer.ts): Error Feed, which each opens,
+  // is Enterprise-only.
   const a = await provisionActor(req, 'licensed-auth5a');
   const b = await provisionActor(req, 'licensed-auth5b');
   expect(a.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
@@ -226,8 +232,15 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
     const bInApp = wire.filter(row => row.phase === 'B');
     expect(bInApp.filter(row => row.path === FEED).length).toBeGreaterThan(0);
     expect.soft(orgsOn(bSide), 'organizations on B\'s API requests').toEqual([b.organizationId]);
-    expect.soft([...new Set(bInApp.map(row => row.organization))], 'organization on every in-app request of B')
-      .toEqual([b.organizationId]);
+    expect.soft([...new Set(bInApp.filter(row => row.path !== WS_TICKET).map(row => row.organization))],
+      'organization on every in-app request of B').toEqual([b.organizationId]);
+    const ticketScopes = bSide.filter(row => row.path === WS_TICKET).map(row => {
+      const query = (JSON.parse(row.body || '{}') as { query?: Record<string, string> }).query ?? {};
+      return { organization: query.organization_id ?? null, workspace: query.workspace_id ?? null };
+    });
+    expect.soft(ticketScopes.filter(scope =>
+      ![null, b.organizationId].includes(scope.organization) || ![null, b.workspaceId].includes(scope.workspace)),
+    'socket tickets B asked for outside B\'s organization and workspace').toEqual([]);
     expect.soft([...new Set(bInApp.filter(row => row.path === FEED).map(row => row.search))],
       'search values on B\'s Error Feed list requests').toEqual([null]);
     expect.soft(aValuesIn(JSON.stringify(bSide)), 'A values in B\'s API requests').toEqual([]);

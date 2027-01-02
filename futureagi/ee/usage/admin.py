@@ -9,6 +9,13 @@ from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils import timezone
 
+from .admin_managed_credits import (  # noqa: F401 - registers ManagedCreditAccountAdmin
+    CreditGrantForm,
+    CustomContractInvoiceActionForm,
+    ManagedCreditAccountAdmin,
+    ManagedCreditEntryAdmin,
+    parse_optional_utc_datetime,
+)
 from .models.custom_billing import (
     CREDIT_SCOPE_CHOICES,
     ContractInvoiceStatusChoices,
@@ -16,6 +23,7 @@ from .models.custom_billing import (
     CustomContractInvoice,
     OrganizationBillingContract,
     ScopedCreditGrant,
+    ScopedCreditGrantCadenceChoices,
     ScopedCreditLedgerEntry,
     validate_eligible_categories,
 )
@@ -123,9 +131,11 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         "organization_id",
     )
     search_fields = ("organization__name", "organization__display_name")
-    readonly_fields = ("created_at", "updated_at")
-    actions = ("action_grant_startup_plan",)
-    finance_actions = ("action_grant_startup_plan",)
+    # Nobody can tell later why an amount typed in here is there, and no invoice reads
+    # it. ``action_issue_credit_grant`` is the way to give a credit.
+    readonly_fields = ("wallet_balance", "created_at", "updated_at")
+    actions = ("action_issue_credit_grant", "action_grant_startup_plan")
+    finance_actions = ("action_issue_credit_grant", "action_grant_startup_plan")
 
     def get_actions(self, request):
         actions = super().get_actions(request)
@@ -136,7 +146,73 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         return actions
 
     @admin.action(
-        description="Grant Startup Plan ($1,000/mo Observe+Evals)",
+        description="Issue a credit grant (reason and end date)",
+        permissions=("change",),
+    )
+    def action_issue_credit_grant(self, request, queryset):
+        """Asks for amount, reason and end on a page of its own, then gives the credit."""
+        self._assert_finance_action_permission(request, "action_issue_credit_grant")
+        from .services.staff_credits import CreditNotIssued, issue_credit
+
+        form = CreditGrantForm(request.POST if "issue" in request.POST else None)
+        if not form.is_valid():
+            return TemplateResponse(
+                request,
+                "admin/usage/issue_credit_grant.html",
+                {
+                    **self.admin_site.each_context(request),
+                    "title": "Issue a credit grant",
+                    "opts": self.model._meta,
+                    "form": form,
+                    "subscriptions": queryset.select_related("organization"),
+                    "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME,
+                },
+            )
+        said = form.cleaned_data
+        issued = 0
+        for sub in queryset.select_related("organization"):
+            try:
+                credit = issue_credit(
+                    sub,
+                    amount_usd=said["amount_usd"],
+                    reason=said["reason"],
+                    expires_at=said["expires_at"],
+                    request_id=str(said["request_id"]),
+                    actor=request.user,
+                )
+            except CreditNotIssued as exc:
+                self.message_user(
+                    request, f"{sub.organization.name}: {exc}", level=messages.ERROR
+                )
+                continue
+            if credit.is_new:
+                self.log_change(request, sub, credit.record)
+                issued += 1
+            if credit.is_other:
+                self.message_user(
+                    request,
+                    f"{sub.organization.name}: nothing new was given. This request has "
+                    f"given before: {credit.record}. Open this page anew for another "
+                    f"credit.",
+                    messages.WARNING,
+                )
+                continue
+            self.message_user(
+                request, f"{sub.organization.name}: {credit.record}", messages.SUCCESS
+            )
+        logger.info(
+            "admin_billing_action",
+            action="action_issue_credit_grant",
+            actor_id=str(request.user.pk),
+            amount_usd=str(said["amount_usd"]),
+            expires_at=said["expires_at"].isoformat(),
+            request_id=str(said["request_id"]),
+            count=issued,
+        )
+        return None
+
+    @admin.action(
+        description="Grant Startup Plan (monthly credits)",
         permissions=("change",),
     )
     def action_grant_startup_plan(self, request, queryset):
@@ -144,6 +220,7 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         from .services.scoped_credits import (
             apply_startup_plan_preset,
             scoped_credit_netting_available,
+            startup_credit_label,
         )
 
         if not scoped_credit_netting_available():
@@ -155,11 +232,13 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
             return
 
         enrolled = 0
+        organizations = []
         paid_sub_orgs: list[str] = []
         for sub in queryset.select_related("organization"):
             res = apply_startup_plan_preset(sub.organization, actor=request.user)
             if res.get("applied", True):
                 enrolled += 1
+                organizations.append(sub.organization)
             else:
                 paid_sub_orgs.append(
                     f"{sub.organization.name} ({res.get('active_stripe_subscription_id', '')})"
@@ -174,9 +253,10 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         )
         self.message_user(
             request,
-            f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).",
+            f"Granted Startup Plan ({startup_credit_label()}) to {enrolled} organization(s).",
             level=messages.SUCCESS,
         )
+        _say_what_does_not_count(self, request, organizations)
         if paid_sub_orgs:
             self.message_user(
                 request,
@@ -248,6 +328,15 @@ class APICallTypeAdmin(admin.ModelAdmin):
     list_display = ("name", "description", "id")
     search_fields = ("name", "description", "id")
     readonly_fields = ("created_at", "updated_at")
+
+    # Deleting an API call type cascades into usage history rows.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(Pricing)
@@ -451,6 +540,15 @@ class APICallLogAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "created_at"
 
+    # Usage log rows are historical billing records and cannot be deleted via admin.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
 
 # ── NEW BILLING MODELS (Phase 1-6a) ────────────────────────────────────────
 
@@ -500,8 +598,8 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
 RETENTION_FEATURE_PREFIX = "retention_"
 RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
 RETENTION_UNENFORCED_MESSAGE = (
-    "Retention windows are not enforced in this build: automatic retention "
-    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "Plan retention windows and trace retention are not enforced in this build: "
+    "they need the private ee.cloud package (ee-billing-v2 mounted at "
     "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
     "delete any data."
 )
@@ -514,6 +612,11 @@ def retention_enforcement_available() -> bool:
     return has_ee(RETENTION_ENFORCEMENT_MODULE)
 
 
+# Rows that are notes of the billing service and no right of anybody: the steps of a plan
+# move, with a customer's "no" and what was charged, and what was asked of Stripe.
+BILLING_NOTE_PREFIXES = ("plan_move:", "new_products_item:")
+
+
 class PlanEntitlementAdminForm(forms.ModelForm):
     class Meta:
         model = PlanEntitlement
@@ -522,10 +625,35 @@ class PlanEntitlementAdminForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean() or self.cleaned_data
         feature = (cleaned.get("feature") or "").strip()
+        if feature.startswith(BILLING_NOTE_PREFIXES):
+            raise forms.ValidationError("This is a note of the billing service.")
         if (
             feature.startswith(RETENTION_FEATURE_PREFIX)
             and not retention_enforcement_available()
         ):
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
+class OrganizationRetentionPolicyAdminForm(forms.ModelForm):
+    """Refuse retention policy saves in admin when the cloud deletion worker is absent."""
+
+    class Meta:
+        model = OrganizationRetentionPolicy
+        fields = "__all__"
+        help_texts = {
+            "retention_days": (
+                "On Cloud, days for gateway logs that are shorter than the plan or the "
+                "contract delete nothing: the row is there for the log storage mode. "
+                "To shorten the time of gateway logs, set retention_days.gateway_logs "
+                "in the contract's extra limits, or, without a contract, add a plan "
+                "entitlement retention_gateway_logs_days (plan: custom)."
+            )
+        }
+
+    def clean(self):
+        cleaned = super().clean() or self.cleaned_data
+        if not retention_enforcement_available():
             raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
         return cleaned
 
@@ -578,6 +706,16 @@ class PlanEntitlementAdmin(admin.ModelAdmin):
             },
         ),
     )
+
+    def get_queryset(self, request):
+        # This one is no override: it says whether the organization was there before
+        # Pricing V2. Without it a new one would be taken for one of those.
+        rows = (
+            super().get_queryset(request).exclude(feature="existed_before_pricing_v2")
+        )
+        for prefix in BILLING_NOTE_PREFIXES:
+            rows = rows.exclude(feature__startswith=prefix)
+        return rows
 
     @admin.display(description="Type", ordering="organization")
     def entitlement_type(self, obj):
@@ -636,17 +774,40 @@ class PlanPricingAdmin(admin.ModelAdmin):
 
 @admin.register(CreditBalance)
 class CreditBalanceAdmin(admin.ModelAdmin):
+    """LEGACY (Pre-Pricing V2 only): Pricing V2 organizations use
+    ManagedCreditAccount (wallet) and ScopedCreditGrant instead of CreditBalance.
+    """
+
+    legacy_notice = (
+        "LEGACY (Pre-Pricing V2 only): Pricing V2 ignores CreditBalance. "
+        "Use Managed Credit Accounts (wallet commit/promo/topup) or Scoped Credit Grants."
+    )
     list_display = (
         "organization",
         "credit_type",
         "original_amount",
         "remaining_amount",
         "expires_at",
+        "legacy_status_label",
         "created_at",
     )
     list_filter = ("credit_type", "organization")
     search_fields = ("organization__name", "description")
     readonly_fields = ("created_at", "updated_at")
+
+    @admin.display(description="Billing System")
+    def legacy_status_label(self, obj):
+        return "LEGACY (Pre-V2 Only)"
+
+    def changelist_view(self, request, extra_context=None):
+        self.message_user(request, self.legacy_notice, level=messages.WARNING)
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        self.message_user(request, self.legacy_notice, level=messages.WARNING)
+        return super().change_view(
+            request, object_id, form_url=form_url, extra_context=extra_context
+        )
 
 
 @admin.register(UsageSummary)
@@ -715,6 +876,39 @@ class InvoiceLineItemAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
+def _settle_budget_pauses(model_admin, request, changed) -> None:
+    """End each pause that no limit holds any more, once the change is stored.
+
+    ``changed`` maps ``(organization id, scope)`` to whether a limit was changed
+    or removed there, and not only a notice. Nothing pauses without ``ee.cloud``.
+    """
+    from django.db import transaction
+
+    try:
+        from ee.cloud.billing.budget_enforcement import settle_budget_flags
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return
+
+    def settle():
+        for (org_id, scope), limit_changed in changed.items():
+            try:
+                settle_budget_flags(org_id, scope, limit_changed=limit_changed)
+            except Exception:
+                logger.exception("budget_flags_settle_failed", org_id=org_id)
+                model_admin.message_user(
+                    request,
+                    f"The change is saved, but a pause of {scope} for organization "
+                    f"{org_id} may still be on. Save a budget of that kind to end it.",
+                    level=messages.ERROR,
+                )
+
+    transaction.on_commit(settle)
+
+
 @admin.register(UsageBudget)
 class UsageBudgetAdmin(admin.ModelAdmin):
     list_display = (
@@ -734,6 +928,17 @@ class UsageBudgetAdmin(admin.ModelAdmin):
         "last_triggered_at",
         "last_triggered_period",
     )
+
+    def delete_queryset(self, request, queryset):
+        # The rows go for good, so the regular check finds nothing to start from.
+        removed: dict[tuple[str, str], bool] = {}
+        for org_id, scope, action in queryset.values_list(
+            "organization_id", "scope", "action"
+        ):
+            key = (str(org_id), scope)
+            removed[key] = removed.get(key, False) or action == "pause"
+        super().delete_queryset(request, queryset)
+        _settle_budget_pauses(self, request, removed)
 
 
 @admin.register(StripeProductMap)
@@ -763,12 +968,22 @@ class ScopedCreditGrantAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "grant_cadence" in self.fields:
+            self.fields["grant_cadence"].required = False
+            if not self.initial.get("grant_cadence"):
+                self.initial["grant_cadence"] = ScopedCreditGrantCadenceChoices.MONTHLY
         if self.instance and self.instance.pk:
             self.initial["eligible_categories"] = list(
                 self.instance.eligible_categories or []
             )
         elif not self.is_bound and not self.initial.get("eligible_categories"):
             self.initial["eligible_categories"] = ["observe", "evaluate"]
+
+    def clean_grant_cadence(self):
+        return (
+            self.cleaned_data.get("grant_cadence")
+            or ScopedCreditGrantCadenceChoices.MONTHLY
+        )
 
     def clean_eligible_categories(self):
         return validate_eligible_categories(
@@ -783,7 +998,12 @@ class ScopedCreditGrantInline(admin.StackedInline):
     fields = (
         "name",
         "eligible_categories",
-        ("monthly_amount_usd", "remaining_balance_usd", "rollover_unused"),
+        (
+            "grant_cadence",
+            "monthly_amount_usd",
+            "remaining_balance_usd",
+            "rollover_unused",
+        ),
         ("total_months", "months_granted", "active"),
         ("starts_at", "expires_at", "next_refill_at", "last_refilled_at"),
     )
@@ -801,7 +1021,7 @@ class CustomContractInvoiceInline(admin.TabularInline):
         "payment_rail",
         "status",
         "due_date",
-        "mercury_transfer_reference",
+        "bank_transfer_reference",
         "stripe_invoice_id",
         "paid_at",
     )
@@ -926,6 +1146,58 @@ def _bulk_update_contracts_status(
     return updated
 
 
+COUNT_CONTRACT = "This contract is right: count it and invoice it from now on"
+TAKE_BACK_CONTRACT = "Do not count this contract yet (while nothing was invoiced)"
+# Saving one of these reads like a decision about the contract. It is none.
+_BILLING_FIELDS = frozenset(
+    {
+        "plan_key",
+        "billing_cadence",
+        "billing_cycle_months",
+        "contract_price_usd",
+        "contract_start_date",
+        "contract_end_date",
+        "next_invoice_date",
+    }
+)
+
+
+def _contracts_from_before():
+    """The part of the Cloud billing package that knows which contracts from before
+    Pricing V2 count; None where it is not installed."""
+    try:
+        from ee.cloud.billing import existing_companies
+    except ImportError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return None
+    return existing_companies if hasattr(existing_companies, "count_contract") else None
+
+
+def _say_what_does_not_count(model_admin, request, organizations) -> None:
+    """After staff has saved something about contracts from before Pricing V2 that
+    nobody has said to count."""
+    companies = _contracts_from_before()
+    if companies is None:
+        return
+    waiting = [
+        str(organization.name)
+        for organization in organizations
+        if companies.contract_is_undecided(str(organization.pk))
+    ]
+    if waiting:
+        model_admin.message_user(
+            request,
+            f"Saved, but this contract does not count yet: {', '.join(waiting)}. It was "
+            "there before Pricing V2, so it changes nothing for the organization and is "
+            "not invoiced. When it is right, select it in the list of contracts and "
+            f"choose “{COUNT_CONTRACT}”.",
+            level=messages.WARNING,
+        )
+
+
 @admin.register(OrganizationBillingContract)
 class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
@@ -936,6 +1208,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         "contract_price_usd",
         "payment_rail",
         "status",
+        "counts_for_billing",
         "active_scoped_credits_usd",
         "next_invoice_date",
     )
@@ -952,19 +1225,29 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         "plan_display_name",
         "stripe_subscription_id",
     )
-    readonly_fields = ("status", "created_at", "updated_at", "updated_by")
+    readonly_fields = (
+        "status",
+        "counts_for_billing",
+        "created_at",
+        "updated_at",
+        "updated_by",
+    )
     inlines = (ScopedCreditGrantInline, CustomContractInvoiceInline)
     actions = (
         "action_apply_startup_preset",
         "action_refill_scoped_credits",
         "action_pause_contracts",
         "action_activate_contracts",
+        "action_count_contracts",
+        "action_take_back_contracts",
     )
     finance_actions = (
         "action_apply_startup_preset",
         "action_refill_scoped_credits",
         "action_pause_contracts",
         "action_activate_contracts",
+        "action_count_contracts",
+        "action_take_back_contracts",
     )
 
     fieldsets = (
@@ -976,6 +1259,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
                     "plan_key",
                     "plan_display_name",
                     "status",
+                    "counts_for_billing",
                 )
             },
         ),
@@ -993,14 +1277,15 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             },
         ),
         (
-            "Payment Rail (Stripe / Mercury Bank Transfer)",
+            "Payment Rail (Stripe / Bank Transfer)",
             {
                 "fields": (
                     "payment_rail",
                     "stripe_customer_id",
                     "stripe_subscription_id",
-                    "mercury_account_note",
+                    "bank_account_note",
                     "wire_instructions",
+                    "included_wallet_commit_usd",
                 )
             },
         ),
@@ -1034,6 +1319,17 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         ),
     )
 
+    @admin.display(description="Counts for billing")
+    def counts_for_billing(self, obj):
+        companies = _contracts_from_before()
+        if companies is None or obj is None or not obj.organization_id:
+            return "-"
+        org_id = str(obj.organization_id)
+        if companies.contract_is_undecided(org_id):
+            return "Not yet: it was there before Pricing V2"
+        since = companies.contract_counts_since(org_id)
+        return f"Yes, since {since:%d %b %Y}" if since else "Yes"
+
     @admin.display(description="Active Scoped Credits ($)")
     def active_scoped_credits_usd(self, obj):
         now = timezone.now()
@@ -1062,6 +1358,19 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             if existing_status is not None:
                 obj.status = existing_status
         super().save_model(request, obj, form, change)
+        if change and _BILLING_FIELDS & set(getattr(form, "changed_data", ())):
+            _say_what_does_not_count(self, request, [obj.organization])
+        if change and "hard_spend_cap_usd" in getattr(form, "changed_data", ()):
+            _settle_budget_pauses(
+                self, request, {(str(obj.organization_id), "total_spend"): True}
+            )
+
+    def delete_queryset(self, request, queryset):
+        org_ids = list(queryset.values_list("organization_id", flat=True))
+        super().delete_queryset(request, queryset)
+        _settle_budget_pauses(
+            self, request, {(str(org_id), "total_spend"): True for org_id in org_ids}
+        )
 
     def save_formset(self, request, form, formset, change):
         from django.db import transaction
@@ -1125,10 +1434,13 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
 
         if not scoped_credit_netting_available():
             actions.pop("action_apply_startup_preset", None)
+        if _contracts_from_before() is None:
+            actions.pop("action_count_contracts", None)
+            actions.pop("action_take_back_contracts", None)
         return actions
 
     @admin.action(
-        description="Apply Startup Plan ($1,000/mo · Observe + Evals · 12 mo)",
+        description="Apply Startup Plan (monthly credits)",
         permissions=("change",),
     )
     def action_apply_startup_preset(self, request, queryset):
@@ -1136,6 +1448,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         from .services.scoped_credits import (
             apply_startup_plan_preset,
             scoped_credit_netting_available,
+            startup_credit_label,
         )
 
         if not scoped_credit_netting_available():
@@ -1168,8 +1481,11 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         )
         self.message_user(
             request,
-            f"Applied Startup Plan preset ($1,000/mo Observe + Evaluate · 12 mo) to {count} contract(s).",
+            f"Applied Startup Plan preset ({startup_credit_label()}) to {count} contract(s).",
             level=messages.SUCCESS,
+        )
+        _say_what_does_not_count(
+            self, request, [contract.organization for contract in updated_contracts]
         )
         if skipped_paid:
             self.message_user(
@@ -1259,6 +1575,77 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             f"Activated {updated} billing contract(s).",
             level=messages.SUCCESS,
         )
+        _say_what_does_not_count(
+            self,
+            request,
+            [
+                contract.organization
+                for contract in queryset.select_related("organization")
+            ],
+        )
+
+    @admin.action(description=COUNT_CONTRACT, permissions=("change",))
+    def action_count_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_count_contracts")
+        companies = _contracts_from_before()
+        counted, before, with_fee = [], [], []
+        for contract in queryset.select_related("organization"):
+            org_id, name = str(contract.organization_id), contract.organization.name
+            if not companies.count_contract(org_id, by=str(request.user.pk)):
+                before.append(name)
+                continue
+            self.log_change(request, contract, "It counts and is invoiced from now on.")
+            counted.append(name)
+            if OrganizationSubscription.objects.filter(
+                organization_id=org_id,
+                deleted=False,
+                plan__in=("boost", "scale", "enterprise"),
+            ).exists():
+                with_fee.append(name)
+        if counted:
+            self.message_user(
+                request,
+                f"Counts and is invoiced from now on: {', '.join(counted)}. As long as "
+                "nothing was invoiced you can take it back.",
+                level=messages.SUCCESS,
+            )
+        if with_fee:
+            self.message_user(
+                request,
+                f"Still on an older plan with a monthly price: {', '.join(with_fee)}. The "
+                "monthly invoice of that plan goes on, and the contract is not invoiced "
+                "beside it. Move the organization off that plan first.",
+                level=messages.WARNING,
+            )
+        if before:
+            self.message_user(
+                request,
+                f"Nothing to do, the contract counts already: {', '.join(before)}.",
+                level=messages.INFO,
+            )
+
+    @admin.action(description=TAKE_BACK_CONTRACT, permissions=("change",))
+    def action_take_back_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_take_back_contracts")
+        companies = _contracts_from_before()
+        for contract in queryset.select_related("organization"):
+            why_not = companies.take_back_contract(
+                str(contract.organization_id), by=str(request.user.pk)
+            )
+            if why_not:
+                self.message_user(
+                    request,
+                    f"{contract.organization.name} stays as it is. {why_not}",
+                    level=messages.ERROR,
+                )
+                continue
+            self.log_change(request, contract, "Taken back: it does not count yet.")
+            self.message_user(
+                request,
+                f"{contract.organization.name}: the contract does not count any more, as "
+                "before the update.",
+                level=messages.SUCCESS,
+            )
 
 
 @admin.register(ScopedCreditGrant)
@@ -1268,6 +1655,7 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
         "organization",
         "name",
         "eligible_categories_display",
+        "grant_cadence",
         "monthly_amount_usd",
         "remaining_balance_usd",
         "rollover_unused",
@@ -1276,7 +1664,7 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
         "active",
         "next_refill_at",
     )
-    list_filter = ("active", "rollover_unused")
+    list_filter = ("active", "grant_cadence", "rollover_unused")
     search_fields = ("organization__name", "name")
     readonly_fields = (
         "months_granted",
@@ -1356,6 +1744,7 @@ class ScopedCreditGrantAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
 
 @admin.register(CustomContractInvoice)
 class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
+    action_form = CustomContractInvoiceActionForm
     list_display = (
         "invoice_number",
         "organization",
@@ -1365,7 +1754,7 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
         "payment_rail",
         "status",
         "po_number",
-        "mercury_transfer_reference",
+        "bank_transfer_reference",
         "due_date",
         "paid_at",
     )
@@ -1373,13 +1762,30 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
     search_fields = (
         "invoice_number",
         "po_number",
-        "mercury_transfer_reference",
+        "bank_transfer_reference",
         "stripe_invoice_id",
         "organization__name",
     )
-    readonly_fields = ("status", "paid_at", "recorded_by", "created_at", "updated_at")
-    actions = ("action_mark_paid_and_activate",)
-    finance_actions = ("action_mark_paid_and_activate",)
+    readonly_fields = (
+        "status",
+        "paid_at",
+        "recorded_by",
+        "audit_log",
+        "created_at",
+        "updated_at",
+    )
+    actions = (
+        "action_mark_sent_pending_transfer",
+        "action_mark_paid_and_activate",
+        "action_revert_to_unpaid",
+        "action_void_invoice",
+    )
+    finance_actions = (
+        "action_mark_sent_pending_transfer",
+        "action_mark_paid_and_activate",
+        "action_revert_to_unpaid",
+        "action_void_invoice",
+    )
 
     def save_model(self, request, obj, form, change):
         if obj.contract_id and not obj.organization_id:
@@ -1400,20 +1806,111 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
         super().save_model(request, obj, form, change)
 
     @admin.action(
-        description="Mark Mercury Bank Transfer / Invoice Paid & Activate",
+        description="Mark Sent / Pending Bank Transfer & Send Wire Instructions Email",
+        permissions=("change",),
+    )
+    def action_mark_sent_pending_transfer(self, request, queryset):
+        self._assert_finance_action_permission(
+            request, "action_mark_sent_pending_transfer"
+        )
+        from .services.scoped_credits import mark_contract_invoice_sent
+
+        note = str(request.POST.get("action_note") or "").strip()
+        transitioned = 0
+        emailed = 0
+        skipped = 0
+        for inv in queryset.select_related("contract", "organization"):
+            try:
+                res = mark_contract_invoice_sent(
+                    inv, note=note, actor=request.user, send_email=True
+                )
+                transitioned += 1
+                if res.get("notification_sent"):
+                    emailed += 1
+            except ValueError as exc:
+                skipped += 1
+                self.message_user(
+                    request,
+                    f"{inv.invoice_number}: skipped — {exc}",
+                    level=messages.WARNING,
+                )
+        logger.info(
+            "admin_billing_action",
+            action="action_mark_sent_pending_transfer",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=transitioned,
+            emailed=emailed,
+            skipped=skipped,
+        )
+        if transitioned:
+            self.message_user(
+                request,
+                f"Moved {transitioned} draft invoice(s) to Pending Bank Transfer / Sent ({emailed} email(s) sent; {skipped} skipped).",
+                level=messages.SUCCESS,
+            )
+
+    @admin.action(
+        description="Mark Bank Transfer / Invoice Paid & Activate",
         permissions=("change",),
     )
     def action_mark_paid_and_activate(self, request, queryset):
         self._assert_finance_action_permission(request, "action_mark_paid_and_activate")
         from .services.scoped_credits import mark_contract_invoice_paid
 
+        raw_paid_at = str(request.POST.get("paid_at") or "").strip()
+        transfer_ref = str(
+            request.POST.get("transfer_reference")
+            or request.POST.get("bank_transfer_reference")
+            or ""
+        ).strip()
+        payment_note = str(
+            request.POST.get("action_note") or request.POST.get("payment_note") or ""
+        ).strip()
+        try:
+            custom_paid_at = parse_optional_utc_datetime(
+                raw_paid_at, field_name="paid_at"
+            )
+        except ValueError as exc:
+            self.message_user(request, str(exc), level=messages.ERROR)
+            return
+
         marked = 0
+        skipped = 0
         activated_contracts = []
         for inv in queryset.select_related("contract", "organization"):
-            mark_contract_invoice_paid(inv, actor=request.user)
-            if inv.contract is not None:
-                activated_contracts.append(inv.contract)
-            marked += 1
+            try:
+                res = mark_contract_invoice_paid(
+                    inv,
+                    transfer_reference=transfer_ref,
+                    paid_at=custom_paid_at,
+                    payment_note=payment_note,
+                    actor=request.user,
+                )
+                aside = Decimal(res.get("scoped_credits_still_put_aside_usd") or 0)
+                if aside > 0:
+                    self.message_user(
+                        request,
+                        f"{inv.invoice_number}: ${aside} of scoped credit from an earlier invoice stays put aside. "
+                        "If this invoice replaces that one, give it the same period start and mark it paid again.",
+                        level=messages.WARNING,
+                    )
+                if res.get("contract_activated") and res.get("contract") is not None:
+                    activated_contracts.append(res["contract"])
+                elif res.get("activation_blocked_reason"):
+                    self.message_user(
+                        request,
+                        f"{inv.invoice_number}: marked Paid, but parent contract was NOT reactivated ({res['activation_blocked_reason']}).",
+                        level=messages.WARNING,
+                    )
+                marked += 1
+            except ValueError as exc:
+                skipped += 1
+                self.message_user(
+                    request,
+                    f"{inv.invoice_number}: refused — {exc}",
+                    level=messages.ERROR,
+                )
         _sync_contract_entitlements_bulk(activated_contracts)
         logger.info(
             "admin_billing_action",
@@ -1421,12 +1918,120 @@ class CustomContractInvoiceAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin
             actor_id=str(getattr(request.user, "pk", "")),
             actor_email=getattr(request.user, "email", ""),
             count=marked,
+            skipped=skipped,
+            custom_paid_at=custom_paid_at.isoformat() if custom_paid_at else None,
+            has_transfer_reference=bool(transfer_ref),
         )
-        self.message_user(
-            request,
-            f"Marked {marked} invoice(s) Paid, activated parent contract(s), and triggered due scoped-credit refills.",
-            level=messages.SUCCESS,
+        if marked:
+            self.message_user(
+                request,
+                f"Marked {marked} invoice(s) Paid, activated {len(activated_contracts)} parent contract(s), and triggered due credits ({skipped} refused).",
+                level=messages.SUCCESS,
+            )
+
+    def _tell_what_was_spent(self, request, inv, res):
+        """Finance settles with the customer what was used before the payment went."""
+        taken = res.get("credits_taken_back") or {}
+        for name, parts in (
+            ("wallet credit", [taken.get("wallet_commit")]),
+            ("scoped credit", taken.get("scoped_credits") or []),
+        ):
+            for part in parts:
+                if part and Decimal(part["shortfall_usd"]) > 0:
+                    self.message_user(
+                        request,
+                        f"{inv.invoice_number}: ${part['taken_back_usd']} of {name} was taken back. "
+                        f"${part['shortfall_usd']} had been spent already; settle it with the customer.",
+                        level=messages.WARNING,
+                    )
+
+    @admin.action(
+        description="Revert Paid Invoice to Unpaid (Pending Transfer / Overdue)",
+        permissions=("change",),
+    )
+    def action_revert_to_unpaid(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_revert_to_unpaid")
+        from .services.scoped_credits import revert_contract_invoice_to_unpaid
+
+        reason = str(request.POST.get("action_note") or "").strip()
+        reverted = 0
+        skipped = 0
+        reverted_contracts = []
+        for inv in queryset.select_related("contract", "organization"):
+            try:
+                res = revert_contract_invoice_to_unpaid(
+                    inv, reason=reason, actor=request.user
+                )
+                if res.get("contract_reverted") and res.get("contract") is not None:
+                    reverted_contracts.append(res["contract"])
+                self._tell_what_was_spent(request, inv, res)
+                reverted += 1
+            except ValueError as exc:
+                skipped += 1
+                self.message_user(
+                    request,
+                    f"{inv.invoice_number}: skipped — {exc}",
+                    level=messages.WARNING,
+                )
+        _sync_contract_entitlements_bulk(reverted_contracts)
+        logger.info(
+            "admin_billing_action",
+            action="action_revert_to_unpaid",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=reverted,
+            contracts_reverted=len(reverted_contracts),
+            skipped=skipped,
+            reason=reason,
         )
+        if reverted:
+            self.message_user(
+                request,
+                f"Reverted {reverted} paid invoice(s) to unpaid and took their unspent credits back ({len(reverted_contracts)} contract(s) moved to pending_payment; {skipped} skipped).",
+                level=messages.SUCCESS,
+            )
+
+    @admin.action(
+        description="Void Unpaid Contract Invoice",
+        permissions=("change",),
+    )
+    def action_void_invoice(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_void_invoice")
+        from .services.scoped_credits import void_contract_invoice
+
+        reason = str(request.POST.get("action_note") or "").strip()
+        voided = 0
+        skipped = 0
+        for inv in queryset.select_related("contract", "organization"):
+            try:
+                res = void_contract_invoice(inv, reason=reason, actor=request.user)
+                self._tell_what_was_spent(request, inv, res)
+                if res.get("voided") or res.get("credits_taken_back"):
+                    voided += 1
+                else:
+                    skipped += 1
+            except ValueError as exc:
+                skipped += 1
+                self.message_user(
+                    request,
+                    f"{inv.invoice_number}: refused — {exc}",
+                    level=messages.ERROR,
+                )
+        logger.info(
+            "admin_billing_action",
+            action="action_void_invoice",
+            actor_id=str(getattr(request.user, "pk", "")),
+            actor_email=getattr(request.user, "email", ""),
+            count=voided,
+            skipped=skipped,
+            reason=reason,
+        )
+        if voided:
+            self.message_user(
+                request,
+                f"Voided {voided} invoice(s) ({skipped} skipped/refused).",
+                level=messages.SUCCESS,
+            )
 
 
 @admin.register(ScopedCreditLedgerEntry)
@@ -1467,12 +2072,6 @@ class ScopedCreditLedgerEntryAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
-
-
-class CustomPricingAdminSite(admin.AdminSite):
-    """Extends the default admin site with custom pricing management page."""
-
-    pass
 
 
 def _build_org_choices(orgs_qs):
@@ -1580,6 +2179,7 @@ admin.AdminSite.get_urls = _patched_get_urls
 
 @admin.register(OrganizationRetentionPolicy)
 class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
+    form = OrganizationRetentionPolicyAdminForm
     list_display = (
         "organization",
         "data_type",
@@ -1589,6 +2189,7 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
         "pending_effective_at",
         "custom_enterprise_override",
         "set_by",
+        "days_saved_at",
         "updated_at",
     )
     list_filter = (
@@ -1597,4 +2198,36 @@ class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
         "custom_enterprise_override",
     )
     search_fields = ("organization__name",)
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = ("days_saved_at", "created_at", "updated_at")
+
+    def save_model(self, request, obj, form, change):
+        # Whoever saves the form means the days in it, also when they are the old ones.
+        obj.days_saved_at = timezone.now()
+        super().save_model(request, obj, form, change)
+
+    def has_add_permission(self, request):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        from ee.usage.services.retention_policy import (
+            _retention_deletion_worker_available,
+        )
+
+        if not _retention_deletion_worker_available():
+            return False
+        return super().has_delete_permission(request, obj=obj)

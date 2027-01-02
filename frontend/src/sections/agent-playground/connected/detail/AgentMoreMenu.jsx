@@ -22,7 +22,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
-import { isTestedByEnvironment } from "../connectedAgentLabels";
+import { isTestedByEnvironment } from "src/sections/common/agents/connectedAgentLabels";
 import { deleteBlockedReason } from "./agentDelete";
 import VoiceCredentialsDialog from "./VoiceCredentialsDialog";
 
@@ -78,7 +78,7 @@ export default function AgentMoreMenu({ agent }) {
         onClick={(e) => setAnchor(e.currentTarget)}
         sx={{ color: "text.secondary" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={20} />
+        <Iconify icon="solar:menu-dots-bold" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -121,7 +121,7 @@ export default function AgentMoreMenu({ agent }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
+              <Iconify icon="solar:trash-bin-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Delete"

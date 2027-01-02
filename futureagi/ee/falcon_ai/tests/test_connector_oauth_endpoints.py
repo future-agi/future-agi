@@ -6,6 +6,7 @@ All servers, clients and codes here are synthetic.
 """
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -38,6 +39,8 @@ def remote(monkeypatch):
     def handler(request):
         state.requests.append(str(request.url))
         url = str(request.url)
+        if request.method == "GET" and request.url.path == "/mcp":
+            return httpx.Response(401)
         if url == AUTH_METADATA_URL:
             return httpx.Response(200, json=state.metadata)
         if url == "https://auth.example.com/register":
@@ -182,7 +185,39 @@ class TestStoredMetadata:
 
         assert url.startswith("https://auth.example.com/authorize?")
         assert AUTH_METADATA_URL in remote.requests
-        assert connector.oauth_server_metadata == remote.metadata
+        assert {
+            k: v
+            for k, v in connector.oauth_server_metadata.items()
+            if k != "_registered_redirect_uri"
+        } == remote.metadata
+
+    def test_first_discovery_keeps_the_client_the_owner_entered(self, remote):
+        connector = _connector(None, oauth_client_id="owner-entered-client")
+
+        url = oauth_client.build_authorization_url(
+            connector, "https://app.example.com/callback/"
+        )
+
+        assert connector.oauth_client_id == "owner-entered-client"
+        assert "client_id=owner-entered-client" in url
+        assert "https://auth.example.com/register" not in remote.requests
+
+    def test_a_moved_authorization_server_registers_a_new_client(self, remote):
+        connector = _connector(
+            _metadata(
+                issuer="https://old-auth.example.com",
+                authorization_endpoint="javascript:alert(document.domain)",
+            ),
+            oauth_client_id="old-server-client",
+        )
+
+        url = oauth_client.build_authorization_url(
+            connector, "https://app.example.com/callback/"
+        )
+
+        assert connector.oauth_client_id == "synthetic-client"
+        assert "client_id=synthetic-client" in url
+        assert "https://auth.example.com/register" in remote.requests
 
     def test_registration_refuses_a_disallowed_endpoint(self, remote):
         with pytest.raises(RuntimeError) as refused:
@@ -197,13 +232,13 @@ class TestStoredMetadata:
 
 @pytest.mark.django_db
 class TestAuthenticateView:
-    def _connector(self, user, workspace):
+    def _connector(self, user, workspace, *, server_url=SERVER_URL, auth_type="oauth"):
         return MCPConnector.objects.create(
             organization=user.organization,
             workspace=workspace,
             name="Synthetic OAuth connector",
-            server_url=SERVER_URL,
-            auth_type="oauth",
+            server_url=server_url,
+            auth_type=auth_type,
             created_by=user,
         )
 
@@ -212,6 +247,32 @@ class TestAuthenticateView:
             f"/falcon-ai/mcp-connectors/{connector.id}/authenticate/",
             {},
             format="json",
+        )
+
+    def test_401_auto_detection_does_not_log_query_key(
+        self, auth_client, user, workspace, remote, monkeypatch
+    ):
+        url = f"{SERVER_URL}?api_key=dummy-query-key"
+        connector = self._connector(user, workspace, server_url=url, auth_type="none")
+        log = Mock()
+        monkeypatch.setattr("ee.falcon_ai.views_connectors.logger", log)
+        monkeypatch.setattr(
+            outbound,
+            "pinned_client",
+            lambda timeout, **kwargs: outbound.client(timeout),
+        )
+        monkeypatch.setattr(
+            "ee.falcon_ai.views_connectors.check_connector_call_address",
+            lambda _url: None,
+        )
+
+        response = self._authenticate(auth_client, connector)
+
+        assert remote.requests[0] == url
+        assert response.status_code == 200
+        assert response.json()["auth_type"] == "oauth"
+        log.info.assert_called_once_with(
+            "oauth_auto_detected", connector=connector.name
         )
 
     def test_https_metadata_returns_the_authorization_url(

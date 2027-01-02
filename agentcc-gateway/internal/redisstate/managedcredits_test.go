@@ -414,3 +414,54 @@ func fieldNames(v map[string]any) []string {
 	sort.Strings(out)
 	return out
 }
+
+// The place of the uncovered call is in the account hash. When Redis loses that,
+// one more such call can start, on both ledgers alike.
+func TestLostAccountForgetsTheUncoveredCall(t *testing.T) {
+	s, rdb, _ := managedTestStore(t)
+	mem := billing.NewMemoryLedger()
+	for name, l := range map[string]struct {
+		billing.Ledger
+		drop func(org string)
+	}{
+		"memory":     {mem, mem.DropAccount},
+		"redisstate": {s, func(org string) { rdb.Del(bg, s.keys(org).acct) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			push := billing.GrantPush{GrantedTotalMicros: 1_000, Version: 1}
+			want := func(id string, status billing.ReserveStatus) {
+				t.Helper()
+				if res, err := l.Reserve(bg, "org-l", id, 10, time.Minute, billing.ReserveNewUncovered); err != nil || res.Status != status {
+					t.Fatalf("%s: %+v, %v; want %s", id, res, err, status)
+				}
+			}
+			l.Grant(bg, "org-l", push)
+			want("first", billing.ReserveOK)
+			push.Version = 2
+			l.Grant(bg, "org-l", push) // a top-up forgets nothing
+			want("second", billing.ReserveOneAtATime)
+			l.drop("org-l")
+			l.Grant(bg, "org-l", push)
+			want("third", billing.ReserveOK)
+			want("fourth", billing.ReserveOneAtATime)
+		})
+	}
+}
+
+// A place that has no end, neither its hold's nor its own, is not taken.
+func TestUncoveredCallWithoutAnEndIsOver(t *testing.T) {
+	s, rdb, _ := managedTestStore(t)
+	s.Grant(bg, "org-n", billing.GrantPush{GrantedTotalMicros: 1_000, Version: 1})
+	want := func(id string, status billing.ReserveStatus) {
+		t.Helper()
+		if res, err := s.Reserve(bg, "org-n", id, 10, time.Minute, billing.ReserveNewUncovered); err != nil || res.Status != status {
+			t.Fatalf("%s: %+v, %v; want %s", id, res, err, status)
+		}
+	}
+	want("first", billing.ReserveOK)
+	k := s.keys("org-n")
+	rdb.HDel(bg, k.acct, "uncovered_until")
+	want("second", billing.ReserveOneAtATime) // its hold has one
+	rdb.ZRem(bg, k.holdexp, "first")
+	want("second", billing.ReserveOK)
+}

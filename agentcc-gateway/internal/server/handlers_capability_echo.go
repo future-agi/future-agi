@@ -80,7 +80,7 @@ func (h *Handlers) readEchoRequest(r *http.Request) (echoRequest, *models.APIErr
 	var in echoRequest
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		return in, models.ErrBadRequest("read_error", "Failed to read request body")
+		return in, bodyReadRefusal(err, "read_error", "Failed to read request body")
 	}
 	if int64(len(body)) > h.maxBodySize {
 		return in, &models.APIError{Status: http.StatusRequestEntityTooLarge, Type: models.ErrTypeInvalidRequest,

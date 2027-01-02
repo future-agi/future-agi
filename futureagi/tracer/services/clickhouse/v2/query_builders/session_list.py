@@ -31,6 +31,7 @@ from tracer.services.clickhouse.query_builders.trace_usage import (
     source_summary_sql,
     usage_coverage_sql,
 )
+from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
@@ -42,6 +43,9 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 # page, whatever the read itself permits. Set this True only together with that
 # probe.
 CURRENT_FACTS_RESOURCE_MARK_SOURCE = False
+
+# Most page sessions one member-span attribute read takes.
+SESSION_ATTRIBUTE_PAGE_LIMIT = 200
 
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
@@ -85,6 +89,11 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         self._current_facts = read
 
     def _current_facts_available(self):
+        """Whether the qualified current-fact relation answers this read.
+
+        No pin serves a page while ``CURRENT_FACTS_RESOURCE_MARK_SOURCE`` is
+        False.
+        """
         if not CURRENT_FACTS_RESOURCE_MARK_SOURCE:
             return False
         read = getattr(self, "_current_facts", None)
@@ -229,6 +238,137 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         # Native discovery already rounds out to complete storage-hour keys.
         return discovery_time_scope
 
+    def build_session_span_attributes_query(
+        self,
+        session_identities: Iterable[tuple[str, str]],
+        attribute_keys: Iterable[str],
+    ) -> tuple[str, dict[str, Any]]:
+        """The latest live member-span value of each requested key per session.
+
+        One row per ``(project_id, session_id, attribute_key)`` that some live
+        member span of a page session carries; the winner is chosen as the
+        trace list chooses it (``requested_attribute_values_sql``). Membership
+        is the page hydration's: candidate member versions of the exact page
+        pairs (survivor aliases included) inside the physical time scope, then
+        the session and time filters on the latest version after the collapse,
+        so a span moved to another session or deleted feeds none. Each row
+        also carries ``member_resource_mark``: whether any live member span of
+        its session has a simulation mark among its resource paths, for the
+        page's recording gate (never served).
+        """
+        from tracer.services.clickhouse.v2.query_builders.trace_list import (
+            requested_attribute_values_sql,
+        )
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
+        identities = tuple(
+            dict.fromkeys(
+                (str(project_id), str(session_id))
+                for project_id, session_id in session_identities
+                if project_id and session_id
+            )
+        )
+        requested_keys = tuple(dict.fromkeys(str(key) for key in attribute_keys if key))
+        if not identities or not requested_keys:
+            return "", {}
+        if len(identities) > SESSION_ATTRIBUTE_PAGE_LIMIT:
+            raise ValueError("session attribute page exceeds bounded limit")
+        allowed_project_ids = (
+            {str(value) for value in self.project_ids}
+            if self.project_ids is not None
+            else {str(self.project_id)}
+        )
+        if any(project_id not in allowed_project_ids for project_id, _ in identities):
+            raise ValueError("session attribute identities escaped request scope")
+
+        session_ids = tuple(dict.fromkeys(session_id for _, session_id in identities))
+        params: dict[str, Any] = {
+            **self.params,
+            "attr_session_identities": list(identities),
+            # A list, so ARRAY JOIN gets an Array for a single key too.
+            "requested_attribute_keys": list(requested_keys),
+        }
+        ts_map_ctes = self._candidate_survivor_map_ctes(params, session_ids)
+        physical_time_scope = self._physical_time_scope_sql()
+        latest_time_scope = self._latest_time_scope_sql(
+            params, param_prefix="build_session_span_attributes_query_latest_time"
+        )
+        member_identities = self._candidate_member_identities_ctes(
+            session_source="attr_session_scope",
+            physical_time_scope=physical_time_scope,
+        )
+        identity_select = self._physical_identity_select_sql()
+        identity_names = self._physical_identity_names_sql()
+        group_by = self._physical_group_by_sql()
+        resolved_session = resolved_id_expr("latest_trace_session_id", "ts_remap")
+        # Version collapse first; session, tombstone and time on the winner.
+        latest_members = f"""
+            SELECT
+                latest_spans.project_id AS project_id,
+                {resolved_session} AS session_id,
+                id,
+                observation_type,
+                service_name,
+                latest_start_time,
+                latest_attributes_extra,
+                latest_attrs_string,
+                latest_attrs_number,
+                latest_attrs_bool,
+                latest_is_deleted,
+                max(latest_resource_mark) OVER (
+                    PARTITION BY latest_spans.project_id, {resolved_session}
+                ) AS session_resource_mark
+            FROM (
+                SELECT
+                    {identity_select},
+                    argMax(tuple(start_time, trace_session_id, attributes_extra,
+                        attrs_string, attrs_number, attrs_bool, is_deleted),
+                        _version) AS latest_span,
+                    latest_span.1 AS latest_start_time,
+                    latest_span.2 AS latest_trace_session_id,
+                    latest_span.3 AS latest_attributes_extra,
+                    latest_span.4 AS latest_attrs_string,
+                    latest_span.5 AS latest_attrs_number,
+                    latest_span.6 AS latest_attrs_bool,
+                    latest_span.7 AS latest_is_deleted,
+                    max({recording_resource_path_sql()}) AS latest_resource_mark
+                FROM {self.TABLE}
+                PREWHERE {self.project_filter_sql()}{self._replay_time_scope_sql(physical_time_scope)}
+                  AND ({group_by}) IN (
+                      SELECT {identity_names} FROM candidate_member_identities
+                  )
+                GROUP BY {group_by}
+            ) AS latest_spans
+            LEFT JOIN ts_survivor_map AS ts_remap
+                ON latest_trace_session_id = ts_remap.any_id
+            WHERE latest_is_deleted = 0{latest_time_scope}
+              AND (latest_spans.project_id, {resolved_session}) IN (
+                  SELECT project_id, session_id FROM member_session_scope
+              )
+        """  # noqa: S608 - fragments built in code; values are bound
+        values = requested_attribute_values_sql(
+            latest_members,
+            group_select=(
+                "toString(project_id) AS project_id, toString(session_id) AS session_id"
+            ),
+            group_columns="project_id, session_id, session_resource_mark",
+            group_by="project_id, session_id",
+            extra_aggregates=",\n            max(session_resource_mark) AS member_resource_mark",
+        )
+        query = f"""
+        WITH
+        {ts_map_ctes},
+        attr_session_scope AS (
+            SELECT
+                toUUID(tupleElement(scope_pair, 1)) AS project_id,
+                toUUID(tupleElement(scope_pair, 2)) AS session_id
+            FROM (SELECT arrayJoin(%(attr_session_identities)s) AS scope_pair)
+        ),
+        {member_identities}
+        {values}
+        """  # noqa: S608 - fragments built in code; values are bound
+        return query, params
+
     def build_candidate_slice_density_probe_query(
         self, *, slice_start: datetime, slice_end: datetime
     ) -> tuple[str, dict[str, Any]]:
@@ -359,6 +499,9 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         is read from the resource paths only (never the resource values), so
         the page can start its trace evidence read for a mark held there.
         """
+        return self._native_page_attribute_fragments()
+
+    def _native_page_attribute_fragments(self) -> dict[str, str]:
         from tracer.services.simulation_recordings import recording_resource_path_sql
 
         return {
@@ -393,4 +536,10 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         }
 
 
-__all__ = ["SessionListQueryBuilderV2"]
+SESSION_MESSAGE_COLUMNS = ("first_message", "last_message")
+
+
+__all__ = [
+    "SESSION_MESSAGE_COLUMNS",
+    "SessionListQueryBuilderV2",
+]

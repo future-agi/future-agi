@@ -38,11 +38,14 @@ import SvgColor from "../svg-color";
 import { FormSearchSelectFieldState } from "../FromSearchSelectField";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import {
-  voiceEvalColumns,
   chatEvalColumns,
+  extractMappedRecordingFields,
   getVersionedEvalName,
+  getVoiceEvalColumnsForProvider,
+  PER_CHANNEL_RECORDING_FIELDS,
   runTestEventFields,
   useAgentDefinitions,
+  usesCombinedOnlyVoiceRecording,
   useSearchedPagination,
 } from "./common";
 import { useNavigate } from "react-router";
@@ -107,7 +110,7 @@ const StepCircle = styled(Box)(({ theme, active, completed }) => {
         ? theme.palette.primary.main
         : theme.palette.text.disabled,
     fontWeight: 600,
-    fontSize: 12,
+    fontSize: 11,
     transition: "all 0.2s",
     zIndex: 10,
   };
@@ -301,12 +304,49 @@ const CreateRunTestPage = ({ open, onClose }) => {
       }),
     enabled: activeStep === 2,
   });
+  const selectedAgentDef = useMemo(
+    () =>
+      agentDefinitions?.find((d) => d.id === formData.agentDefinitionId) ||
+      null,
+    [agentDefinitions, formData.agentDefinitionId],
+  );
+  const selectedAgentVersion = useMemo(() => {
+    if (!selectedAgentDef) return null;
+    const versions = selectedAgentDef.versions ?? [];
+    return (
+      versions.find((v) => v.id === formData.agentDefinitionVersionId) || null
+    );
+  }, [selectedAgentDef, formData.agentDefinitionVersionId]);
+  const selectedAgentRecordingContext = useMemo(
+    () => ({
+      ...(selectedAgentDef || {}),
+      ...(selectedAgentVersion?.configuration_snapshot || {}),
+    }),
+    [selectedAgentDef, selectedAgentVersion],
+  );
+  const preservedRecordingFields = useMemo(
+    () =>
+      extractMappedRecordingFields(
+        editingEvalItem?.config?.mapping ?? editingEvalItem?.mapping,
+      ),
+    [editingEvalItem],
+  );
+  const hidePerChannelRecordings = usesCombinedOnlyVoiceRecording(
+    selectedAgentRecordingContext,
+  );
+
   const baseEvalColumns = useMemo(
     () =>
       formData?.agentType === AGENT_TYPES.CHAT
         ? chatEvalColumns
-        : voiceEvalColumns,
-    [formData?.agentType],
+        : getVoiceEvalColumnsForProvider(selectedAgentRecordingContext, {
+            preservedFields: preservedRecordingFields,
+          }),
+    [
+      formData?.agentType,
+      selectedAgentRecordingContext,
+      preservedRecordingFields,
+    ],
   );
   const evalColumnsWithScenarios = useScenarioColumnConfig(baseEvalColumns, {
     scenariosDetail: data?.data?.columnConfigs ?? [],
@@ -370,14 +410,22 @@ const CreateRunTestPage = ({ open, onClose }) => {
             "call.phone_number",
             "call.recording_url",
             "call.stereo_recording_url",
-          ]),
+          ].filter((key) => {
+            if (!hidePerChannelRecordings) return true;
+            if (!PER_CHANNEL_RECORDING_FIELDS.has(key)) return true;
+            return preservedRecordingFields.includes(key);
+          })),
     ];
     return keys.map((key) => ({
       field: key,
       headerName: key,
       dataType: "text",
     }));
-  }, [formData?.agentType]);
+  }, [
+    formData?.agentType,
+    hidePerChannelRecordings,
+    preservedRecordingFields,
+  ]);
 
   const evalColumnsToDisplay = useMemo(() => {
     // Dedupe against scenario-column + base columns so a user-named
@@ -393,23 +441,6 @@ const CreateRunTestPage = ({ open, onClose }) => {
     return [...(evalColumnsWithScenarios || []), ...extras];
   }, [evalColumnsWithScenarios, syntheticEvalVocabulary]);
 
-  // Build the preview snapshot for create-simulate mode. The flattened
-  // shape is consumed by CreateSimulationPreviewMode to render known
-  // values + placeholder runtime fields. See
-  // CreateSimulationPreviewMode.jsx for the key contract.
-  const selectedAgentDef = useMemo(
-    () =>
-      agentDefinitions?.find((d) => d.id === formData.agentDefinitionId) ||
-      null,
-    [agentDefinitions, formData.agentDefinitionId],
-  );
-  const selectedAgentVersion = useMemo(() => {
-    if (!selectedAgentDef) return null;
-    const versions = selectedAgentDef.versions ?? [];
-    return (
-      versions.find((v) => v.id === formData.agentDefinitionVersionId) || null
-    );
-  }, [selectedAgentDef, formData.agentDefinitionVersionId]);
   const selectedScenarioDetails = useMemo(() => {
     if (!formData?.selectedScenarios?.length) return [];
     return scenarios.filter((s) => formData.selectedScenarios.includes(s.id));
@@ -964,7 +995,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                               }}
                             >
                               <SvgColor
-                                sx={{ width: 18 }}
+                                sx={{ width: 16 }}
                                 src={getIconForAgentDefinitions(
                                   agent?.agent_type,
                                 )}
@@ -1059,7 +1090,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 }
                 sx={{
                   "& .MuiOutlinedInput-root": {
-                    fontSize: "12px",
+                    fontSize: "11px",
                   },
                 }}
               />
@@ -1087,7 +1118,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                       <Iconify
                         icon="solar:add-linear"
                         color="background.paper"
-                        width="20px"
+                        width="18px"
                       />
                     }
                     onClick={() =>
@@ -1152,7 +1183,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                         <Box sx={{ mr: 1 }}>
                           <Iconify
                             icon="solar:magnifier-linear"
-                            width={16}
+                            width={14}
                             sx={{ color: "text.disabled" }}
                           />
                         </Box>
@@ -1351,8 +1382,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
       //                   icon="solar:add-linear"
       //                   color="background.paper"
       //                   sx={{
-      //                     width: "20px",
-      //                     height: "20px",
+      //                     width: "18px",
+      //                     height: "18px",
       //                   }}
       //                 />
       //               }
@@ -1397,7 +1428,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
       //                   <Box sx={{ mr: 1 }}>
       //                     <Iconify
       //                       icon="solar:magnifier-linear"
-      //                       width={16}
+      //                       width={14}
       //                       sx={{ color: "text.disabled" }}
       //                     />
       //                   </Box>
@@ -1522,7 +1553,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 target="_blank"
                 rel="noopener noreferrer"
                 fontWeight="fontWeightMedium"
-                fontSize="12px"
+                fontSize="11px"
                 sx={{
                   textDecoration: "underline",
                 }}
@@ -1749,7 +1780,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                                   icon={
                                     <SvgColor
                                       src="/assets/icons/ic_dashed_square.svg"
-                                      width={16}
+                                      width={14}
                                       sx={{ mr: 1 }}
                                       style={{
                                         color: theme.palette.text.primary,
@@ -1798,8 +1829,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                             <SvgColor
                               src={`/assets/icons/ic_edit.svg`}
                               sx={{
-                                width: 16,
-                                height: 16,
+                                width: 14,
+                                height: 14,
                               }}
                             />
                           </IconButton>
@@ -1821,8 +1852,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                             <SvgColor
                               src="/assets/icons/ic_delete.svg"
                               sx={{
-                                height: 16,
-                                width: 16,
+                                height: 14,
+                                width: 14,
                               }}
                             />
                           </IconButton>
@@ -1885,7 +1916,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                   <SvgColor
                     src={"/icons/runTest/ic_settings.svg"}
-                    sx={{ mr: 2, width: 24 }}
+                    sx={{ mr: 2, width: 22 }}
                   />
                   <Typography typography="m3" fontWeight={600}>
                     Test Configuration
@@ -1938,7 +1969,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                   <SvgColor
                     src={"/icons/runTest/ic_workflow.svg"}
-                    sx={{ mr: 2, width: 24 }}
+                    sx={{ mr: 2, width: 22 }}
                   />
                   <Typography typography="m3" fontWeight={600}>
                     Selected Test Scenarios
@@ -2004,7 +2035,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                   <SvgColor
                     src={"/icons/runTest/ic_user.svg"}
-                    sx={{ mr: 2, width: 24 }}
+                    sx={{ mr: 2, width: 22 }}
                   />
                   <Typography variant="m3" fontWeight={600}>
                     Selected Test Agent
@@ -2046,7 +2077,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
                   <SvgColor
                     src={"/icons/runTest/ic_shield.svg"}
-                    sx={{ mr: 2, width: 24 }}
+                    sx={{ mr: 2, width: 22 }}
                   />
                   <Typography typography="m3" fontWeight={600}>
                     Selected Evaluations
@@ -2110,7 +2141,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                               icon={
                                 <SvgColor
                                   src="/assets/icons/ic_dashed_square.svg"
-                                  width={16}
+                                  width={14}
                                   sx={{ mr: 1 }}
                                   style={{ color: theme.palette.text.primary }}
                                 />
@@ -2190,7 +2221,7 @@ const CreateRunTestPage = ({ open, onClose }) => {
                 "&:hover": { bgcolor: "background.neutral" },
               }}
             >
-              <Iconify icon="solar:close-linear" width={24} />
+              <Iconify icon="solar:close-linear" width={22} />
             </IconButton>
           </Box>
 
@@ -2264,8 +2295,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                           <SvgColor
                             src="/assets/icons/ic_check.svg"
                             sx={{
-                              width: 24,
-                              height: 24,
+                              width: 22,
+                              height: 22,
                               color: "status.success.fg",
                             }}
                           />
@@ -2273,8 +2304,8 @@ const CreateRunTestPage = ({ open, onClose }) => {
                           <SvgColor
                             src={step.icon}
                             sx={{
-                              height: 20,
-                              width: 20,
+                              height: 18,
+                              width: 18,
                             }}
                           />
                         )}

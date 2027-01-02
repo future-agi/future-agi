@@ -1,6 +1,6 @@
 // The omega-embed/1 additions as the host reads them.
 // omega-embed-1.additions.json is a byte copy of the EE Console's file
-// (apps/console/src/shared/embed/ at EE 3d9ff6a7, plus the four workspace-switcher messages); the digest below is that
+// (apps/console/src/shared/embed/); the digest below is that
 // file's, so a change on either side fails here until both copies move together.
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -34,7 +34,7 @@ import {
 } from "../protocol";
 
 const EE_ADDITIONS_SHA256 =
-  "aa1a704b1c12f2c0af07de7d5b8a2e2b0039a1cde91cb519cc59e052d0699afc";
+  "dfe17da14b118ad902aca0f01a263ecc2f8bbe88c03fcf969abf6e3223bc6746";
 const telemetry = additions.messages["embed.telemetry"].variants;
 const ERROR = telemetry.error.example;
 const VITAL = telemetry.vital.example;
@@ -85,7 +85,7 @@ describe("omega-embed/1 additions contract", () => {
     expect(new Set(publishedExamples.map(({ type }) => type))).toEqual(
       new Set(Object.keys(additions.messages)),
     );
-    expect(publishedExamples).toHaveLength(32);
+    expect(publishedExamples).toHaveLength(33);
     expect(publishedExamples.map(({ label }) => label)).toContain(
       "embed.proof.exampleWithoutState",
     );
@@ -161,6 +161,11 @@ describe("omega-embed/1 additions contract", () => {
           expect(additions.messages[type].rule).toContain(
             "The host's answer to one embed.score",
           );
+          expect(parentBuilders[type]).toBeUndefined();
+        } else if (type === "embed.key-refused") {
+          // This host asks for the password over the frame and then answers
+          // with a key, so it sends no refusal; the Console keeps its own wait.
+          expect(additions.messages[type].scope).toBe("console-only");
           expect(parentBuilders[type]).toBeUndefined();
         } else if (type === "embed.palette.run") {
           // No host palette means no host command pick to send to the frame.

@@ -12,17 +12,17 @@ export default function JourneyView({ modelId }) {
     {
       value: "events",
       label: "Events",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     {
       value: "insights",
       label: "Insights",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
     {
       value: "funnel",
       label: "Funnel",
-      icon: <Iconify icon="solar:user-id-bold" width={24} />,
+      icon: <Iconify icon="solar:user-id-bold" width={22} />,
     },
   ];
 

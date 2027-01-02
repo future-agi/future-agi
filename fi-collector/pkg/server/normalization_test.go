@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -113,6 +114,82 @@ func TestCopilotHTTPWritesSingleUsageContribution(t *testing.T) {
 	}
 }
 
+func TestUnqualifiedHTTPExportPreservesSpanEventAttributes(t *testing.T) {
+	stacktrace := "Traceback (most recent call last):\n  File \"agent.py\", line 12\nRuntimeError: Inventory DB connection refused\n"
+	for _, isJSON := range []bool{true, false} {
+		name := "protobuf"
+		contentType := "application/x-protobuf"
+		if isJSON {
+			name = "json"
+			contentType = "application/json"
+		}
+		t.Run(name, func(t *testing.T) {
+			td := calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetName("lookup_inventory")
+				exc := sp.Events().AppendEmpty()
+				exc.SetName("exception")
+				exc.Attributes().PutStr("exception.type", "RuntimeError")
+				exc.Attributes().PutStr("exception.message", "Inventory DB connection refused")
+				exc.Attributes().PutStr("exception.stacktrace", stacktrace)
+				exc.Attributes().PutStr("exception.escaped", "False")
+
+				custom := sp.Events().AppendEmpty()
+				custom.SetName("inventory_db_error")
+				custom.Attributes().PutStr("sku", "SKU-ERR-DB")
+				custom.Attributes().PutStr("db", "inventory-primary")
+				custom.Attributes().PutInt("attempt", 1)
+			})
+			ch, writer := newCHBodies(t)
+			s := New(Config{}, writer, nil, nil, nil)
+			req := httptest.NewRequest(http.MethodPost, "/tracer/v1/traces", bytes.NewReader(calBody(t, td, isJSON)))
+			req.Header.Set("Content-Type", contentType)
+			rec := httptest.NewRecorder()
+			s.handleHTTPTraces(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			s.drainNow(context.Background())
+
+			ch.mu.Lock()
+			defer ch.mu.Unlock()
+			if len(ch.tables["spans"]) != 1 {
+				t.Fatalf("span batches = %d, want 1", len(ch.tables["spans"]))
+			}
+			var row map[string]any
+			if err := json.Unmarshal(bytes.TrimSpace(ch.tables["spans"][0]), &row); err != nil {
+				t.Fatal(err)
+			}
+			var events []map[string]any
+			if err := json.Unmarshal([]byte(row["span_events"].(string)), &events); err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 2 {
+				t.Fatalf("events len = %d, want 2", len(events))
+			}
+			wantExc := map[string]any{
+				"exception.type":       "RuntimeError",
+				"exception.message":    "Inventory DB connection refused",
+				"exception.stacktrace": stacktrace,
+				"exception.escaped":    "False",
+			}
+			if !reflect.DeepEqual(events[0]["attributes"], wantExc) {
+				t.Fatalf("exception event attributes = %#v, want %#v", events[0]["attributes"], wantExc)
+			}
+			wantCustom := map[string]any{
+				"sku":     "SKU-ERR-DB",
+				"db":      "inventory-primary",
+				"attempt": float64(1),
+			}
+			if !reflect.DeepEqual(events[1]["attributes"], wantCustom) {
+				t.Fatalf("custom event attributes = %#v, want %#v", events[1]["attributes"], wantCustom)
+			}
+			if events[0]["dropped_attributes_count"] != float64(0) || events[1]["dropped_attributes_count"] != float64(0) {
+				t.Fatalf("dropped_attributes_count = %v/%v, want 0/0", events[0]["dropped_attributes_count"], events[1]["dropped_attributes_count"])
+			}
+		})
+	}
+}
+
 func TestPreparedNormalizationPriceIncludesDetails(t *testing.T) {
 	td := calTraces(1, 1, 2, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 		sp.Attributes().PutStr("gen_ai.conversation.id", strings.Repeat("s", 4096))
@@ -197,5 +274,80 @@ func TestIngestionHoldSurvivesRoutingDrop(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestAdditiveUsageAcceptedHTTPAndGRPC(t *testing.T) {
+	for _, transport := range []string{"http", "grpc"} {
+		t.Run(transport, func(t *testing.T) {
+			td := calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetName("invoke_agent")
+				attrs := sp.Attributes()
+				attrs.PutStr("gen_ai.operation.name", "invoke_agent")
+				attrs.PutStr("gen_ai.request.model", "agent-model")
+				attrs.PutInt("gen_ai.usage.input_tokens", 123)
+				attrs.PutInt("gen_ai.usage.output_tokens", 45)
+				attrs.PutStr("fi.usage.contribution", "additive")
+			})
+			ss := td.ResourceSpans().At(0).ScopeSpans().At(0)
+			ss.Scope().SetName("vscode.agent-host")
+			ss.Scope().SetVersion("")
+			ch, writer := newCHBodies(t)
+			stub := &stubPricer{cost: 0.0042}
+			s := New(Config{}, writer, nil, nil, nil, WithPricer(stub))
+
+			var response ptraceotlp.ExportResponse
+			if transport == "grpc" {
+				var err error
+				response, err = (&otlpHandler{s: s}).Export(
+					context.Background(), ptraceotlp.NewExportRequestFromTraces(td),
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				req := httptest.NewRequest(
+					http.MethodPost,
+					"/v1/traces",
+					bytes.NewReader(calBody(t, td, false)),
+				)
+				req.Header.Set("Content-Type", "application/x-protobuf")
+				rec := httptest.NewRecorder()
+				s.handleHTTPTraces(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", rec.Code, rec.Body)
+				}
+				response = ptraceotlp.NewExportResponse()
+				if err := response.UnmarshalProto(rec.Body.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if response.PartialSuccess().RejectedSpans() != 0 || response.PartialSuccess().ErrorMessage() != "" {
+				t.Fatalf("additive usage rejected: %s", response.PartialSuccess().ErrorMessage())
+			}
+
+			s.drainNow(context.Background())
+			ch.mu.Lock()
+			defer ch.mu.Unlock()
+			rows := 0
+			for _, batch := range ch.tables["spans"] {
+				for _, line := range bytes.Split(bytes.TrimSpace(batch), []byte("\n")) {
+					if len(line) == 0 {
+						continue
+					}
+					var row map[string]any
+					if err := json.Unmarshal(line, &row); err != nil {
+						t.Fatal(err)
+					}
+					rows++
+					if row["prompt_tokens"] != float64(123) || row["completion_tokens"] != float64(45) || row["cost"] != 0.0042 {
+						t.Fatalf("usage or cost changed: prompt=%v completion=%v cost=%v", row["prompt_tokens"], row["completion_tokens"], row["cost"])
+					}
+				}
+			}
+			if rows != 1 {
+				t.Fatalf("stored rows = %d, want 1", rows)
+			}
+		})
 	}
 }

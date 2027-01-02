@@ -59,8 +59,8 @@ export default function OmegaEmptyState({
             src={omegaIconSrc(icon)}
             data-omega-icon={icon}
             sx={{
-              width: 36,
-              height: 36,
+              width: 32,
+              height: 32,
               background: (theme) =>
                 theme.palette.mode === "light"
                   ? "linear-gradient(135deg, var(--primary-main), #CF6BE8)"

@@ -1,7 +1,11 @@
+import {
+  GENERIC_PROVIDER_LOGO,
+  localProviderLogo,
+} from "src/utils/localProviderLogo";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Box, Typography, useTheme } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import axios, { endpoints } from "src/utils/axios";
 import { z } from "zod";
@@ -15,14 +19,17 @@ import { ShowComponent } from "src/components/show";
 import APIKeyReadOnlyView from "src/components/custom-model-dropdown/APIKeyReadOnlyView";
 import Actions from "./Actions";
 import { LOGO_WITH_BLACK_BACKGROUND } from "src/components/custom-model-dropdown/common";
+import ProviderConfigurationNotice from "src/components/custom-model-dropdown/ProviderConfigurationNotice";
+import GatewayConnectedNotice from "src/components/custom-model-dropdown/GatewayConnectedNotice";
 import { decisionModelsQueryKey } from "src/api/evaluations/decision-models";
+import { invalidateTopicsPricing } from "src/sections/topics/explore/api/topicsKeys";
 
-// Providers without a hosted logo (e.g. TypeSafe) show their initial
-// instead of a broken image.
-const ProviderLogo = ({ data }) =>
-  data?.logoUrl ? (
+// Only bundled provider artwork is eligible; unknown identities show an initial.
+const ProviderLogo = ({ data }) => {
+  const logo = localProviderLogo(data);
+  return logo !== GENERIC_PROVIDER_LOGO ? (
     <Image
-      src={data.logoUrl}
+      src={logo}
       alt={data?.display_name}
       width={25}
       height={25}
@@ -43,13 +50,14 @@ const ProviderLogo = ({ data }) =>
         justifyContent: "center",
         bgcolor: "action.hover",
         color: "text.secondary",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
       }}
     >
       {(data?.display_name || data?.provider || "?").charAt(0).toUpperCase()}
     </Box>
   );
+};
 
 ProviderLogo.propTypes = {
   data: PropTypes.object,
@@ -76,6 +84,10 @@ const extractApiKeySaveError = (error) => {
 
 const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const theme = useTheme();
+  const keyInputId = useId();
+  // The server's sentence when it marks the stored key as not valid: shown
+  // under the provider's name instead of the saved check.
+  const configurationError = data?.configurationError;
   const hasClearedOnceRef = useRef(false);
   const focusTimeoutRef = useRef(null);
   const queryClient = useQueryClient();
@@ -176,8 +188,12 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
-      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
+      invalidateTopicsPricing(queryClient);
       setEditMode(false);
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
@@ -205,8 +221,12 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
         queryKey: ["model-list"],
       });
       queryClient.invalidateQueries({ queryKey: ["api-key-status"] });
-      queryClient.invalidateQueries({ queryKey: ["currentLabel"] });
+      queryClient.invalidateQueries({
+        queryKey: ["get-started", "first-checks"],
+      });
       queryClient.invalidateQueries({ queryKey: decisionModelsQueryKey });
+      queryClient.invalidateQueries({ queryKey: ["ask-estimate"] });
+      invalidateTopicsPricing(queryClient);
       setEditMode(false);
       hasClearedOnceRef.current = false;
       onKeySaved?.(data.provider);
@@ -339,24 +359,23 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
   const inputRowStyles = useMemo(
     () => ({
       display: "flex",
-      gap: theme.spacing(2),
-      alignItems: "center",
-      flexWrap: "wrap",
+      gap: theme.spacing(1.5),
+      alignItems: "flex-start",
+      flexWrap: "nowrap",
     }),
     [theme],
   );
 
   const saveButtonStyles = useMemo(
     () => ({
-      minWidth: "90px",
-      height: theme.spacing(4.75), // 38/8
-      borderRadius: "8px",
+      minWidth: "76px",
       whiteSpace: "nowrap",
-      fontSize: "12px",
-      fontWeight: 500,
+      flexShrink: 0,
     }),
-    [theme],
+    [],
   );
+
+  const isKeyReadOnly = Boolean(!editMode && data?.maskedKey);
 
   return (
     <Box sx={wrapperStyles}>
@@ -384,7 +403,7 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                 {data?.display_name}
               </Typography>
             </Box>
-            <ShowComponent condition={data?.hasKey}>
+            <ShowComponent condition={data?.hasKey && !configurationError}>
               {isNotVerified ? (
                 <Typography
                   variant="caption"
@@ -396,8 +415,8 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
               ) : (
                 <Icon
                   icon="gg-check-o"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                   data-testid="key-verified-check"
                   style={{
                     color: theme.palette.status.success.fg,
@@ -408,6 +427,9 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
               )}
             </ShowComponent>
           </Box>
+
+          <ProviderConfigurationNotice message={configurationError} />
+          <GatewayConnectedNotice provider={data} />
 
           <APIKeyReadOnlyView
             isJsonKey={true}
@@ -451,7 +473,9 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                   {data?.display_name}
                 </Typography>
               </Box>
-              <ShowComponent condition={data?.maskedKey && !editMode}>
+              <ShowComponent
+                condition={data?.maskedKey && !editMode && !configurationError}
+              >
                 {isNotVerified ? (
                   <Typography
                     variant="caption"
@@ -463,8 +487,8 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
                 ) : (
                   <Icon
                     icon="gg-check-o"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     data-testid="key-verified-check"
                     style={{
                       color: theme.palette.status.success.fg,
@@ -476,38 +500,54 @@ const KeyCardComponent = ({ data, onDeleteClick, onKeySaved }) => {
               </ShowComponent>
             </Box>
 
-            <Box sx={inputRowStyles}>
-              <Box sx={{ flexGrow: 1 }}>
-                <APIKeyForm
-                  control={control}
-                  isJsonKey={false}
-                  onFocusInput={onFocusInput}
-                  onKeyDown={handleEscapeKey}
-                  disabled={Boolean(!editMode && data?.maskedKey)}
-                />
+            <ProviderConfigurationNotice message={configurationError} />
+            <GatewayConnectedNotice provider={data} />
+
+            <Box sx={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <Typography
+                component="label"
+                htmlFor={keyInputId}
+                variant="body2"
+                fontWeight="fontWeightMedium"
+                color={isKeyReadOnly ? "text.disabled" : "text.primary"}
+              >
+                API Key
+              </Typography>
+              <Box sx={inputRowStyles} data-testid="key-card-input-row">
+                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                  <APIKeyForm
+                    id={keyInputId}
+                    hiddenLabel
+                    control={control}
+                    isJsonKey={false}
+                    onFocusInput={onFocusInput}
+                    onKeyDown={handleEscapeKey}
+                    disabled={isKeyReadOnly}
+                  />
+                </Box>
+                {data?.hasKey && !editMode ? (
+                  <Actions
+                    onEditClick={() => {
+                      setEditMode(true);
+                      onFocusInput();
+                    }}
+                    onDeleteClick={onDeleteClick}
+                  />
+                ) : (
+                  <LoadingButton
+                    variant="contained"
+                    size="medium"
+                    color="primary"
+                    type="submit"
+                    aria-label="save"
+                    loading={isPending || isUpdatingApiKey}
+                    disabled={!isDirty}
+                    sx={saveButtonStyles}
+                  >
+                    {data?.maskedKey ? "Save" : "Add"}
+                  </LoadingButton>
+                )}
               </Box>
-              {data?.hasKey && !editMode ? (
-                <Actions
-                  onEditClick={() => {
-                    setEditMode(true);
-                    onFocusInput();
-                  }}
-                  onDeleteClick={onDeleteClick}
-                />
-              ) : (
-                <LoadingButton
-                  variant="contained"
-                  size="small"
-                  color="primary"
-                  type="submit"
-                  aria-label="save"
-                  loading={isPending || isUpdatingApiKey}
-                  disabled={!isDirty}
-                  sx={saveButtonStyles}
-                >
-                  {data?.maskedKey ? "Save" : "Add"}
-                </LoadingButton>
-              )}
             </Box>
           </Box>
         </form>

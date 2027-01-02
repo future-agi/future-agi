@@ -6,14 +6,29 @@ with and without ``ee/`` on the path.
 """
 
 import json
+import sys
+import types
+import uuid
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 
 from model_hub.constants import MAX_KB_SIZE
-from model_hub.models.choices import StatusType
-from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+    StatusType,
+)
+from model_hub.models.develop_dataset import (
+    Cell,
+    Column,
+    Dataset,
+    Files,
+    KnowledgeBaseFile,
+    Row,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 
 VIEW = "model_hub.views.develop_dataset.CreateKnowledgeBaseView"
@@ -34,6 +49,23 @@ def _existing_file(name="already-there.txt"):
         updated_by="Test User",
         uploaded_url="https://example.com/test.txt",
     )
+
+
+def _dataset_with_column(organization, workspace=None, column_name="content"):
+    dataset = Dataset.objects.create(
+        name="kb-source-dataset",
+        source=DatasetSourceChoices.BUILD.value,
+        organization=organization,
+        workspace=workspace,
+    )
+    column = Column.objects.create(
+        name=column_name,
+        data_type=DataTypeChoices.TEXT.value,
+        dataset=dataset,
+        source=SourceChoices.OTHERS.value,
+        status=StatusType.COMPLETED.value,
+    )
+    return dataset, column
 
 
 @pytest.fixture
@@ -258,6 +290,41 @@ class TestLegacyKbCreateHappyPath:
         assert kb.organization_id == organization.id
         assert kb.size == 0
 
+    @pytest.mark.parametrize("body_format", ["json", "multipart"])
+    def test_kb_created_without_files_waits_for_them(
+        self, mocker, auth_client, allow_entitlements, body_format
+    ):
+        """``create_kb(name)`` of the SDK sends no files (as JSON); ``update_kb``
+        adds them later. Until then nothing is being processed."""
+        created = auth_client.post(KB_URL, {"name": "later"}, format=body_format)
+
+        assert created.status_code == status.HTTP_200_OK
+        assert created.json()["result"]["file_ids"] == []
+        kb_id = created.json()["result"]["kb_id"]
+        kb = KnowledgeBaseFile.objects.get(id=kb_id)
+        assert kb.status == StatusType.NOT_STARTED.value
+        table = auth_client.get(f"{KB_URL}get/").json()["result"]["table_data"]
+        assert [(row["status"], row["files_uploaded"]) for row in table] == [
+            ("NotStarted", 0)
+        ]
+        files = auth_client.post(f"{KB_URL}files/", {"kb_id": kb_id}, format="json")
+        assert files.json()["result"]["status"] == "NotStarted"
+        # Completed without files means "filled from a dataset": not this one.
+        ready = auth_client.get(f"{KB_URL}list/", {"status": "indexed"})
+        assert ready.json()["result"]["table_data"] == []
+
+        added = _existing_file("added-later.txt")
+        mocker.patch(
+            f"{VIEW}.create_files_and_upload",
+            return_value={"files": [str(added.id)], "file_metadata": {}},
+        )
+        updated = auth_client.patch(
+            KB_URL, {"kb_id": kb_id, "file": _upload()}, format="multipart"
+        )
+
+        assert updated.status_code == status.HTTP_200_OK
+        assert updated.json()["result"]["status"] == "Processing"
+
     def test_sdk_create_reports_kb_id_in_analytics_properties(
         self, mocker, auth_client, allow_entitlements, stub_upload_pipeline
     ):
@@ -281,6 +348,195 @@ class TestLegacyKbCreateHappyPath:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestLegacyKbCreateFromDataset:
+    """``dataset_id``/``column_ids`` as an alternative source to ``file`` uploads."""
+
+    def test_missing_dataset_is_rejected(
+        self, auth_client, allow_entitlements, organization
+    ):
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "ghost-dataset-kb",
+                "dataset_id": "00000000-0000-0000-0000-000000000000",
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="ghost-dataset-kb").exists()
+
+    def test_no_columns_selected_is_rejected(
+        self, auth_client, allow_entitlements, organization
+    ):
+        dataset, _column = _dataset_with_column(organization)
+
+        response = auth_client.post(
+            KB_URL,
+            {"name": "no-columns-kb", "dataset_id": str(dataset.id)},
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="no-columns-kb").exists()
+
+    def test_column_from_another_dataset_is_rejected(
+        self, auth_client, allow_entitlements, organization
+    ):
+        dataset, _column = _dataset_with_column(organization)
+        _other_dataset, foreign_column = _dataset_with_column(
+            organization, column_name="other"
+        )
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "wrong-column-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(foreign_column.id)],
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="wrong-column-kb").exists()
+
+    def test_creates_kb_with_no_files_and_schedules_dataset_ingestion(
+        self, mocker, auth_client, allow_entitlements, organization
+    ):
+        # Posted as multipart, matching how the drawer actually submits this
+        # (CreateKnowledgeBaseDrawer.jsx appends dataset_id/column_ids to a
+        # FormData) — a JSON body would mask a QueryDict-only parsing bug.
+        dataset, column = _dataset_with_column(organization)
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "dataset-sourced-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(column.id)],
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["file_ids"] == []
+
+        kb = KnowledgeBaseFile.objects.get(id=result["kb_id"])
+        assert kb.organization_id == organization.id
+        assert kb.workspace_id == dataset.workspace_id
+        # No cells for this column in this dataset, so no content to size.
+        assert kb.size == 0
+        assert kb.files.count() == 0
+
+        # column_ids is a ListField(UUIDField) — validated_data holds UUID
+        # objects, not the strings that were posted.
+        schedule.assert_called_once_with(
+            dataset.id, [column.id], kb.id, organization.id
+        )
+
+    def test_duplicate_column_ids_are_deduped_before_scheduling(
+        self, mocker, auth_client, allow_entitlements, organization
+    ):
+        dataset, column = _dataset_with_column(organization)
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "dedup-columns-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(column.id), str(column.id)],
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        kb = KnowledgeBaseFile.objects.get(id=response.json()["result"]["kb_id"])
+        schedule.assert_called_once_with(
+            dataset.id, [column.id], kb.id, organization.id
+        )
+
+    def test_kb_size_reflects_selected_column_content(
+        self, mocker, auth_client, allow_entitlements, organization
+    ):
+        """size must come from the actual cell content, not stay pinned at 0
+        (a create-time quota gate that reads kb.size would fail open otherwise)."""
+        dataset, column = _dataset_with_column(organization)
+        row = Row.objects.create(dataset=dataset, order=0)
+        Cell.objects.create(
+            dataset=dataset, column=column, row=row, value="twelve chars"
+        )
+        mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "sized-dataset-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(column.id)],
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        kb = KnowledgeBaseFile.objects.get(id=response.json()["result"]["kb_id"])
+        assert kb.size == len("twelve chars")
+
+    def test_dataset_in_another_workspace_is_rejected(
+        self, mocker, auth_client, allow_entitlements, organization, user, workspace
+    ):
+        """The picker is org-wide (GetDatasetsView), but indexing must stay
+        workspace-scoped like every other dataset lookup in this file."""
+        from accounts.models.workspace import Workspace
+
+        other_workspace = Workspace.objects.create(
+            name="other-workspace",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+        dataset, column = _dataset_with_column(organization, workspace=other_workspace)
+        schedule = mocker.patch(f"{MODULE}.schedule_dataset_kb_ingestion_on_commit")
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "cross-workspace-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(column.id)],
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="cross-workspace-kb").exists()
+        schedule.assert_not_called()
+
+    def test_dataset_and_files_together_is_rejected(
+        self, auth_client, allow_entitlements, organization
+    ):
+        dataset, column = _dataset_with_column(organization)
+
+        response = auth_client.post(
+            KB_URL,
+            {
+                "name": "mixed-source-kb",
+                "dataset_id": str(dataset.id),
+                "column_ids": [str(column.id)],
+                "file": _upload(),
+            },
+            format="multipart",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="mixed-source-kb").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestLegacyKbSdkSnippet:
     """``GET /model-hub/knowledge-base/`` returns a copy-paste SDK snippet."""
 
@@ -300,8 +556,133 @@ class TestLegacyKbSdkSnippet:
         assert "create_kb(name=" not in code
         assert "snippet-kb" in code
 
+    @pytest.mark.parametrize("kind", ["create", "update"])
+    def test_snippet_runs_against_the_sdk_signatures(
+        self, auth_client, monkeypatch, kind
+    ):
+        """The snippet is executed. The class copies the signatures of
+        ``fi.kb.client.KnowledgeBase`` (futureagi-sdk), which is not installed
+        here; its real ``__init__`` also hides unknown names in ``**kwargs``."""
+        calls = []
+
+        class KnowledgeBase:
+            def __init__(
+                self,
+                kb_name=None,
+                fi_api_key=None,
+                fi_secret_key=None,
+                fi_base_url=None,
+            ):
+                assert fi_api_key and fi_secret_key
+
+            def create_kb(self, name=None, file_paths=None):
+                calls.append(("create", name, None, file_paths))
+
+            def update_kb(self, kb_name, new_name=None, file_paths=None):
+                calls.append(("update", kb_name, new_name, file_paths))
+
+        client_module = types.ModuleType("fi.kb.client")
+        client_module.__dict__["KnowledgeBase"] = KnowledgeBase
+        monkeypatch.setitem(sys.modules, "fi", types.ModuleType("fi"))
+        monkeypatch.setitem(sys.modules, "fi.kb", types.ModuleType("fi.kb"))
+        monkeypatch.setitem(sys.modules, "fi.kb.client", client_module)
+
+        response = auth_client.get(KB_URL, {"name": "snippet-kb", "type": kind})
+        exec(response.json()["result"]["code"], {})  # noqa: S102
+
+        new_name = "UPDATED_KB_NAME" if kind == "update" else None
+        assert calls == [
+            (kind, "snippet-kb", new_name, ["PATH_TO_FILE_1", "PATH_TO_FILE_2"])
+        ]
+
     def test_defaults_to_create_branch_without_type(self, auth_client):
         default = auth_client.get(KB_URL, {"name": "snippet-kb"})
         explicit = auth_client.get(KB_URL, {"name": "snippet-kb", "type": "create"})
 
         assert default.json()["result"]["code"] == explicit.json()["result"]["code"]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.integration
+@pytest.mark.api
+class TestKbFileStorageUsage:
+    """A file is billed once its rows are stored, under an id of its own."""
+
+    @pytest.fixture
+    def refused(self, mocker, allow_entitlements):
+        """The names of the files that storage refuses."""
+        names: set[str] = set()
+
+        def put(object_key, data, length, **kwargs):
+            if data.getvalue().decode() in names:
+                raise OSError("storage refused the file")
+            return "bucket"
+
+        mocker.patch("tfc.utils.storage.get_storage_client")
+        mocker.patch("tfc.utils.storage.put_private_object", side_effect=put)
+        mocker.patch(
+            "tfc.utils.storage.get_object_url", return_value="https://storage.test/1"
+        )
+        mocker.patch(f"{MODULE}.schedule_kb_ingestion_on_commit")
+        return names
+
+    @pytest.fixture
+    def events(self, monkeypatch):
+        seen: list = []
+        monkeypatch.setattr("ee.usage.services.emitter.emit", seen.append)
+        return seen
+
+    def _send(self, send, capture, data, contents):
+        files = [
+            _upload(f"{index}.txt", content.encode())
+            for index, content in enumerate(contents)
+        ]
+        with capture(execute=True):
+            return send(KB_URL, {**data, "file": files}, format="multipart")
+
+    def test_a_create_that_fails_bills_nothing_and_the_next_one_each_file_once(
+        self, auth_client, refused, events, django_capture_on_commit_callbacks
+    ):
+        contents = ["first file", "second", "third one"]
+        create = (auth_client.post, django_capture_on_commit_callbacks)
+        refused.add("third one")
+
+        response = self._send(*create, {"name": "metered-kb"}, contents)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not KnowledgeBaseFile.objects.filter(name="metered-kb").exists()
+        assert events == []
+
+        refused.clear()
+        response = self._send(*create, {"name": "metered-kb"}, contents)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [event.amount for event in events] == [len(c) for c in contents]
+        assert {event.event_type for event in events} == {"kb_storage"}
+        result = response.json()["result"]
+        assert {e.properties["kb_id"] for e in events} == {str(result["kb_id"])}
+        assert [event.event_id for event in events] == [
+            str(uuid.uuid5(uuid.NAMESPACE_URL, f"futureagi:kb-file:{file_id}"))
+            for file_id in result["file_ids"]
+        ]
+
+    def test_files_added_to_a_knowledge_base_are_billed_when_they_are_kept(
+        self,
+        auth_client,
+        organization,
+        refused,
+        events,
+        django_capture_on_commit_callbacks,
+    ):
+        kb = KnowledgeBaseFile.objects.create(
+            name="grown-kb", organization=organization, created_by="Test User", size=0
+        )
+        add = (auth_client.patch, django_capture_on_commit_callbacks)
+        refused.add("second")
+
+        response = self._send(*add, {"kb_id": str(kb.id)}, ["first file", "second"])
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert events == []
+
+        refused.clear()
+        response = self._send(*add, {"kb_id": str(kb.id)}, ["first file", "second"])
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [event.amount for event in events] == [10, 6]

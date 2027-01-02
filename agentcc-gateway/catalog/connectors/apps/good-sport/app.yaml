@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: good-sport
+version: 1.0.0
+name: good-sport
+description: Sports-analytics research assistant that grades its own model and reports the losses. metered.99/mo.
+vendor:
+  name: good-sport
+  domains:
+  - good-sport.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://good-sport.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://good-sport.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: agentsecretstore
+version: 1.0.0
+name: Agent Secret Store
+description: Scoped secrets and HSM wallet signing for agents; humans approve out of band. OAuth 2.1.
+vendor:
+  name: Agent Secret Store
+  domains:
+  - agentsecretstore.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://agentsecretstore.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://agentsecretstore.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

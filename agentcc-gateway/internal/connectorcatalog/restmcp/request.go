@@ -128,6 +128,7 @@ func (t *Tool) buildRequest(args map[string]json.RawMessage) (*request, error) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	var bodyFields map[string]json.RawMessage
 	for _, name := range names {
 		v := values[name]
 		switch {
@@ -154,6 +155,17 @@ func (t *Tool) buildRequest(args map[string]json.RawMessage) (*request, error) {
 				return nil, argErrorf("argument %q is not valid JSON", name)
 			}
 			req.body, req.ctype = buf.Bytes(), contentTypeJSON
+		case t.schema.inputs[bodyInput] == nil &&
+			(t.method == http.MethodPost || t.method == http.MethodPut || t.method == http.MethodPatch) &&
+			contains(t.schema.inputs[name].types, "object"):
+			if bodyFields == nil {
+				bodyFields = make(map[string]json.RawMessage)
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, v); err != nil {
+				return nil, argErrorf("argument %q is not valid JSON", name)
+			}
+			bodyFields[t.schema.inputs[name].wireName] = compact.Bytes()
 		default:
 			params, err := queryValues(t.schema.inputs[name].wireName, name, v)
 			if err != nil {
@@ -161,6 +173,16 @@ func (t *Tool) buildRequest(args map[string]json.RawMessage) (*request, error) {
 			}
 			req.query = append(req.query, params...)
 		}
+	}
+	if len(bodyFields) > 0 {
+		b, err := json.Marshal(bodyFields)
+		if err != nil {
+			return nil, argErrorf("encoding request body: %v", err)
+		}
+		req.body, req.ctype = b, contentTypeJSON
+	}
+	if t.schema.contentType != "" {
+		req.ctype = t.schema.contentType
 	}
 	return req, nil
 }
@@ -346,7 +368,11 @@ func (r *request) httpRequest(ctx context.Context, base string, cred *credential
 	if want, perr := url.Parse(base); perr != nil || req.URL.Scheme != want.Scheme || req.URL.Host != want.Host || req.URL.User != nil {
 		return nil, fmt.Errorf("the request could not be built")
 	}
-	req.Header.Set("Accept", "application/json")
+	accept := "application/json"
+	if r.ctype == "application/vnd.api+json" {
+		accept = r.ctype
+	}
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", userAgent)
 	if r.body != nil {
 		ctype := r.ctype
@@ -357,6 +383,9 @@ func (r *request) httpRequest(ctx context.Context, base string, cred *credential
 	}
 	if cred != nil {
 		for k, vs := range cred.header {
+			if http.CanonicalHeaderKey(k) == http.CanonicalHeaderKey("X-Agentcc-QuickBooks-RealmId") {
+				continue
+			}
 			req.Header[k] = append([]string(nil), vs...)
 		}
 	}

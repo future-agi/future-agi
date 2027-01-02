@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -7,7 +7,6 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
   Divider,
   Alert,
   MenuItem,
@@ -17,8 +16,12 @@ import {
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { fieldRowSx } from "../components/frame/fieldRow";
+import { PageLink } from "../components/frame";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import GatewayLogStorage from "./GatewayLogStorage";
+import LogRetentionField from "./LogRetentionField";
 import { EnterpriseMark } from "src/components/capability-gate";
 import {
   CONTACT_URL,
@@ -28,6 +31,8 @@ import {
   CAPABILITY,
   useOptionalFeatureDenied,
 } from "src/hooks/useCapabilities";
+import { useTyped } from "./typedEntries";
+import { OPEN_IP_LIST_NOTE, isOpenIpList } from "./orgConfigSections";
 
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
@@ -40,6 +45,15 @@ const SecurityConfigTab = ({
   onPrivacyChange,
   onToolPolicyChange,
   ipAclOff = null,
+  gatewayConfigQuery = undefined,
+  onFindGateway = undefined,
+  logStorageRef = undefined,
+  savedPrivacy = undefined,
+  startsLogDeletion = false,
+  onStartsLogDeletionChange = undefined,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const aclConfig = ipAcl || {};
@@ -48,17 +62,13 @@ const SecurityConfigTab = ({
   const toolConfig = toolPolicy || {};
   const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
-  // IP ACL state
-  const [newAllowIP, setNewAllowIP] = useState("");
-  const [newDenyIP, setNewDenyIP] = useState("");
-
-  // Privacy state
-  const [newPatternName, setNewPatternName] = useState("");
-  const [newPatternRegex, setNewPatternRegex] = useState("");
-
-  // Tool policy state
-  const [newAllowTool, setNewAllowTool] = useState("");
-  const [newDenyTool, setNewDenyTool] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newAllowIP = typed.allowIP ?? "";
+  const newDenyIP = typed.denyIP ?? "";
+  const newPatternName = typed.patternName ?? "";
+  const newPatternRegex = typed.patternRegex ?? "";
+  const newAllowTool = typed.allowTool ?? "";
+  const newDenyTool = typed.denyTool ?? "";
 
   // IP ACL handlers
   const updateAcl = (key, value) =>
@@ -66,13 +76,13 @@ const SecurityConfigTab = ({
   const allowList = aclConfig.allow || [];
   const denyList = aclConfig.deny || [];
 
-  const addIP = (listKey, value, setter) => {
+  const addIP = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = aclConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateAcl(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeIP = (listKey, idx) => {
@@ -96,8 +106,7 @@ const SecurityConfigTab = ({
       { name: newPatternName.trim(), pattern: newPatternRegex.trim() },
     ];
     updatePrivacy("redact_patterns", updated);
-    setNewPatternName("");
-    setNewPatternRegex("");
+    type({ patternName: "", patternRegex: "" });
   };
 
   const removePattern = (idx) => {
@@ -117,13 +126,13 @@ const SecurityConfigTab = ({
   const toolAllow = toolConfig.allow || [];
   const toolDeny = toolConfig.deny || [];
 
-  const addTool = (listKey, value, setter) => {
+  const addTool = (listKey, value, field) => {
     if (!value.trim()) return;
     const current = toolConfig[listKey] || [];
     if (!current.includes(value.trim())) {
       updateTool(listKey, [...current, value.trim()]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const removeTool = (listKey, idx) => {
@@ -137,10 +146,9 @@ const SecurityConfigTab = ({
   return (
     <Box>
       {confirmation}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:shield-keyhole-linear" width={24} />
-        <Typography variant="h6">Security</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 2 }}>
+        Security
+      </Typography>
 
       {/* ===== IP ACL ===== */}
       {/* Shown only where the gateway applies an organization's IP ACL;
@@ -158,18 +166,27 @@ const SecurityConfigTab = ({
             : "IP access control is off on this gateway."}
         </Typography>
       ) : (
-        <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-            <Icon icon="solar:global-linear" width={20} />
-            <Typography variant="subtitle1" fontWeight="600">
-              IP Access Control
-            </Typography>
-          </Stack>
+        <Box
+          sx={{
+            mb: 3,
+            pb: 3,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography variant="m3" component="h4" sx={{ mb: 1 }}>
+            IP access control
+          </Typography>
 
-          <Alert severity="info" sx={{ mb: 2 }}>
-            Restrict API access by client IP address. Deny list takes precedence
-            over allow list. Supports CIDR notation (e.g. 10.0.0.0/8).
-          </Alert>
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            component="p"
+            sx={{ mb: 2 }}
+          >
+            Restrict API access by client IP or CIDR range (e.g. 10.0.0.0/8);
+            the deny list wins over the allow list.
+          </Typography>
 
           <FormControlLabel
             control={
@@ -184,10 +201,17 @@ const SecurityConfigTab = ({
 
           {aclConfig.enabled && (
             <Stack spacing={2}>
-              <Typography variant="body2" fontWeight={500}>
+              {isOpenIpList(aclConfig) &&
+                !newAllowIP.trim() &&
+                !newDenyIP.trim() && (
+                  <Typography variant="s1" data-testid="ip-acl-open">
+                    {OPEN_IP_LIST_NOTE}
+                  </Typography>
+                )}
+              <Typography variant="m3" component="h5">
                 Allow list
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="s3" color="text.secondary">
                 Only IPs/CIDRs in this list are allowed. Leave empty to allow
                 all.
               </Typography>
@@ -197,22 +221,26 @@ const SecurityConfigTab = ({
                     key={i}
                     label={ip}
                     size="small"
-                    color="success"
                     variant="outlined"
                     onDelete={() => removeIP("allow", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="IP or CIDR"
+                  label="IP or CIDR"
                   value={newAllowIP}
-                  onChange={(e) => setNewAllowIP(e.target.value)}
+                  onChange={(e) => type({ allowIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("allow", newAllowIP, setNewAllowIP);
+                      addIP("allow", newAllowIP, "allowIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -220,7 +248,7 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("allow", newAllowIP, setNewAllowIP)}
+                  onClick={() => addIP("allow", newAllowIP, "allowIP")}
                 >
                   Add
                 </Button>
@@ -228,10 +256,10 @@ const SecurityConfigTab = ({
 
               <Divider />
 
-              <Typography variant="body2" fontWeight={500}>
+              <Typography variant="m3" component="h5">
                 Deny list
               </Typography>
-              <Typography variant="caption" color="text.secondary">
+              <Typography variant="s3" color="text.secondary">
                 IPs/CIDRs in this list are always blocked, even if in the allow
                 list.
               </Typography>
@@ -241,22 +269,26 @@ const SecurityConfigTab = ({
                     key={i}
                     label={ip}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => removeIP("deny", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="IP or CIDR"
+                  label="IP or CIDR"
                   value={newDenyIP}
-                  onChange={(e) => setNewDenyIP(e.target.value)}
+                  onChange={(e) => type({ denyIP: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
-                      addIP("deny", newDenyIP, setNewDenyIP);
+                      addIP("deny", newDenyIP, "denyIP");
                     }
                   }}
                   sx={{ width: 220 }}
@@ -264,22 +296,31 @@ const SecurityConfigTab = ({
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => addIP("deny", newDenyIP, setNewDenyIP)}
+                  onClick={() => addIP("deny", newDenyIP, "denyIP")}
                 >
                   Add
                 </Button>
               </Stack>
             </Stack>
           )}
-        </Paper>
+        </Box>
+      )}
+
+      {gatewayConfigQuery && (
+        <GatewayLogStorage
+          boxRef={logStorageRef}
+          gatewayConfigQuery={gatewayConfigQuery}
+          onFindGateway={onFindGateway}
+        />
       )}
 
       {/* ===== PRIVACY ===== */}
-      <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
+      <Box
+        sx={{ mb: 3, pb: 3, borderBottom: "1px solid", borderColor: "divider" }}
+      >
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:eye-closed-linear" width={20} />
-          <Typography variant="subtitle1" fontWeight="600">
-            Privacy & PII Redaction
+          <Typography variant="m3" component="h4">
+            Privacy and PII redaction
           </Typography>
           {dataMaskingDenied && <EnterpriseMark />}
         </Stack>
@@ -331,25 +372,24 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Button
-                color="inherit"
-                size="small"
-                href={CONTACT_URL}
-                target="_blank"
-                rel="noopener"
-              >
+              <PageLink href={CONTACT_URL} typography="s2">
                 {UPGRADE_CTA}
-              </Button>
+              </PageLink>
             }
           >
             Privacy &amp; PII redaction requires an Enterprise license. Upgrade
             to unlock data masking in AI Gateway logs.
           </Alert>
         ) : (
-          <Alert severity="info" sx={{ mb: 2 }}>
-            Control PII redaction in request/response logging. Define custom
-            regex patterns to mask sensitive data.
-          </Alert>
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            component="p"
+            sx={{ mb: 2 }}
+          >
+            Redact PII in request and response logs. Add regex patterns to mask
+            sensitive data.
+          </Typography>
         )}
 
         <FormControlLabel
@@ -379,51 +419,50 @@ const SecurityConfigTab = ({
               <MenuItem value="none">None (logging only)</MenuItem>
             </TextField>
 
-            <Typography variant="body2" fontWeight={400}>
+            <Typography variant="m3" component="h5">
               Redact patterns
             </Typography>
 
             {patterns.length === 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="s1" color="text.secondary">
                 No custom patterns. Add regex patterns to mask specific data.
               </Typography>
             )}
 
             {patterns.map((p, idx) => (
               <Stack key={idx} direction="row" spacing={1} alignItems="center">
-                <Chip
-                  label={p.name}
-                  size="small"
-                  color="secondary"
-                  variant="outlined"
-                />
+                <Chip label={p.name} size="small" variant="outlined" />
                 <Typography variant="caption" sx={{ fontFamily: GATEWAY_MONO }}>
                   {p.pattern}
                 </Typography>
                 <IconButton
-                  sx={{ color: "status.danger.fg" }}
                   size="small"
                   aria-label={`Remove PII pattern ${p.name || idx + 1}`}
                   onClick={() => removePattern(idx)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
 
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Pattern name"
+                label="Pattern name"
                 value={newPatternName}
-                onChange={(e) => setNewPatternName(e.target.value)}
+                onChange={(e) => type({ patternName: e.target.value })}
                 sx={{ width: 150 }}
               />
               <TextField
                 size="small"
-                placeholder="Regex pattern"
+                label="Regex pattern"
                 value={newPatternRegex}
-                onChange={(e) => setNewPatternRegex(e.target.value)}
+                onChange={(e) => type({ patternRegex: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -439,55 +478,34 @@ const SecurityConfigTab = ({
           </Stack>
         )}
 
-        <Box sx={{ mt: 2 }}>
-          <TextField
-            size="small"
-            type="number"
-            label="Request log retention (days)"
-            value={
-              privacyConfig.retention?.request_log_days ??
-              privacyConfig.retention?.requestLogDays ??
-              ""
-            }
-            disabled={!canEdit}
-            inputProps={{ min: 1, max: 36500 }}
-            InputLabelProps={{ shrink: true }}
-            helperText="Keep forever by default; must cover your longest budget period."
-            onChange={(event) => {
-              if (!canEdit) return;
-              const raw = event.target.value;
-              const nextRetention = { ...(privacyConfig.retention || {}) };
-              delete nextRetention.requestLogDays;
-              if (raw === "") {
-                nextRetention.request_log_days = null;
-              } else {
-                const parsed = Number(raw);
-                if (!Number.isFinite(parsed)) return;
-                nextRetention.request_log_days = parsed;
-              }
-              onPrivacyChange({
-                ...privacyConfig,
-                retention: nextRetention,
-              });
-            }}
-            sx={{ width: 260 }}
-          />
-        </Box>
-      </Paper>
+        <LogRetentionField
+          privacy={privacyConfig}
+          savedPrivacy={savedPrivacy}
+          state={gatewayConfigQuery?.data?.log_retention}
+          canEdit={canEdit}
+          starts={startsLogDeletion}
+          onChange={onPrivacyChange}
+          onStartsChange={onStartsLogDeletionChange}
+        />
+      </Box>
 
       {/* ===== TOOL POLICY ===== */}
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      <Box>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:toolbox-linear" width={20} />
-          <Typography variant="subtitle1" fontWeight="600">
-            Tool / Function calling Policy
+          <Typography variant="m3" component="h4">
+            Tool and function calling policy
           </Typography>
         </Stack>
 
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Control which tools/functions can be used in requests. Strip or reject
-          requests with unauthorized tools.
-        </Alert>
+        <Typography
+          variant="s1"
+          color="text.secondary"
+          component="p"
+          sx={{ mb: 2 }}
+        >
+          Choose which tools or functions requests can use. Unauthorized tools
+          are stripped or the request is rejected.
+        </Typography>
 
         <FormControlLabel
           control={
@@ -538,7 +556,7 @@ const SecurityConfigTab = ({
               />
             </Stack>
 
-            <Typography variant="body2" fontWeight={500}>
+            <Typography variant="m3" component="h5">
               Allowed tools
             </Typography>
             <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -547,22 +565,26 @@ const SecurityConfigTab = ({
                   key={i}
                   label={t}
                   size="small"
-                  color="success"
                   variant="outlined"
                   onDelete={() => removeTool("allow", i)}
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Tool/function name"
+                label="Tool or function name"
                 value={newAllowTool}
-                onChange={(e) => setNewAllowTool(e.target.value)}
+                onChange={(e) => type({ allowTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("allow", newAllowTool, setNewAllowTool);
+                    addTool("allow", newAllowTool, "allowTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -570,7 +592,7 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("allow", newAllowTool, setNewAllowTool)}
+                onClick={() => addTool("allow", newAllowTool, "allowTool")}
               >
                 Add
               </Button>
@@ -578,7 +600,7 @@ const SecurityConfigTab = ({
 
             <Divider />
 
-            <Typography variant="body2" fontWeight={500}>
+            <Typography variant="m3" component="h5">
               Denied tools
             </Typography>
             <Stack direction="row" spacing={0.5} flexWrap="wrap">
@@ -587,22 +609,26 @@ const SecurityConfigTab = ({
                   key={i}
                   label={t}
                   size="small"
-                  color="error"
                   variant="outlined"
                   onDelete={() => removeTool("deny", i)}
                 />
               ))}
             </Stack>
-            <Stack direction="row" spacing={1}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={fieldRowSx}
+            >
               <TextField
                 size="small"
-                placeholder="Tool/function name"
+                label="Tool or function name"
                 value={newDenyTool}
-                onChange={(e) => setNewDenyTool(e.target.value)}
+                onChange={(e) => type({ denyTool: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    addTool("deny", newDenyTool, setNewDenyTool);
+                    addTool("deny", newDenyTool, "denyTool");
                   }
                 }}
                 sx={{ width: 250 }}
@@ -610,14 +636,14 @@ const SecurityConfigTab = ({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => addTool("deny", newDenyTool, setNewDenyTool)}
+                onClick={() => addTool("deny", newDenyTool, "denyTool")}
               >
                 Add
               </Button>
             </Stack>
           </Stack>
         )}
-      </Paper>
+      </Box>
     </Box>
   );
 };

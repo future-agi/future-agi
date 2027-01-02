@@ -3,7 +3,7 @@ import React from "react";
 
 const PerformanceTableCell = styled(TableCell)({
   padding: "8px",
-  fontSize: "12px",
+  fontSize: "11px",
 });
 
 export default PerformanceTableCell;

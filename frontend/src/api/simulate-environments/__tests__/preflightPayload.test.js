@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { apiPath } from "src/api/contracts/api-surface";
-import { validateContractedRequestConfig } from "src/api/contracts/openapi-contract";
+import {
+  validateContractedRequestConfig,
+  validateContractedResponse,
+} from "src/api/contracts/openapi-contract";
 import {
   PREFLIGHT_CONNECTOR,
   PROVIDER_TO_CONNECTOR,
@@ -156,6 +159,14 @@ describe("draftToPreflightPayload — repo", () => {
     const { payload, skipped } = draftToPreflightPayload(repoDraft({ value: "not a repo" }));
     expect(payload).toBeUndefined();
     expect(skipped).toBe("Repository must be owner/repo");
+  });
+
+  it("skips an invalid subfolder instead of silently dropping it", () => {
+    const { payload, skipped } = draftToPreflightPayload(
+      repoDraft({ subfolder: "agents/../secrets" }),
+    );
+    expect(payload).toBeUndefined();
+    expect(skipped).toBe("Subfolder must be a relative path inside the repository");
   });
 });
 
@@ -663,6 +674,165 @@ describe("draftToPreflightPayload — cua_endpoint", () => {
         expect(result.ok).toBe(true);
       }
     }
+  });
+});
+
+describe("response contracts — preflight and agent scan", () => {
+  it("accepts warn preflight responses with verdict, issues, missing_env_prompt, prebuild_gate, and credentials.verdict", () => {
+    const result = validateContractedResponse({
+      config: { url: apiPath("/simulate/api/harness-jobs/preflight/"), method: "post" },
+      status: 200,
+      data: {
+        ready_to_submit: true,
+        state: "connected",
+        verdict: "warn",
+        warnings: [
+          {
+            code: "missing_env_values",
+            message: "Missing OPENAI_API_KEY.",
+            fix_suggestion: "Add OPENAI_API_KEY below.",
+            evidence: ["OPENAI_API_KEY"],
+          },
+        ],
+        blocks: [],
+        info_notes: [
+          {
+            code: "dynamic_tools_or_prompt",
+            message: "Dynamic tools.",
+            fix_suggestion: "",
+            evidence: [],
+          },
+        ],
+        missing_env_prompt: {
+          required: ["OPENAI_API_KEY"],
+          either_or_groups: [],
+          optional: ["LOG_LEVEL"],
+          all_required: ["OPENAI_API_KEY"],
+          all_optional: ["LOG_LEVEL"],
+        },
+        prebuild_gate: {
+          verdict: "warn",
+          should_start_sandbox: true,
+          agent_found: true,
+          entrypoints: ["agent.py"],
+          framework: "langgraph",
+          framework_version: null,
+          secondary_frameworks: [],
+          tools: [{ name: "search", file: "agent.py" }],
+          tool_names: ["search"],
+          prompt: {
+            has_prompt: true,
+            text: "You are helpful.",
+            prompt_text: "You are helpful.",
+            files: [],
+            prompt_files: [],
+            prompt_source: "inline",
+            evidence: [],
+            confidence: "high",
+          },
+          env_vars: {
+            required: ["OPENAI_API_KEY"],
+            optional: [],
+            either_or_groups: [],
+            all_names: ["OPENAI_API_KEY"],
+            evidence: {},
+            confidence: "high",
+          },
+          run_mode: "http",
+          install_command: "pip install -r requirements.txt",
+          install_family: "pip",
+          start_command: "python agent.py",
+          confidence: { overall: "high" },
+          evidence: ["agent.py:1"],
+          suggested_subfolders: [],
+          source_stats: {
+            total_files: 3,
+            total_bytes: 512,
+            code_or_config_files: 2,
+            skipped_oversized_files: 0,
+            subfolder: "",
+          },
+          estimated_compute_saved: {
+            sandbox_skipped: false,
+            sandbox_seconds: 0,
+            estimated_credits: 0,
+          },
+          elapsed_ms: 12.5,
+        },
+        checks: [
+          {
+            id: "credentials_present",
+            label: "Required credentials",
+            status: "warn",
+            detail: "Missing OPENAI_API_KEY",
+            missing: ["OPENAI_API_KEY"],
+            fix: "Add OPENAI_API_KEY",
+            reason_code: "missing_env_values",
+          },
+        ],
+        credentials: {
+          scanned_files: 3,
+          detected_connectors: [],
+          requirements: [],
+          credential_choices: [],
+          probe: [],
+          verdict: "warn",
+        },
+        parallelism_enabled: false,
+        effective_parallelism: 1,
+        resource_profile: null,
+        snapshot: {},
+        rejected: [],
+        credential_files: [],
+      },
+    });
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.ok).toBe(true);
+  });
+
+  it("accepts agent scan responses with null tools and tools_counted=false", () => {
+    const result = validateContractedResponse({
+      config: {
+        url: apiPath("/simulate/agents/scan/{scan_id}/", {
+          scan_id: "11111111-1111-4111-8111-111111111111",
+        }),
+        method: "get",
+      },
+      status: 200,
+      data: {
+        id: "11111111-1111-4111-8111-111111111111",
+        status: "found",
+        kind: "github",
+        repository: "acme/omega",
+        ref: "main",
+        commit_sha: "a".repeat(40),
+        agents: [
+          {
+            name: "omega",
+            subfolder: "",
+            entry: "agent.py",
+            entry_options: [{ path: "agent.py", reason: "picked" }],
+            framework: { name: "other", version: null, label: "Omega" },
+            confidence: "high",
+            evidence: ["agent.py"],
+            env_names: [],
+            required_env_names: [],
+            required_env_choices: [],
+            estimates: { tools: null, prompt_files: 1, tools_counted: false },
+            connected_agent_id: null,
+          },
+        ],
+        truncated: false,
+        error: null,
+        failure: null,
+      },
+    });
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.ok).toBe(true);
   });
 });
 

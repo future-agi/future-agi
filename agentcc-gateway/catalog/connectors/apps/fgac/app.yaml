@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fgac
+version: 1.0.0
+name: 'FGAC.ai: Multiple Gmail Accounts, Google Sheets & Docs'
+description: Multiple Gmail accounts, editable Google Sheets & Docs for AI agents. Deny-by-default access rules.
+vendor:
+  name: 'FGAC.ai: Multiple Gmail Accounts, Google Sheets & Docs'
+  domains:
+  - fgac.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://fgac.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fgac.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

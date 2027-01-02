@@ -36,6 +36,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesSupportSession
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
@@ -247,7 +248,7 @@ class _PublicEvalTaskView(_PublicQueryView):
             organization=project.organization,
             workspace=workspace,
             reads_every_workspace=reads_all,
-        )
+        ).defer("failed_spans", "evals_details", "filters")
 
     def _task(self, request, project, task_id):
         return self._tasks(request, project).filter(id=task_id).first()
@@ -256,7 +257,11 @@ class _PublicEvalTaskView(_PublicQueryView):
 class PublicEvalTaskListView(_PublicEvalTaskView):
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsAuthenticated(), PublicApiWriteScope()]
+            return [
+                IsAuthenticated(),
+                RefusesSupportSession(),
+                PublicApiWriteScope(),
+            ]
         return super().get_permissions()
 
     def get_throttles(self):
@@ -396,7 +401,7 @@ class PublicEvalTaskListView(_PublicEvalTaskView):
         # Only while still pending: a start that did reach the workflow
         # service may already have moved it on.
         EvalTask.objects.filter(pk=task.pk, status=EvalTaskStatus.PENDING).update(
-            status=EvalTaskStatus.FAILED
+            status=EvalTaskStatus.FAILED, failure_reason=None
         )
         logger.warning(
             "public_eval_task.start_failed",
@@ -427,7 +432,11 @@ class PublicEvalTaskDetailView(_PublicEvalTaskView):
 
 
 class _PublicEvalTaskTransitionView(_PublicEvalTaskView):
-    permission_classes = [IsAuthenticated, PublicApiWriteScope]
+    permission_classes = [
+        IsAuthenticated,
+        RefusesSupportSession,
+        PublicApiWriteScope,
+    ]
     # Shared with the other public writes on purpose: one budget for them.
     throttle_classes = [PublicTraceDeleteThrottle]
 

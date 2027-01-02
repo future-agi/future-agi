@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-contacts"
-version: "1.0.0"
+version: "1.0.2"
 name: "Google Contacts"
 description: "List, search, create, update, and delete Google Workspace contacts via the Google People REST."
 vendor:

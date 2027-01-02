@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ctxt
+version: 1.0.0
+name: Context — ctxt.io
+description: Share text, markdown, code, or HTML as auto-expiring links
+vendor:
+  name: Context — ctxt.io
+  domains:
+  - ctxt.io
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://ctxt.io/mcp/docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ctxt.io/mcp/docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

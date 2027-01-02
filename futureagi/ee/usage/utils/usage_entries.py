@@ -1,6 +1,8 @@
 import json
 import math
+import time
 import traceback
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -11,10 +13,17 @@ from typing import Any
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import DatabaseError, transaction
+from django.db import (
+    DatabaseError,
+    OperationalError,
+    connections,
+    router,
+    transaction,
+)
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
+from psycopg.errors import ConnectionTimeout
 
 from accounts.models.organization import Organization
 from agentic_eval.core.utils.functions import detect_input_type
@@ -43,12 +52,22 @@ from tfc.settings.settings import (
     BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
 )
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tfc.utils.lazy_extras import av, is_missing_extra
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import (
+    MAX_AUDIO_FILE_SIZE,
+    download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
+    upload_audio_to_s3,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
+# Per-operation timeout for fetching a caller's audio URL in process_audio.
+_AUDIO_URL_TIMEOUT_SECONDS = 100
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
       Please delete existing datasets or upgrade to a higher tier to \
@@ -62,6 +81,11 @@ TRACES_LIMIT_REACHED_MESSAGE = "Traces limit reached. \
       Please delete existing traces or upgrade to a higher tier to \
       avail more traces."
 
+# One retry of a usage-logging database connect that timed out. Interactive
+# views call this path too, so each retry can cost one more connect timeout;
+# keep the budget to a single short retry.
+_CONNECT_TIMEOUT_RETRIES = 1
+_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS = 0.25
 
 EVALUATOR_CALLS = [
     APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
@@ -892,6 +916,12 @@ class WebSocketMessage:
     subscription_description: str
 
 
+@dataclass
+class RateLimitMessage(WebSocketMessage):
+    # One is sent per refused call, so the page keeps a closed one closed.
+    type: str = "rate_limit_notification"
+
+
 def insert_subscription_tier_entries(subscription_tier_entries):
     try:
         for tier in subscription_tier_entries:
@@ -1129,6 +1159,11 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
     exceeded, the latest such timestamp is the first time all windows admit a
     call.
     """
+    # Self-hosted (OSS/EE) installs do not enforce SaaS plan API rate limits
+    # (matching check_if_row_limit_reached and Entitlements.can_create).
+    if not DeploymentMode.is_cloud():
+        return False, {}
+
     if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
         return False, {}
 
@@ -1377,7 +1412,7 @@ def log_api_call(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1417,6 +1452,79 @@ def log_api_call(
         return None
 
 
+def _connect_usage_databases(api_call_type):
+    """Open the usage-logging connections before any statement runs.
+
+    log_and_deduct_cost_for_api_request reads the call type and then writes one
+    APICallLog row unless a typed denial is raised; the read may be routed to a replica while the
+    write always goes to the primary. Connecting both aliases here, retrying a
+    connect timeout once, moves the connect step ahead of every statement, so a
+    retry never repeats a statement and cannot record or charge anything twice.
+    An already-open connection is left as is. A connect timeout inside a
+    caller's transaction, a second timeout, or any other error propagates to
+    the caller's handling unchanged.
+    """
+    aliases = dict.fromkeys(
+        (router.db_for_read(APICallType), router.db_for_write(APICallLog))
+    )
+    for alias in aliases:
+        connection = connections[alias]
+        # Read before connecting: Django's connect() resets in_atomic_block.
+        in_caller_transaction = connection.in_atomic_block
+        for attempt in range(_CONNECT_TIMEOUT_RETRIES + 1):
+            try:
+                connection.ensure_connection()
+                break
+            except OperationalError as error:
+                if not isinstance(error.__cause__, ConnectionTimeout):
+                    raise
+                if in_caller_transaction or attempt == _CONNECT_TIMEOUT_RETRIES:
+                    logger.warning(
+                        "usage_logging_db_connect_timeout",
+                        api_call_type=api_call_type,
+                        alias=alias,
+                        attempts=attempt + 1,
+                    )
+                    raise
+                connection.close()
+                time.sleep(_CONNECT_TIMEOUT_RETRY_DELAY_SECONDS)
+
+
+_DETECTED_MAPPING_MODALITIES: ContextVar[set[str] | None] = ContextVar(
+    "_DETECTED_MAPPING_MODALITIES", default=None
+)
+_API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL: dict[str, str] = {
+    APICallTypeChoices.TURING_FLASH_EVALUATOR.value: "turing_flash",
+    APICallTypeChoices.TURING_SMALL_EVALUATOR.value: "turing_small",
+}
+
+
+def _resolve_api_call_type_for_modalities(
+    api_call_type: str,
+    detected_modalities: set[str],
+    config: dict[str, Any],
+) -> str:
+    """Promote flash/small Turing call types when audio/PDF inputs route to Large."""
+    model_name = _API_CALL_TYPE_TO_ROUTABLE_TURING_MODEL.get(api_call_type)
+    if not model_name or config.get("inputs_as_text"):
+        return api_call_type
+    from agentic_eval.core.utils.model_config import ModelConfigs
+    from sdk.utils.helpers import _detect_routable_modalities
+
+    media_map = _detect_routable_modalities(
+        config.get("mappings"),
+        runtime_config=config,
+        inputs_as_text=bool(config.get("inputs_as_text")),
+        required_keys=config.get("required_keys"),
+    )
+    for idx, modality in enumerate(sorted(detected_modalities)):
+        media_map[f"detected_{idx}"] = modality
+    resolved = ModelConfigs.resolve_turing_model_for_modalities(model_name, media_map)
+    if resolved == ModelConfigs.TURING_LARGE.model_name:
+        return APICallTypeChoices.TURING_LARGE_EVALUATOR.value
+    return api_call_type
+
+
 # Function to log api call request in APICallLog table
 def log_and_deduct_cost_for_api_request(
     organization,
@@ -1438,7 +1546,16 @@ def log_and_deduct_cost_for_api_request(
         source_id = str(source_id)
 
     try:
-        has_audio, audio_second = check_audio_in_mappings(config)
+        detected_modalities: set[str] = set()
+        modalities_token = _DETECTED_MAPPING_MODALITIES.set(detected_modalities)
+        try:
+            has_audio, audio_second = check_audio_in_mappings(config, organization)
+        finally:
+            _DETECTED_MAPPING_MODALITIES.reset(modalities_token)
+        api_call_type = _resolve_api_call_type_for_modalities(
+            api_call_type, detected_modalities, config
+        )
+        _connect_usage_databases(api_call_type)
         api_call_type_instance = APICallType.objects.get(name=api_call_type)
 
         if has_audio:
@@ -1465,7 +1582,7 @@ def log_and_deduct_cost_for_api_request(
                 source_id=source_id,
                 workspace=workspace,
             )
-            message = WebSocketMessage(
+            message = RateLimitMessage(
                 alert_title=get_error_message("API_ALERT_TITLE").format(
                     config.get("time").capitalize(),
                     config.get("title").capitalize(),
@@ -1730,12 +1847,40 @@ def log_and_deduct_cost_for_resource_request(
                         amount=max(total_rows, 1),
                         properties={
                             "source": api_call_type,
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "total_rows": total_rows,
                         },
                     )
                 )
         except Exception:
             logger.debug("emit_resource_event_failed", api_call_type=api_call_type)
+
+
+def get_eval_api_call_price(
+    api_call_type_instance,
+    organization=None,
+    organization_subscription=None,
+) -> Decimal | None:
+    """Return the per-call price for an evaluation APICallType, or None."""
+    pricing = None
+    if organization is not None:
+        sub = organization_subscription
+        if sub is None:
+            sub = (
+                OrganizationSubscription.objects.select_related("subscription_tier")
+                .filter(organization=organization)
+                .first()
+            )
+        tier = getattr(sub, "subscription_tier", None)
+        if getattr(tier, "name", None) == SubscriptionTierChoices.CUSTOM.value:
+            pricing = Pricing.objects.filter(
+                api_call_type=api_call_type_instance, organization=organization
+            ).first()
+    if pricing is None:
+        pricing = Pricing.objects.filter(
+            api_call_type=api_call_type_instance, organization=None
+        ).first()
+    return pricing.price_per_call if pricing is not None else None
 
 
 # Function to deduct cost for api call or resource request
@@ -1756,9 +1901,9 @@ def deduct_cost_for_request(
         source_id = str(source_id)
 
     try:
-        organization_subscription = OrganizationSubscription.objects.filter(
-            organization=organization
-        ).first()
+        organization_subscription = create_organization_subscription_if_not_exists(
+            organization
+        )
 
         if api_call_type == "voice_call":
             # Always compute the duration-based cost from the Pricing table
@@ -1923,21 +2068,12 @@ def deduct_cost_for_request(
             "protect_evaluator",
             "protect_flash_evaluator",
         ]:
-            pricing = None
-            cost = 0
-
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=organization
-                ).first()
-            if pricing is None:
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=None
-                ).first()
-            cost += pricing.price_per_call
+            price = get_eval_api_call_price(
+                api_call_type_instance,
+                organization=organization,
+                organization_subscription=organization_subscription,
+            )
+            cost = price if price is not None else Decimal(0)
 
         elif (
             api_call_type == "error_localizer"
@@ -2212,28 +2348,14 @@ def check_if_user_creation_is_allowed(organization, config):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization,
-                resource_type__name=ResourceTypeChoices.USERS.value,
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type__name=ResourceTypeChoices.USERS.value,
-                organization=None,
-            ).first()
+        resource_limit_instance, subscription_tier = _resource_limit(
+            organization, organization_subscription, ResourceTypeChoices.USERS.value
+        )
         if resource_limit_instance is None:
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.USERS.value
             detail["limit"] = 0
-            detail["subscription_name"] = (
-                organization_subscription.subscription_tier.name
-            )
+            detail["subscription_name"] = subscription_tier.name
             return False, detail
 
         user_count = config.get("user_count", 1)
@@ -2243,9 +2365,7 @@ def check_if_user_creation_is_allowed(organization, config):
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.USERS.value
             detail["limit"] = resource_limit_instance.limit
-            detail["subscription_name"] = (
-                organization_subscription.subscription_tier.name
-            )
+            detail["subscription_name"] = subscription_tier.name
             return False, detail
         return True, {}
     except Exception as e:
@@ -2293,6 +2413,61 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
         )
 
 
+def _active_contract_plan(organization):
+    """The plan of the contract that stands behind the organization today, or None."""
+    from ee.usage.models.custom_billing import (
+        ContractStatusChoices,
+        OrganizationBillingContract,
+    )
+
+    today = timezone.now().date()
+    return (
+        OrganizationBillingContract.objects.filter(
+            organization=organization, status=ContractStatusChoices.ACTIVE
+        )
+        .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+        .values_list("plan_key", flat=True)
+        .first()
+    )
+
+
+def _limits_tier(organization_subscription, contract_plan):
+    """The tier whose resource limits an organization gets.
+
+    Neither a contract nor a bought plan changes the older subscription tier, so
+    a paying organization can still carry a lower one. An enterprise or custom
+    contract or plan gets the custom tier's limits, every other paid one at least
+    the business tier's. A higher tier that is already set stays as it is.
+    """
+    tier = organization_subscription.subscription_tier
+    name = tier.name
+    for plan in (contract_plan, organization_subscription.plan):
+        if plan in (None, "developer", PlanChoices.FREE.value):
+            continue
+        if plan in (PlanChoices.ENTERPRISE.value, PlanChoices.CUSTOM.value):
+            name = SubscriptionTierChoices.CUSTOM.value
+        elif name == SubscriptionTierChoices.FREE.value:
+            name = SubscriptionTierChoices.BUSINESS.value
+    if name == tier.name:
+        return tier
+    return SubscriptionTier.objects.filter(name=name).first() or tier
+
+
+def _resource_limit(organization, organization_subscription, resource):
+    """The limit an organization has for ``resource`` (None if there is none) and
+    the tier it is held to. The number agreed with the organization counts under a
+    contract and on the custom tier; everybody else gets the number of the tier."""
+    contract_plan = _active_contract_plan(organization)
+    tier = _limits_tier(organization_subscription, contract_plan)
+    limits = ResourceLimits.objects.filter(resource_type__name=resource)
+    limit = None
+    if contract_plan or tier.name == SubscriptionTierChoices.CUSTOM.value:
+        limit = limits.filter(organization=organization).first()
+    if limit is None:
+        limit = limits.filter(subscription_tier=tier, organization=None).first()
+    return limit, tier
+
+
 def check_if_row_limit_reached(organization, row_count):
     # Self-hosted (OSS/EE) installs do not enforce SaaS Free-tier row caps
     # (matching Entitlements.can_create and check_if_dataset_creation_is_allowed).
@@ -2304,24 +2479,9 @@ def check_if_row_limit_reached(organization, row_count):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.ROWS.value
-        ).first()
-
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization, resource_type=resource_type
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type=resource_type,
-                organization=None,
-            ).first()
+        resource_limit_instance, _ = _resource_limit(
+            organization, organization_subscription, ResourceTypeChoices.ROWS.value
+        )
         if resource_limit_instance is None:
             detail = {}
             detail["resource_name"] = ResourceTypeChoices.ROWS.value
@@ -2382,26 +2542,12 @@ def check_if_observe_creation_is_allowed(organization, existing=False):
             .count()
         )
 
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.OBSERVE.value
-        ).first()
-
         if not existing:
-            resource_limit_instance = None
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    organization=organization, resource_type=resource_type
-                ).first()
-
-            if resource_limit_instance is None:
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    subscription_tier=organization_subscription.subscription_tier,
-                    resource_type=resource_type,
-                    organization=None,
-                ).first()
+            resource_limit_instance, _ = _resource_limit(
+                organization,
+                organization_subscription,
+                ResourceTypeChoices.OBSERVE.value,
+            )
 
             if resource_limit_instance is None:
                 detail = {}
@@ -2460,26 +2606,12 @@ def check_if_prototype_creation_is_allowed(organization, existing=False):
             .count()
         )
 
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.PROTOTYPES.value
-        ).first()
-
         if not existing:
-            resource_limit_instance = None
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    organization=organization, resource_type=resource_type
-                ).first()
-
-            if resource_limit_instance is None:
-                resource_limit_instance = ResourceLimits.objects.filter(
-                    subscription_tier=organization_subscription.subscription_tier,
-                    resource_type=resource_type,
-                    organization=None,
-                ).first()
+            resource_limit_instance, _ = _resource_limit(
+                organization,
+                organization_subscription,
+                ResourceTypeChoices.PROTOTYPES.value,
+            )
 
             if resource_limit_instance is None:
                 detail = {}
@@ -2595,25 +2727,11 @@ def check_if_kb_creation_is_allowed(organization):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        resource_type = ResourceType.objects.filter(
-            name=ResourceTypeChoices.KNOWLEDGE_BASE.value
-        ).first()
-        logger.info(f"resource type: {resource_type}")
-        logger.info(f"resource type id : {resource_type.name}")
-        resource_limit_instance = None
-        if (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
-        ):
-            resource_limit_instance = ResourceLimits.objects.filter(
-                organization=organization, resource_type=resource_type
-            ).first()
-        if resource_limit_instance is None:
-            resource_limit_instance = ResourceLimits.objects.filter(
-                subscription_tier=organization_subscription.subscription_tier,
-                resource_type=resource_type,
-                organization=None,
-            ).first()
+        resource_limit_instance, _ = _resource_limit(
+            organization,
+            organization_subscription,
+            ResourceTypeChoices.KNOWLEDGE_BASE.value,
+        )
 
         if resource_limit_instance is None:
             logger.info("Resource tracker not found")
@@ -2642,16 +2760,51 @@ def check_if_kb_creation_is_allowed(organization):
         return False, detail
 
 
-def process_audio(value):
+def _fetch_audio_url(url: str) -> bytes:
+    """The body at a caller's audio ``url``, fetched through the URL guard
+    (``safe_fetch``): the connection goes to the address that was checked,
+    every redirect hop is checked again, no hop connects to a private,
+    link-local or metadata address or to a storage endpoint's address, and
+    the body is bounded by ``MAX_AUDIO_FILE_SIZE``."""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"Audio URL answered HTTP {response.status_code}")
+    return bytes(response.content)
+
+
+def process_audio(value, organization_id=None):
+    if is_missing_extra(av):
+        logger.warning(
+            "audio_duration_skipped_missing_extra",
+            extras_group="audio",
+            module="av",
+        )
+        return 0.0
     if isinstance(value, str) and value.startswith(("http://", "https://")):
-        container_source = value
-    else:
-        if isinstance(value, (bytes, bytearray)):
-            audio_bytes = bytes(value)
+        # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
+        # resolve and follow it itself, outside the guard. A URL into our
+        # own bucket is read by key for this organization, never over HTTP.
+        if names_own_storage(value):
+            audio_bytes = read_own_storage_media(value, organization_id)
         else:
-            audio_url = upload_audio_to_s3(value)
-            audio_bytes = download_audio_from_url(audio_url)
-        container_source = BytesIO(audio_bytes)
+            audio_bytes = _fetch_audio_url(value)
+    elif isinstance(value, (bytes, bytearray)):
+        audio_bytes = bytes(value)
+    else:
+        audio_url = upload_audio_to_s3(value)
+        # audio_url is the return value of our own upload just above, so
+        # it may be on the storage endpoint's address. A value the upload
+        # returns unchanged is the caller's own URL and gets no opt-out.
+        audio_bytes = download_audio_from_url(
+            audio_url, allow_storage_address=audio_url != value
+        )
+    container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV
     with av.open(container_source) as container:
@@ -2671,12 +2824,19 @@ def process_audio(value):
     return duration_seconds
 
 
-def check_audio_in_mappings(config):
+def _record_detected_modality(collector: set[str] | None, kind: Any) -> None:
+    if collector is not None and kind in ("audio", "pdf"):
+        collector.add(kind)
+
+
+def check_audio_in_mappings(config, organization=None):
     """
     Check config mappings for audio content and calculate total audio length.
 
     Args:
         config (dict): Configuration dictionary containing mappings
+        organization: the request's organization; audio in our own bucket is
+            read only for it
 
     Returns:
         tuple: (bool, float) - (has_audio, total_audio_length_in_seconds)
@@ -2691,6 +2851,13 @@ def check_audio_in_mappings(config):
         mappings = config["mappings"]
         has_audio = False
         total_audio_length = 0.0
+        collector = _DETECTED_MAPPING_MODALITIES.get()
+        raw_required_keys = config.get("required_keys")
+        required_key_set = (
+            {str(k) for k in raw_required_keys if isinstance(k, str) and k}
+            if isinstance(raw_required_keys, list | tuple | set) and raw_required_keys
+            else None
+        )
 
         for key, value in mappings.items():
             # Detect input type for the current value
@@ -2700,12 +2867,17 @@ def check_audio_in_mappings(config):
             input_type = detect_input_type(value)
 
             if isinstance(input_type, dict):
+                detected_kind = input_type.get("type")
+                if isinstance(value, str | list) and (
+                    required_key_set is None or str(key) in required_key_set
+                ):
+                    _record_detected_modality(collector, detected_kind)
                 # Check if audio type is detected
-                if input_type.get("type") == "audio":
+                if detected_kind == "audio":
                     has_audio = True
                     # Download and process audio to get length
                     try:
-                        total_audio_length += process_audio(value)
+                        total_audio_length += process_audio(value, organization)
 
                     except Exception as e:
                         logger.exception(
@@ -2724,7 +2896,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(item)
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in list: {str(e)}"
@@ -2739,7 +2913,9 @@ def check_audio_in_mappings(config):
                             ):
                                 has_audio = True
                                 try:
-                                    total_audio_length += process_audio(sub_value)
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
                                 except Exception as e:
                                     logger.exception(
                                         f"Error processing audio in dict: {str(e)}"

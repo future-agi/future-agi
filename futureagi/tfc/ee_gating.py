@@ -30,10 +30,10 @@ import logging
 from enum import Enum
 from typing import Any, Callable, Optional, Union
 
-from django.conf import settings
 from rest_framework import status as drf_status
 from rest_framework.exceptions import APIException
 from temporalio.exceptions import ApplicationError
+
 from tfc.capabilities.registry import PAID_FEATURES
 from tfc.ee_loader import has_ee
 
@@ -71,6 +71,7 @@ class EEFeature(str, Enum):
     ERROR_FEED = "error_feed"
     INSTANT_EVAL = "instant_eval"
     INSIGHTS = "insights"
+    TOPICS = "topics"
     FIX_MY_AGENT = "fix_my_agent"
 
 
@@ -164,6 +165,34 @@ def is_oss() -> bool:
         return True
 
 
+# Features another entitlement grants. Topics bills and is entitled as part
+# of Insights (Q2): an Insights grant opens Topics. A grant that names Topics
+# on its own still opens it, so licences issued for Topics keep working.
+_GRANTED_BY: dict[str, str] = {EEFeature.TOPICS.value: EEFeature.INSIGHTS.value}
+
+
+def granted_features() -> tuple[tuple[str, str], ...]:
+    """Each ``(feature, the entitlement that also grants it)`` pair, for
+    anything that reports features as ``check_ee_feature`` decides them
+    (the capabilities payload)."""
+    return tuple(_GRANTED_BY.items())
+
+
+def _service_unavailable(exc) -> bool:
+    """Whether a denial only means the entitlement service couldn't answer.
+    Such a denial is raised as it is, never masked by another grant."""
+    if entitlements_unavailable(exc):
+        return True
+    if isinstance(exc, ApplicationError):
+        details = getattr(exc, "details", None) or ()
+        first = details[0] if details else None
+        reason = first.get("reason_code") if isinstance(first, dict) else None
+        if reason == "RESOLVER_UNAVAILABLE":
+            return True
+        return "unavailable" in str(exc).lower()
+    return False
+
+
 def check_ee_feature(
     feature: FeatureName,
     *,
@@ -174,6 +203,12 @@ def check_ee_feature(
 
     Delegates to tfc.capabilities.service when configured (after
     AppConfig.ready). Falls back to legacy logic during early startup.
+
+    A feature another entitlement grants (``_GRANTED_BY``: Topics by
+    Insights) is checked against that entitlement first, then against its
+    own; a refusal names the granting entitlement, so the upgrade prompt
+    offers it. A denial that only means the service couldn't answer is
+    raised as it is.
 
     Args:
         feature: EEFeature member, or a string present in EE_FEATURES_OSS.
@@ -191,7 +226,30 @@ def check_ee_feature(
         FeatureUnavailable or temporalio.exceptions.ApplicationError.
     """
     feature_str = _feature_name(feature)
+    granted_by = _GRANTED_BY.get(feature_str)
+    if granted_by is None:
+        _check_one(feature_str, org_id=org_id, activity=activity)
+        return
+    try:
+        _check_one(granted_by, org_id=org_id, activity=activity)
+        return
+    except (FeatureUnavailable, ApplicationError) as denied:
+        if _service_unavailable(denied):
+            raise
+        try:
+            _check_one(feature_str, org_id=org_id, activity=activity)
+            return
+        except (FeatureUnavailable, ApplicationError):
+            raise denied from None
 
+
+def _check_one(
+    feature_str: str,
+    *,
+    org_id: str | None = None,
+    activity: bool = False,
+) -> None:
+    """One entitlement's check, as ``check_ee_feature`` describes it."""
     # Only gate known EE features. A typo or a non-EE string should not
     # trigger a 402 — treat it as "not our concern".
     if feature_str not in EE_FEATURES_OSS:
@@ -277,7 +335,7 @@ def _try_capability_service(
     try:
         from tfc.capabilities import service
         from tfc.capabilities.registry import is_registered
-    except Exception:
+    except ImportError:
         return False
 
     if not service.is_configured():
@@ -450,3 +508,111 @@ def _raise_denied(
             non_retryable=True,
         )
     raise FeatureUnavailable(feature, detail=detail, upgrade_cta=upgrade_cta)
+
+
+def org_stores_logs_as_before(org_id: str | None) -> bool:
+    """Return True when Cloud billing marks ``org_id`` as storing gateway logs
+    without an explicit storage choice.
+
+    Returns False in OSS or when the Cloud billing package is absent. Lookup
+    errors propagate so callers fail closed instead of waiving storage billing.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing.existing_companies import stores_logs_as_before
+    except ImportError:
+        return False
+    return bool(stores_logs_as_before(str(org_id)))
+
+
+def org_uses_v2_first(org_id: str | None) -> bool:
+    """Return True unless Cloud billing confirms ``org_id`` uses legacy V1 pricing.
+
+    Returns True in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
+    """
+    if not org_id or is_oss():
+        return True
+    try:
+        from ee.cloud.billing import consumer as billing_consumer
+    except ImportError:
+        return True
+    # Prefer the public port when the paired EE package exports it; fall back to
+    # the legacy name only while the pinned EE release lacks the public symbol.
+    uses_v2_fn = (
+        getattr(billing_consumer, "org_uses_v2_first", None)
+        or billing_consumer._org_uses_v2_first
+    )
+    return bool(uses_v2_fn(str(org_id)))
+
+
+def org_has_simulation_time_free(org_id: str | None, month: str) -> bool:
+    """Return True when Cloud billing exempts ``org_id`` from simulation compute
+    charges for ``month``.
+
+    Returns False in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing import consumer as billing_consumer
+        from ee.cloud.billing.existing_companies import Companies
+    except ImportError:
+        return False
+    uses_v2_fn = (
+        getattr(billing_consumer, "org_uses_v2_first", None)
+        or billing_consumer._org_uses_v2_first
+    )
+    companies = Companies([str(org_id)])
+    return bool(
+        companies.has_simulation_time_free(
+            str(org_id),
+            month,
+            on_new_names=uses_v2_fn(str(org_id), None, companies),
+        )
+    )
+
+
+def is_org_from_before_pricing_v2(org_id: str | None) -> bool:
+    """Return True when Cloud billing marks ``org_id`` as existing before Pricing V2.
+
+    Returns False in OSS or when the Cloud billing package is absent. Lookup
+    errors propagate so callers choose the explicit fail-closed policy.
+    """
+    if not org_id or is_oss():
+        return False
+    try:
+        from ee.cloud.billing import existing_companies
+    except ImportError:
+        return False
+    return bool(existing_companies.is_from_before(str(org_id)))
+
+
+def wallet_after_current_month(
+    org: Any,
+    wallet_micros: int,
+    *,
+    frozen: bool = False,
+) -> tuple[int, bool] | None:
+    """Return ``(left_micros, balance_exhausted)`` after current-month Developer usage."""
+    if is_oss():
+        return None
+    try:
+        from ee.cloud.billing import billing_v2_views
+    except ImportError:
+        return None
+    fn = getattr(billing_v2_views, "wallet_after_current_month", None)
+    if fn is None:
+        return None
+    try:
+        left: tuple[int, bool] | None = fn(org, wallet_micros, frozen=frozen)
+        return left
+    except Exception:  # noqa: BLE001 - fall back to stored ledger balance on read error
+        logger.warning(
+            "ee_wallet_after_current_month_failed",
+            extra={"org_id": str(getattr(org, "id", ""))},
+            exc_info=True,
+        )
+        return None

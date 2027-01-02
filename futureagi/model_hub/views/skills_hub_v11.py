@@ -7,11 +7,12 @@ from uuid import UUID
 
 from django.conf import settings
 from drf_yasg import openapi
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.skills_hub_v11 import HubSkillJob
 from model_hub.selectors import skills_hub_v11 as selectors
 from model_hub.serializers import skills_hub as v1
@@ -394,9 +395,8 @@ class SkillAssistView(SkillsV11View):
         proposal = selectors.get_owned_proposal(
             principal=self.principal, skill_id=skill_id, proposal_id=proposal_id
         )
-        return self.output(
-            request, s.AssistProposalOut, selectors.proposal_summary(proposal=proposal)
-        )
+        value = selectors.proposal_summary(principal=self.principal, proposal=proposal)
+        return self.output(request, s.AssistProposalOut, value)
 
 
 class SkillApplyAssistView(SkillsV11View):
@@ -503,6 +503,12 @@ class SkillStageSourceView(SkillsV11View):
 
 
 class SkillLabelProtectionView(SkillsV11View):
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @contract(s.ProtectionOut)
     def get(self, request: Request, skill_id: UUID) -> Response:
         return self.output(

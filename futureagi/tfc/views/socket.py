@@ -20,6 +20,7 @@ from tfc.utils.websocket_relay_auth import (
     RELAY_TIMESTAMP_HEADER,
     relay_signature_is_valid,
 )
+from tfc.utils.websocket_relay_metrics import record_relay_outcome
 
 logger = structlog.get_logger(__name__)
 
@@ -90,6 +91,7 @@ class CallWebsocketView(APIView):
         # user.organization FK without access to that organization.
         organization = getattr(request, "organization", None)
         if organization is None:
+            record_relay_outcome("server", "missing_organization", status_code=403)
             return self._gm.forbidden_response(
                 "An authenticated organization is required."
             )
@@ -103,8 +105,10 @@ class CallWebsocketView(APIView):
             async_to_sync(get_channel_layer().group_send)(
                 *relay_delivery(organization.id, message, subscription)
             )
+            record_relay_outcome("server", "ok", status_code=200)
             return self._gm.success_response("Message sent to websocket")
         except Exception as exc:  # noqa: BLE001 - relay boundary; logs a sanitized traceback
+            record_relay_outcome("server", "delivery_failed", status_code=400)
             logger.error(
                 "websocket_relay_delivery_failed",
                 error_type=type(exc).__name__,

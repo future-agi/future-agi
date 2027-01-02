@@ -205,6 +205,9 @@ def _resolve_child_pinned_versions(child_ids, child_pinned_versions):
 
 def composite_version_snapshot(parent, links) -> dict:
     return {
+        # The composite's jury, or None for an ordinary composite, so a version
+        # saved without one never runs a jury saved later.
+        "jury": copy.deepcopy((parent.config or {}).get("jury")),
         "aggregation_enabled": parent.aggregation_enabled,
         "aggregation_function": parent.aggregation_function,
         "composite_child_axis": parent.composite_child_axis or "",
@@ -461,6 +464,17 @@ def _validate_and_apply_restore(
     if version.eval_tags is not None:
         locked_parent.eval_tags = list(version.eval_tags)
         update_fields.append("eval_tags")
+    # Restoring or activating a version makes its jury, or its absence, the
+    # live jury: a version saved without one (or before juries were
+    # versioned) is an ordinary composite again.
+    live_config = dict(locked_parent.config or {})
+    if snapshot.get("jury"):
+        live_config["jury"] = copy.deepcopy(snapshot["jury"])
+    else:
+        live_config.pop("jury", None)
+    if live_config != (locked_parent.config or {}):
+        locked_parent.config = live_config
+        update_fields.append("config")
     locked_parent.eval_type = infer_composite_eval_type(
         derive_eval_type(child) for child in ordered_children
     )
@@ -557,6 +571,8 @@ def restore_composite_as_new_version(
             ),
             choices=copy.deepcopy(locked_version.choices),
             multi_choice=locked_version.multi_choice,
+            # The mirror keeps the saved snapshot as given (its jury or none).
+            created_source="restore",
             make_default=True,
         )
         return new_version

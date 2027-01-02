@@ -381,3 +381,40 @@ func TestSyncKeysFromControlPlane_NonAdvancingCursorFailsWithoutMutatingStore(t 
 		t.Fatal("existing synced key must remain untouched when paginated pull fails")
 	}
 }
+
+// A key revoked on the gateway while a pull is out stays revoked: the pull's
+// snapshot predates the revocation and must not load the key again.
+func TestSyncKeysFromControlPlane_StaleSnapshotDoesNotReactivateRevokedKey(t *testing.T) {
+	for name, complete := range map[string]string{"marker missing": "", "complete": `,"complete":true`} {
+		t.Run(name, func(t *testing.T) {
+			ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config", KeyType: "internal"}))
+			ks.SyncFromHashes([]SyncedKey{
+				{ID: "key_victim", Name: "victim", KeyHash: HashKey("sk-agentcc-victim")},
+				{ID: "key_keep", Name: "keep", KeyHash: HashKey("sk-agentcc-keep")},
+			})
+
+			body := `{"status":true,"result":[` +
+				`{"id":"key_victim","name":"victim","key_hash":"` + HashKey("sk-agentcc-victim") + `"},` +
+				`{"id":"key_keep","name":"keep","key_hash":"` + HashKey("sk-agentcc-keep") + `"}]` + complete + `}`
+			// The revocation lands while the control-plane pull is in flight.
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ks.Revoke("key_victim")
+				io.WriteString(w, body)
+			}))
+			defer controlPlane.Close()
+
+			if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err != nil {
+				t.Fatalf("SyncKeysFromControlPlane(stale snapshot): %v", err)
+			}
+			if ks.Authenticate("sk-agentcc-victim") != nil {
+				t.Fatal("stale snapshot must not reactivate a key revoked while the pull was in flight")
+			}
+			if k := ks.Authenticate("sk-agentcc-keep"); k == nil || k.ID != "key_keep" {
+				t.Fatalf("unrevoked key = %+v, want key_keep active", k)
+			}
+			if k := ks.Authenticate("sk-agentcc-config"); k == nil || k.ID != "cfg_1" {
+				t.Fatalf("config key = %+v, want cfg_1 preserved", k)
+			}
+		})
+	}
+}

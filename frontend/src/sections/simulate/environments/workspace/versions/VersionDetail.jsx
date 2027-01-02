@@ -59,7 +59,10 @@ function SuiteMembers({ envId, version }) {
       <Box sx={{ overflowX: "auto" }}>
         <Table
           size="small"
-          sx={{ "& td": { height: ROW_HEIGHT.default } }}
+          sx={{
+            "& td": { height: ROW_HEIGHT.default },
+            "& tbody tr:last-of-type td": { borderBottom: 0 },
+          }}
           aria-label={VERSIONS_COPY.detail.scenarios(
             named(version),
             members.length,

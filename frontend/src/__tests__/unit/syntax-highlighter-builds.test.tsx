@@ -123,7 +123,7 @@ describe("light syntax highlighter builds", () => {
         text.replace(/\s+/g, " "),
       );
       expect(container.querySelector("pre")).toHaveStyle({
-        fontSize: "12px",
+        fontSize: "11px",
         whiteSpace: "pre",
         overflowX: "auto",
       });

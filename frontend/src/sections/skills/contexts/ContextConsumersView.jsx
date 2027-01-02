@@ -136,7 +136,7 @@ function ConsumerRows({ data, windowDays, onWindowChange, onPageChange, versionN
       {selected && <Box sx={{ p: 2, minWidth: 0 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ position: 'sticky', top: 0, bgcolor: 'background.paper', py: 1, zIndex: 1 }}>
           <Box><Typography component="h2" id="consumer-receipts-title" variant="m1">{selected.binding.name}</Typography><Typography variant="s3" color="text.secondary">Delivery receipts</Typography></Box>
-          <IconButton aria-label="Close delivery receipts" onClick={() => setSelectedId(null)}><Iconify icon="solar:close-linear" width={18} /></IconButton>
+          <IconButton aria-label="Close delivery receipts" onClick={() => setSelectedId(null)}><Iconify icon="solar:close-linear" width={16} /></IconButton>
         </Stack>
         <Stack spacing={2}>
           <Alert severity="info"><Typography variant="s3" component="div">Next step</Typography><Typography variant="s1" component="div">{consumerNextStep(selected.nextActionCode)}</Typography></Alert>

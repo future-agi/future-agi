@@ -2,14 +2,18 @@ package toolrouter
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
 
 //go:embed catalog_data.json.gz
@@ -140,6 +144,8 @@ type SearchHit struct {
 	Score         float64  `json:"score"`
 	BaseUrl       string   `json:"base_url"`
 	Tool          ToolSpec `json:"tool"`
+	// Callable: the caller can call the tool by its full name on the MCP endpoint.
+	Callable bool `json:"callable"`
 }
 
 // SearchResponse summarizes BM25-IDF search results and token compression.
@@ -153,6 +159,8 @@ type SearchResponse struct {
 	FullCatalogTokens         int         `json:"full_catalog_tokens"`
 	RoutedTokens              int         `json:"routed_tokens"`
 	TokenReductionPct         float64     `json:"token_reduction_pct"`
+	OwnToolCount              int         `json:"own_tool_count"` // the caller's own tools, see OwnTool
+	OwnToolsUnknown           bool        `json:"own_tools_unknown,omitempty"`
 	Results                   []SearchHit `json:"results"`
 }
 
@@ -283,7 +291,7 @@ var (
 
 func loadEmbeddedCatalogTruth() map[string]catalogTruth {
 	embeddedTruthOnce.Do(func() {
-		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON)
+		embeddedTruthMap = parseCatalogTruthFast(connectors.BundleJSON())
 	})
 	return embeddedTruthMap
 }
@@ -299,7 +307,8 @@ func isDemoOrPlaceholderHost(rawURL string) bool {
 	}
 	switch host {
 	case "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
-		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org",
+		"ci.woodpecker-ci.org", "gerrit-review.googlesource.com":
 		return true
 	}
 	for _, label := range strings.Split(host, ".") {
@@ -369,7 +378,7 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 
 		// Exclude REST tools for apps that have no served REST provider in the
 		// catalog (and fail closed if embedded catalog truth failed to load,
-		// OME-1433).
+		// fail closed).
 		if len(conn.Tools) > 0 && (truthBySlug == nil || !truth.hasRestRuntime) {
 			c.UnservedRestExcludedCount++
 			conn.Tools = nil
@@ -549,17 +558,8 @@ func (c *Catalog) GetTool(fullName string) (*IndexedTool, bool) {
 	return t, ok
 }
 
-// ListTools returns a paginated slice of indexed tools filtered by connector/vertical/readOnly.
-func (c *Catalog) ListTools(connector, vertical string, readOnlyOnly bool, offset, limit int) ([]*IndexedTool, int) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	if offset < 0 {
-		offset = 0
-	}
+// matching are the catalog's tools filtered by connector/vertical/readOnly.
+func (c *Catalog) matching(connector, vertical string, readOnlyOnly bool) []*IndexedTool {
 	filtered := make([]*IndexedTool, 0, min(len(c.tools), 256))
 	for _, it := range c.tools {
 		if connector != "" && it.Connector != connector {
@@ -573,15 +573,23 @@ func (c *Catalog) ListTools(connector, vertical string, readOnlyOnly bool, offse
 		}
 		filtered = append(filtered, it)
 	}
-	total := len(filtered)
-	if offset >= total {
-		return nil, total
+	return filtered
+}
+
+// listLimit is how many tools one page of a listing has.
+func listLimit(asked int) int {
+	if asked <= 0 {
+		return 50
 	}
-	end := offset + limit
-	if end > total {
-		end = total
+	return min(asked, 500)
+}
+
+// searchLimit is how many tools a search answers with.
+func searchLimit(asked int) int {
+	if asked <= 0 {
+		return 8
 	}
-	return filtered[offset:end], total
+	return min(asked, 50)
 }
 
 // ListConnectors returns a paginated slice of lightweight connector summaries for hub UIs.
@@ -644,7 +652,7 @@ func (c *Catalog) ListConnectors(vertical, authScheme, query string, offset, lim
 	}
 	total := len(matched)
 	if offset >= total {
-		return nil, total
+		return []ConnectorSummary{}, total // JSON [], not null
 	}
 	end := offset + limit
 	if end > total {
@@ -655,13 +663,7 @@ func (c *Catalog) ListConnectors(vertical, authScheme, query string, offset, lim
 
 // SearchTools ranks tools across the entire catalog using an inverted BM25-IDF index.
 func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
-	topK := req.TopK
-	if topK <= 0 {
-		topK = 8
-	}
-	if topK > 50 {
-		topK = 50
-	}
+	topK := searchLimit(req.TopK)
 
 	rawTokens := tokenize(req.Query)
 	qTokens := make([]string, 0, len(rawTokens))
@@ -772,10 +774,6 @@ func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
 			Tool:          m.it.Tool,
 		})
 	}
-	reduction := 0.0
-	if c.fullCatalogTokens > 0 {
-		reduction = math.Round((1.0-float64(routedTokens)/float64(c.fullCatalogTokens))*10000) / 100
-	}
 	return SearchResponse{
 		Query:                     req.Query,
 		CatalogVersion:            c.Bundle.Version,
@@ -785,9 +783,35 @@ func (c *Catalog) SearchTools(req SearchRequest) SearchResponse {
 		UnservedRestExcludedCount: c.UnservedRestExcludedCount,
 		FullCatalogTokens:         c.fullCatalogTokens,
 		RoutedTokens:              routedTokens,
-		TokenReductionPct:         reduction,
+		TokenReductionPct:         reductionPct(routedTokens, c.fullCatalogTokens),
 		Results:                   hits,
 	}
+}
+
+func reductionPct(routed, full int) float64 {
+	if full <= 0 {
+		return 0
+	}
+	return math.Round((1.0-float64(routed)/float64(full))*10000) / 100
+}
+
+// checkArguments says why args do not fit a tool's input schema, "" when they
+// do: an argument of the wrong type, or one that a closed schema
+// (additionalProperties false) does not name.
+func checkArguments(schema map[string]interface{}, args map[string]interface{}) string {
+	if open, ok := schema["additionalProperties"].(bool); ok && !open {
+		props, _ := schema["properties"].(map[string]interface{})
+		for _, name := range slices.Sorted(maps.Keys(args)) {
+			if _, known := props[name]; !known {
+				return fmt.Sprintf("unknown parameter %q", name)
+			}
+		}
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return "the tool's input schema cannot be read"
+	}
+	return mcp.ValidateArgsAgainstSchema(raw, args)
 }
 
 // ExecuteTool validates input schema, enforces fail-closed approval on destructive
@@ -803,7 +827,7 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 			Tool:   req.Tool,
 			DryRun: false,
 			Code:   "execution_not_supported",
-			Error:  "live tool execution is not supported on /v1/tools/execute; set dry_run=true to validate and compile, or invoke tools via /mcp",
+			Error:  "live tool execution is not supported on /v1/tools/execute; set dry_run=true to validate and compile",
 		}
 	}
 	it, ok := c.GetTool(req.Tool)
@@ -850,6 +874,18 @@ func (c *Catalog) ExecuteTool(req ExecuteRequest) ExecuteResponse {
 					Error:     fmt.Sprintf("missing required parameter %q", field),
 				}
 			}
+		}
+	}
+
+	if msg := checkArguments(it.Tool.InputSchema, args); msg != "" {
+		return ExecuteResponse{
+			OK:        false,
+			Tool:      it.FullName,
+			Connector: it.Connector,
+			Posture:   it.Tool.Posture,
+			DryRun:    dryRun,
+			Code:      "validation_error",
+			Error:     msg,
 		}
 	}
 

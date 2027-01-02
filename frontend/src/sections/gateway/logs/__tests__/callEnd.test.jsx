@@ -219,7 +219,7 @@ describe("A call that ended before the provider reported usage", () => {
       within(note).getByRole("heading", { name: ENDED }),
     ).toBeInTheDocument();
     expect(note).toHaveTextContent(
-      "The request was sent to the provider and ended before the answer finished. The log does not say whether the client, the provider or the request's deadline ended it.",
+      "The request ended at the provider before the answer finished; the log doesn't say whether the client, provider or deadline ended it.",
     );
     expect(note).toHaveTextContent(`Error text: ${ERROR_TEXT}`);
   });
@@ -292,6 +292,40 @@ describe("A call its client cancelled", () => {
       within(note).getByRole("heading", { name: CANCELLED }),
     ).toBeInTheDocument();
     expect(sectionTitled("Billing")).not.toHaveTextContent(CHARGED);
+  });
+
+  it("does not display Billed in the timeline when a stopped call has unknown or zero cost", () => {
+    openDrawer({
+      ...CLIENT_CANCELLED,
+      id: "log-client-cancel-unknown",
+      cost: null,
+      cost_source: "unpriced",
+      usage_estimated: false,
+      metadata: {
+        ...CLIENT_CANCELLED.metadata,
+        call_end: "client_cancelled",
+        cost_source: "unpriced",
+        usage_estimated: "false",
+      },
+      attempts: [
+        {
+          ...CLIENT_CANCELLED.attempts[0],
+          billable: true,
+          billed_cost_micros: 0,
+          upstream_cost_micros: 0,
+          cost_source: "unpriced",
+        },
+      ],
+      billing: {
+        ...CLIENT_CANCELLED.billing,
+        billed: null,
+        cost_source: "unpriced",
+        usage_estimated: false,
+      },
+    });
+    const attempt = timelineRow("attempt");
+    expect(attempt).toHaveTextContent(CANCELLED);
+    expect(attempt).not.toHaveTextContent("Billed");
   });
 });
 

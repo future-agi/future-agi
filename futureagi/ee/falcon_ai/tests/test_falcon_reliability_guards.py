@@ -336,13 +336,13 @@ def test_timed_out_falcon_dataset_append_reconciles_without_duplicate_rows(
 
     entered_commit = threading.Event()
     release_commit = threading.Event()
-    orig_create = Row.objects.create
+    orig_bulk_create = Row.objects.bulk_create
 
-    def gated_create(*args, **kwargs):
+    def gated_bulk_create(*args, **kwargs):
         if not entered_commit.is_set():
             entered_commit.set()
-            release_commit.wait(timeout=5)
-        return orig_create(*args, **kwargs)
+            release_commit.wait(timeout=10)
+        return orig_bulk_create(*args, **kwargs)
 
     agent = AgentLoop(
         tool_context=ToolContext(
@@ -363,40 +363,50 @@ def test_timed_out_falcon_dataset_append_reconciles_without_duplicate_rows(
                 "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
                 return_value=MagicMock(status="created"),
             ),
-            patch.object(Row.objects, "create", side_effect=gated_create),
+            patch.object(Row.objects, "bulk_create", side_effect=gated_bulk_create),
         ):
-            content1, is_err1, _ = await agent._dispatch_builtin_tool(
-                add_tool, "add_dataset_rows", args
-            )
-            assert is_err1 is True
-            assert "outcome is unknown" in content1.lower()
-            match = re.search(r"operation_id='([^']+)'", content1)
-            assert match is not None
-            op_id = match.group(1)
+            try:
+                content1, is_err1, _ = await agent._dispatch_builtin_tool(
+                    add_tool, "add_dataset_rows", args
+                )
+                assert is_err1 is True
+                assert "outcome is unknown" in content1.lower()
+                match = re.search(r"operation_id='([^']+)'", content1)
+                assert match is not None
+                op_id = match.group(1)
 
-            # Release the in-flight DB write and let it commit
-            release_commit.set()
-            await asyncio.sleep(0.2)
+                # Restore a generous deadline for non-timeout calls and wait
+                # deterministically for the in-flight DB write to finish committing.
+                agent.BUILTIN_TOOL_TIMEOUT_SECONDS = 10.0
+                pending = agent._pending_dataset_appends.get(op_id)
+                assert pending is not None
+                release_commit.set()
+                await asyncio.wait_for(asyncio.shield(pending["task"]), timeout=10.0)
+                # The write must have gone through the gate, or the timeout above
+                # only depended on how fast the machine is.
+                assert entered_commit.is_set()
 
-            # Retry the same logical append with the returned operation_id
-            retry_args = {**args, "operation_id": op_id}
-            content2, is_err2, _ = await agent._dispatch_builtin_tool(
-                add_tool, "add_dataset_rows", retry_args
-            )
-            assert is_err2 is False
+                # Retry the same logical append with the returned operation_id
+                retry_args = {**args, "operation_id": op_id}
+                content2, is_err2, _ = await agent._dispatch_builtin_tool(
+                    add_tool, "add_dataset_rows", retry_args
+                )
+                assert is_err2 is False
 
-            # Even a second direct retry with the same operation_id stays idempotent
-            content3, is_err3, _ = await agent._dispatch_builtin_tool(
-                add_tool, "add_dataset_rows", retry_args
-            )
-            assert is_err3 is False
+                # Even a second direct retry with the same operation_id stays idempotent
+                content3, is_err3, _ = await agent._dispatch_builtin_tool(
+                    add_tool, "add_dataset_rows", retry_args
+                )
+                assert is_err3 is False
 
-            # A distinct logical append (no operation_id) with identical cell value
-            # MUST still create a second row.
-            _, is_err4, _ = await agent._dispatch_builtin_tool(
-                add_tool, "add_dataset_rows", args
-            )
-            assert is_err4 is False
+                # A distinct logical append (no operation_id) with identical cell value
+                # MUST still create a second row.
+                _, is_err4, _ = await agent._dispatch_builtin_tool(
+                    add_tool, "add_dataset_rows", args
+                )
+                assert is_err4 is False
+            finally:
+                release_commit.set()
 
     asyncio.run(scenario())
 

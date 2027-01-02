@@ -11,7 +11,7 @@ export default function FallbackChainWarning({ fallbacks, onTrim }) {
       severity="warning"
       sx={{ mt: 1 }}
       action={
-        <Button color="inherit" onClick={onTrim}>
+        <Button variant="outlined" color="inherit" onClick={onTrim}>
           Trim to {MAX_MODEL_FALLBACKS}
         </Button>
       }

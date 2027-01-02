@@ -12,7 +12,7 @@ import os
 import typing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from temporalio.worker import (
     ResourceBasedSlotConfig,
@@ -24,6 +24,7 @@ from temporalio.worker import (
 
 from tfc.temporal import TEMPORAL_HOST, TEMPORAL_NAMESPACE, get_queue_name
 from tfc.temporal.common.client import get_client
+from tfc.temporal.common.lookup_threads import give_lookups_own_threads
 from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
 from tfc.temporal.common.registry import (
     get_activities_for_queue,
@@ -111,6 +112,7 @@ async def run_worker(
     target_memory_usage: Optional[float] = None,
     target_cpu_usage: Optional[float] = None,
     skip_otel_init: bool = False,
+    workflow_runner: Any | None = None,
 ) -> None:
     """
     Run a Temporal worker for the specified task queue.
@@ -127,6 +129,11 @@ async def run_worker(
             Only used when target_memory_usage is set. Default: 1.0 (no CPU limit).
         skip_otel_init: Skip OTel initialization (caller already did it).
     """
+    if task_queue == "backfill" and max_concurrent_activities != 1:
+        raise ValueError(
+            "backfill queue requires max_concurrent_activities=1 "
+            "(process-wide Vapi rate limiter)"
+        )
     # Initialize OpenTelemetry FIRST (before any other imports)
     # This ensures all activities, DB queries, Redis, and HTTP calls are traced
     if not skip_otel_init:
@@ -220,6 +227,7 @@ async def run_worker(
     # use our larger thread pool instead of Django's small default pool
     loop = asyncio.get_running_loop()
     loop.set_default_executor(activity_executor)
+    give_lookups_own_threads(loop)
 
     log.info(
         "activity_executor_created",
@@ -242,6 +250,8 @@ async def run_worker(
         "max_heartbeat_throttle_interval": timedelta(seconds=5),
         "interceptors": [MediaToolActivityInterceptor(), SentryInterceptor()],
     }
+    if workflow_runner is not None:
+        worker_kwargs["workflow_runner"] = workflow_runner
 
     if graceful_shutdown_timeout:
         worker_kwargs["graceful_shutdown_timeout"] = graceful_shutdown_timeout

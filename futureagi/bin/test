@@ -50,6 +50,12 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+# The UUID database doesn't exist yet. Do not silently overwrite a caller's URL.
+if [[ ${FI_OWNED_SESSION_TESTS:-} == 1 && ( -n ${CH25_DATABASE:-} || -n ${CH_DATABASE:-} || -n ${DATABASE_URL:-} ) ]]; then
+    printf '%s\n' 'Refusing preselected database in owned session mode' >&2
+    exit 2
+fi
+
 # Test environment variables
 export DJANGO_SETTINGS_MODULE=tfc.settings.test
 export DATABASE_URL=postgres://test_user:test_password@localhost:$FI_TEST_PG_PORT/test_tfc
@@ -81,6 +87,18 @@ if [ -n "$FI_TEST_STACK_OVERRIDE" ]; then
     export REDIS_LOCK_URL="redis://localhost:$FI_TEST_REDIS_PORT/2"
 fi
 
+# Owned session suites use only verified compose endpoints. Never run the
+# pre-pytest migration on the maintenance database in this mode; pytest-django
+# provisions the test database itself.
+if [ "${FI_OWNED_SESSION_TESTS:-}" = 1 ]; then
+    export FI_CH_TEST_SIDECAR_HTTP_PORT="$FI_TEST_CH_HTTP_PORT"
+    export FI_CH_TEST_SIDECAR_NATIVE_PORT="$FI_TEST_CH_NATIVE_PORT"
+    export FI_SKIP_CH25_MIGRATION=1
+    export PG_PORT="$FI_TEST_PG_PORT"
+    export PG_HOST="${PG_HOST:-localhost}" PG_DB="${PG_DB:-test_tfc}"
+    export PG_TEST_DB="${PG_TEST_DB:-test_tfc_test}"
+fi
+
 show_help() {
     echo "Usage: bin/test [command] [options]"
     echo ""
@@ -95,7 +113,7 @@ show_help() {
     echo "  up            Start test services"
     echo "  down          Stop test services"
     echo "  logs          Show service logs"
-    echo "  reset         Reset test database"
+    echo "  reset         Recreate the test services (drops all test data) and migrate test_tfc"
     echo "  status        Show service status"
     echo ""
     echo "Options:"
@@ -103,6 +121,7 @@ show_help() {
     echo "  -v            Verbose output"
     echo "  -k <pattern>  Run tests matching pattern"
     echo "  -n <N>        Run on N pytest-xdist workers (--dist worksteal unless --dist is given)"
+    echo "                (16 was fastest for the full suite on a 32-core machine)"
     echo "  --no-services Skip starting services"
     echo ""
     echo "Examples:"
@@ -187,8 +206,12 @@ stop_services() {
     echo -e "${GREEN}Services stopped${NC}"
 }
 
-# Run migrations
+# Migrate test_tfc (reset only). pytest builds and migrates its own test database,
+# as Backend CI does, so the pytest commands do not run this.
 run_migrations() {
+    if [ "${FI_OWNED_SESSION_TESTS:-}" = 1 ]; then
+        return
+    fi
     echo -e "${YELLOW}Running migrations...${NC}"
     local log_file
     log_file="$(mktemp "${TMPDIR:-/tmp}/futureagi-test-migrate.XXXXXX")"
@@ -302,7 +325,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running unit tests...${NC}"
         run_pytest -m "unit" "$@"
@@ -311,7 +333,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running integration tests...${NC}"
         run_pytest -m "integration" "$@"
@@ -325,7 +346,6 @@ case "${1:-}" in
         shift 2
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests for $app_name...${NC}"
         run_pytest "$app_name/tests/" -v "$@"
@@ -334,7 +354,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running stress suite (manual only)...${NC}"
         run_pytest -m stress tests/stress/ "$@"
@@ -348,7 +367,6 @@ case "${1:-}" in
         fi
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests for changed files:${NC}"
         echo "$changed_files"
@@ -358,14 +376,12 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         watch_mode "$@"
         ;;
     *)
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests...${NC}"
         run_pytest "$@"

@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "reddit"
-version: "1.0.0"
+version: "1.1.1"
 name: "Reddit"
-description: "Read authenticated identity, browse hot subreddit posts, search Reddit, and submit posts or."
+description: "Read, search, and submit Reddit posts."
 vendor:
   name: "Reddit"
   domains:

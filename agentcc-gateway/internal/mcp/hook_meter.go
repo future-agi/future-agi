@@ -12,6 +12,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/meter"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -152,6 +153,9 @@ func (c *recordCell) emit() {
 	}
 	rec := c.s.buildRecord(cc, respondedAt, now)
 	deps.Events(EventKindToolCall, rec)
+	if deps.UsageEvents != nil && (cc.Dispatched || cc.Executed) {
+		deps.UsageEvents(EventKindMCPCall, buildMCPCallUsageEvent(cc, rec, now))
+	}
 	meter.Default().Counters().Observe(counterKey(rec), rec.Outcome, rec.LatencyMs, now.UnixMilli())
 	deps.ToolStats.Observe(cc)
 }
@@ -188,6 +192,10 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 	redactor := meter.Default().Redactor(cc.Principal.OrgID)
 	latency, upstream := callLatencies(cc, respondedAt)
 	b := cc.Billing
+	var result json.RawMessage
+	if mode == meter.ModeFull {
+		answer.InTurn(cc.Context(), len(cc.Result), func() { result = meter.Content(cc.Result, mode, redactor) })
+	}
 	rec := ToolCallRecord{
 		V: 1, EventID: cc.ToolCallID, ToolCallID: cc.ToolCallID, OrgID: cc.Principal.OrgID, RequestID: cc.RequestID,
 		TsMs: now.UnixMilli(), StartedAt: cc.Timings.Started.UTC(),
@@ -209,7 +217,7 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 			Masked: cc.Guardrail.Masked, Shadow: cc.Guardrail.Shadow},
 		ContentMode: mode,
 		Arguments:   meter.Content(cc.Args, mode, redactor),
-		Result:      meter.Content(cc.Result, mode, redactor),
+		Result:      result,
 	}
 	// A call refused before its tool was called keeps only the withheld
 	// marker (with a keyed digest only under effective mode full and a key).
@@ -221,9 +229,7 @@ func (s *Server) buildRecord(cc *CallContext, respondedAt, now time.Time) ToolCa
 		if class.ErrorCode == ratelimit.Code && d.RetryAfterSec > 0 {
 			rec.RetryAfterSec = min(d.RetryAfterSec, ratelimit.MaxRetryAfterSec)
 		}
-		if mode != meter.ModeNone {
-			rec.ErrorMessage = meter.ErrorMessage(d.Message, errorScrubber(redactor))
-		}
+		rec.ErrorMessage = meter.ErrorMessageForMode(models.ContentMode(mode), d.Message, errorScrubber(redactor))
 	}
 	setRecordEvidence(&rec, cc)
 	return rec
@@ -257,10 +263,10 @@ func (s *Server) classifyInput(cc *CallContext) meter.Input {
 		}
 	}
 	// The upstream call used its whole time budget, or the caller's deadline
-	// passed.
+	// passed. A failure that names its cause was no timeout, however long it took.
 	elapsed := cc.Timings.UpstreamEnded.Sub(cc.Timings.UpstreamStarted)
 	in.TimedOut = errors.Is(cc.Context().Err(), context.DeadlineExceeded) ||
-		(cc.Dispatched && !cc.Executed && s.toolTimeout > 0 && elapsed >= s.toolTimeout)
+		(in.Attribution == "" && cc.Dispatched && !cc.Executed && s.toolTimeout > 0 && elapsed >= s.toolTimeout)
 	return in
 }
 

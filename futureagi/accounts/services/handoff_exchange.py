@@ -16,7 +16,7 @@ redeem: only the caller that actually deletes the live record may return it.
 Backends without an unambiguous delete result fail closed. Every refusal is
 the same ``HandoffRefused``: a caller cannot tell a spent code from an expired,
 unknown or wrong-kind one. The one exception to single use is an onboarding
-code whose sign-up was refused for a reason the buyer can correct: its
+code whose sign-up failed or was refused for a reason the buyer can correct: its
 redeemer may put it back inside its original deadline (``restore``).
 
 An OAuth (Google, GitHub, Microsoft), SAML or AWS Marketplace login code is
@@ -41,6 +41,7 @@ import secrets
 import time
 from collections.abc import Mapping
 from typing import Any, TypedDict
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import structlog
@@ -49,8 +50,14 @@ from django.core.cache import cache
 
 logger = structlog.get_logger(__name__)
 
-# At most 60 seconds; this also bounds a pasted SOS copy-link.
+# At most 60 seconds for a login or socket code; this also bounds a pasted SOS
+# copy-link.
 HANDOFF_CODE_TTL_SECONDS = 60
+# An onboarding code mints no session. The previous release's web app does not
+# exchange it on page load: it sends the code itself once the buyer has filled in
+# the sign-up form. So it lives as long as the purchase session behind it
+# (accounts.aws_marketplace_utils.create_onboarding_token).
+AWS_ONBOARDING_CODE_TTL_SECONDS = 15 * 60
 # 32 bytes from the OS CSPRNG (256 bits); the security floor is 128.
 HANDOFF_CODE_BYTES = 32
 
@@ -62,7 +69,7 @@ KIND_AWS_ONBOARDING = "aws_marketplace_onboarding"
 KIND_WS = "ws"
 LOGIN_HANDOFF_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 # Login kinds whose code is redeemed only by the browser it was issued to.
-BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_AWS_MARKETPLACE})
+BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 HANDOFF_KINDS = LOGIN_HANDOFF_KINDS | {KIND_WS, KIND_AWS_ONBOARDING}
 # An onboarding code mints no session: its consumer still has to finish
 # sign-up, so a refusal the buyer can correct may hand it back (``restore``).
@@ -111,8 +118,13 @@ def _digest(code: str) -> str:
 
 
 def binder_cookie_secure() -> bool:
-    """Whether the binder cookie is sent Secure (everywhere but local http)."""
-    return getattr(settings, "ENV_TYPE", "") not in _INSECURE_COOKIE_ENVS
+    """Whether the binder cookie is sent Secure (HTTPS outside local/test/dev)."""
+    if getattr(settings, "ENV_TYPE", "") in _INSECURE_COOKIE_ENVS:
+        return False
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    if base_url:
+        return urlsplit(base_url).scheme.lower() == "https"
+    return True
 
 
 def binder_cookie_name(code: str) -> str:
@@ -187,16 +199,19 @@ def issue(kind: str, payload: Mapping[str, Any], *, binder: str | None = None) -
     ):
         raise ValueError("Invalid handoff binder.")
     code = secrets.token_urlsafe(HANDOFF_CODE_BYTES)
+    ttl = (
+        AWS_ONBOARDING_CODE_TTL_SECONDS
+        if kind == KIND_AWS_ONBOARDING
+        else HANDOFF_CODE_TTL_SECONDS
+    )
     record = {
         "kind": kind,
         "payload": bound_payload,
-        "expires_at": time.time() + HANDOFF_CODE_TTL_SECONDS,
+        "expires_at": time.time() + ttl,
     }
     if binder is not None:
-        record["binder_digest"] = _digest(binder)
-    if not cache.add(
-        f"{_RECORD_PREFIX}{_digest(code)}", record, timeout=HANDOFF_CODE_TTL_SECONDS
-    ):
+        record["binder_digest"] = binder_digest(binder)
+    if not cache.add(f"{_RECORD_PREFIX}{_digest(code)}", record, timeout=ttl):
         # A 256-bit collision is not a real event; refuse rather than overwrite.
         raise RuntimeError("Handoff code could not be stored.")
     logger.info("handoff_code_issued", kind=kind)
@@ -222,16 +237,30 @@ def _binder_matches(record: dict, kind: str, binder: object) -> bool:
     if expected is None:
         # A browser-bound kind fails closed when its record carries no binding.
         return kind not in BROWSER_BOUND_KINDS
-    if not isinstance(expected, str):
+    return binder_matches_digest(expected, binder)
+
+
+def binder_digest(binder: str) -> str:
+    """The stored form of a browser binder; the binder itself is never stored."""
+    return _digest(binder)
+
+
+def binder_matches_digest(expected_digest: object, presented: object) -> bool:
+    """Whether any presented binder hashes to ``expected_digest``.
+
+    ``presented`` is one value or a tuple of the values the browser sent under
+    the binder cookie's name; any one of them may match.
+    """
+    if not isinstance(expected_digest, str):
         return False
-    candidates = binder if isinstance(binder, tuple) else (binder,)
-    presented = [
+    candidates = presented if isinstance(presented, tuple) else (presented,)
+    shaped = [
         candidate
         for candidate in candidates
         if isinstance(candidate, str) and _BINDER_SHAPE.fullmatch(candidate)
     ]
     return any(
-        hmac.compare_digest(_digest(candidate), expected) for candidate in presented
+        hmac.compare_digest(_digest(candidate), expected_digest) for candidate in shaped
     )
 
 
@@ -291,9 +320,9 @@ def restore(
 ) -> bool:
     """Put back an onboarding code its redeemer refused for a fixable reason.
 
-    Only for the caller that won ``redeem_with_deadline`` and then refused
-    before creating a user, for example because the email it was given
-    already has an account. The record keeps its original deadline, so this
+    Only for the caller that won ``redeem_with_deadline`` and then created no
+    user, for example because the email it was given already has an account or
+    a server error undid the sign-up. The record keeps its original deadline, so this
     never extends a code's life, and ``cache.add`` never overwrites a live
     record. Login and socket codes stay strictly single use. Returns whether
     the code can be redeemed again.

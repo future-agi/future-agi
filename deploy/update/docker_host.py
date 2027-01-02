@@ -24,16 +24,18 @@ from typing import Optional, Tuple
 from .compatibility import decode_document
 from .contracts import ReasonCode
 from .host_facts import daemon_space_available
-from .orchestrator import require
+from .orchestrator import GuardRefused, require
 
 MAX_OUTPUT = 4 * 1024 * 1024
+# How often a container listing is taken again when a listed container is removed before it is inspected.
+LISTING_ATTEMPTS = 5
 SOURCE_DIGESTS = {
     "daemon_storage.py": "5ff3278b2a92ea7a0fef2223c9f1c69806859504e02fae14e27ce955e547b8ef",
     "daemon_overlay2.py": "575b9968ad17d8126bf300ec9f029d34803a17822b595cd94e5d6cbd0ed4b84d",
     "standalone.py": "e2db5a3a98aa5db99f4a59d1634d3c8162a56204be3341eeb429ea4b6854776f",
     "volume_storage.py": "b4be2088a0fdf80fa82b3d92b0dd7766f9d73706cebe0a84e2a5cef5ab69a31a",
     "migration-apps.json": "eb9875370b13dd56a6fbcb5a71bf7cb6e8d9f3233c65f0827e9f8a492c5be799",
-    "automatic-layout.json": "99910d7fbef73f3a3d976c10b9d5ff06f9c1ce566f0b31aa15bbf83cbe2b07a4",
+    "automatic-layout.json": "d554751f1ad97fcb4f6e45b49b2ffe2b6f0a2f22bcb07755904e04d57a1a94b1",
 }
 
 
@@ -358,17 +360,35 @@ def load_fixed_data(name):
 
 
 def all_containers(inst):
-    result = inst.docker_run("ps", "-a", "-q", "--no-trunc", check=False)
-    require(result.returncode == 0, ReasonCode.OWNERSHIP_UNCONFIRMED)
-    ids = result.stdout.splitlines()
-    require(len(ids) <= 1000 and len(ids) == len(set(ids))
-            and all(re.fullmatch(r"[0-9a-f]{64}", cid) for cid in ids), ReasonCode.OWNERSHIP_UNCONFIRMED)
-    if not ids:
-        return []
-    rows = docker_json(inst, "inspect", *ids)
-    require(type(rows) is list and len(rows) == len(ids) and {row["Id"] for row in rows} == set(ids),
-            ReasonCode.OWNERSHIP_UNCONFIRMED)
-    return rows
+    """Every container on the daemon, inspected from one consistent listing.
+
+    An unrelated container can be removed between the listing and the inspect
+    (`docker run --rm` elsewhere on the host), which fails the whole inspect.
+    List again then, a bounded number of times; any other failure refuses.
+    """
+    def listing():
+        result = inst.docker_run("ps", "-a", "-q", "--no-trunc", check=False)
+        require(result.returncode == 0, ReasonCode.OWNERSHIP_UNCONFIRMED)
+        ids = result.stdout.splitlines()
+        require(len(ids) <= 1000 and len(ids) == len(set(ids))
+                and all(re.fullmatch(r"[0-9a-f]{64}", cid) for cid in ids), ReasonCode.OWNERSHIP_UNCONFIRMED)
+        return ids
+
+    ids = listing()
+    for attempt in range(1, LISTING_ATTEMPTS + 1):
+        if not ids:
+            return []
+        try:
+            rows = docker_json(inst, "inspect", *ids)
+        except GuardRefused:
+            current = listing()
+            if attempt == LISTING_ATTEMPTS or set(ids) <= set(current):
+                raise
+            ids = current
+            continue
+        require(type(rows) is list and len(rows) == len(ids) and {row["Id"] for row in rows} == set(ids),
+                ReasonCode.OWNERSHIP_UNCONFIRMED)
+        return rows
 
 
 def require_owned_consumers(inst, volumes, owned_ids):

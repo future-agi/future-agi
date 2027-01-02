@@ -12,6 +12,7 @@ from accounts.waitlist.gate import org_is_gated
 from tfc.ee_loader import is_cloud_env
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.websocket_relay_auth import relay_headers
+from tfc.utils.websocket_relay_metrics import record_relay_outcome
 
 logger = structlog.get_logger(__name__)
 
@@ -49,6 +50,7 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
         url = settings.WEBSOCKET_ENDPOINT
         if is_forbidden_vendor_endpoint(url):
             # The relay authenticates with the org's system API key and secret.
+            record_relay_outcome("client", "vendor_endpoint_refused")
             logger.error("websocket_relay_refused_vendor_endpoint")
             return {
                 "status": "error",
@@ -88,6 +90,7 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
                 return {"status": "error", "message": "Failed to generate API keys"}
             org_key = created
         if not org_key.api_key or not org_key.secret_key:
+            record_relay_outcome("client", "missing_credentials")
             logger.error("websocket_relay_missing_credentials")
             return {"status": "error", "message": "Failed to generate API keys"}
         # The relay accepts only internal callers: sign the exact body sent, and
@@ -106,20 +109,30 @@ def call_websocket(organization_id, message, send_to_uuid=False, uuid=None):
             },
         )
         response.raise_for_status()
-        return response.json()
+        result = response.json()
+        record_relay_outcome("client", "ok", status_code=response.status_code)
+        return result
     except requests.exceptions.JSONDecodeError as exc:
+        status_code = response.status_code if response is not None else None
+        record_relay_outcome("client", "invalid_response", status_code=status_code)
         logger.error(
             "websocket_relay_invalid_response",
             exception_traceback=sanitized_exception_traceback(exc),
-            status_code=response.status_code if response is not None else None,
+            status_code=status_code,
         )
         return {"status": "error", "message": "Invalid response format"}
     except Exception as exc:  # noqa: BLE001 - relay boundary; logs a sanitized traceback
+        status_code = response.status_code if response is not None else None
+        if isinstance(exc, requests.exceptions.HTTPError):
+            outcome = "http_error"
+        else:
+            outcome = "transport_error"
+        record_relay_outcome("client", outcome, status_code=status_code)
         logger.error(
             "websocket_relay_failed",
             error_type=type(exc).__name__,
             exception_traceback=sanitized_exception_traceback(exc),
-            status_code=response.status_code if response is not None else None,
+            status_code=status_code,
             validation_fields=_relay_validation_fields(response),
         )
         return {"status": "error", "message": "Unable to send message to Websocket"}

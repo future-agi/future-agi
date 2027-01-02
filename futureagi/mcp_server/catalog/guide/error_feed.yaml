@@ -1,0 +1,126 @@
+list_error_clusters:
+  title: List error issues
+  description: >
+    List the problems found automatically in traced agent runs, grouped into issues, with title,
+    severity, status, number of traces, first and last seen, the newest trace_id and a preview of
+    the root cause. Start here for "what is failing?", then open one with get_error_cluster.
+    Resolved issues are included unless status is set. For single traces use search_traces.
+  keywords: [bugs, failures, failing agent, broken, hallucination, error feed, what is wrong, issues]
+  enum:
+    fix_layer: [prompt, tools, orchestration, guardrails, data, memory]
+  params:
+    project_id: 'ID from list_projects, or several separated by commas. Omit for all projects.'
+    search: 'Text in the issue title, group or category, any case. It does not search trace content.'
+    status: 'escalating, for_review, reopened and acknowledged are open; resolved is closed.'
+    severity: 'One severity. Omit for all.'
+    fix_layer: 'Where the fix belongs. Issues without a known place match no value.'
+    source: 'scanner: found by the automatic trace scan. eval: failures of an evaluation on the project.'
+    time_range_days: 'Only issues last seen in the past N days.'
+    sort_by: 'severity or error_count puts the worst first.'
+    sort_dir: 'Sort direction.'
+    limit: 'Issues per page. 20 or fewer keeps every row complete.'
+    offset: 'Issues to skip. Next page = offset + limit, while that is below total.'
+  # search looks in the group too.
+  drop: [issue_group]
+  omit:
+    - data.trends
+    - data.escalation
+    - data.status_origin
+    - data.status_revision
+    - data.severity_assessment_status
+    - data.severity_source
+    - data.model
+    - data.model_version
+    - data.environment
+    - data.eval_score
+
+get_error_cluster:
+  title: Open an error issue
+  description: >
+    Return one issue: what goes wrong, how often, a failing trace, a working trace when one is
+    known, and rca, the stored root cause with the fix, a confidence and evidence_trace_ids. When
+    rca is empty nobody has run the analysis yet, so read description and fix_hypothesis;
+    start_error_cluster_analysis runs a paid analysis of one trace. Open a trace with get_trace,
+    passing row.project_id too. For the trend and what the failing traces have in
+    common, use get_error_cluster_overview; for all of them with cost and tokens,
+    list_error_cluster_traces.
+  keywords: [root cause, why, how to fix, bug, failure, explanation]
+  params:
+    cluster_id: 'Issue ID from list_error_clusters, for example S-1A2B3C4D or E-1A2B3C4D.'
+    project_id: 'Optional: looks only in this project.'
+  omit:
+    - row.escalation
+    - row.status_origin
+    - row.status_revision
+    - row.severity_assessment_status
+    - row.severity_source
+    - row.model
+    - row.model_version
+    - row.environment
+    - row.eval_score
+
+get_error_cluster_overview:
+  title: Compare failing and passing traces
+  description: >
+    Return what sets an issue's failing traces apart from passing ones (pattern_summary), the number
+    of errors per day for the last 14 days, and sample failing traces with their evidence steps and
+    the judge's reason. Use it when get_error_cluster has no root cause yet, or to see if an issue
+    is going down. For every trace of the issue, use list_error_cluster_traces.
+  keywords:
+    [common pattern, trend, getting worse, errors per day, difference, root cause group, failing vs
+     passing, since deploy, started]
+  params:
+    cluster_id: Issue id from list_error_clusters, for example S-1A2B3C4D.
+    rep_limit: Number of sample failing traces. Send 3; the default of 20 is slow and long samples are shortened.
+  omit:
+    - events_over_time.passing
+    - representative_traces.evidence.pass_reel
+    - representative_traces.agent_flow
+    - representative_traces.root_causes
+    - representative_traces.recommendations
+    - representative_traces.what_changed
+
+list_error_cluster_traces:
+  title: List traces of an issue
+  description: >
+    List the traces of one issue with input, time, latency_ms, tokens, cost in US dollars and score,
+    plus totals for the whole issue. Use it to collect failing inputs for a dataset, or when the
+    evidence traces of get_error_cluster are not enough. Pass traces[].id to get_trace to read a
+    whole run.
+  keywords:
+    [failing examples, affected runs, cost of issue, regression set, group, wrong answers, worst,
+     dataset of failures, biggest]
+  params:
+    cluster_id: Issue id from list_error_clusters, for example S-1A2B3C4D.
+    limit: Traces per page, default 50. Send 20 when inputs are long, so that they are not shortened.
+    offset: Traces to skip. Next page = offset + limit, while that is below total.
+    search: Text in the trace id or the trace input, in any letter case. If total_exact is false, total is only a minimum.
+
+update_error_cluster:
+  title: Update an error issue
+  description: >
+    Set the status, severity or assignee of one error issue, for example to resolve it or
+    give it to a colleague. Fields that are not sent stay as they are. The whole team sees the change. It
+    does not touch the traces and does not fix the cause; a resolved issue can come back.
+    Issues come from list_error_clusters.
+  keywords: [resolve issue, acknowledge, close error, triage, reopen, owner, assign, mark as fixed]
+  drop: [project_id]
+  params:
+    cluster_id: The cluster_id from list_error_clusters.
+    status: 'acknowledged: somebody is on it. resolved: fixed. reopened works only on a resolved issue. escalating and for_review are the open states.'
+    severity: Sets the severity by hand; the automatic rating stops changing it.
+    assignee: 'Email address of a member of the organization, or null to unassign. Your own is in whoami.'
+
+start_error_cluster_analysis:
+  title: Analyze the cause of an error issue
+  description: >
+    Start a root-cause analysis of one trace of an error issue. An AI agent reads the trace and
+    writes the causes and a fix. It costs credits and takes minutes. If the trace was
+    analyzed before, status is done and nothing is started or billed. The result is in
+    get_trace_error_analysis, whose analysis_exists turns true. get_error_cluster may
+    already show an rca.
+  keywords: [root cause, why did this fail, deep analysis, investigate, diagnose, explain error]
+  drop: [force]
+  params:
+    cluster_id: The cluster_id from list_error_clusters.
+    trace_id: ID of a trace that belongs to this issue, from list_error_cluster_traces.

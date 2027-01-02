@@ -4,7 +4,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import DatabaseError
+from rest_framework import status
 
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry as falcon_registry
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
@@ -183,19 +186,169 @@ def test_legacy_sdk_row_order_remains_accepted(write_rows, dataset):
 
 
 def test_failed_second_write_rolls_back_the_batch(write_rows, dataset):
-    real_create = Cell.objects.bulk_create
-    calls = 0
-
-    def fail_second(objects, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise DatabaseError("injected persistence failure")
-        return real_create(objects, **kwargs)
-
-    with patch.object(Cell.objects, "bulk_create", side_effect=fail_second):
+    with patch.object(
+        Cell.objects,
+        "bulk_create",
+        side_effect=DatabaseError("injected persistence failure"),
+    ) as bulk_create:
         status, content = write_rows([cells("first"), cells("second")])
     assert status == 500, content
-    assert calls == 2
+    assert bulk_create.call_count == 1
     assert Row.objects.filter(dataset=dataset).count() == 1
     assert saved_values(dataset) == ["existing"]
+
+
+def test_bulk_add_rows_uses_bounded_query_count(
+    auth_client, dataset, billing, django_assert_max_num_queries
+):
+    Column.objects.create(
+        dataset=dataset,
+        name="output",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    payload_rows = [
+        {
+            "cells": [
+                {"column_name": "input", "value": f"in-{idx}"},
+                {"column_name": "output", "value": f"out-{idx}"},
+            ]
+        }
+        for idx in range(25)
+    ]
+
+    # Constant query count independent of row count (vs 2*N per-row inserts).
+    with django_assert_max_num_queries(22):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_rows/",
+            {"rows": payload_rows},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    assert Row.objects.filter(dataset=dataset).count() == 26
+    assert list(
+        Row.objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("order", flat=True)
+    ) == list(range(26))
+
+
+def test_add_columns_rejects_missing_column_fields_without_500(auth_client, dataset):
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_columns/",
+        {"new_columns_data": [{}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+def test_add_rows_rejects_dataset_from_another_organization(auth_client, user, billing):
+    foreign_org = Organization.objects.create(name="Foreign row-write org")
+    foreign_user = User.objects.create_user(
+        email="foreign-row-write@example.com",
+        password="testpassword123",
+        name="Foreign Row Writer",
+        organization=foreign_org,
+    )
+    foreign_workspace = Workspace.objects.create(
+        name="Foreign row-write workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=foreign_user,
+    )
+    foreign_dataset = Dataset.objects.create(
+        name="Foreign dataset",
+        organization=foreign_org,
+        workspace=foreign_workspace,
+        user=foreign_user,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/develops/{foreign_dataset.id}/add_rows/",
+        {"rows": [{"cells": []}]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert Row.objects.filter(dataset=foreign_dataset).count() == 0
+
+
+def test_add_columns_rejects_dataset_from_another_organization(auth_client):
+    foreign_org = Organization.objects.create(name="Foreign column-write org")
+    foreign_user = User.objects.create_user(
+        email="foreign-column-write@example.com",
+        password="testpassword123",
+        name="Foreign Column Writer",
+        organization=foreign_org,
+    )
+    foreign_workspace = Workspace.objects.create(
+        name="Foreign column-write workspace",
+        organization=foreign_org,
+        is_default=True,
+        is_active=True,
+        created_by=foreign_user,
+    )
+    foreign_dataset = Dataset.objects.create(
+        name="Foreign column dataset",
+        organization=foreign_org,
+        workspace=foreign_workspace,
+        user=foreign_user,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/develops/{foreign_dataset.id}/add_columns/",
+        {
+            "new_columns_data": [
+                {"name": "blocked", "data_type": DataTypeChoices.TEXT.value}
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert not Column.objects.filter(dataset=foreign_dataset).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_media_upload_runs_outside_database_transaction(auth_client, dataset, billing):
+    from django.db import connection
+
+    Column.objects.create(
+        dataset=dataset,
+        name="photo",
+        data_type=DataTypeChoices.IMAGE.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    seen_in_atomic = []
+
+    def fake_upload(value, **_kwargs):
+        seen_in_atomic.append(connection.in_atomic_block)
+        return "s3://fi-customer-data-dev/images/uploaded.png"
+
+    with patch(
+        "model_hub.views.develop_dataset.upload_image_to_s3",
+        side_effect=fake_upload,
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_rows/",
+            {
+                "rows": [
+                    {
+                        "cells": [
+                            {"column_name": "input", "value": "hello"},
+                            {
+                                "column_name": "photo",
+                                "value": "https://example.com/a.png",
+                            },
+                        ]
+                    }
+                ]
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.data
+    assert seen_in_atomic == [False]

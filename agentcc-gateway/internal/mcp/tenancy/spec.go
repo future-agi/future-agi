@@ -50,10 +50,11 @@ type spec struct {
 	// server; "" for a server reached through Deps.ClientFactory.
 	builtin string
 	// builtinIDs are the ids tried in Deps.Builtins, in order.
-	builtinIDs    []string
-	managed       bool
-	managedVendor bool
-	perUser       bool
+	builtinIDs       []string
+	managed          bool
+	managedVendor    bool
+	managedPlacement *managedAuthPlacement
+	perUser          bool
 	// sharedOAuth: the client pins the org's signed-in OAuth grant from
 	// Deps.SharedCredentials. signedIn means the pushed config names
 	// that account as active, so the server can connect.
@@ -73,11 +74,24 @@ type spec struct {
 	credentialGrant    string
 	credentialRevision int64
 	credentialRequired bool
+	credentialKnown    bool   // the settings name a credential or hold one, usable or not
+	credentialMode     string // credential.mode of the settings
 	credentialExpiry   string
 
 	// fp is the upstream fingerprint: a change rebuilds the client; a change
 	// to anything else only replaces the spec.
 	fp string
+}
+
+// stored reports whether the server is reached with a credential that an admin
+// of the organization stores for it: not a person's own, not an account that is
+// signed in, none that is made for each call, and none of the gateway's operator.
+func (sp spec) stored() bool {
+	switch sp.credentialMode {
+	case "exchange", "id_jag", "vendor_end_user":
+		return false
+	}
+	return sp.credentialRequired && !sp.perUser && !sp.sharedOAuth && !sp.managedVendor && sp.builtin == "" && sp.source != SourceStatic
 }
 
 // serverIDPattern is the org config's server id rule.
@@ -96,19 +110,23 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 	if cfg == nil || cfg.MCP == nil || !cfg.MCP.Enabled {
 		return specs, errs
 	}
+	changed := cfg.MCPServersOfChangedApps(cat)
 	for id, raw := range cfg.MCP.Servers {
 		if raw == nil {
 			continue
 		}
 		s, _ := cfg.MCPServer(id)
-		if !s.Enabled || (!catalogEnabled && s.CatalogRef != "") {
+		if !s.Enabled {
 			continue
 		}
-		if !savedRefInCatalog(s, cat) {
+		if !catalogEnabled && s.CatalogRef != "" {
+			errs[id] = errors.New("catalog_disabled: gateway has mcp.catalog_enabled=false")
+			continue
+		}
+		if why := changed[id]; why != "" {
 			// Not a load error: one would hold the org's whole pool at its
 			// last known good. The server is simply not served.
-			slog.Info("mcp server not served: its catalog record is not in this gateway's catalog",
-				"server", id, "catalog_ref", s.CatalogRef)
+			slog.Info("mcp server not served", "server", id, "catalog_ref", s.CatalogRef, "reason", why)
 			continue
 		}
 		sp, err := orgSpec(id, s, cat)
@@ -119,26 +137,6 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 		specs[id] = sp
 	}
 	return specs, errs
-}
-
-// savedRefInCatalog reports whether a server's catalog record is served here.
-// It is false for a server saved from a record that this gateway's loaded
-// catalog does not hold, when AGENTCC_ALLOW_TEST_CONNECTORS is not 1. The
-// loaded catalog holds a test-only app (lifecycle status test) only with that
-// flag, so a server saved from a staging mock app while the flag was on is not
-// live once it is off: nothing is built for it and no call reaches its
-// upstream. A server added by URL, one with no catalog loaded (cat nil) and
-// every server with the flag at 1 are unaffected.
-func savedRefInCatalog(s tenant.MCPServerSettings, cat credtemplate.Catalog) bool {
-	if s.CatalogRef == "" || cat == nil || config.AllowTestConnectors() {
-		return true
-	}
-	ref, err := credtemplate.ParseRef(s.CatalogRef)
-	if err != nil {
-		return true // an unreadable ref is refused where the credential is placed
-	}
-	_, _, ok := cat.CredentialParts(ref.App, ref.Provider)
-	return ok
 }
 
 // orgSpec validates one org server: an operator-only stdio upstream, a
@@ -198,6 +196,8 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 		credentialGrant:    grantIdentity,
 		credentialRevision: s.Credential.Revision,
 		credentialRequired: s.CredentialMode != "none" || s.Credential.CredentialID != "" || s.Auth != nil,
+		credentialKnown:    s.Credential.CredentialID != "" || s.Credential.Secret != nil || s.Auth != nil,
+		credentialMode:     s.CredentialMode,
 		credentialExpiry:   s.Credential.ExpiresAt,
 		// The era and the call settings (timeout_ms, forward_headers) reach
 		// the client as they do a YAML server's;
@@ -211,6 +211,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 			Era:           s.Era,
 			Call: mcp.CallSettings{
 				Timeout:        time.Duration(s.TimeoutMs) * time.Millisecond,
+				TimeoutDefault: !s.TimeoutSet,
 				ForwardHeaders: s.ForwardHeaders,
 			},
 		},
@@ -235,10 +236,7 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 			"mode": s.CredentialMode, "id": s.Credential.CredentialID, "state": s.CredentialState,
 			"header": s.Credential.Header, "secret": secretVersion(s.Credential.Secret, s.Credential.Header),
 		},
-		"legacy_auth":     legacyAuthVersion(s.Auth),
-		"timeout_ms":      s.TimeoutMs,
-		"forward_headers": s.ForwardHeaders,
-		"propagate_depth": s.PropagateDepth,
+		"legacy_auth": legacyAuthVersion(s.Auth),
 	}
 	if s.Credential.ExpiresAt != "" {
 		fp["credential_expiry"] = s.Credential.ExpiresAt
@@ -254,6 +252,14 @@ func orgSpec(id string, s tenant.MCPServerSettings, cat credtemplate.Catalog) (s
 	}
 	if sp.managedVendor {
 		fp["managed_vendor"] = true
+		if placement := catalogManagedPlacement(cat, s.CatalogRef); placement != nil {
+			sp.managedPlacement = placement
+			fp["managed_placement"] = map[string]string{
+				"in":     placement.in,
+				"name":   placement.name,
+				"prefix": placement.prefix,
+			}
+		}
 	}
 	sp.fp = fingerprint(fp)
 	return sp, nil
@@ -339,13 +345,10 @@ func staticSpecs(m config.MCPConfig, redactor *privacy.Redactor) (map[string]spe
 			credentialRequired: sc.Auth.Type != "" && sc.Auth.Type != "none",
 			fp: fingerprint(map[string]any{
 				"url": sc.URL, "command": sc.Command, "args": sc.Args, "transport": transport, "era": era,
-				"auth":            legacyAuthVersion(&tenant.MCPAuthOrgConfig{Type: sc.Auth.Type, Token: sc.Auth.Token, Header: sc.Auth.Header, Key: sc.Auth.Key}),
-				"env":             envVersion(sc.Env),
-				"env_from_host":   sc.EnvFromHost,
-				"timeout_ms":      sc.TimeoutMS,
-				"forward_headers": sc.ForwardHeaders,
-				"propagate_depth": sc.PropagateDepth,
-				"stdio":           []any{m.Stdio.Enabled, m.Stdio.Launcher, m.Stdio.BaseEnv, m.Stdio.Grace, m.Stdio.MaxMessageBytes, m.Stdio.StderrMaxLineBytes},
+				"auth":          legacyAuthVersion(&tenant.MCPAuthOrgConfig{Type: sc.Auth.Type, Token: sc.Auth.Token, Header: sc.Auth.Header, Key: sc.Auth.Key}),
+				"env":           envVersion(sc.Env),
+				"env_from_host": sc.EnvFromHost,
+				"stdio":         []any{m.Stdio.Enabled, m.Stdio.Launcher, m.Stdio.BaseEnv, m.Stdio.Grace, m.Stdio.MaxMessageBytes, m.Stdio.StderrMaxLineBytes},
 			}),
 		}
 	}
@@ -451,4 +454,56 @@ func uniq(ids ...string) []string {
 		}
 	}
 	return out
+}
+
+type managedAuthPlacement struct {
+	in     string
+	name   string
+	prefix string
+}
+
+type providerKindCatalog interface {
+	ProviderKind(app, provider string) string
+}
+
+// catalogManagedPlacement returns the single secret header or query placement
+// declared on a vendor_mcp managed_vendor provider's manifest, or nil when
+// absent or for non-vendor_mcp providers (e.g. REST managed providers served
+// through restmcp, which must keep Authorization: Bearer).
+func catalogManagedPlacement(cat credtemplate.Catalog, catalogRef string) *managedAuthPlacement {
+	if cat == nil || catalogRef == "" {
+		return nil
+	}
+	app, rest, ok := strings.Cut(catalogRef, "/")
+	if !ok || app == "" {
+		return nil
+	}
+	provider, _, _ := strings.Cut(rest, "@")
+	if provider == "" {
+		return nil
+	}
+	kc, ok := cat.(providerKindCatalog)
+	if !ok || kc.ProviderKind(app, provider) != "vendor_mcp" {
+		return nil
+	}
+	_, declared, ok := cat.CredentialParts(app, provider)
+	if !ok || len(declared) != 1 {
+		return nil
+	}
+	d := &declared[0]
+	if !d.Secret || d.Customer || d.Host != nil || d.Name == "" {
+		return nil
+	}
+	if d.In != credtemplate.InHeader && d.In != credtemplate.InQuery {
+		return nil
+	}
+	prefix := ""
+	if d.In == credtemplate.InHeader {
+		prefix = d.Prefix
+	}
+	return &managedAuthPlacement{
+		in:     string(d.In),
+		name:   d.Name,
+		prefix: prefix,
+	}
 }

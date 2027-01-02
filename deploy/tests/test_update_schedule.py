@@ -8,8 +8,18 @@ from zoneinfo import ZoneInfoNotFoundError
 
 from deploy.update.contracts import AutomationPolicy, ContractError, MaintenanceWindowSpec, ReasonCode
 from deploy.update.schedule import (
-    Clock, ClockSample, check_due, jitter_seconds, next_open, occurrence,
-    remaining_seconds, retry_deadline, start_gate, successful_check_deadline, validate_clock,
+    Clock,
+    ClockSample,
+    check_due,
+    cron_tick_start,
+    jitter_seconds,
+    next_open,
+    occurrence,
+    remaining_seconds,
+    retry_deadline,
+    start_gate,
+    successful_check_deadline,
+    validate_clock,
 )
 
 
@@ -201,6 +211,23 @@ class DeadlineTests(unittest.TestCase):
             with self.assertRaises(ContractError):
                 ClockSample(self.now, bad)
         self.assertEqual(jitter_seconds("seed", "check", 0), 0)
+
+    def test_cron_tick_start_floors_to_five_minute_grid(self):
+        self.assertEqual(
+            cron_tick_start(at("2026-10-24T18:25:01Z")),
+            at("2026-10-24T18:25:00Z"),
+        )
+        self.assertEqual(
+            cron_tick_start(at("2026-10-24T18:29:59Z")),
+            at("2026-10-24T18:25:00Z"),
+        )
+        self.assertEqual(
+            cron_tick_start(at("2026-10-24T18:30:00Z")),
+            at("2026-10-24T18:30:00Z"),
+        )
+        for bad in (0, -300, True, 300.0):
+            with self.assertRaises(ContractError):
+                cron_tick_start(self.now, grid_seconds=bad)
 
 
 if __name__ == "__main__":

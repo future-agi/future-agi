@@ -15,8 +15,11 @@ class FoundAgentFrameworkSerializer(serializers.Serializer):
 
 
 class FoundAgentEstimatesSerializer(serializers.Serializer):
-    tools = serializers.IntegerField(read_only=True)
-    prompt_files = serializers.IntegerField(read_only=True)
+    tools = serializers.IntegerField(read_only=True, min_value=0, allow_null=True)
+    prompt_files = serializers.IntegerField(read_only=True, min_value=0)
+    tools_counted = serializers.BooleanField(
+        read_only=True, required=False, allow_null=True
+    )
 
 
 class FoundAgentEntryOptionSerializer(serializers.Serializer):
@@ -50,6 +53,9 @@ class FoundAgentSerializer(serializers.Serializer):
         choices=("traceai", "opentelemetry", "none"),
         read_only=True,
         default="none",
+    )
+    code_project = serializers.CharField(
+        read_only=True, required=False, allow_null=True
     )
     connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
@@ -109,6 +115,7 @@ class HostedRunnerBlockerSerializer(serializers.Serializer):
 
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):
     reading_enabled = serializers.BooleanField(read_only=True)
+    github_app_configured = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_ready = serializers.BooleanField(read_only=True, required=False)
     hosted_runner_blockers = HostedRunnerBlockerSerializer(
         many=True, read_only=True, required=False

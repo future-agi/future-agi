@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: okforest
+version: 1.0.0
+name: OKForest
+description: Your organization's knowledge as OKF trees in Git, for AI assistants to search, read, and cite
+vendor:
+  name: OKForest
+  domains:
+  - okforest.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://www.okforest.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.okforest.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

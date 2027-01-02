@@ -17,7 +17,9 @@ const {
   traceGridSetState,
   spanGridSetState,
   drawerStore,
+  annotationColumnsMock,
 } = vi.hoisted(() => ({
+  annotationColumnsMock: vi.fn(() => []),
   getMock: vi.fn(),
   gridState: { api: null, props: null },
   resetMetricIds: vi.fn(),
@@ -28,6 +30,7 @@ const {
     setTraceDetailDrawerOpen: vi.fn(),
     setSpanDetailDrawerOpen: vi.fn(),
     setVisibleTraces: vi.fn(),
+    setVisibleSpanTraces: vi.fn(),
   },
 }));
 
@@ -121,7 +124,8 @@ vi.mock("../common", () => ({
   SPAN_DEFAULT_COLUMNS: [],
   TRACE_DEFAULT_COLUMNS: [],
   applyQuickFilters: () => vi.fn(),
-  generateAnnotationColumnsForTracing: () => [],
+  generateAnnotationColumnsForTracing: (...args) =>
+    annotationColumnsMock(...args),
   getTraceListColumnDefs: (column) => ({ field: column.id }),
   mergeCellStyle: () => ({}),
   normalizeConfigKeys: (config) => config || [],
@@ -145,7 +149,7 @@ vi.mock("../LLMTracingTraceDetailDrawer", () => ({ default: () => null }));
 vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
-import { LIST_CURSOR_CONTINUATION_LIMIT_ERROR_CODE } from "../listCursorPagination";
+import { LIST_CURSOR_CONTINUATION_LIMIT_ERROR_CODE } from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 
 // ObserveHeader's auto-refresh period.
@@ -536,5 +540,41 @@ describe("span list auto refresh after 503 responses", () => {
     // fourth of the old one (an 80 s wait).
     await read(unavailable());
     expect(ticksToNextRefresh()).toBe(1);
+  });
+
+  it("ignores passive observe-list-refresh events when polling is off", async () => {
+    startAutoRefresh();
+    const before = api.refreshServerSide.mock.calls.length;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", passive: true, reason: "interval" },
+        }),
+      );
+    });
+    expect(api.refreshServerSide.mock.calls.length).toBe(before);
+  });
+});
+
+// Span-list rows hold one bare value per annotation label, so the grid asks
+// for the span-list column layout (the layout itself is covered in
+// annotation-columns.test.js).
+describe("span list annotation columns", () => {
+  it("builds annotation columns in the span-list layout", async () => {
+    annotationColumnsMock.mockClear();
+    api = makeApi();
+    await mountGrid();
+    const label = {
+      id: "label-text",
+      name: "Reviewer note",
+      groupBy: "Annotation Metrics",
+      annotationLabelType: "text",
+    };
+
+    rerenderGrid({ columns: [label] });
+
+    expect(annotationColumnsMock).toHaveBeenLastCalledWith([label], [], {
+      perAnnotator: false,
+    });
   });
 });

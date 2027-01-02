@@ -1,3 +1,6 @@
+/* global process -- one test reads a file of the repository */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,6 +8,7 @@ import {
   STATUS_FILTERS,
   carriedFields,
   filterServers,
+  PROBE_ERRORS,
   probeMessage,
   serverAuth,
   serverRows,
@@ -134,6 +138,7 @@ describe("serverRows and filters", () => {
     expect(by({ search: "MCP-CRM" })).toEqual(["crm-tools"]);
     expect(STATUS_FILTERS.map((f) => f.value)).toEqual([
       "connected",
+      "configured",
       "unhealthy",
       "disabled",
       "not_connected",
@@ -144,6 +149,52 @@ describe("serverRows and filters", () => {
       "api_key",
       "stored",
     ]);
+  });
+});
+
+// What the status API answers for a server today: that it is configured,
+// without its health or a tool count.
+describe("serverRows for a server the status only calls configured", () => {
+  const mcp = { servers: { "crm-tools": {}, "support-tools": {} } };
+  const status = {
+    servers: [
+      { id: "crm-tools", status: "configured" },
+      { id: "support-tools", status: "configured" },
+    ],
+  };
+  const counts = (tools) =>
+    serverRows(mcp, status, [], { tools }).map((r) => r.toolCount);
+
+  it("takes the tool count from the organization's tool list", () => {
+    const tools = [
+      { name: "a", server_id: "crm-tools" },
+      { name: "b", server: "crm-tools" },
+      { name: "c" },
+    ];
+    expect(counts(tools)).toEqual([2, 0]);
+  });
+
+  it("counts the tools of a server with the name of a program word", () => {
+    const [row, other] = serverRows(
+      { servers: { constructor: {}, toString: {} } },
+      { servers: [{ id: "constructor", status: "configured" }] },
+      [],
+      { tools: [{ name: "find", server_id: "constructor" }] },
+    );
+    expect([row.toolCount, row.health.label]).toEqual([1, "Configured"]);
+    expect([other.toolCount, other.health.label]).toEqual([0, "Not connected"]);
+  });
+
+  it("leaves the count unknown until that list is read", () => {
+    expect(counts(undefined)).toEqual([null, null]);
+  });
+
+  it("files it under Configured, the word on its card", () => {
+    const rows = serverRows(mcp, status);
+    expect(rows[0].health.label).toBe("Configured");
+    const by = (key) => filterServers(rows, { status: key }).length;
+    expect(by("configured")).toBe(2);
+    expect(by("not_connected")).toBe(0);
   });
 });
 
@@ -219,9 +270,7 @@ describe("the connect flow", () => {
       }),
     ).toEqual({
       enabled: true,
-      timeout_ms: 10000,
       era: "auto",
-      forward_headers: ["x-tenant"],
       labels: ["private_data"],
       tools_cache_ttl: "5m",
     });
@@ -293,8 +342,25 @@ describe("the connect flow", () => {
       ok: false,
       text: "This URL did not answer as an MCP server. Use the server's MCP endpoint (it often ends in /mcp).",
     });
+    // A code that a newer gateway may send is still shown.
     expect(probeMessage({ ok: false, error: "http_401" }).text).toMatch(
       /http_401/,
     );
+  });
+
+  it("has a sentence for every code of the gateway's probe", () => {
+    const probe = readFileSync(
+      resolve(process.cwd(), "../agentcc-gateway/internal/mcp/probe.go"),
+      "utf8",
+    );
+    const codes = [...probe.matchAll(/ProbeErr\w+\s*=\s*"(\w+)"/g)].map(
+      ([, code]) => code,
+    );
+    expect(codes.length).toBeGreaterThan(5);
+    expect(Object.keys(PROBE_ERRORS).sort()).toEqual([...codes].sort());
+    for (const code of codes) {
+      const { text } = probeMessage({ ok: false, error: code });
+      expect(text).not.toContain(code);
+    }
   });
 });

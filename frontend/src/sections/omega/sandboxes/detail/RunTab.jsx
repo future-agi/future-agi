@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -7,11 +7,12 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 
-import { useSandboxList } from "../api/queries";
+import { useKeeping, useSandboxList } from "../api/queries";
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import SandboxIcon from "../components/SandboxIcon";
 import StatePanel from "../components/StatePanel";
-import { isExecLive } from "../lib/execOutput";
+import { PYTHON_TEMPLATE } from "../lib/codeCells";
+import { isExecLive, mayStillRun } from "../lib/execOutput";
 import {
   hasCustomOptions,
   initialRunOptions,
@@ -19,14 +20,17 @@ import {
   optionsSummary,
   runPayload,
   folderLookup,
-  folderMissing,
+  isFolderGone,
+  UNDER_A_FILE,
   validateRunOptions,
   workdirLabel,
 } from "../lib/runOptions";
+import { runningLimitOf } from "../lib/runningLimit";
 import CodeInterpreterPanel from "./CodeInterpreterPanel";
 import CommandLimit from "./CommandLimit";
 import DeletedPanel from "./DeletedPanel";
 import InteractiveTerminal from "./InteractiveTerminal";
+import KeptCommands from "./KeptCommands";
 import RunOptions from "./RunOptions";
 import RunOutput from "./RunOutput";
 import useExecStream from "./useExecStream";
@@ -95,21 +99,49 @@ export default function RunTab({ sandbox }) {
   const [showOptions, setShowOptions] = useState(false);
   const [ranWith, setRanWith] = useState(null);
   const panelId = useId();
-  const exec = useExecStream(sandbox.id);
+  // The one that the output panel follows; the others are listed.
+  const [shown, setShown] = useState(null);
+  const { keeps, commands: kept } = useKeeping(sandbox, caps, shown);
+  const exec = useExecStream(sandbox.id, { keeps });
   const live = isExecLive(exec.state);
+  const isUnread = mayStillRun(exec.state);
+  useEffect(
+    () => setShown(isUnread ? null : exec.state.execId),
+    [exec.state.execId, isUnread],
+  );
   const api = useSandboxesApi();
+  const { watch } = exec;
+  const show = useCallback(
+    (one) => {
+      setRanWith({ cwd: one.cwd, timeoutSeconds: one.timeoutSeconds });
+      watch(one);
+    },
+    [watch],
+  );
+  // What still runs when the page opens is shown at once, with its output.
+  const [hasLooked, setHasLooked] = useState(false);
+  useEffect(() => {
+    if (hasLooked || !kept) return;
+    setHasLooked(true);
+    const running = kept.find(({ state }) => state === "running");
+    if (running && exec.state.status === "idle") show(running);
+  }, [hasLooked, kept, exec.state.status, show]);
   // The folder the last Run found missing. It is shown on the folder field but
   // never disables Run: the next Run looks again (the user may have made it).
   const [missing, setMissing] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [terminalUsed, setTerminalUsed] = useState(false);
+  const noteTerminalUse = useCallback(() => setTerminalUsed(true), []);
   const optionErrors = validateRunOptions(current, caps);
   const cwd = normalizeCwd(current.cwd);
   const invalid = Object.keys(optionErrors).length > 0;
   const shownErrors =
-    !optionErrors.cwd && missing !== null && missing === cwd
+    !optionErrors.cwd && missing !== null && missing.cwd === cwd
       ? {
           ...optionErrors,
-          cwd: `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
+          cwd: missing.isUnderFile
+            ? `No folder ${workdirLabel(cwd)} in this sandbox: a part of that path is a file.`
+            : `No folder ${workdirLabel(cwd)} in this sandbox. Make it first, for example with mkdir -p ${cwd}`,
         }
       : optionErrors;
 
@@ -131,24 +163,47 @@ export default function RunTab({ sandbox }) {
   // page header's Resume is the one Resume either way.
   const waking = sandbox.state === "hibernated" && sandbox.autoResume === true;
   if (sandbox.state !== "active" && !waking && !live) {
-    return (
+    const stopped = ["hibernated", "paused"].includes(sandbox.state);
+    const asleep = (
       <StatePanel
         compact
         icon="pause"
         title={
-          sandbox.state === "hibernated"
-            ? "This sandbox is hibernated"
+          stopped
+            ? `This sandbox is ${sandbox.state}`
             : "This sandbox isn't running"
         }
         description={
-          sandbox.state === "hibernated"
+          stopped
             ? "Commands run in its container, which starts again when you resume it. Its files are kept."
             : "Commands run in its container, which is not running."
         }
       />
     );
+    const ran = exec.state.status !== "idle";
+    if (!terminalUsed && !ran) return asleep;
+    // What commands printed here stays to be read.
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, minWidth: 0 }}>
+        {asleep}
+        {terminalUsed && (
+          <InteractiveTerminal
+            key="terminal"
+            sandbox={sandbox}
+            caps={caps}
+            keeps={keeps}
+            off
+          />
+        )}
+        {ran && (
+          <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
+        )}
+      </Box>
+    );
   }
 
+  // Data work happens in cells, so they come first where they keep variables.
+  const cellsFirst = sandbox.template === PYTHON_TEMPLATE;
   const change = (patch) => setChanged((before) => ({ ...before, ...patch }));
   const submit = async (event) => {
     event?.preventDefault();
@@ -164,13 +219,15 @@ export default function RunTab({ sandbox }) {
     // failed lookup leaves the command to EE. A hibernated sandbox's files
     // can't be listed (a read never wakes it), so there the folder is left to
     // EE, which resumes the sandbox first.
-    const lookup = waking ? null : folderLookup(cwd);
-    if (lookup) {
+    if (!waking && folderLookup(cwd)) {
       setChecking(true);
       try {
-        const listing = await api.listFiles(sandbox.id, lookup.parent);
-        if (folderMissing(cwd, listing)) {
-          setMissing(cwd);
+        const gone = await isFolderGone(
+          (at) => api.listFiles(sandbox.id, at),
+          cwd,
+        );
+        if (gone) {
+          setMissing({ cwd, isUnderFile: gone === UNDER_A_FILE });
           setShowOptions(true);
           return;
         }
@@ -184,7 +241,7 @@ export default function RunTab({ sandbox }) {
     setRanWith({ cwd, timeoutSeconds: current.timeoutSeconds });
     exec.run(text, runPayload(current, caps), {
       waking,
-      runningLimit: caps?.maxActiveSandboxes ?? null,
+      runningLimit: runningLimitOf(caps),
     });
   };
 
@@ -200,7 +257,16 @@ export default function RunTab({ sandbox }) {
           files are kept.
         </Typography>
       )}
-      <InteractiveTerminal sandbox={sandbox} caps={caps} />
+      {cellsFirst && (
+        <CodeInterpreterPanel sandbox={sandbox} caps={caps} terminalBelow />
+      )}
+      <InteractiveTerminal
+        key="terminal"
+        sandbox={sandbox}
+        caps={caps}
+        keeps={keeps}
+        onUse={noteTerminalUse}
+      />
       <Box
         sx={{
           pt: 1.5,
@@ -240,20 +306,24 @@ export default function RunTab({ sandbox }) {
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                // A held key must not run a short command again and again.
+                if (!event.repeat) submit();
               }
             }}
             helperText="Enter runs, Shift+Enter adds a line."
             InputProps={{
-              sx: { "& textarea": { fontFamily: monoFont, fontSize: 13 } },
+              sx: { "& textarea": { fontFamily: monoFont, fontSize: 12 } },
             }}
             inputProps={{
               "aria-label": "Command",
               "data-testid": "run-command",
             }}
           />
-          {live ? (
+          {/* Two buttons, not one that changes its type: a click on Cancel as
+              the command ends would run it again. */}
+          {(live || isUnread) && (
             <LoadingButton
+              key="cancel"
               variant="outlined"
               color="inherit"
               loading={exec.cancelling}
@@ -265,8 +335,10 @@ export default function RunTab({ sandbox }) {
             >
               Cancel
             </LoadingButton>
-          ) : (
+          )}
+          {!live && (
             <LoadingButton
+              key="run"
               type="submit"
               variant="contained"
               color="primary"
@@ -312,7 +384,15 @@ export default function RunTab({ sandbox }) {
       ) : (
         <RunOutput state={exec.state} ranWith={ranWith} caps={caps} />
       )}
-      <CodeInterpreterPanel sandbox={sandbox} caps={caps} />
+      {kept && (
+        <KeptCommands
+          commands={kept}
+          shown={shown}
+          canOpen={exec.canWatch}
+          onOpen={show}
+        />
+      )}
+      {!cellsFirst && <CodeInterpreterPanel sandbox={sandbox} caps={caps} />}
       </Box>
     </Box>
   );

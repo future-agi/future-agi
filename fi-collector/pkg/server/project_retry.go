@@ -140,6 +140,14 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 	if err := ctx.Err(); err != nil {
 		return preparedExport{}, err
 	}
+	// Stage only pending associations. Reconciliation requires persisted live
+	// parents; a later admission/insert failure can never release media.
+	if out.ingestionHold == "" {
+		if err := s.stageAttachmentBindings(ctx, req.Traces()); err != nil {
+			return preparedExport{}, &rejection{reason: "attachments", kind: rejectBusy, retryAfter: "5", msg: "attachment binding unavailable"}
+		}
+	}
+	unmeasured := normalization.Prepare(req.Traces())
 	if rej := s.pricePreparedExport(ctx, req.Traces(), held); rej != nil {
 		return preparedExport{}, rej
 	}
@@ -150,7 +158,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 			return preparedExport{}, err
 		}
 	}
-	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
+	out.ctx = withUnmeasuredBytes(pricing.WithProjectTypes(ctx, req.Traces()), unmeasured)
 	return out, nil
 }
 
@@ -172,6 +180,13 @@ func projectPreparationRejection(err error) *rejection {
 
 // One deadline spans body reception, project resolution and any auth restart.
 // An earlier caller deadline always wins. No per-attempt timeout is renewed.
+// The returned cancel also releases a byte reservation that the request did
+// not hand to its usage.
 func ingestContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, 30*time.Second)
+	ctx, slot := withIngestReservationSlot(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	return ctx, func() {
+		cancel()
+		slot.release()
+	}
 }

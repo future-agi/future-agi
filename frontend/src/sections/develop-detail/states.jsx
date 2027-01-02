@@ -278,6 +278,12 @@ export const useDeleteColumnStore = create((set) => ({
   setDeleteColumn: (value) => set(() => ({ deleteColumn: value })),
 }));
 
+export const useRerunDependentColumnsStore = create((set) => ({
+  rerunDependentColumns: null,
+  setRerunDependentColumns: (value) =>
+    set(() => ({ rerunDependentColumns: value })),
+}));
+
 export const useAddEvaluationFeebackStore = create((set) => ({
   addEvaluationFeeback: null,
   setAddEvaluationFeeback: (value) =>
@@ -299,7 +305,9 @@ export const useDevelopSelectedRowsStore = create((set) => ({
   selectAll: false,
   setToggledNodes: (value) => set(() => ({ toggledNodes: value })),
   setSelectAll: (value) => set(() => ({ selectAll: value })),
-  resetSelectedRows: () => set(() => ({ selectedRows: [], selectAll: false })),
+  // Both together: the unticked rows of a select-all must not stay behind as
+  // the ticked ones.
+  resetSelectedRows: () => set(() => ({ toggledNodes: [], selectAll: false })),
 }));
 
 export const useDevelopFilterStore = create((set) => ({
@@ -418,6 +426,7 @@ export const resetAllStates = () => {
   useEditColumnNameStore.getState().setEditColumnName(null);
   useEditColumnTypeStore.getState().setEditColumnType(null);
   useDeleteColumnStore.getState().setDeleteColumn(null);
+  useRerunDependentColumnsStore.getState().setRerunDependentColumns(null);
   useAddEvaluationFeebackStore.getState().setAddEvaluationFeeback(null);
   useImprovePromptStore.getState().setImprovePrompt(null);
   useEditCellStore.getState().setEditCell(null);

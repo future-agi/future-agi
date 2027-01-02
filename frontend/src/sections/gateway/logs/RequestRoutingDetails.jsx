@@ -15,15 +15,19 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import StatusBadge from "src/components/status-badge";
 import { GatewayIcon } from "../shell/gateway-icons";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import {
+  COST_PENDING,
   EMPTY,
   balanceTooltip,
   formatBalance,
   formatLatency,
-  isUnpriced,
+  isCostPending,
+  isEstimatedCost,
+  unknownCostText,
 } from "../utils/formatters";
 import { asList, asNumber, asText, parseAutoDecision } from "./autoDecision";
 import {
@@ -43,6 +47,7 @@ import { providerLabel } from "../utils/providerLabel";
 // renders nothing when the log carries none of its metadata.
 
 /** Whether the auto block renders, and so carries the policy rows. */
+// eslint-disable-next-line react-refresh/only-export-components -- routing predicate used by drawer callers.
 export const isAutoRouted = (log) => Boolean(asText(log.metadata?.auto_model));
 
 // ---------------------------------------------------------------------------
@@ -66,6 +71,9 @@ export function BillingSection({ log }) {
   const credential = asText(billing.credential_type);
   // A call sent and ended without usage says why it was charged its hold.
   const chargedAtHold = Boolean(callEndOf(log)?.chargedAtHold);
+  const pending = isCostPending(log);
+
+  const estimated = isEstimatedCost(log);
 
   return (
     <DetailSection title="Billing">
@@ -77,8 +85,11 @@ export function BillingSection({ log }) {
           </DetailRow>
         )}
         <DetailRow label={managed ? "Billed" : "Cost"}>
-          {billed != null && !isUnpriced(log) && !noChargeComputed(log) ? (
-            <Box component="span">{formatLogCost(billed)}</Box>
+          {billed != null && !unknownCostText(log) && !noChargeComputed(log) ? (
+            <Box component="span">
+              {formatLogCost(billed)}
+              {estimated ? " (estimate)" : ""}
+            </Box>
           ) : (
             EMPTY
           )}
@@ -86,7 +97,7 @@ export function BillingSection({ log }) {
         </DetailRow>
         {source && (
           <DetailRow label="Price source">
-            {labelOf(COST_SOURCES, source)}
+            {pending ? COST_PENDING : labelOf(COST_SOURCES, source)}
           </DetailRow>
         )}
         {managed && remaining != null && (
@@ -112,11 +123,20 @@ export function BillingSection({ log }) {
           </Typography>
         )
       )}
-      {source === "unpriced" && (
+      {pending && (
+        <Alert severity="info">
+          This stream ended before its cost was known, and the cost is not in
+          this log yet.
+          {managed && " Your credits may already have been charged for it."}
+        </Alert>
+      )}
+      {source === "unpriced" && !pending && (
         <Alert severity="warning" data-testid="unpriced-cost-alert">
-          {managed
-            ? "No price was found for this model, so this request was not billed."
-            : "No price was found for this model (cost_source=unpriced). Spend is not metered against budgets until a model price override is configured."}
+          {estimated
+            ? "This cost is an estimate from the control plane catalogue (cost_source=unpriced). Under blocking budgets on your own key, unpriced calls are counted conservatively (at the highest prior call or the full budget limit) instead of this estimate until you set a model price override; warn and throttle budgets do not count them."
+            : managed
+              ? "No price was found for this model, so this request was not billed."
+              : "No price was found for this model (cost_source=unpriced). Under blocking budgets, unpriced calls are counted conservatively (at the highest prior call or the full budget limit) until you set a model price override; warn and throttle budgets do not count them."}
         </Alert>
       )}
     </DetailSection>
@@ -170,12 +190,7 @@ function RankedCards({ ranked, chosen }) {
         }}
         renderStatus={(r) =>
           ranked.indexOf(r) === 0 && r.model === chosen ? (
-            <Chip
-              label="Chosen"
-              size="small"
-              color="success"
-              variant="outlined"
-            />
+            <StatusBadge role="success" label="Chosen" size="sm" dot={false} />
           ) : null
         }
       />
@@ -192,28 +207,16 @@ function RankedTable({ ranked, chosen }) {
   const narrow = useCardLayout();
   if (narrow) return <RankedCards ranked={ranked} chosen={chosen} />;
   return (
-    <TableContainer
-      sx={{ border: 1, borderColor: "divider", borderRadius: 1, mt: 1 }}
-    >
+    <TableContainer sx={{ mt: 1 }}>
       <Table size="small" aria-label="Auto routing ranking">
         <TableHead>
           <TableRow>
-            <TableCell sx={{ fontWeight: 600 }}>Model</TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Tier
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Score
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Est. cost
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Latency
-            </TableCell>
-            <TableCell sx={{ fontWeight: 600 }} align="right">
-              Success
-            </TableCell>
+            <TableCell>Model</TableCell>
+            <TableCell align="right">Tier</TableCell>
+            <TableCell align="right">Score</TableCell>
+            <TableCell align="right">Est. cost</TableCell>
+            <TableCell align="right">Latency</TableCell>
+            <TableCell align="right">Success</TableCell>
           </TableRow>
         </TableHead>
         <TableBody>
@@ -227,17 +230,17 @@ function RankedTable({ ranked, chosen }) {
                 <TableCell sx={{ wordBreak: "break-all" }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <Typography
-                      variant="body2"
-                      sx={{ fontFamily: GATEWAY_MONO, fontSize: "0.8rem" }}
+                      typography="s1"
+                      sx={{ fontFamily: GATEWAY_MONO }}
                     >
                       {asText(r.model) || "—"}
                     </Typography>
                     {isChosen && (
-                      <Chip
+                      <StatusBadge
+                        role="success"
                         label="Chosen"
-                        size="small"
-                        color="success"
-                        variant="outlined"
+                        size="sm"
+                        dot={false}
                       />
                     )}
                   </Stack>
@@ -315,12 +318,7 @@ export function AutoRoutingSection({ log }) {
           <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
             {requested}
           </Box>{" "}
-          <GatewayIcon
-            name="arrowRight"
-            size={14}
-            aria-hidden
-            sx={{ verticalAlign: "middle", color: "text.secondary" }}
-          />{" "}
+          routed to{" "}
           <Box component="span" sx={{ fontFamily: GATEWAY_MONO }}>
             {chosen}
           </Box>
@@ -335,7 +333,7 @@ export function AutoRoutingSection({ log }) {
         {preference && <DetailRow label="Preference">{preference}</DetailRow>}
         {(eligible != null || considered != null) && (
           <DetailRow label="Eligible">
-            {eligible ?? "?"} of {considered ?? "?"} models considered
+            {eligible ?? EMPTY} of {considered ?? EMPTY} models considered
           </DetailRow>
         )}
         {needs.length > 0 && (
@@ -380,6 +378,8 @@ export function AutoRoutingSection({ log }) {
       {rejected.length > 0 && (
         <Box mt={1}>
           <Button
+            size="small"
+            variant="outlined"
             color="inherit"
             onClick={() => setShowRejected((v) => !v)}
             endIcon={
@@ -388,7 +388,6 @@ export function AutoRoutingSection({ log }) {
                 size={16}
               />
             }
-            sx={{ px: 0.5, color: "text.secondary" }}
           >
             {showRejected ? "Hide" : "Show"}{" "}
             {rejected.length < setAside

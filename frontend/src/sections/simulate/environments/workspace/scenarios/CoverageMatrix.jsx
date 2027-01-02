@@ -136,10 +136,10 @@ export default function CoverageMatrix({
   // A failed request must read as an error and a first load as loading, never
   // as a zero-coverage summary (which would falsely say the suite covers nothing).
   let label = `Coverage: ${summary}`;
-  let mark = <Iconify icon="solar:chart-square-linear" width={14} />;
+  let mark = <Iconify icon="solar:chart-square-linear" width={13} />;
   if (isError) {
     label = "Coverage couldn't load";
-    mark = <Iconify icon="solar:danger-triangle-linear" width={14} sx={{ color: "status.danger.solid" }} />;
+    mark = <Iconify icon="solar:danger-triangle-linear" width={13} sx={{ color: "status.danger.solid" }} />;
   } else if (isPending) {
     label = "Loading coverage";
     mark = <CircularProgress size={10} thickness={6} sx={{ color: "text.subtitle" }} />;
@@ -212,7 +212,7 @@ export default function CoverageMatrix({
                       sx={{ display: "inline-flex", cursor: "help", color: "text.subtitle", "&:hover": { color: "text.primary" } }}
                       aria-label="What is coverage?"
                     >
-                      <Iconify icon="solar:info-circle-linear" width={15} />
+                      <Iconify icon="solar:info-circle-linear" width={14} />
                     </Box>
                   </Tooltip>
                 </Stack>

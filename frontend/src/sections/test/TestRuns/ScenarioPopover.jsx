@@ -23,6 +23,20 @@ import { useUpdateTestRuns } from "src/api/tests/testRuns";
 import { useGetScenarioList } from "src/api/scenarios/scenarios";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 
+export function orderScenariosWithSelectedFirst(scenarios, selectedIds) {
+  if (!Array.isArray(scenarios) || !scenarios.length) return [];
+  const selectedSet =
+    selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+  if (!selectedSet.size) return scenarios;
+  const pinned = [];
+  const rest = [];
+  for (const item of scenarios) {
+    if (selectedSet.has(item.id)) pinned.push(item);
+    else rest.push(item);
+  }
+  return [...pinned, ...rest];
+}
+
 const ScenarioSkeletonItem = () => (
   <Box sx={{ display: "flex", gap: 1, padding: 1, alignItems: "center" }}>
     <Skeleton variant="rounded" width={20} height={15} />
@@ -55,18 +69,29 @@ const ScenarioPopoverChild = ({ simulationType, testId: testIdProp }) => {
       },
     });
 
+  const { selectedScenarios, setSelectedScenarios } =
+    useSelectedScenariosStore();
+
+  const initialSelectedSet = useMemo(
+    () => new Set(selectedScenarios || []),
+    // Snapshot once per popover mount so items do not jump while toggling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const scenarios = useMemo(
-    () => data?.pages.flatMap((page) => page.data.results),
-    [data],
+    () =>
+      orderScenariosWithSelectedFirst(
+        data?.pages.flatMap((page) => page.data.results),
+        initialSelectedSet,
+      ),
+    [data, initialSelectedSet],
   );
 
   const scrollContainer = useScrollEnd(() => {
     if (isPending || isFetchingNextPage) return;
     fetchNextPage();
   }, [fetchNextPage, isFetchingNextPage, isPending]);
-
-  const { selectedScenarios, setSelectedScenarios } =
-    useSelectedScenariosStore();
 
   const handleToggle = (value) => {
     const isSelected = selectedScenarios?.includes(value);

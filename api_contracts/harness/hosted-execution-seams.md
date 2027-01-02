@@ -1,7 +1,7 @@
 # Hosted Harness Execution — Seam Contracts (v1.15)
 
 **Date:** 2026-08-25 · **Status:** FROZEN — conform, don't redesign
-**Owner / defects:** Khushal. Amendments are published as a new version of
+Amendments are published as a new version of
 THIS file with a dated changelog entry; consumers pin the version they built
 against.
 **Changelog:** 1.15 (2026-08-25) — §2f: the producer resolves the domain —
@@ -105,12 +105,12 @@ file to build your side, that is a contract defect — report it, don't guess.
 
 ## Glossary
 
-- **Gateway** — backend service (Azain) that drives the Daytona API from
+- **Gateway** — backend service that drives the Daytona API from
   outside the sandbox.
 - **Guest** — everything inside the Daytona sandbox: ALK entrypoint, stages,
   provisioner, environment processes, simulator.
 - **Bundle** — the environment description (§2) produced by ALK's stages
-  (Rishav) and consumed by the provisioner (Khushal).
+  and consumed by the provisioner.
 - **Baseline** — the sealed post-migrate+seed datastore state every world is
   cloned from and reset to.
 - **World** — one isolated, parallel instance of the environment (its own
@@ -336,7 +336,7 @@ Field rules:
   uses `seed + i`, independent of W and of which world runs it.
 - `agent.connector: auto` — resolved by the guest's understand stage
   **before** bundle authoring; the bundle records the resolved connector in
-  `metadata.connector`. Rishav's stage never sees an unresolved `auto`.
+  `metadata.connector`. The authoring stage never sees an unresolved `auto`.
 - Hosted jobs never contain local filesystem paths. Private GitHub uses
   `installation_id`, never a PAT. Raw secret values anywhere in this
   payload are a submission error — only SecretRefs cross this boundary.
@@ -929,14 +929,14 @@ event/result/artifact schemas are owned by the outbound-channels contract.
 
 | Piece | Owner |
 |---|---|
-| §0 gateway steps, snapshot layout/users/binaries, source acquisition | Azain |
-| §1 authoring job payloads; admission (feasibility, caps, `image` rejection) | Azain |
-| §2 schema (this file) | Khushal (backend-defined) |
-| §2 population — compose→process + generated-runtime translation, seed extraction, sentinels, capabilities, `fixed_port` detection | **Rishav's stages** |
-| §2e preflight, §3, §4, §5 steps 3–5 (provisioner, worlds, scheduler) | Khushal |
-| §5 steps 1, 6; ingestion of events/results/artifacts | Azain |
+| §0 gateway steps, snapshot layout, accounts, binaries and source acquisition | Platform |
+| §1 authoring job payloads; admission (feasibility, caps, `image` rejection) | Platform |
+| §2 schema (this file) | Backend |
+| §2 population — compose→process + generated-runtime translation, seed extraction, sentinels, capabilities, `fixed_port` detection | Bundle producer |
+| §2e preflight, §3, §4, §5 steps 3–5 (provisioner, worlds, scheduler) | Guest runtime |
+| §5 steps 1, 6; ingestion of events/results/artifacts | Platform |
 
-Out of scope here: the Rishav↔Karthik `AgentContract` seam; the scenario
+Out of scope here: the `AgentContract` seam; the scenario
 contract; the outbound-channels contract. See §7 for where those live.
 
 ---
@@ -949,11 +949,11 @@ independently and consumers pin the version they built against.
 
 | Contract | Document | Owner | Status |
 |---|---|---|---|
-| Gateway↔guest invocation, job schema, bundle, provider port, lifecycle | THIS file | Khushal | frozen |
-| Scenario generation (scenario/persona/sub-goal models, on-disk layout, provision call) | Scenario Generation Contract | Karthik | in review |
-| `world` handle interface (`setup(world)` / `ready(world)` / `check(world, calls)` surface, provided by the scheduler to scenario code) | `world-handle-interface.md` | Khushal | frozen |
-| Outbound channels (event / result-receipt / artifact-manifest schemas, guest → platform) | `outbound-channels.md` | Khushal ↔ Azain | frozen |
-| `AgentContract` (what generation reasons over) | Rishav ↔ Karthik's own document | Rishav | not a backend seam |
+| Gateway↔guest invocation, job schema, bundle, provider port, lifecycle | THIS file | Guest runtime | frozen |
+| Scenario generation (scenario/persona/sub-goal models, on-disk layout, provision call) | Scenario Generation Contract | Scenario generator | in review |
+| `world` handle interface (`setup(world)` / `ready(world)` / `check(world, calls)` surface, provided by the scheduler to scenario code) | `world-handle-interface.md` | Guest runtime | frozen |
+| Outbound channels (event / result-receipt / artifact-manifest schemas, guest → platform) | `outbound-channels.md` | Guest runtime ↔ platform | frozen |
+| `AgentContract` (what generation reasons over) | Agent contract | Bundle producer | not a backend seam |
 
 A question one of these documents cannot answer is a defect in that
 document — report it to its owner; don't guess, and don't answer it in a

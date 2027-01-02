@@ -17,7 +17,7 @@ function fmt(v) {
 
 const BreakdownTooltip = ({ inputCost, outputCost, totalCost }) => (
   <Box sx={{ p: 0.5, minWidth: 180 }}>
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
       Cost breakdown
     </Typography>
     <BRow label="Input cost" value={fmt(inputCost)} bold />
@@ -42,7 +42,7 @@ const BRow = ({ label, value, bold }) => (
   >
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         color: bold ? "inherit" : "text.secondary",
       }}
@@ -51,7 +51,7 @@ const BRow = ({ label, value, bold }) => (
     </Typography>
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: bold ? 600 : 400,
         fontVariantNumeric: "tabular-nums",
       }}
@@ -72,6 +72,9 @@ BreakdownTooltip.propTypes = {
   totalCost: PropTypes.number,
 };
 
+const UNKNOWN_PRICE_TITLE =
+  "Price unknown for this model. This usage is unpriced, not free.";
+
 const CostCell = ({ value, data }) => {
   const totalCost = value ?? data?.cost;
   if (data?._captureCoverage?.coverage_unknown) {
@@ -86,12 +89,45 @@ const CostCell = ({ value, data }) => {
   const inputCost = data?.input_cost;
   const outputCost = data?.output_cost;
 
+  // The list API reports price availability apart from the amount. Only that
+  // signal marks a price unknown: a $0 amount is known free usage.
+  const priceUnknown =
+    data?.cost_status === "unknown" || data?.price_known === false;
+
+  if (!isMoneyValue(totalCost) && priceUnknown) {
+    return (
+      <Tooltip
+        enterTouchDelay={0}
+        classes={{ tooltip: "ds-hovercard" }}
+        title={UNKNOWN_PRICE_TITLE}
+        arrow
+        placement="bottom"
+      >
+        <Typography
+          variant="body2"
+          data-testid="cost-cell-unknown-price"
+          sx={{
+            fontSize: 12,
+            color: "text.secondary",
+            fontStyle: "italic",
+            px: 1.5,
+            width: "100%",
+            textAlign: "right",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Unknown
+        </Typography>
+      </Tooltip>
+    );
+  }
+
   if (!isMoneyValue(totalCost)) {
     return (
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           px: 1.5,
           width: "100%",
@@ -118,7 +154,7 @@ const CostCell = ({ value, data }) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
         }}
@@ -162,7 +198,7 @@ const CostCell = ({ value, data }) => {
         >
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             color="text.secondary"
           />
         </Box>

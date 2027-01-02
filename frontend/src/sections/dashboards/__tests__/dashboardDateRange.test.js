@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   getDateRange,
   resolveGlobalDateRange,
@@ -11,6 +11,7 @@ import {
   parseDashboardInstant,
   DEFAULT_DATE_PRESET,
 } from "../dashboardDateRange";
+import calendarDayCases from "../../../../../api_contracts/dashboards/calendar-day-cases.json";
 
 const NOW = new Date("2026-06-15T10:30:00.000Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -33,7 +34,7 @@ describe("getDateRange", () => {
     });
   });
 
-  it("yesterday → full previous local day (00:00 → 23:59:59.999)", () => {
+  it("yesterday → full previous local day (00:00 → 23:59:59.999999)", () => {
     const expStart = new Date(NOW);
     expStart.setDate(expStart.getDate() - 1);
     expStart.setHours(0, 0, 0, 0);
@@ -42,9 +43,42 @@ describe("getDateRange", () => {
     expEnd.setHours(23, 59, 59, 999);
     expect(getDateRange("yesterday", NOW)).toEqual({
       start: expStart.toISOString(),
-      end: expEnd.toISOString(),
+      end: expEnd.toISOString().replace(/Z$/, "999Z"),
     });
   });
+
+  // The fixture the backend resolve_calendar_preset test also reads:
+  // [now, zone, today start, yesterday start, yesterday end].
+  describe.each(
+    calendarDayCases.cases.map((c) => [
+      c.now,
+      c.zone,
+      c.today_start,
+      c.yesterday_start,
+      c.yesterday_end,
+    ]),
+  )(
+    "local calendar day at %s in %s",
+    (now, zone, todayStart, yesterdayStart, yesterdayEnd) => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it("today runs from local midnight to now", () => {
+        vi.stubEnv("TZ", zone);
+        expect(getDateRange("today", new Date(now))).toEqual({
+          start: todayStart,
+          end: now,
+        });
+      });
+
+      it("yesterday is the whole previous local day", () => {
+        vi.stubEnv("TZ", zone);
+        expect(getDateRange("yesterday", new Date(now))).toEqual({
+          start: yesterdayStart,
+          end: yesterdayEnd,
+        });
+      });
+    },
+  );
 
   it("30m → exactly 30 minutes before now, ending now", () => {
     const r = getDateRange("30m", NOW);
@@ -72,16 +106,62 @@ describe("getDateRange", () => {
     expect(NOW.getTime() - new Date(r.start).getTime()).toBe(30 * DAY);
   });
 
+  describe.each(["2026-03-08T07:15:00Z", "2026-11-01T06:15:00Z"])(
+    "across the New York daylight saving change at %s",
+    (instant) => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it.each([
+        ["30m", 30 * 60 * 1000],
+        ["6h", 6 * 60 * 60 * 1000],
+        ["7D", 7 * DAY],
+        ["30D", 30 * DAY],
+        ["3M", 90 * DAY],
+        ["6M", 180 * DAY],
+        ["12M", 365 * DAY],
+      ])("keeps the full %s duration", (preset, duration) => {
+        vi.stubEnv("TZ", "America/New_York");
+        const end = new Date(instant);
+        const start = new Date(end.getTime() - duration);
+        if (duration <= 30 * DAY) {
+          expect(start.getTimezoneOffset()).not.toBe(end.getTimezoneOffset());
+        }
+        expect(getDateRange(preset, end)).toEqual({
+          start: start.toISOString(),
+          end: end.toISOString(),
+        });
+      });
+    },
+  );
+
   it.each([
-    ["3M", 3],
-    ["6M", 6],
-    ["12M", 12],
-  ])("%s → N months before now, ending now", (preset, months) => {
-    const expStart = new Date(NOW);
-    expStart.setMonth(expStart.getMonth() - months);
-    expect(getDateRange(preset, NOW)).toEqual({
-      start: expStart.toISOString(),
-      end: NOW.toISOString(),
+    ["3M", 90],
+    ["6M", 180],
+    ["12M", 365],
+  ])("%s → exactly %i days before now, ending now", (preset, days) => {
+    const r = getDateRange(preset, NOW);
+    expect(r.end).toBe(NOW.toISOString());
+    expect(NOW.getTime() - new Date(r.start).getTime()).toBe(days * DAY);
+  });
+
+  it("3M/6M/12M use fixed day counts rather than variable calendar months", () => {
+    const dec23 = new Date("2026-12-23T12:00:00.000Z");
+    expect(getDateRange("3M", dec23)).toEqual({
+      start: "2026-09-24T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    expect(getDateRange("6M", dec23)).toEqual({
+      start: "2026-06-26T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    expect(getDateRange("12M", dec23)).toEqual({
+      start: "2025-12-23T12:00:00.000Z",
+      end: "2026-12-23T12:00:00.000Z",
+    });
+    const leapYearDec23 = new Date("2024-12-23T12:00:00.000Z");
+    expect(getDateRange("12M", leapYearDec23)).toEqual({
+      start: "2023-12-24T12:00:00.000Z",
+      end: "2024-12-23T12:00:00.000Z",
     });
   });
 

@@ -25,7 +25,7 @@ func gmailAt(url string) func(f *hostedFixture) map[string]any {
 		if url == "" {
 			url = f.runtime + "/gmail/mcp"
 		}
-		return map[string]any{"gmail": pilotEntry(url, "gmail", "1.0.0")}
+		return map[string]any{"gmail": pilotEntry(url, "gmail", shippedVersion("gmail"))}
 	}
 }
 
@@ -79,7 +79,7 @@ func TestK2HostedEachPersonOwnToken(t *testing.T) {
 // token: refused before any token fetch or upstream call.
 func TestK2HostedRefusesAPilotServerOffTheRuntime(t *testing.T) {
 	f := newHostedFixture(t, func(f *hostedFixture) map[string]any {
-		return map[string]any{"elsewhere": pilotEntry(f.plainURL, "gmail", "1.0.0")}
+		return map[string]any{"elsewhere": pilotEntry(f.plainURL, "gmail", shippedVersion("gmail"))}
 	})
 	f.cp.set(pilotKey("org-a", "u1", "elsewhere"), tokenRow{value: "k2-synthetic-elsewhere-access"})
 

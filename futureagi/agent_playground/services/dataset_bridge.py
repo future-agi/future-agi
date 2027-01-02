@@ -14,19 +14,24 @@ from django.db import transaction
 from django.utils import timezone
 
 from agent_playground.models.choices import GraphVersionStatus, PortDirection
-from agent_playground.models.graph import Graph
 from agent_playground.models.graph_dataset import GraphDataset
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.utils.graph import (
     get_exposed_ports_for_versions,
     get_linked_only_input_names,
+    get_required_input_names,
 )
 from agent_playground.utils.graph_validation import validate_version_for_activation
+from agent_playground.utils.reference_locks import lock_activation_graphs
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.services.lifecycle import bulk_restore
 from tfc.routers import force_primary
 from tfc.temporal.agent_playground.client import start_graph_execution
+from tfc.temporal.agent_playground.types import (
+    DEFAULT_MAX_CONCURRENT_NODES,
+    validate_max_concurrent_nodes,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -195,16 +200,7 @@ def activate_version_locked(
     serializes with granular node writes and graph deletion without deadlocking.
     """
     with force_primary(), transaction.atomic():
-        locked_graph = (
-            Graph.no_workspace_objects.using("default")
-            .select_for_update()
-            .get(pk=graph.pk)
-        )
-        locked_version = (
-            GraphVersion.no_workspace_objects.using("default")
-            .select_for_update()
-            .get(pk=version.pk, graph_id=locked_graph.pk)
-        )
+        locked_graph, locked_version = lock_activation_graphs(graph, version.pk)
         validate_version_for_activation(locked_version)
 
         old_active_qs = GraphVersion.no_workspace_objects.using("default").filter(
@@ -247,27 +243,33 @@ def build_input_payload(graph_version: GraphVersion, row: Row) -> dict[str, Any]
     Build an input_payload dict from a dataset row for graph execution.
 
     Maps cell values by column name to port keys.
-    All values are strings (no type conversion).
+    All values are strings (no type conversion); see _build_payload_from_cells
+    for empty cells.
     """
-    port_keys = _get_exposed_input_display_names(graph_version.id)
-
-    # Get cells for this row
     cells = Cell.no_workspace_objects.filter(row=row).select_related("column")
+    return _build_payload_from_cells(
+        _get_exposed_input_display_names(graph_version.id),
+        get_required_input_names([graph_version.id]),
+        list(cells),
+    )
 
+
+def _build_payload_from_cells(
+    port_keys: set[str], required_keys: set[str], cells: list[Cell]
+) -> dict[str, Any]:
+    """Build an input_payload dict from pre-fetched cells and port keys.
+
+    A required input whose cell was cleared (blank text) is sent as None, like
+    a cell that was never filled, so the run reports it as missing. Blank text
+    for any other input is a value and is kept.
+    """
     payload = {}
     for cell in cells:
-        if cell.column.name in port_keys:
-            payload[cell.column.name] = cell.value or ""
-
-    return payload
-
-
-def _build_payload_from_cells(port_keys: set[str], cells: list[Cell]) -> dict[str, Any]:
-    """Build an input_payload dict from pre-fetched cells and port keys."""
-    payload = {}
-    for cell in cells:
-        if cell.column.name in port_keys:
-            payload[cell.column.name] = cell.value
+        name = cell.column.name
+        if name not in port_keys:
+            continue
+        is_blank = not (cell.value or "").strip()
+        payload[name] = None if is_blank and name in required_keys else cell.value
     return payload
 
 
@@ -276,6 +278,7 @@ def execute_rows(
     dataset,
     row_ids: list[UUID] | None = None,
     task_queue: str = "tasks_l",
+    max_concurrent_nodes: int | None = None,
 ) -> list[str]:
     """
     Execute dataset rows as individual graph executions.
@@ -285,10 +288,19 @@ def execute_rows(
         dataset: The Dataset containing rows.
         row_ids: Optional list of specific row IDs to execute. If None, executes all rows.
         task_queue: Temporal task queue used for dispatch.
+        max_concurrent_nodes: Max nodes that may run at once. If None, uses the
+            value stored on the agent (graph), defaulting to 10.
 
     Returns:
         List of graph_execution_id strings.
     """
+    if max_concurrent_nodes is None:
+        max_concurrent_nodes = getattr(
+            graph_version.graph, "max_concurrent_nodes", None
+        )
+    if max_concurrent_nodes is None:
+        max_concurrent_nodes = DEFAULT_MAX_CONCURRENT_NODES
+    max_concurrent_nodes = validate_max_concurrent_nodes(max_concurrent_nodes)
     rows_qs = Row.no_workspace_objects.filter(dataset=dataset).order_by("order")
 
     if row_ids:
@@ -305,6 +317,7 @@ def execute_rows(
             execution_id = start_graph_execution(
                 graph_version_id=str(graph_version.id),
                 input_payload={},
+                max_concurrent_nodes=max_concurrent_nodes,
                 task_queue=task_queue,
             )
             return [execution_id]
@@ -320,12 +333,16 @@ def execute_rows(
     for cell in all_cells:
         cells_by_row[cell.row_id].append(cell)
 
+    required_keys = get_required_input_names([graph_version.id])
     execution_ids = []
     for row in rows:
-        payload = _build_payload_from_cells(port_keys, cells_by_row.get(row.id, []))
+        payload = _build_payload_from_cells(
+            port_keys, required_keys, cells_by_row.get(row.id, [])
+        )
         execution_id = start_graph_execution(
             graph_version_id=str(graph_version.id),
             input_payload=payload,
+            max_concurrent_nodes=max_concurrent_nodes,
             task_queue=task_queue,
         )
         execution_ids.append(execution_id)

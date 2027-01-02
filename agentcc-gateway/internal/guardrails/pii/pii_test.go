@@ -551,8 +551,8 @@ func TestRemediation_PartialOverlap(t *testing.T) {
 		{EntityType: "b", Value: text[5:15], Start: 5, End: 15},
 	}
 
-	got := applyRemediation(text, detections, RemediationRedact)
-	if got != "[REDACTED:a]fghij" {
+	got := string(remediateContent(json.RawMessage(`"`+text+`"`), text, detections, RemediationRedact))
+	if got != `"[REDACTED:a]fghij"` {
 		t.Errorf("got %q, want both values redacted as one span", got)
 	}
 }
@@ -737,6 +737,33 @@ func TestMultimodalRemediation_MatchSpanningAdjacentTextParts(t *testing.T) {
 	}
 }
 
+// The rewrite of a message keeps the form of each part.
+func TestRemediationKeepsTheFormOfAPart(t *testing.T) {
+	const image = `{"type":"image_url","image_url":{"url":"https://img.example.com/a.png"}}`
+	for _, tc := range []struct {
+		in, want string
+		keep     bool
+	}{
+		{in: `["to alice@example.com","b"]`, want: `["to ***","b"]`},
+		{in: `{"n":1,"type":"text","text":"to alice@example.com"}`, want: `{"n":1,"type":"text","text":"to ***"}`},
+		{in: `[{"type":"refusal","refusal":"to alice@example.com"},` + image + `]`, want: `[{"type":"refusal","refusal":"to ***"}]`},
+		{in: `[{"type":"refusal","refusal":"to alice@example.com"},` + image + `]`, keep: true, want: `[{"type":"refusal","refusal":"to ***"},` + image + `]`},
+		{in: `[{"type":"input_text","text":"to alice@example.com"},{"type":"new","content":["bob@example.com"]}]`, keep: true, want: `[{"type":"input_text","text":"to ***"},{"type":"new","content":["***"]}]`},
+		{in: `[{"type":"input_text","text":"to alice@example.com"},{"type":"pdf","title":"scan","data":"QUFB"}]`, want: `[{"type":"input_text","text":"to ***"}]`},
+		{in: `[{"type":"text","text":{"annotations":[{"type":"mail","url":"mailto:alice@example.com"}],"value":"to alice@example.com"}}]`,
+			want: `[{"type":"text","text":{"annotations":[{"type":"mail","url":"mailto:alice@example.com"}],"value":"to ***"}}]`},
+		{in: `["card 4111 1111",{"type":"refusal","refusal":"1111 1111 is mine"}]`, want: `["card ***",{"type":"refusal","refusal":" is mine"}]`},
+		{in: `["to alice@example.com",{"type":"new","text":"b","content":[` + image + `]}]`, want: `["to ***"]`},
+	} {
+		g := New(map[string]interface{}{"entities": []interface{}{"email", "credit_card"}, "remediation": "mask", "keep_non_text_parts": tc.keep})
+		input := &guardrails.CheckInput{Request: &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(tc.in)}}}}
+		r := g.Check(context.Background(), input)
+		if got := string(input.Request.Messages[0].Content); r.Pass || got != tc.want {
+			t.Errorf("%s: pass %v, got %s, want %s", tc.in, r.Pass, got, tc.want)
+		}
+	}
+}
+
 func TestValidateConfig_KeepNonTextPartsMustBeBool(t *testing.T) {
 	g := New(map[string]interface{}{"keep_non_text_parts": "yes"})
 	if err := g.ValidateConfig(); err == nil {
@@ -766,6 +793,44 @@ func assertEntityFound(t *testing.T, r *guardrails.CheckResult, entityType strin
 		}
 	}
 	t.Errorf("entity type %q not found in detections", entityType)
+}
+
+func TestPIIRemediationModesMutateForwardedSSN(t *testing.T) {
+	const syntheticSSN = "078-05-1120"
+	cases := []struct {
+		remediation string
+		wantSubstr  string
+	}{
+		{remediation: "mask", wantSubstr: "***"},
+		{remediation: "redact", wantSubstr: "[REDACTED:ssn]"},
+		{remediation: "hash", wantSubstr: "[SHA:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.remediation, func(t *testing.T) {
+			g := New(map[string]interface{}{
+				"entities":    []interface{}{"ssn"},
+				"remediation": tc.remediation,
+			})
+			if !g.MutatesInput() {
+				t.Fatalf("MutatesInput() = false for remediation=%q, want true", tc.remediation)
+			}
+			in := makeInput("My SSN is " + syntheticSSN + " please verify")
+			res := g.Check(context.Background(), in)
+			if res.Pass {
+				t.Fatalf("Check() passed for SSN input with remediation=%q", tc.remediation)
+			}
+			var got string
+			if err := json.Unmarshal(in.Request.Messages[0].Content, &got); err != nil {
+				t.Fatalf("unmarshal mutated message: %v", err)
+			}
+			if strings.Contains(got, syntheticSSN) {
+				t.Fatalf("mutated message still contains raw SSN: %q", got)
+			}
+			if !strings.Contains(got, tc.wantSubstr) {
+				t.Fatalf("mutated message = %q, want substring %q", got, tc.wantSubstr)
+			}
+		})
+	}
 }
 
 // pii-detection says it rewrites the request (guardrails.RequestRewriter)
@@ -954,8 +1019,8 @@ func TestMultimodalRemediation_CaseInsensitivePartKeys(t *testing.T) {
 		{
 			name:     "duplicate text and Text keys",
 			content:  `[{"type":"text","text":"hello","Text":"ssn ` + ssn + `"}]`,
-			leaks:    []string{ssn, "hello"},
-			wantText: "ssn [REDACTED:ssn]",
+			leaks:    []string{ssn},
+			wantText: "hello ssn [REDACTED:ssn]",
 		},
 		{
 			name:     "capitalised Type key with keep_non_text_parts",
@@ -965,10 +1030,10 @@ func TestMultimodalRemediation_CaseInsensitivePartKeys(t *testing.T) {
 			wantText: "[REDACTED:email]",
 		},
 		{
-			name:     "shadowed Text key on an empty text part",
+			name:     "Text key beside an empty text key",
 			content:  `[{"type":"text","Text":"` + ssn + `","text":""},{"type":"text","text":"mail alice@example.com"}]`,
 			leaks:    []string{"alice", ssn},
-			wantText: "mail [REDACTED:email]",
+			wantText: "[REDACTED:ssn] mail [REDACTED:email]",
 		},
 	}
 	for _, tc := range cases {

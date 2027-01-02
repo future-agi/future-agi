@@ -17,6 +17,19 @@ func CheckKeyACL(in *Input) (code, reason string) {
 	return checkKeyACL(&c)
 }
 
+// CheckOrgPolicy runs the org's own provider rules alone on in, rule 2
+// (org_provider_lock) and rule 5 (data_policy), for an API that calls a
+// provider without being routed: a provider it refuses there gets the code and
+// reason Check gives it on an explicit route.
+func CheckOrgPolicy(in *Input) (code, reason string) {
+	c := checker{in: *in, eff: EffectivePolicy(in.Org, in.Prefs, in.Managed)}
+	c.initEndpoints()
+	if code, reason = checkOrgProviderLock(&c); code != "" {
+		return code, reason
+	}
+	return checkDataPolicy(&c)
+}
+
 // checkKeyACL is rule 1: the key's allowed_models, allowed_providers and
 // access groups, judged on the model the candidate would be sent, never the
 // literal "auto". The provider refusal carries the message every
@@ -30,7 +43,7 @@ func checkKeyACL(c *checker) (string, string) {
 	if in.Key.AllowedModels != "" && !CSVContains(in.Key.AllowedModels, model) {
 		return CodeKeyModelDenied, "API key does not have access to model: " + model + ". " + keyModelsRestriction(in.Key.AllowedModels)
 	}
-	if !in.Key.Internal && in.Key.AllowedProviders != "" && !CSVContains(in.Key.AllowedProviders, in.ProviderID) {
+	if in.Key.AllowedProviders != "" && !CSVContains(in.Key.AllowedProviders, in.ProviderID) {
 		return CodeKeyProviderDenied, "API key does not have access to provider: " + in.ProviderID
 	}
 	if in.Key.GroupCheck != nil && len(in.Key.Groups) > 0 {

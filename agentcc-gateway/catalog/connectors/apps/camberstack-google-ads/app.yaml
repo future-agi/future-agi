@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: camberstack-google-ads
+version: 1.0.0
+name: 'Camberstack: Google Ads'
+description: 'Hosted MCP for Google Ads, Search Console, GA4, Merchant Center, Tag Manager: approve every change.'
+vendor:
+  name: 'Camberstack: Google Ads'
+  domains:
+  - camberstack.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://camberstack.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://camberstack.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

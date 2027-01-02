@@ -1,9 +1,15 @@
 import "@testing-library/jest-dom";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+import { AG_GRID_MODE_OVERRIDE } from "src/utils/ag-grid-license";
 
 // Register for every spec, including single-fork batches.
 afterEach(cleanup);
+
+// Grid tests were written against AG Grid Enterprise (server-side row model,
+// status bar, menus). Keep them there; the Community path has its own tests,
+// which set this to "community".
+globalThis[AG_GRID_MODE_OVERRIDE] = "enterprise";
 
 // ApexCharts measures real DOM layout jsdom does not provide, so it throws on
 // render. Stub react-apexcharts globally — chart tests assert the data/props
@@ -13,7 +19,7 @@ vi.mock("react-apexcharts", () => ({
 }));
 
 vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
-  default: vi.fn(() => ({ canEdit: true, canRun: true })),
+  default: vi.fn(() => ({ canCreate: true, canEdit: true, canRun: true })),
 }));
 
 // Add any additional global test setup here

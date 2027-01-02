@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "loinc-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "LOINC Terminology MCP"
 description: "Map laboratory test panels, vital signs, and clinical document codes via LOINC MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://loinc.org/fhir/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://loinc.org/fhir/"

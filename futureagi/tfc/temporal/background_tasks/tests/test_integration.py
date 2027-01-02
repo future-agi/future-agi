@@ -57,14 +57,14 @@ class TestPostRegistrationFlow:
 
         from accounts.utils import process_post_registration
 
-        process_post_registration("user-123", "password123", organization_id="org-123")
+        process_post_registration("user-123", organization_id="org-123")
         mock_intent.assert_called_once_with(
             organization_id="org-123", defaults={"user_id": "user-123"}
         )
 
         mock_start_activity.assert_called_once_with(
             "run_post_registration_activity",
-            args=("user-123", "password123"),
+            args=("user-123", None),
             kwargs={"organization_id": "org-123"},
             queue="default",
             task_id="post-registration-org-123",
@@ -150,10 +150,14 @@ class TestKnowledgeBaseIngestionFlow:
         self, mock_on_commit, mock_start_activity
     ):
         """Test that the on_commit callback properly starts the activity."""
-        from model_hub.utils.kb_helpers import schedule_kb_ingestion_on_commit
+        from model_hub.utils.kb_helpers import (
+            get_kb_workflow_id,
+            schedule_kb_ingestion_on_commit,
+        )
 
+        file_metadata = {"file-1": {"name": "test.pdf", "extension": "pdf"}}
         schedule_kb_ingestion_on_commit(
-            file_metadata={"file-1": {"name": "test.pdf", "extension": "pdf"}},
+            file_metadata=file_metadata,
             kb_id="kb-123",
             org_id="org-456",
         )
@@ -162,15 +166,12 @@ class TestKnowledgeBaseIngestionFlow:
         callback = mock_on_commit.call_args[0][0]
         callback()
 
+        expected_task_id = get_kb_workflow_id("kb-123", file_metadata)
         mock_start_activity.assert_called_once_with(
             "ingest_kb_files_activity",
-            args=(
-                {"file-1": {"name": "test.pdf", "extension": "pdf"}},
-                "kb-123",
-                "org-456",
-            ),
+            args=(file_metadata, "kb-123", "org-456"),
             queue="default",
-            task_id="kb-ingest-kb-123",
+            task_id=expected_task_id,
         )
 
 
@@ -259,7 +260,7 @@ class TestActivityErrorHandling:
         mock_run.side_effect = Exception("Email service error")
 
         with pytest.raises(Exception, match="Email service error"):
-            run_post_registration_activity._original_func("user-123", "pass123")
+            run_post_registration_activity._original_func("user-123")
 
     @patch("model_hub.views.utils.hugginface.process_huggingface_dataset")
     def test_huggingface_activity_handles_errors(self, mock_process):

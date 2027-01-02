@@ -1,10 +1,58 @@
 // Only this projection leaves the runner. In particular, do not copy a result's
-// errors, stdout, attachments or steps: the source fixtures carry actor evidence.
+// error messages, stdout, attachments or steps: the source fixtures carry actor evidence.
+// For failed cases, only a sanitized spec file path, line/column, and closed-allowlist
+// assertion matcher name are recorded so failures can be located without leaking values.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { errorFeedLegSpecs, listEntitledErrorFeedSpecs } from '../lib/shard.ts';
+
+const SAFE_FAILURE_FILE = /^(?:flows|harness|lib|scripts)\/[a-zA-Z0-9._/-]+\.(?:spec\.ts|ts|mjs|js)$/;
+const ALLOWED_MATCHERS = new Set([
+  'toBe', 'toEqual', 'toStrictEqual', 'toHaveLength', 'toContain', 'toMatch',
+  'toBeTruthy', 'toBeFalsy', 'toBeNull', 'toBeUndefined', 'toBeDefined',
+  'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual',
+  'toBeVisible', 'toBeHidden', 'toBeEnabled', 'toBeDisabled', 'toHaveText',
+  'toContainText', 'toHaveCount', 'toHaveValue', 'toHaveAttribute', 'toHaveURL',
+  'toHaveTitle', 'toPass',
+]);
+
+function normalizeFailureFile(raw) {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.replaceAll('\\', '/');
+  const marker = '/e2e/';
+  const idx = normalized.lastIndexOf(marker);
+  const rel = idx >= 0 ? normalized.slice(idx + marker.length) : normalized.replace(/^e2e\//, '');
+  if (rel.includes('..') || !SAFE_FAILURE_FILE.test(rel)) return null;
+  return rel;
+}
+
+function extractSafeMatcher(error) {
+  if (!error || typeof error.message !== 'string') return null;
+  const match = error.message.match(/expect\([^)]*\)\.(?:not\.)?(to[A-Za-z]+)/);
+  if (match && ALLOWED_MATCHERS.has(match[1])) return match[1];
+  if (/Test timeout of \d+ms exceeded/i.test(error.message)) return 'testTimeout';
+  if (/Timeout \d+ms exceeded/i.test(error.message)) return 'timeout';
+  return null;
+}
+
+export function sanitizedFailure(result) {
+  const err = result?.error ?? (Array.isArray(result?.errors) ? result.errors[0] : null);
+  if (!err || typeof err !== 'object') return null;
+  const loc = err.location;
+  const file = normalizeFailureFile(loc?.file);
+  const line = Number.isSafeInteger(loc?.line) && loc.line > 0 ? loc.line : null;
+  const column = Number.isSafeInteger(loc?.column) && loc.column > 0 ? loc.column : null;
+  const matcher = extractSafeMatcher(err);
+  if (!file && line === null && !matcher) return null;
+  const out = {};
+  if (file) out.file = file;
+  if (line !== null) out.line = line;
+  if (column !== null) out.column = column;
+  if (matcher) out.matcher = matcher;
+  return out;
+}
 
 function observations(report) {
   const rows = [];
@@ -39,7 +87,10 @@ export function reconcile(manifest, entitledSpecs, listed, ran) {
       parity &&= listing.length === 1 && listing[0].test.expectedStatus === 'passed'
         && actual.length === 1 && actual[0].test.expectedStatus === 'passed'
         && !!listing[0].pwId && listing[0].pwId === actual[0].pwId && status === 'passed' && duration !== null;
-      cases.push({ id, listed: listing.length, status, duration_ms: duration });
+      const failure = status !== 'passed' ? sanitizedFailure(result) : null;
+      cases.push(failure
+        ? { id, listed: listing.length, status, duration_ms: duration, failure }
+        : { id, listed: listing.length, status, duration_ms: duration });
     }
   }
   // Exact cardinality also rejects extra, unrecognised cases. Their titles and

@@ -5,7 +5,6 @@ import CustomJsonViewer from "../../../../components/custom-json-viewer/CustomJs
 import PropTypes from "prop-types";
 import { useTheme } from "@mui/material/styles";
 
-// AG Grid passes { value, colDef } as props
 const IPOPTooltipComponent = memo(({ value }) => {
   const theme = useTheme();
   const tooltipStyle = {
@@ -14,8 +13,8 @@ const IPOPTooltipComponent = memo(({ value }) => {
     overflowY: "auto",
     backgroundColor: "var(--bg-paper)",
     padding: "16px",
-    fontSize: "12px",
-    lineHeight: "22px",
+    fontSize: "11px",
+    lineHeight: "20px",
     color: "var(--text-primary)",
     fontFamily: "Roboto, sans-serif",
     fontWeight: "400",
@@ -40,7 +39,6 @@ IPOPTooltipComponent.displayName = "IPOPTooltipComponent";
 
 IPOPTooltipComponent.propTypes = {
   value: PropTypes.any,
-  colDef: PropTypes.object,
 };
 
 export default IPOPTooltipComponent;

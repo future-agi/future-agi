@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "synthetic-dotcom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dotcom-Monitor"
 description: "Configure Dotcom-Monitor web monitoring devices, task probes, alert templates, and SLA reports."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/"

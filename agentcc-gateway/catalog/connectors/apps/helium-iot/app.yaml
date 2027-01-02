@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "helium-iot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Helium Console"
 description: "Manage Helium LoRaWAN IoT devices, coverage labels, decoder functions, and Data Credits."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.helium.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.helium.com/"

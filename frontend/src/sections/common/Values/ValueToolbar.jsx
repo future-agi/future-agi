@@ -88,7 +88,7 @@ const ValueToolbar = ({
           aria-label={`View as ${MODE_LABEL[view]}`}
           aria-haspopup="menu"
           onClick={(e) => setViewEl(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             minWidth: 0,
             px: 0.75,
@@ -115,7 +115,7 @@ const ValueToolbar = ({
           onClick={() => onCopy?.(copyFormatOfView(view))}
           sx={{ p: 0.5, color: "text.secondary" }}
         >
-          <Iconify icon="tabler:copy" width={16} />
+          <Iconify icon="tabler:copy" width={14} />
         </IconButton>
       </CustomTooltip>
       <CustomTooltip show size="small" placement="top" arrow title="Copy as…">
@@ -126,7 +126,7 @@ const ValueToolbar = ({
           onClick={(e) => setCopyEl(e.currentTarget)}
           sx={{ p: 0.25, ml: -0.5, color: "text.secondary" }}
         >
-          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={13} />
         </IconButton>
       </CustomTooltip>
       <Menu
@@ -154,8 +154,8 @@ const ValueToolbar = ({
               }}
               sx={{ ...itemSx, "&.Mui-disabled": { opacity: 1 } }}
             >
-              <ListItemIcon sx={{ minWidth: "24px !important" }}>
-                {m === view && <Iconify icon="solar:check-linear" width={16} />}
+              <ListItemIcon>
+                {m === view && <Iconify icon="solar:check-linear" width={14} />}
               </ListItemIcon>
               <ListItemText
                 primary={MODE_LABEL[m]}
@@ -179,8 +179,8 @@ const ValueToolbar = ({
           }}
           sx={itemSx}
         >
-          <ListItemIcon sx={{ minWidth: "24px !important" }}>
-            {wrap && <Iconify icon="solar:check-linear" width={16} />}
+          <ListItemIcon>
+            {wrap && <Iconify icon="solar:check-linear" width={14} />}
           </ListItemIcon>
           <ListItemText
             primary="Wrap lines"
@@ -195,8 +195,8 @@ const ValueToolbar = ({
             }}
             sx={itemSx}
           >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
-              <Iconify icon="solar:full-screen-linear" width={16} />
+            <ListItemIcon>
+              <Iconify icon="solar:full-screen-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary="Full screen"

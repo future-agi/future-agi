@@ -91,11 +91,11 @@ func createCacheScopeServer(t *testing.T, upstreamURL string) *Server {
 
 	tenantStore := tenant.NewStore()
 	for _, org := range []string{cacheScopeOrgA, cacheScopeOrgB} {
-		tenantStore.Set(org, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+		tenantStore.Set(org, &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}})
 	}
 
 	cachePlugin := cacheplugin.NewFromStore(cache.NewStore(1000), 5*time.Minute)
-	cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+	cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 
 	keyStore := auth.NewKeyStore(cfg.Auth)
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), cachePlugin)
@@ -158,7 +158,7 @@ func TestChatCompletion_ResponseCacheNeverCrossesOrgs(t *testing.T) {
 
 	const (
 		prompt = "what is the capital of France"
-		near   = "what is the capital of france?"
+		near   = "What is the capital of France."
 	)
 
 	// Org A's first call goes upstream and fills the cache.

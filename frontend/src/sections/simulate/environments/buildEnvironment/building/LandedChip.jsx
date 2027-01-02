@@ -47,7 +47,7 @@ export function LandedChip({ item }) {
         animation: `${chipLand} 0.35s cubic-bezier(0.2, 0.9, 0.2, 1.2) forwards`,
       }}
     >
-      <Iconify icon={item.icon} width={12} sx={{ color: kindColor(theme, item.kind) }} />
+      <Iconify icon={item.icon} width={11} sx={{ color: kindColor(theme, item.kind) }} />
       <Typography sx={{ typography: "s3", fontWeight: 500, color: "text.secondary" }}>
         {item.label}
       </Typography>

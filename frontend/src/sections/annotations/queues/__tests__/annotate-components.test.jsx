@@ -6,6 +6,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -2454,7 +2455,6 @@ describe("AnnotationComparisonPanel", () => {
   });
 
   it("keeps request actions reachable when targeted feedback drafts grow", async () => {
-    const user = userEvent.setup();
     const manyLabels = Array.from({ length: 6 }, (_, index) => ({
       id: `ql-many-${index + 1}`,
       label_id: `label-many-${index + 1}`,
@@ -2487,33 +2487,35 @@ describe("AnnotationComparisonPanel", () => {
     );
 
     for (const label of manyLabels) {
-      await user.click(
+      fireEvent.click(
         screen.getByRole("button", {
           name: new RegExp(`feedback for ${label.name} / narda`, "i"),
         }),
       );
-      await user.type(
+      fireEvent.change(
         screen.getByLabelText(`Feedback for ${label.name} / Narda`),
-        `adjust ${label.name}`,
+        { target: { value: `adjust ${label.name}` } },
       );
     }
 
-    const actionBar = screen.getByTestId("review-action-bar");
-    const summary = screen.getByTestId("review-feedback-draft-summary");
-    const draftList = screen.getByTestId("review-feedback-draft-list");
+    await waitFor(() => {
+      const actionBar = screen.getByTestId("review-action-bar");
+      const summary = screen.getByTestId("review-feedback-draft-summary");
+      const draftList = screen.getByTestId("review-feedback-draft-list");
 
-    expect(actionBar).toContainElement(summary);
-    expect(actionBar).toContainElement(draftList);
-    expect(draftList).toHaveAttribute("data-scroll-locked", "true");
-    expect(
-      within(summary).getByText(`${manyLabels.length} targeted`),
-    ).toBeInTheDocument();
-    expect(
-      within(actionBar).getByRole("button", { name: /request changes/i }),
-    ).toBeEnabled();
-    expect(
-      within(actionBar).getByRole("button", { name: /approve/i }),
-    ).toBeDisabled();
+      expect(actionBar).toContainElement(summary);
+      expect(actionBar).toContainElement(draftList);
+      expect(draftList).toHaveAttribute("data-scroll-locked", "true");
+      expect(
+        within(summary).getByText(`${manyLabels.length} targeted`),
+      ).toBeInTheDocument();
+      expect(
+        within(actionBar).getByRole("button", { name: /request changes/i }),
+      ).toBeEnabled();
+      expect(
+        within(actionBar).getByRole("button", { name: /approve/i }),
+      ).toBeDisabled();
+    });
   });
 
   it("does not offer targeted feedback for annotators without a submitted score", () => {
@@ -3030,6 +3032,7 @@ describe("DiscussionPanel", () => {
         itemId: "item-1",
         commentId: "comment-1",
         comment: "Updated comment",
+        mentionedUserIds: [],
       },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
@@ -3040,6 +3043,97 @@ describe("DiscussionPanel", () => {
       itemId: "item-1",
       commentId: "comment-1",
     });
+  });
+
+  it("preserves and updates @Name mentions when editing a comment", async () => {
+    const user = userEvent.setup();
+    mockUpdateDiscussionComment.mockClear();
+    mockUpdateDiscussionComment
+      .mockImplementationOnce((_, options) => {
+        options?.onSuccess?.();
+      })
+      .mockImplementationOnce((_, options) => {
+        options?.onSuccess?.();
+      });
+
+    const members = [
+      {
+        user_id: "user-2",
+        name: "Alice Annotator",
+        email: "alice@example.com",
+      },
+    ];
+
+    render(
+      <CollaborationDrawer
+        open
+        onClose={vi.fn()}
+        queueId="queue-1"
+        itemId="item-1"
+        itemLabel="trace item-1"
+        labels={[]}
+        members={members}
+        threads={[
+          {
+            id: "thread-1",
+            status: "open",
+            comments: [
+              {
+                id: "comment-1",
+                action: "comment",
+                comment: "@Alice Annotator please check",
+                reviewer_name: "Reviewer One",
+                can_edit: true,
+                can_delete: false,
+                mentioned_users: [
+                  {
+                    id: "user-2",
+                    name: "Alice Annotator",
+                    email: "alice@example.com",
+                  },
+                ],
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit comment/i }));
+    const editField = screen.getByDisplayValue("@Alice Annotator please check");
+    await user.clear(editField);
+    await user.type(editField, "@Alice Annotator please check again");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(mockUpdateDiscussionComment).toHaveBeenLastCalledWith(
+      {
+        queueId: "queue-1",
+        itemId: "item-1",
+        commentId: "comment-1",
+        comment: "@Alice Annotator please check again",
+        mentionedUserIds: ["user-2"],
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /edit comment/i }));
+    const secondEditField = screen.getByDisplayValue(
+      "@Alice Annotator please check",
+    );
+    await user.clear(secondEditField);
+    await user.type(secondEditField, "Checked and looks good");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(mockUpdateDiscussionComment).toHaveBeenLastCalledWith(
+      {
+        queueId: "queue-1",
+        itemId: "item-1",
+        commentId: "comment-1",
+        comment: "Checked and looks good",
+        mentionedUserIds: [],
+      },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 });
 

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, userEvent } from "src/utils/test-utils";
+import {
+  act,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import ContentPanel from "../annotate/content-panel";
 
@@ -168,6 +175,10 @@ vi.mock("src/api/project/trace-detail", () => ({
 }));
 
 vi.mock("src/api/project/saved-views", () => ({
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
+  classifySavedViewError: () => ({ kind: "unavailable_record" }),
+  resolveExpectedRevision: vi.fn(),
   useGetSavedViews: () => ({
     data: { custom_views: imagineMocks.savedViews },
   }),
@@ -262,6 +273,41 @@ describe("Annotation queue ContentPanel", () => {
     expect(
       screen.queryByRole("button", { name: "View session" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("renders and copies distinct snake_case and camelCase dataset columns", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <ContentPanel
+        item={{
+          source_type: "dataset_row",
+          source_content: {
+            fields: {
+              turn_1: "A",
+              turn1: "B",
+              user_email: "a@x.io",
+              userEmail: "b@x.io",
+            },
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("turn_1")).toBeInTheDocument();
+    expect(screen.getByText("turn1")).toBeInTheDocument();
+    expect(screen.getByText("user_email")).toBeInTheDocument();
+    expect(screen.getByText("userEmail")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Copy turn1" }));
+    await waitFor(async () => {
+      await expect(navigator.clipboard.readText()).resolves.toBe("B");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Copy userEmail" }));
+    await waitFor(async () => {
+      await expect(navigator.clipboard.readText()).resolves.toBe("b@x.io");
+    });
   });
 
   it("renders ChatDetailDrawerV2 (embedded) for chat call execution queue items", async () => {
@@ -527,6 +573,39 @@ describe("Annotation queue ContentPanel", () => {
     expect(imagine.savedConversationId).toBe("conv-1");
   });
 
+  it("shows the trace drawer's default for everyone as no tab", () => {
+    mockUseGetTraceDetail.mockReturnValue({
+      data: {
+        trace: { project: "proj-1", session: null, tags: [] },
+        observation_spans: [],
+      },
+      isLoading: false,
+    });
+    imagineMocks.savedViews = [
+      { id: "slow", name: "Slow traces", tab_type: "traces", config: {} },
+      {
+        id: "drawer-default",
+        name: "Default trace drawer view",
+        tab_type: "trace_drawer",
+        visibility: "project",
+        config: { display: { viewMode: "timeline" } },
+      },
+      { id: "latency", name: "Latency", tab_type: "imagine", config: {} },
+    ];
+    renderWithQuery(
+      <ContentPanel
+        item={{
+          source_type: "trace",
+          source_content: { trace_id: "trace-1" },
+        }}
+      />,
+    );
+
+    expect(
+      imagineMocks.toolbarProps.mock.lastCall[0].tabs.map((tab) => tab.id),
+    ).toEqual(["trace", "slow", "latency"]);
+  });
+
   // The same trace id can live in several projects; the queue item's content
   // was read from one project's copy, so the detail read must pin to it.
   it.each(["trace", "observation_span"])(
@@ -581,6 +660,7 @@ describe("Annotation queue ContentPanel", () => {
     });
     expect(mockUseGetTraceDetail).toHaveBeenCalledWith("trace-voice-3", {
       projectId: "proj-item",
+      acceptPartial: true,
     });
   });
 
@@ -692,6 +772,177 @@ describe("Annotation queue ContentPanel", () => {
       expect(
         screen.queryByRole("button", { name: "View session" }),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  // The item as annotate-detail serves it: `review_content` is what
+  // futureagi/model_hub/tests/test_experiment_review_items.py reads back.
+  describe("items that review an experiment's answer", () => {
+    const review = (review_content, source_content) => ({
+      id: "item-1",
+      source_type: "dataset_row",
+      status: "pending",
+      source_content: source_content ?? {
+        type: "dataset_row",
+        dataset_name: "Golden set",
+        row_order: 0,
+        fields: {},
+      },
+      review_content,
+    });
+    const rubric = {
+      input: { question: "2 + 2" },
+      expected: { answer: "the number 4" },
+      output: "four",
+      mode: "rubric",
+      candidates: [{ slot: 1, status: "completed", output: "four" }],
+    };
+
+    it("shows the answer to judge with its input and the expected answer", () => {
+      renderWithQuery(<ContentPanel item={review(rubric)} />);
+      expect(screen.getByText("Answer")).toBeVisible();
+      expect(screen.getByText("four")).toBeVisible();
+      expect(screen.getByText("question")).toBeVisible();
+      expect(screen.getByText("2 + 2")).toBeVisible();
+      expect(screen.getByText("the number 4")).toBeVisible();
+      expect(screen.getByText("Dataset: Golden set · Row #1")).toBeVisible();
+    });
+
+    it("letters two answers by their place, whichever run comes first", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review({
+            input: { question: "2 + 2" },
+            expected: null,
+            mode: "pairwise",
+            candidates: [
+              { slot: 1, side: "B", status: "completed", output: "five" },
+              { slot: 2, side: "A", status: "completed", output: "four" },
+            ],
+          })}
+        />,
+      );
+      const heads = screen.getAllByText(/^Response [AB]$/);
+      expect(heads.map((head) => head.textContent)).toEqual([
+        "Response A",
+        "Response B",
+      ]);
+      expect(heads[0].parentElement).toHaveTextContent("five");
+      expect(heads[1].parentElement).toHaveTextContent("four");
+      // Nothing is expected here, so no empty block says so.
+      expect(screen.queryByText("Expected")).not.toBeInTheDocument();
+    });
+
+    it("shows one plain value whole", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review({ ...rubric, input: "plain question", expected: "4" })}
+        />,
+      );
+      expect(screen.getByText("plain question")).toBeVisible();
+    });
+
+    it("still shows the answer when the dataset row was deleted", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review(rubric, { type: "dataset_row", deleted: true })}
+        />,
+      );
+      expect(screen.getByText("four")).toBeVisible();
+    });
+
+    it("leaves other dataset rows as they were", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={review(null, {
+            type: "dataset_row",
+            dataset_name: "Golden set",
+            row_order: 0,
+            fields: { question: "2 + 2" },
+          })}
+        />,
+      );
+      expect(screen.getByText("Dataset Row")).toBeVisible();
+      expect(screen.getByText("2 + 2")).toBeVisible();
+      expect(screen.queryByText("Answer")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("pairwise items", () => {
+    const row = (id, answer) => ({
+      type: "dataset_row",
+      source_type: "dataset_row",
+      source_id: id,
+      dataset_name: "Answers",
+      row_order: 1,
+      fields: { answer },
+      field_types: { answer: "text" },
+    });
+    const pair = (source_a, source_b) => ({
+      source_type: "pairwise",
+      source_content: { type: "pairwise", source_a, source_b },
+    });
+    const side = (letter) =>
+      within(screen.getByRole("region", { name: `Source ${letter}` }));
+
+    it("shows both sources side by side, or one alone", async () => {
+      const user = userEvent.setup();
+      renderWithQuery(
+        <ContentPanel
+          item={pair(row("row-a", "short"), row("row-b", "long"))}
+        />,
+      );
+
+      expect(side("A").getByText("short")).toBeInTheDocument();
+      expect(side("B").getByText("long")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Only B" }));
+      expect(side("B").getByText("long")).toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Source A" })).toBeNull();
+    });
+
+    it("compares two traces by their content and opens the whole trace alone", async () => {
+      const user = userEvent.setup();
+      const trace = (id, output) => ({
+        type: "trace",
+        source_type: "trace",
+        source_id: id,
+        trace_id: id,
+        project_id: "project-1",
+        input: "Same question",
+        output,
+      });
+      renderWithQuery(
+        <ContentPanel
+          item={pair(trace("trace-a", "yes"), trace("trace-b", "no"))}
+        />,
+      );
+
+      expect(side("A").getByText("yes")).toBeInTheDocument();
+      expect(side("B").getByText("no")).toBeInTheDocument();
+      expect(mockUseGetTraceDetail).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole("button", { name: "Only A" }));
+      expect(mockUseGetTraceDetail).toHaveBeenCalledWith("trace-a", {
+        projectId: "project-1",
+        acceptPartial: true,
+      });
+    });
+
+    it("still shows B when A was deleted", () => {
+      renderWithQuery(
+        <ContentPanel
+          item={pair(
+            { type: "dataset_row", source_type: "dataset_row", deleted: true },
+            row("row-b", "long"),
+          )}
+        />,
+      );
+
+      expect(
+        side("A").getByText("Source item has been deleted."),
+      ).toBeInTheDocument();
+      expect(side("B").getByText("long")).toBeInTheDocument();
     });
   });
 });

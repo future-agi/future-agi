@@ -19,10 +19,14 @@ function Show-Summary {
   $apiUrl = "$apiUrl".Trim().TrimEnd('/')
   $gatewayPort = Get-EnvValue 'AGENTCC_GATEWAY_PORT'
   if (-not $gatewayPort) { $gatewayPort = 8090 }
+  # Unset or empty: every interface.
+  $uiBind = Get-EnvValue 'FI_UI_BIND'
+  $gatewayBind = Get-EnvValue 'FI_GATEWAY_BIND'
   $uiUrl = "http://localhost:$FrontendPort"
   $upgradeCmd = 'git pull; .\bin\install.ps1'
   if ($FromSource -or (Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local') { $upgradeCmd += ' -FromSource' }
   $setupLine = if ($IsDistributed) { 'Distributed setup: one container per service' } else { 'Standalone setup: one app container, next to Postgres and ClickHouse' }
+  $manageExecUser = if ($AppService -eq 'app') { '--user 10001 ' } else { '' }
 
   Write-Host ""
   Write-Host "  +-------------------------------------------+" -ForegroundColor Green
@@ -37,7 +41,7 @@ function Show-Summary {
   } elseif ($AccountState -eq $AccountFailed) {
     Say "  1. Create your account (ACTION REQUIRED)"
     Say "     The stack is running, but no account was created. Create one with:"
-    Say "     $DcText exec $AppService python manage.py create_user"
+    Say "     $DcText exec ${manageExecUser}$AppService python manage.py create_user"
     Say "     or sign up at $uiUrl"
   } else {
     Say "  1. Create your account"
@@ -65,14 +69,22 @@ function Show-Summary {
   Say "     Then open Tracing in the sidebar: my-first-project holds your first span."
   Say ""
   Say "  Endpoints"
-  Say "     UI           $uiUrl"
+  if ($uiBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     UI           $uiUrl  (this machine only; FI_UI_BIND=$uiBind; set FI_UI_BIND=0.0.0.0 for LAN access)"
+  } else {
+    Say "     UI           $uiUrl"
+  }
   Say "     API          http://localhost:$BackendPort"
   if ($collectorUrl -eq $localCollectorUrl) {
     Say "     Traces       $collectorUrl  (OTLP/HTTP; this machine only)"
   } else {
     Say "     Traces       $collectorUrl  (OTLP/HTTP)"
   }
-  Say "     LLM gateway  http://localhost:$gatewayPort"
+  if ($gatewayBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     LLM gateway  http://localhost:$gatewayPort  (this machine only; FI_GATEWAY_BIND=$gatewayBind)"
+  } else {
+    Say "     LLM gateway  http://localhost:$gatewayPort"
+  }
   if ($IsDistributed) {
     $profiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
     if ($profiles -contains 'all' -or $profiles -contains 'full' -or $profiles -contains 'peerdb') {

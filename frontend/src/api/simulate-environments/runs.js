@@ -6,15 +6,23 @@ import {
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
-import { STOPPABLE_STATUSES } from "src/sections/common/simulation/constants/statusStyles";
 import { kpisQueryOptions } from "src/hooks/useKpis";
 import {
   ACTIVE_EXECUTION_STATUSES,
+  STOPPABLE_STATUSES,
   runStateFor,
-} from "src/sections/simulate/environments/workspace/runs/runs.constants";
+} from "src/api/simulate-environments/runLifecycle";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
+import { refreshEnvironmentViews } from "./environmentViews";
 import { automaticRunOutcome } from "./automaticRun";
+import { agentKeys } from "src/api/agents/agentKeys";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export { automaticRunOutcome } from "./automaticRun";
 
@@ -33,15 +41,20 @@ const STOPPABLE_RUN_STATUSES = STOPPABLE_STATUSES.filter(
 // endpoint is already registered — this adds no apiPath.
 export const RUNS_PAGE_SIZE = 10;
 
-// `summary` reads only each run's id, status, agent version, stop, status reason
-// and pinned versions, not its calls. `ids` narrows the page query to those runs.
+/**
+ * `summary` reads only each run's id, status, agent version, stop, status reason
+ * and pinned versions, not its calls. `ids` narrows the page query to those runs.
+ * @param {string} runTestId
+ * @param {{ page?: number, limit?: number, summary?: boolean, ids?: string[], signal?: AbortSignal }} [options]
+ */
 export function listRunTestExecutions(
   runTestId,
-  { page, limit, summary, ids } = {},
+  { page, limit, summary, ids, signal } = {},
 ) {
   const hasParams = page != null || ids?.length;
   return axios
     .get(endpoints.runTests.detailExecutions(runTestId), {
+      signal,
       params: hasParams
         ? {
             ...(page != null ? { page, limit } : {}),
@@ -187,6 +200,11 @@ export function executionToRun(raw) {
     lockedVersion: raw?.locked_version ?? null,
     agentDiffers: Boolean(raw?.agent_differs),
     durationS: raw?.duration ?? null,
+    tokens:
+      typeof raw?.total_tokens === "number" && Number.isFinite(raw.total_tokens)
+        ? raw.total_tokens
+        : null,
+    cost: raw?.cost ?? null,
   };
 }
 
@@ -210,22 +228,115 @@ export function mapExecutions(payload, offset = 0) {
 }
 
 export const RUN_INDEX_PAGE_SIZE = 500;
+export const ACTIVE_RUN_POLL_MIN_MS = 2000;
+export const ACTIVE_RUN_POLL_MAX_MS = 10000;
+export const ACTIVE_INDEX_POLL_MS = 10000;
+export const RUN_INDEX_FULL_RESYNC_POLLS = 10;
+export const RUN_INDEX_MAX_TARGETED_IDS = 100;
+
+export function nextActivePollInterval(unchangedPolls) {
+  const step = Math.max(0, Number(unchangedPolls) || 0);
+  return Math.min(ACTIVE_RUN_POLL_MIN_MS * 2 ** step, ACTIVE_RUN_POLL_MAX_MS);
+}
 
 // Every run of the run-test as id, status, stop, reason and pins (summary rows),
 // mapped through executionToRun so filter facets read the table's own labels.
-export async function listRunFilterIndex(runTestId) {
+// When a previous index already exists, poll only page 1 plus any older active
+// run ids so polling cost stays flat as an environment accumulates runs.
+export async function listRunFilterIndex(
+  runTestId,
+  previous = null,
+  { signal } = {},
+) {
+  const prevRuns = Array.isArray(previous?.runs) ? previous.runs : null;
+  const prevCount = typeof previous?.count === "number" ? previous.count : null;
+  const prevIncrementalPolls =
+    typeof previous?.incrementalPolls === "number"
+      ? previous.incrementalPolls
+      : 0;
+
   const first = await listRunTestExecutions(runTestId, {
     page: 1,
     limit: RUN_INDEX_PAGE_SIZE,
     summary: true,
+    signal,
   });
+  const firstRuns = (first?.results ?? []).map(executionToRun);
+  const count = first?.count ?? firstRuns.length;
   const pages = first?.total_pages ?? 1;
+
+  // When everything fits on page 1, return the server's exact list directly
+  // without merging prior runs (prevents deleted runs lingering as ghosts).
+  if (pages <= 1) {
+    return { runs: firstRuns, count, incrementalPolls: 0 };
+  }
+
+  const canIncrementalMerge =
+    prevIncrementalPolls < RUN_INDEX_FULL_RESYNC_POLLS &&
+    prevRuns !== null &&
+    prevRuns.length > 0 &&
+    prevCount !== null &&
+    count >= prevCount &&
+    count - prevCount < RUN_INDEX_PAGE_SIZE;
+
+  if (canIncrementalMerge) {
+    const firstIds = new Set(firstRuns.map((run) => run.id));
+    const updatedById = new Map(firstRuns.map((run) => [run.id, run]));
+    const olderActiveIds = prevRuns
+      .filter(
+        (run) =>
+          !firstIds.has(run.id) &&
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+      )
+      .map((run) => run.executionId)
+      .filter(Boolean);
+
+    let targetedRefreshOk = olderActiveIds.length <= RUN_INDEX_MAX_TARGETED_IDS;
+    if (targetedRefreshOk && olderActiveIds.length > 0) {
+      // Omit summary=true so the backend honors the targeted ids filter.
+      // Fall through to a full multi-page refresh if targeted fetch fails.
+      try {
+        const activePayload = await listRunTestExecutions(runTestId, {
+          page: 1,
+          limit: olderActiveIds.length,
+          ids: olderActiveIds,
+          signal,
+        });
+        for (const raw of activePayload?.results ?? []) {
+          const mapped = executionToRun(raw);
+          updatedById.set(mapped.id, mapped);
+        }
+      } catch {
+        targetedRefreshOk = false;
+      }
+    }
+
+    if (targetedRefreshOk) {
+      const merged = [
+        ...firstRuns,
+        ...prevRuns
+          .filter((run) => !firstIds.has(run.id))
+          .map((run) => updatedById.get(run.id) ?? run),
+      ];
+      // If deletions + insertions caused merged length to diverge from count,
+      // fall through to a full multi-page refresh instead of returning ghost runs.
+      if (merged.length === count) {
+        return {
+          runs: merged,
+          count,
+          incrementalPolls: prevIncrementalPolls + 1,
+        };
+      }
+    }
+  }
+
   const rest = await Promise.all(
     Array.from({ length: Math.max(pages - 1, 0) }, (_, i) =>
       listRunTestExecutions(runTestId, {
         page: i + 2,
         limit: RUN_INDEX_PAGE_SIZE,
         summary: true,
+        signal,
       }),
     ),
   );
@@ -233,26 +344,67 @@ export async function listRunFilterIndex(runTestId) {
   return {
     runs: results.map(executionToRun),
     count: first?.count ?? results.length,
+    incrementalPolls: 0,
   };
 }
 
+const runsStatusSignature = (runs = []) =>
+  runs
+    .map(
+      (run) =>
+        `${run.executionId ?? run.id ?? ""}:${run.executionStatus ?? ""}:${run.runState ?? ""}:${run.passed ?? ""}:${run.failed ?? ""}:${run.errored ?? ""}:${run.skipped ?? ""}:${run.trialsEvaluated ?? ""}:${run.passMeasured ?? ""}:${run.scored ?? ""}`,
+    )
+    .join("|");
+
 export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
+  const queryClient = useQueryClient();
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
+  const enabled = !!runTestId && !mockRuns;
+
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: enabled && poll,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId, "filter-index"],
+      });
+    },
+  });
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
-    queryFn: () => listRunFilterIndex(runTestId),
-    enabled: !!runTestId && !mockRuns,
+    queryFn: ({ queryKey, signal }) =>
+      listRunFilterIndex(runTestId, queryClient.getQueryData(queryKey), {
+        signal,
+      }),
+    enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      poll &&
-      (q.state.data?.runs || []).some((r) =>
-        ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
-      )
-        ? 5000
-        : false,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const active =
+        poll &&
+        (queryState.state.data?.runs || []).some((run) =>
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+        );
+      // With the socket up too, as the page rows below.
+      if (connected && active) return ACTIVE_INDEX_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        // The index keeps its slower base cadence; page rows poll faster.
+        baseMs: ACTIVE_INDEX_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      });
+    },
   });
 
   if (mockRuns) {
@@ -288,6 +440,8 @@ export function refreshAfterRunStart(queryClient, envId, runTestId) {
     queryKey: ["run-test-executions", runTestId],
   });
   queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
+  refreshEnvironmentViews(queryClient);
+  queryClient.invalidateQueries({ queryKey: agentKeys.allRuns });
 }
 
 export function useEnvironmentRuns(
@@ -305,14 +459,33 @@ export function useEnvironmentRuns(
     : null;
   const pageIdsKey = pageIds?.join(",") ?? null;
 
+  const enabled =
+    !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
+
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      client.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId],
+      });
+    },
+  });
+
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize, pageIdsKey],
-    queryFn: async ({ queryKey }) => {
+    queryFn: async ({ queryKey, signal }) => {
       const payload = await listRunTestExecutions(
         runTestId,
         pageIds
-          ? { page: 1, limit: pageSize, ids: pageIds }
-          : { page: page + 1, limit: pageSize },
+          ? { page: 1, limit: pageSize, ids: pageIds, signal }
+          : { page: page + 1, limit: pageSize, signal },
       );
       const runs = mapExecutions(payload, pageIds ? 0 : page * pageSize);
       const liveIds = new Set(
@@ -344,14 +517,24 @@ export function useEnvironmentRuns(
         coveredScenarioCount: payload?.covered_scenario_count ?? null,
       };
     },
-    enabled: !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0),
+    enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      (q.state.data?.runs || []).some((run) =>
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const active = (queryState.state.data?.runs || []).some((run) =>
         ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-      )
-        ? 2000
-        : false,
+      );
+      // With the socket up too: a waiting run moves up the queue when another
+      // environment's run leaves it, and one failed call sends no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      });
+    },
   });
 
   const pageOf = (list) => list.slice(page * pageSize, (page + 1) * pageSize);

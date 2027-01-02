@@ -44,7 +44,7 @@ const ActionsDropdown = ({ onAction }) => {
         ref={anchorRef}
         variant="outlined"
         size="small"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={() => setOpen(true)}
         sx={{
           borderColor: "divider",
@@ -72,10 +72,10 @@ const ActionsDropdown = ({ onAction }) => {
             dense
           >
             <ListItemIcon>
-              <Iconify icon={action.icon} width={16} />
+              <Iconify icon={action.icon} width={14} />
             </ListItemIcon>
             <ListItemText
-              primaryTypographyProps={{ variant: "body2", fontSize: 12 }}
+              primaryTypographyProps={{ variant: "body2", fontSize: 11 }}
             >
               {action.label}
             </ListItemText>

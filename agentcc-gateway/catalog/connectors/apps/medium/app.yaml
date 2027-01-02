@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "medium"
-version: "1.0.0"
+version: "1.0.1"
 name: "Medium"
 description: "Online editorial publishing platform for cross-posting Markdown articles and managing publications."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://github.com/Medium/medium-api-docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://github.com/Medium/medium-api-docs"

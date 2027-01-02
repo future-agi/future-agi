@@ -56,9 +56,9 @@ const Pill = ({ label, value }) => (
       borderRadius: "4px",
       minWidth: 0,
       maxWidth: 280,
-      fontSize: 12,
+      fontSize: 11,
       color: "text.primary",
-      lineHeight: "16px",
+      lineHeight: "14px",
     }}
   >
     <Box
@@ -70,7 +70,7 @@ const Pill = ({ label, value }) => (
         fontWeight: 600,
         textTransform: "none",
         letterSpacing: 0,
-        fontSize: 12,
+        fontSize: 11,
       }}
     >
       {label}
@@ -113,7 +113,7 @@ const DetailRow = ({ label, value, isPersona, raw }) => (
   >
     <Typography
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         color: "text.secondary",
         textTransform: "none",
@@ -131,7 +131,7 @@ const DetailRow = ({ label, value, isPersona, raw }) => (
       <Typography
         component="div"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           lineHeight: 1.5,
           whiteSpace: "pre-wrap",
@@ -203,7 +203,7 @@ const CompareScenarioSummary = ({ data }) => {
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -216,7 +216,7 @@ const CompareScenarioSummary = ({ data }) => {
         {scenarioName && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -243,10 +243,10 @@ const CompareScenarioSummary = ({ data }) => {
               borderColor: "divider",
               borderRadius: "4px",
               bgcolor: "background.paper",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: "text.primary",
-              lineHeight: "16px",
+              lineHeight: "14px",
               cursor: "pointer",
               "&:hover": {
                 bgcolor: "action.hover",
@@ -261,7 +261,7 @@ const CompareScenarioSummary = ({ data }) => {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={12}
+              width={11}
             />
           </ButtonBase>
         )}

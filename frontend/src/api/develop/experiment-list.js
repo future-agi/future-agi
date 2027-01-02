@@ -153,18 +153,40 @@ export function useBulkRerun(datasetId, options = {}) {
   });
 }
 
-/** GET experiments/v2/{id}/download/ as a CSV file. mutate({id, name}). */
+/**
+ * Download experiment or uploaded-run results as CSV.
+ * Uses GET experiments/v2/{id}/download/ when a classic experiment id exists,
+ * and falls back to GET datasets/{datasetId}/results/?runs=<runIds>&baseline=none&export=csv
+ * when experiment_id is null (e.g. uploaded/external runs).
+ */
 export function useDownloadExperimentCsv() {
   return useMutation({
-    mutationFn: ({ id }) =>
-      axios.get(endpoints.develop.experiment.downloadExperiment(id), {
-        responseType: "blob",
-      }),
-    onSuccess: (response, { id, name }) => {
+    mutationFn: ({ id, datasetId, runId, runIds } = {}) => {
+      if (id) {
+        return axios.get(endpoints.develop.experiment.downloadExperiment(id), {
+          responseType: "blob",
+        });
+      }
+      const runsParam = (
+        Array.isArray(runIds) && runIds.length ? runIds : [runId]
+      )
+        .filter(Boolean)
+        .join(",");
+      if (datasetId && runsParam) {
+        return axios.get(endpoints.develop.datasetRuns.results(datasetId), {
+          params: { runs: runsParam, baseline: "none", export: "csv" },
+          responseType: "blob",
+        });
+      }
+      return Promise.reject(
+        new Error("Missing experiment or run identity for CSV export"),
+      );
+    },
+    onSuccess: (response, { id, name, runId } = {}) => {
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      const safe = String(name ?? id)
+      const safe = String(name ?? runId ?? id ?? "experiment")
         .replace(/[^\w.-]+/g, "-")
         .replace(/^-+|-+$/g, "")
         .toLowerCase();

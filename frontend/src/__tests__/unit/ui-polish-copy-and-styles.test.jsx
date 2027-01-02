@@ -201,8 +201,8 @@ describe("Item 6 & Item 14 polish invariants", () => {
     expect(slides.length).toBeGreaterThan(0);
     const typographies = slides[0].querySelectorAll(".MuiTypography-root");
     expect(typographies.length).toBeGreaterThanOrEqual(2);
-    expect(getComputedStyle(typographies[0]).lineHeight).toBe("32px");
-    expect(getComputedStyle(typographies[1]).lineHeight).toBe("30px");
+    expect(getComputedStyle(typographies[0]).lineHeight).toBe("29px");
+    expect(getComputedStyle(typographies[1]).lineHeight).toBe("27px");
   });
 
   it("keeps desktop button heights and adds >=44px touch targets at <=600px coarse pointers", () => {
@@ -216,7 +216,7 @@ describe("Item 6 & Item 14 polish invariants", () => {
         ownerState: { size: "small", variant: "contained", color: "primary" },
       }),
     );
-    expect(smallRoot.height).toBe(28);
+    expect(smallRoot.height).toBe(26);
     expect(smallRoot[touchMedia]).toEqual({ minHeight: 44, minWidth: 44 });
     expect(btnOverrides.MuiIconButton.styleOverrides.root[touchMedia]).toEqual({
       minWidth: 44,
@@ -224,7 +224,7 @@ describe("Item 6 & Item 14 polish invariants", () => {
     });
 
     const toggleOverrides = toggleButton(base);
-    expect(toggleOverrides.MuiToggleButton.styleOverrides.root.height).toBe(24);
+    expect(toggleOverrides.MuiToggleButton.styleOverrides.root.height).toBe(22);
     expect(toggleOverrides.MuiToggleButton.styleOverrides.root[touchMedia]).toEqual({
       minHeight: 44,
       minWidth: 44,

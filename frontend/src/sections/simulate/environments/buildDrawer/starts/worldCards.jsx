@@ -122,7 +122,7 @@ export function SaasSandboxRow({ onOpen, disabled = false }) {
         }}
       >
         <span>Set up sandbox</span>
-        <Iconify icon="solar:arrow-right-linear" width={14} />
+        <Iconify icon="solar:arrow-right-linear" width={13} />
       </Stack>
     </ButtonBase>
   );

@@ -359,8 +359,9 @@ class TestDeletingAnInviterOfSomeoneStillJoining:
         source = DEACTIVATION_SOURCE_STAFF if by == "staff" else str(organization.id)
         User._base_manager.filter(pk=turned_off.pk).update(deactivation_source=source)
         turned_off.refresh_from_db()
-        # Only the deactivation source marks it: no stamp and no history.
-        assert not User._base_manager.filter(
+        # A set deactivation source marks the account as once-active even
+        # without an activated_at stamp or other history.
+        assert User._base_manager.filter(
             User.ever_activated_q(), pk=turned_off.pk
         ).exists()
 

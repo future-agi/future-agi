@@ -30,9 +30,12 @@ import { deriveScanEmptyState } from "src/api/errorFeed/scanStatus";
 import {
   selectHasAttributeFilters,
   useErrorFeedApiParams,
+  useErrorFeedStatsParams,
   useErrorFeedStore,
 } from "./store";
 import { useErrorFeedListTimer } from "./errorFeedActionTimers";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -52,20 +55,27 @@ export default function ErrorFeedView() {
   const [configureProjectId, setConfigureProjectId] = useState(null);
   const { currentWorkspaceId } = useWorkspace();
   const { currentOrganizationId } = useOrganization();
+  const canTriage = useCanTriageErrorFeed();
   useEffect(() => {
     setSettingsOpen(false);
     setConfigureProjectId(null);
   }, [currentWorkspaceId, currentOrganizationId]);
+  useEffect(() => {
+    if (!canTriage) setSelected([]);
+  }, [canTriage]);
 
   const apiParams = useErrorFeedApiParams();
+  // A new query or workspace starts with no selection: bulk actions must
+  // never act on rows the user can no longer see.
+  useEffect(() => {
+    setSelected([]);
+  }, [apiParams, currentWorkspaceId]);
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
   useErrorFeedListTimer(apiParams, feed.isFetching, feed.isError);
-  const stats = useErrorFeedStats(
-    selectedProject ? { project_id: selectedProject } : {},
-    REVALIDATE_ON_ENTRY,
-  );
+  const statsParams = useErrorFeedStatsParams();
+  const stats = useErrorFeedStats(statsParams, REVALIDATE_ON_ENTRY);
   const catalog = useObserveProjectList(REVALIDATE_ON_ENTRY);
   const alertsQuery = useErrorFeedAlerts();
   const connectionsQuery = useIntegrationConnections();
@@ -79,7 +89,24 @@ export default function ErrorFeedView() {
 
   const pageState = deriveFeedPageState({ catalog, feed });
   const rows = useMemo(() => feed.data?.data ?? [], [feed.data]);
+  // A refetch with the same query can drop rows; keep only visible ids.
+  useEffect(() => {
+    const visible = new Set(rows.map((r) => r.cluster_id));
+    setSelected((prev) => {
+      const next = prev.filter((id) => visible.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [rows]);
   const totalCount = feed.data?.total ?? 0;
+  const clampPageToTotal = useErrorFeedStore((s) => s.clampPageToTotal);
+  const pastEnd =
+    pageState === FEED_PAGE_STATE.FEED &&
+    rows.length === 0 &&
+    totalCount > 0 &&
+    (feed.data?.offset ?? 0) >= totalCount;
+  useEffect(() => {
+    if (pastEnd) clampPageToTotal(totalCount);
+  }, [pastEnd, totalCount, clampPageToTotal]);
 
   const projectOptions = useMemo(
     () => [{ value: "", label: "All Projects" }, ...(catalog.data ?? [])],
@@ -143,9 +170,12 @@ export default function ErrorFeedView() {
 
   const handleClearSelection = () => setSelected([]);
 
+  // A Viewer reads the rules but can't create one, so the button only opens
+  // the rules for them.
+  const offersSetup = canTriage && activeAlertCount === 0;
   const openAlertsSetup = () => {
     const q = new URLSearchParams();
-    if (activeAlertCount === 0) q.set("create", "1");
+    if (offersSetup) q.set("create", "1");
     if (selectedProject && !String(selectedProject).includes(",")) {
       q.set("project_id", selectedProject);
     }
@@ -153,7 +183,7 @@ export default function ErrorFeedView() {
     navigate(`/dashboard/error-feed/alerts${qs ? `?${qs}` : ""}`);
   };
 
-  const alertsButtonVariant = activeAlertCount === 0 ? "contained" : "outlined";
+  const alertsButtonVariant = offersSetup ? "contained" : "outlined";
 
   return (
     <Box
@@ -208,19 +238,19 @@ export default function ErrorFeedView() {
                       color: "text.secondary",
                     }}
                   >
-                    <Iconify icon="solar:settings-linear" width={16} />
+                    <Iconify icon="solar:settings-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
               <Button
                 variant={alertsButtonVariant}
                 size="small"
-                startIcon={<Iconify icon="solar:bell-bing-linear" width={15} />}
+                startIcon={<Iconify icon="solar:bell-bing-linear" width={14} />}
                 onClick={openAlertsSetup}
                 sx={
-                  activeAlertCount > 0
-                    ? { borderColor: "divider", color: "text.primary" }
-                    : undefined
+                  offersSetup
+                    ? undefined
+                    : { borderColor: "divider", color: "text.primary" }
                 }
               >
                 {activeAlertCount > 0 ? (
@@ -237,8 +267,10 @@ export default function ErrorFeedView() {
                     />
                     <span>{activeAlertCount} active</span>
                   </Stack>
-                ) : (
+                ) : offersSetup ? (
                   "Set up alerts"
+                ) : (
+                  "Alerts"
                 )}
               </Button>
               <Button
@@ -247,7 +279,7 @@ export default function ErrorFeedView() {
                 startIcon={
                   <SvgColor
                     src="/assets/icons/ic_docs_single.svg"
-                    sx={{ width: 15 }}
+                    sx={{ width: 14 }}
                   />
                 }
                 component="a"
@@ -325,7 +357,7 @@ export default function ErrorFeedView() {
               >
                 <Iconify
                   icon="solar:bell-bing-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "status.warning.fg", flexShrink: 0 }}
                 />
                 <Typography typography="s2" color="text.primary" noWrap>
@@ -346,29 +378,37 @@ export default function ErrorFeedView() {
                 gap={0.75}
                 sx={{ flexShrink: 0 }}
               >
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={openAlertsSetup}
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={13} />
-                  }
-                  sx={{
-                    borderColor: "status.warning.border",
-                    color: "text.primary",
-                    bgcolor: "background.paper",
-                    whiteSpace: "nowrap",
-                  }}
+                <Tooltip
+                  title={canTriage ? "" : VIEWER_CANT_CREATE_ALERTS}
+                  arrow
                 >
-                  Set up Slack / email alert
-                </Button>
+                  <span>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={openAlertsSetup}
+                      disabled={!canTriage}
+                      endIcon={
+                        <Iconify icon="solar:arrow-right-linear" width={12} />
+                      }
+                      sx={{
+                        borderColor: "status.warning.border",
+                        color: "text.primary",
+                        bgcolor: "background.paper",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Set up Slack / email alert
+                    </Button>
+                  </span>
+                </Tooltip>
                 <IconButton
                   size="small"
                   aria-label="Dismiss alert setup notice"
                   onClick={() => setAlertBannerDismissed(true)}
                   sx={{ color: "text.secondary" }}
                 >
-                  <Iconify icon="solar:close-linear" width={14} />
+                  <Iconify icon="solar:close-linear" width={13} />
                 </IconButton>
               </Stack>
             </Stack>
@@ -380,6 +420,7 @@ export default function ErrorFeedView() {
           onClearSelection={handleClearSelection}
           projectOptions={projectOptions}
           stats={stats.data}
+          canTriage={canTriage}
         />
 
         {/* Table */}
@@ -396,6 +437,7 @@ export default function ErrorFeedView() {
           selected={selected}
           onSelect={handleSelect}
           onSelectAll={handleSelectAll}
+          canTriage={canTriage}
         />
       </Box>
     </Box>

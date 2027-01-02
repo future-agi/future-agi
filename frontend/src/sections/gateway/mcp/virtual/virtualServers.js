@@ -21,6 +21,28 @@ export function mcpEndpoint(baseUrl, slug) {
   return slug ? `${root}/mcp/v/${slug}` : `${root}/mcp`;
 }
 
+// Whether the gateway's default address, /mcp, lists no tools to a key that is
+// not bound to a virtual server. It serves the virtual server that is the
+// Organization default. Without one it serves the servers that the
+// organization's access default allows (Deny until it is set), and never those
+// added from the connector catalog. Without any server there is nothing to
+// serve, which is not for this rule to say.
+export function orgDefaultServesNone(mcp) {
+  const values = (part) => Object.values(mcp?.[part] || {});
+  if (
+    values("virtual_servers").some(
+      (server) => server?.access?.default_for_org === true,
+    )
+  )
+    return false;
+  if (mcp?.access?.default !== "allow") return true;
+  const servers = values("servers");
+  return (
+    servers.length > 0 &&
+    servers.every((server) => Boolean(server?.catalog_ref))
+  );
+}
+
 // Organization MCP status is independent of a virtual server's candidate
 // inventory. Candidates do not prove this endpoint is serving: composition,
 // retained-name quarantine and caller access are resolved by the gateway.
@@ -249,16 +271,51 @@ export function notEnforced(entry) {
   return items;
 }
 
+export const GROUP_PRINCIPAL_PREFIX = "group:";
+
+export function toGroupPrincipal(groupId) {
+  const clean = String(groupId || "").trim();
+  if (!clean) return "";
+  return clean.startsWith(GROUP_PRINCIPAL_PREFIX)
+    ? clean
+    : `${GROUP_PRINCIPAL_PREFIX}${clean}`;
+}
+
+export function extractGroupIds(users) {
+  if (!Array.isArray(users)) return [];
+  const seen = new Set();
+  const groups = [];
+  for (const raw of users) {
+    const entry = String(raw || "").trim();
+    if (!entry.startsWith(GROUP_PRINCIPAL_PREFIX)) continue;
+    const id = entry.slice(GROUP_PRINCIPAL_PREFIX.length).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    groups.push(id);
+  }
+  return groups;
+}
+
+export function extractDirectUserIds(users) {
+  if (!Array.isArray(users)) return [];
+  return users
+    .map((raw) => String(raw || "").trim())
+    .filter((entry) => entry && !entry.startsWith(GROUP_PRINCIPAL_PREFIX));
+}
+
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-// vserver.Usable: a virtual server that names no keys, agents or users is
-// open to every principal of the org.
+// vserver.Usable: a virtual server that names no keys, agents, groups or users
+// is open to every principal of the org.
 export function accessSummary(access) {
   if (access?.default_for_org) return "Every key (organization default)";
   const parts = [];
   if (access?.keys?.length) parts.push(plural(access.keys.length, "key"));
   if (access?.agents?.length) parts.push(plural(access.agents.length, "agent"));
-  if (access?.users?.length) parts.push(plural(access.users.length, "user"));
+  const groups = extractGroupIds(access?.users);
+  const directUsers = extractDirectUserIds(access?.users);
+  if (groups.length) parts.push(plural(groups.length, "group"));
+  if (directUsers.length) parts.push(plural(directUsers.length, "user"));
   return parts.length ? parts.join(", ") : "Every key in the organization";
 }
 
@@ -291,6 +348,7 @@ export function formFromEntry(entry, slug = "") {
     exclude: [...(entry?.tools?.exclude || [])],
     keys: [...(entry?.access?.keys || [])],
     agents: [...(entry?.access?.agents || [])],
+    groups: extractGroupIds(entry?.access?.users),
     defaultForOrg: entry?.access?.default_for_org === true,
   };
 }
@@ -299,17 +357,39 @@ const listOrNull = (list) => (list && list.length ? [...list] : null);
 
 // The update-config merge patch (RFC 7386) for one virtual server. It sends
 // only what the form edits; every other stored field (id, approval, budgets,
-// overrides, access rules and users, mode) is left out, so the merge keeps
-// it. A null clears a field. A new virtual server gets its id from the API.
+// overrides, access rules and direct users, mode) is left out, so the merge
+// keeps it. Group principals ("group:<id>") are stored in access.users while
+// preserving any existing direct user IDs. A null clears a field.
 export function virtualServerPatch(form, stored) {
   const include = listOrNull(form.include);
   const exclude = listOrNull(form.exclude);
   const keys = listOrNull(form.keys);
   const agents = listOrNull(form.agents);
+  const normalizedGroups = [
+    ...new Set(
+      (Array.isArray(form.groups) ? form.groups : [])
+        .map((id) => String(id || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  const storedGroups = extractGroupIds(stored?.access?.users);
+  const storedDirectUsers = extractDirectUserIds(stored?.access?.users);
+  const touchesUsers = normalizedGroups.length > 0 || storedGroups.length > 0;
+  const users = touchesUsers
+    ? listOrNull([
+        ...storedDirectUsers,
+        ...normalizedGroups.map(toGroupPrincipal),
+      ])
+    : undefined;
   const defaultForOrg = form.defaultForOrg ? true : null;
   let access = null;
-  if (keys || agents || defaultForOrg || stored?.access) {
-    access = { keys, agents, default_for_org: defaultForOrg };
+  if (keys || agents || touchesUsers || defaultForOrg || stored?.access) {
+    access = {
+      keys,
+      agents,
+      ...(touchesUsers ? { users } : {}),
+      default_for_org: defaultForOrg,
+    };
   }
   return {
     virtual_servers: {

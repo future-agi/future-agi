@@ -18,6 +18,7 @@ import string
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
 
+from accounts.authentication import APIKeyAuthentication
 from omega_hub import conf
 from omega_hub.errors import HubError
 
@@ -148,21 +149,18 @@ class MetricsAuthentication(BaseAuthentication):
         return METRICS, "metrics"
 
 
-class HubAPIKeyAuthentication(BaseAuthentication):
+class HubAPIKeyAuthentication(APIKeyAuthentication):
     """Wraps platform APIKeyAuthentication and refuses legacy system org keys on Hub routes."""
 
-    def authenticate_header(self, request):
-        from accounts.authentication import APIKeyAuthentication
-
-        return APIKeyAuthentication().authenticate_header(request)
-
     def authenticate(self, request):
-        from accounts.authentication import APIKeyAuthentication
-
-        result = APIKeyAuthentication().authenticate(request)
+        result = super().authenticate(request)
         if result is None:
             return None
+        from accounts.key_scopes import refuse_scoped_key_request
+
         org_api_key = getattr(request, "org_api_key", None)
+        if org_api_key is not None:
+            refuse_scoped_key_request(request, org_api_key)
         if org_api_key is not None and getattr(org_api_key, "type", None) == "system":
             raise HubError(
                 "OMEGA_HUB_UNAUTHENTICATED",

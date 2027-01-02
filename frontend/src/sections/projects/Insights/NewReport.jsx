@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -67,12 +68,21 @@ import {
   reanchorScope,
   sampleSentence,
   sampleSizeOptions,
+  scopeHeadline,
+  scopeRest,
+  seedTopic,
+  shownScopeLabel,
   spreadPick,
   storedScope,
   toPopulation,
+  topicCostNote,
 } from "./insightsScope";
 import NewReportTune from "./NewReportTune";
+import { compareGroups, compareText, withCompare } from "./insightsCompare";
+import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
+import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
+import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import PreviewExamples from "./PreviewExamples";
 import ActionCreditNote from "./ActionCreditNote";
@@ -80,6 +90,14 @@ import ActionCreditNote from "./ActionCreditNote";
 const DRAFT_EXAMPLES = 5;
 const PREVIEW_EXAMPLES = 3;
 const SMALL_POPULATION = 20;
+
+function formatDraftExamplesNote(examplesRead) {
+  const count = examplesRead ?? DRAFT_EXAMPLES;
+  if (count === 0) {
+    return "None of the sampled examples could be read, so this draft is generic. Review the fields before running.";
+  }
+  return `Drafted from ${count} real example${count === 1 ? "" : "s"}. Review the fields before running.`;
+}
 
 function initialDraft(seed, initialLens) {
   const lensKey = seed?.question
@@ -263,7 +281,7 @@ function LensPicker({ value, onChange, disabled }) {
             }}
           >
             <Stack direction="row" spacing={0.75} alignItems="center">
-              <Iconify icon={lens.icon} width={16} />
+              <Iconify icon={lens.icon} width={14} />
               <Typography variant="subtitle2">{lens.title}</Typography>
             </Stack>
             <Typography variant="caption" color="text.secondary">
@@ -285,13 +303,26 @@ LensPicker.propTypes = {
 export default function NewReport({
   projectId,
   seed,
+  sourceShown = false,
   initialLens,
   configs,
   onCancel,
   onStarted,
 }) {
   const queryClient = useQueryClient();
+  const { inHub } = useInsightsHub();
   const canRun = useCanStartRuns();
+  // A report on a topic's units says, by its sample, why it costs more than
+  // Topics did to sort them, with the project's prices where it is billed.
+  const sourceText = String(seed?.source ?? "");
+  const fromTopic =
+    inHub && (Boolean(seed?.topic) || /^Topics(:|$)/.test(sourceText));
+  const topicPricing = useLiveRead(
+    "pricing",
+    { project_id: projectId },
+    fromTopic,
+  );
+  const topicsConfig = useTopicsConfig(fromTopic ? projectId : null);
   const draftCredits = useActionCredits(projectId, "draft");
   const previewCredits = useActionCredits(projectId, "preview");
   const fixedPopulation = useMemo(
@@ -300,6 +331,9 @@ export default function NewReport({
     [seed],
   );
   const fixed = fixedPopulation.length > 0;
+  // A before/after report from a change explanation compares two groups of
+  // its units: the days after the change against the days before.
+  const compare = useMemo(() => compareGroups(seed?.compare), [seed]);
   const [draft, setDraft] = useState(() => initialDraft(seed, initialLens));
   const [touched, setTouched] = useState(() => ({
     unit: Boolean(UNITS[seed?.unit]),
@@ -312,25 +346,56 @@ export default function NewReport({
   const [startPhase, setStartPhase] = useState("");
   const update = (patch) => setDraft((current) => ({ ...current, ...patch }));
 
-  // Default unit: sessions when the project has them, else traces.
-  const probing = !touched.unit && !lensFor(draft.lens).unit;
-  const hasSessions = useHasSessions(projectId, probing);
+  // Default unit: sessions when the project has them, else traces. In the
+  // hub the answer also keeps Sessions and Users off where there are none.
+  // In the hub a lens that reads one unit (Personas) waits for the answer
+  // too: a project without users reads traces instead.
+  const lensReads = lensFor(draft.lens).unit;
+  const probing = !touched.unit && (!lensReads || (inHub && !fixed));
+  const hasSessions = useHasSessions(projectId, probing || (inHub && !fixed));
+  // A project without sessions or users, in the hub: it reads traces only,
+  // Personas included, as the design keeps Traces there.
+  const noSessions = inHub && !fixed && hasSessions.data === false;
+  // Why a unit can't be picked, or "": a lens that reads one unit only
+  // (Personas reads users), or a project without sessions or users.
+  const lensUnit = noSessions ? undefined : lensReads;
+  const unitLock = (unit) => {
+    if (fixed) return "";
+    if (lensUnit && unit !== lensUnit)
+      return `${lensFor(draft.lens).title} always reads ${UNITS[lensUnit].plural}`;
+    if (
+      inHub &&
+      hasSessions.data === false &&
+      (unit === "sessions" || unit === "users")
+    )
+      return "This project has no sessions or users";
+    return "";
+  };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
-  // still change: counting sessions first would cost an estimate that is
-  // thrown away. A unit the user chose is final, so a probe still in flight
-  // holds nothing up.
+  // still change. Sessions, the default, is counted beside the check rather
+  // than after it: the check reads the whole sessions list and can take
+  // longer than the count, and most projects have sessions. A project
+  // without them throws that one count away and counts traces. Another
+  // unit (Users, for Personas) still waits for the check. A unit the user
+  // chose is final, so a check still in flight holds nothing up.
+  // A unit the project can't read, which the effect below moves to traces.
+  const unreadable =
+    hasSessions.data === false &&
+    (draft.unit === "sessions" || (noSessions && draft.unit === "users"));
   const unitSettling =
     !fixed &&
     !touched.unit &&
-    ((probing && hasSessions.isLoading) ||
-      (hasSessions.data === false && draft.unit === "sessions"));
+    ((probing && hasSessions.isLoading && draft.unit !== "sessions") ||
+      unreadable);
   useEffect(() => {
     if (touched.unit || fixed || hasSessions.data !== false) return;
     setDraft((current) =>
-      current.unit === "sessions" ? withUnit(current, "traces") : current,
+      current.unit === "sessions" || (noSessions && current.unit === "users")
+        ? withUnit(current, "traces")
+        : current,
     );
-  }, [hasSessions.data, touched.unit, fixed]);
+  }, [hasSessions.data, touched.unit, fixed, noSessions]);
 
   // The agent rarely changes between reports; start from the last one's.
   const priorAgent = useMemo(
@@ -353,7 +418,7 @@ export default function NewReport({
     if (!touched.question) patch.question = next.question;
     let unit = null;
     if (!touched.unit && !fixed) {
-      if (next.unit) unit = next.unit;
+      if (next.unit) unit = noSessions ? "traces" : next.unit;
       else if (previous.unit) unit = defaultUnit;
     }
     setDraft((current) => {
@@ -390,11 +455,21 @@ export default function NewReport({
     search: settledScope.search,
     enabled: !fixed && Boolean(count.data) && !serverExamples,
   });
+  // No sessions counted beside a check still out doesn't yet mean an empty
+  // scope: a project without sessions counts traces once the check answers.
+  // Until then the form is still counting, not saying the scope is empty.
+  const sessionsUnconfirmed =
+    !fixed &&
+    probing &&
+    hasSessions.isLoading &&
+    draft.unit === "sessions" &&
+    count.data?.total === 0;
   // A new scope is being counted; a Users count still climbing ("N+") is
   // read again on its own and needn't hold anything up.
   const counting =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       count.isLoading ||
       count.isPlaceholderData ||
       settledScope !== countScope);
@@ -403,6 +478,21 @@ export default function NewReport({
     fixed && (handedCost.isLoading || handedCost.isPlaceholderData);
   const stillCounting =
     !fixed && draft.unit === "users" && Boolean(count.data?.totalIsLowerBound);
+  // A count kept while a new sample size is priced still fits its scope; one
+  // kept from another scope or unit doesn't, and the hub shows none until the
+  // new one is in.
+  const countKey = JSON.stringify([draft.unit, settledScope]);
+  const countFresh = Boolean(count.data) && !count.isPlaceholderData;
+  const [countedKey, setCountedKey] = useState("");
+  useEffect(() => {
+    if (countFresh) setCountedKey(countKey);
+  }, [countFresh, countKey]);
+  const scopePending =
+    !fixed &&
+    (unitSettling ||
+      sessionsUnconfirmed ||
+      settledScope !== countScope ||
+      (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed
     ? {
         total: fixedPopulation.length,
@@ -420,6 +510,8 @@ export default function NewReport({
       : null;
   const items = population?.items || [];
   const total = population?.total;
+  // What the hub states as the scope's size: nothing while it is counted.
+  const shownTotal = inHub && scopePending ? undefined : total;
   const currentScopeText = fixed
     ? seed?.label ||
       `${formatCount(fixedPopulation.length)} ${unitWord(draft.unit, fixedPopulation.length)}`
@@ -523,13 +615,25 @@ export default function NewReport({
   const creditBlocker = creditLimited
     ? credits.message || "The credits left this month don't cover this report."
     : "";
-  const blocker = questionMissing
-    ? "Write the question this report should answer."
-    : attributeProblem
-      ? "Fix the attribute keys first."
-      : noData
-        ? `There are no ${UNITS[draft.unit].plural} in this scope.`
-        : creditBlocker;
+  // An install that can't run reports at all (no license for the managed
+  // models) says so before Run report, rather than failing the run.
+  const setupBlocker =
+    (fixed ? handedCost.data?.setup : count.data?.setup)?.message || "";
+  // The footer says the setup first; an empty question then says so under
+  // the field instead, so both show.
+  const questionUnder =
+    inHub && canRun && questionMissing && Boolean(setupBlocker);
+  const blocker = setupBlocker
+    ? setupBlocker
+    : questionMissing
+      ? inHub
+        ? "Add a question to run the report"
+        : "Write the question this report should answer."
+      : attributeProblem
+        ? "Fix the attribute keys first."
+        : noData
+          ? `There are no ${UNITS[draft.unit].plural} in this scope.`
+          : creditBlocker;
 
   const runReport = () =>
     starting.run(async () => {
@@ -539,6 +643,7 @@ export default function NewReport({
         scope = fixedScope(
           seed?.label ||
             `${formatCount(fixedPopulation.length)} ${unitWord(draft.unit, fixedPopulation.length)}${seed?.source ? ` from ${seed.source}` : ""}`,
+          seed?.sourceWindow,
         );
         rows = fixedPopulation;
         if (!rows.length) {
@@ -558,7 +663,8 @@ export default function NewReport({
         buildRunPayload({
           projectId,
           draft: { ...draft, name: draft.name.trim() || namePlaceholder },
-          scope,
+          // The report keeps the groups it compares with its scope.
+          scope: withCompare(scope, compare),
           population: rows,
         }),
       );
@@ -570,14 +676,64 @@ export default function NewReport({
 
   const sentence = sampleSentence({
     unit: draft.unit,
-    total,
+    total: shownTotal,
     isLowerBound: population?.isLowerBound,
     sampleSize: draft.sampleSize,
     handedOver: fixed,
+    // A map selection's rows are a sample of it: never "all" of it.
+    ofTotal: fixed ? seed?.represents : undefined,
   });
-  const estimate = Number.isFinite(total)
-    ? estimateMinutes(effectiveSample(total, draft.sampleSize))
+  const estimate = Number.isFinite(shownTotal)
+    ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // While something keeps Run report off (the install's setup, a missing
+  // question), the time and cost still show, as the design's footer does.
+  // Not for a scope with nothing in it, which has no run to estimate.
+  const blockedEstimate =
+    blocker && !noData && estimate && !counting && !costing
+      ? [
+          estimate,
+          credits?.estimate > 0 && creditWords(credits.estimate),
+          "it keeps running if you leave",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  // Outside the hub, what the handed-over label adds to its source, so a
+  // category's rows name their report once.
+  const seedRest = scopeRest(seed?.label, seed?.source);
+  // Inside the hub the scope reads as one line, its count first.
+  const headline = fixed
+    ? scopeHeadline({
+        unit: draft.unit,
+        total: fixedPopulation.length,
+        topic: seedTopic(seed),
+        source: seed?.source,
+        scopeText: seed?.label,
+      })
+    : population
+      ? scopeHeadline({
+          unit: draft.unit,
+          total: shownTotal,
+          isLowerBound: population.isLowerBound,
+          scopeText: shownScopeLabel({
+            preset: draft.scope.dateOption,
+            label: draft.scope.label,
+            window: draft.scope.window,
+          }),
+        })
+      : null;
+  const headlineText = headline && (
+    <>
+      <Box
+        component="strong"
+        sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+      >
+        {headline.count}
+      </Box>
+      {headline.detail}
+    </>
+  );
 
   const draftState = drafting.state;
   const previewState = previewing.state;
@@ -595,16 +751,17 @@ export default function NewReport({
             onClick={onCancel}
             size="small"
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         }
         sx={{ mb: 0 }}
       />
 
-      {seed?.source && (
+      {/* In the hub the page's own banner says where it came from. */}
+      {seed?.source && !sourceShown && (
         <Alert
           severity="info"
-          icon={<Iconify icon="solar:link-linear" width={20} />}
+          icon={<Iconify icon="solar:link-linear" width={18} />}
         >
           From {seed.source}
           {seed.label ? ` · ${seed.label}` : ""}
@@ -626,11 +783,18 @@ export default function NewReport({
             required={draft.lens === "custom"}
             autoFocus={draft.lens === "custom" && !draft.question}
             InputLabelProps={{ shrink: true }}
-            helperText={`The report's heading and what its summary answers · ${draft.question.length}/500`}
+            // In the hub, while the install's setup holds the footer, an
+            // empty question still says so here, as the design's red line.
+            error={questionUnder}
+            helperText={
+              questionUnder
+                ? "Add a question to run the report"
+                : `The report's heading and what its summary answers · ${draft.question.length}/500`
+            }
           />
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
-              Read
+              {inHub ? "Analyse each" : "Read"}
             </Typography>
             <Stack direction="row" spacing={2} alignItems="center">
               <Tooltip
@@ -653,14 +817,29 @@ export default function NewReport({
                     setDraft((current) => withUnit(current, unit));
                     setTouched((current) => ({ ...current, unit: true }));
                   }}
-                  aria-label="What each item is"
+                  aria-label={inHub ? "Analyse each" : "What each item is"}
                   disabled={fixed || busy}
                 >
-                  {UNIT_ORDER.map((unit) => (
-                    <ToggleButton key={unit} value={unit}>
-                      {UNITS[unit].title}
-                    </ToggleButton>
-                  ))}
+                  {UNIT_ORDER.map((unit) => {
+                    const lock = unitLock(unit);
+                    const button = (
+                      <ToggleButton
+                        key={unit}
+                        value={unit}
+                        disabled={Boolean(lock)}
+                      >
+                        {UNITS[unit].title}
+                      </ToggleButton>
+                    );
+                    // A unit that can't be read says why on hover.
+                    return lock ? (
+                      <Tooltip key={unit} title={lock} arrow describeChild>
+                        <span>{button}</span>
+                      </Tooltip>
+                    ) : (
+                      button
+                    );
+                  })}
                 </ToggleButtonGroup>
               </Tooltip>
               <Typography variant="body2" color="text.secondary">
@@ -673,6 +852,19 @@ export default function NewReport({
 
       <Step number={2} title="Which data">
         <Stack spacing={2}>
+          {compare && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="report-groups"
+            >
+              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+              <Typography variant="body2">
+                Compares {compareText(compare)}
+              </Typography>
+            </Stack>
+          )}
           {fixed ? (
             <Section
               variant="plain"
@@ -684,17 +876,21 @@ export default function NewReport({
                 gap: 1.25,
               }}
             >
-              <Iconify icon="solar:checklist-minimalistic-linear" width={18} />
-              <Typography variant="body2">
-                <strong>
-                  {formatCount(fixedPopulation.length)}{" "}
-                  {unitWord(draft.unit, fixedPopulation.length)}
-                </strong>
-                {seed?.source ? ` from ${seed.source}` : ""}
-                {seed?.label && seed.label !== seed?.source
-                  ? ` · ${seed.label}`
-                  : ""}
-              </Typography>
+              <Iconify icon="solar:checklist-minimalistic-linear" width={16} />
+              {inHub ? (
+                <Typography variant="body2" data-testid="report-scope">
+                  {headlineText}
+                </Typography>
+              ) : (
+                <Typography variant="body2">
+                  <strong>
+                    {formatCount(fixedPopulation.length)}{" "}
+                    {unitWord(draft.unit, fixedPopulation.length)}
+                  </strong>
+                  {seed?.source ? ` from ${seed.source}` : ""}
+                  {seedRest ? ` · ${seedRest}` : ""}
+                </Typography>
+              )}
             </Section>
           ) : (
             <Box>
@@ -720,77 +916,145 @@ export default function NewReport({
             </Box>
           )}
 
-          <Stack
-            direction="row"
-            spacing={3}
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-          >
-            <Box sx={{ minWidth: 200 }}>
-              {counting && !population ? (
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <CircularProgress size={14} thickness={5} />
-                  <Typography variant="body2" color="text.secondary">
-                    Counting…
-                  </Typography>
-                </Stack>
-              ) : count.isError && !fixed ? (
-                <Typography variant="body2" color="text.secondary">
-                  The scope and report cost could not be checked.
-                </Typography>
-              ) : population ? (
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography
-                    variant="subtitle1"
-                    sx={{
-                      fontVariantNumeric: "tabular-nums",
-                      opacity: counting ? 0.5 : 1,
-                    }}
-                  >
-                    {formatTotal(total, population.isLowerBound)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {unitWord(draft.unit, total)}{" "}
-                    {fixed ? "handed over" : "match"}
-                  </Typography>
-                  {(counting || stillCounting) && (
-                    <CircularProgress
-                      size={12}
-                      thickness={5}
-                      aria-label={`Counting the ${UNITS[draft.unit].plural}`}
-                    />
-                  )}
-                </Stack>
-              ) : null}
-            </Box>
-            <TextField
-              select
-              size="small"
-              label="Sample size"
-              value={draft.sampleSize}
-              onChange={(event) =>
-                update({ sampleSize: Number(event.target.value) })
-              }
-              disabled={busy}
-              sx={{ width: 140 }}
+          {inHub ? (
+            <Stack
+              direction="row"
+              spacing={3}
+              alignItems="center"
+              justifyContent="space-between"
+              flexWrap="wrap"
+              useFlexGap
             >
-              {sampleSizeOptions(draft.sampleSize).map((size) => (
-                <MenuItem key={size} value={size}>
-                  {formatCount(size)}
-                </MenuItem>
-              ))}
-            </TextField>
-            {sentence && (
-              <Typography variant="body2" color="text.secondary">
-                {sentence}
-                {estimate ? ` · ${estimate}` : ""}
-                {credits?.estimate > 0
-                  ? ` · ${creditWords(credits.estimate)}`
-                  : ""}
-              </Typography>
-            )}
-          </Stack>
+              {!fixed && (
+                <Box sx={{ minWidth: 200 }}>
+                  {counting && !headline ? (
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <CircularProgress size={14} thickness={5} />
+                      <Typography variant="body2" color="text.secondary">
+                        Counting…
+                      </Typography>
+                    </Stack>
+                  ) : count.isError ? (
+                    <Typography variant="body2" color="text.secondary">
+                      The scope and report cost could not be checked.
+                    </Typography>
+                  ) : headline ? (
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <Typography
+                        variant="body2"
+                        data-testid="report-scope"
+                        sx={{ opacity: counting ? 0.5 : 1 }}
+                      >
+                        {headlineText}
+                      </Typography>
+                      {(counting || stillCounting) && (
+                        <CircularProgress
+                          size={12}
+                          thickness={5}
+                          aria-label={`Counting the ${UNITS[draft.unit].plural}`}
+                        />
+                      )}
+                    </Stack>
+                  ) : null}
+                </Box>
+              )}
+              {/* One big number, as the design draws the sample; its tooltip
+                  says what share of the scope that is. */}
+              <SampleSizePicker
+                value={draft.sampleSize}
+                options={sampleSizeOptions(draft.sampleSize)}
+                total={shownTotal}
+                isLowerBound={Boolean(population?.isLowerBound)}
+                unit={draft.unit}
+                handedOver={fixed}
+                ofTotal={fixed ? seed?.represents : undefined}
+                costNote={
+                  fromTopic
+                    ? topicCostNote({
+                        one: UNITS[draft.unit]?.noun,
+                        pricing: topicPricing.data,
+                        model: topicsConfig.data?.reading_model,
+                        basic: topicsConfig.data?.reading_mode === "basic",
+                      })
+                    : undefined
+                }
+                disabled={busy}
+                onChange={(size) => update({ sampleSize: size })}
+              />
+            </Stack>
+          ) : (
+            <Stack
+              direction="row"
+              spacing={3}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+            >
+              <Box sx={{ minWidth: 200 }}>
+                {counting && !population ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <CircularProgress size={14} thickness={5} />
+                    <Typography variant="body2" color="text.secondary">
+                      Counting…
+                    </Typography>
+                  </Stack>
+                ) : count.isError && !fixed ? (
+                  <Typography variant="body2" color="text.secondary">
+                    The scope and report cost could not be checked.
+                  </Typography>
+                ) : population ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        fontVariantNumeric: "tabular-nums",
+                        opacity: counting ? 0.5 : 1,
+                      }}
+                    >
+                      {formatTotal(total, population.isLowerBound)}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {unitWord(draft.unit, total)}{" "}
+                      {fixed ? "handed over" : "match"}
+                    </Typography>
+                    {(counting || stillCounting) && (
+                      <CircularProgress
+                        size={12}
+                        thickness={5}
+                        aria-label={`Counting the ${UNITS[draft.unit].plural}`}
+                      />
+                    )}
+                  </Stack>
+                ) : null}
+              </Box>
+              <TextField
+                select
+                size="small"
+                label="Sample size"
+                value={draft.sampleSize}
+                onChange={(event) =>
+                  update({ sampleSize: Number(event.target.value) })
+                }
+                disabled={busy}
+                sx={{ width: 140 }}
+              >
+                {sampleSizeOptions(draft.sampleSize).map((size) => (
+                  <MenuItem key={size} value={size}>
+                    {formatCount(size)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {sentence && (
+                <Typography variant="body2" color="text.secondary">
+                  {sentence}
+                  {estimate ? ` · ${estimate}` : ""}
+                  {credits?.estimate > 0
+                    ? ` · ${creditWords(credits.estimate)}`
+                    : ""}
+                </Typography>
+              )}
+            </Stack>
+          )}
           {((fixed ? handedCost.isError : count.isError) ||
             credits?.unavailable) && (
             <Alert
@@ -817,7 +1081,7 @@ export default function NewReport({
               onSample={(size) => update({ sampleSize: size })}
             />
           )}
-          {Number.isFinite(total) && total > 0 && total < SMALL_POPULATION && (
+          {shownTotal > 0 && shownTotal < SMALL_POPULATION && (
             <Typography variant="caption" color="text.secondary">
               Fewer than {SMALL_POPULATION} {UNITS[draft.unit].plural} give
               rough categories and wide error bars. Widen the window if you can.
@@ -862,7 +1126,7 @@ export default function NewReport({
                       size="small"
                       variant="outlined"
                       startIcon={
-                        <Iconify icon="solar:magic-stick-3-linear" width={16} />
+                        <Iconify icon="solar:magic-stick-3-linear" width={14} />
                       }
                       onClick={draftWithAI}
                       disabled={
@@ -893,8 +1157,7 @@ export default function NewReport({
                 color="text.secondary"
                 sx={{ display: "block", mt: 1 }}
               >
-                Drafted from {draftState.data?.examples_read || DRAFT_EXAMPLES}{" "}
-                real examples. Review the fields before running.
+                {formatDraftExamplesNote(draftState.data?.examples_read)}
               </Typography>
             ) : !tuneOpen &&
               draft.agentDescription &&
@@ -913,23 +1176,30 @@ export default function NewReport({
       </Section>
 
       <Section variant="panel">
+        {/* On a phone the button goes under the text, not out of the card. */}
         <Stack
           direction="row"
           alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
           spacing={1.5}
+          data-testid="report-preview-row"
           sx={{ mb: previewState.status === "idle" ? 0 : 2 }}
         >
           <Typography variant="subtitle2" sx={{ pl: 0.5 }}>
             Preview
           </Typography>
-          <Typography variant="caption" color="text.secondary">
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: "1 1 180px", minWidth: 0 }}
+          >
             Optional · see what the report reads from {PREVIEW_EXAMPLES} real{" "}
             {UNITS[draft.unit].plural} before spending a full run
             <Box component="span" sx={{ display: "block" }}>
               <ActionCreditNote query={previewCredits} label="Preview" />
             </Box>
           </Typography>
-          <Box sx={{ flex: 1 }} />
           {previewState.status === "busy" ? (
             <BusyLine
               label={`Reading ${PREVIEW_EXAMPLES} examples…`}
@@ -940,7 +1210,7 @@ export default function NewReport({
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:eye-linear" width={16} />}
+              startIcon={<Iconify icon="solar:eye-linear" width={14} />}
               onClick={() =>
                 preview(
                   previewState.status === "done" && !previewStale
@@ -956,6 +1226,7 @@ export default function NewReport({
                 attributeProblem ||
                 actionCreditsBlocked(previewCredits)
               }
+              sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {previewState.status === "done" && !previewStale
                 ? `Try ${PREVIEW_EXAMPLES} others`
@@ -1017,8 +1288,16 @@ export default function NewReport({
           mb: 2,
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={2}>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+          columnGap={2}
+          rowGap={1}
+          data-testid="report-run-row"
+        >
+          <Box sx={{ flex: "1 1 200px", minWidth: 0 }}>
             {starting.state.status === "busy" ? (
               <BusyLine
                 label={startPhase || "Starting…"}
@@ -1033,15 +1312,38 @@ export default function NewReport({
               </Typography>
             ) : (
               // Wraps rather than cuts off: a refusal is read whole, with
-              // its way to billing.
-              <Typography variant="body2" color="text.secondary">
+              // its way to billing. In the hub a missing question is the
+              // design's red line, as it is what keeps Run report off.
+              <Typography
+                variant="body2"
+                color={
+                  canRun && (setupBlocker || (inHub && questionMissing))
+                    ? "status.danger.fg"
+                    : "text.secondary"
+                }
+              >
                 {!canRun ? (
                   VIEWER_CANT_RUN
                 ) : blocker ? (
-                  <ErrorText
-                    message={blocker}
-                    billing={blocker === creditBlocker && !credits.unavailable}
-                  />
+                  <>
+                    <ErrorText
+                      message={blocker}
+                      billing={
+                        blocker === creditBlocker && !credits.unavailable
+                      }
+                    />
+                    {/* As the design's footer: what the run would take
+                        stays in view beside what keeps it off. */}
+                    {blockedEstimate && (
+                      <Box
+                        component="span"
+                        data-testid="report-blocked-estimate"
+                        sx={{ display: "block", color: "text.secondary" }}
+                      >
+                        {blockedEstimate}
+                      </Box>
+                    )}
+                  </>
                 ) : !sentence && (counting || costing) ? (
                   // While the scope is counted, a sentence of its own rather
                   // than the tail of one.
@@ -1084,7 +1386,7 @@ export default function NewReport({
               costing ||
               (fixed ? handedCost.isError : count.isError)
             }
-            startIcon={<Iconify icon="solar:play-linear" width={16} />}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
           >
             Run report
           </Button>
@@ -1097,6 +1399,8 @@ export default function NewReport({
 NewReport.propTypes = {
   projectId: PropTypes.string.isRequired,
   seed: PropTypes.object,
+  // The page already shows where the seed came from (the hub's banner).
+  sourceShown: PropTypes.bool,
   initialLens: PropTypes.string,
   configs: PropTypes.array,
   onCancel: PropTypes.func.isRequired,

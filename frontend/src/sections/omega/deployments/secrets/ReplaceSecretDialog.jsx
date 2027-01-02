@@ -55,7 +55,12 @@ export default function ReplaceSecretDialog({ secret: open, onClose }) {
   };
 
   return (
-    <ClosableDialog open={Boolean(open)} onClose={close} maxWidth="xs" fullWidth>
+    <ClosableDialog
+      open={Boolean(open)}
+      onClose={close}
+      maxWidth="xs"
+      fullWidth
+    >
       <form onSubmit={save} noValidate data-testid="replace-secret-form">
         <DialogTitle
           sx={{ typography: "m1", fontWeight: 600, overflowWrap: "anywhere" }}

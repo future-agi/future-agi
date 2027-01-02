@@ -25,7 +25,7 @@ export const getRunListColumnDefs = (col) => {
     colSpan: (params) => {
       if (
         params?.node?.rowPinned === "bottom" &&
-        params?.colDef?.col?.name === "Score"
+        (params?.colDef?.context?.col ?? params?.colDef?.col)?.name === "Score"
       ) {
         return 4;
       }
@@ -69,6 +69,13 @@ export const serializeRunListFilters = (filters = []) =>
     })
     .filter(Boolean);
 
+const WINNER_CONFIG_KEY_BY_COLUMN_ID = {
+  avg_latency: "avg_latency_ms",
+};
+
+export const getWinnerConfigKey = (columnId) =>
+  WINNER_CONFIG_KEY_BY_COLUMN_ID[columnId] ?? columnId;
+
 export const normalizeRunListColumnConfig = (column, winnerConfig = {}) => {
   const normalized = {
     ...column,
@@ -84,11 +91,7 @@ export const normalizeRunListColumnConfig = (column, winnerConfig = {}) => {
     parentEvalId: column?.parentEvalId ?? column?.parent_eval_id,
   };
 
-  if (normalized.id === "avg_latency") {
-    normalized.value = winnerConfig.avg_latency_ms ?? null;
-  } else {
-    normalized.value = winnerConfig[normalized.id] ?? null;
-  }
+  normalized.value = winnerConfig[getWinnerConfigKey(normalized.id)] ?? null;
 
   return normalized;
 };
@@ -252,8 +255,9 @@ export const applyQuickFilters =
 export const projectSchema = z.object({
   projectName: z
     .string()
-    .min(1, { message: "Project Name cannot be empty" })
-    .trim(),
+    .trim()
+    .min(1, "Project Name cannot be empty")
+    .max(255, "Project Name must be at most 255 characters"),
   samplingRate: z.number().min(0).max(100).optional(),
   samplingContactAttribute: z.string().max(200).optional(),
   piiRedactionEnabled: z.boolean().optional(),

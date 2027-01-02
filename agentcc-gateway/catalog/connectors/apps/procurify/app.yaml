@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "procurify"
-version: "1.0.0"
+version: "1.0.1"
 name: "Procurify"
 description: "AI-enhanced procurement and spend management for purchase requests, budgets, receiving, and AP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.procurify.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.procurify.com/"

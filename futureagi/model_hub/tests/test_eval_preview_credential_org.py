@@ -559,4 +559,5 @@ def test_create_eval_instance_prefers_explicit_org_for_agent_evaluator(
         workspace_id=None,
     )
     assert cross_org_instance.kwargs["organization_id"] == str(env.org_b.id)
-    assert cross_org_instance.kwargs["workspace_id"] is None
+    assert cross_org_instance.kwargs["workspace_id"] == str(env.ws_b.id)
+    assert cross_org_instance.kwargs["workspace_id"] != str(env.ws_a.id)

@@ -104,11 +104,15 @@ export default function Actions({ searchQuery, setSearchQuery, gridApi }) {
   };
 
   const handleDeleteConfirm = () => {
+    const trimmedSearch = (searchQuery || "").trim();
     deleteMutation.mutate(
       {
         selectAll,
         ...(selectAll
-          ? { excludeIds: toggledNodes || [] }
+          ? {
+              excludeIds: toggledNodes || [],
+              ...(trimmedSearch ? { search: trimmedSearch } : {}),
+            }
           : { ids: toggledNodes || [] }),
       },
       {
@@ -166,7 +170,7 @@ export default function Actions({ searchQuery, setSearchQuery, gridApi }) {
             variant="outlined"
             size="small"
             startIcon={
-              <SvgColor width="20px" src="/assets/icons/ic_docs_single.svg" />
+              <SvgColor width="18px" src="/assets/icons/ic_docs_single.svg" />
             }
             component="a"
             href="https://docs.futureagi.com/docs/agent-playground"
@@ -183,7 +187,7 @@ export default function Actions({ searchQuery, setSearchQuery, gridApi }) {
               loading={isCreatingAgent}
               onClick={handleCreateAgent}
               startIcon={
-                <SvgColor src="/assets/icons/ic_add.svg" width="20px" />
+                <SvgColor src="/assets/icons/ic_add.svg" width="18px" />
               }
             >
               Create Agent

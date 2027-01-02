@@ -112,8 +112,8 @@ const CreateDescriptions = ({ fields, control }) => {
                     <Iconify
                       icon="solar:info-circle-linear"
                       color="text.secondary"
-                      width={16}
-                      height={16}
+                      width={14}
+                      height={14}
                     />
                   </CustomTooltip>
                 </Box>

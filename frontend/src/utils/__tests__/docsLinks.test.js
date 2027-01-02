@@ -17,7 +17,7 @@ const FRONTEND = process.cwd();
 const REPO = resolve(FRONTEND, "..");
 const BLOB = "https://github.com/future-agi/future-agi/blob/";
 const LINK =
-  /https:\/\/github\.com\/future-agi\/future-agi\/blob\/([^/\s"'`]+)\/(docs\/[^\s"'`#)]+)(?:#([A-Za-z0-9_-]+))?/g;
+  /https:\/\/github\.com\/future-agi\/future-agi\/blob\/([^/\s"'`]+)\/((?:docs\/[^\s"'`#)]+|INSTALLATION\.md))(?:#([A-Za-z0-9_-]+))?/g;
 const IS_TEST = /(__tests__|\.test\.|\.spec\.|\.stories\.)/;
 
 const read = (path) => readFileSync(resolve(REPO, path), "utf8");
@@ -72,6 +72,7 @@ describe("docs pages the product links", () => {
       expect.arrayContaining([
         "docs/experiments/your-code.md",
         "docs/gateway/mcp.md",
+        "INSTALLATION.md",
       ]),
     );
   });
@@ -108,7 +109,7 @@ describe("docs pages the product links", () => {
 
   it("the MCP clients notice names a section of the MCP guide", () => {
     const source = read(
-      "frontend/src/sections/gateway/mcp/MCPManagementSection.jsx",
+      "frontend/src/sections/gateway/mcp/clients/clientStatus.js",
     );
     const cited = /docs\/gateway\/mcp\.md, section "([^"]+)"/.exec(source);
     expect(cited).not.toBeNull();

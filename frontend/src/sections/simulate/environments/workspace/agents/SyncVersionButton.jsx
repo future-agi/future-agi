@@ -3,8 +3,6 @@ import { enqueueSnackbar } from "notistack";
 import { Button, CircularProgress, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useChangeVersion } from "src/api/agents/agentDetail";
-import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   isProviderSource,
@@ -13,12 +11,12 @@ import {
 import { newVersionAction } from "src/sections/agent-playground/connected/detail/newVersionAction";
 import { noCodeChangesLabel } from "src/sections/agent-playground/connected/detail/versionLabels";
 import { T12 } from "../../buildDrawer/drawerStyles";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
 
 // The agent page's Sync, beside the version to test: an agent changed on its platform or
 // branch is read again, and the version that matches it comes back picked.
 export default function SyncVersionButton({ agent, onSynced }) {
-  const { role } = useAuthContext();
-  const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const { canEdit } = useSimulationAccess();
   const change = useChangeVersion(agent.id);
   const next = newVersionAction(agent);
   if (next.kind !== "sync" || !canEdit) return null;
@@ -56,7 +54,7 @@ export default function SyncVersionButton({ agent, onSynced }) {
   return (
     <Tooltip title={next.hint}>
       <span>
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={sync}
@@ -65,7 +63,7 @@ export default function SyncVersionButton({ agent, onSynced }) {
             change.isPending ? (
               <CircularProgress size={12} color="inherit" />
             ) : (
-              <Iconify icon={next.icon} width={14} />
+              <Iconify icon={next.icon} width={13} />
             )
           }
           sx={{ ...T12, color: "text.secondary" }}

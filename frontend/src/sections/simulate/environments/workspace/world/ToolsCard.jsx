@@ -128,30 +128,46 @@ export default function ToolsCard({
                         </Typography>
                       </OverflowTooltip>
                       {!onOpenTool && removal && (
-                        <ViewerLock
-                          locked={Boolean(removal.blockedReason)}
-                          title={removal.blockedReason || D.remove}
-                        >
-                          <IconButton
-                            size="small"
-                            aria-label={D.removeNamed(tool.tool)}
-                            disabled={Boolean(removal.blockedReason)}
-                            onClick={() => removal.onRemove(tool)}
-                            sx={{ flexShrink: 0, color: "text.tertiary" }}
+                        <>
+                          <ViewerLock
+                            locked={Boolean(removal.blockedReason)}
+                            title={removal.blockedReason || D.edit}
                           >
-                            <Iconify
-                              icon="solar:trash-bin-minimalistic-linear"
-                              width={16}
-                            />
-                          </IconButton>
-                        </ViewerLock>
+                            <IconButton
+                              size="small"
+                              aria-label={D.editNamed(tool.tool)}
+                              disabled={Boolean(removal.blockedReason)}
+                              onClick={() => removal.onEdit(tool)}
+                              sx={{ flexShrink: 0, color: "text.tertiary" }}
+                            >
+                              <Iconify icon="solar:pen-linear" width={14} />
+                            </IconButton>
+                          </ViewerLock>
+                          <ViewerLock
+                            locked={Boolean(removal.blockedReason)}
+                            title={removal.blockedReason || D.remove}
+                          >
+                            <IconButton
+                              size="small"
+                              aria-label={D.removeNamed(tool.tool)}
+                              disabled={Boolean(removal.blockedReason)}
+                              onClick={() => removal.onRemove(tool)}
+                              sx={{ flexShrink: 0, color: "text.tertiary" }}
+                            >
+                              <Iconify
+                                icon="solar:trash-bin-minimalistic-linear"
+                                width={14}
+                              />
+                            </IconButton>
+                          </ViewerLock>
+                        </>
                       )}
                       {onOpenTool && (
                         // Trailing, like other rows that open a drawer; a leading
                         // chevron here means the row expands in place.
                         <Iconify
                           icon="solar:alt-arrow-right-linear"
-                          width={14}
+                          width={13}
                           sx={{ color: "text.tertiary", flexShrink: 0 }}
                         />
                       )}
@@ -191,8 +207,10 @@ ToolsCard.propTypes = {
   ).isRequired,
   openTool: PropTypes.string,
   onOpenTool: PropTypes.func,
+  // The hand edits of a tool that opens no drawer.
   removal: PropTypes.shape({
     onRemove: PropTypes.func.isRequired,
+    onEdit: PropTypes.func.isRequired,
     blockedReason: PropTypes.string,
   }),
   fromDraft: PropTypes.bool,

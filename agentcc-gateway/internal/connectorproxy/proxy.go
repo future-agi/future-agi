@@ -8,14 +8,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	answers "github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -127,8 +131,21 @@ func limit(n int) int64 {
 func answer(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "1")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code}})
+}
+
+// answerLimited refuses a call over a limit, and says when to try again.
+func answerLimited(w http.ResponseWriter, refusal *mcp.Denial) {
+	if meta, ok := refusal.Metadata.(map[string]any); ok {
+		if seconds, ok := meta["retry_after_s"].(int); ok {
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		}
+	}
+	answer(w, http.StatusTooManyRequests, refusal.Code)
 }
 
 // Decode once, refusing encoded separators and ambiguous paths before joining.
@@ -237,6 +254,23 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	cleanedHeaders := cleanHeaders(in.Headers)
+
+	// Before the certificate is used: a call that a limit refuses can be sent again
+	// with it, unless it has run out or a later one was used since.
+	var sent atomic.Bool
+	if auth != nil && auth.Admit != nil {
+		admitted, done, refusal := auth.Admit(r.Context())
+		switch {
+		case refusal != nil && refusal.HTTPStatus != 0: // no credential to send it with
+			answer(w, refusal.HTTPStatus, refusal.Code)
+			return
+		case refusal != nil:
+			answerLimited(w, refusal)
+			return
+		}
+		defer func() { done(sent.Load()) }()
+		auth = admitted
+	}
 
 	// Server-side effectClassifier is strictly authoritative. Untrusted client
 	// effect-class headers may only escalate to EffectIrreversible, NEVER
@@ -388,7 +422,11 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 409, "connector_not_connected")
 		return
 	}
-	upstream, err := http.NewRequestWithContext(ctx, in.Method, u.String(), strings.NewReader(string(in.Body)))
+	// Sent from the moment there is a connection to the vendor, TLS included. It can
+	// answer before it has the body, or refuse headers that are too long while they
+	// are still being written, and net/http reports neither as written.
+	sending := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
+	upstream, err := http.NewRequestWithContext(sending, in.Method, u.String(), strings.NewReader(string(in.Body)))
 	if err != nil {
 		answer(w, 400, "proxy_invalid_request")
 		return
@@ -422,8 +460,14 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, 502, "proxy_response_too_large")
 		return
 	}
-	if responseHasCredential(body, credential, parts) {
+	leaks := false
+	answers.InTurn(ctx, len(body), func() { leaks = responseHasCredential(body, credential, parts) })
+	if leaks {
 		answer(w, 502, "proxy_upstream_failed")
+		return
+	}
+	if !valid() { // the search can wait for its turn
+		answer(w, 409, "connector_not_connected")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

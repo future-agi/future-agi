@@ -2,12 +2,12 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
@@ -22,8 +22,9 @@ import ChooseWinnerSkeleton from "./ChooseWinnerSkeleton";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { weightSliderMarks } from "src/sections/project/ChooseWinner/common";
 import { useExperimentDetail } from "src/api/develop/runs";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { opsWeightsAvailable, weightsToSend } from "./chooseWinnerOps";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES, viewerCant } from "src/utils/rolePermissionMapping";
 
 // With no saved weights, the dataset's default evals (`Use in new
 // experiments`, in that order) start highest: 8, 7, 6 …; other evals and the
@@ -76,6 +77,10 @@ const ChooseWinnerDrawerChild = ({
   });
 
   const queryClient = useQueryClient();
+  // Every Choose winner button opens this drawer. A Viewer may read the saved
+  // weights here; the server refuses them the save.
+  const { role } = useAuthContext();
+  const isViewer = READ_ONLY_ROLES.includes(role);
 
   // useMemo(() => {
   //   if (oldData) {
@@ -151,7 +156,7 @@ const ChooseWinnerDrawerChild = ({
             </Typography>
           )}
         </Stack>
-        <Typography fontWeight={600} fontSize="12px" color="text.primary">
+        <Typography fontWeight={600} fontSize="11px" color="text.primary">
           Variables
         </Typography>
         <Box
@@ -222,6 +227,11 @@ const ChooseWinnerDrawerChild = ({
           ))}
         </Box>
 
+        {isViewer && (
+          <Typography typography="s2" color="text.secondary">
+            {viewerCant("choose a winner")}
+          </Typography>
+        )}
         <Box sx={{ display: "flex", gap: 2, flexShrink: 0 }}>
           <Button onClick={onClose} fullWidth variant="outlined">
             Cancel
@@ -232,6 +242,7 @@ const ChooseWinnerDrawerChild = ({
             color="primary"
             type="submit"
             loading={isPending}
+            disabled={isViewer}
           >
             Save & Run
           </LoadingButton>
@@ -295,21 +306,16 @@ const ChooseWinnerDrawer = ({
     return formattedOldData;
   }, [data]);
 
-  const covered = useDrawerCovered(Boolean(open && oldData));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(open && oldData)}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
-          minWidth: "640px",
         },
       }}
       ModalProps={{
@@ -333,7 +339,7 @@ const ChooseWinnerDrawer = ({
       ) : (
         <ChooseWinnerSkeleton />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

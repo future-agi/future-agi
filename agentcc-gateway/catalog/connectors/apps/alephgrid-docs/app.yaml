@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alephgrid-docs
+version: 1.0.0
+name: Alephgrid documentation
+description: Search and read the public Alephgrid documentation. Read-only, with no access to workbooks.
+vendor:
+  name: Alephgrid documentation
+  domains:
+  - alephgrid.dev
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://alephgrid.dev/docs/docs-mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://alephgrid.dev/docs/docs-mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

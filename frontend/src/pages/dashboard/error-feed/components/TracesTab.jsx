@@ -33,6 +33,14 @@ import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2/VoiceDetailD
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { copyToClipboard } from "src/utils/utils";
+import DataTablePagination from "src/components/data-table/DataTablePagination";
+import { useDebounce } from "src/hooks/use-debounce";
+import {
+  tracerFeedIssuesTracesListQueryLimitDefault,
+  tracerFeedIssuesTracesListQuerySearchMax,
+} from "src/generated/api-contracts/api.zod";
+
+const PAGE_SIZE = tracerFeedIssuesTracesListQueryLimitDefault;
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 
@@ -68,7 +76,14 @@ export default function TracesTab({ error }) {
   const clusterId = error?.cluster_id;
   const projectId = error?.project_id;
   const shared = useSharedIssue();
-  const fetched = useErrorFeedTraces(shared ? null : clusterId, { limit: 200 });
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const search = useDebounce(query.trim(), 400);
+  const fetched = useErrorFeedTraces(shared ? null : clusterId, {
+    limit: PAGE_SIZE,
+    offset: page * PAGE_SIZE,
+    ...(search ? { search } : {}),
+  });
   const data = shared ? shared.traces : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const isError = shared ? false : fetched.isError;
@@ -78,7 +93,13 @@ export default function TracesTab({ error }) {
   const [drawerTraceId, setDrawerTraceId] = useState(null);
   const [showUsageCols, setShowUsageCols] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
-  const [query, setQuery] = useState("");
+  const shownQuery = shared ? query.trim() : search;
+  const pageLoading = !shared && !!fetched.isPlaceholderData;
+
+  const changeQuery = (value) => {
+    setQuery(value);
+    setPage(0);
+  };
 
   useEffect(
     () => () => {
@@ -102,13 +123,15 @@ export default function TracesTab({ error }) {
   const allRows = useMemo(() => data?.traces ?? [], [data]);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return allRows;
+    if (!shared || !q) return allRows;
     return allRows.filter((r) => {
       const hay = `${r.id || ""} ${r.input || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [allRows, query]);
+  }, [allRows, query, shared]);
   const total = data?.total ?? allRows.length;
+  // A broad search stops one match past the page: total is a lower bound.
+  const totalIsLowerBound = data?.total_exact === false;
 
   const openRow = useCallback((row) => {
     setDrawerTraceId(row.id);
@@ -157,8 +180,9 @@ export default function TracesTab({ error }) {
     ...(isVoiceProject && agg.avg_turns != null
       ? [{ label: "Avg turns", value: Number(agg.avg_turns).toFixed(1) }]
       : []),
-    { label: "P50 duration", value: formatDuration(agg.p50_latency) },
-    { label: "P95 duration", value: formatDuration(agg.p95_latency) },
+    // The server sends 0 when no linked trace has a duration.
+    { label: "P50 duration", value: formatDuration(agg.p50_latency || null) },
+    { label: "P95 duration", value: formatDuration(agg.p95_latency || null) },
   ];
 
   return (
@@ -174,9 +198,12 @@ export default function TracesTab({ error }) {
         >
           <Stack direction="row" alignItems="center" gap={1}>
             <Typography typography="s1" fontWeight={600} color="text.primary">
-              {total.toLocaleString()} linked {total === 1 ? "trace" : "traces"}
+              {total.toLocaleString()}
+              {totalIsLowerBound ? "+" : ""}{" "}
+              {!shared && search ? "matching" : "linked"}{" "}
+              {total === 1 ? "trace" : "traces"}
             </Typography>
-            {query.trim() && (
+            {shared && query.trim() && (
               <Typography typography="s3" color="text.secondary">
                 · {rows.length} matching
               </Typography>
@@ -185,8 +212,11 @@ export default function TracesTab({ error }) {
           <Stack direction="row" alignItems="center" gap={1}>
             <FormSearchField
               searchQuery={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => changeQuery(e.target.value)}
               placeholder="Search traces or conversations"
+              inputProps={{
+                maxLength: tracerFeedIssuesTracesListQuerySearchMax,
+              }}
               sx={{ minWidth: { xs: 180, sm: 250 } }}
             />
             <Button
@@ -208,18 +238,18 @@ export default function TracesTab({ error }) {
           <EmptyState
             icon="solar:file-search-linear"
             title={
-              query.trim()
-                ? `No linked traces match "${query.trim()}"`
+              shownQuery
+                ? `No linked traces match "${shownQuery}"`
                 : "No linked traces yet"
             }
             description={
-              query.trim()
+              shownQuery
                 ? "Clear your search to see all linked traces."
                 : "Traces matching this issue will appear here."
             }
             action={
-              query.trim() ? (
-                <Button size="small" variant="outlined" onClick={() => setQuery("")}>
+              shownQuery ? (
+                <Button size="small" variant="outlined" onClick={() => changeQuery("")}>
                   Clear search
                 </Button>
               ) : null
@@ -365,7 +395,7 @@ export default function TracesTab({ error }) {
                           >
                             <Iconify
                               icon={copiedId === row.id ? "solar:check-linear" : "solar:copy-linear"}
-                              width={14}
+                              width={13}
                             />
                           </IconButton>
                         </Tooltip>
@@ -377,6 +407,18 @@ export default function TracesTab({ error }) {
               </TableBody>
             </Table>
           </Box>
+        )}
+        {!shared && (
+          <DataTablePagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={total}
+            totalIsLowerBound={totalIsLowerBound}
+            onPageChange={setPage}
+            pageSizeOptions={[PAGE_SIZE]}
+            loading={pageLoading}
+            disabled={pageLoading}
+          />
         )}
       </Stack>
 

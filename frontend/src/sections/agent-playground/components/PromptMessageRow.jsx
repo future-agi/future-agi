@@ -25,6 +25,7 @@ import SvgColor from "src/components/svg-color";
 import { getRandomId } from "src/utils/utils";
 import GeneratePromptDrawer from "src/components/GeneratePromptDrawer";
 import ImprovePromptDrawer from "src/components/ImprovePromptDrawer";
+import { withPromptText } from "src/components/ImprovePromptDrawer/common";
 
 // Sortable wrapper component for each prompt card
 const SortablePromptCard = ({
@@ -209,7 +210,7 @@ export default function PromptMessageRow({
       newMessages[promptIndex] = {
         ...newMessages[promptIndex],
         id: getRandomId(),
-        content: [{ type: "text", text: prompt }],
+        content: withPromptText(messages[promptIndex]?.content, prompt),
       };
       field.onChange(newMessages);
     },
@@ -447,7 +448,7 @@ export default function PromptMessageRow({
             onClick={handleAddMessage}
             size="small"
             startIcon={
-              <SvgColor src="/assets/icons/components/ic_add.svg" width={16} />
+              <SvgColor src="/assets/icons/components/ic_add.svg" width={14} />
             }
             sx={{
               borderColor: "divider",

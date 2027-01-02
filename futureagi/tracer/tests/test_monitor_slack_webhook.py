@@ -55,7 +55,7 @@ def test_monitor_patch_refuses_other_destinations(auth_client, user_alert_monito
 def test_unified_create_checks_destination_even_when_disabled(
     auth_client, observe_project, monkeypatch
 ):
-    monkeypatch.setattr("tracer.views.alerts.check_ee_can_create", Mock())
+    monkeypatch.setattr("tfc.ee_gating.check_ee_can_create", Mock())
     fields = {
         "kind": "metric",
         "project": str(observe_project.pk),
@@ -180,10 +180,29 @@ def test_dispatch_skips_saved_legacy_destination(legacy_monitor, no_dns, monkeyp
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("status", [200, 204, 301, 302, 303, 307, 308, 500, "timeout"])
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (200, None),
+        (204, "unexpected_status"),
+        (301, "unexpected_status"),
+        (302, "unexpected_status"),
+        (303, "unexpected_status"),
+        (307, "unexpected_status"),
+        (308, "unexpected_status"),
+        (404, "client_error"),
+        (500, "server_error"),
+        (503, "server_error"),
+        pytest.param(None, "timeout", id="timeout"),
+    ],
+)
 def test_dispatch_posts_blocks_once_without_redirects(
-    user_alert_monitor, status, no_dns, monkeypatch
-):
+    user_alert_monitor: UserAlertMonitor,
+    status: int | None,
+    reason: str | None,
+    no_dns: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monitor = user_alert_monitor
     monitor.slack_webhook_url = SLACK_URL
     monitor.slack_notes = "Synthetic notes"
@@ -194,10 +213,11 @@ def test_dispatch_posts_blocks_once_without_redirects(
     monkeypatch.setattr("tfc.utils.webhook_delivery._open_pinned_pool", open_pool)
     pool = open_pool.return_value
     response = pool.request.return_value
-    if status == "timeout":
+    if status is None:
         pool.request.side_effect = TimeoutError(SLACK_URL)
     else:
         response.status = status
+        response.data = b"Synthetic response"
         response.headers = {"Location": "https://other.example.invalid/event"}
     logger = Mock()
     monkeypatch.setattr("tracer.utils.monitor.logger", logger)
@@ -215,8 +235,87 @@ def test_dispatch_posts_blocks_once_without_redirects(
     assert blocks[1]["text"]["text"] == "Synthetic message"
     assert blocks[-1]["text"]["text"] == "*Notes:*\nSynthetic notes"
     if status == 200:
-        logger.info.assert_called_once()
+        logger.info.assert_called_once_with(
+            "monitor_slack_sent", monitor_id=str(monitor.id)
+        )
+        logger.error.assert_not_called()
     else:
-        logger.error.assert_called_once()
         logger.info.assert_not_called()
-    assert SLACK_PATH not in str(logger.mock_calls)
+        logger.error.assert_called_once_with(
+            "monitor_slack_failed",
+            monitor_id=str(monitor.id),
+            error_type="TimeoutError" if status is None else "WebhookRejected",
+            status_code=status,
+            reason=reason,
+        )
+    rendered = str(logger.mock_calls)
+    assert SLACK_PATH not in rendered
+    assert "Synthetic message" not in rendered
+    assert "Synthetic response" not in rendered
+
+
+@pytest.mark.django_db
+def test_slack_failure_logs_status_code_without_leaking_url_or_exception_text(
+    user_alert_monitor, no_dns, monkeypatch
+):
+    monitor = user_alert_monitor
+    monitor.slack_webhook_url = SLACK_URL
+
+    class _ClientStatusError(Exception):
+        status_code = 404
+
+    secret_detail = f"failed posting to {SLACK_URL} with body=secret-payload"
+    monkeypatch.setattr(
+        "tracer.utils.monitor.post_webhook",
+        Mock(side_effect=_ClientStatusError(secret_detail)),
+    )
+    logger = Mock()
+    monkeypatch.setattr("tracer.utils.monitor.logger", logger)
+
+    _send_slack_notification(monitor, "Synthetic message", "critical")
+
+    logger.error.assert_called_once_with(
+        "monitor_slack_failed",
+        monitor_id=str(monitor.id),
+        error_type="_ClientStatusError",
+        status_code=404,
+        reason="client_error",
+    )
+    rendered = str(logger.mock_calls)
+    assert SLACK_PATH not in rendered
+    assert "secret-payload" not in rendered
+
+
+@pytest.mark.unit
+def test_slack_notification_escapes_mrkdwn_in_message_and_notes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_post = Mock()
+
+    monkeypatch.setattr("tracer.utils.monitor.post_webhook", fake_post)
+    monitor = Mock(
+        id="00000000-0000-0000-0000-000000000001",
+        name="Latency <!channel>",
+        slack_webhook_url=SLACK_URL,
+        slack_notes="See <https://example.invalid|details> & <!here>",
+    )
+    _send_slack_notification(
+        monitor,
+        "Project A & B triggered <!channel> <https://example.invalid|link>",
+        "warning",
+    )
+
+    fake_post.assert_called_once()
+    blocks = fake_post.call_args_list[0].kwargs["json"]["blocks"]
+    body_text = blocks[1]["text"]["text"]
+    assert "<!channel>" not in body_text
+    assert "<https://example.invalid|link>" not in body_text
+    assert "&lt;!channel&gt;" in body_text
+    assert "&lt;https://example.invalid|link&gt;" in body_text
+    assert "Project A &amp; B" in body_text
+
+    notes_text = blocks[3]["text"]["text"]
+    assert notes_text.startswith("*Notes:*\n")
+    assert "<!here>" not in notes_text
+    assert "&lt;!here&gt;" in notes_text
+    assert "&lt;https://example.invalid|details&gt; &amp;" in notes_text

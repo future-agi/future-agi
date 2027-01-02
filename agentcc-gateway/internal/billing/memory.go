@@ -2,7 +2,9 @@ package billing
 
 import (
 	"context"
+	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,9 +28,15 @@ type memOrg struct {
 	holds      map[string]int64
 	holdExp    map[string]time.Time
 	settled    map[string]time.Time // hold id → when the marker expires
+	late       map[string]string    // hold id → the LateID of its settlement
 	outbox     []map[string]string
 	owned      map[string]*OwnedRequest
 	quarantine map[string]bool
+	uncovered  string // the hold id of the last uncovered call, which may have ended
+
+	uncoveredUntil time.Time // ends its place when the hold has no expiry
+	waiting        string    // the hold id of the last call that gave the place back (KeepWaiting)
+	waitingNext    string    // the hold id of a call that waits too and still has the place
 }
 
 // NewMemoryLedger returns an empty in-memory ledger.
@@ -56,7 +64,7 @@ func (l *MemoryLedger) Kind() string { return KindMemory }
 func (l *MemoryLedger) org(id string) *memOrg {
 	o := l.orgs[id]
 	if o == nil {
-		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
+		o = &memOrg{holds: map[string]int64{}, holdExp: map[string]time.Time{}, settled: map[string]time.Time{}, late: map[string]string{}, owned: map[string]*OwnedRequest{}, quarantine: map[string]bool{}}
 		l.orgs[id] = o
 	}
 	return o
@@ -70,16 +78,26 @@ func (l *MemoryLedger) Reserve(_ context.Context, org, holdID string, micros int
 	if o.owned[holdID] != nil {
 		return ReserveResult{}, ErrOwnership
 	}
+	now := l.now()
+	if until, ok := o.settled[holdID]; ok && until.After(now) {
+		return ReserveResult{}, fmt.Errorf("%w: hold already ended", ErrUnavailable)
+	}
 	if !o.acct.Exists {
 		return ReserveResult{Status: ReserveNoAccount}, nil
 	}
-	now := l.now()
 	o.sweep(now)
 	micros = max(micros, 0)
+	mode, uncovered := mode.Split()
 	if _, held := o.holds[holdID]; held && mode != ReserveAdd {
 		return ReserveResult{Status: ReserveOK, Account: o.acct}, nil
 	}
 	status := decideReserve(o.acct, micros, l.overdraftMicros)
+	if status == ReserveOK && uncovered {
+		if o.uncovered != holdID && o.uncoveredRuns(now) {
+			return ReserveResult{Status: ReserveOneAtATime, Account: o.acct}, nil
+		}
+		o.uncovered, o.uncoveredUntil = holdID, now.Add(ttl)
+	}
 	if status == ReserveOK {
 		o.holds[holdID] += micros
 		o.holdExp[holdID] = now.Add(ttl)
@@ -88,7 +106,51 @@ func (l *MemoryLedger) Reserve(_ context.Context, org, holdID string, micros int
 	return ReserveResult{Status: status, Account: o.acct}, nil
 }
 
-// sweep releases up to SweepLimit holds that expired by now, oldest first.
+// uncoveredRuns reports whether the last uncovered call still holds. A dispatched
+// owned hold has no expiry, so the place ends with the uncovered hold before it.
+func (o *memOrg) uncoveredRuns(now time.Time) bool {
+	_, held := o.holds[o.uncovered]
+	until, expires := o.holdExp[o.uncovered]
+	if !expires {
+		until = o.uncoveredUntil
+	}
+	return held && until.After(now)
+}
+
+// KeepWaiting implements Ledger.
+func (l *MemoryLedger) KeepWaiting(_ context.Context, org, holdID string, ttl time.Duration) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o, now := l.org(org), l.now()
+	until, held := o.holdExp[holdID]
+	if !held {
+		return false, nil
+	}
+	if keep := now.Add(ttl); keep.After(until) {
+		o.holdExp[holdID] = keep
+	}
+	if o.uncovered == holdID {
+		if o.waitingNext = holdID; !o.holdExp[o.waiting].After(now) {
+			o.passPlace()
+		}
+	}
+	return true, nil
+}
+
+// passPlace gives back the place of the call that waits and still has it, if any.
+func (o *memOrg) passPlace() {
+	if o.waitingNext != "" && o.uncovered == o.waitingNext {
+		o.uncovered, o.waiting = "", o.waitingNext
+	}
+	o.waitingNext = ""
+}
+
+// maxMemorySettledMarkers bounds per-org settled hold id retention in the
+// in-memory ledger so long-running processes without Redis stay bounded.
+const maxMemorySettledMarkers = 100_000
+
+// sweep releases up to SweepLimit holds that expired by now, oldest first,
+// and evicts expired settled hold markers.
 func (o *memOrg) sweep(now time.Time) {
 	var expired []string
 	for id, at := range o.holdExp {
@@ -103,6 +165,30 @@ func (o *memOrg) sweep(now time.Time) {
 	for _, id := range expired {
 		o.release(id)
 	}
+	o.sweepSettled(now, maxMemorySettledMarkers)
+}
+
+// sweepSettled drops settled markers whose TTL has passed and trims the oldest
+// remaining markers when the map still exceeds limit.
+func (o *memOrg) sweepSettled(now time.Time, limit int) {
+	for id, at := range o.settled {
+		if !at.After(now) {
+			delete(o.settled, id)
+			delete(o.late, id)
+		}
+	}
+	if limit <= 0 || len(o.settled) <= limit {
+		return
+	}
+	ids := make([]string, 0, len(o.settled))
+	for id := range o.settled {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return o.settled[ids[i]].Before(o.settled[ids[j]]) })
+	for _, id := range ids[:len(ids)-limit] {
+		delete(o.settled, id)
+		delete(o.late, id)
+	}
 }
 
 // release drops holdID's hold and returns its amount.
@@ -114,6 +200,30 @@ func (o *memOrg) release(holdID string) int64 {
 	return amt
 }
 
+// ReleaseAdd gives back up to micros from holdID's active hold without ending
+// the hold. Used when a fallback hop took an extra hold via ReserveAdd and was
+// then skipped before dispatch.
+func (l *MemoryLedger) ReleaseAdd(_ context.Context, org, holdID string, micros int64) (Account, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o := l.org(org)
+	if !o.acct.Exists || o.owned[holdID] != nil {
+		return o.acct, nil
+	}
+	now := l.now()
+	if until, ok := o.settled[holdID]; ok && until.After(now) {
+		return o.acct, nil
+	}
+	cur, held := o.holds[holdID]
+	if !held || micros <= 0 {
+		return o.acct, nil
+	}
+	give := min(cur, micros)
+	o.holds[holdID] = cur - give
+	o.acct.HeldMicros = max(o.acct.HeldMicros-give, 0)
+	return o.acct, nil
+}
+
 // Settle implements Ledger.
 func (l *MemoryLedger) Settle(_ context.Context, org, holdID string, rec Settlement) (SettleResult, error) {
 	return l.finish(org, holdID, rec.asSpend(), rec.BilledMicros)
@@ -121,7 +231,7 @@ func (l *MemoryLedger) Settle(_ context.Context, org, holdID string, rec Settlem
 
 // Void implements Ledger.
 func (l *MemoryLedger) Void(_ context.Context, org, holdID string, rec Settlement) (SettleResult, error) {
-	return l.finish(org, holdID, rec.asVoid(), 0)
+	return l.finish(org, holdID, rec.AsVoid(), 0)
 }
 
 // finish is SETTLE and VOID: once per hold id, release the hold, add spend
@@ -135,11 +245,26 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 		return l.finishOwnedMemory(o, org, holdID, rec)
 	}
 	if until, ok := o.settled[holdID]; ok && until.After(now) {
-		return SettleResult{Account: o.acct}, nil
+		late := o.late[holdID]
+		if late != "" && late == rec.LateID {
+			return SettleResult{Applied: true, AccountMissing: !o.acct.Exists, Account: o.acct}, nil
+		}
+		another := strings.HasPrefix(rec.LateID, MarkLateID) && !strings.HasPrefix(late, MarkLateID)
+		if late == "" || another {
+			return SettleResult{Account: o.acct}, nil
+		}
+		return SettleResult{Account: o.acct, Late: true, LateAge: SettledMarkerTTL - until.Sub(now)}, nil
+	}
+	if rec.LateID != "" {
+		o.late[holdID] = rec.LateID
 	}
 	o.release(holdID)
+	if o.waiting == holdID {
+		o.passPlace()
+	}
 	missing := !o.acct.Exists
 	clamped := false
+	var platformLoss int64
 	if !missing {
 		spend = max(spend, 0)
 		if rec.Kind == KindSpend && rec.Product != "" {
@@ -147,7 +272,8 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 			// released (the redis settle script's rule): the cut is the
 			// platform's loss, on the record.
 			if room := max(o.acct.GrantedMicros-o.acct.SpentMicros-o.acct.HeldMicros, 0); spend > room {
-				rec.PlatformLossMicros += spend - room
+				platformLoss = spend - room
+				rec.PlatformLossMicros += platformLoss
 				rec.BilledMicros, spend, clamped = room, room, true
 			}
 		}
@@ -155,8 +281,11 @@ func (l *MemoryLedger) finish(org, holdID string, rec Settlement, spend int64) (
 	}
 	o.outbox = append(o.outbox, rec.FieldMap())
 	o.settled[holdID] = now.Add(SettledMarkerTTL)
+	if len(o.settled) > maxMemorySettledMarkers {
+		o.sweepSettled(now, maxMemorySettledMarkers)
+	}
 	l.outboxOrgs[org] = true
-	return SettleResult{Applied: true, AccountMissing: missing, Clamped: clamped, Account: o.acct}, nil
+	return SettleResult{Applied: true, AccountMissing: missing, Clamped: clamped, PlatformLossMicros: platformLoss, Account: o.acct}, nil
 }
 
 // Grant implements Ledger.
@@ -242,6 +371,6 @@ func (l *MemoryLedger) DropAccount(org string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if o := l.orgs[org]; o != nil {
-		o.acct = Account{}
+		o.acct, o.uncovered, o.waiting, o.waitingNext = Account{}, "", "", ""
 	}
 }

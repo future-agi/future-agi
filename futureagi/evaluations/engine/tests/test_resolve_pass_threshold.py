@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from django.test import override_settings
+
 from evaluations.engine.instance import resolve_pass_threshold
+from model_hub.services.eval_template_as_of import COMPOSITE
+
+SETTING_NAME = "EVAL_BUILD_FROM_VERSION_ENABLED"
 
 
 def _template(**overrides):
@@ -87,3 +92,52 @@ def test_run_config_none_value_falls_through():
     template = _template(pass_threshold=0.5)
     runtime_config = {"run_config": {"pass_threshold": None}}
     assert resolve_pass_threshold(template, runtime_config) == 0.5
+
+
+def test_switch_on_single_version_none_threshold_returns_default_not_row():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=None)
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, version) == 0.5
+
+
+def test_switch_on_single_version_explicit_threshold_wins():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=0.7)
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, version) == 0.7
+
+
+def test_switch_on_composite_version_none_threshold_keeps_parent_row():
+    template = _template(pass_threshold=0.9, template_type=COMPOSITE)
+    version = _version(pass_threshold=None)
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, version) == 0.9
+
+
+def test_switch_on_versionless_template_keeps_row_threshold():
+    template = _template(pass_threshold=0.9, template_type="single")
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, None) == 0.9
+
+
+def test_switch_off_single_version_none_threshold_falls_through_to_row():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=None)
+    with override_settings(**{SETTING_NAME: 0}):
+        assert resolve_pass_threshold(template, None, version) == 0.9
+
+
+def test_switch_on_runtime_override_wins_over_version_none_threshold():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=None)
+    runtime_config = {"run_config": {"pass_threshold": 0.3}}
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, runtime_config, version) == 0.3
+
+
+def test_switch_on_recovers_threshold_from_version_config_snapshot_before_default():
+    template = _template(pass_threshold=0.9, template_type="single")
+    version = _version(pass_threshold=None, config_snapshot={"pass_threshold": 0.7})
+    with override_settings(**{SETTING_NAME: 1}):
+        assert resolve_pass_threshold(template, None, version) == 0.7

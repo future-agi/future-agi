@@ -10,6 +10,10 @@ import {
   EvalPickerDrawer,
   serializeEvalConfig,
 } from "src/sections/common/EvalPicker";
+import {
+  initialEvalFromRow,
+  serializeEvalEdit,
+} from "src/sections/common/EvalPicker/savedSimulationEval";
 import { chatEvalColumns } from "src/components/run-tests/common";
 
 import SimulationEvaluationPage from "./SimulationEvaluationPage";
@@ -83,15 +87,16 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
     async (evalConfig) => {
       if (!simulationId) return;
       const editing = editingEvalItem;
-      const payload = serializeEvalConfig(evalConfig);
       if (editing?.id) {
         await updateEvalAsync({
           evalConfigId: editing.id,
-          payload,
+          payload: serializeEvalEdit(evalConfig, editing),
         });
         enqueueSnackbar("Eval updated successfully", { variant: "success" });
       } else {
-        await addEvalsAsync({ evaluations_config: [payload] });
+        await addEvalsAsync({
+          evaluations_config: [serializeEvalConfig(evalConfig)],
+        });
         enqueueSnackbar("Eval added successfully", { variant: "success" });
       }
       handleRefresh();
@@ -155,19 +160,7 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
         sourceColumns={evalColumns}
         existingEvals={editingEvalItem ? [] : existingEvals}
         onEvalAdded={handleEvalAdded}
-        initialEval={
-          editingEvalItem
-            ? {
-                id: editingEvalItem.template_id || editingEvalItem.templateId,
-                template_id:
-                  editingEvalItem.template_id || editingEvalItem.templateId,
-                name: editingEvalItem.name,
-                mapping: editingEvalItem.mapping || {},
-                config: editingEvalItem.config || {},
-                run_config: editingEvalItem.config?.run_config || {},
-              }
-            : null
-        }
+        initialEval={initialEvalFromRow(editingEvalItem)}
       />
     </>
   );

@@ -131,11 +131,12 @@ def build_users_aggregate_graph_pg(
         lambda: {"users": set(), "traces": set()}
     )
     for row in spans.values("end_user_id", "trace_id", "start_time", "created_at"):
+        end_user_id = row.get("end_user_id")
         ts = row.get("start_time") or row.get("created_at")
-        if not ts:
+        if not ts or not end_user_id:
             continue
         bucket = _bucket(ts, interval)
-        buckets[bucket]["users"].add(str(row["end_user_id"]))
+        buckets[bucket]["users"].add(str(end_user_id))
         if row.get("trace_id"):
             buckets[bucket]["traces"].add(str(row["trace_id"]))
 
@@ -348,7 +349,7 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
             "trace_ids": set(),
             "session_ids": set(),
             "session_bounds": defaultdict(lambda: {"start": None, "end": None}),
-            "latencies": [],
+            "trace_root_latencies": {},
             "num_llm_calls": 0,
             "guardrail_trace_ids": set(),
             "active_days": set(),
@@ -357,6 +358,8 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
         }
     )
     for row in spans.values(
+        "id",
+        "parent_span_id",
         "end_user_id",
         "trace_id",
         "trace__session_id",
@@ -370,7 +373,10 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
         "prompt_tokens",
         "completion_tokens",
     ):
-        user_metrics = metrics[str(row["end_user_id"])]
+        end_user_id = row.get("end_user_id")
+        if not end_user_id:
+            continue
+        user_metrics = metrics[str(end_user_id)]
         user_metrics["total_cost"] += float(row.get("cost") or 0)
         user_metrics["total_tokens"] += int(row.get("total_tokens") or 0)
         user_metrics["input_tokens"] += int(row.get("prompt_tokens") or 0)
@@ -385,8 +391,22 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
                 row.get("start_time"),
                 row.get("end_time"),
             )
-        if row.get("latency_ms") is not None:
-            user_metrics["latencies"].append(float(row["latency_ms"]))
+        if (
+            not row.get("parent_span_id")
+            and row.get("latency_ms") is not None
+            and row.get("trace_id")
+        ):
+            trace_key = str(row["trace_id"])
+            order_key = (
+                row.get("start_time") or datetime.max.replace(tzinfo=UTC),
+                str(row.get("id") or ""),
+            )
+            previous = user_metrics["trace_root_latencies"].get(trace_key)
+            if previous is None or order_key < previous[0]:
+                user_metrics["trace_root_latencies"][trace_key] = (
+                    order_key,
+                    float(row["latency_ms"]),
+                )
         if row.get("observation_type") == "llm":
             user_metrics["num_llm_calls"] += 1
         if row.get("observation_type") == "guardrail" and row.get("trace_id"):
@@ -418,6 +438,10 @@ def _row_for_end_user(end_user: EndUser, metrics_by_user: dict[str, dict[str, An
         for bounds in metrics.get("session_bounds", {}).values()
         if bounds["start"] and bounds["end"] and bounds["end"] >= bounds["start"]
     ]
+    root_latencies = [
+        latency
+        for _order_key, latency in metrics.get("trace_root_latencies", {}).values()
+    ]
     return {
         "user_id": end_user.user_id,
         "total_cost": metrics.get("total_cost", 0),
@@ -429,9 +453,7 @@ def _row_for_end_user(end_user: EndUser, metrics_by_user: dict[str, dict[str, An
         "avg_session_duration": round(mean(session_durations), 2)
         if session_durations
         else 0,
-        "avg_trace_latency": round(mean(metrics.get("latencies", [])), 2)
-        if metrics.get("latencies")
-        else 0,
+        "avg_trace_latency": round(mean(root_latencies), 2) if root_latencies else 0,
         "num_llm_calls": metrics.get("num_llm_calls", 0),
         "num_guardrails_triggered": len(metrics.get("guardrail_trace_ids", set())),
         "activated_at": end_user.created_at,

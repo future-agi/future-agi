@@ -1,5 +1,7 @@
 import csv
 import io
+import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -7,11 +9,26 @@ from unittest.mock import ANY, MagicMock, patch
 import pytest
 from rest_framework import status
 
+from tracer.serializers.topics_assignments import TraceVoiceCallListTopicQuerySerializer
+from tracer.serializers.trace import (
+    TraceExportQuerySerializer,
+    TraceVoiceCallListQuerySerializer,
+)
+from tracer.tests import test_trace_bookmarks as bookmark_tests
+from tracer.tests import test_traces_of_session_pagination as pagination_tests
+from tracer.utils.helper import (
+    FieldConfig,
+    get_default_span_config,
+    get_default_trace_config,
+    update_column_config_based_on_eval_config,
+)
 from tracer.views.observation_span import ObservationSpanView
 from tracer.views.trace import TraceView, _voice_call_export_projection
 from tracer.views.trace_session import TraceSessionView
 
 pytestmark = pytest.mark.unit
+
+TRACE_EXPORT_URL = "/tracer/trace/get_trace_export_data/"
 
 
 def _request(query_params):
@@ -106,6 +123,153 @@ def test_trace_export_keeps_requested_attribute_header_when_page_has_no_value():
         response = view.get_trace_export_data.__wrapped__(view, request)
 
     assert _rows(response) == [["trace_id", "prompt_slug"], ["trace-1", ""]]
+
+
+EVAL_ID = "42789fb6-e1a8-4a61-b030-00ea1a412dfc"
+OTHER_EVAL_ID = "7a1d0f7a-93a5-4f0e-8a5e-3a7e2d1c9b10"
+LABEL_ID = "f701b069-6224-46e8-9c8f-5d2b8c1a7e33"
+
+
+def _eval_columns(default_columns, *evals):
+    """The list's columns with its evals, built as the trace and span lists do."""
+    return update_column_config_based_on_eval_config(
+        default_columns,
+        [
+            SimpleNamespace(
+                id=eval_id,
+                name=name,
+                eval_template=SimpleNamespace(
+                    id="template-1", choices=None, config={"output": output}
+                ),
+            )
+            for eval_id, name, output in evals
+        ],
+        skip_choices=True,
+        count_mode=True,
+    )
+
+
+def _export_traces(table, config):
+    request = _request({})
+    request.validated_query_data = {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "filters": [],
+        "attribute_keys": [],
+    }
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": table,
+                "config": config,
+                "metadata": {"has_more": False, "query_complete": True},
+            }
+        },
+    )
+    with (
+        patch("tracer.views.trace._project_queryset_for_request") as projects,
+        patch("tracer.views.trace._has_voice_conversation_roots", return_value=False),
+        patch.object(TraceView, "list_traces_of_session", return_value=page),
+    ):
+        projects.return_value.filter.return_value.first.return_value = SimpleNamespace(
+            name="Observe"
+        )
+        view = TraceView()
+        return view.get_trace_export_data.__wrapped__(view, request)
+
+
+def test_trace_export_heads_eval_columns_with_the_names_the_table_shows():
+    config = _eval_columns(
+        get_default_trace_config(),
+        (EVAL_ID, "clk_words", "Pass/Fail"),
+        (OTHER_EVAL_ID, "Tone", "score"),
+    )
+
+    response = _export_traces(
+        [{"trace_id": "trace-1", EVAL_ID: 88, OTHER_EVAL_ID: 0.5}], config
+    )
+
+    # Only the eval ids are replaced; the standard columns keep their keys.
+    assert _rows(response) == [
+        ["trace_id", "clk_words", "Avg. Tone"],
+        ["trace-1", "88", "0.5"],
+    ]
+
+
+def test_trace_export_keeps_the_id_beside_a_name_two_columns_share():
+    config = _eval_columns(
+        get_default_trace_config(),
+        (EVAL_ID, "status", "Pass/Fail"),
+        (OTHER_EVAL_ID, "Tone", "Pass/Fail"),
+        (LABEL_ID, "Tone", "Pass/Fail"),
+    )
+
+    response = _export_traces(
+        [{"status": "OK", EVAL_ID: 1, OTHER_EVAL_ID: 2, LABEL_ID: 3}], config
+    )
+
+    assert _rows(response) == [
+        [
+            "status",
+            f"status ({EVAL_ID})",
+            f"Tone ({OTHER_EVAL_ID})",
+            f"Tone ({LABEL_ID})",
+        ],
+        ["OK", "1", "2", "3"],
+    ]
+
+
+def test_span_export_heads_eval_columns_with_the_names_the_table_shows():
+    first = _span_page([{"span_id": "span-1"}], next_cursor="c1")
+    last = _span_page([{"span_id": "span-2", EVAL_ID: 88}])
+    for page in (first, last):
+        page.data["result"]["config"] = _eval_columns(
+            get_default_span_config(include_user_fields=True),
+            (EVAL_ID, "clk_words", "Pass/Fail"),
+        )
+
+    response, _listing = _export_spans([first, last])
+
+    assert _rows(response) == [
+        ["span_id", "clk_words"],
+        ["span-1", ""],
+        ["span-2", "88"],
+    ]
+
+
+def test_session_export_heads_label_columns_with_their_names():
+    # A project saved before labels had columns, plus the label the list adds.
+    config = [
+        {"id": "session_id", "name": "Session Id", "is_visible": True},
+        asdict(
+            FieldConfig(
+                id=LABEL_ID,
+                name="Helpful?",
+                group_by="Annotation Metrics",
+                is_visible=True,
+            )
+        ),
+    ]
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": [{"session_id": "session-1", LABEL_ID: None}],
+                "config": config,
+                "metadata": {"has_more": False, "query_complete": True},
+            }
+        },
+    )
+    with (
+        patch.object(TraceSessionView, "list_sessions", return_value=page),
+        patch("tracer.views.trace_session._project_queryset_for_request") as projects,
+    ):
+        projects.return_value.get.return_value = SimpleNamespace(name="Observe")
+        response = TraceSessionView().get_trace_session_export_data(
+            _request({"project_id": "00000000-0000-0000-0000-000000000001"})
+        )
+
+    assert _rows(response) == [["session_id", "Helpful?"], ["session-1", ""]]
 
 
 def test_voice_trace_export_preserves_legacy_schema_on_one_bounded_page():
@@ -1272,3 +1436,156 @@ def test_bounded_csv_marks_a_legacy_total_beyond_the_page():
     ]
     assert _rows(complete) == [["trace_id"], ["trace-1"]]
     assert _rows(bounded_contract) == [["trace_id"], ["trace-1"]]
+
+
+def test_bounded_csv_sanitizes_header_unsafe_filenames():
+    from tracer.utils.bounded_csv import (
+        bounded_page_csv_response,
+        sanitize_csv_filename,
+    )
+
+    assert sanitize_csv_filename("Observe_traces.csv") == "Observe_traces.csv"
+    assert sanitize_csv_filename("Prod\nUS_spans.csv") == "Prod_US_spans.csv"
+    assert sanitize_csv_filename('Prod "US"\\a/b;c.csv') == "Prod _US_a_b_c.csv"
+    assert sanitize_csv_filename("") == "export.csv"
+
+    response = bounded_page_csv_response(
+        rows=[{"trace_id": "trace-1"}],
+        metadata={"has_more": False, "query_complete": True},
+        filename='Prod\r\n"US"_traces.csv',
+    )
+    assert response.status_code == 200
+    assert (
+        response["Content-Disposition"] == 'attachment; filename="Prod_US__traces.csv"'
+    )
+
+
+def test_trace_export_query_accepts_bookmarked():
+    project_id = "00000000-0000-0000-0000-000000000001"
+
+    serializer = TraceExportQuerySerializer(
+        data={"project_id": project_id, "bookmarked": "true"}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["bookmarked"] is True
+
+    serializer = TraceExportQuerySerializer(data={"project_id": project_id})
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data.get("bookmarked") is None
+
+
+@pytest.mark.parametrize(
+    "serializer_class",
+    [TraceVoiceCallListQuerySerializer, TraceVoiceCallListTopicQuerySerializer],
+)
+def test_voice_call_queries_refuse_bookmarked(serializer_class):
+    serializer = serializer_class(
+        data={
+            "project_id": "00000000-0000-0000-0000-000000000001",
+            "bookmarked": "true",
+        }
+    )
+
+    assert not serializer.is_valid()
+    assert serializer.errors == {"bookmarked": ["Unknown field."]}
+
+
+def _export_traces_over_http(auth_client, project, rows, **params):
+    """GET the trace export over HTTP with ClickHouse replaced by a reader
+    that applies the builder's ``trace_id in`` predicate to ``rows``."""
+    analytics = pagination_tests.TestTracesOfSessionPagination()._routing_analytics(
+        trace_rows=rows
+    )
+    builder_filters: list[list[dict]] = []
+
+    def read_page(**kwargs):
+        filters = list(kwargs["builder"].filters)
+        builder_filters.append(filters)
+        wanted = next(
+            (
+                set(item["filter_config"]["filter_value"])
+                for item in filters
+                if item.get("column_id") == "trace_id"
+                and item["filter_config"]["filter_op"] == "in"
+            ),
+            None,
+        )
+        page_rows = [row for row in rows if wanted is None or row["trace_id"] in wanted]
+        return bookmark_tests._bounded_page(page_rows, total=len(page_rows))
+
+    with (
+        patch("tracer.views.trace._has_configured_voice_agent", return_value=False),
+        patch("tracer.views.trace._has_voice_conversation_roots", return_value=False),
+        patch("tracer.views.trace.V2AnalyticsQueryService", return_value=analytics),
+        patch("tracer.views.trace.CustomEvalConfig") as eval_configs,
+        patch("tracer.views.trace.get_annotation_labels_for_project", return_value=[]),
+        patch("tracer.views.trace._build_annotation_map_from_scores", return_value={}),
+        patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            side_effect=read_page,
+        ),
+    ):
+        eval_configs.objects.filter.return_value.select_related.return_value = []
+        response = auth_client.get(
+            TRACE_EXPORT_URL, {"project_id": str(project.id), **params}
+        )
+    return response, builder_filters
+
+
+def _exported_trace_ids(response):
+    header, *body = _rows(response)
+    column = header.index("trace_id")
+    return [row[column] for row in body if len(row) == len(header)]
+
+
+def _trace_id_filters(filters):
+    return [item for item in filters if item.get("column_id") == "trace_id"]
+
+
+@pytest.mark.django_db
+def test_bookmarked_trace_export_lists_only_bookmarked_traces(
+    auth_client, observe_project
+):
+    starred, plain = str(uuid.uuid4()), str(uuid.uuid4())
+    bookmark_tests._overlay(observe_project.id, starred)
+    rows = [
+        {"project_id": str(observe_project.id), "trace_id": trace_id}
+        for trace_id in (starred, plain)
+    ]
+
+    response, builder_filters = _export_traces_over_http(
+        auth_client, observe_project, rows, bookmarked="true"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    (trace_filter,) = _trace_id_filters(builder_filters[-1])
+    assert trace_filter["filter_config"]["filter_op"] == "in"
+    assert trace_filter["filter_config"]["filter_value"] == [starred]
+    assert _exported_trace_ids(response) == [starred]
+
+    response, builder_filters = _export_traces_over_http(
+        auth_client, observe_project, rows
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _trace_id_filters(builder_filters[-1]) == []
+    assert sorted(_exported_trace_ids(response)) == sorted([starred, plain])
+
+
+@pytest.mark.django_db
+def test_bookmarked_voice_export_is_refused_not_exported_unscoped(
+    auth_client, observe_project
+):
+    with (
+        patch("tracer.views.trace._has_configured_voice_agent", return_value=True),
+        patch.object(TraceView, "_list_voice_calls_clickhouse") as voice_list,
+    ):
+        response = auth_client.get(
+            TRACE_EXPORT_URL,
+            {"project_id": str(observe_project.id), "bookmarked": "true"},
+        )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert not response.get("Content-Type", "").startswith("text/csv")
+    assert "bookmarked" in response.content.decode()
+    voice_list.assert_not_called()

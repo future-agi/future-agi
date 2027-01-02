@@ -97,6 +97,16 @@ func InternalServiceListener(next http.Handler) http.Handler {
 	})
 }
 
+// IsInternalListener reports whether the request arrived on the dedicated
+// internal listener (InternalServiceListener).
+func IsInternalListener(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	internal, _ := ctx.Value(internalListenerContextKey{}).(bool)
+	return internal
+}
+
 // Observe authenticates outside RequestID so public ingress always returns 401
 // and even a request-header parsing refusal is audited. It precedes CORS too. Raw credentials are removed before any downstream reader sees
 // them; only the private in-process attempt crosses that boundary.
@@ -233,10 +243,11 @@ func (a *InternalServiceAuth) Authenticate(next http.Handler) http.Handler {
 			refuseInternalService(w, attempt, http.StatusUnauthorized, "internal_service_unauthorized")
 			return
 		}
-		// Only managed inference and the org-scoped eligibility handler accept
-		// this identity. This is an allowlist, not route registration.
+		// Only managed inference (chat, Messages, native Jev System One) and
+		// the org-scoped eligibility handler accept this identity. This is an
+		// allowlist, not route registration.
 		eligibilityOrg, eligibility := internalServiceEligibilityOrg(r.URL.Path)
-		if r.Method != http.MethodPost || (r.URL.Path != "/v1/chat/completions" && r.URL.Path != "/v1/messages" && !eligibility) {
+		if r.Method != http.MethodPost || (r.URL.Path != "/v1/chat/completions" && r.URL.Path != "/v1/messages" && r.URL.Path != "/v1/systemone" && !eligibility) {
 			refuseInternalService(w, attempt, http.StatusUnauthorized, "internal_service_unauthorized")
 			return
 		}
@@ -271,7 +282,7 @@ func (a *InternalServiceAuth) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), internalServicePrincipalKey{}, internalServicePrincipal{org: org, workspace: workspace})
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, auth.Identity{KeyID: "internal-service", OrgID: org})
+		ctx = withKeyIdentity(ctx, auth.Identity{KeyID: "internal-service", OrgID: org})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -450,10 +461,14 @@ func (w *internalServiceWriter) Write(data []byte) (int, error) {
 }
 
 func (w *internalServiceWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *internalServiceWriter) FlushError() error {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *internalServiceWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

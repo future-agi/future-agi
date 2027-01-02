@@ -1,4 +1,4 @@
-%% TH-8088 job state machine (Mermaid stateDiagram-v2)
+%% Video generation job state machine (Mermaid stateDiagram-v2)
 stateDiagram-v2
   [*] --> submitting_prepared: Lua accept (idem NX + reserve)
   submitting_prepared --> submitting_calling: worker claims lease, writes phase=calling

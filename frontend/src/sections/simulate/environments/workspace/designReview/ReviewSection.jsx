@@ -32,7 +32,7 @@ export default function ReviewSection({
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={16}
+          width={14}
           sx={{
             color: "text.tertiary",
             transition: "transform .15s ease",

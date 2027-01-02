@@ -121,7 +121,7 @@ export default function RunMetricChart({
               dataKey="value"
               position="top"
               formatter={(v) => fmtMetric(v, metric.format)}
-              style={{ fontSize: 12, fill: t.ink }}
+              style={{ fontSize: 11, fill: t.ink }}
             />
           </Bar>
         </BarChart>

@@ -166,7 +166,7 @@ const SharedVoiceView = ({ resourceData, voiceData }) => {
       }}
     >
       {/* Metadata row matching the authenticated voice drawer */}
-      <CallDetailsBar data={data} />
+      <CallDetailsBar data={data} readOnly />
 
       {/* Body: recording on top, transcript below */}
       <Box
@@ -193,7 +193,7 @@ const SharedVoiceView = ({ resourceData, voiceData }) => {
           >
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 color: "text.secondary",
                 textTransform: "none",

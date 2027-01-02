@@ -1,6 +1,10 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import pyotp
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
@@ -28,9 +32,13 @@ class TestLoginWithout2FA:
 class TestLoginWith2FA:
     def _setup_totp_for_user(self, user):
         """Helper: set up and confirm TOTP for a user, return secret."""
-        device, uri, secret = create_totp_device(user)
+        _device, _uri, secret = create_totp_device(user)
         totp = pyotp.TOTP(secret)
-        confirm_totp_device(user, totp.now())
+        setup_time = timezone.now() - timedelta(seconds=30)
+        with patch(
+            "accounts.services.totp_service.timezone.now", return_value=setup_time
+        ):
+            assert confirm_totp_device(user, totp.at(setup_time)) is True
         return secret
 
     def test_login_with_2fa_returns_challenge(self, user):
@@ -232,11 +240,12 @@ class TestLoginWith2FA:
 
 
 @pytest.mark.django_db
-def test_totp_completion_accepts_pending_invite_from_another_org(user):
-    """2FA completion must accept a pending invite, not only password login.
+def test_totp_completion_does_not_accept_pending_invite_from_another_org(user):
+    """2FA completion must leave pending invites for explicit acceptance.
 
-    A user with TOTP never reaches the password-login accept loop. The
-    session is issued by issue_tokens after /accounts/2fa/verify/totp/.
+    The session is issued by issue_tokens after /accounts/2fa/verify/totp/ with
+    accept_invites=False by default so the user explicitly accepts via the
+    invite-accept link.
     """
     from accounts.models.organization import Organization
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -302,9 +311,8 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
 
     membership.refresh_from_db()
     invite.refresh_from_db()
-    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-        user=user, workspace=other_ws
-    )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=user, workspace=other_ws, is_active=True
+    ).exists()
+    assert invite.status == InviteStatus.PENDING

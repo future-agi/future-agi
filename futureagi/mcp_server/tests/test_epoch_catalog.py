@@ -40,6 +40,7 @@ OPEN = [
     ("list_evidence_imports", "GET", IMPORTS),
     ("create_evidence_import", "POST", IMPORTS),
     ("get_evidence_import", "GET", IMPORT),
+    ("get_evidence_import_case", "GET", IMPORT + "cases/{case_id}/"),
     ("draft_evidence_import", "POST", IMPORT + "draft/"),
     ("add_evidence_import_cases", "POST", IMPORT + "add/"),
     ("discard_evidence_import", "DELETE", IMPORT),
@@ -169,8 +170,19 @@ def test_shipping_tools_leave_a_refused_candidate_to_a_person(registry, name):
     assert "only by a person, in Future AGI" in description
 
 
-def test_discarding_an_import_is_destructive(registry):
-    assert registry.get("discard_evidence_import").annotations["destructiveHint"]
+@pytest.mark.parametrize("name", ["discard_evidence_import", "stop_issue_epoch"])
+def test_deleting_an_import_s_drafts_is_destructive(registry, name):
+    assert registry.get(name).annotations["destructiveHint"]
+
+
+def test_debug_failures_descriptions_document_partial_rerun_not_requested(registry):
+    get_desc = registry.get("get_debug_failures").description
+    run_desc = registry.get("run_debug_failures").description
+
+    assert "not_requested" in get_desc
+    assert "run_debug_failures" in get_desc
+    assert "not_requested" in run_desc
+    assert "re-run" in get_desc and "re-run" in run_desc
 
 
 @pytest.mark.parametrize("entitlement", ["", 5])
@@ -201,8 +213,10 @@ def _deny(*_, **__):
 @pytest.mark.django_db
 @pytest.mark.parametrize("entitled", [True, False])
 def test_listing_hides_epoch_tools_without_the_entitlement(
-    mcp_connection, monkeypatch, entitled
+    mcp_connection, monkeypatch, settings, entitled
 ):
+    settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = True
+    settings.HARNESS_VERSIONING_ENABLED = True
     checked = []
 
     def check(feature, *, org_id=None, **_):
@@ -216,15 +230,47 @@ def test_listing_hides_epoch_tools_without_the_entitlement(
     assert OPEN_NAMES <= enabled
     assert (EPOCH_NAMES <= enabled) is entitled
     assert bool(EPOCH_NAMES & enabled) is entitled
-    # One check per listing, for the connection's organization.
-    assert checked == [("fix_my_agent", str(mcp_connection.organization_id))]
+    # One check per relevant feature per listing, for the connection's organization.
+    org_id = str(mcp_connection.organization_id)
+    assert ("fix_my_agent", org_id) in checked
+    assert len(checked) == len(set(checked))
+    assert all(checked_org == org_id for _, checked_org in checked)
+
+
+OUTSIDE_ATTEMPT_TOOLS = {
+    "get_epoch_coding_agent_brief",
+    "submit_epoch_attempt",
+    "get_epoch_attempt_verdict",
+}
 
 
 @pytest.mark.django_db
-def test_listing_follows_check_ee_feature_off_cloud(mcp_connection, monkeypatch):
+@pytest.mark.parametrize("on", [True, False])
+def test_listing_hides_outside_attempts_where_their_views_are_off(
+    mcp_connection, monkeypatch, settings, on
+):
+    settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = on
+    settings.HARNESS_VERSIONING_ENABLED = True
+    monkeypatch.setattr(
+        "mcp_server.usage_helpers.check_ee_feature", lambda *_, **__: None
+    )
+
+    enabled = get_enabled_tools(mcp_connection)
+
+    assert (OUTSIDE_ATTEMPT_TOOLS <= enabled) is on
+    assert bool(OUTSIDE_ATTEMPT_TOOLS & enabled) is on
+    assert EPOCH_NAMES - OUTSIDE_ATTEMPT_TOOLS <= enabled
+
+
+@pytest.mark.django_db
+def test_listing_follows_check_ee_feature_off_cloud(
+    mcp_connection, monkeypatch, settings
+):
     """The listing asks the real check_ee_feature, unstubbed, on its off-Cloud
     path: it shows the Epoch tools exactly when that check passes, as
     AgentFixRunViewSet serves their routes."""
+    settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED = True
+    settings.HARNESS_VERSIONING_ENABLED = True
     monkeypatch.setattr(ee_gating, "_try_capability_service", lambda *_, **__: False)
     monkeypatch.setattr(ee_gating, "is_oss", lambda: True)
     org_id = str(mcp_connection.organization_id)

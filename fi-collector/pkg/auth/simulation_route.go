@@ -17,6 +17,9 @@ const (
 	keyTypeIngest = "ingest"
 	// KeyTypeIngest is the type of a sandbox key.
 	KeyTypeIngest = keyTypeIngest
+	// KeyTypePlatformEmit is the type of the key the platform sends the calls
+	// it pulls from voice providers with. No customer holds one.
+	KeyTypePlatformEmit = "platform_emit"
 	// keyTypeCodingAgent is a coding agent's key: it makes only its fix loop's
 	// API calls and never sends traces.
 	keyTypeCodingAgent = "coding_agent"

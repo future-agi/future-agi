@@ -41,7 +41,7 @@ const baseSuiteOf = (suites = []) => {
 };
 
 /** One release as the drawer's cards, browser and panel read it; null without a suite. */
-export function readyEnvironmentFrom(release) {
+export function readyEnvironmentFrom(release, { versionNumber = null } = {}) {
   const suite = baseSuiteOf(release.suites);
   if (!suite) return null;
   const catalogue = release.catalogue || null;
@@ -86,6 +86,7 @@ export function readyEnvironmentFrom(release) {
     benchmarkRelease: benchmarkReleaseFromApi(release.benchmark_release),
     containerImage: normalizeContainerImage(release.container_image),
     popularity: 0,
+    ...(versionNumber != null ? { versionNumber } : {}),
     release,
   };
 }

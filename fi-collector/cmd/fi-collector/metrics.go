@@ -64,8 +64,13 @@ func writeAuthMetrics(w io.Writer, a auth.AuthSnapshot) {
 // writeMetrics renders the admin /metrics body. stats are the span writer's
 // counters and authStats the auth refusal counters, always written. usage is
 // nil when usage events are disabled: the enabled gauge is then 0 and no usage
-// series is written.
-func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time) {
+// series is written. snapshots carries the writer's synchronized queue and
+// timing observations when it is available.
+func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time, snapshots ...chwriter.WriterMetrics) {
+	var writerMetrics chwriter.WriterMetrics
+	if len(snapshots) > 0 {
+		writerMetrics = snapshots[0]
+	}
 	enabled := "0"
 	if usage != nil {
 		enabled = "1"
@@ -75,6 +80,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_start_time_seconds", "gauge",
 		"Start time of the collector process since the Unix epoch, in seconds.",
 		strconv.FormatInt(start.Unix(), 10))
+	writeMetric(w, "fi_collector_quota_checks_failed_open_total", "counter",
+		"Quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer, since the process started.",
+		strconv.FormatUint(auth.QuotaChecksFailedOpen(), 10))
 	writeMetric(w, "fi_collector_session_id_non_scalar_total", "counter",
 		"Span session.id values that were a list or a map and were read as no session since the process started.",
 		strconv.FormatUint(normalization.NonScalarSessionIDs(), 10))
@@ -93,6 +101,24 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_writer_rows_dead_lettered_total", "counter",
 		"Span rows written to the dead-letter file since the process started.",
 		strconv.FormatUint(stats.RowsDeadLettered, 10))
+	writeMetric(w, "fi_collector_writer_batches_inserted_total", "counter",
+		"Number of ClickHouse span batches whose insert completed successfully since the process started.",
+		strconv.FormatUint(stats.BatchesInserted, 10))
+	writeMetric(w, "fi_collector_writer_batches_retried_total", "counter",
+		"Number of ClickHouse span batch retry attempts since the process started.",
+		strconv.FormatUint(stats.BatchesRetried, 10))
+	writeMetric(w, "fi_collector_writer_batches_failed_total", "counter",
+		"Number of ClickHouse span batches that ended without a confirmed insert since the process started.",
+		strconv.FormatUint(stats.BatchesFailed, 10))
+	writeMetric(w, "fi_collector_writer_queue_depth", "gauge",
+		"Span rows accepted by the writer and waiting to begin a ClickHouse flush.",
+		strconv.FormatUint(writerMetrics.QueueDepth, 10))
+	writeMetric(w, "fi_collector_writer_last_batch_flush_duration_seconds", "gauge",
+		"Duration in seconds of the most recent ClickHouse span batch flush.",
+		strconv.FormatFloat(writerMetrics.LastBatchFlushDurationSeconds, 'f', -1, 64))
+	writeMetric(w, "fi_collector_writer_ingest_lag_seconds", "gauge",
+		"Age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty.",
+		strconv.FormatFloat(writerMetrics.IngestLagSeconds, 'f', -1, 64))
 	writeMetric(w, "fi_collector_writer_curated_rows_dead_lettered_total", "counter",
 		"Curated rows written to the curated dead-letter file since the process started.",
 		strconv.FormatUint(stats.CuratedRowsDeadLettered, 10))
@@ -108,7 +134,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_usage_events_dropped_total", "counter",
 		"Usage events dropped before reaching Redis since the process started.", strconv.FormatUint(s.Dropped, 10))
 	writeMetric(w, "fi_collector_usage_events_failed_total", "counter",
-		"Usage events whose Redis write failed since the process started.", strconv.FormatUint(s.Failed, 10))
+		"Usage events lost after a failed Redis write since the process started.", strconv.FormatUint(s.Failed, 10))
+	writeMetric(w, "fi_collector_usage_events_kept", "gauge",
+		"Usage events that Redis did not take, waiting to be sent again.", strconv.Itoa(s.Kept))
 	writeMetric(w, "fi_collector_usage_events_written_total", "counter",
 		"Usage events written to Redis since the process started.", strconv.FormatUint(s.Written, 10))
 	writeMetric(w, "fi_collector_usage_queue_depth", "gauge",
@@ -167,6 +195,32 @@ func writePIIProjectMetrics(w io.Writer, projects map[string]server.PIIScrubProj
 	counter("refusals", "Refusals attributed to an unresolved project setting.", func(p server.PIIScrubProjectStats) int64 { return p.Refusals })
 }
 
+func isBusyRejectionKey(key string) bool {
+	return strings.HasSuffix(key, "/503") || strings.HasSuffix(key, "/Unavailable")
+}
+
+func writeIngestMetrics(w io.Writer, ingest server.IngestStats) {
+	var busyTotal int64
+	for k, n := range ingest.Rejected {
+		if isBusyRejectionKey(k) {
+			busyTotal += n
+		}
+	}
+	writeMetric(w, "fi_collector_busy_refusals_total", "counter",
+		"OTLP requests refused as busy (HTTP 503 or gRPC Unavailable) since the process started.",
+		strconv.FormatInt(busyTotal, 10))
+	if len(ingest.Rejected) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(ingest.Rejected))
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	const name = "fi_collector_ingest_rejected_total"
+	_, _ = io.WriteString(w, "# HELP "+name+" Refused OTLP ingest requests by transport/reason/status since the process started.\n# TYPE "+name+" counter\n")
+	for _, k := range keys {
+		_, _ = io.WriteString(w, name+`{reason="`+escape.Replace(k)+`"} `+strconv.FormatInt(ingest.Rejected[k], 10)+"\n")
+	}
+}
+
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
 // the writer and usage counters even while /healthz reports the writer
 // unhealthy. A nil writer reports its counters as 0; a nil authStats reports
@@ -182,7 +236,11 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 			authSnap = authStats.AuthSnapshot()
 		}
 		var body bytes.Buffer
-		writeMetrics(&body, stats, authSnap, usage, processStart)
+		var writerMetrics chwriter.WriterMetrics
+		if writer != nil {
+			writerMetrics = writer.MetricsSnapshot()
+		}
+		writeMetrics(&body, stats, authSnap, usage, processStart, writerMetrics)
 		var totals server.PIIScrubStats
 		var projects map[string]server.PIIScrubProjectStats
 		if pii != nil {
@@ -190,6 +248,11 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 		}
 		writePIIMetrics(&body, totals)
 		writePIIProjectMetrics(&body, projects)
+		var ingest server.IngestStats
+		if ir, ok := pii.(ingestReporter); ok && ir != nil {
+			ingest = ir.IngestStats()
+		}
+		writeIngestMetrics(&body, ingest)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

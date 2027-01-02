@@ -76,7 +76,7 @@ const EvalPickerPreview = ({ evalData, onBack, onAddEval }) => {
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-            <Iconify icon="solar:arrow-left-linear" width={20} />
+            <Iconify icon="solar:arrow-left-linear" width={18} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600} noWrap>
             {name}
@@ -106,7 +106,7 @@ const EvalPickerPreview = ({ evalData, onBack, onAddEval }) => {
         </InfoRow>
 
         <InfoRow label="Output Type">
-          <Typography variant="body2" sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" sx={{ fontSize: "11px" }}>
             {OUTPUT_TYPE_LABELS[outputType] || outputType || "—"}
           </Typography>
         </InfoRow>
@@ -129,7 +129,7 @@ const EvalPickerPreview = ({ evalData, onBack, onAddEval }) => {
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {description}
             </Typography>
@@ -179,7 +179,7 @@ const EvalPickerPreview = ({ evalData, onBack, onAddEval }) => {
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontFamily: "monospace",
                   whiteSpace: "pre-wrap",
                   wordBreak: "break-word",
@@ -214,7 +214,7 @@ const EvalPickerPreview = ({ evalData, onBack, onAddEval }) => {
           variant="contained"
           size="small"
           onClick={() => onAddEval(evalData)}
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           sx={{ minWidth: 120 }}
         >
           Add Evaluation

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chronosphere-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Chronosphere Metrics MCP"
 description: "Remote MCP server for Chronosphere PromQL queries, telemetry control rules, and trace lookup."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.chronosphere.io/tooling/api-info"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.chronosphere.io/tooling/api-info"

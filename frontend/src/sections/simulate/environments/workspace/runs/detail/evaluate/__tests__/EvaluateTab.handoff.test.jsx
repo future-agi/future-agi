@@ -260,44 +260,23 @@ describe("EvaluateTab — calls handed over from the run's table", () => {
 });
 
 describe("EvaluateTab — the mode tabs over a saved result", () => {
-  // A saved result is open, so no mode tab is the one showing: each opens its
-  // composer.
-  it("Ask a question opens the ask composer from a saved result", async () => {
+  it("hides the tabs on a saved result, and New brings them back to pick a form", async () => {
     savedAsks = [SAVED];
     const user = userEvent.setup();
     renderTab();
     expect(screen.getByText("answers:a1")).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "Ask a question" }));
-
-    expect(screen.getByText("ask composer:-")).toBeInTheDocument();
-  });
-
-  it("Use an evaluation opens again after its composer is cancelled", async () => {
-    savedAsks = [SAVED];
-    const user = userEvent.setup();
-    renderTab();
+    await user.click(screen.getByRole("button", { name: "New" }));
     await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
+    expect(screen.getByText("evaluation composer")).toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "evaluation cancel" }));
     expect(screen.getByText("answers:a1")).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
 
+    await user.click(screen.getByRole("button", { name: "New" }));
     await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
-
-    expect(screen.getByText("evaluation composer")).toBeInTheDocument();
-  });
-
-  it("Use an evaluation opens again after it launched", async () => {
-    savedAsks = [SAVED, { id: "a3", question: "Scored" }];
-    const user = userEvent.setup();
-    renderTab();
-    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
-    await user.click(
-      screen.getByRole("button", { name: "evaluation launched" }),
-    );
-    expect(screen.getByText("answers:a3")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("tab", { name: "Use an evaluation" }));
-
     expect(screen.getByText("evaluation composer")).toBeInTheDocument();
   });
 });

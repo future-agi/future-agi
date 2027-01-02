@@ -1,3 +1,6 @@
+import errno
+import importlib.util
+import io
 import os
 import signal
 import subprocess
@@ -8,6 +11,7 @@ from pathlib import Path
 import pytest
 
 ENTRYPOINT = Path(__file__).resolve().parents[2] / "entrypoint.sh"
+HEALTHCHECK = Path(__file__).resolve().parents[2] / "docker" / "healthcheck.py"
 
 
 def _guard_source() -> str:
@@ -988,11 +992,993 @@ def test_entrypoint_temporal_worker_reload_false_bypasses_watchfiles(tmp_path):
     assert "CALL:watchfiles" not in single_q.stdout
 
 
-def test_entrypoint_temporal_worker_reload_defaults_to_watchfiles_in_dev(tmp_path):
+def test_entrypoint_temporal_worker_defaults_to_direct_exec_without_watchfiles(
+    tmp_path,
+):
     completed = _run_temporal_worker_branch(
         tmp_path, env_type="local", reload=None, all_queues="true"
     )
     assert completed.returncode == 0, completed.stderr
+    assert "CALL:temporal-worker --task-queue default --all-queues" in completed.stdout
+    assert "CALL:watchfiles" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("env_type", "reload", "all_queues"),
+    [
+        ("local", "true", "true"),
+        ("development", "1", "false"),
+    ],
+)
+def test_entrypoint_temporal_worker_reload_opt_in_runs_watchfiles_in_dev(
+    tmp_path, env_type, reload, all_queues
+):
+    completed = _run_temporal_worker_branch(
+        tmp_path, env_type=env_type, reload=reload, all_queues=all_queues
+    )
+    assert completed.returncode == 0, completed.stderr
     assert "CALL:watchfiles --filter python" in completed.stdout
-    assert "--all-queues" in completed.stdout
     assert "CALL:temporal-worker" not in completed.stdout
+    if all_queues == "true":
+        assert "--all-queues" in completed.stdout
+
+
+@pytest.mark.parametrize(
+    "env_type",
+    ["prod", "production", "staging", "PROD", "PRODUCTION", "STAGING"],
+)
+def test_entrypoint_temporal_worker_ignores_reload_in_production_envs(
+    tmp_path, env_type
+):
+    completed = _run_temporal_worker_branch(
+        tmp_path, env_type=env_type, reload="true", all_queues="true"
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "CALL:temporal-worker --task-queue default --all-queues" in completed.stdout
+    assert "CALL:watchfiles" not in completed.stdout
+
+
+def test_entrypoint_shell_syntax_valid():
+    completed = subprocess.run(
+        ["bash", "-n", str(ENTRYPOINT)],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize("env_type", ["prod", "production", "staging", "PRODUCTION"])
+def test_entrypoint_production_env_variants_run_production_backend_and_startup(
+    tmp_path, env_type
+):
+    backend_startup = subprocess.run(
+        ["bash"],
+        input=(
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=true\n"
+            "SERVICE_TYPE=backend\n"
+            f'ENV_TYPE="{env_type}"\n'
+            'wait_for_db() { echo "READ:wait_for_db"; }\n'
+            'collect_static() { echo "LOCAL:collect_static"; }\n'
+            'validate_django() { echo "READ:validate_django"; }\n'
+            f"{_startup_source()}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert backend_startup.returncode == 0, backend_startup.stderr
+    assert "READ:validate_django" in backend_startup.stdout
+
+    bootstrap_startup = subprocess.run(
+        ["bash"],
+        input=(
+            "FAST_STARTUP=false\n"
+            "NO_STARTUP_DB_MUTATIONS=false\n"
+            "SERVICE_TYPE=bootstrap\n"
+            f'ENV_TYPE="{env_type}"\n'
+            'wait_for_db() { echo "READ:wait_for_db"; }\n'
+            'python() { echo "CALL:python $*"; }\n'
+            f"{_startup_source()}\n"
+        ),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert bootstrap_startup.returncode == 0, bootstrap_startup.stderr
+    assert "--validate-deploy" in bootstrap_startup.stdout
+
+    granian_stub = tmp_path / "granian"
+    granian_stub.write_text('#!/bin/bash\necho "CALL:granian $*"\n')
+    granian_stub.chmod(0o755)
+    python_stub = tmp_path / "python"
+    python_stub.write_text('#!/bin/bash\necho "CALL:python $*"\n')
+    python_stub.chmod(0o755)
+
+    source = ENTRYPOINT.read_text()
+    defaults = source[
+        source.index("GRANIAN_RELOAD=") : source.index("DB_WAIT_TIMEOUT=")
+    ]
+    tail = source[source.index("should_register_temporal_schedules()") :]
+    script = tmp_path / "backend_env.sh"
+    script.write_text(
+        "set -e\n"
+        f'ENV_TYPE="{env_type}"\n'
+        'SERVICE_TYPE="backend"\n'
+        'NO_STARTUP_DB_MUTATIONS="true"\n'
+        'ENABLE_HTTP="true"\n'
+        'ENABLE_GRPC="true"\n'
+        'GRANIAN_WORKERS="2"\n'
+        'GRANIAN_THREADS="2"\n'
+        f"{defaults}\n"
+        f"{tail}\n"
+        "wait\n"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env.pop("GRANIAN_RELOAD", None)
+    backend_run = subprocess.run(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert backend_run.returncode == 0, backend_run.stderr
+    assert "CALL:granian " in backend_run.stdout
+    assert "--reload" not in backend_run.stdout
+    assert "CALL:python manage.py grpcrunaioserver" in backend_run.stdout
+    assert "grpcrunaioserver --dev" not in backend_run.stdout
+
+
+def test_entrypoint_local_backend_keeps_dev_reload_and_grpc_dev(tmp_path):
+    granian_stub = tmp_path / "granian"
+    granian_stub.write_text('#!/bin/bash\necho "CALL:granian $*"\n')
+    granian_stub.chmod(0o755)
+    python_stub = tmp_path / "python"
+    python_stub.write_text('#!/bin/bash\necho "CALL:python $*"\n')
+    python_stub.chmod(0o755)
+
+    source = ENTRYPOINT.read_text()
+    defaults = source[
+        source.index("GRANIAN_RELOAD=") : source.index("DB_WAIT_TIMEOUT=")
+    ]
+    tail = source[source.index("should_register_temporal_schedules()") :]
+    script = tmp_path / "backend_local.sh"
+    script.write_text(
+        "set -e\n"
+        'ENV_TYPE="local"\n'
+        'SERVICE_TYPE="backend"\n'
+        'NO_STARTUP_DB_MUTATIONS="true"\n'
+        'ENABLE_HTTP="true"\n'
+        'ENABLE_GRPC="true"\n'
+        'GRANIAN_WORKERS="1"\n'
+        'GRANIAN_THREADS="1"\n'
+        f"{defaults}\n"
+        f"{tail}\n"
+        "wait\n"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    env.pop("GRANIAN_RELOAD", None)
+    backend_run = subprocess.run(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert backend_run.returncode == 0, backend_run.stderr
+    assert "--reload" in backend_run.stdout
+    assert "CALL:python manage.py grpcrunaioserver --dev" in backend_run.stdout
+
+
+def _load_healthcheck():
+    spec = importlib.util.spec_from_file_location("futureagi_healthcheck", HEALTHCHECK)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_fake_proc(
+    proc_root: Path,
+    pid: str,
+    argv: list[bytes],
+    state: str = "S",
+    ppid: str = "1",
+    starttime: int = 100,
+) -> None:
+    proc_dir = proc_root / pid
+    proc_dir.mkdir(parents=True, exist_ok=True)
+    (proc_dir / "cmdline").write_bytes(b"\0".join(argv) + b"\0")
+    (proc_dir / "stat").write_text(
+        f"{pid} (python) {state} {ppid} 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 "
+        f"{starttime}\n"
+    )
+
+
+def test_healthcheck_watchfiles_pid1_requires_live_temporal_worker_child(
+    tmp_path, monkeypatch, capsys
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker --task-queue default --all-queues",
+            b"./tfc",
+        ],
+        ppid="0",
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Child missing after crash / OOM kill -> unhealthy.
+    assert healthcheck.main([]) == 1
+    err = capsys.readouterr().err
+    assert "temporal worker process is not running under watchfiles" in err
+
+    # Zombie child -> still unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "42",
+        [b"python", b"manage.py", b"start_temporal_worker", b"--all-queues"],
+        state="Z",
+        ppid="1",
+    )
+    assert healthcheck.main([]) == 1
+
+    # Live child -> healthy.
+    _write_fake_proc(
+        proc_root,
+        "42",
+        [b"python", b"manage.py", b"start_temporal_worker", b"--all-queues"],
+        state="S",
+        ppid="1",
+    )
+    assert healthcheck.main([]) == 0
+
+
+def test_healthcheck_watchfiles_under_init_requires_descendant_temporal_worker(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root, "1", [b"/sbin/docker-init", b"--", b"/app/entrypoint.sh"], ppid="0"
+    )
+    _write_fake_proc(
+        proc_root,
+        "7",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker --task-queue default",
+            b"./tfc",
+        ],
+        ppid="1",
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Missing worker -> unhealthy.
+    assert healthcheck.main([]) == 1
+
+    # Unrelated worker whose PPID chain does not descend from PID 7 -> rejected.
+    _write_fake_proc(
+        proc_root,
+        "99",
+        [
+            b"python",
+            b"manage.py",
+            b"start_temporal_worker",
+            b"--task-queue",
+            b"default",
+        ],
+        state="S",
+        ppid="1",
+    )
+    assert healthcheck.main([]) == 1
+
+    # Direct child of watchfiles PID 7 -> healthy.
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [
+            b"python",
+            b"manage.py",
+            b"start_temporal_worker",
+            b"--task-queue",
+            b"default",
+        ],
+        state="S",
+        ppid="7",
+    )
+    assert healthcheck.main([]) == 0
+
+    # Shell-wrapped grandchild under watchfiles PID 7 -> healthy while shell lives.
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [b"/bin/sh", b"-c", b"python manage.py start_temporal_worker"],
+        state="S",
+        ppid="7",
+    )
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [
+            b"python",
+            b"manage.py",
+            b"start_temporal_worker",
+            b"--task-queue",
+            b"default",
+        ],
+        state="S",
+        ppid="12",
+    )
+    assert healthcheck.main([]) == 0
+
+    # Zombie intermediate shell breaks live ancestry -> unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [b"/bin/sh", b"-c", b"python manage.py start_temporal_worker"],
+        state="Z",
+        ppid="7",
+    )
+    assert healthcheck.main([]) == 1
+
+
+def test_healthcheck_temporal_worker_fails_closed_on_procfs_errors(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Missing PROC_ROOT -> unhealthy (fail closed).
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(tmp_path / "missing-proc"))
+    assert healthcheck.main([]) == 1
+
+    # Existing PROC_ROOT without readable /proc/1/cmdline -> unhealthy.
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    assert healthcheck.main([]) == 1
+
+    # Unreadable /proc listing -> unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [b"python3", b"./bin/temporal-worker", b"--task-queue", b"default"],
+        ppid="0",
+    )
+
+    def _raise_listdir(_path):
+        raise PermissionError("procfs denied")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(healthcheck.os, "listdir", _raise_listdir)
+        assert healthcheck.main([]) == 1
+
+    # Unreadable or malformed worker stat under watchfiles -> unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker",
+        ],
+        ppid="0",
+    )
+    _write_fake_proc(
+        proc_root,
+        "42",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="1",
+    )
+    # Malformed stat (missing ')', truncated < 20 fields, nonnumeric starttime,
+    # invalid state token, or dead state 'x') -> fail closed.
+    for bad_stat in (
+        "42 python S bad-ppid\n",
+        "42 (python) S 1 1 1 0 -1 0\n",
+        "42 (python) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 abc\n",
+        "42 (python) ? 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 120\n",
+        "42 (python) Q 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 120\n",
+        "42 (python) BOGUS 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 120\n",
+        "42 (python) x 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 120\n",
+    ):
+        (proc_root / "42" / "stat").write_text(bad_stat)
+        assert healthcheck.main([]) == 1
+
+    # Unreadable worker stat (PermissionError) -> fail closed.
+    _write_fake_proc(
+        proc_root,
+        "42",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=120,
+    )
+    real_open = open
+    worker_stat = str(proc_root / "42" / "stat")
+
+    def _deny_worker_stat(path, *args, **kwargs):
+        if str(path) == worker_stat:
+            raise PermissionError(errno.EACCES, "stat unreadable")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _deny_worker_stat)
+        assert healthcheck.main([]) == 1
+
+    # Unreadable unrelated PID cmdline (EACCES) fails closed even when a valid
+    # worker exists; a vanished transient PID (ENOENT/ESRCH) still passes.
+    _write_fake_proc(
+        proc_root,
+        "55",
+        [b"python", b"-c", b"pass"],
+        state="S",
+        ppid="1",
+        starttime=125,
+    )
+    unrelated_cmdline = str(proc_root / "55" / "cmdline")
+
+    def _deny_unrelated_cmdline(path, *args, **kwargs):
+        if str(path) == unrelated_cmdline:
+            raise PermissionError(errno.EACCES, "cmdline denied")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _deny_unrelated_cmdline)
+        assert healthcheck.main([]) == 1
+
+    def _vanish_unrelated_cmdline(path, *args, **kwargs):
+        if str(path) == unrelated_cmdline:
+            raise FileNotFoundError(errno.ENOENT, "process exited")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _vanish_unrelated_cmdline)
+        assert healthcheck.main([]) == 0
+
+    def _esrch_unrelated_cmdline(path, *args, **kwargs):
+        if str(path) == unrelated_cmdline:
+            raise ProcessLookupError(errno.ESRCH, "no such process")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _esrch_unrelated_cmdline)
+        assert healthcheck.main([]) == 0
+
+    # Unreadable worker stat on a second worker fails closed even when PID 42
+    # is valid, and malformed readable stat fails closed too.
+    _write_fake_proc(
+        proc_root,
+        "43",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=130,
+    )
+    second_worker_stat = str(proc_root / "43" / "stat")
+
+    def _deny_second_worker_stat(path, *args, **kwargs):
+        if str(path) == second_worker_stat:
+            raise PermissionError(errno.EACCES, "second stat denied")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _deny_second_worker_stat)
+        assert healthcheck.main([]) == 1
+
+    (proc_root / "43" / "stat").write_text("43 malformed\n")
+    assert healthcheck.main([]) == 1
+
+    # Unreadable supervisor stat under init -> fail closed.
+    (proc_root / "43" / "stat").unlink()
+    (proc_root / "43" / "cmdline").unlink()
+    (proc_root / "43").rmdir()
+    _write_fake_proc(
+        proc_root, "1", [b"/sbin/docker-init", b"--", b"/app/entrypoint.sh"], ppid="0"
+    )
+    _write_fake_proc(
+        proc_root,
+        "7",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker",
+        ],
+        ppid="1",
+    )
+    supervisor_stat = str(proc_root / "7" / "stat")
+
+    def _deny_supervisor_stat(path, *args, **kwargs):
+        if str(path) == supervisor_stat:
+            raise PermissionError(errno.EACCES, "supervisor stat unreadable")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _deny_supervisor_stat)
+        assert healthcheck.main([]) == 1
+
+
+def test_healthcheck_rejects_supervisor_pid_reuse_between_discovery_and_ancestry(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [b"/sbin/docker-init", b"--", b"/app/entrypoint.sh"],
+        ppid="0",
+        starttime=10,
+    )
+    _write_fake_proc(
+        proc_root,
+        "7",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker",
+        ],
+        ppid="1",
+        starttime=100,
+    )
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="7",
+        starttime=120,
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Baseline valid tree passes.
+    assert healthcheck.main([]) == 0
+
+    # Child predating supervisor starttime is rejected.
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="7",
+        starttime=90,
+    )
+    assert healthcheck.main([]) == 1
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="7",
+        starttime=120,
+    )
+
+    real_open = open
+    sup_cmdline = str(proc_root / "7" / "cmdline")
+    sup_stat = str(proc_root / "7" / "stat")
+
+    # Case 1: PID 7 cmdline changes to another process before ancestry recheck.
+    cmdline_reads = 0
+
+    def _swap_sup_cmdline(path, *args, **kwargs):
+        nonlocal cmdline_reads
+        if str(path) == sup_cmdline:
+            cmdline_reads += 1
+            if cmdline_reads >= 2:
+                return io.BytesIO(b"/bin/sleep\x0060\x00")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _swap_sup_cmdline)
+        assert healthcheck.main([]) == 1
+
+    # Case 2: PID 7 is reused by a newer watchfiles instance (changed starttime).
+    stat_reads = 0
+    reused_stat = "7 (python) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250\n"
+
+    def _swap_sup_stat(path, *args, **kwargs):
+        nonlocal stat_reads
+        if str(path) == sup_stat:
+            stat_reads += 1
+            if stat_reads >= 2:
+                return io.StringIO(reused_stat)
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _swap_sup_stat)
+        assert healthcheck.main([]) == 1
+
+
+def test_healthcheck_rejects_worker_pid_reuse_before_revalidation(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker",
+        ],
+        ppid="0",
+        starttime=100,
+    )
+    _write_fake_proc(
+        proc_root,
+        "42",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=120,
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    assert healthcheck.main([]) == 0
+
+    real_open = open
+    worker_cmdline = str(proc_root / "42" / "cmdline")
+    worker_stat = str(proc_root / "42" / "stat")
+
+    # Case 1: worker PID 42 is reused by an unrelated child of PID 1 right
+    # before post-ancestry worker revalidation (3rd cmdline read).
+    cmdline_reads = 0
+
+    def _swap_worker_cmdline(path, *args, **kwargs):
+        nonlocal cmdline_reads
+        if str(path) == worker_cmdline:
+            cmdline_reads += 1
+            if cmdline_reads >= 3:
+                return io.BytesIO(b"/bin/sleep\x0060\x00")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _swap_worker_cmdline)
+        assert healthcheck.main([]) == 1
+    assert cmdline_reads == 3
+
+    # Case 2: worker PID 42 is reused by a newer worker instance (different
+    # starttime) right before post-ancestry revalidation (3rd stat read).
+    stat_reads = 0
+    reused_worker_stat = "42 (python) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 260\n"
+
+    def _swap_worker_stat(path, *args, **kwargs):
+        nonlocal stat_reads
+        if str(path) == worker_stat:
+            stat_reads += 1
+            if stat_reads >= 3:
+                return io.StringIO(reused_worker_stat)
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _swap_worker_stat)
+        assert healthcheck.main([]) == 1
+    assert stat_reads == 3
+
+
+def test_healthcheck_shell_wrapper_alone_or_with_zombie_worker_is_unhealthy(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [
+            b"/usr/local/bin/python",
+            b"/usr/local/bin/watchfiles",
+            b"--filter",
+            b"python",
+            b"python manage.py start_temporal_worker --task-queue default",
+            b"./tfc",
+        ],
+        ppid="0",
+        starttime=100,
+    )
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [b"/bin/sh", b"-c", b"python manage.py start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=110,
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Live shell wrapper alone with no Python worker child -> unhealthy.
+    assert healthcheck.main([]) == 1
+
+    # Shell wrapper with extra exact argv tokens or python -c -> still unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [
+            b"/bin/bash",
+            b"-c",
+            b"sleep 60",
+            b"python",
+            b"manage.py",
+            b"start_temporal_worker",
+        ],
+        state="S",
+        ppid="1",
+        starttime=110,
+    )
+    assert healthcheck.main([]) == 1
+
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [
+            b"python",
+            b"-c",
+            b"import time; time.sleep(60)",
+            b"manage.py",
+            b"start_temporal_worker",
+        ],
+        state="S",
+        ppid="1",
+        starttime=110,
+    )
+    assert healthcheck.main([]) == 1
+
+    # Restore shell wrapper and add zombie Python worker child -> unhealthy.
+    _write_fake_proc(
+        proc_root,
+        "12",
+        [b"/bin/sh", b"-c", b"python manage.py start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=110,
+    )
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [
+            b"python",
+            b"manage.py",
+            b"start_temporal_worker",
+            b"--task-queue",
+            b"default",
+        ],
+        state="Z",
+        ppid="12",
+        starttime=120,
+    )
+    assert healthcheck.main([]) == 1
+
+    # Replacing zombie child with a live Python worker under /bin/sh -> healthy.
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [
+            b"/usr/local/bin/python3",
+            b"-u",
+            b"-Wonce",
+            b"/app/manage.py",
+            b"start_temporal_worker",
+            b"--task-queue",
+            b"default",
+        ],
+        state="S",
+        ppid="12",
+        starttime=120,
+    )
+    assert healthcheck.main([]) == 0
+
+    # Direct helper checks for valid Python launchers vs rejected wrappers.
+    env_argv = [
+        b"/usr/bin/env",
+        b"PYTHONUNBUFFERED=1",
+        b"python3",
+        b"manage.py",
+        b"start_temporal_worker",
+    ]
+    assert healthcheck._is_temporal_worker_process(env_argv)
+    assert healthcheck._is_temporal_worker_process(
+        [b"python", b"-m", b"django", b"start_temporal_worker"]
+    )
+    assert not healthcheck._is_temporal_worker_process(
+        [b"/usr/bin/env", b"sh", b"-c", b"python manage.py start_temporal_worker"]
+    )
+    assert not healthcheck._is_temporal_worker_process(
+        [b"python", b"manage.py", b"shell", b"-c", b"start_temporal_worker"]
+    )
+    assert not healthcheck._is_temporal_worker_process(
+        [b"python", b"-m", b"http.server", b"start_temporal_worker"]
+    )
+
+    # Worker PID reused by a shell wrapper before revalidation -> unhealthy.
+    real_open = open
+    worker_cmdline = str(proc_root / "19" / "cmdline")
+    cmdline_reads = 0
+
+    def _swap_to_shell(path, *args, **kwargs):
+        nonlocal cmdline_reads
+        if str(path) == worker_cmdline:
+            cmdline_reads += 1
+            if cmdline_reads >= 3:
+                return io.BytesIO(
+                    b"/bin/sh\x00-c\x00python manage.py start_temporal_worker\x00"
+                )
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _swap_to_shell)
+        assert healthcheck.main([]) == 1
+    assert cmdline_reads == 3
+
+
+def test_healthcheck_dead_non_pid1_watchfiles_supervisor_fails_closed(
+    tmp_path, monkeypatch
+):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [b"/sbin/docker-init", b"--", b"/app/entrypoint.sh"],
+        ppid="0",
+        starttime=10,
+    )
+    watchfiles_argv = [
+        b"/usr/local/bin/python",
+        b"/usr/local/bin/watchfiles",
+        b"--filter",
+        b"python",
+        b"python manage.py start_temporal_worker",
+        b"./tfc",
+    ]
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    # Dead non-PID-1 watchfiles supervisor (Z, X, or x) must fail closed rather
+    # than leaving supervisors empty and reporting healthy.
+    for dead_state in ("Z", "X", "x"):
+        _write_fake_proc(
+            proc_root,
+            "7",
+            watchfiles_argv,
+            state=dead_state,
+            ppid="1",
+            starttime=100,
+        )
+        assert healthcheck.main([]) == 1
+
+    # Even with an unrelated live worker under init, a dead watchfiles
+    # supervisor still fails closed.
+    _write_fake_proc(
+        proc_root,
+        "99",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="1",
+        starttime=115,
+    )
+    assert healthcheck.main([]) == 1
+
+    # Vanished non-PID-1 watchfiles supervisor stat (ENOENT) also fails closed.
+    _write_fake_proc(
+        proc_root, "7", watchfiles_argv, state="S", ppid="1", starttime=100
+    )
+    real_open = open
+    sup_stat = str(proc_root / "7" / "stat")
+
+    def _vanish_sup_stat(path, *args, **kwargs):
+        if str(path) == sup_stat:
+            raise FileNotFoundError(errno.ENOENT, "supervisor exited")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr("builtins.open", _vanish_sup_stat)
+        assert healthcheck.main([]) == 1
+
+    # Live non-PID-1 watchfiles supervisor with live descendant worker -> healthy.
+    _write_fake_proc(
+        proc_root,
+        "19",
+        [b"python", b"manage.py", b"start_temporal_worker"],
+        state="S",
+        ppid="7",
+        starttime=120,
+    )
+    assert healthcheck.main([]) == 0
+
+
+def test_healthcheck_direct_temporal_worker_pid1_is_healthy(tmp_path, monkeypatch):
+    healthcheck = _load_healthcheck()
+    proc_root = tmp_path / "proc"
+    _write_fake_proc(
+        proc_root,
+        "1",
+        [b"python3", b"./bin/temporal-worker", b"--task-queue", b"default"],
+        ppid="0",
+    )
+    monkeypatch.setattr(healthcheck, "PROC_ROOT", str(proc_root))
+    monkeypatch.setenv("SERVICE_TYPE", "temporal-worker")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+
+    assert healthcheck.main([]) == 0
+
+
+def test_entrypoint_run_migrations_uses_default_direct_when_pg_direct_host_is_set():
+    source = ENTRYPOINT.read_text()
+    start = source.index("run_migrations() {")
+    end = source.index("\n}\n", start) + 3
+    func_source = source[start:end]
+
+    def _run(pg_direct_host: str | None) -> list[str]:
+        env = os.environ.copy()
+        if pg_direct_host is None:
+            env.pop("PG_DIRECT_HOST", None)
+        else:
+            env["PG_DIRECT_HOST"] = pg_direct_host
+        completed = subprocess.run(
+            ["bash"],
+            input=(
+                "set -e\n"
+                "SERVICE_TYPE=bootstrap\n"
+                'python() { echo "CALL:python $*"; }\n'
+                f"{func_source}\n"
+                "run_migrations\n"
+            ),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
+        return [
+            line for line in completed.stdout.splitlines() if line.startswith("CALL:")
+        ]
+
+    assert _run(None) == [
+        "CALL:python manage.py migrate --noinput",
+        "CALL:python manage.py waitlist_reconcile",
+    ]
+    assert _run("pg-direct.internal") == [
+        "CALL:python manage.py migrate --noinput --database=default_direct",
+        "CALL:python manage.py waitlist_reconcile",
+    ]

@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import EvalTypesSkeleton from "src/sections/develop-detail/Common/EvaluationType/EvalTypesSkeleton";
 import EvaluationTypeCard from "src/sections/develop-detail/Common/EvaluationTypeCard";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import { matchesEvalSearch, normalizeEvalSearchText } from "../utils/search";
 
 const categories = [
   { label: "Conversation", value: "CONVERSATION" },
@@ -40,7 +41,7 @@ const CustomEvalDrawer = ({ onClose, onOptionClick }) => {
         {
           params: {
             eval_type: "preset",
-            search_text: searchText || "",
+            search_text: normalizeEvalSearchText(searchText) || "",
           },
         },
       ),
@@ -50,28 +51,19 @@ const CustomEvalDrawer = ({ onClose, onOptionClick }) => {
   const filteredEvalList = useMemo(() => {
     if (!evalList) return [];
     if (selectedCategory === "all") {
-      return evalList.filter(
-        (each) =>
-          !searchText ||
-          each.name.toLowerCase().includes(searchText.toLowerCase()),
-      );
+      return evalList.filter((each) => matchesEvalSearch(each.name, searchText));
     }
     return evalList.filter(
       (each) =>
         each.eval_template_tags.includes(selectedCategory) &&
-        (!searchText ||
-          each.name.toLowerCase().includes(searchText.toLowerCase())),
+        matchesEvalSearch(each.name, searchText),
     );
   }, [selectedCategory, evalList, searchText]);
 
   const categoryCount = useMemo(() => {
     if (!evalList) return {};
     return evalList
-      .filter(
-        (each) =>
-          !searchText ||
-          each.name.toLowerCase().includes(searchText.toLowerCase()),
-      )
+      .filter((each) => matchesEvalSearch(each.name, searchText))
       .reduce(
         (acc, each) => {
           acc["all"] = (acc["all"] || 0) + 1;
@@ -116,7 +108,7 @@ const CustomEvalDrawer = ({ onClose, onOptionClick }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize={"12px"} color="text.disabled">
+          <Typography fontWeight={600} fontSize={"11px"} color="text.disabled">
             Create from a custom eval
           </Typography>
           <Iconify

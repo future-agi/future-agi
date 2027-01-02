@@ -21,7 +21,14 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey, AgentccEmailAlert, AgentccRequestLog
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
-from agentcc.services import auth_bridge
+from agentcc.services import auth_bridge, gateway_client
+from agentcc.services.gateway_admin import base as gateway_admin_base
+from agentcc.services.gateway_admin import credits as gateway_credits
+from agentcc.services.gateway_admin import mcp as gateway_mcp
+from agentcc.services.gateway_admin import mcp_credentials as gateway_mcp_credentials
+from agentcc.services.gateway_admin import mcp_probe as gateway_mcp_probe
+from agentcc.services.gateway_admin import mcp_revisions as gateway_mcp_revisions
+from agentcc.services.gateway_admin import stored_content as gateway_stored_content
 from agentcc.services.gateway_client import (
     GatewayClient,
     GatewayClientError,
@@ -299,6 +306,70 @@ class TestGatewayClient:
         mock_client_instance.request.assert_not_called()
 
     @patch("agentcc.services.gateway_client.httpx.Client")
+    def test_customer_gateway_key_payload_omits_key_type_while_internal_keeps_it(
+        self, mock_client_cls
+    ):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"received":2,"loaded":2}'
+        mock_resp.json.return_value = {"received": 2, "loaded": 2}
+        mock_client_instance = MagicMock()
+        mock_client_instance.__enter__ = MagicMock(return_value=mock_client_instance)
+        mock_client_instance.__exit__ = MagicMock(return_value=False)
+        mock_client_instance.request.return_value = mock_resp
+        mock_client_cls.return_value = mock_client_instance
+
+        customer_row = auth_bridge.BulkKeyRow(
+            id="row-1",
+            gateway_key_id="gw-customer-1",
+            name="customer-key",
+            owner="owner@example.com",
+            key_hash="a" * 64,
+            key_prefix="sk-agentcc-a...",
+            allowed_models=["gpt-4o"],
+            allowed_providers=["openai"],
+            metadata={},
+            metadata_enforcement="off",
+            created_at=None,
+            expires_at=None,
+            organization_id="org-1",
+            workspace_id="ws-1",
+            user_id="user-1",
+            previous_key_hash="",
+            previous_key_expires_at=None,
+            is_platform_key=False,
+        )
+        customer_payload = auth_bridge.gateway_key_payload(customer_row)
+        assert "key_type" not in customer_payload
+
+        internal_payload = {
+            "id": "harness_authoring_1",
+            "name": "Hosted authoring",
+            "owner": "harness",
+            "key_hash": "b" * 64,
+            "key_type": "internal",
+            "key_prefix": "",
+            "providers": [],
+            "models": ["gemini-2.5-flash"],
+            "metadata": {"access_groups": "internal"},
+            "metadata_enforcement": "off",
+            "expires_at": (timezone.now() + timedelta(hours=1)).isoformat(),
+        }
+
+        client = GatewayClient("http://localhost:8080", "token")
+        assert client.import_keys([customer_payload, internal_payload]) == {
+            "received": 2,
+            "loaded": 2,
+        }
+
+        sent_keys = mock_client_instance.request.call_args.kwargs["json"]["keys"]
+        assert len(sent_keys) == 2
+        assert sent_keys[0]["id"] == "gw-customer-1"
+        assert "key_type" not in sent_keys[0]
+        assert sent_keys[1]["id"] == "harness_authoring_1"
+        assert sent_keys[1]["key_type"] == "internal"
+
+    @patch("agentcc.services.gateway_client.httpx.Client")
     def test_update_key_stringifies_metadata_for_gateway(self, mock_client_cls):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -350,6 +421,127 @@ class TestGatewayClient:
         assert sent == [authorization]
 
 
+GATEWAY_ADDRESS = "http://agentcc-gateway:8080"
+ADMIN_ADDRESS = "http://agentcc-gateway:8081"
+
+
+@pytest.fixture
+def gateway_addresses(monkeypatch):
+    """Set the gateway addresses as an install does: ``set_addresses(admin_url)``."""
+
+    def set_addresses(admin_url):
+        monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", GATEWAY_ADDRESS)
+        monkeypatch.setattr(
+            gateway_client, "AGENTCC_GATEWAY_INTERNAL_URL", GATEWAY_ADDRESS
+        )
+        monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_TOKEN", "test_only")
+        monkeypatch.setattr(gateway_client, "AGENTCC_ADMIN_URL", admin_url)
+        if admin_url:
+            monkeypatch.setenv("AGENTCC_ADMIN_URL", admin_url)
+        else:
+            monkeypatch.delenv("AGENTCC_ADMIN_URL", raising=False)
+
+    return set_addresses
+
+
+# One call per client that builds its own gateway connection, the reply it
+# accepts, and the request it must send.
+ADMIN_CLIENT_CALLS = [
+    pytest.param(
+        lambda: gateway_mcp.get_status("org-1"),
+        {"servers": []},
+        ("GET", "/-/mcp/status"),
+        id="mcp",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_revisions.list_revisions("org-1"),
+        {"revisions": []},
+        ("GET", "/-/mcp/revisions"),
+        id="mcp-revisions",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_credentials.purge("org-1", "server-1"),
+        {},
+        ("POST", "/-/mcp/credentials/purge"),
+        id="mcp-credentials",
+    ),
+    pytest.param(
+        lambda: gateway_mcp_probe.probe("org-1", "https://mcp.example.com"),
+        {"ok": True, "latency_ms": 1},
+        ("POST", "/-/mcp/probe"),
+        id="mcp-probe",
+    ),
+    pytest.param(
+        lambda: gateway_credits.get_credits("org-1"),
+        {},
+        ("GET", "/-/orgs/org-1/credits"),
+        id="credits",
+    ),
+    pytest.param(
+        lambda: gateway_stored_content.remove("org-1"),
+        {"org_id": "org-1", "files": 0, "responses": 0, "damaged_left": 0},
+        ("DELETE", "/-/orgs/org-1/stored-content"),
+        id="stored-content",
+    ),
+    pytest.param(
+        lambda: gateway_stored_content.resume("org-1"),
+        {"org_id": "org-1"},
+        ("POST", "/-/orgs/org-1/stored-content/resume"),
+        id="stored-content-resume",
+    ),
+    pytest.param(
+        lambda: get_gateway_client().account_pools_request("GET", "/-/account-pools"),
+        {"accounts": []},
+        ("GET", "/-/account-pools"),
+        id="account-pools",
+    ),
+]
+
+
+class TestAdminAddress:
+    """Every client sends admin routes to the admin address when one is set."""
+
+    @pytest.mark.parametrize(
+        ("admin_url", "expected_address"),
+        [(ADMIN_ADDRESS, ADMIN_ADDRESS), ("", GATEWAY_ADDRESS)],
+        ids=["admin-address", "no-admin-address"],
+    )
+    @pytest.mark.parametrize(("call", "reply", "expected"), ADMIN_CLIENT_CALLS)
+    def test_admin_routes_use_the_admin_address(
+        self, gateway_addresses, call, reply, expected, admin_url, expected_address
+    ):
+        gateway_addresses(admin_url)
+
+        with patch(
+            "httpx.Client.request", return_value=httpx.Response(200, json=reply)
+        ) as sent:
+            call()
+
+        method, path = expected
+        assert [request.args for request in sent.call_args_list] == [
+            (method, f"{expected_address}{path}")
+        ]
+
+    @pytest.mark.parametrize(
+        "client_class",
+        [gateway_admin_base.GatewayAdminClient, gateway_credits.GatewayAdminClient],
+        ids=["shared", "credits"],
+    )
+    def test_an_explicit_address_serves_admin_routes(
+        self, gateway_addresses, client_class
+    ):
+        gateway_addresses(ADMIN_ADDRESS)
+
+        with patch(
+            "httpx.Client.request", return_value=httpx.Response(200, json={})
+        ) as sent:
+            client_class(base_url="http://other-gateway:9000").request(
+                "GET", "/-/config"
+            )
+
+        assert sent.call_args.args == ("GET", "http://other-gateway:9000/-/config")
+
+
 @pytest.mark.integration
 class TestAuthBridge:
     """Tests for auth_bridge service (mocked gateway calls)."""
@@ -380,7 +572,7 @@ class TestAuthBridge:
 
         assert isinstance(api_key, AgentccAPIKey)
         assert api_key.gateway_key_id == "gw-new-key-id"
-        assert api_key.key_prefix == "pk-full"
+        assert api_key.key_prefix == "pk-full-r..."
         assert api_key.name == "my-key"
         assert raw_key == "pk-full-raw-key-123"
 
@@ -426,6 +618,51 @@ class TestAuthBridge:
 
         assert api_key.organization_id == organization.id
         assert api_key.workspace_id is None
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_provision_key_refuses_a_key_stored_in_a_deleted_workspace(
+        self, mock_get_client, organization, workspace, user, db
+    ):
+        """A key stored in a workspace that a delete has already deactivated is
+        marked revoked locally and revoked on the gateway, and the create fails."""
+        deleted_workspace = Workspace.objects.create(
+            name="Deleted Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        mock_client = MagicMock()
+        mock_client.create_key.return_value = {
+            "id": "gw-late-key-id",
+            "key": "pk-late-raw-key-123",
+            "key_prefix": "pk-late",
+            "name": "late-key",
+            "owner": "test",
+            "status": "active",
+            "models": [],
+            "providers": [],
+            "created_at": "2026-02-23T00:00:00Z",
+        }
+        mock_get_client.return_value = mock_client
+        set_workspace_context(
+            workspace=deleted_workspace,
+            organization=organization,
+            user=user,
+        )
+
+        with pytest.raises(auth_bridge.GatewayKeyWorkspaceDeleted):
+            auth_bridge.provision_key(
+                name="late-key",
+                owner="test",
+                user=user,
+                organization=organization,
+            )
+
+        mock_client.revoke_key.assert_called_once_with("gw-late-key-id")
+        stored = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-late-key-id")
+        assert stored.workspace_id == deleted_workspace.id
+        assert stored.status == AgentccAPIKey.REVOKED
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_revoke_key(self, mock_get_client, organization, workspace):
@@ -663,6 +900,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_missed_revoke",
                     "key_prefix": "sk-agentcc-1...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -694,6 +932,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_deleted",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -731,6 +970,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_2",
                     "key_prefix": "sk-agentcc-9...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -756,6 +996,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "expiring",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                     # The gateway writes a key's expiry in RFC 3339, with up
                     # to nine fractional digits.
@@ -766,6 +1007,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "plain",
                     "key_prefix": "sk-agentcc-4...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                 },
             ]
@@ -782,6 +1024,53 @@ class TestAuthBridgeKeyIdsAndSync:
             gateway_key_id="key_gateway_plain"
         )
         assert plain.expires_at is None
+
+    @pytest.mark.parametrize(
+        "stored_status, gateway_status",
+        [
+            (AgentccAPIKey.REVOKED, "active"),
+            (AgentccAPIKey.ACTIVE, "revoked"),
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_leaves_another_orgs_key_untouched(
+        self, mock_get_client, stored_status, gateway_status, organization
+    ):
+        # Same ID and prefix, so the row reads as the key the gateway lists.
+        other_org = Organization.objects.create(name="Other Organization")
+        row = AgentccAPIKey.objects.create(
+            gateway_key_id="key_other_org",
+            name="other-orgs-key",
+            organization=other_org,
+            workspace=None,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+            status=stored_status,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_other_org",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": gateway_status,
+                    "source": "sync",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_not_called()
+        row.refresh_from_db()
+        assert row.organization_id == other_org.id
+        assert row.status == stored_status
+        assert row.name == "other-orgs-key"
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
 
 
 @pytest.mark.integration
@@ -903,10 +1192,8 @@ class TestLogIngestion:
             ).count()
             == 1
         )
-        mock_deliver_webhook_events.assert_called_once_with(
-            org_id=organization.id,
-            limit=100,
-        )
+        # Ingest only records the pending event; background delivery sends it.
+        mock_deliver_webhook_events.assert_not_called()
 
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
     def test_ingest_maps_error_and_guardrail_events(
@@ -951,7 +1238,7 @@ class TestLogIngestion:
             "error.occurred",
             "guardrail.triggered",
         }
-        assert mock_deliver_webhook_events.call_count == 1
+        mock_deliver_webhook_events.assert_not_called()
 
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
     def test_resent_batch_adds_no_rows_or_webhook_events(
@@ -1000,7 +1287,7 @@ class TestLogIngestion:
             AgentccWebhookEvent.no_workspace_objects.filter(webhook=webhook).count()
             == 3
         )
-        assert mock_deliver_webhook_events.call_count == 2
+        mock_deliver_webhook_events.assert_not_called()
 
     def test_rows_without_a_request_id_are_all_kept(self, organization):
         AgentccAPIKey.objects.create(
@@ -1066,10 +1353,14 @@ class TestLogIngestion:
             ("budget.exceeded", "budget-refused")
         ]
 
-    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("tfc.temporal.drop_in.runner.start_activity")
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
-    def test_email_alert_starts_once_per_cooldown_off_the_request(
-        self, mock_deliver_webhook_events, mock_start, organization
+    def test_email_alert_events_are_recorded_and_sent_off_the_request(
+        self,
+        mock_deliver_webhook_events,
+        mock_start,
+        organization,
+        django_capture_on_commit_callbacks,
     ):
         AgentccAPIKey.objects.create(
             gateway_key_id="test-key-for-email-alert",
@@ -1091,34 +1382,88 @@ class TestLogIngestion:
         }
         failed = {**entry, "status_code": 500, "error_message": "upstream failed"}
 
-        ingest_request_logs([{**entry, "request_id": "email-ok", "status_code": 200}])
+        def ingest(*logs):
+            with django_capture_on_commit_callbacks(execute=True):
+                ingest_request_logs(list(logs))
+            alert.refresh_from_db()
+            return (alert.dispatch_state.get("pending") or {}).get("error.occurred")
+
+        assert ingest({**entry, "request_id": "email-ok", "status_code": 200}) is None
         assert mock_start.call_count == 0
 
-        # One send for the batch, naming the first failed request, started in
-        # the background; ingestion does not wait on the mail provider.
-        ingest_request_logs(
-            [
-                {**failed, "request_id": "email-failed-1"},
-                {**failed, "request_id": "email-failed-2"},
-            ]
+        # One send for the batch, started in the background; ingestion does not wait
+        # on the mail provider. It counts both and names the last one.
+        waiting = ingest(
+            {**failed, "request_id": "email-failed-1"},
+            {**failed, "request_id": "email-failed-2"},
         )
+        assert waiting["count"] == 2
+        assert waiting["context"]["request_id"] == "email-failed-2"
         assert mock_start.call_count == 1
-        alert_id, event_type, context = mock_start.call_args.kwargs["args"]
-        assert (alert_id, event_type) == (str(alert.id), "error.occurred")
-        assert context["request_id"] == "email-failed-1"
-        assert mock_start.call_args.kwargs["dispatch_timeout_seconds"] == 5
-        alert.refresh_from_db()
-        assert alert.last_triggered_at is not None
+        assert mock_start.call_args.args == ("dispatch_agentcc_email_alerts_activity",)
+        assert mock_start.call_args.kwargs["args"] == (str(organization.id),)
+        assert mock_start.call_args.kwargs["dispatch_timeout_seconds"] == 2
 
-        # The cooldown started when the alert fired, whatever the send does.
-        ingest_request_logs([{**failed, "request_id": "email-failed-3"}])
+        # In the cooldown the events wait, and nothing is started for them.
+        AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
+            last_triggered_at=timezone.now()
+        )
+        assert ingest({**failed, "request_id": "email-failed-3"})["count"] == 3
         assert mock_start.call_count == 1
 
         AgentccEmailAlert.no_workspace_objects.filter(id=alert.id).update(
             last_triggered_at=timezone.now() - timedelta(minutes=6)
         )
-        ingest_request_logs([{**failed, "request_id": "email-failed-4"}])
+        assert ingest({**failed, "request_id": "email-failed-4"})["count"] == 4
         assert mock_start.call_count == 2
+
+    @patch(
+        "tfc.temporal.drop_in.runner.start_activity",
+        side_effect=RuntimeError("no Temporal"),
+    )
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_email_alert_keeps_its_event_when_the_send_cannot_start(
+        self,
+        mock_deliver_webhook_events,
+        mock_start,
+        organization,
+        django_capture_on_commit_callbacks,
+    ):
+        """With no Temporal the start raises: the alert keeps the event and says why
+        nothing was sent, and its cooldown does not start."""
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-email-dispatch",
+            name="email-dispatch-key",
+            organization=organization,
+        )
+        previous = timezone.now() - timedelta(minutes=30)
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="errors-dispatch",
+            recipients=["ops@example.com"],
+            events=["error.occurred"],
+            provider="sendgrid",
+            cooldown_minutes=5,
+            last_triggered_at=previous,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            ingest_request_logs(
+                [
+                    {
+                        "model": "gpt-5.5",
+                        "auth_key_id": "test-key-for-email-dispatch",
+                        "metadata": {"org_id": str(organization.id)},
+                        "request_id": "email-dispatch-1",
+                        "status_code": 500,
+                        "error_message": "upstream failed",
+                    }
+                ]
+            )
+        assert mock_start.call_count == 1
+        alert.refresh_from_db()
+        assert alert.last_triggered_at == previous
+        assert alert.dispatch_state["pending"]["error.occurred"]["count"] == 1
+        assert "could not be queued (RuntimeError)" in alert.last_error
 
     @patch(
         "agentcc.services.email_sender._send_via_sendgrid",

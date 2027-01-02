@@ -37,8 +37,8 @@ const FileUploader = ({ setValue }) => {
         <Typography
           sx={{
             fontWeight: 600,
-            fontSize: "12px",
-            lineHeight: "24px",
+            fontSize: "11px",
+            lineHeight: "22px",
             alignItems: "center",
           }}
         >

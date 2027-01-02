@@ -3,7 +3,10 @@ package clickhouse25exporter
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
@@ -204,6 +207,103 @@ func TestEventsAndLinksReachStoredRow(t *testing.T) {
 	}
 	if _, ok := rows[0]["attributes_extra"].(map[string]any)["fi.otel.links"]; !ok {
 		t.Fatal("links not stored")
+	}
+}
+
+func TestUnqualifiedSpanEventsPreserveExceptionAndCustomAttributes(t *testing.T) {
+	td := ptrace.NewTraces()
+	rs := td.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+	rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+	sp := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	sp.SetTraceID(pcommon.TraceID{1})
+	sp.SetSpanID(pcommon.SpanID{2})
+	sp.SetName("lookup_inventory")
+
+	stacktrace := "Traceback (most recent call last):\n  File \"agent_run.py\", line 413, in lookup_inventory\nRuntimeError: Inventory DB connection refused\n"
+	exc := sp.Events().AppendEmpty()
+	exc.SetName("exception")
+	exc.Attributes().PutStr("exception.type", "RuntimeError")
+	exc.Attributes().PutStr("exception.message", "Inventory DB connection refused")
+	exc.Attributes().PutStr("exception.stacktrace", stacktrace)
+	exc.Attributes().PutStr("exception.escaped", "False")
+
+	custom := sp.Events().AppendEmpty()
+	custom.SetName("inventory_query_started")
+	custom.Attributes().PutStr("sku", "SKU-1042")
+	custom.Attributes().PutInt("units", 42)
+	custom.Attributes().PutBool("in_stock", true)
+	custom.Attributes().PutDouble("score", math.NaN())
+	custom.Attributes().PutStr("fi.skill.files_read.path", "private-file-path")
+	skill := custom.Attributes().PutEmptyMap("fi.skill")
+	skill.PutEmptyMap("files_read").PutStr("path", "private-nested-path")
+	skill.PutStr("note", "kept-sibling")
+
+	rows, err := Convert(td)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []map[string]any
+	if err = json.Unmarshal([]byte(rows[0]["span_events"].(string)), &events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events len = %d, want 2", len(events))
+	}
+	wantExc := map[string]any{
+		"exception.type":       "RuntimeError",
+		"exception.message":    "Inventory DB connection refused",
+		"exception.stacktrace": stacktrace,
+		"exception.escaped":    "False",
+	}
+	if !reflect.DeepEqual(events[0]["attributes"], wantExc) {
+		t.Fatalf("exception event attributes = %#v, want %#v", events[0]["attributes"], wantExc)
+	}
+	if events[0]["dropped_attributes_count"] != float64(0) {
+		t.Fatalf("exception dropped_attributes_count = %#v, want 0", events[0]["dropped_attributes_count"])
+	}
+	wantCustom := map[string]any{
+		"sku":      "SKU-1042",
+		"units":    float64(42),
+		"in_stock": true,
+		"score":    "NaN",
+		"fi.skill": map[string]any{"note": "kept-sibling"},
+	}
+	if !reflect.DeepEqual(events[1]["attributes"], wantCustom) {
+		t.Fatalf("custom event attributes = %#v, want %#v", events[1]["attributes"], wantCustom)
+	}
+	if events[1]["dropped_attributes_count"] != float64(0) {
+		t.Fatalf("custom dropped_attributes_count = %#v, want 0", events[1]["dropped_attributes_count"])
+	}
+}
+
+// The stored row is what every attribute read, filter, picker and query is built
+// from: it holds the span's generic attributes and no attachment reference.
+func TestStoredRowHoldsNoAttachmentAttribute(t *testing.T) {
+	const attachment = "12345678-1234-1234-1234-123456789abc"
+	const occurrence = "87654321-4321-4321-4321-cba987654321"
+	td := ptrace.NewTraces()
+	sp := td.ResourceSpans().AppendEmpty().ScopeSpans().AppendEmpty().Spans().AppendEmpty()
+	sp.Attributes().PutStr("ordinary", "retained")
+	sp.Attributes().PutInt(normalization.AttachmentSchema, 1)
+	sp.Attributes().PutStr(normalization.AttachmentRefs, `[{"attachment_id":"`+attachment+`","occurrence_id":"`+occurrence+`","direction":"output","modality":"audio","mime_type":"audio/wav","purpose":"turn_recording","message_index":2}]`)
+	sp.Attributes().PutStr(normalization.AttachmentSession, attachment)
+	sp.Attributes().PutStr(normalization.AttachmentNonce, occurrence)
+	rows, err := Convert(td)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stored), `"ordinary":"retained"`) {
+		t.Fatalf("generic attribute not stored: %s", stored)
+	}
+	for _, text := range []string{normalization.AttachmentPrefix, attachment, occurrence, "audio/wav", "turn_recording"} {
+		if strings.Contains(string(stored), text) {
+			t.Errorf("stored row holds %q: %s", text, stored)
+		}
 	}
 }
 

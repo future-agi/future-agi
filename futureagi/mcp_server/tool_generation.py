@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml
 
+from mcp_server.constants import TOOL_GROUPS, validate_tool_group_consent
+from mcp_server.input_schemas import without_unused_definitions
 from mcp_server.request_headers import ALLOWED_REQUEST_HEADERS
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -122,12 +124,17 @@ def _parameter_schema(parameter: dict[str, Any]) -> dict[str, Any]:
 def _json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Translate Swagger extensions without changing the accepted request values."""
     result = copy.deepcopy(schema)
+    if "x-oneOf" in result:
+        result["oneOf"] = result.pop("x-oneOf")
     if result.pop("x-json-value", False):
-        return {
+        json_value = {
             key: value
             for key, value in result.items()
             if key in {"description", "title", "default"}
         }
+        if result.get("x-nullable") is False:
+            json_value["not"] = {"type": "null"}
+        return json_value
     for extension, kind in (
         ("x-string-or-object", "object"),
         ("x-string-or-array", "array"),
@@ -164,7 +171,11 @@ def _response_policy(
     """
     response = {"unwrap": "result", **(entry.get("response") or {})}
     omit = response.get("omit", [])
-    if set(response) - {"unwrap", "omit"} or not isinstance(omit, list):
+    if (
+        set(response) - {"unwrap", "omit", "whole_text"}
+        or not isinstance(omit, list)
+        or not isinstance(response.get("whole_text", False), bool)
+    ):
         raise ToolGenerationError(f"Invalid response policy for {entry['name']}")
     root = operation.get("responses", {}).get("200", {}).get("schema", {})
     for dotted in omit:
@@ -247,6 +258,202 @@ def _dereference_root_schema(
         raise ToolGenerationError(f"Missing schema reference: {ref}") from exc
 
 
+def _field_owner(
+    node: Any, field: str, definitions: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The object schema under ``node`` that declares ``field``."""
+    if not isinstance(node, dict):
+        return None
+    ref = node.get("$ref")
+    if isinstance(ref, str):
+        name = ref.removeprefix("#/definitions/")
+        return _field_owner(definitions.get(name), field, definitions)
+    if field in node.get("properties", {}):
+        return node
+    for branch in [
+        node.get("items"),
+        *node.get("anyOf", ()),
+        *node.get("oneOf", ()),
+        *node.get("allOf", ()),
+    ]:
+        if (found := _field_owner(branch, field, definitions)) is not None:
+            return found
+    return None
+
+
+def _described(
+    schema: dict[str, Any], dotted: str, text: str, definitions: dict[str, Any]
+) -> bool:
+    """Put ``text`` on one input field. ``config.mapping`` reaches a nested one."""
+    head, _, rest = dotted.partition(".")
+    owner = _field_owner(schema, head, definitions)
+    if owner is None:
+        return False
+    fields = owner["properties"]
+    if rest:
+        return _described(fields[head], rest, text, definitions)
+    field = fields[head]
+    if "$ref" in field:
+        # Siblings of $ref are ignored in Draft 7, so the reference is wrapped.
+        fields[head] = {"allOf": [field], "description": text}
+    else:
+        field["description"] = text
+        field.pop("title", None)
+    return True
+
+
+def _dropped(schema: dict[str, Any], dotted: str, definitions: dict[str, Any]) -> bool:
+    """Take one input field out of the schema, unless it is a required one."""
+    head, _, rest = dotted.partition(".")
+    owner = _field_owner(schema, head, definitions)
+    if owner is None:
+        return False
+    if rest:
+        return _dropped(owner["properties"][head], rest, definitions)
+    if head in owner.get("required", []):
+        return False
+    del owner["properties"][head]
+    return True
+
+
+GUIDE_KEYS = {
+    "title",
+    "description",
+    "keywords",
+    "params",
+    "drop",
+    "require",
+    "enum",
+    "omit",
+    "whole_text",
+    "no_default",
+}
+
+
+def _load_guide(catalog_path: Path) -> dict[str, dict[str, Any]]:
+    """The words a model reads about each tool: ``guide/<group>.yaml``.
+
+    ``tools.yaml`` says what a tool is wired to; the guide says when to use it and
+    what each input means, because the REST contract rarely does.
+    """
+    guide: dict[str, dict[str, Any]] = {}
+    for path in sorted((catalog_path.parent / "guide").glob("*.yaml")):
+        for name, words in _load_document(path).items():
+            if name in guide:
+                raise ToolGenerationError(f"{name} is in two guide files")
+            if not isinstance(words, dict) or set(words) - GUIDE_KEYS:
+                raise ToolGenerationError(f"Invalid guide entry for {name}")
+            guide[name] = words
+    return guide
+
+
+def _load_surface(catalog_path: Path) -> dict[str, dict[str, Any]]:
+    """Tier and place of each tool named in ``surface.yaml``."""
+    path = catalog_path.parent / "surface.yaml"
+    if not path.exists():
+        return {}
+    document = _load_document(path)
+    placed: dict[str, dict[str, Any]] = {}
+    short = dict(document.get("short") or {})
+    for rank, name in enumerate(document.get("core") or []):
+        if name in placed:
+            raise ToolGenerationError(f"{name} is in surface.yaml twice")
+        placed[name] = {"tier": "core", "rank": rank}
+        if name in short:
+            placed[name]["short"] = short.pop(name)
+    if short:
+        raise ToolGenerationError(f"Only a core tool can be short: {', '.join(short)}")
+    for name, reason in (document.get("hidden") or {}).items():
+        if name in placed:
+            raise ToolGenerationError(f"{name} is in surface.yaml twice")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ToolGenerationError(f"Say why {name} is hidden")
+        placed[name] = {"tier": "hidden"}
+    return placed
+
+
+def _apply_guide(
+    name: str, words: dict[str, Any], schema: dict[str, Any], mapping: dict[str, Any]
+) -> None:
+    properties = schema["properties"]
+    for field in words.get("drop") or []:
+        # A query parameter can have a dot in its own name, such as persona.name.
+        if field in properties and field not in schema.get("required", []):
+            del properties[field]
+        elif field.partition(".")[0] not in properties or not _dropped(
+            schema, field, schema.get("definitions", {})
+        ):
+            raise ToolGenerationError(f"Cannot drop {field!r} from {name}")
+        for location in ("query", "body"):
+            if field in mapping[location]:
+                mapping[location].remove(field)
+    if words.get("drop"):
+        without_unused_definitions(schema)
+    # A model copies the defaults it reads. Where sending one is not the same as
+    # leaving the input out, the schema must not show it.
+    for field in words.get("no_default") or []:
+        if field not in properties:
+            raise ToolGenerationError(f"Cannot take the default of {field!r} in {name}")
+        for node in (properties[field], *properties[field].get("anyOf", ())):
+            node.pop("default", None)
+    for field in words.get("require") or []:
+        if field not in properties:
+            raise ToolGenerationError(f"Cannot require {field!r} in {name}")
+        if field not in schema.setdefault("required", []):
+            schema["required"].append(field)
+    for field, values in (words.get("enum") or {}).items():
+        if properties.get(field, {}).get("type") != "string" or not values:
+            raise ToolGenerationError(f"Cannot list the values of {field!r} in {name}")
+        properties[field]["enum"] = list(values)
+        # Often "" for "not sent", which the list would refuse.
+        if properties[field].get("default", values[0]) not in values:
+            del properties[field]["default"]
+    for field, text in (words.get("params") or {}).items():
+        if not isinstance(text, str) or not text.strip():
+            raise ToolGenerationError(f"Empty text for {field!r} in {name}")
+        if not _described(
+            schema, field, " ".join(text.split()), schema.get("definitions", {})
+        ):
+            raise ToolGenerationError(
+                f"Guide names an unknown input of {name}: {field}"
+            )
+
+
+def _drop_repeated_words(node: Any, name: str = "") -> None:
+    """Take out what says the same thing twice: "title": "Trace id" on trace_id, and
+    the contract's own text inside a nullable input that the guide describes."""
+    if isinstance(node, list):
+        for item in node:
+            _drop_repeated_words(item, name)
+        return
+    if not isinstance(node, dict):
+        return
+    title = node.get("title")
+    if isinstance(title, str) and title.lower().replace(" ", "_") == name.lower():
+        del node["title"]
+    if "description" in node:
+        for branch in node.get("anyOf", ()):
+            branch.pop("description", None)
+    for key, child in node.items():
+        if key in ("properties", "definitions"):
+            for field, schema in child.items():
+                _drop_repeated_words(schema, field)
+        elif key in ("anyOf", "oneOf", "allOf"):
+            _drop_repeated_words(child, name)
+        elif key in ("items", "additionalProperties"):
+            _drop_repeated_words(child)
+
+
+def _with_guide_answer(entry: dict[str, Any], words: dict[str, Any]) -> dict[str, Any]:
+    """The guide's wishes for the answer, added to the ones of the catalog."""
+    response = dict(entry.get("response") or {})
+    if words.get("omit"):
+        response["omit"] = [*response.get("omit", []), *words["omit"]]
+    if "whole_text" in words:
+        response["whole_text"] = words["whole_text"]
+    return {**entry, "response": response}
+
+
 def _operation_parameters(
     path_item: dict[str, Any], operation: dict[str, Any], contract: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -280,6 +487,7 @@ def _build_input_schema(
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     properties: dict[str, Any] = {}
     required: list[str] = []
+    body_alternatives: list[dict[str, Any]] = []
     request_mapping: dict[str, list[str]] = {"path": [], "query": [], "body": []}
 
     def add_property(name: str, schema: dict[str, Any], is_required: bool) -> None:
@@ -319,6 +527,13 @@ def _build_input_schema(
                     continue
                 add_property(name, copy.deepcopy(field_schema), name in body_required)
                 request_mapping["body"].append(name)
+            if method != "patch":
+                body_alternatives = [
+                    _dereference_root_schema(branch, contract)
+                    for branch in body_schema.get(
+                        "oneOf", body_schema.get("x-oneOf", [])
+                    )
+                ]
         else:
             name = parameter.get("name") or "body"
             add_property(name, body_schema, parameter.get("required", False))
@@ -331,6 +546,15 @@ def _build_input_schema(
     }
     if required:
         input_schema["required"] = required
+    if body_alternatives:
+        # Closed body branches must also admit the flattened path/query
+        # fields. Their types and requiredness remain enforced at the root.
+        parameter_fields: dict[str, dict[str, Any]] = {
+            name: {} for name in request_mapping["path"] + request_mapping["query"]
+        }
+        for branch in body_alternatives:
+            branch.setdefault("properties", {}).update(parameter_fields)
+        input_schema["oneOf"] = body_alternatives
     return (
         _json_schema(_schema_with_definitions(input_schema, contract)),
         request_mapping,
@@ -366,6 +590,12 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             f"Catalog expected {expected_count} tools but contains {len(catalog_tools)}"
         )
 
+    guide = _load_guide(catalog_path)
+    surface = _load_surface(catalog_path)
+    catalog_names = {entry.get("name") for entry in catalog_tools}
+    if unknown := sorted((set(guide) | set(surface)) - catalog_names):
+        raise ToolGenerationError(f"Not in the catalog: {', '.join(unknown)}")
+
     generated_tools: list[dict[str, Any]] = []
     names: set[str] = set()
     for entry in catalog_tools:
@@ -389,8 +619,10 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
                 f"OpenAPI operation not found for {name}: {method.upper()} {path}"
             ) from exc
 
+        words = guide.get(name, {})
         description = (
-            entry.get("description")
+            " ".join(str(words.get("description") or "").split())
+            or entry.get("description")
             or operation.get("description")
             or operation.get("summary")
         )
@@ -466,6 +698,13 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             }
             input_schema.setdefault("required", []).append("idempotency_key")
             headers["idempotency_key"] = "Idempotency-Key"
+        _apply_guide(name, words, input_schema, request_mapping)
+        _drop_repeated_words(input_schema)
+        for field in surface.get(name, {}).get("short", ()):
+            if field not in input_schema["properties"] or field in input_schema.get(
+                "required", ()
+            ):
+                raise ToolGenerationError(f"Cannot leave {field!r} out of {name}")
         annotations = _annotations(method, access)
         if "idempotent" in entry:
             if not isinstance(entry["idempotent"], bool):
@@ -496,8 +735,13 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
                     **({"headers": headers} if headers else {}),
                 },
             },
-            "response": _response_policy(entry, operation, contract),
+            "response": _response_policy(
+                _with_guide_answer(entry, words), operation, contract
+            ),
             "source": {"operationId": operation.get("operationId")},
+            **({"title": words["title"]} if words.get("title") else {}),
+            **({"keywords": words["keywords"]} if words.get("keywords") else {}),
+            **surface.get(name, {}),
         }
         # The EE feature the tool's REST view checks; listing hides the tool
         # from an organization without it.
@@ -505,12 +749,27 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             if not isinstance(entry["entitlement"], str) or not entry["entitlement"]:
                 raise ToolGenerationError(f"Invalid entitlement for {name}")
             tool["entitlement"] = entry["entitlement"]
+        # Server settings the tool's view needs; it answers 404 while one is off, so the
+        # tool is not offered then.
+        if "requires_settings" in entry:
+            needed = entry["requires_settings"]
+            if (
+                not isinstance(needed, list)
+                or not needed
+                or not all(isinstance(one, str) and one.isupper() for one in needed)
+            ):
+                raise ToolGenerationError(f"Invalid requires_settings for {name}")
+            tool["requires_settings"] = needed
         if "requires_api_key" in entry:
             if not isinstance(entry["requires_api_key"], bool):
                 raise ToolGenerationError(f"Invalid requires_api_key for {name}")
             if entry["requires_api_key"]:
                 tool["requires_api_key"] = True
         generated_tools.append(tool)
+
+    consent_errors = validate_tool_group_consent(generated_tools, TOOL_GROUPS)
+    if consent_errors:
+        raise ToolGenerationError("; ".join(consent_errors))
 
     # A fingerprint of the tool NAMES, not of the whole contract. The manifest
     # used to carry a hash of all of swagger.json, so any two pull requests

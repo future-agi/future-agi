@@ -48,6 +48,7 @@ from simulate.models.test_execution import (
     TestExecution as SimTestExecution,
 )
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
@@ -275,6 +276,60 @@ class TestVoiceAnnotationRegressionE2E:
         assert item.observation_span_id is None
         assert item.observation_span_id != root_conversation_span.id
 
+    def test_enumerated_add_accepts_finished_trace_with_unset_root_status(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observe_project,
+    ):
+        queue = _queue(
+            "finished unset trace queue",
+            organization,
+            workspace,
+            user,
+            project=observe_project,
+        )
+        finished_trace = Trace.objects.create(
+            project=observe_project,
+            name="Finished trace without a status",
+        )
+        finished_span = ObservationSpan.objects.create(
+            id=f"unset_finished_{uuid.uuid4().hex[:16]}",
+            project=observe_project,
+            trace=finished_trace,
+            name="Finished root without a status",
+            observation_type="agent",
+            start_time=timezone.now() - timedelta(seconds=10),
+            end_time=timezone.now(),
+            parent_span_id=None,
+            status="UNSET",
+        )
+        seed_ch_span(finished_span)
+
+        resp = auth_client.post(
+            _add_items_url(queue),
+            {
+                "items": [
+                    {
+                        "source_type": QueueItemSourceType.TRACE.value,
+                        "source_id": str(finished_trace.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["added"] == 1
+        assert resp.data["result"]["errors"] == []
+        assert QueueItem.objects.filter(
+            queue=queue,
+            trace=finished_trace,
+            deleted=False,
+        ).exists()
+
     def test_th5175_enumerated_add_rejects_in_progress_trace(
         self,
         auth_client,
@@ -301,6 +356,7 @@ class TestVoiceAnnotationRegressionE2E:
             name="In-progress voice root",
             observation_type="conversation",
             start_time=timezone.now(),
+            end_time=None,
             parent_span_id=None,
             status="UNSET",
         )
@@ -319,7 +375,7 @@ class TestVoiceAnnotationRegressionE2E:
             format="json",
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         result = resp.data["result"]
         assert result["added"] == 0
         assert result["duplicates"] == 0
@@ -358,6 +414,7 @@ class TestVoiceAnnotationRegressionE2E:
             name="In-progress voice root",
             observation_type="conversation",
             start_time=timezone.now(),
+            end_time=None,
             parent_span_id=None,
             status="UNSET",
         )
@@ -820,6 +877,74 @@ class TestVoiceAnnotationRegressionE2E:
         assert queue_entry["existing_label_notes"][str(star_label.id)] == (
             "old observe toolbar note"
         )
+
+    def test_span_add_annotations_fills_the_linked_agents_default_queue(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        root_conversation_span,
+        star_label,
+        simulation_agent_definition,
+    ):
+        """A span of a voice agent's project enters the agent's own default
+        queue, together with older scores that belong to no queue."""
+        simulation_agent_definition.observability_provider = (
+            ObservabilityProvider.objects.create(
+                project=observe_project,
+                provider=ProviderChoices.VAPI.value,
+                organization=organization,
+                workspace=workspace,
+            )
+        )
+        simulation_agent_definition.save(update_fields=["observability_provider"])
+        agent_queue = _queue(
+            "default agent queue",
+            organization,
+            workspace,
+            user,
+            agent_definition=simulation_agent_definition,
+            is_default=True,
+        )
+        AnnotationQueueLabel.objects.create(queue=agent_queue, label=star_label)
+        older_score = Score.no_workspace_objects.create(
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id=root_conversation_span.id,
+            label=star_label,
+            value={"rating": 2.0},
+            score_source="human",
+            annotator=User.objects.create_user(
+                email=f"older-{uuid.uuid4().hex[:8]}@futureagi.com",
+                password="testpassword123",
+                name="Older annotator",
+                organization=organization,
+            ),
+            organization=organization,
+            workspace=workspace,
+        )
+
+        resp = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": root_conversation_span.id,
+                "annotation_values": {str(star_label.id): 4},
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["success_labels"] == [str(star_label.id)]
+        item = QueueItem.objects.get(
+            queue=agent_queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span=root_conversation_span,
+            deleted=False,
+        )
+        assert item.organization_id == organization.id
+        older_score.refresh_from_db()
+        assert older_score.queue_item_id == item.id
 
     def test_th4759_simulation_call_detail_returns_scenario_columns(
         self,

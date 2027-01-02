@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "opal-security"
-version: "1.0.0"
+version: "1.0.1"
 name: "Opal Security"
 description: "Modern identity security platform for just-in-time access requests and least-privilege reviews."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.opal.dev/reference"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.opal.dev/reference"

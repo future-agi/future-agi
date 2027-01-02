@@ -13,6 +13,7 @@ def _allow_gateway_ee_features_in_agentcc_tests(monkeypatch):
     Tests that exercise OSS/EE gating explicitly test the capability service or
     patch ``check_ee_feature``.
     """
+    from agentcc.views import guardrail_policy
     from tfc import ee_gating
 
     real_check = ee_gating.check_ee_feature
@@ -28,6 +29,17 @@ def _allow_gateway_ee_features_in_agentcc_tests(monkeypatch):
         return real_check(feature, *args, **kwargs)
 
     monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+    monkeypatch.setattr(guardrail_policy, "check_ee_feature", _check)
+
+
+@pytest.fixture(autouse=True)
+def _email_alert_worker_is_serving(monkeypatch):
+    """Listing email alerts asks Temporal whether a worker sends them; answer
+    yes so API tests do not wait on a Temporal server. The worker status tests
+    patch it themselves."""
+    monkeypatch.setattr(
+        "agentcc.views.email_alert.alert_email_worker_available", lambda: True
+    )
 
 
 @pytest.fixture

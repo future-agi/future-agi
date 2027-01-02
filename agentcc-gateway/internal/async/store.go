@@ -44,6 +44,18 @@ type Lease struct {
 	Fence int64
 }
 
+// DefaultMaxPayloadBytes is the per-object serialized payload size limit for
+// the shared Redis async-job store (4 MiB, well below the 50 MB request body limit).
+const DefaultMaxPayloadBytes = 4 << 20
+
+// ErrPayloadTooLarge is returned when a serialized async job exceeds the shared
+// async store's per-object size limit.
+var ErrPayloadTooLarge = errors.New("async job payload exceeds shared store limit")
+
+// ErrJobExpired is returned when a job's ExpiresAt has passed before the shared
+// async store could keep it, so the job was not stored.
+var ErrJobExpired = errors.New("async job expired before it was stored")
+
 // ErrLeaseLost reports that a worker no longer owns the active lease on a job.
 var ErrLeaseLost = errors.New("async job lease lost")
 
@@ -102,6 +114,11 @@ type Job struct {
 	// (x-agentcc-metadata header or request body metadata) so queued execution
 	// restores RequestContext.CustomMetadataKeys before running the pipeline.
 	CallerMetadataKeys []string `json:"caller_metadata_keys,omitempty"`
+
+	// Routing records the validated routing preferences parsed from the
+	// request body (provider, models, route, plugins, transforms, etc.) so
+	// another replica claiming this job preserves the caller's routing rules.
+	Routing *models.RoutingOptions `json:"routing,omitempty"`
 
 	// Principal is who owns the job, from the verified key at submission,
 	// never a client header: "org:<id>" for a key with an org, "key:<id>" for
@@ -194,8 +211,8 @@ func redactedResponseError(apiErr *models.APIError) *models.APIError {
 	}
 	redacted := *apiErr
 	redacted.Message = models.RedactForCaller(apiErr.Message)
-	redacted.Type = models.RedactCredentials(apiErr.Type)
-	redacted.Code = models.RedactCredentials(apiErr.Code)
+	redacted.Type = models.RedactForCaller(apiErr.Type)
+	redacted.Code = models.RedactForCaller(apiErr.Code)
 	redacted.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 	redacted.Param = models.RedactParam(apiErr.Param)
 	return &redacted
@@ -231,12 +248,25 @@ func (s *Store) Shared() bool {
 	return s.redis != nil
 }
 
+// SetMaxPayloadBytes overrides the per-object payload limit on a Redis-backed
+// async store. Non-positive values reset it to DefaultMaxPayloadBytes.
+func (s *Store) SetMaxPayloadBytes(n int) {
+	if s.redis == nil {
+		return
+	}
+	if n <= 0 {
+		n = DefaultMaxPayloadBytes
+	}
+	s.redis.maxPayloadBytes = n
+}
+
 // Put stores a job.
 func (s *Store) Put(job *Job) {
 	_ = s.PutErr(job)
 }
 
-// PutErr stores a job, returning a *StoreError on shared-store backend failure.
+// PutErr stores a job, returning a *StoreError on shared-store backend failure,
+// or ErrPayloadTooLarge or ErrJobExpired for a job the shared store does not keep.
 func (s *Store) PutErr(job *Job) error {
 	if s.redis != nil {
 		if job.CancelFn != nil {
@@ -285,7 +315,7 @@ func (s *Store) GetForOrgErr(id, orgID string) (*Job, error) {
 		if err != nil || job == nil {
 			return nil, err
 		}
-		if job.OrgID != "" && orgID != "" && job.OrgID != orgID {
+		if job.OrgID != orgID {
 			return nil, nil
 		}
 		return job, nil
@@ -327,6 +357,14 @@ func (s *Store) GetForPrincipalErr(id, principal string) (*Job, error) {
 	return job.snapshot(), nil
 }
 
+func cloneRoutingOptions(r *models.RoutingOptions) *models.RoutingOptions {
+	if r == nil {
+		return nil
+	}
+	cp := r.Clone()
+	return &cp
+}
+
 // snapshot returns a shallow copy of the Job safe for reading outside the lock.
 // It leaves out the executor and the cancel function: only the worker runs a
 // job, and only removing it (remove) stops one.
@@ -334,6 +372,7 @@ func (j *Job) snapshot() *Job {
 	cp := *j
 	cp.Exec = nil
 	cp.CallerMetadataKeys = slices.Clone(j.CallerMetadataKeys)
+	cp.Routing = cloneRoutingOptions(j.Routing)
 	cp.CancelFn = nil // don't leak cancel function
 	if j.Metadata != nil {
 		cp.Metadata = make(map[string]string, len(j.Metadata))
@@ -431,29 +470,31 @@ func (s *Store) GetForOwnerErr(id, orgID, principal string) (*Job, error) {
 // cancelled, so the provider call ends. It reports false, and leaves the job
 // untouched, when there is no such job in orgID.
 func (s *Store) DeleteForOrg(id, orgID string) bool {
-	return s.remove(id, func(job *Job) bool { return job.OrgID == orgID })
+	return s.remove(id, func(job *Job) bool { return job.OrgID == orgID }) != nil
 }
 
 // DeleteForOwner removes and stops a job its caller owns (ownedBy), checking
 // ownership and removing it in one critical section. A job of another org
 // or another key is left untouched.
 func (s *Store) DeleteForOwner(id, orgID, principal string) bool {
-	ok, _ := s.DeleteForOwnerErr(id, orgID, principal)
-	return ok
+	removed, _ := s.DeleteForOwnerErr(id, orgID, principal)
+	return removed != nil
 }
 
 // DeleteForOwnerErr removes and stops a job its caller owns (ownedBy),
-// returning a *StoreError on backend failure.
-func (s *Store) DeleteForOwnerErr(id, orgID, principal string) (bool, error) {
+// returning a *StoreError on backend failure. It returns the job as the
+// removal found it, or nil when it removed none: StatusQueued means that no
+// worker had claimed the job, and none can any more.
+func (s *Store) DeleteForOwnerErr(id, orgID, principal string) (*Job, error) {
 	if s.redis != nil {
-		deleted, err := s.redis.cancel(id, &principal)
+		removed, err := s.redis.cancel(id, &principal)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if deleted {
+		if removed != nil {
 			s.invokeLocalCancel(id)
 		}
-		return deleted, nil
+		return removed, nil
 	}
 	return s.remove(id, func(job *Job) bool { return ownedBy(job, orgID, principal) }), nil
 }
@@ -468,16 +509,16 @@ func (s *Store) Cancel(id string) bool {
 // CancelErr cancels and removes a job, returning a *StoreError on backend failure.
 func (s *Store) CancelErr(id string) (bool, error) {
 	if s.redis != nil {
-		deleted, err := s.redis.cancel(id, nil)
+		removed, err := s.redis.cancel(id, nil)
 		if err != nil {
 			return false, err
 		}
-		if deleted {
+		if removed != nil {
 			s.invokeLocalCancel(id)
 		}
-		return deleted, nil
+		return removed != nil, nil
 	}
-	return s.remove(id, nil), nil
+	return s.remove(id, nil) != nil, nil
 }
 
 // CancelForPrincipal checks ownership and removes the live job in the same
@@ -492,29 +533,31 @@ func (s *Store) CancelForPrincipal(id, principal string) bool {
 // returning a *StoreError on backend failure.
 func (s *Store) CancelForPrincipalErr(id, principal string) (bool, error) {
 	if s.redis != nil {
-		deleted, err := s.redis.cancel(id, &principal)
+		removed, err := s.redis.cancel(id, &principal)
 		if err != nil {
 			return false, err
 		}
-		if deleted {
+		if removed != nil {
 			s.invokeLocalCancel(id)
 		}
-		return deleted, nil
+		return removed != nil, nil
 	}
-	return s.remove(id, func(job *Job) bool { return job.Principal == principal }), nil
+	return s.remove(id, func(job *Job) bool { return job.Principal == principal }) != nil, nil
 }
 
 // remove deletes the job when owns accepts it (nil accepts any), marks it
 // cancelled if it was still queued or processing, and calls its CancelFn
 // after releasing the lock, so a cancel callback cannot deadlock on s.mu.
-// A job owns refuses is left untouched.
-func (s *Store) remove(id string, owns func(*Job) bool) bool {
+// It returns a snapshot of the job from before it was marked. A job owns
+// refuses is left untouched, and the result is nil, as for a missing job.
+func (s *Store) remove(id string, owns func(*Job) bool) *Job {
 	s.mu.Lock()
 	job := s.jobs[id]
 	if job == nil || (owns != nil && !owns(job)) {
 		s.mu.Unlock()
-		return false
+		return nil
 	}
+	removed := job.snapshot()
 	cancel := job.CancelFn
 	if job.Status == StatusQueued || job.Status == StatusProcessing {
 		now := time.Now()
@@ -528,17 +571,17 @@ func (s *Store) remove(id string, owns func(*Job) bool) bool {
 	if cancel != nil {
 		cancel()
 	}
-	return true
+	return removed
 }
 
 // Delete removes a job.
 func (s *Store) Delete(id string) bool {
 	if s.redis != nil {
-		deleted, _ := s.redis.cancel(id, nil)
-		if deleted {
+		removed, _ := s.redis.cancel(id, nil)
+		if removed != nil {
 			s.invokeLocalCancel(id)
 		}
-		return deleted
+		return removed != nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1,0 +1,57 @@
+schema: "connector-rest-tools/v1"
+tools:
+  - name: list_messages
+    title: "List Twilio messages"
+    description: "List recent SMS and MMS messages for a Twilio Account SID."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/Messages.json" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: send_sms
+    title: "Send Twilio SMS"
+    description: "Send an outbound SMS message using a Twilio phone number."
+    operation: { method: POST, path: "/2010-04-01/Accounts/{AccountSid}/Messages.json" }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_calls
+    title: "List Twilio voice calls"
+    description: "List voice calls for a Twilio Account SID."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/Calls.json" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_call
+    title: "Create Twilio voice call"
+    description: "Initiate an outbound voice call via Twilio."
+    operation: { method: POST, path: "/2010-04-01/Accounts/{AccountSid}/Calls.json" }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_phone_numbers
+    title: "List Twilio incoming phone numbers"
+    description: "List provisioned incoming phone numbers for a Twilio Account SID."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_recordings
+    title: "List Twilio call recordings"
+    description: "Retrieve a list of voice call recordings for a Twilio Account SID, optionally filtered by CallSid."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/Recordings.json" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_recording
+    title: "Get a Twilio call recording"
+    description: "Retrieve metadata and media URI for a single Twilio call recording by Recording SID."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/Recordings/{Sid}.json" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_recording_media
+    title: "Download Twilio call recording audio media"
+    description: "Download the MP3 audio media bytes for a single Twilio call recording by Recording SID."
+    operation: { method: GET, path: "/2010-04-01/Accounts/{AccountSid}/Recordings/{Sid}.mp3" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

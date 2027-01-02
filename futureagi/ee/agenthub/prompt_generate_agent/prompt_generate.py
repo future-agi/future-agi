@@ -1,32 +1,13 @@
 import json
 import traceback
-import asyncio
 from typing import Any
 
-from accounts.models import User
-from ee.agenthub.prompt_generate_agent.prompts import (
-    ANALYSIS_AND_PLANNING_PROMPT,
-    ANALYSIS_PROMPT,
-    EXECUTE_IMPROVEMENT_PROMPT,
-    FEEDBACK_ANALYSIS_PROMPT,
-    GENERATION_PROMPT,
-    IDENTIFY_CHANGES_PRESERVATION_PROMPT,
-    OPTIMIZE_PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
-    PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
-    SYSTEM_PROMPT,
-    UNDERSTAND_INTENTION_PROMPT,
-    # Deprecated prompts - kept for backward compatibility
-    COT_REFINEMENT_PLANNING_PROMPT,
-    IMPROVEMENT_PROMPT,
-    INITIAL_DRAFT_GENERATION_PROMPT,
-    PLANNING_INITIAL_PROMPT,
-    VALIDATE_PLANNING_PROMPT,
-)
-from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
 import structlog
 
-logger = structlog.get_logger(__name__)
+from accounts.models import User
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.types import (
     PromptGenerateLLMResponse,
 )
@@ -35,7 +16,31 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from ee.agenthub.prompt_generate_agent.prompts import (
+    ANALYSIS_AND_PLANNING_PROMPT,
+    ANALYSIS_PROMPT,
+    # Deprecated prompts - kept for backward compatibility
+    COT_REFINEMENT_PLANNING_PROMPT,
+    EXECUTE_IMPROVEMENT_PROMPT,
+    FEEDBACK_ANALYSIS_PROMPT,
+    GENERATION_PROMPT,
+    IDENTIFY_CHANGES_PRESERVATION_PROMPT,
+    IMPROVEMENT_PROMPT,
+    INITIAL_DRAFT_GENERATION_PROMPT,
+    OPTIMIZE_PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
+    PLANNING_INITIAL_PROMPT,
+    PROMPT_IMPROVEMENT_SUGGESTION_PROMPT,
+    SYSTEM_PROMPT,
+    UNDERSTAND_INTENTION_PROMPT,
+    VALIDATE_PLANNING_PROMPT,
+)
 from model_hub.utils import call_websocket
+from model_hub.utils.direct_prompt_settlement import (
+    direct_job,
+    failure_reason,
+    require_stage,
+)
+from model_hub.utils.prompt_generate_llm import PromptGenerateCredentialsError
 
 try:
     from ee.usage.models.usage import APICallStatusChoices
@@ -45,6 +50,13 @@ try:
     from ee.usage.utils.usage_entries import count_text_tokens
 except ImportError:
     count_text_tokens = None
+
+
+logger = structlog.get_logger(__name__)
+
+# Failures that say why no prompt came back. A stage raises them; every other
+# failure becomes an empty stage.
+_STAGE_FAILURES = (ProviderRequestRefusalError, PromptGenerateCredentialsError)
 
 
 def parse_xml_tag(response: str, tag: str) -> str:
@@ -219,16 +231,47 @@ async def _get_llm_response_async(
 
 
 class PromptGenerator:
-    _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
+    _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
-            temperature=self._config.temperature,
-            max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
+        # Lazily constructed in _get_llm() when not configured upfront via
+        # configure_prompt_generator_llm(), so construction never fails eagerly
+        # on deployment-specific SDK client requirements.
+        self.llm: LLM | None = None
+        self.organization_id: str | None = None
+
+    def _get_llm(self) -> LLM:
+        if self.llm is None:
+            self.llm = LLM(
+                model_name=self._config.model_name,
+                temperature=self._config.temperature,
+                max_tokens=self._config.max_tokens,
+                provider=self._config.provider,
+                require_gateway=LLM._is_cloud_deployment(),
+            )
+            self.llm._disable_gateway_sdk_retries = True
+        return self.llm
+
+    def _require_complete_llm_usage(self) -> None:
+        agent_llm = self.llm
+        if agent_llm is None:
+            return
+        from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
+
+        call_counts = getattr(agent_llm, "_call_counts", None)
+        raw_missing = (
+            call_counts.get("missing_usage", 0) if isinstance(call_counts, dict) else 0
         )
-        self.organization_id = None
+        missing_usage = (
+            raw_missing
+            if isinstance(raw_missing, int) and not isinstance(raw_missing, bool)
+            else 0
+        )
+        llm_cost = getattr(agent_llm, "cost", None)
+        if missing_usage > 0 or (
+            isinstance(llm_cost, dict) and cost_is_unknown(llm_cost)
+        ):
+            raise ValueError("Prompt provider did not report complete billable usage")
 
     def generate_prompt(self, payload, call_log_row) -> dict[str, Any]:
         try:
@@ -335,7 +378,7 @@ class PromptGenerator:
             logger.error(f"Error occurred while generating prompt: {str(e)}")
             if generation_id:
                 message["status"] = "error"
-                message["error"] = str(e)
+                message["error"] = failure_reason(e)
                 call_websocket(
                     self.organization_id,
                     message=message,
@@ -376,7 +419,7 @@ class PromptGenerator:
         current_activity: str | None = None,
     ) -> str:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -403,7 +446,7 @@ class PromptGenerator:
         current_activity: str | None = None,
     ) -> dict:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -434,7 +477,7 @@ class PromptGenerator:
     ) -> str:
         """Combined analysis + validation in a single LLM call."""
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {
                         "role": "user",
@@ -475,7 +518,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -486,6 +529,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during analysis and planning: {str(e)}")
             return ""
@@ -509,7 +554,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -520,6 +565,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during analysis: {str(e)}")
             return ""
@@ -547,7 +594,7 @@ class PromptGenerator:
 
             if ws_manager:
                 response = await _get_llm_response_async(
-                    self.llm,
+                    self._get_llm(),
                     messages,
                     True,
                     "generation_id",
@@ -558,6 +605,8 @@ class PromptGenerator:
                 )
 
             return response
+        except _STAGE_FAILURES:
+            raise
         except Exception as e:
             logger.exception(f"Error during prompt generation: {str(e)}")
             return ""
@@ -566,7 +615,7 @@ class PromptGenerator:
         self, description: str, analysis: str, original_prompt: str
     ) -> dict:
         try:
-            response = self.llm._get_completion_content(
+            response = self._get_llm()._get_completion_content(
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {
@@ -601,6 +650,7 @@ class PromptGenerator:
         Async version of _improve_prompt that properly handles WebSocket streaming.
         Uses a 3-step improvement flow with template variable validation.
         """
+        job = direct_job(ws_manager)
         try:
             # Extract template variables from original prompt for validation
             original_variables = _extract_template_variables(original_prompt)
@@ -625,6 +675,15 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, intention_analysis)
+            if job is None:
+                if (
+                    not isinstance(intention_analysis, str)
+                    or not intention_analysis.strip()
+                ):
+                    raise ValueError("Prompt stage returned no text")
+                self._require_complete_llm_usage()
+
             # Step 2: Identify Changes and Preservation Requirements
             if improve_id and ws_manager:
                 await ws_manager.send_improve_prompt_activity_message(
@@ -643,6 +702,10 @@ class PromptGenerator:
             )
             if not change_plan.strip():
                 raise ValueError("The change plan is empty.")
+
+            require_stage(job, change_plan)
+            if job is None:
+                self._require_complete_llm_usage()
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id and ws_manager:
@@ -688,6 +751,8 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, improved_prompt)
+
             is_valid, error_message = _validate_template_variables(
                 original_prompt,
                 improved_prompt,
@@ -708,6 +773,7 @@ class PromptGenerator:
                     current_activity="generate_refined_prompt",
                     ws_manager=ws_manager,
                 )
+                require_stage(job, improved_prompt)
                 is_valid, error_message = _validate_template_variables(
                     original_prompt,
                     improved_prompt,
@@ -717,6 +783,12 @@ class PromptGenerator:
                 if not is_valid:
                     raise ValueError(error_message)
             logger.info("Template variable validation passed")
+            if job is not None:
+                return improved_prompt
+
+            if not isinstance(improved_prompt, str) or not improved_prompt.strip():
+                raise ValueError("Prompt stage returned no text")
+            self._require_complete_llm_usage()
 
             if improve_id and ws_manager:
                 logger.info(f"Sending completed message for improve_id: {improve_id}")
@@ -774,10 +846,12 @@ class PromptGenerator:
                     MixpanelEvents.SDK_PROMPT_IMPROVED.value, properties
                 )
         except Exception as e:
+            if job is not None:
+                raise
             if improve_id and ws_manager:
                 await ws_manager.send_improve_prompt_error_message(
                     improve_id=improve_id,
-                    error=str(e),
+                    error=failure_reason(e),
                 )
 
             logger.error(f"Error occurred while generating refined prompt: {str(e)}")
@@ -797,6 +871,7 @@ class PromptGenerator:
         Async version of generate_prompt that properly handles WebSocket streaming.
         This should be used when ws_manager is provided (WebSocket context).
         """
+        job = direct_job(ws_manager)
         try:
             if not description:
                 raise ValueError("Description is required")
@@ -817,6 +892,15 @@ class PromptGenerator:
                 ws_manager=ws_manager,
             )
 
+            require_stage(job, validated_analysis)
+            if job is None:
+                if (
+                    not isinstance(validated_analysis, str)
+                    or not validated_analysis.strip()
+                ):
+                    raise ValueError("Prompt stage returned no text")
+                self._require_complete_llm_usage()
+
             # Step 2: Generate prompt from the analysis
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_activity_message(
@@ -833,6 +917,17 @@ class PromptGenerator:
                 current_activity="generate_initial_prompt",
                 ws_manager=ws_manager,
             )
+
+            if job is not None:
+                require_stage(job, generation_response)
+                return generation_response
+
+            if (
+                not isinstance(generation_response, str)
+                or not generation_response.strip()
+            ):
+                raise ValueError("Prompt stage returned no text")
+            self._require_complete_llm_usage()
 
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_completed_message(
@@ -886,10 +981,12 @@ class PromptGenerator:
                     MixpanelEvents.SDK_PROMPT_GENERATED.value, properties
                 )
         except Exception as e:
+            if job is not None:
+                raise
             if generation_id and ws_manager:
                 await ws_manager.send_generate_prompt_error_message(
                     generation_id=generation_id,
-                    error=str(e),
+                    error=failure_reason(e),
                 )
             logger.error(f"Error occurred while generating prompt: {str(e)}")
             raise
@@ -1098,7 +1195,7 @@ class PromptGenerator:
                     "improve_id": improve_id,
                     "status": "error",
                     "type": "improve_prompt",
-                    "error": str(e),
+                    "error": failure_reason(e),
                 }
                 call_websocket(
                     organization_id, message=message, send_to_uuid=True, uuid=improve_id
@@ -1132,7 +1229,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1172,7 +1269,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1216,7 +1313,7 @@ class PromptGenerator:
         response = ""
         if ws_manager:
             result = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1244,7 +1341,7 @@ class PromptGenerator:
         """Step 1: Understand user intention for prompt improvement (Sync)."""
         logger.info("Analyzing user intention for prompt improvement (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1275,7 +1372,7 @@ class PromptGenerator:
         """Step 2: Identify what to change vs what to preserve (Sync)."""
         logger.info("Identifying changes and preservation requirements (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1308,7 +1405,7 @@ class PromptGenerator:
         """Step 3: Execute the prompt improvement (Sync)."""
         logger.info("Executing prompt improvement (Sync)")
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1358,7 +1455,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1389,7 +1486,7 @@ class PromptGenerator:
             f"Generating planning for original prompt: {original_prompt} and improvement suggestions: {improvement_suggestions}"
         )
 
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1434,7 +1531,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 msg_type,
@@ -1463,7 +1560,7 @@ class PromptGenerator:
             )
 
         logger.info(f"Validating planning: {planning}")
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1509,7 +1606,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1540,7 +1637,7 @@ class PromptGenerator:
         logger.info(
             f"Generating prompt for original prompt: {original_prompt} and planning: {planning} and examples: {examples}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1580,7 +1677,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1609,7 +1706,7 @@ class PromptGenerator:
         logger.info(
             f"Generating refinement planning for original prompt: {initial_prompt}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {
                     "role": "user",
@@ -1652,7 +1749,7 @@ class PromptGenerator:
 
         if ws_manager:
             response = await _get_llm_response_async(
-                self.llm,
+                self._get_llm(),
                 messages,
                 True,
                 "improve_id",
@@ -1683,7 +1780,7 @@ class PromptGenerator:
         logger.info(
             f"Generating refinement prompt for original prompt: {original_prompt} and refinement planning: {refinement_planning} and examples: {examples}"
         )
-        response = self.llm._get_completion_content(
+        response = self._get_llm()._get_completion_content(
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {
@@ -1703,15 +1800,57 @@ class PromptGenerator:
 
 
 class PromptSuggestionGenerator:
-    _config = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
+    _config = ModelConfigs.VERTEX_GEMINI_3_8_FLASH
 
     def __init__(self):
-        self.llm = LLM(
-            model_name=self._config.model_name,
-            temperature=self._config.temperature,
-            max_tokens=self._config.max_tokens,
-            provider=self._config.provider,
-        )
+        self.llm: LLM | None = None
+        self.organization_id: str | None = None
+
+    def _get_llm(self) -> LLM:
+        if self.llm is None:
+            self.llm = LLM(
+                model_name=self._config.model_name,
+                temperature=self._config.temperature,
+                max_tokens=self._config.max_tokens,
+                provider=self._config.provider,
+                require_gateway=LLM._is_cloud_deployment(),
+            )
+            self.llm._disable_gateway_sdk_retries = True
+        return self.llm
+
+    def _run_xml_stage(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tag: str,
+        model: str | None = None,
+    ) -> str:
+        llm = self._get_llm()
+        call_kwargs: dict[str, Any] = {"messages": messages}
+        if model:
+            call_kwargs["model"] = model
+        response = llm._get_completion_content(**call_kwargs)
+        finish_reason = getattr(llm, "last_finish_reason", None)
+        if finish_reason != "stop":
+            raise ValueError(
+                "Prompt suggestion provider did not confirm completion "
+                f"(finish_reason={finish_reason!r})"
+            )
+        open_tag = f"<{tag}>"
+        close_tag = f"</{tag}>"
+        if not isinstance(response, str) or open_tag not in response:
+            raise ValueError(
+                f"Prompt suggestion stage missing complete <{tag}> XML block"
+            )
+        after_open = response.split(open_tag, 1)[1]
+        if close_tag not in after_open:
+            raise ValueError(
+                f"Prompt suggestion stage missing complete <{tag}> XML block"
+            )
+        parsed = after_open.split(close_tag, 1)[0]
+        if not parsed.strip():
+            raise ValueError(f"Prompt suggestion stage returned empty <{tag}> content")
+        return parsed.strip()
 
     def _prompt_suggestion(self, payload):
         prompt = payload.get("prompt")
@@ -1727,7 +1866,7 @@ class PromptSuggestionGenerator:
 
     def _generate_planning(self, prompt: str, example: str, feedback: str) -> str:
         try:
-            response = self.llm._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1736,9 +1875,9 @@ class PromptSuggestionGenerator:
                         ),
                     }
                 ],
+                tag="analysis",
                 model=self._config.model_name,
             )
-            return parse_xml_tag(response=response, tag="analysis")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
             raise e
@@ -1747,7 +1886,7 @@ class PromptSuggestionGenerator:
         self, prompt: str, example: str, analysis: str
     ) -> str:
         try:
-            response = self.llm._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1755,16 +1894,16 @@ class PromptSuggestionGenerator:
                             prompt=prompt, example=example, feedback=analysis
                         ),
                     }
-                ]
+                ],
+                tag="suggestion",
             )
-            return parse_xml_tag(response, "suggestion")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
             raise e
 
     def _optimize_suggestion(self, generated_suggestion: str) -> str:
         try:
-            response = self.llm._get_completion_content(
+            return self._run_xml_stage(
                 messages=[
                     {
                         "role": "user",
@@ -1772,12 +1911,12 @@ class PromptSuggestionGenerator:
                             generated_suggestion=generated_suggestion
                         ),
                     }
-                ]
+                ],
+                tag="suggestion",
             )
-            return parse_xml_tag(response, "suggestion")
         except Exception as e:
             logger.exception(f"Error during prompt improvement: {str(e)}")
-            return generated_suggestion
+            raise e
 
 
 def main():

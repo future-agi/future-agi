@@ -20,6 +20,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 import { GATEWAY_MONO } from "../../utils/fonts";
+import { fieldRowSx } from "../../components/frame/fieldRow";
 import { STORED_MCP_NOTICE } from "./notices";
 
 // NEW: site claims review required for the stored-settings labels and help.
@@ -70,7 +71,7 @@ const asSent = (key, value) => {
 };
 // NEW: site claims review required for this refusal sentence.
 const CHANGED_SINCE_OPENED =
-  "Someone changed these guardrail settings after you opened them. Reload to see the saved version; your unsaved edits here are kept until you close.";
+  "Someone changed these settings after you opened them. Reload to see the saved version; your edits stay until you close.";
 
 // Restore v1's storage editor, not an enforcement switch. Only fields changed
 // by the user replace stored values; legacy and unknown fields are preserved.
@@ -198,7 +199,12 @@ export default function StoredSettingsDialog({
             <Alert
               severity="warning"
               action={
-                <Button color="inherit" disabled={busy} onClick={reload}>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  disabled={busy}
+                  onClick={reload}
+                >
                   Reload
                 </Button>
               }
@@ -332,7 +338,8 @@ export default function StoredSettingsDialog({
             <Stack
               direction={{ xs: "column", sm: "row" }}
               spacing={1}
-              alignItems={{ sm: "flex-start" }}
+              alignItems={{ sm: "center" }}
+              sx={(theme) => ({ [theme.breakpoints.up("sm")]: fieldRowSx })}
             >
               <TextField
                 size="small"
@@ -365,7 +372,7 @@ export default function StoredSettingsDialog({
                 variant="outlined"
                 disabled={locked}
                 onClick={addLimit}
-                sx={{ alignSelf: { xs: "flex-start", sm: "center" } }}
+                sx={{ alignSelf: { xs: "flex-start", sm: "auto" } }}
               >
                 Add limit
               </Button>

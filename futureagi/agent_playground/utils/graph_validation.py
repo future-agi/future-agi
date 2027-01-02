@@ -12,6 +12,9 @@ MAX_REFERENCE_DEPTH = 32
 # Fixed text used whenever a referenced graph version may not be used.
 REFERENCE_NOT_FOUND_MESSAGE = "Referenced graph version not found"
 
+# Fixed text used whenever a version without nodes is activated or run.
+EMPTY_GRAPH_MESSAGE = "Graph must contain at least one node"
+
 
 def validate_version_for_activation(version) -> None:
     """
@@ -42,6 +45,9 @@ def validate_version_for_activation(version) -> None:
             "graph_version__graph",
         )
     )
+
+    if not nodes:
+        raise ValidationError(EMPTY_GRAPH_MESSAGE)
 
     # Batch-fetch all ports with related objects needed by _validate_* methods
     ports = list(
@@ -93,6 +99,14 @@ def validate_version_for_activation(version) -> None:
                 errors.append(
                     f"Port '{port.node.name}.{port.key}' ({port.direction}): {msg}"
                 )
+
+    from agent_playground.services.handlers.conditional import (
+        conditional_activation_errors,
+    )
+    from agent_playground.services.handlers.eval_node import eval_activation_errors
+
+    errors.extend(conditional_activation_errors(nodes, version))
+    errors.extend(eval_activation_errors(nodes, version))
 
     if errors:
         raise ValidationError(errors)

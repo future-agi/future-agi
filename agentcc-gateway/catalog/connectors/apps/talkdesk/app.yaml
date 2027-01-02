@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "talkdesk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Talkdesk"
 description: "Cloud contact center platform featuring Studio IVR flows, ring groups, and call analytics."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.talkdesk.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.talkdesk.com/"

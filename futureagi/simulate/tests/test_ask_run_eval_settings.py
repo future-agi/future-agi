@@ -258,6 +258,8 @@ def test_condition2_placement_table_matches_engine_allowed_keys_and_binding_inpu
         "knowledge_base_id",
         "knowledge_bases",
         "summary",
+        "model_params",
+        "reasoning_effort",
     }
     assert set(ask_engine.REFUSED_DIFF_RUN_CONFIG_CODES) == {
         "output_type",
@@ -360,6 +362,8 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
                 "knowledge_base_id": "run-kb-id",
                 "knowledge_bases": ["kb-a", "kb-b"],
                 "summary": {"type": "detailed"},
+                "model_params": {"temperature": 0.3, "max_tokens": 2048},
+                "reasoning_effort": "low",
                 "unknown_extra_key": "must-not-be-copied",
             },
         },
@@ -452,9 +456,7 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
 
     # Direct call-to-call comparison between the run's executor and the ask.
     assert ask_captured["model"] == run_captured["model"] == "gpt-4o"
-    assert (
-        str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == "Refund Policy KB"
-    )
+    assert str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == str(kb.id)
     assert (
         ask_captured["config"]["model"]
         == run_captured["config"]["model"]
@@ -863,6 +865,14 @@ def test_ruling1_and_3_build_does_no_writes_with_real_resolver_and_calls_no_clie
     )
 
     sel = _selection_for(execution, calls, user)
+    # Billing V2 creates an org's subscription row on its first admission read;
+    # create it first so the measured build writes nothing of its own.
+    try:
+        from ee.cloud.billing import billing_v2_views
+    except ImportError:
+        billing_v2_views = None
+    if billing_v2_views is not None:
+        billing_v2_views._subscription(organization)
 
     def _forbidden(*args, **kwargs):
         raise AssertionError("must not be called while building evaluator")
@@ -1736,13 +1746,15 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         )
     stored_q = ask.questions[0]
 
+    from simulate.models.eval_config import resolve_eval_config_kb_id
+
     run_instance = evals_module.build_eval_instance(
         copy.deepcopy(eval_config.config),
         template,
         organization,
         model=eval_config.model,
         workspace=workspace,
-        kb_id=eval_config.kb_id,
+        kb_id=resolve_eval_config_kb_id(eval_config),
     )
     ask_instance = evals_module.build_eval_instance(
         copy.deepcopy(stored_q["runtime_config"]),
@@ -3189,3 +3201,186 @@ def test_binding_call_context_is_accepted_and_not_carried_into_runtime_config(
     assert "data_injection" not in defn.runtime_config
     assert "data_injection" not in (defn.runtime_config.get("run_config") or {})
     assert "data_injection" not in (defn.applied_settings or {})
+
+
+@pytest.mark.django_db
+def test_carried_model_params_and_reasoning_effort_including_explicit_auto_none_override(
+    organization, workspace, user, stub_agent_eval
+):
+    execution, calls = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(
+        organization, workspace, user, model="gpt-5.2", versioned=False
+    )
+    template.config = {
+        **template.config,
+        "model": "gpt-5.2",
+        "model_params": {"temperature": 0.2, "reasoning_effort": "high"},
+        "reasoning_effort": "high",
+    }
+    template.save(update_fields=["config"])
+
+    # 1. Carried non-null model_params and reasoning_effort survive ask config + launch,
+    #    while non-nullable carried keys set to None (e.g. summary: None) stay omitted.
+    cfg_explicit = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-5.2",
+        config={
+            "run_config": {
+                "model_params": {"temperature": 0.4, "max_tokens": 2048},
+                "reasoning_effort": "low",
+                "summary": None,
+            }
+        },
+    )
+    defn_explicit = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_explicit,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert defn_explicit.runtime_config["run_config"] == {
+        "model_params": {"temperature": 0.4, "max_tokens": 2048},
+        "reasoning_effort": "low",
+    }
+    assert "summary" not in defn_explicit.runtime_config["run_config"]
+    assert defn_explicit.applied_settings == {
+        "model": "gpt-5.2",
+        "model_params": {"temperature": 0.4, "max_tokens": 2048},
+        "reasoning_effort": "low",
+    }
+
+    # 2. Explicit reasoning_effort: None (Auto) in run_config must survive extraction,
+    #    JSON persistence on SimulateAsk, and evaluator build so it clears the
+    #    template-level "high" effort instead of reverting back to "high".
+    cfg_auto = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-auto",
+        model="gpt-5.2",
+        config={
+            "run_config": {
+                "reasoning_effort": None,
+                "model_params": {"temperature": 0.5},
+            }
+        },
+    )
+    defn_auto = ask_engine.configured_eval(
+        "q2",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_auto,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert "reasoning_effort" in defn_auto.runtime_config["run_config"]
+    assert defn_auto.runtime_config["run_config"]["reasoning_effort"] is None
+    assert defn_auto.runtime_config["run_config"]["model_params"] == {
+        "temperature": 0.5
+    }
+    assert defn_auto.applied_settings == {
+        "model": "gpt-5.2",
+        "reasoning_effort": None,
+        "model_params": {"temperature": 0.5},
+    }
+
+    # Inherited (omitted reasoning_effort) must stay distinct from explicit Auto (None).
+    cfg_inherited = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=f"{template.name}-inherited",
+        model="gpt-5.2",
+        config={"run_config": {"model_params": {"temperature": 0.5}}},
+    )
+    defn_inherited = ask_engine.configured_eval(
+        "q3",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=cfg_inherited,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert "reasoning_effort" not in defn_inherited.runtime_config["run_config"]
+    assert defn_auto.launch_fingerprint() != defn_inherited.launch_fingerprint()
+    assert defn_auto.launch_fingerprint() != defn_explicit.launch_fingerprint()
+
+    sel = _selection_for(execution, calls, user)
+    with (
+        patch("simulate.services.ask_engine.launch_gate"),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        ask = ask_engine.launch_ask(
+            sel,
+            [defn_explicit, defn_auto],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            accepted_answers=2,
+            answers_required=True,
+        )
+
+    reloaded = SimulateAsk.objects.get(id=ask.id)
+    stored_explicit, stored_auto = reloaded.questions[0], reloaded.questions[1]
+    assert stored_explicit["runtime_config"]["run_config"] == {
+        "model_params": {"temperature": 0.4, "max_tokens": 2048},
+        "reasoning_effort": "low",
+    }
+    assert "reasoning_effort" in stored_auto["runtime_config"]["run_config"]
+    assert stored_auto["runtime_config"]["run_config"]["reasoning_effort"] is None
+
+    # Compare build_eval_instance kwargs between the run and the persisted ask.
+    explicit_inst = evals_module.build_eval_instance(
+        copy.deepcopy(stored_explicit["runtime_config"]),
+        template,
+        organization,
+        model=stored_explicit["config_model"],
+        workspace=workspace,
+        with_examples=False,
+    )
+    assert explicit_inst.init_kwargs["reasoning_effort"] == "low"
+    assert explicit_inst.init_kwargs["model_params"]["temperature"] == 0.4
+    assert explicit_inst.init_kwargs["model_params"]["max_tokens"] == 2048
+
+    auto_run_inst = evals_module.build_eval_instance(
+        copy.deepcopy(cfg_auto.config),
+        template,
+        organization,
+        model=cfg_auto.model,
+        workspace=workspace,
+    )
+    auto_ask_inst = evals_module.build_eval_instance(
+        copy.deepcopy(stored_auto["runtime_config"]),
+        template,
+        organization,
+        model=stored_auto["config_model"],
+        workspace=workspace,
+        with_examples=False,
+    )
+    assert auto_run_inst.init_kwargs["reasoning_effort"] is None
+    assert auto_ask_inst.init_kwargs["reasoning_effort"] is None
+    assert "reasoning_effort" not in auto_run_inst.init_kwargs["model_params"]
+    assert "reasoning_effort" not in auto_ask_inst.init_kwargs["model_params"]
+    assert auto_ask_inst.init_kwargs["model_params"] == {"temperature": 0.5}
+
+    # Also verify real AgentEvaluator (not stubbed) resolves reasoning_effort=None
+    # rather than reverting to template.config["model_params"]["reasoning_effort"]="high".
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+    real_auto = AgentEvaluator(**auto_ask_inst.init_kwargs)
+    assert real_auto.reasoning_effort is None
+    assert real_auto._model_params == {"temperature": 0.5}
+
+    real_explicit = AgentEvaluator(**explicit_inst.init_kwargs)
+    assert real_explicit.reasoning_effort == "low"
+    assert real_explicit._model_params == {
+        "temperature": 0.4,
+        "max_tokens": 2048,
+        "reasoning_effort": "low",
+    }

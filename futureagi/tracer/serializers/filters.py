@@ -36,10 +36,15 @@ from tracer.utils.filter_operators import (
     split_comma_joined_uuid_members,
     validate_json_map_filter_value,
 )
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
 
 # Serializer context key set only by validate_persisted_filter_list.
 PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
@@ -49,7 +54,7 @@ FILTER_CONFIG_SCHEMA = {
     "properties": {
         "filter_type": {
             "type": "string",
-            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
         },
         "filter_op": {
             "type": "string",
@@ -267,6 +272,10 @@ EVAL_TASK_FILTERS_SCHEMA = {
 FILTER_ITEM_ALLOWED_KEYS = set(FILTER_ITEM_SCHEMA["properties"])
 FILTER_CONFIG_ALLOWED_KEYS = set(FILTER_CONFIG_SCHEMA["properties"])
 FILTER_ITEM_REQUIRED_KEYS = set(FILTER_ITEM_SCHEMA["required"])
+FILTER_ITEM_FORM = (
+    'One filter is {"column_id": "status", "filter_config": {"filter_type": "text", '
+    '"filter_op": "equals", "filter_value": "ERROR"}}.'
+)
 FILTER_CONFIG_REQUIRED_KEYS = set(FILTER_CONFIG_SCHEMA["required"])
 EVAL_TASK_FILTER_ALLOWED_KEYS = set(EVAL_TASK_FILTERS_SCHEMA["properties"])
 
@@ -612,7 +621,7 @@ class FilterItemField(serializers.JSONField):
         missing_keys = sorted(FILTER_ITEM_REQUIRED_KEYS - set(value))
         if missing_keys:
             raise serializers.ValidationError(
-                f"Missing filter item keys: {', '.join(missing_keys)}"
+                f"Missing filter item keys: {', '.join(missing_keys)}. {FILTER_ITEM_FORM}"
             )
 
         extra_keys = sorted(set(value) - self.allowed_item_keys)
@@ -632,7 +641,8 @@ class FilterItemField(serializers.JSONField):
         missing_config_keys = sorted(FILTER_CONFIG_REQUIRED_KEYS - set(config))
         if missing_config_keys:
             raise serializers.ValidationError(
-                f"Missing filter config keys: {', '.join(missing_config_keys)}"
+                f"Missing filter config keys: {', '.join(missing_config_keys)}. "
+                f"{FILTER_ITEM_FORM}"
             )
 
         extra_config_keys = sorted(set(config) - FILTER_CONFIG_ALLOWED_KEYS)
@@ -708,6 +718,18 @@ class FilterItemField(serializers.JSONField):
             )
 
         filter_value = config.get("filter_value")
+        if (
+            value.get("column_id") == INPUT_OUTPUT_SEARCH_COLUMN
+            and normalize_col_type(config.get("col_type")) == "SYSTEM_METRIC"
+        ):
+            try:
+                validate_input_output_search(
+                    normalize_filter_type(config.get("filter_type")),
+                    config.get("filter_op"),
+                    filter_value,
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
         attribute_value_types = config.get("attribute_value_types")
         is_span_attribute = config.get("col_type") == "SPAN_ATTRIBUTE"
         filter_type = (
@@ -726,7 +748,8 @@ class FilterItemField(serializers.JSONField):
         )
         if allowed_ops is None:
             raise serializers.ValidationError(
-                f"Unsupported filter_type {filter_type!r}."
+                f"Unsupported filter_type {filter_type!r}. "
+                f"Use one of: {', '.join(sorted(FILTER_TYPE_ALLOWED_OPS))}."
             )
         if filter_op not in allowed_ops and not filter_op_is_allowed(
             filter_type,
@@ -736,7 +759,8 @@ class FilterItemField(serializers.JSONField):
             allow_session_numeric_membership=self.allow_session_numeric_membership,
         ):
             raise serializers.ValidationError(
-                f"Unsupported filter_op {filter_op!r} for filter_type {filter_type!r}."
+                f"Unsupported filter_op {filter_op!r} for filter_type {filter_type!r}. "
+                f"Use one of: {', '.join(sorted(allowed_ops))}."
             )
 
         if filter_op in RANGE_FILTER_OPS:
@@ -756,6 +780,16 @@ class FilterItemField(serializers.JSONField):
                 )
         elif filter_op not in NO_VALUE_FILTER_OPS and "filter_value" not in config:
             raise serializers.ValidationError(f"{filter_op!r} requires filter_value.")
+
+        if filter_type == SCORE_FILTER_TYPE:
+            if normalize_col_type(config.get("col_type")) != "ANNOTATION":
+                raise serializers.ValidationError(
+                    "A score filter is supported only for ANNOTATION columns."
+                )
+            try:
+                parse_score_filter_value(filter_value)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
 
         is_session_numeric_membership = (
             self.allow_session_numeric_membership
@@ -824,7 +858,8 @@ class FilterItemField(serializers.JSONField):
             if filter_op not in span_allowed_ops:
                 raise serializers.ValidationError(
                     f"Unsupported filter_op {filter_op!r} for SPAN_ATTRIBUTE "
-                    f"filter_type {filter_type!r}."
+                    f"filter_type {filter_type!r}. "
+                    f"Use one of: {', '.join(sorted(span_allowed_ops))}."
                 )
 
             if filter_op not in NO_VALUE_FILTER_OPS:
@@ -999,6 +1034,33 @@ class SessionFilterItemField(FilterItemField):
     """Filter item with the bounded session-aggregate membership extension."""
 
     allow_session_numeric_membership = True
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        from tracer.services.clickhouse.query_builders.session_filters import (
+            is_native_session_id_filter,
+            parse_session_id_uuid,
+        )
+
+        if not is_native_session_id_filter(value):
+            return value
+
+        config = value.get("filter_config") or {}
+        filter_op = config.get("filter_op")
+        if filter_op in NO_VALUE_FILTER_OPS:
+            return value
+
+        raw_value = config.get("filter_value")
+        try:
+            if isinstance(raw_value, list):
+                config["filter_value"] = [
+                    parse_session_id_uuid(item) for item in raw_value
+                ]
+            else:
+                config["filter_value"] = parse_session_id_uuid(raw_value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
 
 
 class FilterListField(serializers.ListField):

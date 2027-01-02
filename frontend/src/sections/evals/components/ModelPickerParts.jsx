@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Box, MenuItem, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
-import SvgColor from "src/components/svg-color";
+import ProviderLogo from "src/components/provider-logo";
 
 // Shared pieces of the evaluation model picker, so every section (Future AGI,
 // Decision models, Your models) reads as one menu:
@@ -27,8 +27,8 @@ export function PickerSectionLabel({ children, count, adornment }) {
       <Typography
         component="div"
         sx={{
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: 10,
+          lineHeight: "14px",
           fontWeight: 500,
           color: "text.tertiary",
         }}
@@ -38,7 +38,7 @@ export function PickerSectionLabel({ children, count, adornment }) {
       {count ? (
         <Typography
           component="div"
-          sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
+          sx={{ fontSize: 10, lineHeight: "14px", color: "text.tertiary" }}
         >
           {count}
         </Typography>
@@ -63,12 +63,7 @@ const TRAILING_ICONS = {
 
 // The Future AGI mark, for Turing models.
 export function FagiMark() {
-  return (
-    <SvgColor
-      src="/favicon/logo.svg"
-      sx={{ width: 16, height: 16, color: "text.secondary", flexShrink: 0 }}
-    />
-  );
+  return <ProviderLogo provider="future_agi" size={14} />;
 }
 
 export function PickerRow({
@@ -88,7 +83,7 @@ export function PickerRow({
     typeof icon === "string" ? (
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
     ) : (
@@ -127,6 +122,9 @@ export function PickerRow({
             sx={{
               display: "flex",
               alignItems: "center",
+              justifyContent: "center",
+              width: 16,
+              minWidth: 16,
               height: 18,
               flexShrink: 0,
               opacity: disabled ? 0.5 : 1,
@@ -139,8 +137,8 @@ export function PickerRow({
               <Typography
                 noWrap
                 sx={{
-                  fontSize: 12,
-                  lineHeight: "18px",
+                  fontSize: 11,
+                  lineHeight: "16px",
                   fontWeight: selected ? 500 : 400,
                   color: disabled ? "text.disabled" : "text.primary",
                 }}
@@ -148,26 +146,32 @@ export function PickerRow({
                 {label}
               </Typography>
               {badge ? (
-                <Typography
-                  component="span"
-                  noWrap
-                  sx={{
-                    fontSize: 11,
-                    lineHeight: "16px",
-                    color: disabled ? "text.disabled" : "text.tertiary",
-                    flexShrink: 0,
-                  }}
-                >
-                  {badge}
-                </Typography>
+                typeof badge === "string" ? (
+                  <Typography
+                    component="span"
+                    noWrap
+                    sx={{
+                      fontSize: 10,
+                      lineHeight: "14px",
+                      color: disabled ? "text.disabled" : "text.tertiary",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {badge}
+                  </Typography>
+                ) : (
+                  <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+                    {badge}
+                  </Box>
+                )
               ) : null}
             </Box>
             {meta ? (
               <Typography
                 noWrap
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
@@ -177,8 +181,8 @@ export function PickerRow({
             {status ? (
               <Typography
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
@@ -190,7 +194,7 @@ export function PickerRow({
             <Box sx={{ display: "flex", alignItems: "center", height: 18 }}>
               <Iconify
                 icon={TRAILING_ICONS[trailing]}
-                width={16}
+                width={14}
                 sx={{
                   color:
                     trailing === "check" ? "text.primary" : "text.disabled",

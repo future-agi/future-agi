@@ -4,7 +4,7 @@ import SelectionBar from "src/components/selection-bar";
 import { Box, Button, Typography } from "@mui/material";
 import React, { useCallback, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import Iconify from "src/components/iconify";
@@ -18,7 +18,8 @@ import SimulationAgentEmptyScreen from "src/sections/agents/SimulationAgentEmpty
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
-import axios, { endpoints } from "src/utils/axios";
+import { useAgentDefinitionPage } from "src/api/agent-definition/agentDefinitions";
+import { agentKeys } from "src/api/agents/agentKeys";
 import {
   Events,
   PropertyName,
@@ -69,7 +70,7 @@ function AgentTypeCell({ row }) {
       {config.icon && (
         <SvgColor
           src={config.icon}
-          sx={{ width: 16, height: 16, color: "text.primary" }}
+          sx={{ width: 14, height: 14, color: "text.primary" }}
         />
       )}
       <Typography variant="caption" sx={{ fontWeight: 500 }}>
@@ -88,7 +89,7 @@ function LanguagesCell({ getValue }) {
     .map((lang) => languageMap[lang] || lang);
   const remaining = value.length - maxVisible;
   return (
-    <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+    <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
       {visible.join(", ")}
       {remaining > 0 ? `, +${remaining}` : ""}
     </Typography>
@@ -111,29 +112,18 @@ function AgentDefinitions() {
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["agentDefinitions", page, pageSize, debouncedSearchQuery],
-    queryFn: () =>
-      axios.get(endpoints.agentDefinitions.list, {
-        params: {
-          page: page + 1,
-          limit: pageSize,
-          search: debouncedSearchQuery,
-        },
-      }),
-    select: (d) => d.data,
-    keepPreviousData: true,
-    // The page shows its own error with Try again: no second toast.
-    meta: { errorHandled: true },
-  });
+  const { data, isLoading, isPlaceholderData, isError, error, refetch } =
+    useAgentDefinitionPage({ page, pageSize, search: debouncedSearchQuery });
 
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
+  // The page before had no rows to keep, so there is nothing to show yet.
+  const isWaiting = isLoading || (isPlaceholderData && items.length === 0);
 
   // Show the empty screen only when there are truly zero agents (first page,
   // no search). `data` becomes defined after the first fetch.
   const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+    !isWaiting && data && total === 0 && debouncedSearchQuery === "";
 
   // Selected items — matched by stable record ID.
   const selectedItems = useMemo(
@@ -167,7 +157,7 @@ function AgentDefinitions() {
         size: 140,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? camelCaseToTitleCase(getValue()) : "-"}
           </Typography>
         ),
@@ -181,7 +171,7 @@ function AgentDefinitions() {
         cell: ({ row, getValue }) => {
           const isChat = row.original.agent_type === AGENT_TYPES.CHAT;
           return (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {isChat ? "NA" : getValue() || "-"}
             </Typography>
           );
@@ -202,7 +192,7 @@ function AgentDefinitions() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? `v${getValue()}` : "-"}
           </Typography>
         ),
@@ -229,7 +219,7 @@ function AgentDefinitions() {
   const handleCancelSelection = useCallback(() => setRowSelection({}), []);
 
   const handleDeleteSuccess = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["agentDefinitions"] });
+    queryClient.invalidateQueries({ queryKey: agentKeys.definitionPages });
     setRowSelection({});
     setDeleteDialogOpen(false);
   }, [queryClient]);
@@ -274,7 +264,7 @@ function AgentDefinitions() {
                   >
                     <SvgColor
                       src="/assets/icons/agent/docs.svg"
-                      sx={{ height: 16, width: 16, mr: 1 }}
+                      sx={{ height: 14, width: 14, mr: 1 }}
                     />
                     <Typography typography="s1" fontWeight="fontWeightMedium">
                       View Docs
@@ -283,7 +273,7 @@ function AgentDefinitions() {
                   <Button
                     variant="contained"
                     color="primary"
-                    startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
                     disabled={
                       !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
                     }
@@ -355,7 +345,7 @@ function AgentDefinitions() {
                 <DataTable
                   columns={columns}
                   data={items}
-                  isLoading={isLoading}
+                  isLoading={isWaiting}
                   rowCount={total}
                   rowSelection={rowSelection}
                   selectionScope={[

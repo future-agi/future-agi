@@ -12,6 +12,7 @@ import {
   SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse,
   SimulateApiHarnessEnvironmentsVersionsResponse,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse,
+  SimulateTestExecutionsOptimiserAnalysisListResponse,
   SimulateV3CallExecutionDetailResponse,
   SimulateV3TestExecutionCallsResponse,
 } from "src/generated/api-contracts/api.zod";
@@ -52,6 +53,8 @@ describe("generated evaluation subject_kind contracts", () => {
     reason: "",
     status: "succeeded",
     required: false,
+    optional: false,
+    pass_threshold: 0.5,
     subject: "worker:order_lookup",
     subject_kind: "worker",
     worker_id: "order_lookup",
@@ -357,6 +360,7 @@ describe("generated drafts contract", () => {
     changes: { added: 1, removed: 0, changed: 0 },
     name: null,
     candidate_state: null,
+    hand_edits: [],
   };
 
   it("accepts a piece without a draft and an unnumbered draft", () => {
@@ -417,4 +421,29 @@ describe("generated design review approve body", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("generated optimiser analysis response contract", () => {
+  it("parses the no-analysis response with null result.response", () => {
+    const payload = {
+      status: true,
+      result: { response: null, status: "completed" },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
+
+  it("parses a populated analysis response", () => {
+    const payload = {
+      status: true,
+      result: {
+        response: { summary: { notes: "ok" } },
+        status: "completed",
+      },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
 });

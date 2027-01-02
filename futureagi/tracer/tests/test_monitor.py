@@ -8,8 +8,12 @@ import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.http import QueryDict
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -19,8 +23,14 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.levels import Level
+from tfc.ee_gating import FeatureUnavailable
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.models.monitor import (
+    ThresholdCalculationMethodChoices,
+    ThresholdRuleChoices,
+    UserAlertMonitor,
+    UserAlertMonitorLog,
+)
 from tracer.models.project import Project
 
 
@@ -36,6 +46,13 @@ def get_result_rows(response):
     if isinstance(data, dict) and "results" in data:
         return data["results"]
     return data
+
+
+def test_alert_log_list_bounds_clamp_and_preserve_offset_contract():
+    from tracer.views.monitor import _alert_log_list_bounds
+
+    assert _alert_log_list_bounds(QueryDict("limit=1000000&offset=-4")) == (1_000, 0)
+    assert _alert_log_list_bounds(QueryDict("limit=1&offset=7")) == (1, 7)
 
 
 @pytest.fixture
@@ -180,6 +197,8 @@ class TestUserAlertMonitorCreateAPI:
                 "critical_threshold_value": 1,
                 "alert_frequency": 60,
                 "last_checked_at": timezone.now().isoformat(),
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": timezone.now().isoformat(),
                 "deleted": True,
                 "logs": [{"message": "injected"}],
             },
@@ -188,6 +207,8 @@ class TestUserAlertMonitorCreateAPI:
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Tamper Alert")
         assert monitor.last_checked_at is None
+        assert monitor.last_evaluation_state == ""
+        assert monitor.last_evaluation_at is None
         assert monitor.deleted is False
         assert all(entry.get("message") != "injected" for entry in monitor.logs)
 
@@ -200,13 +221,67 @@ class TestUserAlertMonitorCreateAPI:
         stamp = timezone.now().isoformat()
         response = auth_client.patch(
             f"/tracer/user-alerts/{user_alert_monitor.id}/",
-            {"last_checked_at": stamp, "deleted": True},
+            {
+                "last_checked_at": stamp,
+                "last_evaluation_state": "anomaly",
+                "last_evaluation_at": stamp,
+                "deleted": True,
+            },
             format="json",
         )
         assert response.status_code == status.HTTP_200_OK
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.last_checked_at is None
+        assert user_alert_monitor.last_evaluation_state == ""
+        assert user_alert_monitor.last_evaluation_at is None
         assert user_alert_monitor.deleted is False
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0),
+            ("anomaly_std_multiplier", 0.05),
+            ("anomaly_std_multiplier", 50.5),
+            ("anomaly_history_periods", 0),
+            ("anomaly_history_periods", 2),
+            ("anomaly_history_periods", 91),
+        ],
+    )
+    def test_update_rejects_anomaly_settings_out_of_range(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        """The API refuses the k and history values the worker would not use."""
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field in str(response.json())
+        user_alert_monitor.refresh_from_db()
+        saved = {"anomaly_std_multiplier": 3.0, "anomaly_history_periods": 7}
+        assert getattr(user_alert_monitor, field) == saved[field]
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("anomaly_std_multiplier", 0.1),
+            ("anomaly_std_multiplier", 50),
+            ("anomaly_history_periods", 3),
+            ("anomaly_history_periods", 90),
+        ],
+    )
+    def test_update_accepts_anomaly_settings_at_the_bounds(
+        self, auth_client, user_alert_monitor, field, value
+    ):
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {field: value},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert getattr(user_alert_monitor, field) == value
 
     def test_edit_without_recipients_keeps_an_unsubscribed_address_out(
         self, auth_client, user_alert_monitor
@@ -322,6 +397,81 @@ class TestUserAlertMonitorCreateAPI:
         assert not UserAlertMonitor.no_workspace_objects.filter(
             name="Cross Workspace Alert"
         ).exists()
+
+    def test_create_monitor_limit_counts_monitors_in_other_workspaces(
+        self, auth_client, organization, user, observe_project
+    ):
+        """Org monitor plan check counts monitors across all workspaces."""
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(observe_project.id),
+                    "name": "Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [1]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 1
+        )
+
+    def test_create_monitor_limit_from_non_default_workspace_counts_org_wide(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        """Creating from a non-default workspace counts monitors in all workspaces."""
+        other_workspace, other_project, _ = create_other_workspace_project_and_monitor(
+            organization, user
+        )
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/",
+                {
+                    "project": str(other_project.id),
+                    "name": "Non Default Workspace Limit Alert",
+                    "metric_type": "count_of_errors",
+                    "threshold_operator": "greater_than",
+                    "threshold_type": "static",
+                    "critical_threshold_value": 0.15,
+                    "alert_frequency": 60,
+                },
+                format="json",
+                HTTP_X_WORKSPACE_ID=str(other_workspace.id),
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ).count()
+            == 2
+        )
 
     @pytest.mark.requires_ee
     def test_create_monitor_with_slack_config(self, auth_client, observe_project):
@@ -472,16 +622,15 @@ class TestUserAlertMonitorCreateAPI:
             response.json()
         )
 
-    def test_create_score_eval_without_choice_succeeds(
-        self, auth_client, organization, workspace, observe_project
+    @pytest.mark.parametrize("output, accepted", [("score", True), ("float", False)])
+    def test_create_score_eval_without_choice(
+        self, auth_client, organization, workspace, observe_project, output, accepted
     ):
-        """The frontend no longer sends threshold_metric_value for score evals;
-        that must be accepted even when the template carries labels."""
         eval_config = self._create_eval_config(
             organization,
             workspace,
             observe_project,
-            "score",
+            output,
             ["Complete", "Partial", "Incomplete"],
         )
 
@@ -499,6 +648,16 @@ class TestUserAlertMonitorCreateAPI:
             },
             format="json",
         )
+
+        if not accepted:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "This evaluation output is not supported for alerts." in str(
+                response.json()
+            )
+            assert not UserAlertMonitor.objects.filter(
+                metric=str(eval_config.id)
+            ).exists()
+            return
 
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Score Eval Alert No Choice")
@@ -668,6 +827,88 @@ class TestUserAlertMonitorListAPI:
         data = get_result(response)
         assert "table" in data or "metadata" in data
 
+    def test_list_monitors_names_no_project_of_another_workspace(
+        self, auth_client, organization, user, observe_project, user_alert_monitor
+    ):
+        """A rule from before rules had a workspace stands in the default one."""
+        from accounts.models.workspace import Workspace
+
+        other = Workspace.objects.create(
+            name="Secret",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        hidden = Project.no_workspace_objects.create(
+            name="Acquisition of Globex",
+            organization=organization,
+            workspace=other,
+            model_type=observe_project.model_type,
+            trace_type="observe",
+        )
+        UserAlertMonitor.no_workspace_objects.filter(pk=user_alert_monitor.pk).update(
+            workspace=None, project=hidden
+        )
+        UserAlertMonitorLog.objects.create(
+            alert=UserAlertMonitor.no_workspace_objects.get(pk=user_alert_monitor.pk),
+            message=(
+                "Metric 'Slow (p95) 'answers'' for Project 'Acquisition of Globex'"
+                "(5.00) breached the critical threshold (greater_than 1.0)."
+            ),
+            link=f"https://app.example.com/dashboard/observe/{hidden.pk}/",
+            type="critical",
+        )
+        for tool, rows in (
+            ("list_alert_rules", "table"),
+            ("list_fired_alerts", "results"),
+        ):
+            answer = auth_client.post(
+                "/mcp/internal/tool-call/",
+                {"tool_name": tool, "params": {}},
+                format="json",
+            )
+            assert answer.status_code == status.HTTP_200_OK, answer.content
+            [row] = answer.data["result"]["data"][rows]
+            assert row["project_id"] is None and row["project_name"] is None, tool
+            assert "Globex" not in answer.content.decode()
+            assert str(hidden.pk) not in answer.content.decode()
+        assert row["message"] == (
+            "Metric 'Slow (p95) 'answers'' (5.00) breached the critical threshold "
+            "(greater_than 1.0)."
+        )
+        assert row["link"] is None
+
+    @pytest.mark.parametrize(
+        ("message", "said"),
+        [
+            (
+                "Metric 'm' for project 'Plan (B) 'x'' (5.00) is outside its expected "
+                "range (1.00 to 2.00; mean 1.50 over the last 9 hours).",
+                "Metric 'm' (5.00) is outside its expected range (1.00 to 2.00; mean "
+                "1.50 over the last 9 hours).",
+            ),
+            (
+                "Metric 'Latency for project 'Europe' (p95)' for Project 'Plan (B)'"
+                "(5.00) breached the critical threshold (greater_than 1.0).",
+                "Metric 'Latency for project 'Europe' (p95)' (5.00) breached the "
+                "critical threshold (greater_than 1.0).",
+            ),
+            ("Plan (B) 'x' is slow", "The alert fired."),
+        ],
+    )
+    def test_an_alert_text_loses_only_the_project(self, message, said):
+        from types import SimpleNamespace
+
+        from tracer.serializers.monitor import AgentAlertLogSerializer
+
+        name = "Latency for project 'Europe' (p95)"
+        rule = SimpleNamespace(project_id=uuid.uuid4(), name=name)
+        log = SimpleNamespace(alert=rule, message=message, project_is_shown=False)
+        assert AgentAlertLogSerializer().get_message(log) == said
+        log.project_is_shown = True
+        assert AgentAlertLogSerializer().get_message(log) == message
+
     def test_list_monitors_empty(self, auth_client, observe_project):
         """List returns empty when no monitors exist."""
         UserAlertMonitor.objects.filter(project=observe_project).delete()
@@ -677,6 +918,72 @@ class TestUserAlertMonitorListAPI:
             {"project_id": str(observe_project.id)},
         )
         assert response.status_code == status.HTTP_200_OK
+
+    def test_list_monitors_batches_trends_without_n_plus_one_or_log_prefetch(
+        self, auth_client, organization, workspace, observe_project, user
+    ):
+        """list_monitors runs one grouped 7-day trend query with no unbounded log
+        prefetch, so query count stays constant as monitor count grows."""
+        from datetime import timedelta
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        now = timezone.now()
+
+        def _make_monitor(idx: int) -> UserAlertMonitor:
+            monitor = UserAlertMonitor.objects.create(
+                name=f"Batched Trend Monitor {idx}",
+                metric_type="latency",
+                threshold_type="static",
+                threshold_operator="greater_than",
+                critical_threshold_value=100.0,
+                project=observe_project,
+                organization=organization,
+                workspace=workspace,
+                created_by=user,
+            )
+            recent = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                message="recent",
+                type="critical",
+            )
+            old = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                message="old",
+                type="critical",
+            )
+            UserAlertMonitorLog.objects.filter(pk=recent.pk).update(
+                created_at=now - timedelta(hours=6)
+            )
+            UserAlertMonitorLog.objects.filter(pk=old.pk).update(
+                created_at=now - timedelta(days=30)
+            )
+            return monitor
+
+        m0 = _make_monitor(0)
+        _make_monitor(1)
+        with CaptureQueriesContext(connection) as ctx_two:
+            resp_two = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_two.status_code == status.HTTP_200_OK
+
+        for idx in range(2, 5):
+            _make_monitor(idx)
+        with CaptureQueriesContext(connection) as ctx_five:
+            resp_five = auth_client.get(
+                "/tracer/user-alerts/list_monitors/",
+                {"project_id": str(observe_project.id), "page_size": 30},
+            )
+        assert resp_five.status_code == status.HTTP_200_OK
+        assert len(ctx_five) == len(ctx_two)
+
+        rows_by_id = {row["id"]: row for row in get_result(resp_five)["table"]}
+        m0_trends = rows_by_id[str(m0.id)]["trends"]
+        assert sum(b["count"] for b in m0_trends) == 1
 
     def test_list_monitors_score_eval_hides_stale_choice_suffix(
         self, auth_client, organization, workspace, observe_project
@@ -778,6 +1085,168 @@ class TestUserAlertMonitorListAPI:
         rendered = rows[0]["metric_type"]
         assert rendered == f"{eval_config.name} (Incomplete)"
 
+    @staticmethod
+    def _eval_template(organization, workspace, name):
+        return EvalTemplate.objects.create(
+            name=f"{name} {uuid.uuid4().hex[:8]}",
+            description="A test evaluation template",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "score"},
+        )
+
+    @staticmethod
+    def _eval_config(project, template, name):
+        return CustomEvalConfig.objects.create(
+            name=name,
+            project=project,
+            eval_template=template,
+            config={},
+            mapping={},
+            filters={},
+        )
+
+    @staticmethod
+    def _monitor(organization, workspace, project, name, metric_type, metric):
+        return UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            name=name,
+            metric_type=metric_type,
+            metric=metric,
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=0.15,
+            alert_frequency=60,
+        )
+
+    def test_list_monitors_filters_by_eval_template_id(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        """eval_template_id returns the evaluation monitors on any config of
+        that template in the monitor's own project, whatever the config name."""
+        template = self._eval_template(organization, workspace, "toxicity")
+        other_template = self._eval_template(organization, workspace, "tone")
+        config = self._eval_config(observe_project, template, "toxicity_23_Dec_2026")
+        other_config = self._eval_config(observe_project, other_template, "tone")
+        second_project = Project.no_workspace_objects.create(
+            name=f"Second Observe {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        second_project_config = self._eval_config(
+            second_project, template, "toxicity_24_Dec_2026"
+        )
+
+        def make(name, metric_type, metric):
+            return self._monitor(
+                organization, workspace, observe_project, name, metric_type, metric
+            )
+
+        m1 = make("M1", "evaluation_metrics", str(config.id))
+        make("M2", "evaluation_metrics", str(other_config.id))
+        make("M3", "count_of_errors", str(config.id))
+        m4 = make("M4", "evaluation_metrics", str(config.id).upper())
+        # A config of the template in another project does not match.
+        make("M6", "evaluation_metrics", str(second_project_config.id))
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {
+                "metric_type": "evaluation_metrics",
+                "eval_template_id": str(template.id),
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        filtered_ids = {row["id"] for row in data["table"]}
+        assert filtered_ids == {str(m1.id), str(m4.id)}
+        assert data["metadata"]["total_rows"] == 2
+
+        response = auth_client.get("/tracer/user-alerts/list_monitors/")
+        assert response.status_code == status.HTTP_200_OK
+        unfiltered_ids = {row["id"] for row in get_result(response)["table"]}
+        seeded_ids = {
+            str(monitor.id)
+            for monitor in UserAlertMonitor.objects.filter(
+                name__in=["M1", "M2", "M3", "M4", "M6"]
+            )
+        }
+        assert len(seeded_ids) == 5
+        assert seeded_ids <= unfiltered_ids
+
+        # Consistency: the same rows as matching each unfiltered monitor's
+        # metric against the template's live configs in its own project.
+        expected_ids = set()
+        for monitor in UserAlertMonitor.objects.filter(id__in=unfiltered_ids):
+            template_config_ids = {
+                str(config_id)
+                for config_id in CustomEvalConfig.objects.filter(
+                    eval_template=template, project=monitor.project, deleted=False
+                ).values_list("id", flat=True)
+            }
+            if (
+                monitor.metric_type == "evaluation_metrics"
+                and monitor.metric
+                and monitor.metric.lower() in template_config_ids
+            ):
+                expected_ids.add(str(monitor.id))
+        assert filtered_ids == expected_ids
+
+    def test_list_monitors_eval_template_id_skips_non_uuid_metric(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        template = self._eval_template(organization, workspace, "toxicity")
+        config = self._eval_config(observe_project, template, "toxicity_23_Dec_2026")
+        m1 = self._monitor(
+            organization,
+            workspace,
+            observe_project,
+            "M1",
+            "evaluation_metrics",
+            str(config.id),
+        )
+        self._monitor(
+            organization,
+            workspace,
+            observe_project,
+            "M5",
+            "evaluation_metrics",
+            "not-a-uuid",
+        )
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"eval_template_id": str(template.id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [row["id"] for row in data["table"]] == [str(m1.id)]
+        assert data["metadata"]["total_rows"] == 1
+
+    def test_list_monitors_rejects_invalid_eval_template_id(self, auth_client):
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"eval_template_id": "not-a-uuid"},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_root_list_ignores_eval_template_id(
+        self, auth_client, observe_project, user_alert_monitor
+    ):
+        response = auth_client.get(
+            "/tracer/user-alerts/",
+            {"project_id": str(observe_project.id), "eval_template_id": "not-a-uuid"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["metadata"]["total_rows"] == 1
+        assert data["results"][0]["id"] == str(user_alert_monitor.id)
+
     @pytest.mark.parametrize("config_name", [None, "Named Eval Config"])
     def test_choice_monitor_metric_name_uses_display_name(
         self, auth_client, organization, workspace, observe_project, config_name
@@ -829,6 +1298,47 @@ class TestUserAlertMonitorListAPI:
         response = auth_client.get(f"/tracer/user-alerts/{monitor.id}/details/")
         assert response.status_code == status.HTTP_200_OK
         assert get_result(response)["metric_name"] == expected
+
+    def test_list_monitors_returns_threshold_type_and_rule(
+        self, auth_client, organization, workspace, observe_project, user_alert_monitor
+    ):
+        earlier = UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=observe_project,
+            name="Earlier Rule Alert",
+            metric_type="count_of_errors",
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=10.0,
+            alert_frequency=60,
+        )
+        UserAlertMonitor.objects.filter(pk=earlier.pk).update(
+            threshold_type=ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE,
+            threshold_rule=ThresholdRuleChoices.EARLIER,
+        )
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"project_id": str(observe_project.id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in get_result(response)["table"]}
+
+        expected = {
+            str(user_alert_monitor.id): ("static", "current"),
+            str(earlier.id): ("percentage_change", "earlier"),
+        }
+        for monitor_id, (threshold_type, threshold_rule) in expected.items():
+            row = rows[monitor_id]
+            assert row["threshold_type"] == threshold_type
+            assert row["threshold_rule"] == threshold_rule
+
+            details = auth_client.get(f"/tracer/user-alerts/{monitor_id}/details/")
+            assert details.status_code == status.HTTP_200_OK
+            detail = get_result(details)
+            assert row["threshold_type"] == detail["threshold_type"]
+            assert row["threshold_rule"] == detail["threshold_rule"]
 
 
 def _list_monitor_rows(client, **params):
@@ -988,6 +1498,117 @@ class TestUserAlertMonitorDetailsAPI:
         response = auth_client.get(f"/tracer/user-alerts/{other_monitor.id}/details/")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def _seed_three_logs(self, monitor):
+        base = timezone.now() - timedelta(hours=3)
+        specs = [
+            ("latency high", "warning", base),
+            ("error spike", "critical", base + timedelta(hours=1)),
+            ("token burst", "critical", base + timedelta(hours=2)),
+        ]
+        logs = []
+        for message, log_type, ts in specs:
+            log = UserAlertMonitorLog.objects.create(
+                alert=monitor,
+                type=log_type,
+                message=message,
+                time_window_start=ts - timedelta(minutes=15),
+                time_window_end=ts,
+            )
+            UserAlertMonitorLog.objects.filter(pk=log.pk).update(created_at=ts)
+            log.refresh_from_db()
+            logs.append(log)
+        return logs
+
+    def test_details_search_text_filters_logs(self, auth_client, user_alert_monitor):
+        logs = self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"search_text": "spike", "page_number": 0, "page_size": 10},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["logs"]["metadata"]["total_rows"] == 1
+        assert [row["message"] for row in data["logs"]["results"]] == ["error spike"]
+        assert data["last_triggered_at"] is not None
+        assert data["window_start"] is not None
+        assert data["window_end"] is not None
+        assert len(logs) == 3
+
+    def test_details_sort_created_at_asc(self, auth_client, user_alert_monitor):
+        self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "created_at", "sort_direction": "asc"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [row["message"] for row in data["logs"]["results"]] == [
+            "latency high",
+            "error spike",
+            "token burst",
+        ]
+
+    def test_details_sort_message_asc_and_desc(self, auth_client, user_alert_monitor):
+        self._seed_three_logs(user_alert_monitor)
+        asc = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "message", "sort_direction": "asc"},
+        )
+        assert asc.status_code == status.HTTP_200_OK
+        assert [row["message"] for row in get_result(asc)["logs"]["results"]] == [
+            "error spike",
+            "latency high",
+            "token burst",
+        ]
+
+        desc = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {"sort_by": "message", "sort_direction": "desc"},
+        )
+        assert desc.status_code == status.HTTP_200_OK
+        assert [row["message"] for row in get_result(desc)["logs"]["results"]] == [
+            "token burst",
+            "latency high",
+            "error spike",
+        ]
+
+    def test_details_default_and_unknown_sort_newest_first(
+        self, auth_client, user_alert_monitor
+    ):
+        self._seed_three_logs(user_alert_monitor)
+        for params in ({}, {"sort_by": "deleted", "sort_direction": "asc"}):
+            response = auth_client.get(
+                f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+                params,
+            )
+            assert response.status_code == status.HTTP_200_OK
+            data = get_result(response)
+            assert data["logs"]["metadata"]["total_rows"] == 3
+            assert [row["message"] for row in data["logs"]["results"]] == [
+                "token burst",
+                "error spike",
+                "latency high",
+            ]
+
+    def test_details_search_combines_with_type_and_pagination(
+        self, auth_client, user_alert_monitor
+    ):
+        self._seed_three_logs(user_alert_monitor)
+        response = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/",
+            {
+                "search_text": "e",
+                "type": ["critical"],
+                "page_number": 0,
+                "page_size": 1,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["logs"]["metadata"]["total_rows"] == 2
+        assert data["logs"]["metadata"]["total_pages"] == 2
+        assert len(data["logs"]["results"]) == 1
 
     def test_get_details_pass_fail_eval_keeps_choice_suffix(
         self, auth_client, organization, workspace, observe_project
@@ -1222,6 +1843,84 @@ class TestUserAlertMonitorUpdateAPI:
         assert monitor.metric is None
         assert monitor.threshold_metric_value is None
         assert monitor.critical_threshold_value == 5000
+
+    def _eval_monitor(self, organization, workspace, project, eval_config):
+        return UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            name="Eval Alert",
+            metric_type="evaluation_metrics",
+            metric=str(eval_config.id),
+            threshold_operator="greater_than",
+            threshold_type="static",
+            threshold_metric_value="stale-choice",
+            critical_threshold_value=0.9,
+            warning_threshold_value=0.5,
+            alert_frequency=60,
+        )
+
+    def _system_metric_body(self, project) -> dict:
+        # The edit form's PATCH for a system metric: no metric keys.
+        return {
+            "project": str(project.id),
+            "name": "Eval Alert",
+            "metric_type": "count_of_errors",
+            "threshold_operator": "greater_than",
+            "threshold_type": "static",
+            "critical_threshold_value": 10,
+            "warning_threshold_value": 5,
+            "alert_frequency": 60,
+            "filters": {},
+        }
+
+    def test_patch_eval_monitor_to_system_metric_without_metric_keys(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        custom_eval_config,
+    ):
+        monitor = self._eval_monitor(
+            organization, workspace, observe_project, custom_eval_config
+        )
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{monitor.id}/",
+            self._system_metric_body(observe_project),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+        monitor.refresh_from_db()
+        assert monitor.metric_type == "count_of_errors"
+        assert monitor.metric is None
+        assert monitor.threshold_metric_value is None
+        assert monitor.critical_threshold_value == 10
+
+    def test_patch_eval_monitor_to_system_metric_rejects_sent_metric(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        custom_eval_config,
+    ):
+        monitor = self._eval_monitor(
+            organization, workspace, observe_project, custom_eval_config
+        )
+        body = self._system_metric_body(observe_project)
+        body["metric"] = str(custom_eval_config.id)
+
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{monitor.id}/", body, format="json"
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+        monitor.refresh_from_db()
+        assert monitor.metric_type == "evaluation_metrics"
+        assert monitor.metric == str(custom_eval_config.id)
 
     @staticmethod
     def _stale_score_monitor(organization, workspace, observe_project):
@@ -1781,6 +2480,53 @@ class TestUserAlertMonitorDuplicateAPI:
         )
         assert copied_monitor.is_mute is False
 
+    @pytest.mark.parametrize("rule", ["earlier", "current"])
+    def test_duplicate_keeps_the_threshold_rule(
+        self, auth_client, user_alert_monitor, rule
+    ):
+        # A copy reads its thresholds in the meaning the original's are in: an
+        # "earlier" provider error-rate monitor is read on the share with no
+        # errors, a "current" one on the share with errors.
+        user_alert_monitor.metric_type = "service_provider_error_rates"
+        user_alert_monitor.threshold_rule = rule
+        user_alert_monitor.save(update_fields=["metric_type", "threshold_rule"])
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": f"Copy {rule}"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name=f"Copy {rule}")
+        assert copied_monitor.threshold_rule == rule
+
+    def test_duplicate_keeps_the_anomaly_settings(
+        self, auth_client, user_alert_monitor
+    ):
+        # A copy fires at the same band; it has not been checked yet.
+        user_alert_monitor.threshold_type = "anomaly_detection"
+        user_alert_monitor.critical_threshold_value = None
+        user_alert_monitor.anomaly_std_multiplier = 2.5
+        user_alert_monitor.anomaly_history_periods = 14
+        user_alert_monitor.last_evaluation_state = "anomaly"
+        user_alert_monitor.last_evaluation_at = timezone.now()
+        user_alert_monitor.save()
+
+        response = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": "Copy anomaly"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+        copied_monitor = UserAlertMonitor.objects.get(name="Copy anomaly")
+        assert copied_monitor.threshold_type == "anomaly_detection"
+        assert copied_monitor.anomaly_std_multiplier == 2.5
+        assert copied_monitor.anomaly_history_periods == 14
+        assert copied_monitor.last_evaluation_state == ""
+        assert copied_monitor.last_evaluation_at is None
+
     def test_duplicate_monitor_rejects_duplicate_name(
         self, auth_client, user_alert_monitor
     ):
@@ -1862,6 +2608,94 @@ class TestUserAlertMonitorDuplicateAPI:
         assert response.status_code == status.HTTP_200_OK
         copied_monitor = UserAlertMonitor.objects.get(name="Stale Score Alert Copy")
         assert copied_monitor.threshold_metric_value is None
+
+    def test_duplicate_monitor_refused_at_plan_limit(
+        self, auth_client, organization, user_alert_monitor
+    ):
+        def _enforce_limit(resource, *, org_id, current_count):
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert not UserAlertMonitor.no_workspace_objects.filter(
+            name="Limit Copy"
+        ).exists()
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
+
+    def test_duplicate_monitor_limit_counts_whole_org(
+        self, auth_client, organization, user, user_alert_monitor
+    ):
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 2:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/user-alerts/duplicate/",
+                {"id": str(user_alert_monitor.id), "name": "Org Limit Copy"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [2]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 2
+        )
+
+
+@pytest.mark.django_db
+def test_omega_defaults_deferred_uses_live_monitor_count(
+    organization, user, observe_project, user_alert_monitor
+):
+    """The Omega batch quota counts live monitors in every workspace."""
+    from tracer.services.omega_deployments.ensure.quota import defaults_deferred
+    from tracer.utils.monitor import live_monitor_count
+
+    create_other_workspace_project_and_monitor(organization, user)
+    UserAlertMonitor.no_workspace_objects.create(
+        organization=organization,
+        workspace=observe_project.workspace,
+        project=observe_project,
+        name=f"Deleted Alert {uuid.uuid4().hex[:8]}",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.1,
+        alert_frequency=60,
+        deleted=True,
+    )
+    observed = []
+
+    def _record(resource, *, org_id, current_count):
+        observed.append(current_count)
+
+    with patch(
+        "tracer.services.omega_deployments.ensure.quota.check_ee_can_create",
+        side_effect=_record,
+    ):
+        assert defaults_deferred(str(organization.id), 2) is None
+
+    assert live_monitor_count(organization.id) == 2
+    assert observed == [3]
 
 
 @pytest.mark.integration
@@ -2160,6 +2994,40 @@ class TestUserAlertMonitorLogListAllAPI:
         data = get_result(response)
         assert isinstance(data, list)
 
+    def test_list_all_supports_bounded_limit_and_offset(
+        self, auth_client, user_alert_log
+    ):
+        for index in range(2):
+            UserAlertMonitorLog.no_workspace_objects.create(
+                alert=user_alert_log.alert,
+                type="critical",
+                message=f"Additional alert {index}",
+                resolved=False,
+            )
+
+        response = auth_client.get(
+            "/tracer/user-alert-logs/all/", {"limit": 1, "offset": 1}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert isinstance(get_result(response), list)
+        assert len(get_result(response)) == 1
+
+    def test_list_all_joins_resolved_user_organization(
+        self, auth_client, user_alert_log, user
+    ):
+        user_alert_log.resolved = True
+        user_alert_log.resolved_by = user
+        user_alert_log.save(update_fields=["resolved", "resolved_by"])
+
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.get("/tracer/user-alert-logs/all/", {"limit": 1})
+
+        assert response.status_code == status.HTTP_200_OK
+        log_table = UserAlertMonitorLog._meta.db_table
+        log_queries = [query["sql"] for query in queries if log_table in query["sql"]]
+        assert any('"accounts_organization"' in sql for sql in log_queries)
+
     def test_list_all_excludes_other_workspace_logs(
         self, auth_client, organization, user, user_alert_log
     ):
@@ -2203,6 +3071,26 @@ class TestUserAlertMonitorLogListForAlertAPI:
         assert response.status_code == status.HTTP_200_OK
         data = get_result(response)
         assert isinstance(data, list)
+
+    def test_list_logs_for_alert_supports_bounded_limit_and_offset(
+        self, auth_client, user_alert_monitor, user_alert_log
+    ):
+        for index in range(2):
+            UserAlertMonitorLog.no_workspace_objects.create(
+                alert=user_alert_monitor,
+                type="critical",
+                message=f"Additional alert log {index}",
+                resolved=False,
+            )
+
+        response = auth_client.get(
+            f"/tracer/user-alert-logs/{user_alert_monitor.id}/list/",
+            {"limit": 1, "offset": 1},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert isinstance(get_result(response), list)
+        assert len(get_result(response)) == 1
 
     def test_list_logs_for_alert_excludes_other_workspace_alert(
         self, auth_client, organization, user

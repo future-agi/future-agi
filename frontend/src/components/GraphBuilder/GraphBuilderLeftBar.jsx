@@ -34,7 +34,7 @@ const GraphBuilderLeftBar = ({ onSave, saveLoading, agentType }) => {
           variant="contained"
           onClick={onSave}
           startIcon={
-            <SvgColor src="/assets/prompt/saveDefault.svg" width="16px" />
+            <SvgColor src="/assets/prompt/saveDefault.svg" width="14px" />
           }
           loading={saveLoading}
         >
@@ -101,8 +101,8 @@ const GraphBuilderLeftBar = ({ onSave, saveLoading, agentType }) => {
                 <SvgColor
                   src={icon}
                   sx={{
-                    width: "16px",
-                    height: "16px",
+                    width: "14px",
+                    height: "14px",
                     color,
                     flexShrink: 0,
                   }}

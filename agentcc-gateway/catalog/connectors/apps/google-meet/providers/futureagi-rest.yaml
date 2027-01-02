@@ -1,8 +1,9 @@
 schema: connector-manifest/v1#provider
 app: google-meet
 id: futureagi-rest
-version: 1.0.0
+version: 1.1.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga
@@ -41,6 +42,7 @@ auth:
     registration:
       - preregistered
     clientGroup: google
+    clientSources: [org, platform]
   verify:
     tool: get_space
 tools:
@@ -100,3 +102,8 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

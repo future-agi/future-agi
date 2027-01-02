@@ -18,6 +18,8 @@ import {
   RUN_PLAN_COPY as COPY,
 } from "./readiness/readiness.constants";
 import { RUN_DIALOG_COPY } from "../workspace.constants";
+import useSearchDraft from "../scenarios/useSearchDraft";
+import { KEYS_SETTLE_MS } from "./useRunPick";
 
 type Member = {
   scenario_key: string;
@@ -164,7 +166,7 @@ function FoldedGroup({
         >
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{
               color: "text.secondary",
               flexShrink: 0,
@@ -196,7 +198,7 @@ function FoldedGroup({
             size="small"
             color="inherit"
             onClick={onFix}
-            endIcon={<Iconify icon="solar:arrow-up-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-up-linear" width={13} />}
             sx={{
               flexShrink: 0,
               px: 1,
@@ -218,6 +220,30 @@ function FoldedGroup({
         ))}
       </Collapse>
     </Box>
+  );
+}
+
+function ChecklistSearch({
+  query,
+  onQueryChange,
+}: {
+  query: string;
+  onQueryChange: (query: string) => void;
+}) {
+  const search = useSearchDraft(query, onQueryChange, KEYS_SETTLE_MS);
+  return (
+    <FormSearchField
+      searchQuery={search.text}
+      onChange={(event: ChangeEvent<HTMLInputElement>) =>
+        search.type(event.target.value)
+      }
+      // The server reads at most 200 characters of a search.
+      inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
+      sx={{
+        width: 168,
+        "& .MuiInputBase-input": { py: 0.5, typography: "s1" },
+      }}
+    />
   );
 }
 
@@ -259,6 +285,7 @@ export default function ScenarioChecklist({
   asked?: number | null;
   // The header checkbox: the whole suite picked, some, or none.
   allState?: "all" | "some" | "none";
+  // The search the list shows; what is still being typed stays in the box.
   query?: string;
   onQueryChange: (query: string) => void;
   hasMore?: boolean;
@@ -415,18 +442,7 @@ export default function ScenarioChecklist({
               <Skeleton variant="rounded" width={140} height={12} />
             </Box>
           )}
-          <FormSearchField
-            searchQuery={query}
-            onChange={(event: ChangeEvent<HTMLInputElement>) =>
-              onQueryChange(event.target.value)
-            }
-            // The server reads at most 200 characters of a search.
-            inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
-            sx={{
-              width: 168,
-              "& .MuiInputBase-input": { py: 0.5, typography: "s1" },
-            }}
-          />
+          <ChecklistSearch query={query} onQueryChange={onQueryChange} />
         </Stack>
         <Box
           ref={listRef}

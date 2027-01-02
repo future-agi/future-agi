@@ -216,21 +216,25 @@ export default function VersionsPanel({ env }) {
       {upstreamRow}
       <MetricStrip
         wrap
+        size="sm"
         items={[
           {
             key: "environment",
+            mono: true,
             label: tiles.environment,
             value: envDefault ? named(envDefault) : COPY.none,
             hint: envDefault && (newerEnv ? tiles.newer : tiles.inUse),
           },
           {
             key: "agent",
+            mono: true,
             label: tiles.agent,
             value: data.defaults.agent ? named(data.defaults.agent) : COPY.none,
             hint: data.defaults.agent && tiles.agentSub,
           },
           {
             key: "scenarios",
+            mono: true,
             label: tiles.scenarios,
             value: suite ? named(suite) : COPY.none,
             hint:
@@ -309,7 +313,7 @@ export default function VersionsPanel({ env }) {
             <Typography
               sx={{
                 typography: "s3",
-                fontWeight: 500,
+                fontWeight: 600,
                 color: "text.subtitle",
                 px: 2.5,
                 py: 0.75,

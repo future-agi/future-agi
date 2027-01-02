@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-CATALOG_VERSION = 1
+CATALOG_VERSION = 2
 EVAL_CANDIDATES_CTE = "__sql_eval_candidates"
 SOURCE_CTES = frozenset({EVAL_CANDIDATES_CTE})
 IDENTITY_SEMANTICS = "Raw storage identifiers: merged session/user identities are not consolidated. Joins and distinct counts may differ from Observe after an identity merge."
@@ -81,12 +81,15 @@ COLUMNS = {
         "end_time": "Nullable(DateTime64)",
         "latency_ms": "Int32",
         "status": "String",
+        "status_message": "String",
         "model": "String",
         "provider": "String",
         "total_tokens": "Int32",
         "cost": "Float64",
+        "tags": "String",
         "attrs_string": "Map(String, String)",
         "attrs_number": "Map(String, Float64)",
+        "attrs_bool": "Map(String, UInt8)",
     },
     "traces": {
         "id": "UUID",
@@ -190,10 +193,10 @@ COLUMNS["derived_metrics"] = {
 }
 
 DESCRIPTIONS = {
-    "spans": "One live span in the selected start-time window; no prompt or output payloads.",
+    "spans": "One live span in the selected start-time window; no prompt or output payloads. status_message holds error text; tags is a JSON array string of ingested tags (not UI-saved edits); attrs_bool maps boolean keys to UInt8 (1 = true, 0 = false — use mapContains(attrs_bool, 'key') to distinguish false from absent).",
     "traces": "One live trace created in the selected window.",
-    "sessions": "Sessions first seen in the window; locale is the latest present span locale in that window. Identity history is not time-ordered, so a narrow window can still reach the 10M-row read limit.",
-    "users": "Users first seen in the window (not active-user counts). Identity history is not time-ordered, so a narrow window can still reach the 10M-row read limit.",
+    "sessions": "Sessions whose first_seen is in the window. Each ingested batch writes first_seen again, so it is near the session's latest data, not its start: for sessions active in the window use count(DISTINCT session_id) on spans. locale is the latest present span locale in that window. Identity history is not time-ordered, so a narrow window can still reach the 10M-row read limit.",
+    "users": "Users whose first_seen is in the window (not active-user counts). A later ingested batch can write first_seen again, so it does not date a new user: for users active in the window use count(DISTINCT user_id) on spans. Identity history is not time-ordered, so a narrow window can still reach the 10M-row read limit.",
     "eval_results": "Live scores created in the window with project-owned config and target; run_id is null until real execution provenance exists; eval_task_id is the task key. Sampling metadata is nullable for legacy results. Results of configurations deleted later are kept with config_deleted = 1 (Observe hides them); projects with more than 1,000 configurations cannot use this dataset. Target ownership may scan retained history, including old targets of recent backfills: shortening the eval window may not avoid the fixed 10M-row read ceiling. Over-budget queries fail; no partial aggregates are returned.",
     "derived_metrics": "Committed derived-metric attempts; windows fully contained in the selected window. std_error and the 95% interval ci_low..ci_high are set only when ci_status = 'ok'; otherwise ci_reason says why no interval exists. Requires the derived metrics schema and reader grants.",
     "annotations": "Unified scores with explicit organization, workspace and tracer-project ownership; legacy null ownership is excluded.",
@@ -414,7 +417,7 @@ def sources(scope: Scope, *, session_locale: bool = True) -> dict[str, str]:
         ]
     )
     result = {
-        "spans": f"SELECT id, trace_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, end_user_id AS user_id, end_user_id AS raw_user_id, name, start_time, end_time, latency_ms, status, model, provider, total_tokens, cost, attrs_string, attrs_number FROM spans FINAL WHERE {span_scope}",
+        "spans": f"SELECT id, trace_id, trace_session_id AS session_id, trace_session_id AS raw_session_id, end_user_id AS user_id, end_user_id AS raw_user_id, name, start_time, end_time, latency_ms, status, status_message, model, provider, total_tokens, cost, tags, attrs_string, attrs_number, attrs_bool FROM spans FINAL WHERE {span_scope}",
         "traces": f"SELECT id, session_id, session_id AS raw_session_id, name, external_id, created_at, metadata FROM traces FINAL WHERE {trace_scope}",
         "sessions": f"SELECT s.trace_session_id AS id, s.trace_session_id AS raw_id, s.external_session_id AS external_id, s.first_seen, coalesce(l.locale, '') AS locale FROM (SELECT trace_session_id, external_session_id, first_seen FROM trace_sessions FINAL WHERE {session_scope}) AS s LEFT JOIN (SELECT trace_session_id, argMaxIf(attrs_string['locale'], tuple(start_time, id), mapContains(attrs_string, 'locale')) AS locale FROM spans FINAL WHERE {span_scope} AND trace_session_id IS NOT NULL GROUP BY trace_session_id) AS l ON s.trace_session_id = l.trace_session_id",
         "users": f"SELECT end_user_id AS id, end_user_id AS raw_id, user_id AS external_id, user_id_type, first_seen, metadata FROM end_users FINAL WHERE project_id = {project} AND organization_id = {org} AND is_deleted = 0 AND {window('first_seen')}",

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "yokoy"
-version: "1.0.0"
+version: "1.0.1"
 name: "Yokoy"
 description: "AI-driven spend management automating enterprise expense audits, supplier invoices, and cards."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.yokoy.ai/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.yokoy.ai/"

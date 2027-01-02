@@ -1,70 +1,104 @@
-schema: "connector-manifest/v1#provider"
-app: "gcp-gcs"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: gcp-gcs
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/gcp-gcs/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/gcp-gcs/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+  - user
 auth:
-  kind: "oauth2"
-  help: "Supply a Google Cloud Storage OAuth2 access token."
+  kind: oauth2
+  help: Sign in with a Google account.
   oauth2:
-    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth"
-    tokenUrl: "https://oauth2.googleapis.com/token"
+    authorizeUrl: https://accounts.google.com/o/oauth2/v2/auth
+    tokenUrl: https://oauth2.googleapis.com/token
     scopes:
-      - "https://www.googleapis.com/auth/devstorage.read_write"
+      - https://www.googleapis.com/auth/devstorage.read_write
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    extraAuthorizeParams:
+      access_type: offline
+      prompt: consent
+    refresh:
+      supported: true
+      rotates: false
+    revocation:
+      url: https://oauth2.googleapis.com/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration:
+      - preregistered
+    clientGroup: google
+    clientSources:
+      - org
+      - platform
   verify:
-    tool: "list_buckets"
+    tool: list_buckets
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://cloud.google.com/storage/docs/json_api/v1"
-    format: "openapi-3"
-    sha256: "8d6240ce1ceea0269a6f7572b18a1c4912e5f6bb739a790f5f7df70ddd0112c1"
-    licence: "Vendor API specification at googleapis.com"
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/storage/v1/storage-api.json
+    format: google-discovery
+    sha256: f006fcfde7c604fe516a57429e14f56fe20ee3095c8d61f3fe4df26122f0e3cb
+    licence: BSD-3-Clause (googleapis/google-api-go-client)
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://cloud.google.com/storage/docs/json_api/v1"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://cloud.google.com/storage/docs/json_api/v1"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://cloud.google.com/storage/docs/json_api/v1"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://cloud.google.com/storage/docs/json_api/v1"
-    fetchedAt: "2026-12-03"
+  - fact: auth.oauth2.authorizeUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.tokenUrl
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.pkce
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.clientAuth
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.extraAuthorizeParams
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.refresh
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.revocation.url
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: '2026-12-31'
+  - fact: auth.oauth2.scopes
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/storage/v1/storage-api.json
+    fetchedAt: '2026-12-31'
+  - fact: upstream.spec
+    url: https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/storage/v1/storage-api.json
+    fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+      - connect
+      - list_tools
+      - invoke

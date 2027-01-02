@@ -1,5 +1,6 @@
 """Azure base URL validation in normalization and credential preflight."""
 
+import socket
 from unittest.mock import Mock
 
 import pytest
@@ -20,6 +21,19 @@ from model_hub.utils.custom_model_credentials import (
     custom_model_credential_error,
 )
 from model_hub.utils.utils import validate_model_working
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in {"synthetic.openai.azure.com", "proxy.example.test"}:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
+
 
 API_KEYS_URL = "/model-hub/api-keys/"
 CREATE_URL = "/model-hub/custom_models/create/"

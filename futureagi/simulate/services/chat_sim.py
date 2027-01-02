@@ -1,7 +1,10 @@
 import uuid
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import structlog
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -18,6 +21,12 @@ from simulate.pydantic_schemas.chat import (
 )
 from simulate.services.chat_initial_message import get_chat_initial_message
 from simulate.services.chat_service_manager import ChatServiceManager
+from simulate.services.sdk_prompt_chat_send import (
+    SDKPromptChatSendConflict,
+    SDKPromptChatSendOutcomeUnknown,
+    complete_send,
+    reserve_send,
+)
 from simulate.services.test_executor import (
     TestExecutor,
     merge_call_metadata_preserving_watermark,
@@ -237,10 +246,31 @@ def initiate_chat(
         chat_service = _get_chat_service(organization, workspace)
 
         # Get system prompt from CallExecution metadata (already enhanced with row data if applicable)
+        from simulate.services.call_metadata_prompts import (
+            resolve_call_metadata_prompt,
+        )
+
+        exec_meta = (
+            getattr(call_execution.test_execution, "execution_metadata", None)
+            if call_execution.test_execution_id
+            else None
+        )
         system_prompt = (
-            call_execution.call_metadata.get("system_prompt")
-            or call_execution.call_metadata.get("dynamic_prompt")
-            or call_execution.call_metadata.get("base_prompt")
+            resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "system_prompt",
+                execution_metadata=exec_meta,
+            )
+            or resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "dynamic_prompt",
+                execution_metadata=exec_meta,
+            )
+            or resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "base_prompt",
+                execution_metadata=exec_meta,
+            )
         )
 
         if not system_prompt:
@@ -388,6 +418,10 @@ def initiate_chat(
             organization_id=str(organization.id),
             run_test_id=str(call_execution.test_execution.run_test_id),
             test_execution_id=str(call_execution.test_execution_id),
+            workspace_id=call_execution.test_execution.run_test.workspace_id,
+            call_execution_id=str(call_execution.id),
+            status=str(run.status),
+            publish_environment=True,
         )
 
         return [message]
@@ -470,7 +504,7 @@ def run_prompt_based_conversation(
         conversation_history = []
         existing_messages = ChatMessageModel.objects.filter(
             call_execution=call_execution
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
         for msg in existing_messages:
             for content_item in msg.content or []:
@@ -653,6 +687,103 @@ def run_prompt_based_conversation(
 SDK_TURN_LIMIT_ENDED_REASON = "Chat ended: the SDK reached its turn limit"
 
 
+def _metadata_session_id(metadata: dict) -> str | None:
+    return metadata.get("chat_session_id") or metadata.get("vapi_chat_session_id")
+
+
+def _chat_message_to_dict(message):
+    if hasattr(message, "model_dump"):
+        return message.model_dump(mode="json")
+    if hasattr(message, "dict"):
+        return message.dict()
+    return message
+
+
+def _sdk_prompt_outcome_is_atomic(chat_service: ChatServiceManager) -> bool:
+    return (
+        isinstance(chat_service, ChatServiceManager)
+        and chat_service.provider == ChatProviderChoices.FUTUREAGI
+    )
+
+
+def _sdk_attempt_scope(locked_call: CallExecution) -> SimpleNamespace:
+    # Include started_at in the digest scope so a new attempt on the same row
+    # cannot collide even if prior rows were not cleaned up yet.
+    run_id = locked_call.started_at.isoformat() if locked_call.started_at else ""
+    return SimpleNamespace(claim_token=None, legacy_dispatch=None, run_id=run_id)
+
+
+def _reserve_keyed_sdk_chat_send(
+    call_execution: CallExecution,
+    chat_service: ChatServiceManager,
+    sdk_send_key: uuid.UUID,
+    messages: list[ChatMessage],
+    metrics: dict[str, float | int | None] | None,
+    *,
+    own_start,
+    allow_start: bool,
+):
+    payload_messages = [_chat_message_to_dict(m) for m in messages]
+    outcome_is_atomic = _sdk_prompt_outcome_is_atomic(chat_service)
+    with transaction.atomic():
+        current = (
+            CallExecution.all_objects.select_for_update(of=("self",))
+            .select_related("test_execution")
+            .get(pk=call_execution.pk)
+        )
+        session_id = _metadata_session_id(current.call_metadata or {})
+        if not session_id:
+            return None, None
+        attempt = _sdk_attempt_scope(current)
+        can_start = (
+            allow_start
+            and not current.deleted
+            and current.status == CallExecution.CallStatus.ONGOING
+            and current.started_at == own_start
+            and current.test_execution.status
+            in (
+                TestExecution.ExecutionStatus.RUNNING,
+                TestExecution.ExecutionStatus.EVALUATING,
+            )
+        )
+        send = reserve_send(
+            current,
+            attempt,
+            session_id,
+            sdk_send_key,
+            payload_messages,
+            metrics,
+            can_start=can_start,
+            outcome_is_atomic=outcome_is_atomic,
+        )
+        return send, session_id
+
+
+def lookup_sdk_chat_send(
+    call_execution: CallExecution,
+    organization: Organization,
+    workspace: Workspace,
+    *,
+    sdk_send_key: uuid.UUID,
+    messages: list[ChatMessage],
+    metrics: dict[str, float | int | None] | None = None,
+):
+    """Look up a completed/conflicting/unknown keyed send without starting one."""
+    chat_service = _get_chat_service(organization, workspace)
+    send, _ = _reserve_keyed_sdk_chat_send(
+        call_execution,
+        chat_service,
+        sdk_send_key,
+        messages,
+        metrics,
+        own_start=call_execution.started_at,
+        allow_start=False,
+    )
+    if send is not None and send.response is not None:
+        return send.response or None
+    return None
+
+
 def send_message_to_chat(
     call_execution: CallExecution,
     organization: Organization,
@@ -662,6 +793,7 @@ def send_message_to_chat(
     store_sync: bool = False,
     started_at=_START_AS_READ,
     final_turn: bool = False,
+    sdk_send_key: uuid.UUID | None = None,
 ):
     """Send a turn to the chat.
 
@@ -681,11 +813,30 @@ def send_message_to_chat(
         call_execution.started_at if started_at is _START_AS_READ else started_at
     )
     try:
+        chat_service = None
+        keyed_send = None
+        if sdk_send_key is not None:
+            chat_service = _get_chat_service(organization, workspace)
+            keyed_send, _ = _reserve_keyed_sdk_chat_send(
+                call_execution,
+                chat_service,
+                sdk_send_key,
+                messages,
+                metrics,
+                own_start=own_start,
+                allow_start=True,
+            )
+            if keyed_send is None:
+                return None
+            if keyed_send.response is not None:
+                return keyed_send.response or None
+
         if call_execution.status != CallExecution.CallStatus.ONGOING:
             raise Exception("Call execution is not ongoing")
 
         # Get chat service (provider is determined from metadata or env)
-        chat_service = _get_chat_service(organization, workspace)
+        if chat_service is None:
+            chat_service = _get_chat_service(organization, workspace)
 
         # Get session ID (support both new and legacy keys)
         chat_session_id = _get_session_id_from_metadata(call_execution)
@@ -697,44 +848,9 @@ def send_message_to_chat(
 
         chat_session_messages = session_result.messages or []
 
-        # Send message using ChatServiceManager
-        send_result = chat_service.send_message(
-            session_id=chat_session_id,
-            messages=messages,
-        )
-
-        if not send_result.success:
-            raise Exception(f"Failed to send message: {send_result.error}")
-
-        # Always preserve measured simulator usage when available, merging
-        # caller-supplied metrics only for latency so caller latency dicts
-        # never discard provider token counts.
-        if send_result.usage:
-            usage = send_result.usage
-            caller_metrics = metrics if isinstance(metrics, dict) else {}
-            caller_latency = caller_metrics.get(
-                "latency_ms", caller_metrics.get("latency")
-            )
-            metrics = {
-                **caller_metrics,
-                "input_tokens": usage.input_tokens or 0,
-                "output_tokens": usage.output_tokens or 0,
-                "total_tokens": usage.total_tokens or 0,
-                "latency_ms": caller_latency,
-            }
-
         # Lazy import to avoid circular dependency
-        from simulate.tasks.chat_sim import store_chat_messages
+        from simulate.tasks.chat_sim import chat_store_metrics, store_chat_messages
 
-        # Serialize Pydantic ChatMessage objects to plain dicts before dispatch.
-        # `apply_async` → Temporal round-trips args through
-        # `json.loads(json.dumps(..., default=str))` (see
-        # `tfc/temporal/drop_in/runner.py::_make_serializable`). `default=str`
-        # stringifies Pydantic models into `"role='user' content='...'"` — not
-        # valid JSON objects — so `store_chat_messages` then sees a list of
-        # strings and blows up at `msg.get("content")` with
-        # `'str' object has no attribute 'get'`, swallowing the exception and
-        # leaving the chat stuck in ANALYZING forever.
         def _to_dict(msg):
             if hasattr(msg, "model_dump"):
                 return msg.model_dump()
@@ -742,53 +858,132 @@ def send_message_to_chat(
                 return msg.dict()
             return msg
 
-        input_messages_serialized = [
-            _to_dict(m) for m in (send_result.input_messages or [])
-        ]
-        output_messages_serialized = [
-            _to_dict(m) for m in (send_result.output_messages or [])
-        ]
-
-        # Set ANALYZING *before* persisting messages so that eval tasks
-        # dispatched inside store_chat_messages see the correct status. Only
-        # a call still ONGOING, open and under this send's own start, as this
-        # send read it, is ended: a call cancelled or closed by a sweep
-        # meanwhile, or started again by another attempt, keeps its outcome,
-        # and its messages are stored without the chat-ended completion,
-        # charge and evals.
-        has_chat_ended = send_result.has_chat_ended
-        ended_reason = send_result.ended_reason
-        if final_turn and not has_chat_ended:
-            has_chat_ended = True
-            ended_reason = SDK_TURN_LIMIT_ENDED_REASON
-
-        chat_ended = False
-        if has_chat_ended:
-            ended_fields = {
-                "status": CallExecution.CallStatus.ANALYZING,
-                "completed_at": timezone.now(),
-            }
-            if ended_reason:
-                ended_fields["ended_reason"] = ended_reason
-            chat_ended = bool(
-                CallExecution.objects.filter(
-                    id=call_execution.id,
-                    status=CallExecution.CallStatus.ONGOING,
-                    started_at=own_start,
-                    completed_at=call_execution.completed_at,
-                ).update(**ended_fields)
+        # For DB-local providers (FutureAGI), keep provider session write +
+        # complete_send in one atomic transaction so an interrupted worker
+        # rolls back both cleanly. Remote providers (Vapi) run outside the lock.
+        outcome_is_atomic = keyed_send is not None and _sdk_prompt_outcome_is_atomic(
+            chat_service
+        )
+        outer_tx = transaction.atomic() if outcome_is_atomic else nullcontext()
+        with outer_tx:
+            send_result = chat_service.send_message(
+                session_id=chat_session_id,
+                messages=messages,
             )
-            if chat_ended:
-                for name, value in ended_fields.items():
-                    setattr(call_execution, name, value)
-            else:
-                logger.info(
-                    "chat_ended_on_a_finished_call",
-                    call_execution_id=str(call_execution.id),
+
+            if not send_result.success:
+                raise Exception(f"Failed to send message: {send_result.error}")
+
+            # Always preserve measured simulator usage when available, merging
+            # caller-supplied metrics only for latency so caller latency dicts
+            # never discard provider token counts.
+            if send_result.usage:
+                usage = send_result.usage
+                caller_metrics = metrics if isinstance(metrics, dict) else {}
+                caller_latency = caller_metrics.get(
+                    "latency_ms", caller_metrics.get("latency")
                 )
+                metrics = {
+                    **caller_metrics,
+                    "input_tokens": usage.input_tokens or 0,
+                    "output_tokens": usage.output_tokens or 0,
+                    "total_tokens": usage.total_tokens or 0,
+                    "latency_ms": caller_latency,
+                }
+
+            # Serialize Pydantic ChatMessage objects to plain dicts before dispatch.
+            # `apply_async` -> Temporal round-trips args through
+            # `json.loads(json.dumps(..., default=str))` (see
+            # `tfc/temporal/drop_in/runner.py::_make_serializable`). `default=str`
+            # stringifies Pydantic models into `"role='user' content='...'"` — not
+            # valid JSON objects — so `store_chat_messages` then sees a list of
+            # strings and blows up at `msg.get("content")` with
+            # `'str' object has no attribute 'get'`, swallowing the exception and
+            # leaving the chat stuck in ANALYZING forever.
+            input_messages_serialized = [
+                _to_dict(m) for m in (send_result.input_messages or [])
+            ]
+            output_messages_serialized = [
+                _to_dict(m) for m in (send_result.output_messages or [])
+            ]
+
+            has_chat_ended = send_result.has_chat_ended
+            ended_reason = send_result.ended_reason
+            if final_turn and not has_chat_ended:
+                has_chat_ended = True
+                ended_reason = SDK_TURN_LIMIT_ENDED_REASON
+
+            chat_ended = False
+            inner_tx = nullcontext() if outcome_is_atomic else transaction.atomic()
+            with inner_tx:
+                # Set ANALYZING *before* persisting messages so that eval tasks
+                # dispatched inside store_chat_messages see the correct status. Only
+                # a call still ONGOING, open and under this send's own start, as this
+                # send read it, is ended: a call cancelled or closed by a sweep
+                # meanwhile, or started again by another attempt, keeps its outcome,
+                # and its messages are stored without the chat-ended completion,
+                # charge and evals.
+                if has_chat_ended:
+                    ended_fields = {
+                        "status": CallExecution.CallStatus.ANALYZING,
+                        "completed_at": timezone.now(),
+                    }
+                    if ended_reason:
+                        ended_fields["ended_reason"] = ended_reason
+                    chat_ended = bool(
+                        CallExecution.objects.filter(
+                            id=call_execution.id,
+                            status=CallExecution.CallStatus.ONGOING,
+                            started_at=own_start,
+                            completed_at=call_execution.completed_at,
+                        ).update(**ended_fields)
+                    )
+                    if chat_ended:
+                        for name, value in ended_fields.items():
+                            setattr(call_execution, name, value)
+                    else:
+                        logger.info(
+                            "chat_ended_on_a_finished_call",
+                            call_execution_id=str(call_execution.id),
+                        )
+                if keyed_send is not None:
+                    json_input = [
+                        _chat_message_to_dict(m)
+                        for m in (send_result.input_messages or [])
+                    ]
+                    json_output = [
+                        _chat_message_to_dict(m)
+                        for m in (send_result.output_messages or [])
+                    ]
+                    full_history_json = (
+                        [_chat_message_to_dict(m) for m in chat_session_messages]
+                        + json_input
+                        + json_output
+                    )
+                    replay_payload = {
+                        "input_message": (
+                            json_input
+                            if send_result.input_messages is not None
+                            else None
+                        ),
+                        "output_message": (
+                            json_output
+                            if send_result.output_messages is not None
+                            else None
+                        ),
+                        "message_history": full_history_json,
+                        "chat_ended": has_chat_ended,
+                        "ended_reason": ended_reason,
+                        "chat_end_recorded": chat_ended,
+                    }
+                    complete_send(keyed_send, replay_payload)
 
         # Store chat messages — synchronously when called from the prompt-based
         # conversation loop so that all messages are in the DB before aggregation.
+        # A chat-ended store carries this send's own start inside ``metrics``
+        # (not as a new argument, so workers of either version run either
+        # payload): it completes, charges and evaluates the call only while
+        # the call is still this attempt's ANALYZING call.
         store_args = (
             str(call_execution.id),
             str(organization.id),
@@ -798,7 +993,7 @@ def send_message_to_chat(
             chat_ended,
             chat_session_id,
             timezone.now(),
-            metrics,
+            chat_store_metrics(metrics, own_start) if chat_ended else metrics,
         )
 
         if store_sync:
@@ -832,6 +1027,10 @@ def send_message_to_chat(
                 organization_id=str(organization.id),
                 run_test_id=str(call_execution.test_execution.run_test_id),
                 test_execution_id=str(call_execution.test_execution_id),
+                workspace_id=call_execution.test_execution.run_test.workspace_id,
+                call_execution_id=str(call_execution.id),
+                status=str(call_execution.status),
+                publish_environment=True,
             )
 
         # Build the full post-turn message history for the SDK.
@@ -856,6 +1055,8 @@ def send_message_to_chat(
             "chat_end_recorded": chat_ended,
         }
 
+    except (SDKPromptChatSendConflict, SDKPromptChatSendOutcomeUnknown):
+        raise
     except Exception as e:
         logger.exception(f"Error sending message to chat: {str(e)}")
         _fail_unless_finished(call_execution, str(e), started_at=own_start)
@@ -921,6 +1122,10 @@ def finalize_chat_execution(
         organization_id=str(call_execution.test_execution.run_test.organization_id),
         run_test_id=str(call_execution.test_execution.run_test_id),
         test_execution_id=str(call_execution.test_execution_id),
+        workspace_id=call_execution.test_execution.run_test.workspace_id,
+        call_execution_id=str(call_execution.id),
+        status=str(call_execution.status),
+        publish_environment=True,
     )
 
     try:

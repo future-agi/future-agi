@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
@@ -8,6 +9,7 @@ import { convertKeysToSnakeCase } from "./common";
 import { useDatasetOptimizationStoreShallow } from "./states";
 
 const DatasetOptimizationCancelled = ({ optimization }) => {
+  const runAccess = useOptimizationAccess();
   const { setRerunDefaultValues, setIsCreateDrawerOpen } =
     useDatasetOptimizationStoreShallow((state) => ({
       setRerunDefaultValues: state.setRerunDefaultValues,
@@ -64,7 +66,7 @@ const DatasetOptimizationCancelled = ({ optimization }) => {
           }}
         >
           <SvgColor
-            sx={{ color: "status.danger.fg", width: 22 }}
+            sx={{ color: "status.danger.fg", width: 20 }}
             src="/assets/icons/ic_failed.svg"
           />
         </Box>
@@ -86,13 +88,13 @@ const DatasetOptimizationCancelled = ({ optimization }) => {
           <span>
             <Button
               variant="outlined"
-              disabled={optimization?.modelDeprecated}
+              disabled={runAccess.blocked || optimization?.modelDeprecated}
               onClick={handleRerun}
               startIcon={
-                <SvgColor width={20} src="/assets/icons/ic_refresh.svg" />
+                <SvgColor width={18} src="/assets/icons/ic_refresh.svg" />
               }
             >
-              Re-Run Optimization
+              {runAccess.label("Re-Run Optimization")}
             </Button>
           </span>
         </CustomTooltip>

@@ -5,17 +5,18 @@ import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { interpolateColorBasedOnScore } from "src/utils/utils";
-import { TestRunExecutionStatus } from "src/sections/test-detail/common";
 
 import { SCORING_STATUS } from "../../runs.constants";
 import SubGoalTooltip from "./SubGoalTooltip";
 import {
   FOCUS_RING_SX,
   SUB_GOAL_TOOLTIP_COPY,
-  SUB_GOAL_VERDICT,
-  resolveSubGoalVerdict,
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
+import {
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+} from "src/api/simulate-environments/subGoals";
 import { isBad } from "./traceTable.constants";
 
 // MUI's wave shimmer: one 2s cycle, counted from when each bar mounts.
@@ -67,9 +68,14 @@ export function MetricValue({
     { chatRun, isBenchmark },
   );
   return (
-    <Stack direction="row" alignItems="center" spacing={0.625}>
+    <Stack
+      direction="row"
+      alignItems="center"
+      justifyContent="flex-end"
+      spacing={0.625}
+    >
       {bad && (
-        <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
+        <Iconify icon="solar:danger-triangle-bold" width={12} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
       )}
       <Typography
         component="span"
@@ -251,15 +257,25 @@ CsatValue.propTypes = {
   callLive: PropTypes.bool,
 };
 
+// Why a finished call has no entry for an eval, read from the row's outcome.
+function unscoredCallTip(callOutcome, callReason) {
+  const status = callOutcome?.status;
+  if (status === "cancelled") return "Not evaluated: the call was cancelled";
+  if (status === "error") return callReason || callOutcome.label;
+  // Usage-refused calls are stored failed and have always read this.
+  if (status === "not_started") return "Not evaluated: the call failed";
+  return "Not applicable to this scenario";
+}
+
 // An eval cell with no score, and why. A call still running, or an eval the
 // backend marks pending, shows the loading bar. A failed, timed-out or skipped
-// eval says so, with the reason on hover. A cancelled or failed call that was
-// never scored, or an eval with no entry on a finished call (it doesn't apply
-// to this scenario), shows a dash with why.
+// eval says so, with the reason on hover. An eval with no entry on a finished
+// call shows a dash, with why from the call's outcome.
 export function UnscoredEval({
   result,
   callLive,
-  callStatus,
+  callOutcome = null,
+  callReason = null,
   isSubGoal = false,
   columnName = null,
 }) {
@@ -328,13 +344,7 @@ export function UnscoredEval({
       : { text: "-", color: "text.disabled" };
     let subGoalReason = reason || "";
     if (!subGoalReason && !result) {
-      if (callStatus === TestRunExecutionStatus.CANCELLED) {
-        subGoalReason = "Not evaluated: the call was cancelled";
-      } else if (callStatus === TestRunExecutionStatus.FAILED) {
-        subGoalReason = "Not evaluated: the call failed";
-      } else {
-        subGoalReason = "Not applicable to this scenario";
-      }
+      subGoalReason = unscoredCallTip(callOutcome, callReason);
     }
     const citedTurn = result?.citedTurn ?? result?.cited_turn ?? null;
     return (
@@ -389,12 +399,9 @@ export function UnscoredEval({
       (status === SCORING_STATUS.SKIPPED ? "Not scored" : "Scoring timed out");
     return <EndedUnscored state={status} tip={tip} sx={{ display: "block", p: 2 }} />;
   }
-  let tip = "Not applicable to this scenario";
-  if (result) tip = "Scored, but no value came back";
-  else if (callStatus === TestRunExecutionStatus.CANCELLED)
-    tip = "Not evaluated: the call was cancelled";
-  else if (callStatus === TestRunExecutionStatus.FAILED)
-    tip = "Not evaluated: the call failed";
+  const tip = result
+    ? "Scored, but no value came back"
+    : unscoredCallTip(callOutcome, callReason);
   return (
     <CustomTooltip show arrow size="small" title={tip}>
       <Box sx={{ p: 2, typography: "s2", color: "text.disabled" }}>-</Box>
@@ -404,8 +411,12 @@ export function UnscoredEval({
 UnscoredEval.propTypes = {
   result: PropTypes.object,
   callLive: PropTypes.bool,
-  // The call's execution_status — a cancelled or failed call was never scored.
-  callStatus: PropTypes.string,
+  // The row's outcome (callRowOutcome) and its reason.
+  callOutcome: PropTypes.shape({
+    status: PropTypes.string,
+    label: PropTypes.string,
+  }),
+  callReason: PropTypes.string,
   isSubGoal: PropTypes.bool,
   columnName: PropTypes.string,
 };
@@ -420,7 +431,7 @@ export function Field({ icon, label, value }) {
       direction="row" alignItems="flex-start" spacing={0.75}
       sx={{ px: 1, py: 0.5, borderRadius: "4px", bgcolor: "background.neutral" }}
     >
-      <Iconify icon={icon} width={13} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
+      <Iconify icon={icon} width={12} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
       <Typography noWrap sx={{ typography: "s3", color: "text.subtitle", flexShrink: 0 }}>{label}:</Typography>
       <Typography
         sx={{

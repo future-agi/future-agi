@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hypersona
+version: 1.0.0
+name: Hypersona
+description: One place for your data that your assistants and apps can share, on your terms.
+vendor:
+  name: Hypersona
+  domains:
+  - hypersona.org
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://hypersona.org
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hypersona.org
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

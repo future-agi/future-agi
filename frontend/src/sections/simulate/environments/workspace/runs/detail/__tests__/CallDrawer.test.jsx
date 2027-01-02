@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -27,6 +27,21 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
   };
 });
 
+// Your own verdicts on a call's graders: the reads and writes, not the control.
+const setVerdict = vi.fn();
+vi.mock(
+  "src/api/simulate-environments/runCalibration",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useVerdictOverrides: () => ({ data: [] }),
+    useSetVerdictOverride: () => ({ mutate: setVerdict, isPending: false }),
+    useClearVerdictOverride: () => ({ mutate: vi.fn(), isPending: false }),
+  }),
+);
+vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
+  default: () => ({ canRun: true, canEdit: true }),
+}));
+
 // The voice branch reuses the real product drawer; stub it to a marker so the
 // test proves the routing without mounting the heavy component (imagine store,
 // saved views, share dialog).
@@ -40,6 +55,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
     hidePathTabs,
     showFixWithFalcon,
     hideAnnotationTab,
+    hideStatusChip,
     leftPanelTabs,
     leftPanelTab,
     onLeftPanelTabChange,
@@ -56,6 +72,7 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
       data-hide-path-tabs={String(!!hidePathTabs)}
       data-show-fix-with-falcon={String(showFixWithFalcon)}
       data-hide-annotation-tab={String(!!hideAnnotationTab)}
+      data-hide-status-chip={String(!!hideStatusChip)}
       data-eval-statuses={JSON.stringify(
         Object.fromEntries(
           Object.entries(data?.eval_metrics ?? {}).map(([id, row]) => [
@@ -72,6 +89,9 @@ vi.mock("src/components/VoiceDetailDrawerV2", () => ({
       </button>
       <button type="button" onClick={() => onLeftPanelTabChange("traces")}>
         choose traces
+      </button>
+      <button type="button" onClick={() => onLeftPanelTabChange("verdicts")}>
+        choose verdicts
       </button>
       {leftPanelTabs?.find((tab) => tab.value === leftPanelTab)?.content}
       <button type="button" onClick={onPrev} disabled={!hasPrev}>
@@ -131,6 +151,7 @@ const { mapCallDetail } = await import(
 );
 const { mapCallRow } = await import("src/api/simulate-environments/runCalls");
 const { isVoiceCall } = await import("../callRouting");
+const { callRowOutcome } = await import("../trace/traceTable.constants");
 
 // Built through the REAL `mapCallDetail`, from a raw `call-executions/{id}/`
 // body shaped the way the backend actually sends it, rather than
@@ -756,6 +777,30 @@ describe("CallDrawer — voice branch", () => {
     expect(drawer).not.toHaveTextContent("Error");
   });
 
+  it("heads an errored call with its outcome and hides the lifecycle Status chip", () => {
+    useCallExecutionV3Detail.mockReturnValue({
+      data: {
+        id: "voice-errored",
+        status: "completed",
+        outcome: "error",
+        transcript: [],
+      },
+      isPending: false,
+    });
+    const task = {
+      id: "voice-errored",
+      simulationCallType: "voice",
+      status: "error",
+      executionStatus: "completed",
+    };
+    render(<CallDrawer task={task} agentType="voice" onClose={() => {}} />);
+    const drawer = screen.getByTestId("voice-drawer");
+    expect(drawer).toHaveAttribute("data-hide-status-chip", "true");
+    expect(callRowOutcome(task).label).toBe("Error");
+    expect(drawer).toHaveTextContent(callRowOutcome(task).label);
+    expect(drawer).not.toHaveTextContent(/completed/i);
+  });
+
   it("hands the voice drawer each unscored eval's status", () => {
     useCallExecutionV3Detail.mockReturnValue({
       data: {
@@ -852,6 +897,74 @@ describe("CallDrawer — voice branch", () => {
     );
     expect(timeline.indexOf("Found it.")).toBeLessThan(
       timeline.indexOf("untimed_tool"),
+    );
+  });
+
+  // The call detail's own shape: stored `eval_metrics` keyed by evaluator, and
+  // the canonical `evaluations` rows (CallExecutionDetailSerializer).
+  const GRADED_VOICE_CALL = {
+    id: "voice-graded",
+    transcript: [],
+    eval_metrics: {
+      "cfg-1": {
+        name: "Refund correctness",
+        value: "Failed",
+        type: "Pass/Fail",
+        reason: "wrong amount",
+        removed: false,
+      },
+    },
+    evaluations: [],
+  };
+  const renderGraded = ({ reviewable, data = GRADED_VOICE_CALL }) => {
+    useCallExecutionV3Detail.mockReturnValue({ data, isPending: false });
+    return render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CallDrawer
+          task={{ id: "voice-graded", simulationCallType: "voice" }}
+          executionId="exec-1"
+          agentType="voice"
+          reviewable={reviewable}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it("lets you set your own verdict on each grader of a finished run's voice call", async () => {
+    const user = userEvent.setup();
+    renderGraded({ reviewable: true });
+    expect(screen.getByTestId("voice-drawer").dataset.leftTabs).toContain(
+      "Verdicts",
+    );
+
+    await user.click(screen.getByRole("button", { name: "choose verdicts" }));
+    const row = await screen.findByTestId("verdict-row-cfg-1");
+    expect(row).toHaveTextContent("Refund correctness");
+    expect(row).toHaveTextContent("Grader: Failed");
+    await user.click(within(row).getByRole("button", { name: "Fail" }));
+    expect(setVerdict).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: "voice-graded",
+        graderKey: "cfg-1",
+        verdict: "fail",
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("has no Verdicts tab on an unfinished run, or on a call no grader read", () => {
+    const { unmount } = renderGraded({ reviewable: false });
+    expect(screen.getByTestId("voice-drawer").dataset.leftTabs).not.toContain(
+      "Verdicts",
+    );
+    unmount();
+    renderGraded({
+      reviewable: true,
+      data: { ...GRADED_VOICE_CALL, eval_metrics: {} },
+    });
+    expect(screen.getByTestId("voice-drawer").dataset.leftTabs).not.toContain(
+      "Verdicts",
     );
   });
 
@@ -1438,4 +1551,47 @@ describe("CallDrawer — an earlier attempt and the next call", () => {
       expect(screen.queryByRole("combobox", { name: "Attempt" })).toBeNull();
     },
   );
+
+  it("deduplicates identical outcomeReason and processing_skip_reason banners in VoiceCallDrawer", () => {
+    const reason =
+      "Call did not connect: provider concurrency limit reached. Reduce concurrent calls or increase the provider concurrency limit and rerun.";
+    useCallExecutionV3Detail.mockReturnValue({
+      data: {
+        id: "voice-concurrency",
+        status: "failed",
+        processing_skipped: true,
+        processing_skip_reason: reason,
+        transcript: [],
+        evaluations: [],
+      },
+      isPending: false,
+    });
+    const { rerender } = render(
+      <CallDrawer
+        task={{
+          id: "voice-concurrency",
+          simulationCallType: "voice",
+          status: "error",
+          outcomeReason: reason,
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+
+    rerender(
+      <CallDrawer
+        task={{
+          id: "voice-concurrency",
+          simulationCallType: "voice",
+          status: "error",
+          outcomeReason: null,
+        }}
+        agentType="voice"
+        onClose={() => {}}
+      />,
+    );
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+  });
 });

@@ -469,6 +469,21 @@ def test_a_seeded_name_with_no_value_is_missing_until_the_version_holds_one(agen
     ]
 
 
+def test_a_setting_of_the_agents_own_that_it_requires_is_named(agent):
+    """The reading says the agent cannot run without it, so its absence is named
+    although such names are not asked for by default. The runner's own are not."""
+    contract = _contract("GIT_SHA", "ENV", "OPENAI_API_KEY", "PATH", "ALK_MODE")
+    required = reading_required_names(contract, {})
+    assert required == ["ENV", "GIT_SHA", "OPENAI_API_KEY"]
+
+    version = _connect(agent, secret_values={"OPENAI_API_KEY": "val-a"})
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        required_variable_names=[*required, "PATH"]
+    )
+
+    assert missing_required_names(_runtime(version)) == ["ENV", "GIT_SHA"]
+
+
 def _create_environment(user, workspace, check, key):
     payload = HarnessJobCreateSerializer(data=_vapi()).run_validation(_vapi())
     payload.pop("credential_values")
@@ -994,3 +1009,178 @@ def test_a_row_filled_while_the_command_reads_its_contract_is_left_alone(
     assert _names(unknown) == ["FILLED_ELSEWHERE"]
     assert "Filled 0 version(s)" in out.getvalue()
     assert "1 changed meanwhile." in out.getvalue()
+
+
+@pytest.mark.usefixtures("storage")
+def test_preflight_pass_replaces_inherited_parent_choices(agent):
+    version = _connect(agent)
+    runtime = _runtime(version)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        required_variable_names=["OLD_VAR"],
+        required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        agent_payload={
+            **(runtime.agent_payload or {}),
+            REQUIRED_NAMES_FROM_PARENT: True,
+        },
+    )
+    runtime.refresh_from_db()
+
+    updated = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["NEW_VAR"],
+        required_variable_choices=[["COHERE_API_KEY", "MISTRAL_API_KEY"]],
+    )
+
+    assert updated is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["NEW_VAR"]
+    assert runtime.required_variable_choices == [["COHERE_API_KEY", "MISTRAL_API_KEY"]]
+    assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+    # A subsequent write after the version owns its names merges choices (union).
+    updated_again = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["EXTRA_VAR"],
+        required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]],
+    )
+    assert updated_again is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["EXTRA_VAR", "NEW_VAR"]
+    assert runtime.required_variable_choices == [
+        ["COHERE_API_KEY", "MISTRAL_API_KEY"],
+        ["GEMINI_API_KEY", "VERTEX_API_KEY"],
+    ]
+
+
+@pytest.mark.usefixtures("storage")
+def test_preflight_pass_clears_inherited_parent_choices_when_none(agent):
+    version = _connect(agent)
+    runtime = _runtime(version)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        required_variable_names=["OLD_VAR"],
+        required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        agent_payload={
+            **(runtime.agent_payload or {}),
+            REQUIRED_NAMES_FROM_PARENT: True,
+        },
+    )
+    runtime.refresh_from_db()
+
+    # CreationCheck passes required_variable_choices=None when no choice groups exist.
+    updated = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["NEW_VAR"],
+        required_variable_choices=None,
+    )
+
+    assert updated is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["NEW_VAR"]
+    assert runtime.required_variable_choices == []
+    assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+
+@pytest.mark.usefixtures("storage")
+def test_child_reading_replaces_inherited_parent_choices(agent):
+    parent, child = _child_with_parents_names(agent)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id__in=(parent.id, child.id)
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+    assert _runtime(child).required_variable_choices == [
+        ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    ]
+    assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is True
+
+    _store(child, agent, _contract("CHILD_ONLY"))
+
+    child_runtime = _runtime(child)
+    assert child_runtime.required_variable_names == ["CHILD_ONLY"]
+    assert child_runtime.required_variable_choices == []
+    assert (child_runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+    # A later preflight pass merges only the child's own choices, never the parent's.
+    service._write_preflight_pass(
+        child_runtime,
+        report={"ok": True},
+        required_variable_names=["CHILD_ONLY"],
+        required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]],
+    )
+    child_runtime.refresh_from_db()
+    assert child_runtime.required_variable_choices == [
+        ["GEMINI_API_KEY", "VERTEX_API_KEY"]
+    ]
+
+
+@pytest.mark.usefixtures("storage")
+def test_ensure_environment_agent_replaces_inherited_parent_choices(
+    agent, user, workspace, monkeypatch
+):
+    parent, child = _child_with_parents_names(agent, parent_names=("PARENT_ONLY",))
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id__in=(parent.id, child.id)
+    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
+    assert _runtime(child).preflight_status == Status.PENDING
+    assert _runtime(child).required_variable_choices == [
+        ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
+    ]
+    monkeypatch.setattr(
+        service, "create_agent_version", lambda *_args, **_kwargs: child
+    )
+
+    _create_environment(
+        user,
+        workspace,
+        CreationCheck(
+            report={},
+            required_variable_names=["CHECK_ONLY"],
+            required_variable_choices=None,
+        ),
+        "check-choices-over-copy",
+    )
+
+    child_runtime = _runtime(child)
+    assert child_runtime.required_variable_names == ["CHECK_ONLY"]
+    assert child_runtime.required_variable_choices == []
+    assert (child_runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+
+@pytest.mark.usefixtures("storage")
+def test_root_version_with_own_choices_and_null_names_survives_reading(agent):
+    version = _connect(agent, required_choices=[["A_KEY", "B_KEY"]])
+    runtime = _runtime(version)
+    assert runtime.parent_id is None
+    assert runtime.required_variable_names is None
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+    assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+    _store(version, agent, _contract("OTHER_KEY"))
+
+    runtime = _runtime(version)
+    assert runtime.required_variable_names == ["OTHER_KEY"]
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+
+
+@pytest.mark.usefixtures("storage")
+def test_root_version_with_own_choices_and_null_names_survives_preflight_pass_none(
+    agent,
+):
+    version = _connect(agent, required_choices=[["A_KEY", "B_KEY"]])
+    runtime = _runtime(version)
+    assert runtime.parent_id is None
+    assert runtime.required_variable_names is None
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]
+
+    updated = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["OTHER_KEY"],
+        required_variable_choices=None,
+    )
+
+    assert updated is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["OTHER_KEY"]
+    assert runtime.required_variable_choices == [["A_KEY", "B_KEY"]]

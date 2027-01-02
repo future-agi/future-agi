@@ -2,11 +2,14 @@
 is written: ``create_selected_harness_run`` itself, so each caller of it, and a stopped
 build's retry. A launch keeps refusing validation jobs too."""
 
-from unittest.mock import patch
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from simulate.models import HostedHarnessJob
+from simulate.services.evidence_reproduce import _launch_reproduce_chunks
 from simulate.services.harness_build_retry import retry_failed_build
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -19,6 +22,7 @@ from simulate.services.phone_telephony import (
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 from simulate.tests.test_platform_telephony_pause import (
+    CALL_USAGE,
     ENDPOINT,
     FIRST_STEP,
     START,
@@ -104,6 +108,56 @@ class TestCreateSelectedRun:
         assert created
         assert run.environment_id == environment.id
 
+    def test_while_paused_a_same_key_chat_retry_replays_without_pin_resolution(
+        self, auth_client, finished_run, settings
+    ):
+        environment = HostedHarnessJob.no_workspace_objects.get(
+            id=finished_run.environment_id
+        )
+        _with_connector(environment, "retell_chat")
+        _with_connector(finished_run, "retell_chat")
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = False
+        settings.HARNESS_PUBLIC_BASE_URL = ENDPOINT
+
+        first, created = _create(environment, "paused-chat-replay")
+        assert created
+
+        pin_error = HostedHarnessError(
+            "version_not_pickable",
+            "Versions can't be picked for this environment",
+            status_code=422,
+        )
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        with patch(
+            "simulate.services.hosted_harness.resolve_run_pins",
+            side_effect=pin_error,
+        ) as resolve_pins:
+            replayed, replay_created = _create(environment, "paused-chat-replay")
+
+        assert not replay_created
+        assert replayed.id == first.id
+        resolve_pins.assert_not_called()
+
+        with (
+            patch(CALL_USAGE),
+            patch(START),
+            patch(
+                "simulate.services.hosted_harness.resolve_run_pins",
+                side_effect=pin_error,
+            ) as resolve_pins_api,
+        ):
+            response = auth_client.post(
+                f"/simulate/api/harness-environments/{environment.id}/run/",
+                {"scenario_ids": ["scenario-a"], "trials": 1},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="paused-chat-replay",
+            )
+
+        assert response.status_code == 202, response.content
+        assert response.json()["job_id"] == str(first.id)
+        resolve_pins_api.assert_not_called()
+
     def test_with_the_pause_off_a_vapi_environment_run_is_made(
         self, finished_run, settings
     ):
@@ -171,3 +225,50 @@ class TestValidationLaunch:
             _gateway().launch(job, endpoint_base_url=ENDPOINT)
 
         _refused(refused)
+
+
+class TestEvidenceReproduce:
+    def test_while_paused_reproduce_refuses_before_writing_private_versions(
+        self, finished_run, settings
+    ):
+        environment = HostedHarnessJob.no_workspace_objects.get(
+            id=_as_vapi(finished_run).environment_id
+        )
+        before = _counts()
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+
+        evidence_import = SimpleNamespace(
+            id=uuid.uuid4(),
+            environment=environment,
+            reproduce_trials=1,
+        )
+        case = SimpleNamespace(
+            id=uuid.uuid4(),
+            scenario_key="scenario-a",
+            reproduction=None,
+        )
+        usage = MagicMock()
+        build_private = MagicMock()
+        create_run = MagicMock()
+
+        with (
+            patch(
+                "simulate.services.evidence_reproduce.require_harness_call_usage",
+                usage,
+            ),
+            patch(
+                "simulate.services.evidence_reproduce._build_private_versions",
+                build_private,
+            ),
+            patch(
+                "simulate.services.evidence_reproduce.create_selected_harness_run",
+                create_run,
+            ),
+        ):
+            active = _launch_reproduce_chunks(evidence_import, [case])
+
+        assert active is False
+        usage.assert_not_called()
+        build_private.assert_not_called()
+        create_run.assert_not_called()
+        assert _counts() == before

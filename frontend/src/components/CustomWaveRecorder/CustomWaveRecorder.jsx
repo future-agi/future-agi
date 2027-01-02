@@ -10,7 +10,6 @@ import PropTypes from "prop-types";
 import logger from "src/utils/logger";
 
 const CustomWaveRecorder = ({ onClose }) => {
-  const [wavesurfer, setWavesurfer] = useState(null);
   const [record, setRecord] = useState(null);
   const { isRecording, setIsRecording, setRecordedAudio } = useContext(
     CustomWaveRecorderContext,
@@ -23,6 +22,8 @@ const CustomWaveRecorder = ({ onClose }) => {
 
   const theme = useTheme();
   const waveformRef = useRef(null);
+  // Cleared on unmount, so pending async work can tell it finished too late.
+  const wavesurferRef = useRef(null);
 
   const requestMicrophonePermission = async () => {
     try {
@@ -31,6 +32,7 @@ const CustomWaveRecorder = ({ onClose }) => {
       return true;
     } catch (error) {
       logger.error("Microphone permission error:", error);
+      if (!wavesurferRef.current) return false;
       setIsMicrophonePermissionGranted(false);
       enqueueSnackbar("Please allow microphone access to record audio.", {
         variant: "error",
@@ -39,11 +41,31 @@ const CustomWaveRecorder = ({ onClose }) => {
     }
   };
 
-  const createWaveSurfer = async () => {
-    if (wavesurfer) {
-      wavesurfer.destroy();
+  const startRecorder = async (recorder) => {
+    const instance = wavesurferRef.current;
+    const isDisposed = () => wavesurferRef.current !== instance;
+
+    const hasPermission = await requestMicrophonePermission();
+    if (!hasPermission || isDisposed()) return false;
+
+    let started = true;
+    try {
+      await recorder.startRecording();
+    } catch (error) {
+      started = false;
+      logger.error("Error starting recording:", error);
     }
 
+    if (isDisposed()) {
+      // WaveSurfer detached the plugin when it was destroyed, so only the
+      // plugin itself can still release the microphone.
+      recorder.destroy();
+      return false;
+    }
+    return started;
+  };
+
+  const createWaveSurfer = async () => {
     const newWavesurfer = WaveSurfer.create({
       container: waveformRef.current,
       waveColor: theme.palette.text.disabled,
@@ -71,6 +93,7 @@ const CustomWaveRecorder = ({ onClose }) => {
         scrollingWaveformWindow: 5,
       }),
     );
+    wavesurferRef.current = newWavesurfer;
 
     newRecord.on("record-progress", (time) => {
       const minutes = Math.floor((time % 3600000) / 60000);
@@ -82,32 +105,26 @@ const CustomWaveRecorder = ({ onClose }) => {
     });
 
     newRecord?.on("record-end", (blob) => {
+      if (wavesurferRef.current !== newWavesurfer) return;
       setRecordedAudio(blob);
     });
 
-    setWavesurfer(newWavesurfer);
     setRecord(newRecord);
 
     if (isRecording) {
-      const hasPermission = await requestMicrophonePermission();
-      if (!hasPermission) {
-        return;
-      }
-      try {
-        await newRecord.startRecording();
-      } catch (error) {
-        logger.error("Error starting recording:", error);
-      }
+      await startRecorder(newRecord);
     }
   };
 
   useEffect(() => {
     createWaveSurfer();
     return () => {
-      if (wavesurfer) {
-        wavesurfer.destroy();
-      }
+      const instance = wavesurferRef.current;
+      wavesurferRef.current = null;
+      instance?.destroy();
     };
+    // Set up once per mount; createWaveSurfer changes on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleRecord = async () => {
@@ -118,16 +135,8 @@ const CustomWaveRecorder = ({ onClose }) => {
       return;
     }
 
-    const hasPermission = await requestMicrophonePermission();
-    if (!hasPermission) {
-      return;
-    }
-
-    try {
-      await record.startRecording();
+    if (await startRecorder(record)) {
       setIsRecording(true);
-    } catch (error) {
-      logger.error("Error starting recording:", error);
     }
   };
 
@@ -149,8 +158,8 @@ const CustomWaveRecorder = ({ onClose }) => {
           <SvgColor
             src="/assets/icons/ic_close.svg"
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         </IconButton>
@@ -186,15 +195,15 @@ const CustomWaveRecorder = ({ onClose }) => {
             <SvgColor
               src="/assets/icons/components/ic_pause.svg"
               sx={{
-                width: "20px",
-                height: "20px",
+                width: "18px",
+                height: "18px",
               }}
             />
           </ShowComponent>
           <ShowComponent condition={!isRecording}>
             <SvgColor
               src="/assets/icons/navbar/ic_get_started.svg"
-              sx={{ width: "20px", height: "20px" }}
+              sx={{ width: "18px", height: "18px" }}
             />
           </ShowComponent>
         </IconButton>

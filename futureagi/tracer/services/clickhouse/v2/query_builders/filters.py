@@ -44,53 +44,18 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _legacy_ascii_lower_bloom_predicate,
 )
 from tracer.services.clickhouse.v2.query_builders import columns as cols
-
-# ─── Environment and release ─────────────────────────────────────────────────
-# What the 039 DEFAULT expressions compute from the span and resource OTEL
-# attributes (the first non-blank value wins, trimmed, span keys first). 039
-# spells each resource read getSubcolumn(resource_attrs, 'key.:`Type`') so an
-# INSERT that omits resource_attrs still works; reads use the equivalent
-# resource_attrs.`key`.:Type subcolumn. Otherwise they must stay token-identical
-# to 039 (test_observe_filter_fixes pins this).
-ENVIRONMENT_FROM_ATTRS_SQL = (
-    "multiIf("
-    "mapContains(attrs_string, 'langfuse.environment') AND (trimBoth(attrs_string['langfuse.environment']) != ''), trimBoth(attrs_string['langfuse.environment']), "
-    "mapContains(attrs_string, 'deployment.environment.name') AND (trimBoth(attrs_string['deployment.environment.name']) != ''), trimBoth(attrs_string['deployment.environment.name']), "
-    "mapContains(attrs_string, 'deployment.environment') AND (trimBoth(attrs_string['deployment.environment']) != ''), trimBoth(attrs_string['deployment.environment']), "
-    "mapContains(attrs_string, 'environment') AND (trimBoth(attrs_string['environment']) != ''), trimBoth(attrs_string['environment']), "
-    "trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.environment`.:String, '')), "
-    "ifNull(toString(resource_attrs.`langfuse.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.environment`.:Date), ''), "
-    "trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment.name`.:String, '')), "
-    "ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment.name`.:Date), ''), "
-    "trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`deployment.environment`.:String, '')), "
-    "ifNull(toString(resource_attrs.`deployment.environment`.:Date), '') != '', ifNull(toString(resource_attrs.`deployment.environment`.:Date), ''), "
-    "trimBoth(ifNull(resource_attrs.environment.:String, '')) != '', trimBoth(ifNull(resource_attrs.environment.:String, '')), "
-    "ifNull(toString(resource_attrs.environment.:Date), '') != '', ifNull(toString(resource_attrs.environment.:Date), ''), "
-    "'default')"
+from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
+    ENVIRONMENT_FROM_ATTRS_SQL,
+    ENVIRONMENT_READ_SQL,
+    RELEASE_FROM_ATTRS_SQL,
+    RELEASE_READ_SQL,
 )
-RELEASE_FROM_ATTRS_SQL = (
-    "multiIf("
-    "mapContains(attrs_string, 'langfuse.release') AND (trimBoth(attrs_string['langfuse.release']) != ''), trimBoth(attrs_string['langfuse.release']), "
-    "mapContains(attrs_string, 'release') AND (trimBoth(attrs_string['release']) != ''), trimBoth(attrs_string['release']), "
-    "mapContains(attrs_string, 'service.version') AND (trimBoth(attrs_string['service.version']) != ''), trimBoth(attrs_string['service.version']), "
-    "trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`langfuse.release`.:String, '')), "
-    "ifNull(toString(resource_attrs.`langfuse.release`.:Date), '') != '', ifNull(toString(resource_attrs.`langfuse.release`.:Date), ''), "
-    "trimBoth(ifNull(resource_attrs.release.:String, '')) != '', trimBoth(ifNull(resource_attrs.release.:String, '')), "
-    "ifNull(toString(resource_attrs.release.:Date), '') != '', ifNull(toString(resource_attrs.release.:Date), ''), "
-    "trimBoth(ifNull(resource_attrs.`service.version`.:String, '')) != '', trimBoth(ifNull(resource_attrs.`service.version`.:String, '')), "
-    "ifNull(toString(resource_attrs.`service.version`.:Date), '') != '', ifNull(toString(resource_attrs.`service.version`.:Date), ''), "
-    "'')"
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    ENTITY_TRACE,
 )
-# The read expressions. A row stored before 039 (or written by a pod or
-# collector that still sent the 028 constants) holds 'default' / '' in the
-# column even when its attributes name a value: parts merged under 028 keep
-# the constant, and 039 changes only the DEFAULT. Those rows fall back to the
-# attributes, so every reader sees the same value 039 computes for new rows.
-ENVIRONMENT_READ_SQL = (
-    "if(environment NOT IN ('', 'default'), toString(environment), "
-    f"{ENVIRONMENT_FROM_ATTRS_SQL})"
-)
-RELEASE_READ_SQL = f"if(release != '', toString(release), {RELEASE_FROM_ATTRS_SQL})"
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -476,6 +441,11 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     def _release_expr(cls) -> str:
         return RELEASE_READ_SQL
 
+    def _normalize_col_type_for_dispatch(self, col_id: str, col_type: str) -> str:
+        if col_id in ("environment", "release") and col_type == self.NORMAL:
+            return self.SYSTEM_METRIC
+        return super()._normalize_col_type_for_dispatch(col_id, col_type)
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -536,6 +506,75 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         return super()._build_system_metric_condition(
             col_id, filter_type, filter_op, filter_value
         )
+
+    def _native_trace_tags_latest_sql(
+        self, tags_alias: str = "latest_native_trace_tags"
+    ) -> str:
+        """Latest trace rows with saved tags taking the place of ingested tags.
+
+        A trace with a live saved row is matched on its saved tags (an explicit
+        empty list matches nothing), any other trace on its ingested tags. The
+        saved read has the same project and candidate scope as the trace read,
+        and a deleted trace stays deleted whatever was saved for it.
+
+        With ``FI_SAVED_TAGS_ENABLED`` off, or while the ``saved_tags`` table
+        does not exist, every trace is matched on its ingested tags.
+        """
+
+        if not saved_tags_joinable():
+            return super()._native_trace_tags_latest_sql(tags_alias)
+        # The shared predicate reads ``1 = 1`` for an empty scope; the saved
+        # read must then match no row rather than every project's.
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
+        saved_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+            entity_filter=self._candidate_trace_filter("entity_id"),
+        )
+        ingested_sql = super()._native_trace_tags_latest_sql(
+            "ingested_native_trace_tags"
+        )
+        return f"""SELECT ing.project_id AS project_id,
+                        ing.id AS id,
+                        if(ifNull(sv.entity_id, '') != ''
+                                AND ing.ingested_native_trace_tags.2 = 0,
+                            tuple(ifNull(sv.latest_tags, '[]'), toUInt8(0)),
+                            ing.ingested_native_trace_tags
+                        ) AS {tags_alias}
+                    FROM (
+                        {ingested_sql}
+                    ) AS ing
+                    LEFT ANY JOIN (
+                        {saved_sql}
+                    ) AS sv
+                      ON ing.project_id = sv.project_id
+                     AND toString(ing.id) = sv.entity_id"""
+
+    def _span_own_tags_condition(self, values: tuple[tuple[str, object], ...]) -> str:
+        """Match span tags, honoring live saved_tags overrides when enabled."""
+        if not saved_tags_joinable():
+            return super()._span_own_tags_condition(values)
+        saved_scope = self._project_scope_predicate() if self.project_ids else "0 = 1"
+        saved_sql = saved_tags_select_sql(
+            project_predicate=saved_scope,
+            entity_type_sql=f"'{ENTITY_SPAN}'",
+        )
+        identity = "(project_id, toString(id))" if self._org_scoped else "toString(id)"
+        saved_identity = "project_id, entity_id" if self._org_scoped else "entity_id"
+        saved_match = self._tags_contains_predicate("latest_tags", values, "span_tags")
+        ingested_match = super()._span_own_tags_condition(values)
+        return f"""(
+            {identity} IN (
+                SELECT {saved_identity}
+                FROM ({saved_sql})
+                WHERE toString(JSONType(latest_tags)) = 'Array'
+                  AND ({saved_match})
+            )
+            OR (
+                {identity} NOT IN (SELECT {saved_identity} FROM ({saved_sql}))
+                AND {ingested_match}
+            )
+        )"""
 
     def _score_resolved_span_columns_sql(self) -> str:
         return "project_id, id, trace_id, start_time, observation_type, service_name"
@@ -780,6 +819,12 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             " AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
+    def _live_error_date_filter(self) -> str:
+        """Use CH25's indexed ``start_time`` lower bound with no ``end_date`` cap."""
+        if not self.span_date_scope:
+            return ""
+        return " AND start_time >= toStartOfHour(%(start_date)s - INTERVAL 1 DAY)"
+
     def _scoped_spans_date_filter(self) -> str:
         """Use CH25's indexed event time for Score-to-span resolution."""
 
@@ -790,14 +835,14 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             "AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
-    def translate(self, filters):  # type: ignore[override]
+    def translate(self, filters, *, strict: bool = False):  # type: ignore[override]
         # `translate` returns a WHERE fragment that gets stitched into a larger
         # SELECT statement by callers. Do NOT append SETTINGS here — that
         # happens at the full-SELECT boundary in the per-builder `build()`
         # methods (SpanListQueryBuilderV2.build, TraceListQueryBuilderV2.build,
         # etc.). Otherwise we'd end up with `WHERE ... SETTINGS ... AND ...`
         # which is a syntax error.
-        sql, params = super().translate(filters)
+        sql, params = super().translate(filters, strict=strict)
         return self._rewrite_filter_fragment(sql), params
 
     def translate_sort(self, sort_params, *args, **kwargs):  # type: ignore[override]
@@ -845,6 +890,10 @@ class ExactGraphTraceFilterBuilderV2(ClickHouseFilterBuilderV2):
 
 
 __all__ = [
+    "ENVIRONMENT_FROM_ATTRS_SQL",
+    "ENVIRONMENT_READ_SQL",
+    "RELEASE_FROM_ATTRS_SQL",
+    "RELEASE_READ_SQL",
     "ClickHouseFilterBuilderV2",
     "ExactGraphTraceFilterBuilderV2",
     "rewrite_v1_sql_to_v2",

@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { paths } from "src/routes/paths";
 import { taskCompareHref } from "src/sections/common/Analysis/analysisLinks";
@@ -16,6 +17,9 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DATASET_RE = new RegExp(`^/dashboard/develop/(${UUID})(?:/|$)`, "i");
+
+/** Pause after the last keystroke before the server-side dataset lookup. */
+export const DATASET_LOOKUP_DEBOUNCE_MS = 250;
 
 /** The dataset id in a pathname (`/dashboard/develop/<id>/…`), or null. */
 export const datasetIdOfPath = (pathname) =>
@@ -58,7 +62,7 @@ export function useGlobalCommands(ctx) {
               group: "Settings",
               label: "Show tips on this page",
               keywords: ["tip", "hint", "help", "learn", "guide"],
-              icon: "mdi:lightbulb-on-outline",
+              icon: "solar:lightbulb-linear",
               hint: "Brings back the tips you hid here",
               run: () => ctx.showTips(),
             },
@@ -69,7 +73,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Keyboard shortcuts",
         keywords: ["keys", "hotkeys", "help", "?"],
-        icon: "mdi:keyboard-outline",
+        icon: "solar:keyboard-linear",
         shortcut: "help",
         run: () => ctx.openSheet({ tab: "shortcuts" }),
       },
@@ -78,7 +82,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Glossary: what the words mean",
         keywords: ["terms", "jargon", "define", "meaning", "what does"],
-        icon: "mdi:book-open-variant",
+        icon: "solar:book-2-linear",
         run: () => ctx.openSheet({ tab: "glossary" }),
       },
       {
@@ -86,7 +90,7 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Copy link to this view",
         keywords: ["share", "url", "permalink"],
-        icon: "mdi:link-variant",
+        icon: "solar:link-linear",
         run: () => ctx.copy(viewLink(), "Link copied"),
       },
       {
@@ -94,7 +98,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: isDark ? "Switch to light mode" : "Switch to dark mode",
         keywords: ["dark", "light", "theme", "toggle dark mode"],
-        icon: isDark ? "mdi:white-balance-sunny" : "mdi:weather-night",
+        icon: isDark ? "solar:sun-linear" : "solar:moon-linear",
         run: () => ctx.toggleDark(),
       },
       {
@@ -102,27 +106,28 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Ask Falcon…",
         keywords: ["ai", "assistant", "chat", "help"],
-        icon: "mdi:creation-outline",
+        icon: "solar:magic-stick-3-linear",
         run: () => ctx.askFalcon(""),
       },
       ...[
-        ["Datasets", paths.dashboard.develop, "mdi:database-outline"],
-        ["Prompts", paths.dashboard.workbench, "mdi:message-text-outline"],
-        ["Evals", paths.dashboard.evals, "mdi:check-decagram-outline"],
-        ["Tracing", paths.dashboard.observe, "mdi:chart-timeline-variant"],
+        ["Datasets", paths.dashboard.develop, "solar:database-linear"],
+        ["Prompts", paths.dashboard.workbench, "solar:chat-round-line-linear"],
+        ["Evals", paths.dashboard.evals, "solar:check-circle-linear"],
+        ["Tracing", paths.dashboard.observe, "solar:chart-2-linear"],
         [
           "Annotation queues",
           paths.dashboard.annotations.queues,
-          "mdi:account-check-outline",
+          "solar:user-check-linear",
         ],
-        // The nav's Leaderboards: the page, its route and the workspace-scoped
-        // leaderboards API all exist, so every build offers it.
+        // Guard Leaderboards behind a registered dashboard route so the
+        // palette never navigates to an unmounted /dashboard/develop/leaderboards
+        // path that falls through to the :dataset wildcard route.
         [
           "Leaderboards",
-          `${paths.dashboard.develop}/leaderboards`,
-          "mdi:podium",
+          paths.dashboard.leaderboards,
+          "solar:cup-star-linear",
         ],
-        ["Settings", "/dashboard/settings/profile-settings", "mdi:cog-outline"],
+        ["Settings", "/dashboard/settings/profile-settings", "solar:settings-linear"],
       ]
         .filter(([, href]) => Boolean(href))
         .map(([label, href, icon]) => ({
@@ -151,7 +156,9 @@ export function useGlobalCommands(ctx) {
 
 /** Datasets from the existing list hook (searched server-side). */
 export function useDatasetCommands(query, { enabled = true } = {}) {
-  const q = (query ?? "").trim();
+  // Debounced: every keystroke used to send its own dataset-name lookup.
+  // Local page, command and glossary results do not wait for this.
+  const q = useDebounce((query ?? "").trim(), DATASET_LOOKUP_DEBOUNCE_MS);
   const { data } = useDevelopDatasetList(q.length >= 2 ? q : undefined, [], {
     enabled,
   });
@@ -162,7 +169,7 @@ export function useDatasetCommands(query, { enabled = true } = {}) {
         group: "Datasets",
         label: d.name,
         keywords: ["dataset", d.kind === "task_suite" ? "task suite" : ""],
-        icon: "mdi:database-outline",
+        icon: "solar:database-linear",
         href: `${paths.dashboard.develop}/${d.datasetId ?? d.id}`,
       })),
     [data],
@@ -212,7 +219,7 @@ export function useRunCommands(datasetId, { enabled = true } = {}) {
           "run",
         ].filter(Boolean),
         hint: r.experiment_name ?? undefined,
-        icon: "mdi:play-circle-outline",
+        icon: "solar:play-circle-linear",
         href: r.experiment_id
           ? `${paths.dashboard.develop}/experiment/${r.experiment_id}/data`
           : `${paths.dashboard.develop}/${datasetId}?tab=experiments&run=${r.run_id}`,
@@ -302,7 +309,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
       group: "Rows",
       label: head ? `${head}${text ? ` · ${text}` : ""}` : text || id,
       keywords: [q, head ?? "", "row", "task"].filter(Boolean),
-      icon: "mdi:table-row",
+      icon: "solar:table-linear",
       href: `${paths.dashboard.develop}/${datasetId}?tab=data&row=${id}`,
     };
     // L6: side by side is a hidden page in a launch build.
@@ -314,7 +321,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
         group: "Rows",
         label: `${head} · Compare runs side by side`,
         keywords: [q, head, "side by side", "compare", "task"],
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         href: taskCompareHref({ datasetId, rowId: id }),
       },
       open,

@@ -38,18 +38,19 @@ describe("Wave-2/Wave-4 LiveResizePanel authenticated API wiring & GPU pricing",
     );
 
     const a10gRate = SANDBOX_GPU_TIERS.find((t) => t.id === "a10g")?.usdPerGpuHour ?? 0.92;
-    const expectedHourly = (2 * 0.048 + 4 * 0.015 + a10gRate).toFixed(3);
+    const expectedHourly = (0.0072 + a10gRate).toFixed(4);
     expect(
       screen.getByText(new RegExp(`\\$${expectedHourly}/h \\(Unchanged\\)`)),
     ).toBeTruthy();
 
+    fireEvent.mouseDown(screen.getByLabelText("Memory"));
+    fireEvent.click(screen.getByRole("option", { name: "8 GiB" }));
     fireEvent.click(screen.getByTestId("resize-apply-button"));
 
-    // omit unchanged gpu so CPU/RAM resize does not trigger EE 501.
+    // Only what was picked: an unchanged gpu would make the server refuse it.
     await waitFor(() => {
       expect(resize).toHaveBeenCalledWith("sbx_gpu_a10g_01", {
-        cpu: 2,
-        memoryMb: 4096,
+        memoryMb: 8192,
       });
     });
     expect(fetchSpy).not.toHaveBeenCalled();

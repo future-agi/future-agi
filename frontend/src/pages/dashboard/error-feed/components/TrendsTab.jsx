@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Stack,
@@ -13,6 +13,8 @@ import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
+import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { viewerTimeZone } from "src/sections/common/format/fmt";
 import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -20,6 +22,45 @@ import { LoadingScreen } from "src/components/loading-screen";
 const TRENDS_WINDOW_DAYS = 14;
 // The API's value for a metric with nothing to measure in the window.
 const NO_DATA = "—";
+
+const MAX_COUNT_TICKS = 5;
+
+const niceIntegerStep = (rawStep) => {
+  const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, rawStep)));
+  const nice = [1, 2, 5, 10].find((m) => m * magnitude >= rawStep);
+  return nice * magnitude;
+};
+
+// Labels from 1000 up print as `x.yk`, so a step below 100 would repeat them.
+const K_RANGE_MIN_STEP = 100;
+
+// Counts are whole numbers: an integer step keeps every tick label distinct.
+// `fromZero` anchors the axis at 0, as bar lengths are read from zero.
+const integerCountAxis = (values, { fromZero = false } = {}) => {
+  const finite = values.filter(Number.isFinite);
+  const low = finite.length && !fromZero ? Math.floor(Math.min(...finite)) : 0;
+  const high = finite.length ? Math.ceil(Math.max(...finite)) : 0;
+  const gridFor = (step) => {
+    const min = Math.floor(low / step) * step;
+    const steps = Math.max(1, Math.ceil((high - min) / step));
+    if (step < K_RANGE_MIN_STEP && min + step * steps >= 1000) {
+      return gridFor(K_RANGE_MIN_STEP);
+    }
+    return { min, step, steps };
+  };
+  let grid = gridFor(
+    niceIntegerStep(Math.ceil((high - low) / MAX_COUNT_TICKS)),
+  );
+  // Flooring the min onto the grid can cost a step; widen until it fits.
+  while (grid.steps > MAX_COUNT_TICKS) {
+    grid = gridFor(niceIntegerStep(grid.step + 1));
+  }
+  const { min, step, steps: tickAmount } = grid;
+  return { min, max: min + step * tickAmount, tickAmount, decimalsInFloat: 0 };
+};
+
+const formatCountTick = (v) =>
+  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v);
 
 // ── Events over time — dual-axis area + bars ────────────────────────────────
 function EventsLineChart({ eventsData }) {
@@ -36,13 +77,14 @@ function EventsLineChart({ eventsData }) {
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
+    // Buckets are calendar days: parse them as local midnight, not UTC.
     const areaData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: d.errors,
     }));
     // "Traffic" = total attempted = errors + passing (scanner-wide context).
     const trafficData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: (d.errors ?? 0) + (d.passing ?? 0),
     }));
 
@@ -83,7 +125,7 @@ function EventsLineChart({ eventsData }) {
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { fontSize: "12px", colors: axisLabelColor },
+          style: { fontSize: "11px", colors: axisLabelColor },
           formatter: (val) => format(new Date(val), "MMM d"),
           datetimeUTC: false,
         },
@@ -95,37 +137,40 @@ function EventsLineChart({ eventsData }) {
       yaxis: [
         {
           seriesName: "Errors",
+          ...integerCountAxis(areaData.map((d) => d.y)),
           title: {
             text: "Errors",
             style: {
-              fontSize: "12px",
+              fontSize: "11px",
               color: axisLabelColor,
               fontWeight: 400,
               cssClass: "",
             },
           },
           labels: {
-            style: { fontSize: "12px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+            style: { fontSize: "11px", colors: axisLabelColor },
+            formatter: formatCountTick,
           },
         },
         {
           seriesName: "Traffic",
           opposite: true,
+          ...integerCountAxis(
+            trafficData.map((d) => d.y),
+            { fromZero: true },
+          ),
           title: {
             text: "Traffic",
             style: {
-              fontSize: "12px",
+              fontSize: "11px",
               color: axisLabelColor,
               fontWeight: 400,
               cssClass: "",
             },
           },
           labels: {
-            style: { fontSize: "12px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+            style: { fontSize: "11px", colors: axisLabelColor },
+            formatter: formatCountTick,
           },
         },
       ],
@@ -140,7 +185,7 @@ function EventsLineChart({ eventsData }) {
         show: true,
         position: "top",
         horizontalAlign: "right",
-        fontSize: "12px",
+        fontSize: "11px",
         labels: { colors: legendColor },
         markers: { width: 8, height: 8, radius: 2 },
         itemMargin: { horizontal: 8 },
@@ -201,7 +246,7 @@ const SCORE_META = {
 function ScoreTrends({ scoreTrends }) {
   if (!scoreTrends?.length) {
     return (
-      <Typography fontSize="12px" color="text.disabled" sx={{ py: 1 }}>
+      <Typography fontSize="11px" color="text.disabled" sx={{ py: 1 }}>
         No eval scores in the last {TRENDS_WINDOW_DAYS} days.
       </Typography>
     );
@@ -220,7 +265,9 @@ function ScoreTrends({ scoreTrends }) {
           icon: "solar:graph-up-linear",
           invertDelta: false,
         };
-        const delta = s.current - s.prev;
+        const hasCurrent = typeof s.current === "number";
+        const hasDelta = hasCurrent && typeof s.prev === "number";
+        const delta = hasDelta ? s.current - s.prev : 0;
         const isPos = delta > 0;
         const isBad = meta.invertDelta ? isPos : !isPos;
         const deltaColor =
@@ -252,7 +299,7 @@ function ScoreTrends({ scoreTrends }) {
               mb={1.5}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 color="text.disabled"
                 fontWeight={400}
                 sx={{ lineHeight: 1.3 }}
@@ -275,14 +322,14 @@ function ScoreTrends({ scoreTrends }) {
               >
                 <Iconify
                   icon={meta.icon}
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </Box>
             </Stack>
 
             <Typography
-              fontSize="24px"
+              fontSize="22px"
               fontWeight={600}
               sx={{
                 color: "text.primary",
@@ -291,27 +338,33 @@ function ScoreTrends({ scoreTrends }) {
                 fontFeatureSettings: "'tnum'",
               }}
             >
-              {s.current.toFixed(2)}
+              {hasCurrent ? s.current.toFixed(2) : NO_DATA}
             </Typography>
 
-            <Stack direction="row" alignItems="center" gap={0.4}>
-              <Iconify icon={trendIcon} width={12} sx={{ color: deltaColor }} />
-              <Typography
-                fontSize="12px"
-                fontWeight={600}
-                sx={{ color: deltaColor }}
-              >
-                {isPos ? "+" : ""}
-                {Math.abs(delta).toFixed(2)}
-              </Typography>
-              <Typography
-                fontSize="12px"
-                color="text.disabled"
-                sx={{ ml: 0.25 }}
-              >
-                vs prev
-              </Typography>
-            </Stack>
+            {hasDelta && (
+              <Stack direction="row" alignItems="center" gap={0.4}>
+                <Iconify
+                  icon={trendIcon}
+                  width={11}
+                  sx={{ color: deltaColor }}
+                />
+                <Typography
+                  fontSize="11px"
+                  fontWeight={600}
+                  sx={{ color: deltaColor }}
+                >
+                  {isPos ? "+" : ""}
+                  {Math.abs(delta).toFixed(2)}
+                </Typography>
+                <Typography
+                  fontSize="11px"
+                  color="text.disabled"
+                  sx={{ ml: 0.25 }}
+                >
+                  vs prev
+                </Typography>
+              </Stack>
+            )}
           </Box>
         );
       })}
@@ -349,7 +402,7 @@ function ActivityHeatmap({ data }) {
           {hourLabels.map((label, i) => (
             <Box key={i} sx={{ flex: 1, minWidth: 0 }}>
               {label && (
-                <Typography fontSize="12px" color="text.disabled" noWrap>
+                <Typography fontSize="11px" color="text.disabled" noWrap>
                   {label}
                 </Typography>
               )}
@@ -366,7 +419,7 @@ function ActivityHeatmap({ data }) {
             sx={{ mb: 0.25 }}
           >
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               sx={{ width: 32, flexShrink: 0, textAlign: "right", pr: 0.75 }}
             >
@@ -402,7 +455,7 @@ function ActivityHeatmap({ data }) {
           mt={1}
           sx={{ ml: "36px" }}
         >
-          <Typography fontSize="12px" color="text.disabled">
+          <Typography fontSize="11px" color="text.disabled">
             Low
           </Typography>
           {[0.1, 0.25, 0.5, 0.75, 1.0].map((n) => (
@@ -416,7 +469,7 @@ function ActivityHeatmap({ data }) {
               }}
             />
           ))}
-          <Typography fontSize="12px" color="text.disabled">
+          <Typography fontSize="11px" color="text.disabled">
             High
           </Typography>
         </Stack>
@@ -451,10 +504,10 @@ function SectionCard({ title, icon, children }) {
         }}
       >
         {icon && (
-          <Iconify icon={icon} width={16} sx={{ color: "text.disabled" }} />
+          <Iconify icon={icon} width={14} sx={{ color: "text.disabled" }} />
         )}
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.secondary"
           sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -505,7 +558,7 @@ function MetricCards({ metrics }) {
               justifyContent="space-between"
               mb={0.5}
             >
-              <Typography fontSize="12px" color="text.disabled">
+              <Typography fontSize="11px" color="text.disabled">
                 {m.label}
               </Typography>
               <Box
@@ -527,13 +580,13 @@ function MetricCards({ metrics }) {
                         ? "solar:speedometer-middle-linear"
                         : "solar:users-group-rounded-linear"
                   }
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               </Box>
             </Stack>
             <Typography
-              fontSize="20px"
+              fontSize="18px"
               fontWeight={600}
               sx={{ color: "text.primary", lineHeight: 1.1 }}
             >
@@ -544,11 +597,11 @@ function MetricCards({ metrics }) {
               <Stack direction="row" alignItems="center" gap={0.4} mt={0.5}>
                 <Iconify
                   icon={badgeIcon}
-                  width={12}
+                  width={11}
                   sx={{ color: badgeColor }}
                 />
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   sx={{ color: badgeColor }}
                 >
@@ -560,7 +613,7 @@ function MetricCards({ metrics }) {
                     : m.delta}
                   {m.unit}
                 </Typography>
-                <Typography fontSize="12px" color="text.disabled">
+                <Typography fontSize="11px" color="text.disabled">
                   vs prev period
                 </Typography>
               </Stack>
@@ -577,9 +630,16 @@ MetricCards.propTypes = { metrics: PropTypes.array.isRequired };
 export default function TrendsTab({ error }) {
   const clusterId = error?.cluster_id;
   const shared = useSharedIssue();
-  const fetched = useErrorFeedTrends(shared ? null : clusterId, {
+  const zoned = useErrorFeedTrends(shared ? null : clusterId, {
+    days: TRENDS_WINDOW_DAYS,
+    tz: viewerTimeZone(),
+  });
+  // A browser zone the server refuses must not take the tab down: ask again
+  // without it. The response's time_zone then names UTC in the titles.
+  const utc = useErrorFeedTrends(shared || !zoned.isError ? null : clusterId, {
     days: TRENDS_WINDOW_DAYS,
   });
+  const fetched = zoned.isError ? utc : zoned;
   const data = shared ? shared.trends : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const loadFailed = !shared && fetched.isError && !data;
@@ -588,7 +648,7 @@ export default function TrendsTab({ error }) {
   if (shared && !data) {
     return (
       <Stack alignItems="center" justifyContent="center" sx={{ py: 6 }}>
-        <Typography fontSize="12px" color="text.disabled">
+        <Typography fontSize="11px" color="text.disabled">
           No trend data for this issue.
         </Typography>
       </Stack>
@@ -617,29 +677,48 @@ export default function TrendsTab({ error }) {
 
   return (
     <Stack gap={2}>
-      <Typography fontSize="12px" color="text.disabled">
-        Last {TRENDS_WINDOW_DAYS} days
-      </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+      >
+        <Typography fontSize="11px" color="text.disabled">
+          Last {TRENDS_WINDOW_DAYS} days
+        </Typography>
+        {!shared && error?.project_id && (
+          <ProjectChangesLink
+            projectId={error.project_id}
+            origin="error-feed"
+          />
+        )}
+      </Stack>
 
       {/* Top metrics */}
       {data.metrics?.length > 0 && <MetricCards metrics={data.metrics} />}
 
       {/* Events over time */}
       {data.events_over_time?.length > 0 && (
-        <SectionCard title="Events Over Time" icon="solar:chart-2-linear">
+        <SectionCard
+          title={`Events Over Time (${data.time_zone})`}
+          icon="solar:chart-2-linear"
+        >
           <EventsLineChart eventsData={data.events_over_time} />
         </SectionCard>
       )}
 
       {/* Score trends */}
-      <SectionCard title="Score Trends" icon="solar:graph-up-linear">
+      <SectionCard
+        title={`Score Trends (${data.time_zone})`}
+        icon="solar:graph-up-linear"
+      >
         <ScoreTrends scoreTrends={data.score_trends ?? []} />
       </SectionCard>
 
       {/* Activity heatmap */}
       {hasHeatmapData && (
         <SectionCard
-          title="Activity Heatmap (errors by hour, last 30 days)"
+          title={`Activity Heatmap (errors by hour, last 30 days, ${data.time_zone})`}
           icon="solar:widget-4-linear"
         >
           <ActivityHeatmap data={data.activity_heatmap} />

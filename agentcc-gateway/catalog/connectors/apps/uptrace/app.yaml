@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uptrace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Uptrace"
 description: "Query Uptrace OpenTelemetry distributed traces, metric monitors, dashboards, and log spans."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://uptrace.dev/get/api.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://uptrace.dev/get/api.html"

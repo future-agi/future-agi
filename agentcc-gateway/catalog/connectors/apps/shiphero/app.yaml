@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shiphero"
-version: "1.0.0"
+version: "1.0.1"
 name: "ShipHero"
 description: "Control warehouse bin locations, pick-and-pack queues, purchase orders, and kits in ShipHero WMS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.shiphero.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.shiphero.com/"

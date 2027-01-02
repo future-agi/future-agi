@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hunters-soc"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hunters SOC Platform"
 description: "Autonomous SOC platform correlating multi-source security telemetry into prioritized attack stories."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.hunters.security/docs/api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.hunters.security/docs/api-overview"

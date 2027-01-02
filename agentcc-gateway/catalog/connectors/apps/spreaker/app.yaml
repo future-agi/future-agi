@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spreaker"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spreaker"
 description: "Podcast publishing and programmatic monetization platform managing episodes and distribution."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.spreaker.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.spreaker.com/"

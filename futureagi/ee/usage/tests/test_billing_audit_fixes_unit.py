@@ -299,6 +299,9 @@ def test_refill_monthly_rollover_preserves_six_decimal_micro_precision(monkeypat
         save=MagicMock(),
     )
     mock_grant_mgr = MagicMock()
+    mock_grant_mgr.filter.return_value.values_list.return_value.first.return_value = (
+        None
+    )
     mock_grant_mgr.select_for_update.return_value.get.return_value = locked
     monkeypatch.setattr(scoped_credits.ScopedCreditGrant, "objects", mock_grant_mgr)
 
@@ -338,6 +341,7 @@ def test_retention_plan_resolution_falls_back_to_subscription_when_no_contract(
 ):
     contract_qs = MagicMock()
     contract_qs.filter.return_value = contract_qs
+    contract_qs.order_by.return_value = contract_qs
     contract_qs.only.return_value = contract_qs
     contract_qs.first.return_value = None
     monkeypatch.setattr(OrganizationBillingContract, "objects", contract_qs)
@@ -362,6 +366,7 @@ def test_self_hosted_retention_shortening_refused_without_deletion_worker(monkey
         organization_id="org-sh",
         data_type=RetentionDataTypeChoices.TRACES,
         retention_days=365,
+        days_saved_at=datetime(2026, 12, 1, tzinfo=UTC),
         gateway_log_storage_mode="raw_050",
         pending_days=None,
         pending_effective_at=None,
@@ -420,6 +425,7 @@ def test_retention_confirm_shortening_and_post_grace_effective_window(monkeypatc
         organization_id="org-grace",
         data_type=RetentionDataTypeChoices.TRACES,
         retention_days=365,
+        days_saved_at=datetime(2026, 12, 1, tzinfo=UTC),
         gateway_log_storage_mode="raw_050",
         pending_days=90,
         pending_effective_at=past_grace,

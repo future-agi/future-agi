@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import {
   Autocomplete,
   Box,
@@ -19,10 +20,11 @@ import { enqueueSnackbar } from "notistack";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import {
-  CHECK_ACTIONS,
   GUARDRAIL_CHECKS,
   MASK_ACTION_WARNING,
+  actionChoicesText,
   canonicalCheckName,
+  checkActionsFor,
   hasBuiltinConfigEditor,
   hasDuplicateCheckIdentity,
   hasNoRestriction,
@@ -31,9 +33,22 @@ import {
 } from "../settings/guardrailChecks";
 import GuardrailCheckDialog from "../settings/GuardrailCheckDialog";
 import {
+  FIELD_ROW_KEEP,
+  fieldRowSx,
+  smallFieldSx,
+} from "../components/frame/fieldRow";
+import {
   useCreateGuardrailPolicy,
   useUpdateGuardrailPolicy,
 } from "./hooks/useGuardrailPolicies";
+import { catalogEntry } from "./catalog";
+import { SwitchField } from "./rules/CheckFields";
+
+const PII_FORMATS = catalogEntry("pii-detection").fields.find(
+  ({ key }) => key === "international_formats",
+);
+
+const CONTROL_EDGE_OFFSET = "-7px";
 
 const initial = {
   name: "",
@@ -46,13 +61,13 @@ const initial = {
 };
 // The gateway writes PII remediation into the request the model gets only
 // under an Enforce policy: Monitor checks a private copy. On a pass-through
-// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
-// rewrite goes into the body forwarded, or the request is refused when it
-// cannot. Native /v1/completions forwards the client's prompt as sent.
+// route (/v1/responses, /v1/completions, native /v1/messages and Gemini,
+// embeddings) the rewrite goes into the body forwarded, or the request is
+// refused when it cannot.
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
+  "Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")
@@ -95,12 +110,14 @@ const effectiveKeyStatus = (key) => {
 const keyOptionLabel = (key) => {
   const status = effectiveKeyStatus(key);
   const created = key.createdAt || key.created_at;
-  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  const createdPart = created
+    ? ` · created ${String(created).slice(0, 10)}`
+    : "";
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
-const UNENFORCEABLE_ROUTES_NOTE =
-  "Not enforceable on plain pass-through content routes (/v1/images/*, /v1/audio/*, /v1/files, /v1/batches, /v1/rerank), which do not run input guardrail checks.";
+const BLOCK_REFUSED_ROUTES_NOTE =
+  "On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.";
 
 // The check editor reads `confidence_threshold`; policy checks may store
 // either spelling.
@@ -110,11 +127,19 @@ const thresholdForEditor = (check) =>
     confidence_threshold: check.threshold ?? check.confidence_threshold,
   };
 
-// The policy API accepts a check with no action, or with Block, Warn or Log.
+// The policy API accepts a check with no action, or with Block, Warn or Log,
+// or Redact on a check that can redact.
 const hasUnsupportedAction = (check) =>
-  check?.action !== undefined && !CHECK_ACTIONS.includes(check.action);
+  check?.action !== undefined &&
+  !checkActionsFor(check.name).includes(check.action);
 
-export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
+export default function PolicyDialog({
+  open,
+  onClose,
+  policy,
+  gatewayId,
+  readOnly = false,
+}) {
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState({});
   const [editingCheck, setEditingCheck] = useState(null);
@@ -163,6 +188,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             ...existing,
             name: existing?.name ?? name,
             ...(!existing ? { enabled: true, action: "block" } : {}),
+            // As a new rule on the Rules tab (catalog/builtin-checks.js).
+            ...(!existing && name === "pii-detection"
+              ? { config: { international_formats: true } }
+              : {}),
             ...patch,
           },
         ],
@@ -220,9 +249,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         return;
       }
     }
-    // The policy API refuses any action other than Block, Warn or Log on every
-    // check, a check turned off and an inactive policy included. The gateway
-    // runs Mask as Log.
+    // The policy API refuses any action other than Block, Warn or Log (or
+    // Redact, on a check that can redact) on every check, a check turned off
+    // and an inactive policy included. The gateway runs Mask as Log.
     const unsupported = form.checks.find(hasUnsupportedAction);
     if (unsupported) {
       const name = canonicalCheckName(unsupported.name);
@@ -234,8 +263,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
       // other check is changed through the policy API.
       const message =
         label && rows.length === 1
-          ? `${label}: choose Block, Warn or Log as its action to save this policy.`
-          : `${label ?? unsupported.name}: set its action to Block, Warn or Log using the policy API to save this policy.`;
+          ? `${label}: choose ${actionChoicesText(name)} as its action to save this policy.`
+          : `${label ?? unsupported.name}: set its action to ${actionChoicesText(name)} using the policy API to save this policy.`;
       setErrors({ checks: message });
       return;
     }
@@ -243,7 +272,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
       name: form.name.trim(),
       description: form.description,
       // This tab manages key policies only; org-wide checks are set on the
-      // Overview and Rules tabs.
+      // Rules tab.
       scope: "key",
       mode: form.mode,
       applied_keys: appliedKeys,
@@ -276,23 +305,28 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         title={policy ? "Edit policy" : "New policy"}
         actionBtnTitle="Save policy"
         onSubmit={save}
-        isValid={!pending}
+        isValid={!pending && !readOnly}
         isLoading={pending}
         modalWidth="640px"
-        paperSx={{ maxHeight: "90vh" }}
+        paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
       >
         <Box
           data-testid="guardrail-policy-dialog"
-          sx={{ overflowY: "auto", pr: 1 }}
+          sx={{
+            overflowY: "auto",
+            pr: 1,
+            pl: 2,
+            ml: -2,
+            "& .MuiFormControlLabel-root": { ml: CONTROL_EDGE_OFFSET },
+          }}
         >
           <Stack spacing={2}>
             {errors.form && (
-              <Typography variant="s1" color="error">
-                {errorText(errors.form)}
-              </Typography>
+              <Alert severity="error">{errorText(errors.form)}</Alert>
             )}
             <TextField
               label="Name"
+              required
               size="small"
               fullWidth
               value={form.name}
@@ -312,10 +346,13 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
             <Box>
               <Autocomplete
                 multiple
+                disableCloseOnSelect
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
                 getOptionLabel={keyOptionLabel}
-                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
+                getOptionDisabled={(key) =>
+                  effectiveKeyStatus(key) !== "active"
+                }
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -327,6 +364,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                   <TextField
                     {...params}
                     label="API keys"
+                    required
                     size="small"
                     error={Boolean(errors.applied_keys || errors.scope)}
                     helperText={errorText(errors.applied_keys || errors.scope)}
@@ -339,7 +377,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 sx={{ display: "block", mt: 0.5 }}
               >
                 This policy applies only to the keys you choose. Org-wide checks
-                are set on the Overview and Rules tabs and apply to every key.
+                are set on the Rules tab and apply to every key.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -366,12 +404,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-mode-speech-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                On speech-to-text and text-to-speech streams, Monitor policies
-                and Warn or Log checks don&apos;t run. Enforce Block checks run
-                only where there is text to read: text sent for speech, or
-                transcripts (not on Cartesia turn-based transcription). A check
-                that runs before the model is skipped on speech-to-text streams
-                instead of stopping them.
+                On speech streams, Monitor policies and Warn or Log checks
+                don&apos;t run, and checks before the model are skipped on
+                speech-to-text streams.
               </Typography>
               <Typography
                 variant="s3"
@@ -379,7 +414,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-route-enforceability-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                {UNENFORCEABLE_ROUTES_NOTE}
+                {BLOCK_REFUSED_ROUTES_NOTE}
               </Typography>
               {errors.mode && (
                 <Typography variant="s3" color="error">
@@ -424,6 +459,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                       alignItems="center"
                       gap={1}
                       flexWrap="wrap"
+                      // With an action select, the switch, buttons and notes
+                      // line up with the select's box, not its label.
+                      sx={showAction ? fieldRowSx : undefined}
                     >
                       <FormControlLabel
                         sx={{ minWidth: 190 }}
@@ -455,8 +493,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                         >
                           {/* A saved Mask is shown, never offered. */}
                           {(check.action === "mask"
-                            ? [...CHECK_ACTIONS, "mask"]
-                            : CHECK_ACTIONS
+                            ? [...checkActionsFor(item.name), "mask"]
+                            : checkActionsFor(item.name)
                           ).map((action) => (
                             <MenuItem
                               key={action}
@@ -501,6 +539,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
                             <Button
+                              variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)
@@ -525,14 +564,36 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           color="status.warning.fg"
                           data-testid={`policy-mask-warning-${item.name}`}
                         >
-                          {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                          {`${MASK_ACTION_WARNING} Choose ${actionChoicesText(item.name)} to save this policy.`}
                         </Typography>
+                      )}
+                      {enabled && item.name === "pii-detection" && (
+                        <Box
+                          className={FIELD_ROW_KEEP}
+                          sx={{ flexBasis: "100%" }}
+                        >
+                          <SwitchField
+                            field={PII_FORMATS}
+                            value={check.config?.international_formats}
+                            disabled={
+                              check.config !== undefined &&
+                              !isConfigObject(check.config)
+                            }
+                            onChange={(on) => {
+                              const config = { ...check.config };
+                              if (on) config.international_formats = true;
+                              else delete config.international_formats;
+                              setCheck(item.name, { config });
+                            }}
+                          />
+                        </Box>
                       )}
                       {enabled && item.name === "pii-detection" && (
                         <Typography
                           variant="s3"
                           color="text.secondary"
                           data-testid="pii-remediation-mode-note"
+                          className={FIELD_ROW_KEEP}
                           sx={{ flexBasis: "100%" }}
                         >
                           {form.mode === "monitor"
@@ -592,4 +653,5 @@ PolicyDialog.propTypes = {
   onClose: PropTypes.func,
   policy: PropTypes.object,
   gatewayId: PropTypes.string,
+  readOnly: PropTypes.bool,
 };

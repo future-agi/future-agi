@@ -68,7 +68,7 @@ const CodeLines = ({
           minWidth: "100%",
           typography: "s2",
           fontFamily: MONO,
-          lineHeight: "20px",
+          lineHeight: "18px",
         }}
       >
         {lines.map((l) => (

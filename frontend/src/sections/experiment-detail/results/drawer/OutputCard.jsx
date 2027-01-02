@@ -23,6 +23,7 @@ import { notInRunLabel } from "../cells/cellCommon";
 import {
   agentLinkOf,
   promptLinkOf,
+  withRecordedTarget,
 } from "src/sections/common/RunSettings/targetLinks";
 
 const MS = {
@@ -198,7 +199,8 @@ const OutputCard = ({
   const stored = t?.output ?? result?.output;
   const text = outputText(stored);
   const status = result?.status;
-  const t_ = run.target ?? {};
+  const madeWith = withRecordedTarget(run);
+  const t_ = madeWith.target ?? {};
 
   let body;
   if (!result || status === "missing")
@@ -300,7 +302,7 @@ const OutputCard = ({
           <Button
             size="small"
             onClick={onViewTrace}
-            startIcon={<Iconify icon="mdi:chart-timeline-variant" width={14} />}
+            startIcon={<Iconify icon="solar:graph-up-linear" width={13} />}
             sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
           >
             View trace
@@ -371,10 +373,10 @@ const OutputCard = ({
           </Typography>
         )}
         <Box sx={{ flex: 1 }} />
-        {run.target_type === "prompt" && t_.prompt_id && (
+        {madeWith.target_type === "prompt" && t_.prompt_id && (
           <Button
             size="small"
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
             onClick={() =>
               navigate(
                 promptLinkOf(t_, {
@@ -383,7 +385,7 @@ const OutputCard = ({
                 {
                   state: promptPrefillState(
                     row,
-                    run,
+                    madeWith,
                     runWithConfig?.config ?? run?.config,
                   ),
                 },
@@ -394,10 +396,10 @@ const OutputCard = ({
             Open in Prompts with this row
           </Button>
         )}
-        {run.target_type === "agent" && t_.graph_id && (
+        {madeWith.target_type === "agent" && t_.graph_id && (
           <Button
             size="small"
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
             onClick={() =>
               navigate(
                 agentPlaygroundHref(t_, runWithConfig?.config ?? run?.config),

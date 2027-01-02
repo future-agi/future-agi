@@ -18,9 +18,11 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextReceipt,
 )
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.authoring_foundation import head_review
 from model_hub.services.skills_hub.compare import compare_file_sets
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events.outbox import enqueue_label_event
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.snapshots import version_definition
 from model_hub.services.skills_hub.types import FileInput
@@ -781,6 +783,7 @@ def remove_context_label(
             "Label notes can have up to 500 characters.",
             status=413,
         )
+    refuse_agent_secrets(agent=principal.agent, texts=[request.get("note", "")])
     with locked_context_graph(
         principal=principal, context_id=context_id, private=False
     ) as (context, _, _):
@@ -796,7 +799,7 @@ def remove_context_label(
             raise SkillsHubError("label_not_found", "Label not found.", status=404)
         previous = pointer.version.number
         pointer.delete()
-        HubSkillLabelEvent.objects.create(
+        event = HubSkillLabelEvent.objects.create(
             skill=context,
             label=label,
             from_version=previous,
@@ -806,6 +809,7 @@ def remove_context_label(
             release_revision=advance_release_revision_locked(skill=context),
             note=request.get("note", ""),
         )
+        enqueue_label_event(skill=context, event=event)
 
 
 def context_dependencies(

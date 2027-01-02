@@ -2,6 +2,7 @@ package meter
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -33,6 +34,9 @@ const (
 	codeUpstreamError  = "upstream_error"
 	attributionTimeout = "timeout"
 	attributionNetwork = "network"
+	// AttributionGateway is for an answer that the gateway could not take in time, for want
+	// of memory.
+	AttributionGateway = "gateway"
 )
 
 // Input is what classification reads from a finished call.
@@ -91,6 +95,8 @@ func classifyUpstream(in Input) Class {
 	switch {
 	case in.Cancelled:
 		c.Outcome, c.ErrorClass, c.ErrorOrigin = OutcomeCancelled, "cancelled", OriginClient
+	case in.Attribution == AttributionGateway:
+		c.ErrorClass, c.ErrorOrigin = "unknown", OriginGateway
 	case in.Attribution == attributionTimeout || in.TimedOut:
 		c.Outcome, c.ErrorClass, c.ErrorOrigin = OutcomeTimeout, "timeout", OriginUpstream
 	case in.Attribution == attributionNetwork:
@@ -154,7 +160,7 @@ func ErrorMessageForMode(mode models.ContentMode, msg string, scrub func(string)
 
 // ErrorMessage is msg as a record keeps it: trimmed, scrubbed by scrub
 // (credentials, then the org's redactor), then cut to MaxErrorMessage
-// characters with NUL replaced (Column).
+// characters with NUL replaced (Column). A cut message ends with "…".
 func ErrorMessage(msg string, scrub func(string) string) string {
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
@@ -162,6 +168,9 @@ func ErrorMessage(msg string, scrub func(string) string) string {
 	}
 	if scrub != nil {
 		msg = scrub(msg)
+	}
+	if utf8.RuneCountInString(msg) > MaxErrorMessage {
+		return Column(msg, MaxErrorMessage-1) + "…"
 	}
 	return Column(msg, MaxErrorMessage)
 }

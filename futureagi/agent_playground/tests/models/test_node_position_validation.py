@@ -72,6 +72,11 @@ class TestRejectedPositions:
         with pytest.raises(ValidationError, match="must be an object"):
             _position("100,200")._validate_position()
 
+    @pytest.mark.parametrize("bad", [[], "", 0, False])
+    def test_falsy_non_object_is_rejected(self, bad):
+        with pytest.raises(ValidationError, match="must be an object"):
+            _position(bad)._validate_position()
+
     def test_missing_y_is_rejected(self):
         with pytest.raises(ValidationError, match="missing required key: y"):
             _position({"x": 1})._validate_position()

@@ -131,7 +131,7 @@ export default function useColumnLayout({
             id: `columns.${key}`,
             label: commandLabel,
             keywords: ["show", "hide", "freeze", "reorder", "columns", "pin"],
-            icon: "mdi:view-column-outline",
+            icon: "solar:columns-3-linear",
             hint:
               hiddenIds.length > 0 ? `${hiddenIds.length} hidden` : undefined,
             run: () => openColumnsMenu(key),
@@ -140,7 +140,7 @@ export default function useColumnLayout({
             id: `columns.reset.${key}`,
             label: "Reset columns",
             keywords: ["columns", "default"],
-            icon: "mdi:restore",
+            icon: "solar:restart-linear",
             run: reset,
             when: () => !isDefault,
           },

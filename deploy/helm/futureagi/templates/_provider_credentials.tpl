@@ -89,6 +89,7 @@ conditions, including effective helper fallbacks, not the ESO writer census. */}
 {{- $_ := set $readers "omega.gateway.jwks.existingSecret" $o.gateway.jwks.existingSecret -}}
 {{- $_ := set $readers "omega.gateway.upstreamCa.existingSecret" $o.gateway.upstreamCa.existingSecret -}}
 {{- $_ := set $readers "omega.gateway.rateLimitRedis.existingSecret" $o.gateway.rateLimitRedis.existingSecret -}}
+{{- $_ := set $readers "omega.gateway.authRevocationRedis.existingSecret" (($o.gateway.authRevocationRedis | default dict).existingSecret | default "") -}}
 {{- if $o.gateway.otlp.tracesUrl -}}
 {{- $_ := set $readers "omega.gateway.otlp.credentials.existingSecret" $o.gateway.otlp.credentials.existingSecret -}}
 {{- end -}}
@@ -98,20 +99,6 @@ conditions, including effective helper fallbacks, not the ESO writer census. */}
 {{- $_ := set $readers "hub.checker.runner.tlsSecret" $v.hub.checker.runner.tlsSecret -}}
 {{- end -}}
 {{- toJson $readers -}}
-{{- end -}}
-
-{{/* Hosted reserved names: a single policy for plain and Secret-backed
-sources. Include the release and shared Redis pins as well as test endpoints. */}}
-{{- define "futureagi.providerCredentials.hostedReserved" -}}
-{{- $name := include "futureagi.providerCredentials.name" . | upper -}}
-{{- if or (has $name (list
-  "AGENTCC_DEPLOYMENT_PROFILE" "AGENTCC_HOSTED_ONEKEY_ACTIVATION" "AGENTCC_HOSTED_RELEASE_REVISION"
-  "AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN" "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS" "AGENTCC_AUTH_ENABLED"
-  "AGENTCC_SYNC_ON_STARTUP" "AGENTCC_SYNC_INTERVAL" "AGENTCC_CONTROL_PLANE_URL" "AGENTCC_CONTROL_PLANE_TOKEN"
-  "AGENTCC_MCP_EGRESS_PRIVATE_ALLOW" "AGENTCC_INTERNAL_API_KEY" "AGENTCC_ADMIN_TOKEN" "AGENTCC_WEBHOOK_SECRET"
-  "INTEGRATION_ENCRYPTION_KEY" "NO_STARTUP_DB_MUTATIONS" "STARTUP_DB_MUTATION_MODE" "REGISTER_TEMPORAL_SCHEDULES"
-  "DJANGO_CACHE_BACKEND" "AGENTCC_REDIS_ADDRESS" "AGENTCC_REDIS_DB" "AGENTCC_REDIS_PASSWORD"))
-  (hasPrefix "AGENTCC_TEST_" $name) (hasPrefix "INTEGRATIONS_TEST_" $name) -}}true{{- end -}}
 {{- end -}}
 
 {{/* The refusals, as a JSON list of fixed messages that name key paths and

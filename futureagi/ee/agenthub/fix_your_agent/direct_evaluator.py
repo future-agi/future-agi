@@ -12,7 +12,11 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from evaluations.engine.refusals import MODEL_CALL_FAILED, input_too_large_refusal
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
+    input_too_large_refusal,
+)
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
@@ -26,6 +30,8 @@ from ee.agent_opt.utils.template_variables import (
 )
 from model_hub.utils.scoring import score_eval_output
 
+from .eval_scoring import ScoringTemplate, evaluator_reverses, reverse_score
+
 logger = structlog.get_logger(__name__)
 
 
@@ -37,6 +43,107 @@ class ExecutionModelCallFailed(Exception):
     """
 
     code = MODEL_CALL_FAILED
+
+
+JUDGE_UNAVAILABLE = "judge_unavailable"
+
+
+class JudgeUnavailableError(Exception):
+    """The organization's judge could not run, so no verdict was produced.
+
+    Raised instead of falling back to unbilled platform environment
+    credentials when the organization's judge credential is missing or the
+    runner call fails.
+    """
+
+    code = JUDGE_UNAVAILABLE
+
+
+def _is_missing_credential_error(exc: BaseException) -> bool:
+    """Whether *exc* indicates missing or unusable organization credentials."""
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from model_hub.utils.custom_model_credentials import CustomModelCredentialError
+
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (MissingProviderKeyError, CustomModelCredentialError)):
+            return True
+        if getattr(current, "code", None) in {
+            "JEV_KEY_MISSING",
+            "DECISION_KEY_MISSING",
+        }:
+            return True
+        if isinstance(current, ValueError) and "no api key" in str(current).lower():
+            return True
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return False
+
+
+def _is_rejected_credential_error(exc: BaseException) -> bool:
+    """Whether *exc* indicates the provider rejected the organization's key."""
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+
+    auth_errors = (
+        ProviderKeyRejectedError,
+        litellm.AuthenticationError,
+        litellm.PermissionDeniedError,
+    )
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, auth_errors):
+            return True
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return False
+
+
+def _managed_jev_failure_code(exc: BaseException) -> str | None:
+    """Return ``JEV_CREDITS_EXHAUSTED`` or ``JEV_MANAGED_DENIED`` if in *exc*'s chain."""
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        code = getattr(current, "code", None)
+        if code in {"JEV_CREDITS_EXHAUSTED", "JEV_MANAGED_DENIED"}:
+            return str(code)
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return None
+
+
+def _judge_unavailable_reason(exc: BaseException, organization: object) -> str:
+    """Fixed, neutral reason when the organization's judge cannot run."""
+    if organization is None:
+        return "Judge unavailable: organization judge credential is missing"
+    managed_code = _managed_jev_failure_code(exc)
+    if managed_code == "JEV_CREDITS_EXHAUSTED":
+        return "Judge unavailable: organization Future AGI credits are exhausted"
+    if managed_code == "JEV_MANAGED_DENIED":
+        return "Judge unavailable: Future AGI credits cannot run this judge model"
+    if _is_missing_credential_error(exc):
+        return "Judge unavailable: organization judge credential is missing"
+    if _is_rejected_credential_error(exc):
+        return "Judge unavailable: organization judge credential failed"
+    return "Judge unavailable: organization judge call failed"
 
 
 def _not_measured_reason(entry: dict[str, Any]) -> str:
@@ -83,6 +190,8 @@ class DirectEvaluator:
     5. Return aggregated score
     """
 
+    actor_user_id: str | None = None
+
     def __init__(
         self,
         user_eval_configs: List[Any],  # List of SimulateEvalConfig or similar
@@ -95,6 +204,7 @@ class DirectEvaluator:
         max_parallel_evals: int = 5,
         api_key: str | dict | None = None,
         api_key_provider: str | None = None,
+        actor_user_id: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
@@ -106,6 +216,7 @@ class DirectEvaluator:
         self.max_parallel_evals = max_parallel_evals
         self.api_key = api_key
         self.api_key_provider = api_key_provider
+        self.actor_user_id = str(actor_user_id) if actor_user_id is not None else None
 
         logger.info(
             "DirectEvaluator initialized",
@@ -248,6 +359,7 @@ class DirectEvaluator:
             # None and is listed in not_measured with that position.
             eval_scores: list[tuple[float | None, str]] = []
             not_measured = []
+            not_measured_codes: list[str] = []
             for position, eval_config in enumerate(self.user_eval_configs):
                 try:
                     score, reason = await loop.run_in_executor(
@@ -261,6 +373,15 @@ class DirectEvaluator:
                     eval_scores.append((score, reason))
                 except EvaluationDenied:
                     raise
+                except JudgeUnavailableError as unavailable:
+                    entry = {
+                        "eval": self._eval_name(eval_config),
+                        "reason": str(unavailable),
+                        "position": position,
+                    }
+                    not_measured.append(entry)
+                    not_measured_codes.append(unavailable.code)
+                    eval_scores.append((None, _not_measured_reason(entry)))
                 except Exception as e:  # noqa: BLE001 - eval boundary
                     refused = input_too_large_refusal(e)
                     if refused:
@@ -270,6 +391,7 @@ class DirectEvaluator:
                             "position": position,
                         }
                         not_measured.append(entry)
+                        not_measured_codes.append(INPUT_TOO_LARGE_NOT_SENT)
                         eval_scores.append((None, _not_measured_reason(entry)))
                         continue
                     reason = neutral_provider_error_reason(
@@ -289,9 +411,14 @@ class DirectEvaluator:
 
             scores_only = [s for s, _ in eval_scores if s is not None]
             if not_measured and not scores_only:
-                # Every configured eval was refused: this row says nothing
-                # about the prompt. It is not measured, not scored, and the
-                # rest of the pass goes on.
+                # Every configured eval was refused or had no judge available:
+                # this row says nothing about the prompt. It is not measured,
+                # not scored, and the rest of the pass goes on.
+                if (
+                    len(set(not_measured_codes)) == 1
+                    and not_measured_codes[0] != INPUT_TOO_LARGE_NOT_SENT
+                ):
+                    metadata["not_measured_code"] = not_measured_codes[0]
                 return EvaluationResult(
                     score=0.0,
                     reason="; ".join(r for _, r in eval_scores),
@@ -609,6 +736,9 @@ class DirectEvaluator:
                 template_name=getattr(eval_template, "name", None),
             )
 
+            # The evaluator the runner built, to read what it applied.
+            evaluators_run: list[Any] = []
+
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -617,6 +747,8 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                actor_user_id=getattr(self, "actor_user_id", None),
+                on_evaluator=evaluators_run.append,
                 **run_kwargs,
             )
 
@@ -628,13 +760,22 @@ class DirectEvaluator:
             # Extract score from result
             if isinstance(eval_result, dict):
                 raw_output = eval_result.get("output")
-                score = score_eval_output(raw_output, eval_template, default_score=0.5)
+                scoring_template = ScoringTemplate(eval_template)
+                score = score_eval_output(
+                    raw_output, scoring_template, default_score=0.5
+                )
                 reason = eval_result.get("reason") or ""
 
-                if eval_template.config and eval_template.config.get(
-                    "reverse_output", False
-                ):
-                    score = 1.0 - score
+                # An evaluator that applies reverse_output itself has already
+                # reversed its Pass/Fail verdict.
+                score = reverse_score(
+                    score,
+                    eval_template,
+                    scoring_template,
+                    evaluator_reverses=any(
+                        evaluator_reverses(instance) for instance in evaluators_run
+                    ),
+                )
 
                 return score, reason
             else:
@@ -647,12 +788,16 @@ class DirectEvaluator:
         except EvaluationDenied:
             raise
         except Exception as e:
-            # The fallback would only run the refused eval again.
             if input_too_large_refusal(e):
                 raise
-            logger.warning("run_eval_func failed", **error_log_fields(e))
-            # Fallback: direct eval class instantiation
-            return self._run_eval_direct(eval_template, updated_mapping)
+            logger.warning(
+                "judge_unavailable",
+                error_type=type(e).__name__,
+                template_name=getattr(eval_template, "name", None),
+            )
+            raise JudgeUnavailableError(
+                _judge_unavailable_reason(e, self.organization)
+            ) from None
 
     def _run_eval_direct(
         self, eval_template, mapping: Dict[str, Any]
@@ -678,6 +823,16 @@ class DirectEvaluator:
             # A stored config never sets who an agent evaluator's tools run as.
             for identity_key in ("user_id", "organization_id", "workspace_id"):
                 config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                organization = getattr(self, "organization", None)
+                workspace = getattr(self, "workspace", None)
+                actor_user_id = getattr(self, "actor_user_id", None)
+                if organization is not None:
+                    config["organization_id"] = str(organization.id)
+                if workspace is not None:
+                    config["workspace_id"] = str(workspace.id)
+                if actor_user_id is not None:
+                    config["user_id"] = actor_user_id
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

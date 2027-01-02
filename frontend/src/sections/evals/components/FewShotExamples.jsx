@@ -12,6 +12,14 @@ import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 
+// An example stored through the API has no dataset name: show its own text, so
+// that the user can tell which one to remove.
+const getSelectedLabel = (item) => {
+  if (item.name) return item.name;
+  const text = item.input || item.output || item.id || "Example";
+  return typeof text === "string" ? text : JSON.stringify(text);
+};
+
 /**
  * Few-shot dataset selector for LLM-As-A-Judge evaluations.
  *
@@ -48,7 +56,7 @@ const FewShotExamples = ({
         <Typography variant="caption" color="text.secondary">
           {isJevModel
             ? `${modelLabel} does not support few-shot examples. Your selected datasets are preserved.`
-            : "Select datasets to guide the LLM judge with example evaluations"}
+            : "Select datasets to guide the evaluator with example evaluations"}
         </Typography>
       </Box>
 
@@ -103,7 +111,7 @@ const FewShotExamples = ({
             }
             sx={{
               "& .MuiInputBase-root": {
-                fontSize: "12px",
+                fontSize: "11px",
                 ...((disabled || isJevModel) && { cursor: "not-allowed" }),
               },
             }}
@@ -113,10 +121,10 @@ const FewShotExamples = ({
           value.map((opt, index) => (
             <Chip
               {...getTagProps({ index })}
-              key={opt.id}
-              label={opt.name}
+              key={opt.id ?? index}
+              label={getSelectedLabel(opt)}
               size="small"
-              icon={<Iconify icon="solar:database-linear" width={14} />}
+              icon={<Iconify icon="solar:database-linear" width={13} />}
             />
           ))
         }
@@ -132,12 +140,12 @@ const FewShotExamples = ({
             >
               <Iconify
                 icon="solar:database-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", flex: 1 }}
+                sx={{ fontSize: "11px", flex: 1 }}
                 noWrap
               >
                 {option.name}

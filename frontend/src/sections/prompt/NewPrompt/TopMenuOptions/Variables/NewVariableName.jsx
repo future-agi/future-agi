@@ -66,7 +66,7 @@ const NewVariableName = ({ open, onClose, handleAddVariable }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography fontWeight={600} fontSize="16px">
+          <Typography fontWeight={600} fontSize="14px">
             Duplicate Dataset
           </Typography>
           <IconButton onClick={handleClose}>
@@ -84,7 +84,7 @@ const NewVariableName = ({ open, onClose, handleAddVariable }) => {
           }}
         >
           <Iconify icon="solar:info-circle-bold" color="text.disabled" />
-          <Typography fontSize="12px" color="text.primary">
+          <Typography fontSize="11px" color="text.primary">
             Enter a name to the new variable
           </Typography>
         </Box>

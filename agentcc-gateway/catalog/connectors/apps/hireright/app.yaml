@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hireright"
-version: "1.0.0"
+version: "1.0.1"
 name: "HireRight"
 description: "Automate global background screenings, Form I-9 / E-Verify, and MVR checks in HireRight."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.hireright.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.hireright.com/"

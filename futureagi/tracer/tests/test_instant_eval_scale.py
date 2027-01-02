@@ -124,7 +124,9 @@ def billed(monkeypatch):
     """Instant eval billed as Cloud bills it. The tests of other setups, and
     of where the rate comes from, put the real helper back."""
     monkeypatch.setattr(
-        instant_eval_scale, "credits_per_answer", lambda: CLOUD_CREDITS_PER_ANSWER
+        instant_eval_scale,
+        "credits_per_answer",
+        lambda org_id=None: CLOUD_CREDITS_PER_ANSWER,
     )
 
 
@@ -203,6 +205,21 @@ def _start(auth_client, project, configs, **body):
         },
         format="json",
     )
+
+
+@pytest.mark.django_db
+def test_start_accepts_only_public_saved_questions(
+    auth_client, observe_project, yes_no, fake_view, started
+):
+    from tracer.models.why import RESCORE_CONFIG_KEY
+
+    yes_no.config[RESCORE_CONFIG_KEY] = {"side": "old"}
+    yes_no.save(update_fields=["config"])
+    response = _start(auth_client, observe_project, [yes_no])
+    assert response.status_code == 400
+    assert "Those questions aren't saved" in response.content.decode()
+    assert not InstantEvalRun.objects.exists()
+    assert not started
 
 
 def _answer(
@@ -343,7 +360,7 @@ def test_big_runs_need_a_confirm_and_runs_over_the_cap_are_refused(
     assert body["result"]["error_code"] == "INSTANT_EVAL_CONFIRM"
     assert body["result"]["rows_to_read"] == 25
     assert body["result"]["message"] == (
-        "Reading 25 rows costs about 2 credits. Confirm to start."
+        "Reading 25 rows costs about $0.02. Confirm to start."
     )
     assert not EvalTask.objects.filter(project=observe_project).exists()
 
@@ -538,6 +555,66 @@ def test_summary_counts_match_the_answers(
     cross = s["cross"][str(category.id)][str(yes_no.id)]
     assert sum(n for by in cross.values() for n in by.values()) == 11
     assert s["cross"][str(yes_no.id)][str(category.id)]
+
+
+def _summary_is_its_rows(auth_client, project, task, s, config):
+    """Each number of summary ``s`` is what the run's rows give: the totals,
+    the answers and every hour of the heatmap, each read back as the rows a
+    click on it selects."""
+    base = {
+        "project_id": str(project.id),
+        "eval_task_id": str(task.id),
+        "tz": "UTC",
+        "page_size": 1,
+    }
+
+    def rows(**selection) -> int:
+        response = auth_client.get(ROWS, {**base, **selection})
+        assert response.status_code == 200, response.content
+        return response.json()["result"]["total"]
+
+    assert s["total"] == rows() == InstantEvalRow.objects.filter(task=task).count()
+    for label, n in s["counts"][str(config.id)].items():
+        assert rows(config_id=str(config.id), answer=label) == n
+    for cell in s["groups"]["day_hour"]:
+        assert rows(group=f"day_hour:{cell['key']}") == cell["n"]
+    assert sum(b["n"] for b in s["timeline"]["bins"]) == s["total"]
+
+
+@pytest.mark.django_db
+def test_a_run_asked_again_under_the_same_task_is_counted_from_its_own_rows(
+    auth_client, observe_project, yes_no, category, answered_run
+):
+    """A run deleted and created again under the same task, as a reseeded
+    demo writes its runs, never reads what was counted for the run before:
+    its summary is what its own rows give."""
+    task, _ = answered_run
+    first = _summary(auth_client, observe_project, task)
+    assert first["total"] == 12
+    _summary_is_its_rows(auth_client, observe_project, task, first, yes_no)
+
+    old = InstantEvalRun.objects.get(eval_task=task)
+    kept = {
+        field.attname: getattr(old, field.attname)
+        for field in InstantEvalRun._meta.concrete_fields
+        if field.name not in ("created_at", "updated_at")
+    }
+    EvalLogger.objects.filter(eval_task_id=str(task.id)).delete()
+    InstantEvalAnswer.objects.filter(task_id=task.id).delete()
+    InstantEvalRow.objects.filter(task_id=task.id).delete()
+    old.delete()
+    # The same ids and answers version, half the rows, other answers.
+    run = InstantEvalRun.objects.create(
+        **{**kept, "rows_requested": 6, "hash_cursor": ""}
+    )
+    assert rows_service.extend_run(run) == 6
+    _read_everything(task)
+
+    again = _summary(auth_client, observe_project, task)
+    assert again["total"] == 6
+    given = {label: n for label, n in again["counts"][str(yes_no.id)].items() if n}
+    assert given == {"Yes": 6}
+    _summary_is_its_rows(auth_client, observe_project, task, again, yes_no)
 
 
 @pytest.mark.django_db
@@ -1008,6 +1085,42 @@ def test_an_exported_excerpt_that_starts_like_a_formula_is_quoted(
 
 
 @pytest.mark.django_db
+def test_an_excerpt_whose_input_could_not_be_read_is_stored_empty_and_flagged(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """``read_facets`` gives an empty, flagged excerpt for a row whose source
+    input is gone; the run stores it so, and every other row as it was."""
+    read = fake_view.facets
+
+    def facets(*args, **kwargs):
+        out = read(*args, **kwargs)
+        for row_id, f in out.items():
+            if int(uuid.UUID(row_id)) % 2 == 0:
+                f.update(excerpt="", excerpt_unavailable=True)
+        return out
+
+    monkeypatch.setattr(rows_service, "read_facets", facets)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=12).json()[
+        "result"
+    ]
+    task = EvalTask.objects.get(id=result["task_id"])
+    resolve_desired_rows(task)
+    stored = {
+        row_id: (excerpt, unavailable)
+        for row_id, excerpt, unavailable in InstantEvalRow.objects.filter(
+            task_id=task.id
+        ).values_list("row_id", "excerpt", "excerpt_unavailable")
+    }
+    assert len(stored) == 12
+    for row_id, (excerpt, unavailable) in stored.items():
+        k = int(uuid.UUID(row_id))
+        assert unavailable is (k % 2 == 0), row_id
+        assert excerpt == ("" if k % 2 == 0 else f"message {k}"), row_id
+    flags = [unavailable for _, unavailable in stored.values()]
+    assert any(flags) and not all(flags)
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "method, endpoint",
     [
@@ -1442,6 +1555,7 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
     checked credits for. A paused or stalled run is resumed first, which
     checks credits for every row it reads."""
     task = _half_answered_run(auth_client, observe_project, yes_no, status_)
+    EvalTask.objects.filter(pk=task.pk).update(failure_reason="READ_BUDGET")
     monkeypatch.setattr(instant_eval_scale, "_workflow_gone", lambda task: True)
     calls = _credit_cap(monkeypatch)
     before = len(started)
@@ -1461,6 +1575,9 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
 
     resumed = _control(auth_client, observe_project, task, "resume")
     assert resumed.status_code == status.HTTP_200_OK, resumed.json()
+    task.refresh_from_db()
+    assert task.status == EvalTaskStatus.PENDING
+    assert task.failure_reason is None
     # The four rows never read, at 0.06 credits an answer.
     assert calls == [("jev_evaluator", 0.24)]
     assert len(started) == before + 1
@@ -1771,6 +1888,34 @@ def test_hash_sample_sql_orders_by_hash_and_continues_after_the_cursor(monkeypat
     assert seen["params"] == {"x": 1, "ie_n": 1000, "ie_after": 42}
 
 
+@pytest.mark.parametrize(
+    ("unit", "guard"),
+    [
+        # Looks the window's deleted spans up.
+        ("traces", "is_deleted = 1"),
+        ("spans", "is_deleted = 1"),
+        # Reads the newest version of every root.
+        ("sessions", "FROM spans FINAL"),
+    ],
+)
+def test_the_count_and_the_pick_leave_out_deleted_rows(monkeypatch, unit, guard):
+    seen = []
+    monkeypatch.setattr(rows_service, "_ch", lambda sql, params: seen.append(sql) or [])
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"],
+        },
+    }
+    project_id = "00000000-0000-4000-8000-000000000042"
+    population = rows_service.count_population(project_id, unit, [window])
+    rows_service.pick_rows(project_id, unit, population.filters, n=5, after=None)
+    assert len(seen) == 2
+    assert all(guard in sql for sql in seen)
+
+
 def test_excerpts_find_the_user_message_in_cut_off_chat_json():
     raw = '[{"role": "system", "content": "You are Harbor"}, {"role": "user", "content": "Where is order #4471?"}, {"role": "assistant", "content": "Let me ch'
     assert rows_service.excerpt_of(raw) == "Where is order #4471?"
@@ -1806,6 +1951,8 @@ def test_instant_sizing_applies_at_any_size(observe_project, yes_no):
         "batch_size": 200,
         "max_concurrent": 32,
         "heartbeat_s": 60,
+        # Its last rows end within minutes, not after half-hour attempts.
+        "run_entry_timeout_s": 300,
     }
 
 
@@ -2025,6 +2172,61 @@ def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
 
 
 @pytest.mark.django_db
+def test_a_run_whose_last_rows_fail_for_good_finishes_and_counts_them(
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """The rows a run can never answer (every attempt failed, or outlived the
+    run's ceiling) are errored by the drain's fail step. The run then
+    finishes, counts them as answers Jev couldn't give, and still offers
+    Retry failed for them."""
+    import tfc.temporal.eval_tasks.activities as act
+
+    monkeypatch.setattr(act, "close_old_connections", lambda: None)
+    task = _running_with_unanswered(auth_client, observe_project, yes_no)
+    last = EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    )
+    ids = [str(i) for i in last.values_list("id", flat=True)]
+    assert len(ids) == 3
+    # The batch tail, claimed by the drain when its attempts ran out.
+    EvalLogger.objects.filter(id__in=ids).update(status=EvalEntryStatus.RUNNING)
+    with django_capture_on_commit_callbacks(execute=True):
+        failed = [act._fail_entry_sync(i)["status"] for i in ids]
+    assert failed == [EvalEntryStatus.ERRORED] * 3
+    assert act._finalize_task_sync(str(task.id))["finalized"] is True
+
+    summary = _summary(auth_client, observe_project, task)
+    assert (
+        summary["status"],
+        summary["answered"],
+        summary["failed"],
+        summary["pending"],
+    ) == ("completed", 1, 3, 0)
+    assert summary["counts"][str(yes_no.id)]["__error__"] == 3
+
+    response = auth_client.post(
+        CONTROL,
+        {
+            "project_id": str(observe_project.id),
+            "eval_task_id": str(task.id),
+            "action": "retry_failed",
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["retried"] == 3
+    assert not EvalLogger.objects.filter(
+        id__in=ids, status=EvalEntryStatus.ERRORED
+    ).exists()
+
+
+@pytest.mark.django_db
 def test_a_reap_records_answers_only_after_it_releases_the_task(
     auth_client,
     observe_project,
@@ -2234,7 +2436,7 @@ def test_the_credits_left_limit_the_estimate_and_refuse_the_start(
     assert round(check["credits_left"], 2) == 0.6
     assert estimate["credit_max_sample"] == 10
     assert check["message"] == (
-        "This run needs about 1.2 credits; you have 0.6 left this month. "
+        "This run needs about $0.01; you have under $0.01 left this month. "
         "A sample of up to 10 sessions fits."
     )
     by_size = {c["sample_size"]: c for c in estimate["choices"]}
@@ -2254,6 +2456,52 @@ def test_the_credits_left_limit_the_estimate_and_refuse_the_start(
         _start(auth_client, observe_project, [yes_no], sample_size=10).status_code
         == 200
     )
+
+
+@pytest.mark.django_db
+def test_used_up_developer_credits_offer_adding_credits_or_upgrading(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """The Developer plan includes no monthly AI credits: once its sign-up and
+    added credits are used up, billing refuses with a limit of 0. That is
+    credits running out, not a paused budget or an unpaid invoice."""
+    from ee.usage.schemas.events import CheckResult, UpgradeCTA
+
+    refusal = CheckResult(
+        allowed=False,
+        error_code="DEVELOPER_CREDITS_EXHAUSTED",
+        reason="Developer plan allowance (0) and credits are exhausted.",
+        dimension="ai_credits",
+        current_usage=1000.0,
+        limit=0.0,
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage", plan="team"
+        ),
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.metering.check_usage",
+        lambda org_id, event_type, amount=0: refusal,
+    )
+    message = (
+        "This run needs about $0.01; your credits are used up. "
+        "Add credits or upgrade your plan in billing to run it."
+    )
+    estimate = _estimate(auth_client, observe_project)
+    check = estimate["credit_check"]
+    assert check["allowed"] is False
+    assert check["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert check["blocked"] is False
+    assert check["credits_left"] == 0.0
+    assert check["message"] == message
+    assert not any(c["allowed"] for c in estimate["choices"])
+
+    refused = _start(auth_client, observe_project, [yes_no], sample_size=20)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN
+    detail = refused.json()["result"]
+    assert detail["error_code"] == "DEVELOPER_CREDITS_EXHAUSTED"
+    assert detail["credits_left"] == 0.0
+    assert detail["message"] == message
+    assert detail["sample_size"] is None
 
 
 @pytest.mark.django_db
@@ -2407,7 +2655,7 @@ def test_a_run_that_would_cross_a_pause_budget_is_refused_before_it_starts(
     assert round(check["credits_left"], 2) == 0.8
     assert estimate["credit_max_sample"] == 13
     assert check["message"] == (
-        "This run needs about 1.2 credits; your budget limit allows 0.8 more "
+        "This run needs about $0.01; your budget limit allows under $0.01 more "
         "this month. A sample of up to 13 sessions fits."
     )
 
@@ -2457,7 +2705,7 @@ def test_reading_more_and_retrying_are_refused_at_a_reached_pause_budget(
     assert more.status_code == status.HTTP_403_FORBIDDEN
     assert more.json()["result"]["error_code"] == "BUDGET_LIMIT"
     assert more.json()["result"]["message"] == (
-        "This run needs about 0.6 credits; your budget limit allows no more "
+        "This run needs under $0.01; your budget limit allows no more "
         "this month. Raise or remove it in billing to run this."
     )
     assert control("retry_failed").status_code == status.HTTP_403_FORBIDDEN
@@ -2524,6 +2772,46 @@ def test_the_credits_are_what_jev_is_charged(
         "result"
     ]
     assert result["credits_estimate"] == pytest.approx(20 * charged)
+
+
+@pytest.mark.django_db
+def test_estimate_uses_the_project_organization_for_the_jev_quote(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """The V2 Jev quote is organization-scoped, so an estimate must pass the
+    project's organization through the tracer billing boundary."""
+    seen = []
+
+    def quote(organization):
+        seen.append(organization)
+        return 0.1
+
+    monkeypatch.setattr(instant_eval_scale, "credits_per_answer", quote)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+
+    assert seen and seen[0].id == observe_project.organization_id
+    assert estimate["credits_per_answer"] == pytest.approx(0.1)
+    assert estimate["credits_estimate"] == pytest.approx(4.0)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_an_old_plan_sees_and_is_checked_for_what_it_pays(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """At today's 1.0 markup an answer is sent at 0.05 credits; the consumer books 0.06
+    on a plan from before Pricing V2, the price v1.68.0 showed."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+
+    _billing(monkeypatch, markup="1.0")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: False)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+    assert estimate["credits_per_answer"] == pytest.approx(0.06)
+    assert estimate["credits_estimate"] == pytest.approx(20 * 2 * 0.06)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=20).json()[
+        "result"
+    ]
+    assert result["credits_estimate"] == pytest.approx(20 * 0.06)
 
 
 @pytest.mark.requires_ee
@@ -3069,6 +3357,33 @@ def test_a_run_reports_the_time_it_ran_apart_from_the_time_it_sat(
     assert summary["idle_s"] == 200 * 60 + 5 - 180
 
 
+@pytest.mark.django_db
+def test_an_answered_run_still_closing_counts_its_time_to_its_last_answer(
+    auth_client, observe_project, answered_run
+):
+    task, _ids = answered_run
+    start = datetime.now(UTC) - timedelta(hours=4)
+    InstantEvalRun.objects.filter(eval_task_id=task.id).update(created_at=start)
+    answers = list(InstantEvalAnswer.objects.filter(task_id=task.id).order_by("id"))
+    # Answers land over the run's first three minutes, the last at 2:05.
+    for n, answer in enumerate(answers):
+        InstantEvalAnswer.objects.filter(id=answer.id).update(
+            answered_at=start + timedelta(minutes=n % 3, seconds=5)
+        )
+    # Every row answered, the task not closed yet: its time is already the
+    # time it took, not the four hours since it started (up to the three
+    # minutes in which answers landed).
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+    closing = _summary(auth_client, observe_project, task, tz="Asia/Seoul")
+    assert closing["status"] == "running" and closing["pending"] == 0
+    assert (closing["active_s"], closing["idle_s"]) == (125, 0)
+    # The same once the server closes it.
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.COMPLETED)
+    closed = _summary(auth_client, observe_project, task, tz="Asia/Tokyo")
+    assert closed["status"] == "completed"
+    assert (closed["active_s"], closed["idle_s"]) == (125, 0)
+
+
 class _KeptCache:
     """A cache that remembers each key's value and how long it was kept."""
 
@@ -3147,7 +3462,9 @@ def test_users_by_answer_are_kept_as_long_as_the_summary(monkeypatch, live, time
     kept = _KeptCache()
     monkeypatch.setattr(summary_service, "cache", kept)
     monkeypatch.setattr(summary_service, "users_by_answer", lambda view: {"c1": {}})
-    view = SimpleNamespace(task_id="t1", rows_version=2, config_ids=["c1"], live=live)
+    view = SimpleNamespace(
+        task_id="t1", rows_version=2, run_created="", config_ids=["c1"], live=live
+    )
     assert summary_service.kept_users_by_answer(view) == {"c1": {}}
     assert list(kept.timeouts.values()) == [timeout]
     # Kept as long as the summaries it is part of.

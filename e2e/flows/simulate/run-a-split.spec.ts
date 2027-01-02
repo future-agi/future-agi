@@ -9,9 +9,8 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //   and run/__tests__/RunDialog.test.jsx.
 // - Compare withholding its verdicts across splits or locked versions: simulate/tests/test_harness_run_compare.py,
 //   simulate/tests/test_harness_compare_runs.py and runs/compare/__tests__/WorkspaceRunCompare.test.jsx.
-// - What the run does once it starts: the E2E stack has no simulation runner (see
-//   epoch-limits-rerun.spec.ts), so the flow asserts up to the persisted run job and its reads, never
-//   its calls or scores.
+// - What the run does once it starts: the flow asserts the persisted job, its pinned source
+//   and its reads, not its calls or scores. A worker can acquire the source from local storage.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one.
 // Not run locally: CI's E2E job is this flow's only run, and none of these has been watched failing.
@@ -32,6 +31,9 @@ const ENVIRONMENTS = '/simulate/api/harness-environments';
 const versions = (env: string) => `${ENVIRONMENTS}/${env}/versions/`;
 const LOCK = (env: string) => `${ENVIRONMENTS}/${env}/versions/lock/`;
 const RUN = (env: string) => `${ENVIRONMENTS}/${env}/run/`;
+// The run plan's readiness read, pinned from frontend/src/api/simulate-environments/readiness.js (capabilitiesPath).
+// A named selection reads it with a POST body; the plan reads it again when a job update is pushed.
+const READINESS = (env: string) => `${ENVIRONMENTS}/${env}/capabilities/`;
 // Copy, pinned from frontend/src/sections/simulate/environments/workspace/workspace.constants.js
 // (WORKSPACE_COPY.run, RUN_DIALOG_COPY.title, RUN_DIALOG_COPY.split, lockedVersionSplitLabel,
 // lockedVersionSplitInline). The run button reads Run, Run anyway or "Run <n> scenarios"
@@ -135,10 +137,12 @@ test(
         .toBeVisible({ timeout: UI_READY });
     });
 
-    // Check 2 records from the Run click to its answer: every mutating request the run start makes.
+    // Check 2 records from the Run click to its answer: every mutating request the run start makes. The
+    // readiness POST is a read.
     const sent: { method: string; path: string; body: unknown }[] = [];
     const record = (request: Request) => {
-      if (request.method() !== 'GET' && request.url().includes('/simulate/')) {
+      if (request.method() !== 'GET' && request.url().includes('/simulate/')
+        && new URL(request.url()).pathname !== READINESS(env)) {
         sent.push({ method: request.method(), path: new URL(request.url()).pathname, body: request.postDataJSON() });
       }
     };
@@ -176,11 +180,16 @@ test(
     });
 
     // Check 3: the run job records the split and the lock, and runs exactly the lock's test split.
-    const jobs = await probe.pg<{ split: string | null; locked_version_id: string | null; keys: string[] | null }>(
-      `SELECT split, locked_version_id::text, payload->'metadata'->'selected_scenario_keys' AS keys
-         FROM simulate_hosted_harness_job WHERE id = $1 AND organization_id = $2`,
+    const jobs = await probe.pg<{ split: string | null; locked_version_id: string | null; keys: string[] | null; stored: boolean }>(
+      `SELECT j.split, j.locked_version_id::text, j.payload->'metadata'->'selected_scenario_keys' AS keys,
+              a.id IS NOT NULL AS stored
+         FROM simulate_hosted_harness_job j LEFT JOIN simulate_code_archive a
+           ON a.organization_id = j.organization_id AND a.workspace_id = j.workspace_id AND NOT a.deleted
+          AND a.repository = j.payload->'source'->>'repository' AND a.commit_sha = j.payload->'source'->>'commit_sha'
+        WHERE j.id = $1 AND j.organization_id = $2`,
       [created.job_id, actor.organizationId]);
     expect(jobs).toHaveLength(1);
+    expect(jobs[0].stored, 'the dispatched run pins a stored source in its workspace').toBe(true);
     expect([jobs[0].split, jobs[0].locked_version_id]).toEqual(['test', lockedVersion.id]);
     const testMembers = await probe.pg<{ scenario_key: string }>(
       `SELECT h.scenario_key

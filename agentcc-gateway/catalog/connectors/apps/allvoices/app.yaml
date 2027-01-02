@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "allvoices"
-version: "1.0.0"
+version: "1.0.1"
 name: "AllVoices"
 description: "Manage anonymous employee relations reports, workplace investigations, and HR cases in AllVoices."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.allvoices.co/integrations"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.allvoices.co/integrations"

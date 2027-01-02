@@ -57,11 +57,13 @@ from tfc.temporal.experiments.types import (  # V2 types; Rerun cells types; Err
 # Import workflows (no Django dependencies)
 from tfc.temporal.experiments.workflows import (
     ProcessAgentWorkflow,
+    ProcessHttpSourceWorkflow,
     ProcessPromptV2Workflow,
     ProcessPromptWorkflow,
     RerunCellsV2Workflow,
     RunExperimentV2Workflow,
     RunExperimentWorkflow,
+    WaitThenRerunWorkflow,
 )
 
 
@@ -77,28 +79,50 @@ def get_activities():
         cleanup_running_cells_activity,
         create_error_agent_cells_activity,
         create_error_eval_cells_activity,
+        execute_native_graph_activity,
+        finish_http_source_activity,
         get_eval_templates_activity,
         mark_experiment_failed_activity,
         mark_experiment_running_activity,
+        mark_http_experiment_failed_activity,
         prepare_agent_row_activity,
         process_batch_template_eval_activity,
+        process_http_row_activity,
         process_prompt_activity,
         process_row_activity,
         process_row_eval_activity,
         resolve_edt_columns_activity,
+        resolve_edt_columns_excluding_activity,
         run_base_evaluation_activity,
+        settle_http_row_activity,
+        settle_voice_row_activity,
         setup_agent_activity,
         setup_experiment_activity,
+        setup_http_source_activity,
         setup_prompt_v2_activity,
+        start_waiting_rerun_activity,
         stop_experiment_cleanup_activity,
+    )
+    from tfc.temporal.experiments.run_control_activities import (
+        bind_experiment_run_activity,
+        persist_experiment_run_state_activity,
     )
 
     return [
+        bind_experiment_run_activity,
+        persist_experiment_run_state_activity,
+        setup_http_source_activity,
+        mark_http_experiment_failed_activity,
+        process_http_row_activity,
+        settle_http_row_activity,
+        settle_voice_row_activity,
+        finish_http_source_activity,
         setup_experiment_activity,
         process_prompt_activity,
         setup_prompt_v2_activity,
         setup_agent_activity,
         prepare_agent_row_activity,
+        execute_native_graph_activity,
         process_row_activity,
         process_row_eval_activity,
         get_eval_templates_activity,
@@ -112,9 +136,11 @@ def get_activities():
         cleanup_running_cells_activity,
         analyze_dependencies_activity,
         resolve_edt_columns_activity,
+        resolve_edt_columns_excluding_activity,
         stop_experiment_cleanup_activity,
         create_error_eval_cells_activity,
         create_error_agent_cells_activity,
+        start_waiting_rerun_activity,
     ]
 
 
@@ -127,8 +153,10 @@ def get_workflows():
         RunExperimentV2Workflow,
         ProcessPromptV2Workflow,
         ProcessAgentWorkflow,
+        ProcessHttpSourceWorkflow,
         # Rerun cells
         RerunCellsV2Workflow,
+        WaitThenRerunWorkflow,
     ]
 
 
@@ -231,6 +259,15 @@ def start_rerun_cells_v2_workflow_async(*args, **kwargs):
     return _start(*args, **kwargs)
 
 
+def start_wait_then_rerun_workflow(*args, **kwargs):
+    """Start a rerun that waits for the going run to end, synchronously."""
+    from tfc.temporal.experiments.client import (
+        start_wait_then_rerun_workflow as _start,
+    )
+
+    return _start(*args, **kwargs)
+
+
 __all__ = [
     # Types (activity inputs/outputs)
     "SetupExperimentInput",
@@ -287,12 +324,14 @@ __all__ = [
     "cancel_all_experiment_workflows_async",
     "start_rerun_cells_v2_workflow",
     "start_rerun_cells_v2_workflow_async",
+    "start_wait_then_rerun_workflow",
     # Rerun cells types & workflow
     "MarkExperimentRunningInput",
     "MarkExperimentRunningOutput",
     "RerunCellsV2WorkflowInput",
     "RerunCellsV2WorkflowOutput",
     "RerunCellsV2Workflow",
+    "WaitThenRerunWorkflow",
     # Error eval cells types
     "CreateErrorEvalCellsInput",
     "CreateErrorEvalCellsOutput",

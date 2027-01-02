@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "brightedge"
-version: "1.0.0"
+version: "1.0.1"
 name: "BrightEdge"
 description: "Enterprise SEO and organic content performance platform powered by DataCube and Share of Voice."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.brightedge.com/products/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.brightedge.com/products/api"

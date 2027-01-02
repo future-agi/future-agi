@@ -14,23 +14,29 @@ import {
   TableRow,
   Tabs,
   Typography,
-  alpha,
 } from "@mui/material";
 import Section from "src/components/section";
 
 import {
   CONCURRENCY_LADDER,
+  DEPLOYMENT_AND_STATE_RATES,
   GATEWAY_RATE_ROWS,
-  HOSTED_SANDBOX_DIMENSIONS,
+  formatComputeRate,
+  SANDBOX_DATA_DIMENSIONS,
+  SANDBOX_COMPUTE_TIERS,
+  sandboxComputeDimensions,
   HOSTED_SANDBOX_EXTRA_DIMENSIONS,
+  HOSTED_SANDBOX_RATES,
   MCP_RATE_ROWS,
   MEMORY_COMPETITOR_COLUMNS,
   MEMORY_COMPETITOR_GRID,
   MEMORY_RATE_ROWS,
   OBSERVE_RATE_ROWS,
   RATE_CARD_TABS,
+  resolveCatalogPlans,
   SANDBOX_GPU_TIERS,
 } from "./hostedSandboxPricing";
+import { COMPUTE_DIMENSIONS } from "./sandboxCompute";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
 
@@ -58,7 +64,9 @@ function RateTable({ rows, ariaLabel, nameHeader = "Meter" }) {
           {rows.map((row) => (
             <TableRow key={row.label} hover>
               <TableCell sx={{ fontWeight: 500 }}>{row.label}</TableCell>
-              <TableCell sx={{ fontWeight: 600, ...TABULAR }}>{row.rate}</TableCell>
+              <TableCell sx={{ fontWeight: 600, ...TABULAR }}>
+                {row.rate}
+              </TableCell>
               <TableCell>
                 <Typography variant="body2" color="text.secondary">
                   {row.note}
@@ -84,11 +92,86 @@ RateTable.propTypes = {
   nameHeader: PropTypes.string,
 };
 
-function SandboxesAndGpusTab() {
+function firstPaidPrice(pricing, dimKey, fallback) {
+  const tiers = pricing?.[dimKey]?.tiers;
+  if (!Array.isArray(tiers)) return fallback;
+  const paid = tiers.find((t) => Number(t?.price_per_unit || 0) > 0);
+  const price = Number(paid?.price_per_unit);
+  return Number.isFinite(price) && price > 0 ? price : fallback;
+}
+
+function formatUsdRate(value, minDecimals = 3) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "$0.00";
+  const str = num.toFixed(Math.max(minDecimals, 2));
+  return `$${str.replace(/(\.\d{2,}?)0+$/, "$1")}`;
+}
+
+function resolveCatalogConcurrencyLadder(pricingV2) {
+  if (!Array.isArray(pricingV2?.plans) || pricingV2.plans.length === 0) {
+    return CONCURRENCY_LADDER;
+  }
+  const { plansByKey } = resolveCatalogPlans(pricingV2);
+  return CONCURRENCY_LADDER.map((tier) => {
+    const plan = plansByKey[tier.key];
+    if (!plan) return tier;
+    const concurrent =
+      plan.maxConcurrentSandboxes < 0
+        ? "Unlimited"
+        : plan.burstConcurrentSandboxes > plan.maxConcurrentSandboxes
+          ? `${plan.maxConcurrentSandboxes.toLocaleString("en-US")} (burst ${plan.burstConcurrentSandboxes.toLocaleString("en-US")})`
+          : plan.maxConcurrentSandboxes.toLocaleString("en-US");
+    const session =
+      plan.maxSessionHours < 0 ? "Custom" : `${plan.maxSessionHours}h`;
+    return { ...tier, concurrent, session };
+  });
+}
+
+function SandboxesAndGpusTab({ pricing, pricingV2 }) {
+  const tiers = Object.values(SANDBOX_COMPUTE_TIERS).map((tier) => {
+    const [cpuKey, ramKey] = COMPUTE_DIMENSIONS[`sandbox_${tier.id}`];
+    const cpu = firstPaidPrice(pricing, cpuKey, tier.cpuUsdPerVcpuHour);
+    const ram = firstPaidPrice(pricing, ramKey, tier.ramUsdPerGibHour);
+    return {
+      ...tier,
+      cpuUsdPerVcpuHour: cpu,
+      ramUsdPerGibHour: ram,
+      cpuUsdPerVcpuSecond: cpu / 3600,
+      ramUsdPerGibSecond: ram / 3600,
+      referenceContainerHourUsd:
+        cpu * HOSTED_SANDBOX_RATES.referenceContainerVcpus +
+        ram * HOSTED_SANDBOX_RATES.referenceContainerRamGib,
+    };
+  });
+  const deploymentCpu = firstPaidPrice(
+    pricing,
+    "deployment_vcpu_hours",
+    DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour,
+  );
+  const deploymentRam = firstPaidPrice(
+    pricing,
+    "deployment_ram_gib_hours",
+    DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour,
+  );
+  const egressGb = firstPaidPrice(
+    pricing,
+    "sandbox_egress_gb",
+    HOSTED_SANDBOX_RATES.egressUsdPerGb,
+  );
   const allSandboxDimensions = [
-    ...HOSTED_SANDBOX_DIMENSIONS,
+    ...sandboxComputeDimensions(tiers),
+    ...SANDBOX_DATA_DIMENSIONS.map((dim) => {
+      if (dim.key === "egress") {
+        return {
+          ...dim,
+          rateDisplay: `${formatUsdRate(egressGb, 2)} / GB (${formatUsdRate(HOSTED_SANDBOX_RATES.egressPremiumUsdPerGb, 2)} premium)`,
+        };
+      }
+      return dim;
+    }),
     ...HOSTED_SANDBOX_EXTRA_DIMENSIONS,
   ];
+  const concurrencyLadder = resolveCatalogConcurrencyLadder(pricingV2);
 
   return (
     <Stack spacing={2.5} data-testid="rate-tab-panel-sandboxes">
@@ -103,26 +186,33 @@ function SandboxesAndGpusTab() {
           borderRadius: "10px",
           border: "1px solid",
           borderColor: "divider",
-          bgcolor: (theme) =>
-            alpha(
-              theme.palette.primary.main,
-              theme.palette.mode === "dark" ? 0.08 : 0.03,
-            ),
+          bgcolor: "action.selected",
         }}
       >
         <Box>
-          <Typography variant="subtitle2" fontWeight={600} sx={TABULAR}>
-            $0.048 / vCPU-hr + $0.015 / GiB-hr = $0.156 / hr (2 vCPU · 4 GiB)
+          {tiers.map((tier) => (
+            <Typography
+              key={tier.id}
+              variant="subtitle2"
+              fontWeight={600}
+              sx={TABULAR}
+            >
+              {tier.label}: ${formatComputeRate(tier.cpuUsdPerVcpuHour)} / vCPU-hr +{" "}
+              ${formatComputeRate(tier.ramUsdPerGibHour)} / GiB-hr ={" "}
+              ${formatComputeRate(tier.referenceContainerHourUsd)} / hr (
+              {HOSTED_SANDBOX_RATES.referenceContainerVcpus} vCPU ·{" "}
+              {HOSTED_SANDBOX_RATES.referenceContainerRamGib} GiB)
+            </Typography>
+          ))}
+          <Typography variant="body2" sx={TABULAR}>
+            Deployments: {formatUsdRate(deploymentCpu, 4)}/vCPU-hr +{" "}
+            {formatUsdRate(deploymentRam, 4)}/GiB-hr
           </Typography>
           <Typography variant="caption" color="text.secondary">
             Billed strictly per active second. Paused, hibernated, and
             approval-wait time is $0.00.
           </Typography>
         </Box>
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          <Chip size="small" label="$0.00001333 / vCPU-s" variant="outlined" sx={TABULAR} />
-          <Chip size="small" label="$0.00000417 / GiB-s" variant="outlined" sx={TABULAR} />
-        </Stack>
       </Stack>
 
       {/* Concurrency & Max-Session Ladder */}
@@ -140,7 +230,7 @@ function SandboxesAndGpusTab() {
             gap: 1.25,
           }}
         >
-          {CONCURRENCY_LADDER.map((tier) => (
+          {concurrencyLadder.map((tier) => (
             <Box
               key={tier.key}
               sx={{
@@ -151,16 +241,25 @@ function SandboxesAndGpusTab() {
                 bgcolor: "background.paper",
               }}
             >
-              <Typography variant="caption" color="text.secondary" fontWeight={600}>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                fontWeight={600}
+              >
                 {tier.name}
               </Typography>
-              <Typography variant="subtitle1" fontWeight={700} sx={TABULAR}>
+              <Typography variant="subtitle1" fontWeight={600} sx={TABULAR}>
                 {tier.concurrent} concurrent
               </Typography>
               <Typography variant="body2" fontWeight={500} sx={TABULAR}>
                 {tier.session} max session
               </Typography>
-              <Typography variant="caption" color="text.secondary" display="block" mt={0.25}>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                display="block"
+                mt={0.25}
+              >
                 {tier.note}
               </Typography>
             </Box>
@@ -174,7 +273,11 @@ function SandboxesAndGpusTab() {
           Compute, storage &amp; egress
         </Typography>
         <TableContainer sx={TABLE_WRAPPER_SX}>
-          <Table size="small" aria-label="Active-only sandbox and storage rates" sx={{ minWidth: 520 }}>
+          <Table
+            size="small"
+            aria-label="Active-only sandbox and storage rates"
+            sx={{ minWidth: 520 }}
+          >
             <TableHead>
               <TableRow>
                 <TableCell sx={{ width: "32%" }}>Resource</TableCell>
@@ -221,11 +324,16 @@ function SandboxesAndGpusTab() {
             On-demand GPUs (9 tiers · T4 to B200)
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            All plans (1 / 8 / 32 / Custom GPUs) · billed per active second · $0.00 paused · 7–19% below Modal
+            All plans (1 / 8 / 32 / Custom GPUs) · billed per active second ·
+            $0.00 paused · 7–19% below Modal
           </Typography>
         </Stack>
         <TableContainer sx={TABLE_WRAPPER_SX}>
-          <Table size="small" aria-label="On-demand GPU rates" sx={{ minWidth: 540 }}>
+          <Table
+            size="small"
+            aria-label="On-demand GPU rates"
+            sx={{ minWidth: 540 }}
+          >
             <TableHead>
               <TableRow>
                 <TableCell>GPU tier</TableCell>
@@ -237,11 +345,12 @@ function SandboxesAndGpusTab() {
             </TableHead>
             <TableBody>
               {SANDBOX_GPU_TIERS.map((gpu) => {
-                const savings = Math.round(
-                  ((gpu.modalReferenceUsdPerGpuHour - gpu.usdPerGpuHour) /
-                    gpu.modalReferenceUsdPerGpuHour) *
-                    1000,
-                ) / 10;
+                const savings =
+                  Math.round(
+                    ((gpu.modalReferenceUsdPerGpuHour - gpu.usdPerGpuHour) /
+                      gpu.modalReferenceUsdPerGpuHour) *
+                      1000,
+                  ) / 10;
                 return (
                   <TableRow key={gpu.id} hover>
                     <TableCell sx={{ fontWeight: 500 }}>
@@ -297,7 +406,7 @@ function GatewayAndMcpTab() {
       </Box>
       <Box>
         <Typography variant="subtitle2" fontWeight={600} mb={1}>
-          Connectors &amp; Managed MCP (~20% below Composio)
+          Connectors &amp; Managed MCP
         </Typography>
         <RateTable
           rows={MCP_RATE_ROWS}
@@ -338,7 +447,11 @@ function LivingMemoryTab() {
                 {MEMORY_COMPETITOR_COLUMNS.map((col, idx) => (
                   <TableCell
                     key={col}
-                    sx={idx === 0 ? { fontWeight: 600, color: "primary.main" } : undefined}
+                    sx={
+                      idx === 0
+                        ? { fontWeight: 600, color: "primary.main" }
+                        : undefined
+                    }
                   >
                     {col}
                   </TableCell>
@@ -388,7 +501,10 @@ function ObserveEvalsVoiceTab() {
   );
 }
 
-export default function HostedSandboxesPricingSection() {
+export default function HostedSandboxesPricingSection({
+  pricing,
+  pricingV2,
+} = {}) {
   const [activeTab, setActiveTab] = useState(RATE_CARD_TABS[0].key);
 
   return (
@@ -408,7 +524,8 @@ export default function HostedSandboxesPricingSection() {
         </Typography>
         <Typography variant="body2" color="text.secondary">
           1 credit = $1. Usage first draws down what your plan includes, then
-          bills at these rates. Active sandbox compute + model credits.
+          bills at these rates. Simulate is billed as active sandbox time plus
+          model credits.
         </Typography>
       </Box>
 
@@ -448,7 +565,9 @@ export default function HostedSandboxesPricingSection() {
           minHeight: 460,
         }}
       >
-        {activeTab === "sandboxes" && <SandboxesAndGpusTab />}
+        {activeTab === "sandboxes" && (
+          <SandboxesAndGpusTab pricing={pricing} pricingV2={pricingV2} />
+        )}
         {activeTab === "gateway" && <GatewayAndMcpTab />}
         {activeTab === "memory" && <LivingMemoryTab />}
         {activeTab === "observe" && <ObserveEvalsVoiceTab />}
@@ -456,3 +575,13 @@ export default function HostedSandboxesPricingSection() {
     </Section>
   );
 }
+
+SandboxesAndGpusTab.propTypes = {
+  pricing: PropTypes.object,
+  pricingV2: PropTypes.object,
+};
+
+HostedSandboxesPricingSection.propTypes = {
+  pricing: PropTypes.object,
+  pricingV2: PropTypes.object,
+};

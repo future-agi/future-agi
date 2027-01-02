@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
+import { getApiErrorStatus } from "src/utils/apiError";
 import { selectableRowIds } from "./scenarios.constants";
 import { ageGroupLabel } from "./personaLabels";
 
@@ -45,7 +46,31 @@ export default function useScenarioPage({
     ordering,
     filters,
   });
-  const data = query.data;
+  // keepPreviousData expires on error. Keep the last page visible while Retry
+  // targets the failed request. A missing page still needs the deletion clamp.
+  const lastPage = useRef(null);
+  useEffect(() => {
+    if (query.data && !query.isPlaceholderData) {
+      lastPage.current = { jobId, page, data: query.data };
+    }
+  }, [jobId, page, query.data, query.isPlaceholderData]);
+  const isNotFound = getApiErrorStatus(query.error) === 404;
+  const pageGone = page > 0 && query.isError && isNotFound;
+  const previous =
+    query.isError &&
+    !query.data &&
+    !isNotFound &&
+    lastPage.current?.jobId === jobId
+      ? lastPage.current
+      : null;
+  // A failed refetch keeps its old rows, so a page that is gone drops them here.
+  const data = pageGone ? undefined : previous?.data ?? query.data;
+  // keepPreviousData keeps a page change on screen; a new search, filter,
+  // suite or grouping has no rows yet, so the views show the loading spinner instead.
+  const listKey = JSON.stringify([search, filters, groupBy, ordering]);
+  const settledKey = useRef(null);
+  if (query.data && !query.isPlaceholderData) settledKey.current = listKey;
+  const switching = query.isPlaceholderData && settledKey.current !== listKey;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const groups = useMemo(() => data?.groups ?? [], [data]);
@@ -111,8 +136,10 @@ export default function useScenarioPage({
     rows,
     total,
     pageCount,
+    displayedPage: previous?.page ?? page,
     limit: pageSize,
     loading: query.isPending,
+    switching,
     isError: query.isError,
     refetch: query.refetch,
     error: query.error,

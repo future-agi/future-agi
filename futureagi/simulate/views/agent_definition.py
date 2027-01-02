@@ -11,13 +11,16 @@ from drf_yasg.utils import swagger_auto_schema
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, NotFound
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
+from model_hub.utils.workspace_scope import request_organization
+from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -40,6 +43,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionEditResponseSerializer,
     AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
+    AgentDefinitionOptionResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
     FetchAssistantResponseSerializer,
@@ -48,6 +52,7 @@ from simulate.serializers.response.agent_definition import (
 from simulate.serializers.response.agent_version import (
     AgentVersionListResponseSerializer,
 )
+from simulate.services.agent_answers import compact_agent, compact_agent_row
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     WebsocketFields,
@@ -67,18 +72,22 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    order_agent_queryset,
     public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
 )
 from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
+    connect_kind,
     connected_payload,
     document_prompt,
+    edit_endpoint,
     manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
+from simulate.services.connected_agent_config import chat_transport_of, is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -90,6 +99,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.production_project import (
     ProductionProjectConflict,
     ProductionProjectError,
@@ -105,15 +115,33 @@ from simulate.services.provider_profile import (
     profile_digest,
     reads_at_connect,
 )
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
-from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.services.voice_binding_writer import lock_request_agent
+from simulate.throttles import ChatEndpointCheckThrottle
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
 try:
     from ee.voice.services.vapi_service import VapiService
 except ImportError:
     VapiService = _ee_stub("VapiService")
+try:
+    from ee.voice.exceptions import VapiApiError
+except ImportError:
+
+    class VapiApiError(Exception):  # type: ignore[no-redef]
+        """Placeholder so isinstance checks work when ee/ is absent."""
+
+        def __init__(self, message="", status_code=None, **kwargs):
+            self.status_code = status_code
+            super().__init__(message)
+
+
 from tfc.ee_gating import FeatureUnavailable
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -125,7 +153,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import ExtendedPageNumberPagination, PageSizeTooLarge
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.models.observability_provider import ProviderChoices
 from tracer.models.replay_session import ReplaySession
@@ -133,6 +161,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
@@ -165,6 +194,62 @@ def _conflict(exc: HostedHarnessError) -> Response:
     )
 
 
+PROVIDER_FETCH_FAILED_MESSAGE = "Please recheck your API key and assistant ID"
+PROVIDER_TIMEOUT_MESSAGE = (
+    "The provider did not respond in time. Please try again in a moment."
+)
+PROVIDER_UNREACHABLE_MESSAGE = (
+    "Could not reach the provider. Please try again in a moment."
+)
+PROVIDER_UNAVAILABLE_MESSAGE = (
+    "The provider is temporarily unavailable. Please try again in a moment."
+)
+PROVIDER_INVALID_KEY_MESSAGE = (
+    "The provider rejected this API key. Please check the key and try again."
+)
+PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE = (
+    "No assistant with this ID was found for this API key. "
+    "Please check the assistant ID."
+)
+# Typed code on the 502/504 responses below. Their messages are written here,
+# never copied from the provider, so the web client shows them (errorUtils
+# USER_FACING_ERROR_CODES); other 502/504 bodies still collapse to a fallback.
+PROVIDER_FETCH_ERROR_CODE = "assistant_sync_provider_failed"
+
+
+def _provider_fetch_error_response(gm, exc):
+    """Map a provider lookup failure to a response with an accurate message.
+
+    Never returns 401/403: the web client treats those as its own session
+    failing, so a rejected provider key is reported as a 400.
+    """
+    # ConnectTimeout is both a Timeout and a ConnectionError; check Timeout first.
+    if isinstance(exc, requests.exceptions.Timeout):
+        return gm.custom_error_response(
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            PROVIDER_TIMEOUT_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return gm.custom_error_response(
+            status.HTTP_502_BAD_GATEWAY,
+            PROVIDER_UNREACHABLE_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, VapiApiError):
+        if exc.status_code in (401, 403):
+            return gm.bad_request(PROVIDER_INVALID_KEY_MESSAGE)
+        if exc.status_code == 404:
+            return gm.bad_request(PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE)
+        if exc.status_code == 429 or (exc.status_code or 0) >= 500:
+            return gm.custom_error_response(
+                status.HTTP_502_BAD_GATEWAY,
+                PROVIDER_UNAVAILABLE_MESSAGE,
+                code=PROVIDER_FETCH_ERROR_CODE,
+            )
+    return gm.bad_request(PROVIDER_FETCH_FAILED_MESSAGE)
+
+
 def _refuse_environment_owned(agent, selection) -> None:
     # The environment that made this agent decides its production project; linking or
     # reserving one here would also move its poller's project. A re-connect that keeps
@@ -184,13 +269,17 @@ def _text(value) -> str:
 
 
 def _connected_kind(validated) -> str | None:
-    provider = _text(validated.get("provider"))
-    voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
-    if reads_at_connect(
-        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
+    connector = connect_kind(validated)
+    if connector:
+        return connector
+    if is_chat_endpoint(
+        validated.get("provider"),
+        validated.get("agent_type"),
+        validated.get("websocket_url"),
+        chat_transport_of(validated.get("chat_transport") or {}),
     ):
-        return "retell_chat" if provider == "retell" and not voice else provider
-    return configured_connector(validated)
+        return "http"
+    return None
 
 
 def _provider_key(validated):
@@ -265,7 +354,7 @@ def _reconnected(agent, validated, user) -> Response:
     try:
         version = manual_version(agent, prompt=prompt, user=user)
     except HostedHarnessError as exc:
-        if exc.code == "prompt_in_source":
+        if exc.code in ("prompt_in_source", "managed_by_environment"):
             return _already_connected(
                 agent,
                 "This agent is already connected; its system prompt was left unchanged",
@@ -286,6 +375,8 @@ def _connect_secrets(connector: str, validated) -> dict[str, str]:
         }
     elif connector in CONNECTOR_PROVIDERS:
         values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    elif connector == "http":
+        values = {TARGET_API_KEY_ENV: validated.get("api_key")}
     else:
         values = {}
     return {name: _text(value) for name, value in values.items() if _text(value)}
@@ -296,6 +387,8 @@ def _connect_target(connector: str, validated) -> str:
         return _text(validated.get("livekit_agent_name"))
     if connector == "phone":
         return _text(validated.get("contact_number"))
+    if connector == "http":
+        return _text(validated.get("websocket_url"))
     return _text(validated.get("assistant_id"))
 
 
@@ -320,6 +413,8 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             speaks_first=validated.get("target_speaks_first"),
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
+            model=_text(validated.get("model")),
+            chat_transport=validated.get("chat_transport") or None,
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -330,7 +425,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
         # call preparation reads it from the version's snapshot.
         label = (
             creds_input.provider
-            if connector == "livekit"
+            if connector in ("livekit", "http")
             else CONNECTOR_PROVIDERS.get(connector, connector)
         )
         sync_provider_credentials(
@@ -354,7 +449,7 @@ def soft_delete_agent_definition_and_versions(agent):
     agent.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
 
-class AgentDefinitionView(APIView):
+class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to list agent definitions for an organization with pagination and search,
     and to bulk-delete agent definitions.
@@ -379,9 +474,7 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
-            user_organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            user_organization = request_organization(request)
 
             if not user_organization:
                 return self._gm.not_found("Organization not found for the user.")
@@ -391,6 +484,7 @@ class AgentDefinitionView(APIView):
             required_agent_id = validated.get("agent_definition_id", None)
 
             workspace = request_workspace(request)
+            options_only = validated.get("view") == AGENT_OPTIONS_VIEW
             agents = filter_agent_queryset(
                 limit_without_workspace(
                     AgentDefinition.objects.filter(
@@ -400,7 +494,14 @@ class AgentDefinitionView(APIView):
                 ),
                 validated,
                 workspace=workspace,
-            ).select_related("observability_provider__project", "production_project")
+            )
+            agents = (
+                agents.only("id", "agent_name")
+                if options_only
+                else agents.select_related(
+                    "observability_provider__project", "production_project"
+                )
+            )
             placeholder_ids = public_benchmark_placeholder_ids(
                 user_organization, workspace=workspace
             )
@@ -417,45 +518,58 @@ class AgentDefinitionView(APIView):
                     | models.Q(assistant_id__regex=pattern)
                 )
 
-            # If required_agent_id is provided, fetch it separately to place it first
-            required_agent = None
+            # Order any eligible pinned agent first before paginating so
+            # pinning changes ordering without dropping rows across pages.
             if required_agent_id:
-                required_agent_id_str = str(required_agent_id)
-                try:
-                    required_agent = agents.get(id=required_agent_id_str, deleted=False)
-                except AgentDefinition.DoesNotExist:
-                    pass
+                agents = agents.annotate(
+                    _pin_order=models.Case(
+                        models.When(
+                            id=required_agent_id,
+                            deleted=False,
+                            then=models.Value(0),
+                        ),
+                        default=models.Value(1),
+                        output_field=models.IntegerField(),
+                    )
+                )
+            agents = order_agent_queryset(
+                agents,
+                validated.get("ordering"),
+                workspace=workspace,
+                first=("_pin_order",) if required_agent_id else (),
+            )
 
-            page = int(request.query_params.get("page", 1))
-            if required_agent and page == 1:
-                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
-                paginator.page.paginator.count += 1
-                result_page = [required_agent] + (result_page or [])[
-                    : paginator.get_page_size(request) - 1
-                ]
-            else:
-                if required_agent:
-                    agents = agents.exclude(id=required_agent.id)
-                agents = agents.order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
+            # The order is total (it ends in the last use, creation, then id), so two
+            # requests at the same moment never repeat or drop a row. Paging is
+            # by page number because clients ask for a page by number (the
+            # agents grid sends ?page=N); an agent used between two page
+            # requests moves up to page 1 and can show twice or be skipped on
+            # the next page. That is inherent to a recency order and lasts until
+            # the next load; a cursor would change the contract those clients use.
+            paginator = ExtendedPageNumberPagination()
+            result_page = paginator.paginate_queryset(agents, request)
 
+            if options_only:
+                return paginator.get_paginated_response(
+                    AgentDefinitionOptionResponseSerializer(result_page, many=True).data
+                )
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
                 result_page,
                 many=True,
                 context={"environments": env_refs},
             )
-            return paginator.get_paginated_response(serializer.data)
+            rows: Any = serializer.data
+            if getattr(request, "mcp_response", False):
+                rows = [compact_agent_row(row) for row in rows]
+            return paginator.get_paginated_response(rows)
 
-        except NotFound:
+        except (NotFound, PageSizeTooLarge):
+            raise
+        except APIException:
             raise
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definitions: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.LIST_AGENTS, e)
 
     @viewer_denied("delete agents")
     @validated_request(
@@ -474,8 +588,11 @@ class AgentDefinitionView(APIView):
         try:
             agent_ids = request.validated_data["agent_ids"]
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             updated_agents, updated_versions, skipped = delete_agents(
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 agent_ids,
             )
 
@@ -495,7 +612,9 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(APIView):
+class CreateAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to create a new agent definition.
     """
@@ -525,11 +644,14 @@ class CreateAgentDefinitionView(APIView):
         assistant, or a LiveKit agent name and URL, already connected in the
         workspace answers its agent instead.
         """
+        if request.validated_data.get("check_connection"):
+            # Outside the create path's error handling, so a throttle refusal stays a 429.
+            return self._check_connection(request, request.validated_data)
         try:
             validated = request.validated_data
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
             )
@@ -588,8 +710,14 @@ class CreateAgentDefinitionView(APIView):
                         agent_type=validated["agent_type"],
                     )
                 if project_selection.has_any:
-                    _refuse_environment_owned(found, project_selection)
                     with transaction.atomic():
+                        lock_org_project_links(found.organization_id)
+                        if project_selection.project_id is not None:
+                            lock_project_row(
+                                found.organization_id, project_selection.project_id
+                            )
+                        found.refresh_from_db()
+                        _refuse_environment_owned(found, project_selection)
                         apply_production_project_selection(
                             agent_definition=found,
                             selection=project_selection,
@@ -613,6 +741,14 @@ class CreateAgentDefinitionView(APIView):
                         raise _ChecksOnly()
                 except _ChecksOnly:
                     pass
+                except ObservabilityRefused as error:
+                    # Validate the provider assistant/key via connect_document before
+                    # refusing on deployment-wide provider-import disablement so an
+                    # unknown assistant or rejected key still surfaces its 422 error;
+                    # the real create() below enforces PROVIDER_IMPORT_DISABLED on
+                    # valid connects.
+                    if error.missing != (PROVIDER_IMPORT_DISABLED,):
+                        raise
                 document = connect_document(
                     provider or "",
                     assistant_id=assistant_id or "",
@@ -701,6 +837,44 @@ class CreateAgentDefinitionView(APIView):
             return self._gm.internal_server_error_response(
                 "Failed to create agent definition"
             )
+
+    def _check_connection(self, request, validated):
+        """Two turns against a chat endpoint before it is saved; nothing is stored. Each
+        check calls an outside URL from this worker, so it draws on a per-user and
+        per-organization budget, and every turn has a total deadline and a size cap."""
+        from simulate.services.chat_endpoint_check import check_chat_endpoint
+
+        chat_transport = validated.get("chat_transport") or {}
+        if _connected_kind(validated) != "http":
+            return self._gm.bad_request(
+                {"websocket_url": "Only a chat endpoint's connection can be checked"}
+            )
+        throttle = ChatEndpointCheckThrottle()
+        if not throttle.allow_request(request, self):
+            wait = throttle.wait() or 1
+            refusal = throttle.refusal(wait)
+            if refusal is not None:
+                raise refusal
+            self.throttled(request, wait)
+        config = {
+            "url": _text(validated.get("websocket_url")),
+            **(
+                {"model": _text(validated["model"])}
+                if _text(validated.get("model"))
+                else {}
+            ),
+            **chat_transport,
+        }
+        result = check_chat_endpoint(
+            config,
+            api_key=_text(validated.get("api_key")),
+            # What the hosted run sends as the target's system prompt.
+            system_prompt=_text(validated.get("description")),
+        )
+        return Response(
+            {"message": "Connection checked", "connection_check": result},
+            status=status.HTTP_200_OK,
+        )
 
     def _create_agent(
         self,
@@ -792,7 +966,7 @@ class CreateAgentDefinitionView(APIView):
         return agent, version
 
 
-class AgentDefinitionDetailView(APIView):
+class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve a specific agent definition with version history.
     """
@@ -813,6 +987,9 @@ class AgentDefinitionDetailView(APIView):
         """
         try:
             workspace = request_workspace(request)
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = (
                 limit_without_workspace(AgentDefinition.objects.all(), request)
                 .select_related(
@@ -822,8 +999,7 @@ class AgentDefinitionDetailView(APIView):
                 )
                 .get(
                     id=agent_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     deleted=False,
                 )
             )
@@ -861,58 +1037,54 @@ class AgentDefinitionDetailView(APIView):
             agent_kind = getattr(agent, "_agent_kind", None)
             source = getattr(agent, "_source", None)
             managed, connected, found_req = agent_runtime_flags(agent)
-            return Response(
-                {
-                    **agent_data,
-                    "versions": versions_data,
-                    "active_version": active_version_data,
-                    "version_count": len(versions),
-                    "agent_kind": agent_kind,
-                    "source": source,
-                    "environment_count": getattr(agent, "_environment_count", 0),
-                    "tested_by_environment": getattr(
-                        agent, "_tested_by_environment", False
-                    ),
-                    "observability_enabled": observability_on(agent),
-                    "observe_project": observe_project_detail(agent),
-                    "connected": connected,
-                    "managed_by": (
-                        next(iter(env_refs.get(agent.id) or []), None)
-                        if managed
-                        else None
-                    ),
-                    # Whether an environment manages it, even where the page can't name
-                    # that environment: the page then offers no production change.
-                    "managed_by_environment": managed,
-                    "found_check": {
-                        "required": found_req,
-                        "done_at": agent.found_checked_at,
-                    },
-                    "source_checked_at": agent.source_checked_at,
-                    "source_check_interval_seconds": (
-                        poll_interval_seconds() if source == "github" else None
-                    ),
-                    "must_pass_summary": agent_must_pass_summary(
-                        agent,
-                        workspace=workspace,
-                        listed_environments=listed_envs_by_agent.get(agent.id, []),
-                    ),
-                    "tracing_setup": agent_tracing_setup(
-                        agent,
-                        versions=versions,
-                        runtimes=context["runtimes"],
-                        workspace=workspace,
-                    ),
+            detail = {
+                **agent_data,
+                "versions": versions_data,
+                "active_version": active_version_data,
+                "version_count": len(versions),
+                "agent_kind": agent_kind,
+                "source": source,
+                "environment_count": getattr(agent, "_environment_count", 0),
+                "tested_by_environment": getattr(
+                    agent, "_tested_by_environment", False
+                ),
+                "observability_enabled": observability_on(agent),
+                "observe_project": observe_project_detail(agent),
+                "connected": connected,
+                "managed_by": (
+                    next(iter(env_refs.get(agent.id) or []), None) if managed else None
+                ),
+                # Whether an environment manages it, even where the page can't name
+                # that environment: the page then offers no production change.
+                "managed_by_environment": managed,
+                "found_check": {
+                    "required": found_req,
+                    "done_at": agent.found_checked_at,
                 },
-                status=status.HTTP_200_OK,
-            )
+                "source_checked_at": agent.source_checked_at,
+                "source_check_interval_seconds": (
+                    poll_interval_seconds() if source == "github" else None
+                ),
+                "must_pass_summary": agent_must_pass_summary(
+                    agent,
+                    workspace=workspace,
+                    listed_environments=listed_envs_by_agent.get(agent.id, []),
+                ),
+                "tracing_setup": agent_tracing_setup(
+                    agent,
+                    versions=versions,
+                    runtimes=context["runtimes"],
+                    workspace=workspace,
+                ),
+            }
+            if getattr(request, "mcp_response", False):
+                detail = compact_agent(detail)
+            return Response(detail, status=status.HTTP_200_OK)
 
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definition: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.GET_AGENT, e)
 
 
 class AgentRunsView(APIView):
@@ -928,11 +1100,13 @@ class AgentRunsView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, agent_id, *args, **kwargs):
+        organization = request_organization(request)
+        if not organization:
+            return self._gm.not_found("Agent definition not found")
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=organization,
             deleted=False,
         ).first()
         if agent is None:
@@ -941,7 +1115,12 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentDefinitionOperationsViewSet(
+    RefusesSupportWritesMixin,
+    CallersCreditUnitMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    ModelViewSet,
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -973,9 +1152,11 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
+        organization = request_organization(self.request)
+        if not organization:
+            raise PermissionDenied("Organization context is required.")
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=organization,
             workspace=getattr(self.request, "workspace", None)
             or getattr(self.request.user, "workspace", None),
         )
@@ -1058,10 +1239,13 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             prompt = ""
             name = ""
 
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
+
             if is_masked(api_key):
                 api_key = resolve_stored_api_key(
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                     workspace=getattr(request, "workspace", None),
                     agent_id=validated.get("agent_id"),
                     provider=provider,
@@ -1074,12 +1258,9 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             if provider == ProviderChoices.VAPI:
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
-                org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
                 check_ee_feature(
                     EEFeature.VOICE_SIM,
-                    org_id=str(org.id) if org else None,
+                    org_id=str(organization.id),
                 )
                 vapi_service = VapiService(api_key=api_key)
                 assistant_json = vapi_service.get_assistant(assistant_id=assistant_id)
@@ -1191,22 +1372,12 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 error_type=type(e).__name__,
                 provider_status=provider_status,
             )
-            if provider_status == status.HTTP_429_TOO_MANY_REQUESTS:
-                return self._gm.too_many_requests(
-                    "The provider is limiting requests. Please try again shortly."
-                )
-            if (isinstance(provider_status, int) and provider_status >= 500) or (
-                provider_status is None and isinstance(e, requests.RequestException)
-            ):
-                return self._gm.custom_error_response(
-                    status.HTTP_502_BAD_GATEWAY,
-                    "The provider could not be reached. Please try again later.",
-                    code="provider_unavailable",
-                )
-            return self._gm.bad_request("Please recheck your API key and assistant ID")
+            return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(APIView):
+class EditAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to edit an existing agent definition.
     """
@@ -1225,6 +1396,7 @@ class EditAgentDefinitionView(APIView):
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @primary_required
     def put(self, request, agent_id, *args, **kwargs):
@@ -1234,9 +1406,9 @@ class EditAgentDefinitionView(APIView):
         try:
             validated = dict(request.validated_data)
             project_selection = extract_project_selection(validated, request.data)
-            request_org = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            request_org = request_organization(request)
+            if not request_org:
+                return self._gm.not_found("Organization not found for the user.")
             with transaction.atomic():
                 if (
                     project_selection.has_any
@@ -1267,12 +1439,13 @@ class EditAgentDefinitionView(APIView):
                         agent.websocket_headers,
                     )
                 )
-                with edit_binding(
+                with edit_endpoint(
                     agent,
                     validated,
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
+                    user=request.user,
                 ):
                     columns = {
                         "agent_name",
@@ -1390,7 +1563,7 @@ class EditAgentDefinitionView(APIView):
             )
 
 
-class DeleteAgentDefinitionView(APIView):
+class DeleteAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to delete an agent definition (soft delete).
     """
@@ -1413,10 +1586,12 @@ class DeleteAgentDefinitionView(APIView):
         Soft delete an agent definition.
         """
         try:
+            organization = request_organization(request)
+            if not organization:
+                return self._gm.not_found("Organization not found for the user.")
             agent = AgentDefinition.objects.get(
                 id=agent_id,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=organization,
                 deleted=False,
             )
 

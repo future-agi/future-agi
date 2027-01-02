@@ -22,6 +22,7 @@ from tracer.services.clickhouse.exact_graph_reads import (
     _enumerate_exact_trace_ids,
     _filter_relation_requirements,
     _merge_exact_trace_contribution_rows,
+    _session_having_clause,
     output_bucket_partitions,
     read_exact_all_system_metrics,
     read_exact_annotation_graph,
@@ -39,6 +40,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     SIMULATION_AGGREGATIONS,
+)
+from tracer.services.clickhouse.v2.query_builders.session_list import (
+    SessionListQueryBuilderV2,
 )
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
@@ -2678,6 +2682,27 @@ def test_deferral_cleanup_error_keeps_the_nonfailure_disposition(monkeypatch):
 
 @pytest.mark.unit
 @pytest.mark.django_db
+def test_deferred_start_writes_the_queued_marker_and_no_busy_backoff(monkeypatch):
+    from tracer.services import exact_aggregation_cache as cache_module
+
+    cache.clear()
+    namespace = "test-deferred-queued"
+    identity = {"organization_id": "org", "metric": "traffic"}
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    assert cache_module._exact_refresh_queued(namespace, identity) is False
+    _refuse_exact_refresh_admission(monkeypatch)
+
+    assert cache_module.start_exact_refresh(namespace, identity, token) == "deferred"
+
+    assert cache_module._exact_refresh_queued(namespace, identity) is True
+    assert cache.get(cache_module._busy_backoff_key(namespace, identity)) is None
+    assert exact_refresh_state(namespace, identity) is None
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
 def test_expired_unstarted_dispatch_is_reclaimed_by_an_ordinary_poll(monkeypatch):
     """A terminal Temporal pre-activity failure is reclaimed without TTL wait."""
 
@@ -3187,7 +3212,7 @@ def test_snapshot_key_changes_when_exact_query_contract_version_changes(monkeypa
     monkeypatch.setattr(cache_module, "_CACHE_VERSION", 1)
     legacy_key = cache_module.snapshot_cache_key("observe-system-graph", identity)
 
-    assert current_key.startswith("exact-aggregation:v5:")
+    assert current_key.startswith("exact-aggregation:v7:")
     assert legacy_key.startswith("exact-aggregation:v1:")
     assert current_key != legacy_key
 
@@ -6878,7 +6903,7 @@ def test_exact_structured_null_domain_covers_missing_null_and_type_mismatch(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("wants_complete", "expected_clause"),
-    [(True, "(1 = 1)"), (False, "(0 = 1)")],
+    [(True, "(0 = 1)"), (False, "(1 = 1)")],
 )
 def test_exact_membership_preserves_known_empty_annotation_label_set(
     wants_complete,
@@ -7368,7 +7393,7 @@ def test_exact_session_graph_combines_native_session_and_aggregate_filters():
     assert params["exact_session_id_1"] == (session_id,)
     assert params["session_having_1"] == 5
     assert params["session_having_2"] == 10
-    assert params["session_having_3"] == "%hello%"
+    assert params["session_having_3"] == "hello"
     assert "session_duration >= %(session_having_1)s" in query
     assert "session_start >= fromUnixTimestamp64Micro(%(start_date_us)s)" in query
     assert "candidate_physical_session_ids AS" in query
@@ -7378,7 +7403,10 @@ def test_exact_session_graph_combines_native_session_and_aggregate_filters():
     assert "session_total_cost < %(session_having_2)s" in query
     assert "argMin(rs.input, rs.start_time) AS first_message" in query
     assert "argMax(rs.input, rs.start_time) AS last_message" in query
-    assert "first_message ILIKE %(session_having_3)s" in query
+    assert (
+        "positionUTF8(lowerUTF8(toString(first_message)), "
+        "lowerUTF8(toString(%(session_having_3)s))) > 0" in query
+    )
     assert "(last_message IS NOT NULL AND last_message != '')" in query
     assert "span_attr_str['first_message']" not in query
     assert "span_attr_str['last_message']" not in query
@@ -7562,29 +7590,33 @@ def test_exact_session_graph_freezes_combined_filter_relations(monkeypatch):
             "first_message",
             "contains",
             "hello",
-            "first_message ILIKE %(session_having_1)s",
-            "%hello%",
+            "positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(session_having_1)s))) > 0",
+            "hello",
         ),
         (
             "last_message",
             "not_contains",
             "bye",
-            "last_message NOT ILIKE %(session_having_1)s",
-            "%bye%",
+            "positionUTF8(lowerUTF8(toString(last_message)), "
+            "lowerUTF8(toString(%(session_having_1)s))) = 0",
+            "bye",
         ),
         (
             "first_message",
             "starts_with",
             "hello",
-            "first_message ILIKE %(session_having_1)s",
-            "hello%",
+            "startsWith(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(session_having_1)s)))",
+            "hello",
         ),
         (
             "last_message",
             "ends_with",
             "bye",
-            "last_message ILIKE %(session_having_1)s",
-            "%bye",
+            "endsWith(lowerUTF8(toString(last_message)), "
+            "lowerUTF8(toString(%(session_having_1)s)))",
+            "bye",
         ),
         (
             "first_message",
@@ -7600,9 +7632,25 @@ def test_exact_session_graph_freezes_combined_filter_relations(monkeypatch):
             "(last_message IS NOT NULL AND last_message != '')",
             None,
         ),
-        # Keep the same fail-closed behavior as SessionListQueryBuilderV2 for
-        # message operators it does not support.
-        ("first_message", "in", ["hello", "bye"], "0 = 1", None),
+        # The filter panel sends string "equals"/"not equals" as in/not_in.
+        (
+            "first_message",
+            "in",
+            ["hello", "bye"],
+            "first_message IN %(session_having_1)s",
+            ("hello", "bye"),
+        ),
+        (
+            "last_message",
+            "not_in",
+            ["zzz"],
+            "last_message NOT IN %(session_having_1)s",
+            ("zzz",),
+        ),
+        ("first_message", "in", [], "0 = 1", None),
+        ("last_message", "not_in", [], "1 = 1", None),
+        # Unsupported operators stay fail-closed, as in SessionListQueryBuilderV2.
+        ("first_message", "greater_than", "x", "0 = 1", None),
     ],
 )
 def test_exact_session_message_filters_match_session_list_having_semantics(
@@ -7644,6 +7692,63 @@ def test_exact_session_message_filters_match_session_list_having_semantics(
         assert "session_having_1" not in params
     else:
         assert params["session_having_1"] == expected_param
+
+
+def _message_filter(column_id: str, filter_op: str, filter_value) -> dict:
+    return {
+        "column_id": column_id,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": filter_op,
+            "filter_value": filter_value,
+        },
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "message_filters",
+    [
+        [_message_filter("first_message", "in", ["hello", "bye"])],
+        [_message_filter("last_message", "not_in", ["zzz"])],
+        [_message_filter("first_message", "in", [])],
+        [_message_filter("last_message", "not_in", [])],
+        [_message_filter("first_message", "equals", "hello")],
+        [_message_filter("last_message", "contains", "bye")],
+        # A parameterless op must not shift the next bound name.
+        [
+            _message_filter("first_message", "is_null", None),
+            _message_filter("last_message", "in", ["later"]),
+        ],
+    ],
+)
+def test_exact_session_graph_and_session_list_compile_same_message_predicate(
+    message_filters,
+):
+    project_id = "22222222-2222-4222-8222-222222222222"
+    filters = [
+        _time_filter(datetime(2026, 1, 1), datetime(2026, 1, 2)),
+        *message_filters,
+    ]
+
+    list_params: dict = {}
+    list_sql = SessionListQueryBuilderV2(
+        project_id=project_id, filters=filters
+    )._build_having_clauses(params=list_params)
+    graph_params: dict = {"project_id": project_id}
+    graph_sql = _session_having_clause(filters, graph_params)
+    graph_params.pop("project_id")
+
+    def _strip(sql: str, values: dict, prefix: str, first: int):
+        names = {f"{prefix}{first + index}": f"p{index}" for index in range(2)}
+        for name, alias in names.items():
+            sql = sql.replace(f"%({name})s", f"%({alias})s")
+        return sql, {names[name]: value for name, value in values.items()}
+
+    assert _strip(graph_sql, graph_params, "session_having_", 1) == _strip(
+        list_sql, list_params, "having_", 901
+    )
 
 
 @pytest.mark.unit
@@ -7706,7 +7811,10 @@ def _assert_session_membership_sql(query, params, start, end):
     assert "FROM (" in query and "AS selected_sessions" in query
     assert "argMin(rs.input, rs.start_time) AS first_message" in query
     assert "session_duration >= %(session_having_1)s" in query
-    assert "first_message ILIKE %(session_having_2)s" in query
+    assert (
+        "positionUTF8(lowerUTF8(toString(first_message)), "
+        "lowerUTF8(toString(%(session_having_2)s))) > 0" in query
+    )
     assert "rs.trace_session_id, ts_remap.survivor_id) IN" in query
     assert "span_attr_str['first_message']" not in query
     assert params["snapshot_start_date"] == start
@@ -7714,7 +7822,7 @@ def _assert_session_membership_sql(query, params, start, end):
     assert params["snapshot_scan_start_date"] == start
     assert params["snapshot_scan_end_date"] == end
     assert params["session_having_1"] == 5
-    assert params["session_having_2"] == "%hello%"
+    assert params["session_having_2"] == "hello"
 
 
 @pytest.mark.unit
@@ -7914,6 +8022,64 @@ def test_exact_eval_graph_supports_combined_structured_filters(
     assert "additional_table_filters" not in settings
     assert result["query_complete"] is True
     assert result["query_sampled"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("output_type", "selection", "all_series", "verdict_sql"),
+    [
+        ("bool", {"value": False}, False, "output_bool = 0"),
+        ("Pass/Fail", {"value": "Failed"}, False, "output_bool = 0"),
+        ("bool", {"value": True}, False, "output_bool = 1"),
+        ("bool", {}, False, "output_bool = 1"),
+        ("bool", {"value": False}, True, "output_bool = 1"),
+        ("SCORE", {"value": False}, False, None),
+    ],
+)
+def test_exact_eval_graph_plots_the_selected_pass_fail_verdict(
+    monkeypatch, output_type, selection, all_series, verdict_sql
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    analytics = _SessionContextAnalytics()
+    start = datetime(2026, 1, 1)
+    end = datetime(2026, 1, 10)
+    config = SimpleNamespace(
+        name="quality",
+        eval_template=SimpleNamespace(config={"output": "SCORE"}, choices=[]),
+    )
+    monkeypatch.setattr(
+        exact_module.CustomEvalConfig.objects,
+        "select_related",
+        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger_v2", "is_deleted = 0"),
+    )
+
+    result = read_exact_eval_graph(
+        analytics=analytics,
+        project_id="22222222-2222-4222-8222-222222222222",
+        filters=_exact_structured_filters(start, end),
+        interval="day",
+        req_data_config={
+            "id": "33333333-3333-4333-8333-333333333333",
+            "output_type": output_type,
+            **selection,
+        },
+        observe_type="trace",
+        all_series=all_series,
+    )
+
+    query, params, _settings = analytics.main_calls[0]
+    if verdict_sql is None:
+        assert "output_bool =" not in query
+    else:
+        assert verdict_sql in query
+    assert "pass_fail_value" not in params
+    assert isinstance(result, list) is all_series
 
 
 @pytest.mark.unit
@@ -8261,6 +8427,104 @@ def test_annotation_membership_batches_use_current_state_without_ceilings(
         {"timestamp": "2026-01-01T00:00:00+00:00", "value": 0, "primary_traffic": 0},
         {"timestamp": "2026-01-02T00:00:00+00:00", "value": 4.5, "primary_traffic": 2},
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("label_type", "payloads", "request_extra", "expected"),
+    [
+        # The graph picker sends the raw label type as output_type, no value.
+        ("numeric", [{"rating": 2}, {"rating": 4}, {"rating": 9}], {}, 5.0),
+        ("star", [{"rating": 1}, {"rating": 2}, {"rating": 3}], {}, 2.0),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {},
+            pytest.approx(66.666666667),
+        ),
+        (
+            "thumbs_up_down",
+            [{"value": "up"}, {"value": "up"}, {"value": "down"}],
+            {"value": "down"},
+            pytest.approx(33.333333333),
+        ),
+        # No option chosen: the count of labelled rows.
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {},
+            3.0,
+        ),
+        (
+            "categorical",
+            [{"selected": ["A"]}, {"selected": ["B"]}, {"selected": ["A"]}],
+            {"value": "A"},
+            pytest.approx(66.666666667),
+        ),
+    ],
+)
+@pytest.mark.parametrize("requested_output_type", ["label_type", "float", None])
+def test_annotation_graph_output_type_follows_label_type(
+    monkeypatch,
+    label_type,
+    payloads,
+    request_extra,
+    expected,
+    requested_output_type,
+):
+    from tracer.services.clickhouse import exact_graph_reads as exact_module
+
+    _stub_annotation_label_ids(monkeypatch, exact_module)
+    scores = [
+        {
+            "trace_id": f"44444444-4444-4444-8444-44444444444{index}",
+            "observation_span_id": None,
+            "created_at": datetime(2026, 1, 2, index),
+            "value": payload,
+        }
+        for index, payload in enumerate(payloads, start=1)
+    ]
+    label = SimpleNamespace(name="quality", type=label_type)
+    monkeypatch.setattr(
+        exact_module,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager(scores)),
+    )
+    monkeypatch.setattr(
+        exact_module,
+        "get_annotation_labels_for_project",
+        lambda _project_id: SimpleNamespace(get=lambda **_kwargs: label),
+    )
+    monkeypatch.setattr(exact_module.transaction, "atomic", nullcontext)
+    monkeypatch.setattr(exact_module, "connection", SimpleNamespace(vendor="sqlite"))
+    monkeypatch.setattr(
+        exact_module,
+        "eval_logger_source",
+        lambda *_args, **_kwargs: ("tracer_eval_logger", "deleted = 0"),
+    )
+    req_data_config = {
+        "id": "55555555-5555-4555-8555-555555555555",
+        "type": "ANNOTATION",
+        **request_extra,
+    }
+    if requested_output_type == "label_type":
+        req_data_config["output_type"] = label_type
+    elif requested_output_type:
+        req_data_config["output_type"] = requested_output_type
+
+    result = read_exact_annotation_graph(
+        analytics=_RelationSnapshotAnalytics(),
+        project_id="11111111-1111-4111-8111-111111111111",
+        filters=_combined_relation_filters(datetime(2026, 1, 1), datetime(2026, 1, 3)),
+        interval="day",
+        req_data_config=req_data_config,
+        observe_type="trace",
+    )
+
+    bucket = result["data"][1]
+    assert bucket["timestamp"] == "2026-01-02T00:00:00+00:00"
+    assert bucket["primary_traffic"] == 3
+    assert bucket["value"] == expected
 
 
 @pytest.mark.unit

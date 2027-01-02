@@ -5,6 +5,11 @@ import { RHFUpload } from "src/components/hook-form";
 import Iconify from "src/components/iconify";
 import { useController } from "react-hook-form";
 import { useSnackbar } from "src/components/snackbar";
+import {
+  KB_SUPPORTED_ACCEPT,
+  KB_UNSUPPORTED_FILE_MESSAGE,
+  KB_UPLOADER_FORMATS_COPY,
+} from "../supportedFormats";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -52,10 +57,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
           { variant: "error" },
         );
       } else if (isInvalidType) {
-        enqueueSnackbar(
-          "Unsupported file type. Please upload a TXT, MD or RTF file.",
-          { variant: "error" },
-        );
+        enqueueSnackbar(KB_UNSUPPORTED_FILE_MESSAGE, { variant: "error" });
       } else if (isTooLarge) {
         enqueueSnackbar(
           "File size is too large. Please upload a file under 5 MB.",
@@ -92,15 +94,15 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         uploadIcon={
           <Iconify
             icon="solar:download-minimalistic-bold"
-            height={24}
-            width={24}
+            height={22}
+            width={22}
             color="primary.main"
           />
         }
         heading="Choose a file or drag & drop it here"
         description={[
           "Add documents up to 5 MB each (1 GB total storage).",
-          "File formats supported: TXT, MD, RTF",
+          KB_UPLOADER_FORMATS_COPY,
         ]}
         actionButton={
           <Button
@@ -119,12 +121,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         }
         multiple={true}
         showIllustration={false}
-        accept={{
-          // v2.1 g8 (kb:page): the formats whose text is read.
-          "text/plain": [".txt"],
-          "text/markdown": [".md"],
-          "text/rtf": [".rtf"],
-        }}
+        accept={KB_SUPPORTED_ACCEPT}
         maxSize={MAX_FILE_SIZE}
         minSize={1}
         sx={{ paddingY: 3 }}

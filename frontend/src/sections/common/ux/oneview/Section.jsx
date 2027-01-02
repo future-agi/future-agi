@@ -145,7 +145,7 @@ export default function Section({
         id: `section.${key}.${id}`,
         label: open ? `Hide ${label}` : `Show ${label}`,
         keywords: ["section", "collapse", "expand", label.toLowerCase()],
-        icon: open ? "mdi:chevron-up" : "mdi:chevron-down",
+        icon: open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear",
         run: toggle,
       },
     ],
@@ -181,8 +181,12 @@ export default function Section({
         >
           <Iconify
             className="fa-section-chevron"
-            icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
-            width={18}
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={16}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           <Typography

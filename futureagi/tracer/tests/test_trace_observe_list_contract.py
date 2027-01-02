@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from tracer.serializers.trace import (
+    TraceListTableRowSerializer,
     TraceObserveListResponseSerializer,
     TraceSessionListResponseSerializer,
 )
@@ -225,18 +226,33 @@ class TestTraceObserveListResponseContract:
         assert session_row["additionalProperties"]["x-nullable"] is True
 
     def test_swagger_table_cells_are_json_values(self):
-        """The cell schema must carry x-json-value (and nullability). drf-yasg
-        still emits type:object for JSONField subclasses, but the FE runtime
-        mapper checks x-json-value BEFORE type, so scalars validate — losing
-        the extension would regress to object-only cells, the original bug."""
+        """The dynamic cell schema must carry x-json-value (and nullability) on
+        the typed TraceListTableRow definition. drf-yasg still emits type:object
+        for JSONField subclasses, but the FE runtime mapper checks x-json-value
+        BEFORE type, so scalars validate — losing the extension would regress to
+        object-only cells, the original bug."""
         definitions = _swagger()["definitions"]
         result_ref = definitions["TraceObserveListResponse"]["properties"]["result"][
             "$ref"
         ].rsplit("/", 1)[-1]
         table_items = definitions[result_ref]["properties"]["table"]["items"]
-        cell_schema = table_items["additionalProperties"]
+        assert table_items["$ref"].rsplit("/", 1)[-1] == "TraceListTableRow"
+        cell_schema = definitions["TraceListTableRow"]["additionalProperties"]
         assert cell_schema.get("x-json-value") is True
         assert cell_schema.get("x-nullable") is True
+
+    def test_session_id_column_is_a_typed_row_cell(self):
+        """The grid's Session Id column reads the row by its config id, so the
+        row contract declares that key, nullable, and not the old one."""
+        fields = TraceListTableRowSerializer().fields
+        config_ids = {col["id"] for col in get_default_trace_config()}
+        assert "session_id" in config_ids
+        assert "session_id" in fields
+        assert "trace_session_id" not in fields
+
+        row = _swagger()["definitions"]["TraceListTableRow"]["properties"]
+        assert row["session_id"]["x-nullable"] is True
+        assert "trace_session_id" not in row
 
     def test_swagger_config_items_are_typed(self):
         """config rows must reference the typed column-config definition,

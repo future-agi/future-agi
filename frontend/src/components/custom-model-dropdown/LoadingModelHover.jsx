@@ -1,5 +1,6 @@
 import { Box, Divider, Skeleton, useTheme } from "@mui/material";
 import React from "react";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const LoadingModelHover = () => {
   const theme = useTheme();
@@ -175,4 +176,5 @@ const LoadingModelHover = () => {
   );
 };
 
-export default LoadingModelHover;
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(LoadingModelHover);

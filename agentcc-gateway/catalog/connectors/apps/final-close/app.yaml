@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: final-close
+version: 1.0.0
+name: Final Close
+description: Find limited partners that fit your fund, who can introduce you, and track the raise.
+vendor:
+  name: Final Close
+  domains:
+  - finalclose.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.finalclose.io/mcp-server
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.finalclose.io/mcp-server
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Box, Button } from "@mui/material";
+import { Box, Button, IconButton, Stack } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { useForm, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
@@ -9,7 +9,11 @@ import { inferPresetForLegacy } from "src/sections/projects/legacyPresetInferenc
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
-import { enqueueSnackbar } from "src/components/snackbar";
+import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
@@ -21,9 +25,32 @@ import Iconify from "src/components/iconify";
 import TaskHeader from "./components/TaskHeader";
 import TaskConfigPanel from "./components/TaskConfigPanel";
 import TaskLivePreview from "./components/TaskLivePreview";
+import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
+import {
+  webhookErrors,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
+import { EVAL_TASK_DATASET_SOURCE_URL } from "./datasetSourceApi";
+
+const DatasetSourceTaskValidationSchema = z
+  .object({
+    name: z.string().min(1, { message: "Name is required" }),
+    sourceType: z.literal("dataset"),
+    datasetId: z.string().min(1, { message: "Dataset is required" }),
+  })
+  .passthrough();
+
+const buildTaskCreateResolver = () => {
+  const traceResolver = zodResolver(NewTaskValidationSchema());
+  const datasetResolver = zodResolver(DatasetSourceTaskValidationSchema);
+  return (values, context, options) =>
+    values?.sourceType === "dataset"
+      ? datasetResolver(values, context, options)
+      : traceResolver(values, context, options);
+};
 
 const TaskCreatePage = () => {
   const navigate = useNavigate();
@@ -42,8 +69,9 @@ const TaskCreatePage = () => {
   })();
   const preselectedStartDate = searchParams.get("startDate") || null;
   const preselectedEndDate = searchParams.get("endDate") || null;
-  // `returnTo` — path to go back to when the user cancels or clicks the
-  // back arrow (set by entrypoints like the tracing "Add Evals" button).
+  // `returnTo` — path to go back to when the user cancels, clicks the
+  // back arrow or creates the task (set by entrypoints like the dataset
+  // toolbar's "New eval task" and the tracing "Add Evals" button).
   // Restricted to same-origin paths to avoid open-redirect risks.
   const returnTo = safeInAppPath(searchParams.get("returnTo"));
   const cancelDestination = returnTo || "/dashboard/tasks";
@@ -71,6 +99,12 @@ const TaskCreatePage = () => {
 
   const baseDefaults = {
     name: "",
+    sourceType: "trace",
+    datasetId: "",
+    datasetName: "",
+    datasetVersionId: "",
+    rowIds: null,
+    columnMapping: {},
     project: preselectedProject,
     rowType: "spans",
     filters: Array.isArray(preselectedFilters) ? preselectedFilters : [],
@@ -83,6 +117,11 @@ const TaskCreatePage = () => {
     // The default range above is twelve months; a preselected one isn't ours.
     datePreset: preselectedStartDate || preselectedEndDate ? "Custom" : "12M",
     runType: "historical",
+    // Null is "not set": sent only once someone fills it in.
+    weekly_spend_limit_usd: null,
+    run_condition: null,
+    webhook_url: null,
+    webhook_condition: null,
   };
 
   // A draft without a preset would inherit the 12M default from the spread
@@ -102,8 +141,10 @@ const TaskCreatePage = () => {
   const { control, handleSubmit, getValues, setValue, watch } = useForm({
     // Spread saved draft values OVER the defaults so any new fields
     // we add later still get their defaults when an old draft loads.
-    defaultValues: { ...baseDefaults, ...draft },
-    resolver: zodResolver(NewTaskValidationSchema()),
+    // A new task cannot evaluate dataset rows yet, so a link or an old draft
+    // that asks for a dataset source opens the live-trace form.
+    defaultValues: { ...baseDefaults, ...draft, sourceType: "trace" },
+    resolver: buildTaskCreateResolver(),
   });
 
   // Persist every form change to localStorage (debounced inside the
@@ -115,18 +156,26 @@ const TaskCreatePage = () => {
     return () => subscription.unsubscribe();
   }, [watch, saveDraft]);
 
+  const sourceType = useWatch({ control, name: "sourceType" }) || "trace";
   const project = useWatch({ control, name: "project" });
   const name = useWatch({ control, name: "name" });
+
+  // Dataset mode hides the project control; clear any stale trace-mode project
+  // whenever entering dataset mode so it is neither persisted nor submitted.
+  useEffect(() => {
+    if (sourceType === "dataset" && getValues("project")) {
+      setValue("project", "", { shouldDirty: false });
+    }
+  }, [sourceType, getValues, setValue]);
 
   const creationUnconfirmed =
     "Creation unconfirmed. Check Tasks before creating another.";
   const { mutate: createTask, isPending } = useMutation({
     meta: { errorHandled: true },
     retry: false,
-    mutationFn: (data) =>
-      axios.post(endpoints.project.createEvalTask(), { ...data }),
+    mutationFn: ({ endpoint, payload }) => axios.post(endpoint, { ...payload }),
     onSuccess: (resp) => {
-      const newTaskId = resp?.data?.result?.id;
+      const newTaskId = resp?.data?.result?.id || resp?.data?.result?.task_id;
       if (
         resp?.data?.status !== true ||
         typeof newTaskId !== "string" ||
@@ -138,26 +187,97 @@ const TaskCreatePage = () => {
       // Only a readable success/id confirms saving. Keep the draft if the
       // response is lost or unreadable; repeating create is not deduplicated.
       clearDraft();
+      const taskPath = `/dashboard/tasks/${newTaskId}`;
+      if (!returnTo) {
+        enqueueSnackbar("Task saved. Check its status on the task page.", {
+          variant: "success",
+        });
+        navigate(taskPath);
+        return;
+      }
+      // Opened from another page (e.g. a dataset): go back there and let
+      // the toast lead to the new task instead of pulling the user away.
       enqueueSnackbar("Task saved. Check its status on the task page.", {
         variant: "success",
+        action: (id) => (
+          <Stack direction="row" alignItems="center" gap={0.5}>
+            <Button
+              size="small"
+              color="primary"
+              onClick={() => {
+                closeSnackbar(id);
+                navigate(taskPath);
+              }}
+            >
+              View task
+            </Button>
+            <IconButton
+              size="small"
+              aria-label="Dismiss"
+              onClick={() => closeSnackbar(id)}
+              sx={{ p: 0.5, color: "text.secondary" }}
+            >
+              <Iconify width={16} icon="solar:close-linear" />
+            </IconButton>
+          </Stack>
+        ),
       });
-      navigate(`/dashboard/tasks/${newTaskId}`);
+      navigate(returnTo);
     },
     onError: (err) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(err, creationUnconfirmed),
+        withoutFieldName(getSafeActionErrorMessage(err, creationUnconfirmed)),
         { variant: "error" },
       );
     },
   });
 
   const onSubmit = (data) => {
-    const samplingError = samplingContextError(getValues());
+    if (data.sourceType === "dataset") {
+      const evalIds = (data.evalsDetails || [])
+        .map((item) => item?.id || item?.eval_id || item?.evalTemplateId)
+        .filter(Boolean);
+      const datasetPayload = {
+        name: data.name,
+        dataset_id: data.datasetId,
+        ...(data.datasetName ? { dataset_name: data.datasetName } : {}),
+        ...(data.datasetVersionId
+          ? { dataset_version_id: data.datasetVersionId }
+          : {}),
+        ...(Array.isArray(data.rowIds) && data.rowIds.length > 0
+          ? { row_ids: data.rowIds }
+          : {}),
+        ...(data.columnMapping && Object.keys(data.columnMapping).length > 0
+          ? { column_mapping: data.columnMapping }
+          : {}),
+        ...(evalIds.length > 0 ? { evals: evalIds } : {}),
+        run_immediately: true,
+      };
+      createTask({
+        endpoint: EVAL_TASK_DATASET_SOURCE_URL,
+        payload: datasetPayload,
+      });
+      return;
+    }
+
+    const rawValues = getValues();
+    const samplingError = samplingContextError(rawValues);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
       return;
     }
+    const firstWebhookError = Object.values(webhookErrors(rawValues))[0];
+    if (firstWebhookError) {
+      enqueueSnackbar(firstWebhookError, { variant: "error" });
+      return;
+    }
     const {
+      sourceType: _sourceType,
+      datasetId: _datasetId,
+      datasetName: _datasetName,
+      datasetVersionId: _datasetVersionId,
+      rowIds: _rowIds,
+      columnMapping: _columnMapping,
       runType,
       rowType,
       spansLimit,
@@ -180,8 +300,13 @@ const TaskCreatePage = () => {
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
+      ...executionPayload(rawValues),
+      ...webhookPayload(rawValues),
     };
-    createTask(payload);
+    createTask({
+      endpoint: endpoints.project.createEvalTask(),
+      payload,
+    });
   };
 
   return (
@@ -215,7 +340,7 @@ const TaskCreatePage = () => {
               <TaskLivePreview
                 ref={previewRef}
                 control={control}
-                projectId={project}
+                projectId={sourceType === "dataset" ? "" : project}
                 onTestStateChange={handleTestStateChange}
                 waitForProjectKind
               />
@@ -252,7 +377,7 @@ const TaskCreatePage = () => {
             loading={testState.isTesting}
             disabled={!testState.canTest || !canCreateTask}
             onClick={() => previewRef.current?.runTest()}
-            startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
           >
             Test on this row
           </LoadingButton>

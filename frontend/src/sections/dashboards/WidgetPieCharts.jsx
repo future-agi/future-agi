@@ -4,7 +4,11 @@ import { Box, Stack, Typography } from "@mui/material";
 import ReactApexChart from "react-apexcharts";
 import { useTheme } from "@mui/material/styles";
 import ChartLegend from "./ChartLegend";
-import { formatValueWithConfig, getSeriesFormatConfig } from "./widgetUtils";
+import {
+  escapeHtml,
+  formatValueWithConfig,
+  getSeriesFormatConfig,
+} from "./widgetUtils";
 import {
   DONUT_ANIMATION_MS,
   GEOMETRY_SETTLE_MS,
@@ -141,8 +145,16 @@ function PieDonut({ group, colorFor, formatValue }) {
     },
     tooltip: {
       theme: theme.palette.mode,
-      style: { fontSize: "12px" },
-      y: { formatter: (val) => formatValue(val) },
+      style: { fontSize: "11px" },
+      y: {
+        formatter: (val) => escapeHtml(formatValue(val)),
+        title: {
+          formatter: (name) =>
+            name != null && String(name) !== ""
+              ? `${escapeHtml(String(name))}: `
+              : "",
+        },
+      },
     },
   };
 
@@ -227,6 +239,15 @@ function PieDonut({ group, colorFor, formatValue }) {
       >
         {group.metricName} ({group.aggregation})
       </Typography>
+      {group.seriesTruncated && (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ textAlign: "center" }}
+        >
+          Top {group.seriesShown} of {group.seriesTotal} values; total not shown
+        </Typography>
+      )}
     </Stack>
   );
 }

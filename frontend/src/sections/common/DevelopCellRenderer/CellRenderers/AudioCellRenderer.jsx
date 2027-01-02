@@ -56,6 +56,7 @@ const processFile = (
     const base64String = reader.result;
     onCellValueChanged({
       ...params,
+      oldValue: params.value,
       newValue: base64String,
       onSuccess: () => {
         refreshGrid();
@@ -109,7 +110,7 @@ const AudioCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged({ ...params, newValue: null });
+      onCellValueChanged({ ...params, oldValue: params.value, newValue: null });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the audio:", err);
@@ -188,8 +189,8 @@ const AudioCellRenderer = ({
                   <SvgColor
                     src={`/assets/icons/ic_edit.svg`}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       pointerEvents: "none",
                     }}
@@ -208,8 +209,8 @@ const AudioCellRenderer = ({
                   <SvgColor
                     src={"/assets/icons/components/ic_delete.svg"}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       pointerEvents: "none",
                     }}
@@ -248,9 +249,17 @@ const AudioCellRenderer = ({
                   color="text.primary"
                   textAlign="center"
                 >
-                  <label
-                    htmlFor="audio-file-upload"
-                    style={{ color: "var(--primary-main)", cursor: "pointer" }}
+                  <Box
+                    component="button"
+                    type="button"
+                    sx={{
+                      border: 0,
+                      p: 0,
+                      bgcolor: "transparent",
+                      font: "inherit",
+                      color: "primary.main",
+                      cursor: "pointer",
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
                       window.__audioClick = true;
@@ -258,7 +267,7 @@ const AudioCellRenderer = ({
                     }}
                   >
                     Click here
-                  </label>{" "}
+                  </Box>{" "}
                   to upload audio file or <br />
                   drop an audio file here
                 </Typography>

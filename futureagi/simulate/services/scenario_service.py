@@ -22,6 +22,7 @@ def create_scenario(
     agent_definition_id=None,
     agent_version_id=None,
     dataset_id=None,
+    selected_column_ids=None,
     organization,
     workspace,
     user,
@@ -214,6 +215,10 @@ def create_scenario(
         validated_data["agent_definition_version_id"] = str(agent_version_id)
     if dataset_id:
         validated_data["dataset_id"] = str(dataset_id)
+    if selected_column_ids:
+        validated_data["selected_column_ids"] = [
+            str(cid) for cid in selected_column_ids
+        ]
     if custom_instruction:
         validated_data["custom_instruction"] = custom_instruction
     if personas:

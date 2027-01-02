@@ -12,6 +12,33 @@ import { statusColors } from "src/utils/runStatus";
 // status.danger, a plain-language title, the detail in tertiary text and a
 // Retry action when a retry function exists (disabled while `retrying`).
 
+export function RetryButton({ onClick, retrying = false }) {
+  return (
+    <Button
+      variant="outlined"
+      color="inherit"
+      size="small"
+      aria-busy={retrying ? "true" : undefined}
+      startIcon={
+        retrying ? (
+          <CircularProgress size={14} color="inherit" />
+        ) : (
+          <Iconify icon="solar:refresh-linear" width={14} />
+        )
+      }
+      onClick={onClick}
+      disabled={retrying}
+    >
+      {retrying ? "Retrying…" : "Retry"}
+    </Button>
+  );
+}
+
+RetryButton.propTypes = {
+  onClick: PropTypes.func.isRequired,
+  retrying: PropTypes.bool,
+};
+
 /**
  * @param {{
  *   title?: import("react").ReactNode,
@@ -26,6 +53,7 @@ export default function ErrorState({
   title = "Something went wrong",
   detail,
   onRetry,
+  action,
   retrying = false,
   sx,
   ...other
@@ -37,26 +65,10 @@ export default function ErrorState({
       title={title}
       description={detail}
       action={
-        onRetry ? (
-          <Button
-            variant="outlined"
-            color="inherit"
-            size="small"
-            disabled={Boolean(retrying)}
-            aria-busy={retrying ? "true" : undefined}
-            startIcon={
-              retrying ? (
-                <CircularProgress size={14} color="inherit" />
-              ) : (
-                <Iconify icon="solar:refresh-linear" width={16} />
-              )
-            }
-            onClick={onRetry}
-            disabled={retrying}
-          >
-            {retrying ? "Retrying…" : "Retry"}
-          </Button>
-        ) : undefined
+        action ??
+        (onRetry ? (
+          <RetryButton onClick={onRetry} retrying={retrying} />
+        ) : undefined)
       }
       sx={sx}
       {...other}
@@ -68,6 +80,7 @@ ErrorState.propTypes = {
   title: PropTypes.node,
   detail: PropTypes.node,
   onRetry: PropTypes.func,
+  action: PropTypes.node,
   retrying: PropTypes.bool,
   sx: PropTypes.object,
 };

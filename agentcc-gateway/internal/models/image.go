@@ -1,6 +1,11 @@
 package models
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"log/slog"
+	"math"
+)
 
 // ImageRequest represents an OpenAI-compatible image generation request.
 type ImageRequest struct {
@@ -12,6 +17,10 @@ type ImageRequest struct {
 	ResponseFormat string `json:"response_format,omitempty"` // "url"|"b64_json"
 	Style          string `json:"style,omitempty"`           // "natural"|"vivid"
 	User           string `json:"user,omitempty"`
+
+	Options MediaOptions `json:"-"` // the fields the gateway does not know
+	Stream  bool         `json:"-"` // answered by the gateway, from the whole answer
+	LeftOut []string     `json:"-"` // asked for and sent to no provider
 }
 
 // ImageResponse represents an OpenAI-compatible image generation response.
@@ -76,6 +85,52 @@ func (r *ImageResponse) ReportedCostExtra() map[string]json.RawMessage {
 	return nil
 }
 
+// HasReportedCost reports whether r carries an explicit, finite, non-negative,
+// bounded vendor-reported cost field (ignoring unrelated response metadata such
+// as background, quality, size, or output_format).
+func (r *ImageResponse) HasReportedCost() bool {
+	return r != nil && HasValidReportedCostExtra(r.ReportedCostExtra(), 1000.0)
+}
+
+// HasValidReportedCostExtra reports whether extra contains an explicit, usable
+// vendor-reported non-BYOK cost within [0, maxUSD], ignoring arbitrary metadata.
+func HasValidReportedCostExtra(extra map[string]json.RawMessage, maxUSD float64) bool {
+	if len(extra) == 0 {
+		return false
+	}
+	if raw := bytes.TrimSpace(extra["is_byok"]); bytes.Equal(raw, []byte("true")) {
+		return false
+	}
+	if raw := bytes.TrimSpace(extra["cost"]); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var f float64
+		if json.Unmarshal(raw, &f) == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && f <= maxUSD {
+			return true
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) == nil && len(obj) > 0 {
+			if curRaw, ok := obj["currency"]; ok {
+				var cur string
+				if json.Unmarshal(curRaw, &cur) != nil || cur != "USD" {
+					return false
+				}
+			}
+			if tcRaw := bytes.TrimSpace(obj["total_cost"]); len(tcRaw) > 0 {
+				var tc float64
+				if json.Unmarshal(tcRaw, &tc) == nil && !math.IsNaN(tc) && !math.IsInf(tc, 0) && tc >= 0 && tc <= maxUSD {
+					return true
+				}
+			}
+		}
+	}
+	if raw := bytes.TrimSpace(extra["cost_in_usd_ticks"]); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		var ticks float64
+		if json.Unmarshal(raw, &ticks) == nil && !math.IsNaN(ticks) && !math.IsInf(ticks, 0) && ticks >= 0 && (ticks/1e10) <= maxUSD {
+			return true
+		}
+	}
+	return false
+}
+
 // ImageUsage is the token usage the gpt-image models report, which is what
 // they are billed by. Extra retains provider-reported cost fields (e.g.
 // OpenRouter's cost / cost_details / is_byok).
@@ -126,6 +181,51 @@ func (u ImageUsage) MarshalJSON() ([]byte, error) {
 		out["input_tokens_details"] = u.InputTokensDetails
 	}
 	return json.Marshal(out)
+}
+
+// Split is the usage by kind of token. What the usage does not tell apart is text in the
+// request and picture in the answer. ok is false when it has no made token or cannot be
+// right.
+func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
+	if u == nil || u.OutputTokens <= 0 || u.InputTokens < 0 {
+		return 0, 0, 0, 0, false
+	}
+	var in, out ImageInputDetails
+	if u.InputTokensDetails != nil {
+		in = *u.InputTokensDetails
+	}
+	// Kept as it came: only newer models write it, and nobody else has to.
+	// Unmarshal into a fresh struct so a non-object placeholder or partial
+	// error falls back to zeroed details without discarding output token billing.
+	if raw := u.Extra["output_tokens_details"]; len(raw) > 0 {
+		var parsed ImageInputDetails
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			slog.Debug("ignoring malformed image output_tokens_details", "err", err)
+		} else {
+			out = parsed
+		}
+	}
+	if min(in.TextTokens, in.ImageTokens, out.TextTokens, out.ImageTokens) < 0 {
+		return 0, 0, 0, 0, false
+	}
+	textIn, imageIn = max(in.TextTokens, u.InputTokens-in.ImageTokens), in.ImageTokens
+	textOut, imageOut = out.TextTokens, max(out.ImageTokens, u.OutputTokens-out.TextTokens)
+	return textIn, imageIn, textOut, imageOut, true
+}
+
+// SVGUsage is what the model that wrote the svg of the answer used, beside the usage of the
+// picture that it was drawn from. ok is false when the answer has no such counts.
+func (r *ImageResponse) SVGUsage() (model string, input, output int, ok bool) {
+	var used struct {
+		Model        string        `json:"model"`
+		InputTokens  ReportedCount `json:"input_tokens"`
+		OutputTokens ReportedCount `json:"output_tokens"`
+	}
+	if r == nil || json.Unmarshal(r.Extra["svg_usage"], &used) != nil || used.Model == "" {
+		return "", 0, 0, false
+	}
+	input, output = used.InputTokens.Int(), used.OutputTokens.Int()
+	return used.Model, input, output, input+output > 0
 }
 
 // ImageInputDetails splits an image call's input tokens into text and image.

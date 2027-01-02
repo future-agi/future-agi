@@ -5,6 +5,7 @@ from django.http import Http404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -45,6 +46,7 @@ from simulate.utils.agent_prompt_optimiser import (
     get_agent_prompt_optimiser_run_graph_data,
     get_agent_prompt_optimiser_run_steps,
 )
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.temporal.agent_prompt_optimiser.client import (
     start_agent_prompt_optimiser_workflow,
 )
@@ -155,6 +157,8 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentPromptOptimiserRunSerializer
+    # A run's organization is its test execution's run test's.
+    organization_lookup = "test_execution__run_test__organization"
 
     def get_queryset(self):
         organization = getattr(self.request, "organization", None)
@@ -222,6 +226,8 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "column_config": AGENT_PROMPT_OPTIMISER_RUN_TABLE_CONFIG,
                 }
             )
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error listing AgentPromptOptimiserRuns: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
@@ -248,6 +254,13 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
 
+    def perform_create(self, serializer):
+        starter = getattr(self.request, "user", None)
+        if getattr(starter, "is_authenticated", False):
+            serializer.save(started_by=starter)
+        else:
+            serializer.save()
+
     @swagger_auto_schema(
         responses={
             400: ApiTextErrorResponseSerializer,
@@ -256,6 +269,8 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     )
     @transaction.atomic
     def create(self, request, *args, **kwargs):
+        # Both start and rerun create a run. Refuse before validation or writes.
+        check_self_hosted_optimization()
         try:
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():

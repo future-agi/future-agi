@@ -53,6 +53,7 @@ class TestIterCallLogEntriesDelegation:
             legacy_url="https://calllogs.vapi.ai/legacy",
             timeout_seconds=30,
             verify_ssl=False,
+            raise_on_error=False,
         )
 
     def test_forwards_none_kwargs_when_not_supplied(self, vapi_service):
@@ -225,7 +226,9 @@ class TestExtractAndPersistRecordings:
                 agent_definition=SimpleNamespace(
                     observability_provider=SimpleNamespace(project_id=project_id)
                 ),
-                run_test=SimpleNamespace(organization_id="org-123"),
+                run_test=SimpleNamespace(
+                    organization_id="org-123", workspace_id="ws-123"
+                ),
             ),
         )
         recordings = {
@@ -293,6 +296,7 @@ class TestExtractAndPersistRecordings:
                 "futureagi:simulate-recording:call-123:vapi-call-123:recording",
             )
         )
+        assert first_event.properties["workspace_id"] == "ws-123"
 
     @pytest.mark.asyncio
     async def test_rehosts_when_agent_has_no_api_key(self, vapi_service):
@@ -303,7 +307,9 @@ class TestExtractAndPersistRecordings:
                     api_key=None,
                     observability_provider=None,
                 ),
-                run_test=SimpleNamespace(organization_id="org-123"),
+                run_test=SimpleNamespace(
+                    organization_id="org-123", workspace_id="ws-123"
+                ),
             ),
         )
         normalized = SimpleNamespace(
@@ -338,7 +344,9 @@ class TestExtractAndPersistRecordings:
             provider_call_data={"vapi": {"id": "vapi-call-123"}},
             test_execution=SimpleNamespace(
                 agent_definition=None,
-                run_test=SimpleNamespace(organization_id="org-123"),
+                run_test=SimpleNamespace(
+                    organization_id="org-123", workspace_id="ws-123"
+                ),
             ),
         )
         normalized = SimpleNamespace(

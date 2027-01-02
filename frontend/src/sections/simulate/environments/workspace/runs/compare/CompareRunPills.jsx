@@ -143,7 +143,7 @@ export default function CompareRunPills({
                   >
                     <Iconify
                       icon="solar:flag-linear"
-                      width={12}
+                      width={11}
                       sx={{ color: "text.tertiary" }}
                     />
                   </IconButton>
@@ -159,7 +159,7 @@ export default function CompareRunPills({
                 >
                   <Iconify
                     icon="solar:close-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.tertiary" }}
                   />
                 </IconButton>
@@ -173,7 +173,7 @@ export default function CompareRunPills({
         variant="outlined"
         disabled={full || disabled}
         onClick={(e) => setAnchor(e.currentTarget)}
-        startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+        startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
       >
         {COMPARE_COPY.addRun}
       </Button>

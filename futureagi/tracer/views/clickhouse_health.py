@@ -5,11 +5,15 @@ Exposes a JSON endpoint for monitoring ClickHouse connectivity, CDC replication
 lag, and per-query-type routing configuration.
 """
 
+import threading
+import time
+
 import structlog
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from simulate.authentication import InternalServiceAuthentication
 from tfc.utils.api_errors import build_error_envelope
 from tracer.serializers.health import (
     ClickHouseHealthErrorResponseSerializer,
@@ -18,6 +22,31 @@ from tracer.serializers.health import (
 from tracer.services.clickhouse.consistency import ConsistencyChecker
 
 logger = structlog.get_logger(__name__)
+
+# Share one public readiness probe result per worker process for this many
+# seconds so concurrent unauthenticated health checks reuse the same probe.
+_PUBLIC_RESULT_SECONDS = 5.0
+_public_probe_lock = threading.Lock()
+_public_result: dict = {}
+
+
+def _public_health_probe() -> tuple[str | None, bool]:
+    """Return (status, ok) for the public readiness view, caching per process
+    for ``_PUBLIC_RESULT_SECONDS`` under a lock."""
+    with _public_probe_lock:
+        checked_at = _public_result.get("checked_at")
+        now = time.monotonic()
+        if checked_at is None or now - checked_at >= _PUBLIC_RESULT_SECONDS:
+            try:
+                health = ConsistencyChecker().get_health_status()
+                _public_result["status"] = health.status
+                _public_result["ok"] = True
+            except Exception as e:  # noqa: BLE001 - health probe boundary
+                logger.error("clickhouse_health_check_failed", error=str(e))
+                _public_result["status"] = None
+                _public_result["ok"] = False
+            _public_result["checked_at"] = time.monotonic()
+        return _public_result["status"], bool(_public_result["ok"])
 
 
 class ClickHouseHealthView(APIView):
@@ -37,11 +66,17 @@ class ClickHouseHealthView(APIView):
       sampling does.
     - routing: per-query-type routing configuration
 
-    No authentication required (intended for infrastructure monitoring).
+    Unauthenticated readiness checks receive only the readiness status.
+    Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+    receive the full replication and routing diagnostics.
     """
 
-    authentication_classes = []
+    authentication_classes = [InternalServiceAuthentication]
     permission_classes = []
+
+    @staticmethod
+    def _is_internal_monitoring(request) -> bool:
+        return bool(getattr(request.user, "is_internal_service", False))
 
     @swagger_auto_schema(
         responses={
@@ -50,6 +85,20 @@ class ClickHouseHealthView(APIView):
         },
     )
     def get(self, request, *args, **kwargs):
+        include_diagnostics = self._is_internal_monitoring(request)
+        if not include_diagnostics:
+            health_status, ok = _public_health_probe()
+            if ok:
+                return Response({"status": health_status}, status=200)
+            return Response(
+                build_error_envelope(
+                    "Service unavailable",
+                    status_code=503,
+                    code="service_unavailable",
+                    extra={"health_status": "unhealthy"},
+                ),
+                status=503,
+            )
         try:
             checker = ConsistencyChecker()
             health = checker.get_health_status()

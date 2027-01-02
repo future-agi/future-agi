@@ -9,7 +9,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useController } from "react-hook-form";
+import { useController, useFormContext } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { refusalText } from "../evals/refusalText";
 import { ACTORS_COPY } from "./actors.constants";
@@ -57,7 +57,7 @@ function KnowChip({ tag, label, onRemove, danger }) {
         onClick={onRemove}
         sx={{ p: 0.25 }}
       >
-        <Iconify icon="solar:close-linear" width={12} />
+        <Iconify icon="solar:close-linear" width={11} />
       </IconButton>
     </Stack>
   );
@@ -72,8 +72,9 @@ KnowChip.propTypes = {
 function AddButton({ icon = "solar:add-circle-linear", children, ...rest }) {
   return (
     <Button
+      variant="outlined"
       size="small"
-      startIcon={<Iconify icon={icon} width={14} />}
+      startIcon={<Iconify icon={icon} width={13} />}
       sx={{ color: "text.secondary" }}
       {...rest}
     >
@@ -120,7 +121,7 @@ function SourceRow({ label, on, disabled, note, onClick }) {
           </Typography>
         )}
       </Box>
-      {on && <Iconify icon="solar:check-read-linear" width={16} />}
+      {on && <Iconify icon="solar:check-read-linear" width={14} />}
     </ButtonBase>
   );
 }
@@ -138,8 +139,11 @@ export default function ActorKnowledgeFields({
   form,
   sources,
   upload,
+  uploading = false,
+  uploadFailure = null,
   uploadRules,
 }) {
+  const { getValues } = useFormContext();
   const { field: filesField } = useController({ name: "files" });
   const { field: recordsField } = useController({ name: "records" });
   const files = filesField.value;
@@ -147,8 +151,9 @@ export default function ActorKnowledgeFields({
   const facts = lines(form.value("facts"));
   const [factDraft, setFactDraft] = useState(null);
   const [anchor, setAnchor] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState("");
+  const uploadError = uploadFailure
+    ? refusalText(uploadFailure, F.uploadFailed)
+    : "";
   // Evaluator-only files are listed, locked, so it's clear why an actor can't be given them.
   const evaluatorOnly = Object.entries(sources.roles ?? {})
     .filter(([, role]) => role === "evaluator_only")
@@ -173,6 +178,15 @@ export default function ActorKnowledgeFields({
     if (factDraft?.trim())
       form.put("facts", [...facts, factDraft.trim()].join("\n"));
     setFactDraft(null);
+  };
+  const addUpload = async (file) => {
+    try {
+      const path = await upload(file);
+      // Files may have been added or removed while it uploaded.
+      form.put("files", [...new Set([...getValues("files"), path])]);
+    } catch {
+      // `uploadFailure` says why.
+    }
   };
   const nothing = facts.length + files.length + records.length === 0;
   const offered =
@@ -244,7 +258,7 @@ export default function ActorKnowledgeFields({
             sx={{
               typography: "s2",
               color: "text.secondary",
-              lineHeight: "26px",
+              lineHeight: "23px",
             }}
           >
             {F.knowsNothing}
@@ -253,7 +267,7 @@ export default function ActorKnowledgeFields({
       </Stack>
       <Stack
         direction="row"
-        sx={{ flexWrap: "wrap", gap: 0.25, mt: 0.75, ml: -1 }}
+        sx={{ flexWrap: "wrap", gap: 1, mt: 0.75 }}
       >
         <AddButton onClick={() => setFactDraft("")}>{F.addFact}</AddButton>
         <AddButton
@@ -273,20 +287,10 @@ export default function ActorKnowledgeFields({
               hidden
               type="file"
               accept={uploadRules.formats.join(",")}
-              onChange={async (event) => {
+              onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
-                if (!file) return;
-                setUploading(true);
-                setUploadError("");
-                try {
-                  const path = await upload(file);
-                  form.put("files", [...new Set([...files, path])]);
-                } catch (failure) {
-                  setUploadError(refusalText(failure, F.uploadFailed));
-                } finally {
-                  setUploading(false);
-                }
+                if (file) addUpload(file);
               }}
             />
           </AddButton>
@@ -366,6 +370,8 @@ ActorKnowledgeFields.propTypes = {
   }).isRequired,
   // Resolves to the stored path; absent when the environment is locked.
   upload: PropTypes.func,
+  uploading: PropTypes.bool,
+  uploadFailure: PropTypes.object,
   uploadRules: PropTypes.shape({
     formats: PropTypes.arrayOf(PropTypes.string).isRequired,
     max_label: PropTypes.string.isRequired,

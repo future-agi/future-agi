@@ -317,7 +317,7 @@ def test_api_write_with_both_spellings_is_refused(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_global_policies_naming_one_check_twice_refuse_the_second(auth_client, user):
+def test_later_global_policy_replaces_a_check_under_its_alias(auth_client, user):
     alias, catalog = "secrets-detector", "secret-detection"
     assert BUILTIN_CONFIG_ALIASES[alias] == catalog
     organization = user.organization
@@ -330,7 +330,9 @@ def test_global_policies_naming_one_check_twice_refuse_the_second(auth_client, u
         scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
         checks=[{"name": alias, "enabled": True, "action": "block", "config": {}}],
     )
-    with patch("agentcc.views.guardrail_policy.push_org_config") as push:
+    with patch(
+        "agentcc.views.guardrail_policy.push_org_config", return_value=True
+    ) as push:
         response = auth_client.post(
             "/agentcc/guardrail-policies/",
             {
@@ -343,13 +345,15 @@ def test_global_policies_naming_one_check_twice_refuse_the_second(auth_client, u
             },
             format="json",
         )
-    assert response.status_code == 400, response.json()
-    assert alias in str(response.json())
-    assert catalog in str(response.json())
-    push.assert_not_called()
-    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+    assert response.status_code == 200, response.json()
+    push.assert_called_once()
+    second = AgentccGuardrailPolicy.no_workspace_objects.get(
         organization=organization, name="second-global"
-    ).exists()
+    )
+    checks = _active(organization).guardrails["checks"]
+    assert [(c["name"], c["action"], c["_policy"]) for c in checks] == [
+        (catalog, "warn", str(second.id))
+    ]
     versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
     assert [c.version for c in versions] == [config.version]
 
@@ -579,6 +583,10 @@ def test_runtime_actions_follow_the_gateways_action_parsing():
             "e": {"action": "Block"},
             "f": {"action": ["block"]},
             "g": {},
+            "h": {"action": "Redact"},
+            # Redact runs only on a check that can rewrite the request.
+            "i": {"action": "redact"},
+            "secret-detection": {"action": "redact"},
         }
     }
     assert runtime_check_actions(guardrails) == {
@@ -589,6 +597,9 @@ def test_runtime_actions_follow_the_gateways_action_parsing():
         "e": "log",
         "f": "log",
         "g": "log",
+        "h": "log",
+        "i": "log",
+        "secret-detection": "redact",
     }
     assert gateway_check_action(None) == "log"
 

@@ -125,7 +125,7 @@ def _state(step: WorkerStep) -> RouteCellState:
 
 def _input(step: WorkerStep) -> str | None:
     """A tool call's input exactly as recorded, as a digest that ignores key order and keeps types (50 is not "50");
-    a call with no input digests as no input. Null on a hand-off, or when the record did not keep the input."""
+    a call with no input digests as no input. Null on a hand-off or when the record did not keep the input."""
     call: Mapping[str, Any] = step.get("call") or {}
     if step["kind"] == "handoff" or call.get("input_omitted"):
         return None

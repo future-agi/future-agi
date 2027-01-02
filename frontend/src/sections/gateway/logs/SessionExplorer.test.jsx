@@ -19,13 +19,33 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("./hooks/useSessions", () => ({
   default: mockUseSessions,
 }));
+// SessionExplorer reads the gateway's config for the request-logging banner.
+vi.mock("../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "gw-1" }),
+}));
+vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
+}));
 
 describe("SessionExplorer", () => {
   it.each([
     ["priced", "0.5", { cost_source: "catalog" }, "$0.50", null],
     ["free", 0, { cost_source: "org_custom" }, "$0.00", null],
     ["unpriced", 0, { cost_source: "unpriced" }, "—", "No price found"],
-    ["empty unpriced", null, { cost_source: "unpriced" }, "—", "No price found"],
+    [
+      "empty unpriced",
+      null,
+      { cost_source: "unpriced" },
+      "—",
+      "No price found",
+    ],
+    [
+      "waiting",
+      "0.000000",
+      { cost_source: "unpriced", cost_pending: true },
+      "—",
+      "Cost not known yet",
+    ],
     ["unknown source", 0, {}, "—", "No charge computed"],
   ])(
     "matches the drawer for a %s request",

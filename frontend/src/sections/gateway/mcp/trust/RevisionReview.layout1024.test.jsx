@@ -21,7 +21,7 @@ describe("Tool revisions tab spacing", () => {
       <RevisionReview gatewayId="gw-1" organizationId="org-a" canEdit />,
     );
     expect(
-      screen.getByRole("heading", { name: "Tool revisions" }),
+      screen.getByText(/Review changes to your servers/),
     ).toBeInTheDocument();
     expect(container.firstElementChild).not.toHaveStyle({
       paddingTop: "24px",

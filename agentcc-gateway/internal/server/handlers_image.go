@@ -9,6 +9,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
@@ -17,6 +18,11 @@ import (
 func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	defer h.releaseAccountPoolReservation(rc)
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -25,7 +31,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
-		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
+		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
@@ -70,7 +76,13 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
 
 	// Resolve per-org config.
-	h.peekKeyOrgID(rc)
+	if !middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
+		h.peekKeyOrgID(rc)
+	}
+	if apiErr := h.admitBundleNonChatEndpoint(r, rc, "image"); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
@@ -82,39 +94,37 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
-	// Resolve provider.
-	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
+	if h.idempotencyBegin(w, r, rc, body) {
+		return
+	}
+
+	// Resolve provider (BYOK-first, then managed fallback when eligible).
+	provider, upstreamModel, err := h.resolveNonChatProvider(ctx, rc, orgID, orgCfg, req.Model, true)
 	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-				provider = orgP
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				req.Model = upstream
-				err = nil
-			}
-		}
-		if err != nil {
-			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+		return
+	}
+	req.Model = upstreamModel
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.admitRoute(rc, orgCfg, req.Model, provider); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if rc.Metadata["billing_mode"] == billingManaged {
+		if v := h.checkManagedModalityEligibility(rc, orgCfg, rc.Provider, req.Model, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 			return
 		}
-	} else {
-		req.Model = upstreamModel
-		if shouldApplyOrgProviderOverride(rc) {
-			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-		}
 	}
-	if apiErr := h.routedModelACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	if apiErr := h.keyProviderACL(rc); apiErr != nil {
-		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
-		return
-	}
-	// The model shutdown calendar: this handler runs no eligibility,
-	// so a model the serving host shut down is refused here, before any
-	// upstream call.
+	// The model shutdown calendar: refuse shut-down models before any upstream call.
 	if apiErr := h.shutDownModel(orgCfg, rc.Provider, req.Model); apiErr != nil {
 		models.WriteError(w, apiErr)
 		return
@@ -127,7 +137,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support image generation", rc.Provider),
+			Message: fmt.Sprintf("Provider %q does not support image generation", publicProviderLabel(rc, rc.Provider)),
 		})
 		return
 	}
@@ -135,17 +145,49 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
+	if refusal := h.keepOptions(ctx, r, body, provider, models.PictureCall, &req.Options, &req.LeftOut); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
+
+	var left []string // of what the caller asked for
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := ip.CreateImage(ctx, rc.ImageRequest)
+		asked := rc.ImageRequest
+		attemptCtx, finish := h.beginAttempt(ctx, rc, models.AttemptPrimary, "", rc.Provider, asked.Model, credentialType(rc), provider)
+		var traced dispatchTrace
+		resp, notSent, err := sendWithOptions(rc, provider, models.PictureCall, asked.Options.Names(), asked.LeftOut, func(names []string) (*models.ImageResponse, error) {
+			sent := *asked
+			sent.Options = asked.Options.Only(names)
+			return ip.CreateImage(traced.trace(attemptCtx), &sent)
+		})
+		if err == nil && resp == nil {
+			err = models.ErrInternal("no response from provider")
+		}
 		if err != nil {
+			unanswered := credentialType(rc) == models.CredentialManaged && traced.isNonChatUnanswered(attemptCtx, err)
+			finish(nil, nil, err)
+			if unanswered {
+				markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+			}
 			return err
 		}
-		rc.ImageResponse = resp
+		finish(resp, nil, nil)
+		recordServedBy(rc, provider)
+		rc.ImageResponse, left = resp, notSent
 		// The model sent, which a route may have put in place of the
 		// requested one: x-agentcc-model-used, the request log and the
 		// cost plugin's price (implicitAttempt) all read it.
 		rc.ResolvedModel = rc.ImageRequest.Model
+		if credentialType(rc) == models.CredentialManaged {
+			card := rc.Billing.ReservePrice
+			if card != nil && !card.ExplicitFree && card.Image == 0 && card.Request == 0 && !resp.HasReportedCost() {
+				if resp.Usage == nil || (resp.Usage.InputTokens == 0 && resp.Usage.OutputTokens == 0) {
+					markDispatchedWithoutUsage(rc, latestAttemptID(rc))
+					rc.SetMetadata(usageUnreadableMetadataKey, creditsplugin.UsageDispatchedWithoutUsage)
+				}
+			}
+		}
 		return nil
 	}
 
@@ -159,8 +201,16 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	events := rc.ImageRequest.Stream && len(rc.ImageResponse.Data) > 0
+	if rc.ImageRequest.Stream && !events {
+		nameLeftOut(rc, append(left, "stream")) // there is no picture to tell of
+	}
 	h.setAgentccHeaders(w, rc)
+	if events {
+		writeMediaEvents(w, imageEvents(rc.ImageResponse))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.ImageResponse)
+	writeAnswer(ctx, w, rc.ImageResponse)
 }

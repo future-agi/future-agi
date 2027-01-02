@@ -54,10 +54,12 @@ describe("react-quill removal", () => {
   });
 
   // The wrapper used to load the snow theme CSS app-wide as a side effect;
-  // main.jsx now loads it from quill 2 for every snow-themed editor.
-  it("loads the quill 2 snow theme CSS globally from main.jsx", () => {
+  // dashboard layout and the Quill export helper now load it from quill 2 so
+  // every snow-themed editor receives it without loading it on auth routes.
+  it("loads the quill 2 snow theme CSS from dashboard layout and quill export helper", () => {
     const SNOW_IMPORT = /^import\s+["']quill\/dist\/quill\.snow\.css["'];?\s*$/m;
-    expect(read("src/main.jsx")).toMatch(SNOW_IMPORT);
+    expect(read("src/layouts/dashboard/index.jsx")).toMatch(SNOW_IMPORT);
+    expect(read("src/utils/quillHtmlExport.js")).toMatch(SNOW_IMPORT);
     expect('// import "quill/dist/quill.snow.css";').not.toMatch(SNOW_IMPORT);
   });
 

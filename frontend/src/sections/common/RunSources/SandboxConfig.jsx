@@ -177,8 +177,8 @@ export default function SandboxConfig({
     <Stack spacing={0.75} data-testid="sandbox-config">
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:cube-outline"
-          width={16}
+          icon="solar:box-linear"
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography typography="s1" fontWeight="fontWeightSemiBold">

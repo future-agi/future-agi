@@ -60,6 +60,54 @@ it("restores annotation metrics when the same grid grows from 390px to 1440px", 
   await waitFor(() => expect(api.getColumn("quality").isVisible()).toBe(true));
 });
 
+it("shows the score a list is narrowed to beside the output", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const ref = React.createRef();
+  const setColumns = vi.fn();
+  const metric = { groupBy: "Annotation Metrics", isVisible: true };
+  const props = {
+    columns: [
+      { id: "input", name: "Input", isVisible: true },
+      { id: "output", name: "Output", isVisible: true },
+      { id: "status", name: "Status", isVisible: true },
+      { id: "tone", name: "Tone", ...metric },
+      { id: "helpful", name: "Helpful", ...metric },
+    ],
+    setColumns,
+    filters: [],
+    setLoading: vi.fn(),
+    enabled: false,
+    hideDetailDrawer: true,
+  };
+  const score = {
+    column_id: "helpful",
+    filter_config: { filter_type: "score", filter_value: {} },
+  };
+  const { rerender } = render(
+    <TraceGrid ref={ref} {...props} extraFilters={[score]} />,
+  );
+  const shown = () =>
+    ref.current?.api
+      ?.getAllDisplayedColumns()
+      .map((column) => column.getColId())
+      .slice(-5);
+  await waitFor(() =>
+    expect(shown()).toEqual(["input", "output", "helpful", "status", "tone"]),
+  );
+  // Without it the list has its own order again, and none was saved.
+  rerender(<TraceGrid ref={ref} {...props} extraFilters={[]} />);
+  await waitFor(() =>
+    expect(shown()).toEqual(["input", "output", "status", "tone", "helpful"]),
+  );
+  expect(setColumns).not.toHaveBeenCalled();
+});
+
 it.each([390, 1440])(
   "shows the configured trace columns for a %ipx viewport",
   async (width) => {
@@ -103,7 +151,7 @@ it.each([390, 1440])(
       expect(visible).toEqual(
         width === 390
           ? ["trace_name", "status", "latency"]
-          : ["trace_name", "input", "output", "status", "latency"],
+          : ["bookmark", "trace_name", "input", "output", "status", "latency"],
       );
     });
     expect(setColumns).not.toHaveBeenCalled();

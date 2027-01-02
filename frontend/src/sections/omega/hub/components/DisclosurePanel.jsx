@@ -48,7 +48,7 @@ export default function DisclosurePanel({
             color: confirmedColor,
             typography: "s3",
             fontWeight: 600,
-            lineHeight: "18px",
+            lineHeight: "16px",
             whiteSpace: "nowrap",
             flexShrink: 0,
           }}

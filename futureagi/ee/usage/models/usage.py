@@ -52,7 +52,8 @@ class BillingMethodChoices(models.TextChoices):
     INVOICE_30 = "invoice_30", "Invoice Net-30"
     INVOICE_60 = "invoice_60", "Invoice Net-60"
     WIRE = "wire", "Wire Transfer"
-    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Direct Bank Transfer (Mercury)"
+    BANK_TRANSFER = "bank_transfer", "Bank Transfer"
+    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Bank Transfer (Legacy)"
     AWS_MARKETPLACE = "aws_marketplace", "AWS Marketplace"
     GCP_MARKETPLACE = "gcp_marketplace", "GCP Marketplace"
 
@@ -226,7 +227,7 @@ class OrganizationSubscription(BaseModel):
         max_length=32,
         choices=BillingMethodChoices.choices,
         default=BillingMethodChoices.CARD,
-        help_text="How this organization pays (card, invoice, wire, Mercury bank transfer, marketplace).",
+        help_text="How this organization pays (card, invoice, wire, bank transfer, marketplace).",
     )
     billing_interval = models.CharField(
         max_length=20,
@@ -809,6 +810,11 @@ class PlanEntitlement(BaseModel):
             models.UniqueConstraint(
                 fields=["feature", "plan", "organization"],
                 name="uq_entitlement_feature_plan_org",
+            ),
+            models.UniqueConstraint(
+                fields=["feature", "plan"],
+                condition=models.Q(organization__isnull=True, deleted=False),
+                name="uq_entitlement_feature_plan_default_null_org",
             ),
         ]
         indexes = [

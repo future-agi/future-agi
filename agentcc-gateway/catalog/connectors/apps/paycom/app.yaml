@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "paycom"
-version: "1.0.0"
+version: "1.0.1"
 name: "Paycom"
 description: "Single-database HCM and Beti employee-driven payroll and time management MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.paycom.com/developers"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.paycom.com/developers"

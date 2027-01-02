@@ -11,7 +11,7 @@ import signal
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from tfc.temporal.common.activity_thread import OwnThreadActivityInterceptor
 from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
@@ -86,6 +86,59 @@ def _workflow_cache_kwargs(queue_name: str) -> dict[str, int]:
     if queue_name == "exact_aggregation":
         return {"max_cached_workflows": 0}
     return {}
+
+
+_TRANSIENT_CONNECT_ERROR_TOKENS = (
+    "failed client connect",
+    "transport error",
+    "connection refused",
+    "connection reset",
+    "timed out",
+    "timeout",
+    "unavailable",
+    "dns",
+)
+
+
+def _is_transient_connect_error(exc: RuntimeError) -> bool:
+    message = str(exc).lower()
+    return any(token in message for token in _TRANSIENT_CONNECT_ERROR_TOKENS)
+
+
+async def _connect_temporal_client(
+    temporal_host,
+    *,
+    namespace,
+    interceptors,
+    runtime,
+    shutdown_event,
+    log,
+    retry_seconds=5,
+):
+    """Connect to Temporal, retrying transient startup errors until ready or stopped."""
+    from temporalio.client import Client
+
+    while not shutdown_event.is_set():
+        try:
+            return await Client.connect(
+                temporal_host,
+                namespace=namespace,
+                interceptors=interceptors,
+                runtime=runtime,
+            )
+        except RuntimeError as exc:
+            if not _is_transient_connect_error(exc):
+                raise
+            log.warning(
+                "temporal_connect_unavailable",
+                host=temporal_host,
+                error=str(exc),
+            )
+        try:
+            await asyncio.wait_for(shutdown_event.wait(), timeout=retry_seconds)
+        except TimeoutError:
+            pass
+    return None
 
 
 async def _wait_for_namespace(client, shutdown_event, log, *, retry_seconds=5):
@@ -172,6 +225,20 @@ def _flush_product_analytics(log) -> None:
         log.warning("product_analytics_flush_timed_out", timeout_seconds=timeout)
     elif errors:
         log.warning("product_analytics_flush_failed", error=str(errors[0]))
+
+
+def _send_unsent_usage(log) -> None:
+    """Send the usage that waits for Redis, or report it as lost: ``os._exit``
+    skips the exit handler that does it elsewhere. Waits a few seconds at most
+    and never raises."""
+    try:
+        from ee.usage.services.emitter import close_unsent_usage
+
+        close_unsent_usage()
+    except ImportError:
+        pass  # a build without billing
+    except Exception as e:  # noqa: BLE001 - metering must never block exit
+        log.warning("unsent_usage_close_failed", error=str(e))
 
 
 def disable_litellm_logging_worker() -> None:
@@ -300,7 +367,6 @@ class Command(BaseCommand):
 
         # Lazy imports to avoid loading temporalio at Django startup
         from django.db import close_old_connections
-        from temporalio.client import Client
         from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
         from tfc.logging.temporal import configure_temporal_logging, get_logger
@@ -370,6 +436,13 @@ class Command(BaseCommand):
             # Map Celery-style queue names to Temporal queue names
             if task_queue in TASK_QUEUES:
                 task_queue = TASK_QUEUES[task_queue]
+            # backfill is dedicated-only: sync activities need activity_executor
+            # and a single process-wide Vapi rate-limit slot.
+            if task_queue == "backfill":
+                raise CommandError(
+                    "backfill queue is not supported by start_temporal_worker; "
+                    "use start_vapi_backfill_worker / start_backfill_worker"
+                )
             queues_to_poll = [task_queue]
             workflows, activities = get_workflows_and_activities_for_queue(task_queue)
 
@@ -415,13 +488,23 @@ class Command(BaseCommand):
 
         def signal_handler(signum, frame):
             log.info("signal_received", signal=signum, action="graceful_shutdown")
-            runner.get_loop().call_soon_threadsafe(shutdown_event.set)
+            try:
+                loop = runner.get_loop()
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(shutdown_event.set)
+            except RuntimeError:
+                pass
 
         signal.signal(signal.SIGTERM, signal_handler)
         signal.signal(signal.SIGINT, signal_handler)
 
         async def run_worker():
             """Run the Temporal worker(s) with graceful shutdown support."""
+            from tfc.temporal.common.lookup_threads import give_lookups_own_threads
+
+            # Before anything connects by name, with activity pools on or off.
+            give_lookups_own_threads(asyncio.get_running_loop())
+
             from datetime import timedelta
 
             from temporalio.worker import ResourceBasedSlotConfig, WorkerTuner
@@ -433,12 +516,16 @@ class Command(BaseCommand):
             interceptors = get_interceptors_for_client()
             runtime = build_temporal_runtime(metrics_bind_address)
 
-            client = await Client.connect(
+            client = await _connect_temporal_client(
                 temporal_host,
                 namespace=namespace,
                 interceptors=interceptors,
                 runtime=runtime,
+                shutdown_event=shutdown_event,
+                log=log,
             )
+            if client is None:
+                return
 
             if not await _wait_for_namespace(client, shutdown_event, log):
                 return
@@ -473,14 +560,13 @@ class Command(BaseCommand):
                         client.get_workflow_handle(PHONE_NUMBER_DISPATCHER_WORKFLOW_ID)
                     )
 
-                    (
-                        call_dispatcher_result,
-                        phone_number_dispatcher_result,
-                    ) = await asyncio.gather(
+                    reload_results = await asyncio.gather(
                         call_dispatcher_workflow_handle.signal("reload"),
                         phone_number_dispatcher_workflow_handle.signal("reload"),
                         return_exceptions=True,
                     )
+                    call_dispatcher_result: object = reload_results[0]
+                    phone_number_dispatcher_result: object = reload_results[1]
 
                     if isinstance(call_dispatcher_result, Exception):
                         log.warning(
@@ -570,6 +656,14 @@ class Command(BaseCommand):
                 workers.append(Worker(**worker_kwargs))
                 log.info("worker_created", queue=queue_name)
 
+            # Freeze long-lived Django/activity-registry objects out of cyclic GC
+            # so worker generation-2 collections do not stall the GIL.
+            import gc as _gc
+
+            if hasattr(_gc, "freeze"):
+                _gc.collect()
+                _gc.freeze()
+
             log.info(
                 "starting_workers",
                 worker_count=len(workers),
@@ -610,10 +704,12 @@ class Command(BaseCommand):
             log.info("shutdown_threads", active_threads=active_threads)
 
             # os._exit skips atexit handlers, including the PostHog client's,
-            # so send its queued product events first (time-bounded). Nothing
-            # raised while flushing (for example a second SIGTERM reaching the
-            # handler on the closed runner) may skip the forced exit below.
+            # so send the waiting usage and its queued product events first
+            # (time-bounded). Nothing raised while flushing (for example a second
+            # SIGTERM reaching the handler on the closed runner) may skip the
+            # forced exit below.
             try:
+                _send_unsent_usage(log)
                 _flush_product_analytics(log)
             finally:
                 # Force exit to avoid hanging on any remaining threads

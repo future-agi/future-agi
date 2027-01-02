@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "splunk-oncall"
-version: "1.0.0"
+version: "1.0.1"
 name: "Splunk On-Call"
 description: "Orchestrate Splunk On-Call incidents, escalation policies, on-call rotations, and routing."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://portal.victorops.com/public/api-docs.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://portal.victorops.com/public/api-docs.html"

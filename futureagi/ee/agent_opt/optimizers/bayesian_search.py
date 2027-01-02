@@ -1,23 +1,36 @@
-import optuna
+from __future__ import annotations
+
+import json
 import logging
 import random
-import json
 import re
 import time
-from typing import List, Dict, Any, Optional, Callable
-from ..base.base_optimizer import BaseOptimizer
-from ..types import (
-    OptimizationResult,
-    IterationHistory,
-    EvaluationResult,
-    average_score,
-)
-from ..datamappers import BasicDataMapper
-from ..generators.litellm_generator import LiteLLMGenerator
-from ..base.evaluator import Evaluator
+from typing import Any, Callable, Dict, List, Optional  # noqa: UP035
+
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.named_field_template import render_named_fields
+from tfc.utils.optimiser_errors import missing_prompt_opt_error
+
+from ..base.base_optimizer import BaseOptimizer
+from ..base.evaluator import Evaluator
+from ..datamappers import BasicDataMapper
+from ..generators.litellm_generator import LiteLLMGenerator
+from ..types import (
+    EvaluationResult,
+    IterationHistory,
+    OptimizationResult,
+    average_score,
+)
 from .stepper import BayesianStepper
+
+# Optional: importing this package must work without the `prompt-opt` extra.
+try:
+    import optuna as _optuna
+except ImportError:
+    optuna: Any = None
+else:
+    optuna = _optuna
 
 # Type for the per-trial callback
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -94,6 +107,12 @@ class BayesianSearchOptimizer(BaseOptimizer):
     best prompt by intelligently selecting few-shot examples.
     """
 
+    @staticmethod
+    def ensure_dependencies() -> None:
+        """Raise an ImportError naming `optuna` when it is not installed."""
+        if optuna is None:
+            raise missing_prompt_opt_error("optuna")
+
     def __init__(
         self,
         # Few-shot search space
@@ -140,6 +159,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
         storage: Optional[str] = None,
         study_name: Optional[str] = None,
     ):
+        self.ensure_dependencies()
         # Search space
         self.min_examples = min_examples
         self.max_examples = max_examples
@@ -578,7 +598,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
         if template and not force_raw:
             try:
                 # Use processed_example for substituted values
-                return template.format(**processed_example)
+                return render_named_fields(template, processed_example)
             except Exception:
                 pass
 

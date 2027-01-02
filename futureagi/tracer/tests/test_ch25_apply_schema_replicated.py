@@ -349,8 +349,8 @@ class TestGoldenOutputForShippedFiles:
                 "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/tracer_eval_logger_v2', '{replica}', _version, is_deleted)",
             ),
             (
-                "trajectory_items",
-                "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/trajectory_items', '{replica}', persisted_at)",
+                "saved_tags",
+                "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/saved_tags', '{replica}', version, is_deleted)",
             ),
         ],
     )

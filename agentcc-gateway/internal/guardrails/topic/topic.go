@@ -81,6 +81,12 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *TopicGuardrail) Name() string            { return "topic-restriction" }
 func (g *TopicGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *TopicGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *TopicGuardrail) ComputesOnly() bool { return true }
+
 // ChecksRequestTextOnly marks that Check reads only request messages.
 func (g *TopicGuardrail) ChecksRequestTextOnly() {}
 
@@ -172,6 +178,9 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 		// Each message's text and its tool calls' arguments
 		// (guardrails.MessageText).
 		for i := range input.Request.Messages {
+			if input.Request.Messages[i].Option {
+				continue // beside what the caller asks for
+			}
 			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}

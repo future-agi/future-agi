@@ -56,7 +56,7 @@ const SimulationScenarioEmptyScreen = ({ underHeader = false }) => {
               variant="contained"
               color="primary"
               size="small"
-              startIcon={<Iconify width={20} icon="solar:add-linear" />}
+              startIcon={<Iconify width={18} icon="solar:add-linear" />}
               disabled={
                 !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
               }
@@ -79,8 +79,8 @@ const SimulationScenarioEmptyScreen = ({ underHeader = false }) => {
               underline="hover"
               onClick={() => setVideoOpen(true)}
               sx={{
-                fontSize: 13,
-                lineHeight: "20px",
+                fontSize: 12,
+                lineHeight: "18px",
                 color: "text.secondary",
                 display: "inline-flex",
                 alignItems: "center",
@@ -88,7 +88,7 @@ const SimulationScenarioEmptyScreen = ({ underHeader = false }) => {
               }}
             >
               Watch how it works
-              <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              <Iconify icon="solar:arrow-right-up-linear" width={13} />
             </Link>
           </>
         }

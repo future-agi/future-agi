@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from functools import partial
 from math import ceil
 from time import monotonic
 from typing import Any, Protocol
@@ -505,6 +506,7 @@ def read_bounded_filter_page(
     exact_population_time_discovery: bool = False,
     carry_continuation_slice_width: bool = False,
     carried_slice_width_cap: timedelta | None = None,
+    widen_to_request_window: bool = False,
     root_time_discovery: bool = False,
     read_settings: dict[str, Any] | None = None,
     classify_read_settings: dict[str, Any] | None = None,
@@ -514,6 +516,7 @@ def read_bounded_filter_page(
     graph_key_witness_probe: bool = False,
     workflow_exact: bool = False,
     query_timeout_ms: int | None = None,
+    hydration_deadline_ms: int | None = None,
 ) -> BoundedFilterPage:
     """Return one exact numbered page or an explicit sanitized degradation.
 
@@ -544,10 +547,19 @@ def read_bounded_filter_page(
     across empty cursor responses. Without it, each HTTP continuation starts
     again at the builder's initial slice width, so a sparse year-long filter
     can require thousands of otherwise successful transport pages.
+    ``hydration_deadline_ms`` is what is left of the whole request. A page
+    whose rows are found and classified is only short of their content, so the
+    last small read may still start after ``deadline_ms`` has passed.
     ``carried_slice_width_cap`` bounds that carried width for a builder that
     declares no seed width policy. A policy already clamps the carried hint;
     without one, a carried slice could otherwise replay up to the maximum
     slice as the first, unmeasured statement of the next response.
+    ``widen_to_request_window`` lets slices go on doubling up to the request
+    window instead of stopping at two days. A caller that has to exhaust its
+    window needs it: a selection without a time range covers all history, and
+    the empty decades before a project's first row are then crossed in some
+    twenty statements rather than ten thousand. Only an exhausted slice widens
+    the next one, and a row-budgeted lane still proves each wide slice first.
     ``root_time_discovery`` opts exact trace cursors into up to three optional
     raw-root max-time probes, each over at most 24 remaining hours, sharing the
     original one-second optional wall budget. Completed absence skips only
@@ -1178,7 +1190,11 @@ def read_bounded_filter_page(
         and not runtime_cohort
     ):
         raise ValueError("unsafe cursor seeds require an ordered seed builder")
-    if request_start >= request_end:
+    # A resolved empty membership set needs no time slices or continuation.
+    if (
+        request_start >= request_end
+        or getattr(builder, "bounded_filter_scope_empty", False) is True
+    ):
         return BoundedFilterPage(
             rows=[],
             has_more=False,
@@ -1569,6 +1585,13 @@ def read_bounded_filter_page(
         seed_width_policy, FilterSeedWidthPolicy
     ):
         raise ValueError("filter seed width policy must be a FilterSeedWidthPolicy")
+    slice_width_ceiling = _MAX_SLICE
+    # A numbered page without a row budget schedules its whole window by itself.
+    if widen_to_request_window and (
+        bounded_continuation or seed_width_policy is not None
+    ):
+        slice_width_ceiling = max(_MAX_SLICE, request_width)
+        max_slice_width = slice_width_ceiling
     # A width above the policy's unprobed cap is a width no measurement in this
     # read justifies: reactive doubling sizes the next slice from the PREVIOUS
     # one's rows and is blind to what the next slice contains. A lane that
@@ -2089,7 +2112,7 @@ def read_bounded_filter_page(
         seed_page_builder = ordered_seed_builder
         optional_candidate_seed = False
         slice_width = _INITIAL_SLICE
-        max_slice_width = _MAX_SLICE
+        max_slice_width = slice_width_ceiling
         # A deep signed keyset already consumed the newer prefix, including
         # same-time IDs above its tie-breaker. Retain that exact key and include
         # its timestamp in the first small half-open fallback slice. Failure
@@ -2138,6 +2161,8 @@ def read_bounded_filter_page(
             if use_reserved_query_budget or not hydration_reserve_is_active
             else classification_deadline
         )
+        if kind == "hydrate" and hydration_deadline_ms is not None:
+            active_deadline = max(deadline, started + hydration_deadline_ms / 1000)
         # THE FIRST-CHECKPOINT RESERVE, and the reason an unfinished hop is
         # never a stopped one. Buffering a candidate instead of classifying it
         # on the spot is a promise to spend one classifier before the request
@@ -2962,7 +2987,10 @@ def read_bounded_filter_page(
                         > max_query_count - reserved_hydration_queries
                     ):
                         raise _BudgetExceeded("query_budget_exceeded")
-                    if monotonic() > classification_deadline:
+                    if (
+                        hydration_deadline_ms is None
+                        and monotonic() > classification_deadline
+                    ):
                         raise _BudgetExceeded("deadline_exceeded")
 
             if bounded_continuation and stop_on_ordered_prefix and identity_batch:
@@ -3399,10 +3427,25 @@ def read_bounded_filter_page(
         # start with ordered roots. After exhaustion or saturation, canonical
         # root batches plus global finite classification provide the exact
         # result-order proof without materialising a tenant-wide trace-id Set.
+        root_seed_builder: Callable[..., tuple[str, dict[str, Any]]] = (
+            builder.build_filter_seed_page
+        )
+        held_identities_capability = getattr(
+            builder, "filter_seed_can_skip_held_identities", None
+        )
+        if (
+            not bounded_continuation
+            and cursor_key is None
+            and before_start_time is None
+            and callable(held_identities_capability)
+            and held_identities_capability()
+        ):
+            # A read that starts at the top and publishes no checkpoint holds
+            # every identity it seeded until it ends. Seeding one of them again
+            # at an older row of the same slice only spends statements.
+            root_seed_builder = partial(root_seed_builder, newer_seeds_are_held=True)
         seed_page_builder = (
-            candidate_seed_builder
-            if candidate_seed_can_run
-            else builder.build_filter_seed_page
+            candidate_seed_builder if candidate_seed_can_run else root_seed_builder
         )
         if not use_seed_loop:
             pass
@@ -4187,6 +4230,10 @@ def read_bounded_filter_page(
             if (
                 population_resume_below is not None
                 and slice_end <= population_resume_below
+                # A proof covers a day and puts the next slice back to an hour.
+                # While slices may still double up to the window they cross
+                # thin history in fewer statements than one proof per hit.
+                and not (widen_to_request_window and slice_width > active_width)
             ):
                 # This whole hit hour has crossed seed + classification, with
                 # no unfinished keyset or pending identities. Older gaps are
@@ -4407,7 +4454,9 @@ def read_bounded_filter_page(
                 active_start=request_start,
                 active_end=request_end,
                 result_limit=page_size,
-                timeout_cap_ms=reserved_hydration_ms,
+                timeout_cap_ms=(
+                    reserved_hydration_ms if hydration_deadline_ms is None else None
+                ),
                 use_reserved_query_budget=True,
             )
             expected_by_id = {row_identity(row): row for row in page_rows}

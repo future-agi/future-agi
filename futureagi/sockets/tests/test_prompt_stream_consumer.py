@@ -20,6 +20,7 @@ pytest env without depending on the pytest-asyncio plugin registration.
 """
 
 import asyncio
+from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -27,6 +28,7 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
+from sockets.org_scope import organization_2fa_allowed
 from sockets.prompt_stream_consumer import (
     TEMPLATE_NOT_FOUND_MESSAGE,
     WS_CLOSE_CODE_NOT_FOUND,
@@ -35,8 +37,11 @@ from sockets.prompt_stream_consumer import (
     PromptStreamConsumer,
 )
 from tfc.capabilities.service import CapabilityDecision
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
 from tfc.ee_gating import EEFeature, FeatureUnavailable
-from tfc.licensing.types import DenialReason
+from tfc.licensing.types import DenialReason, DeploymentLocation
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +49,10 @@ def bypass_database_connection_management(monkeypatch):
     """The Workspace ORM calls are mocked; no real DB connection is needed."""
     monkeypatch.setattr(
         "sockets.workspace_access.database_sync_to_async", sync_to_async
+    )
+    monkeypatch.setattr(
+        "sockets.workspace_access.check_socket_org_2fa",
+        sync_to_async(organization_2fa_allowed),
     )
     monkeypatch.setattr(
         "sockets.prompt_stream_consumer.database_sync_to_async", sync_to_async
@@ -388,63 +397,77 @@ def test_member_can_run_a_template(monkeypatch):
 _PROMPT_TOOLS = [
     pytest.param(
         "improve_prompt_async",
-        "execute_improve_prompt_async",
-        {"original_prompt": "Say hi", "improvement_suggestions": "Be brief"},
-        {"improve_id": "improve_1"},
+        "handle_improve_prompt",
+        {"existing_prompt": "Say hi", "improvement_requirements": "Be brief"},
+        "improve_id",
         id="improve_prompt",
     ),
     pytest.param(
         "generate_prompt_async",
-        "execute_generate_prompt_async",
-        {"description": "A greeter"},
-        {"generation_id": "generate_1"},
+        "handle_generate_prompt",
+        {"statement": "A greeter"},
+        "generation_id",
         id="generate_prompt",
     ),
 ]
 
 
+async def _await_direct_jobs(consumer):
+    tasks = [job.task for job in consumer._direct_jobs.values() if job.task is not None]
+    if tasks:
+        await asyncio.gather(*tasks)
+
+
 @pytest.mark.parametrize(
-    ("runner_name", "method_name", "payload", "correlation"), _PROMPT_TOOLS
+    ("runner_name", "method_name", "payload", "id_key"), _PROMPT_TOOLS
 )
 def test_viewer_cannot_improve_or_generate_a_prompt(
-    monkeypatch, runner_name, method_name, payload, correlation
+    monkeypatch, runner_name, method_name, payload, id_key
 ):
     consumer = _make_write_check_consumer(monkeypatch, can_write=False)
+    consumer.user.id = "user-1"
     runner = AsyncMock()
     monkeypatch.setattr(f"sockets.prompt_stream_consumer.{runner_name}", runner)
-    (run_id,) = correlation.values()
 
-    asyncio.run(getattr(consumer, method_name)(payload, run_id))
+    asyncio.run(getattr(consumer, method_name)(payload))
 
     runner.assert_not_awaited()
+    assert not consumer._direct_jobs
     consumer.close.assert_awaited_once_with(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-    assert _error_frames(consumer) == [
-        {
-            "type": "error",
-            "message": WORKSPACE_WRITE_DENIED,
-            "session_uuid": "sess-1",
-            **correlation,
-        }
-    ]
+    errors = _error_frames(consumer)
+    assert len(errors) == 1
+    assert errors[0]["type"] == "error"
+    assert errors[0]["message"] == WORKSPACE_WRITE_DENIED
+    assert errors[0]["session_uuid"] == "sess-1"
+    assert errors[0][id_key]
 
 
 @pytest.mark.parametrize(
-    ("runner_name", "method_name", "payload", "correlation"), _PROMPT_TOOLS
+    ("runner_name", "method_name", "payload", "id_key"), _PROMPT_TOOLS
 )
 def test_member_can_improve_or_generate_a_prompt(
-    monkeypatch, runner_name, method_name, payload, correlation
-):
+    monkeypatch: pytest.MonkeyPatch,
+    runner_name: str,
+    method_name: str,
+    payload: dict[str, str],
+    id_key: str,
+    optimization_license: Callable[[bool], None],
+) -> None:
+    optimization_license(False)
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
+    consumer._renew_workspace = AsyncMock(return_value=True)
     runner = AsyncMock()
     monkeypatch.setattr(f"sockets.prompt_stream_consumer.{runner_name}", runner)
-    monkeypatch.setattr(
-        "sockets.prompt_stream_consumer.check_ee_feature", lambda *_, **__: None
-    )
-    (run_id,) = correlation.values()
 
-    asyncio.run(getattr(consumer, method_name)(payload, run_id))
+    async def scenario() -> None:
+        await getattr(consumer, method_name)(payload)
+        await _await_direct_jobs(consumer)
+
+    asyncio.run(scenario())
 
     runner.assert_awaited_once()
+    assert id_key in runner.await_args.kwargs
     consumer.close.assert_not_awaited()
     assert _error_frames(consumer) == []
 
@@ -525,6 +548,124 @@ def test_template_in_another_workspace_is_refused_even_from_the_default_workspac
             "template_id": "tmpl-1",
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# improve_prompt — column placeholders resolve only after the workspace gate,
+# within the workspace and organization the gate resolved.
+# ---------------------------------------------------------------------------
+
+_IMPROVE_CONTENT = {
+    "existing_prompt": "Use {{column-id}}",
+    "improvement_requirements": "Be concise",
+}
+
+
+def _record_improve_path(monkeypatch, calls):
+    async def fake_replace(prompt, workspace, organization_id):
+        calls.append(("replace", prompt, workspace, organization_id))
+        return "resolved prompt"
+
+    async def fake_improve(**kwargs):
+        calls.append(("improve", kwargs))
+
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.replace_ids_with_column_name_async",
+        fake_replace,
+    )
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.improve_prompt_async", fake_improve
+    )
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.check_ee_feature", lambda *_, **__: None
+    )
+
+
+def test_handle_improve_prompt_leaves_placeholders_to_the_gated_run(monkeypatch):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
+    consumer._renew_workspace = AsyncMock(return_value=True)
+
+    async def scenario():
+        await consumer.handle_improve_prompt(_IMPROVE_CONTENT)
+        assert len(consumer._direct_jobs) == 1
+        assert calls == []
+        for job in tuple(consumer._direct_jobs.values()):
+            if job.task is not None:
+                job.task.cancel()
+                await asyncio.gather(job.task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_improve_prompt_resolves_placeholders_with_the_gates_scope(monkeypatch):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_consumer(workspace_id="00000000-0000-0000-0000-000000000000")
+    consumer.user.id = "user-1"
+    consumer._renew_workspace = AsyncMock(return_value=True)
+    consumer._make_ws_manager = MagicMock(return_value=MagicMock())
+    workspace_obj = MagicMock(id="ws-a", organization_id="org-a")
+
+    def fetch_workspace(**kwargs):
+        calls.append(("fetch",))
+        return workspace_obj
+
+    def can_access(workspace):
+        calls.append(("access",))
+        return True
+
+    consumer.user.can_access_workspace = MagicMock(side_effect=can_access)
+    consumer.user.can_write_to_workspace = MagicMock(return_value=True)
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.Workspace.objects.get", fetch_workspace
+    )
+
+    async def scenario():
+        await consumer.handle_improve_prompt(_IMPROVE_CONTENT)
+        await _await_direct_jobs(consumer)
+
+    asyncio.run(scenario())
+
+    assert [call[0] for call in calls] == ["fetch", "access", "replace", "improve"]
+    assert calls[2] == ("replace", "Use {{column-id}}", workspace_obj, "org-a")
+    improve_kwargs = calls[3][1]
+    assert improve_kwargs["original_prompt"] == "resolved prompt"
+    assert improve_kwargs["workspace"] is workspace_obj
+    assert improve_kwargs["organization_id"] == "org-a"
+    consumer.close.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "workspace_id, can_access, close_code",
+    [
+        (None, True, WS_CLOSE_CODE_NOT_FOUND),
+        (
+            "00000000-0000-0000-0000-000000000000",
+            False,
+            WS_CLOSE_CODE_PERMISSION_DENIED,
+        ),
+    ],
+)
+def test_improve_prompt_resolves_nothing_when_the_gate_refuses(
+    monkeypatch, workspace_id, can_access, close_code
+):
+    calls = []
+    _record_improve_path(monkeypatch, calls)
+    consumer = _make_consumer(workspace_id=workspace_id)
+    consumer.user.id = "user-1"
+    consumer.user.can_access_workspace = MagicMock(return_value=can_access)
+    monkeypatch.setattr(
+        "sockets.prompt_stream_consumer.Workspace.objects.get",
+        lambda **kwargs: MagicMock(id="ws-a", organization_id="org-a"),
+    )
+
+    asyncio.run(consumer.handle_improve_prompt(_IMPROVE_CONTENT))
+
+    assert calls == []
+    consumer.close.assert_awaited_once_with(code=close_code)
 
 
 # ---------------------------------------------------------------------------
@@ -628,8 +769,19 @@ def test_run_template_refusals_are_uniform_across_missing_and_other_scope_templa
     assert len(outcomes) == 1
 
 
+@pytest.fixture
+def cloud_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tfc.capabilities.service.is_configured", lambda: True)
+    monkeypatch.setattr(
+        "tfc.capabilities.service.get_deployment_location",
+        lambda: DeploymentLocation.CLOUD,
+    )
+
+
+@pytest.mark.usefixtures("cloud_plan")
 def test_improve_prompt_enforces_optimization_entitlement(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
     runner = AsyncMock()
     monkeypatch.setattr("sockets.prompt_stream_consumer.improve_prompt_async", runner)
     detail = "Optimization is not available on your current plan."
@@ -639,38 +791,40 @@ def test_improve_prompt_enforces_optimization_entitlement(monkeypatch):
     monkeypatch.setattr("sockets.prompt_stream_consumer.check_ee_feature", check)
 
     asyncio.run(
-        consumer.execute_improve_prompt_async(
-            {"original_prompt": "Say hi", "improvement_suggestions": "Be brief"},
-            "improve_1",
+        consumer.handle_improve_prompt(
+            {"existing_prompt": "Say hi", "improvement_requirements": "Be brief"}
         )
     )
 
     check.assert_called_once_with(EEFeature.OPTIMIZATION, org_id="org-a")
     runner.assert_not_awaited()
+    assert not consumer._direct_jobs
     consumer.close.assert_awaited_once_with(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-    assert _error_frames(consumer) == [
-        {
-            "type": "error",
-            "message": detail,
-            "session_uuid": "sess-1",
-            "improve_id": "improve_1",
-        }
-    ]
+    errors = _error_frames(consumer)
+    assert len(errors) == 1
+    assert errors[0]["type"] == "error"
+    assert errors[0]["message"] == detail
+    assert errors[0]["session_uuid"] == "sess-1"
+    assert errors[0]["improve_id"].startswith("improve_")
 
 
+@pytest.mark.usefixtures("cloud_plan")
 def test_improve_prompt_allows_entitled_member_and_checks_derived_org(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
+    consumer._renew_workspace = AsyncMock(return_value=True)
     runner = AsyncMock()
     monkeypatch.setattr("sockets.prompt_stream_consumer.improve_prompt_async", runner)
     check = MagicMock(return_value=None)
     monkeypatch.setattr("sockets.prompt_stream_consumer.check_ee_feature", check)
 
-    asyncio.run(
-        consumer.execute_improve_prompt_async(
-            {"original_prompt": "Say hi", "improvement_suggestions": "Be brief"},
-            "improve_1",
+    async def scenario():
+        await consumer.handle_improve_prompt(
+            {"existing_prompt": "Say hi", "improvement_requirements": "Be brief"}
         )
-    )
+        await _await_direct_jobs(consumer)
+
+    asyncio.run(scenario())
 
     check.assert_called_once_with(EEFeature.OPTIMIZATION, org_id="org-a")
     runner.assert_awaited_once()
@@ -678,6 +832,7 @@ def test_improve_prompt_allows_entitled_member_and_checks_derived_org(monkeypatc
     assert _error_frames(consumer) == []
 
 
+@pytest.mark.usefixtures("cloud_plan")
 def test_handle_improve_prompt_denies_unentitled_org_through_ee_gating(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
     consumer.user.id = "user-1"
@@ -685,7 +840,7 @@ def test_handle_improve_prompt_denies_unentitled_org_through_ee_gating(monkeypat
     monkeypatch.setattr("sockets.prompt_stream_consumer.improve_prompt_async", runner)
     monkeypatch.setattr(
         "sockets.prompt_stream_consumer.replace_ids_with_column_name_async",
-        AsyncMock(side_effect=lambda prompt: prompt),
+        AsyncMock(side_effect=lambda prompt, *_args: prompt),
     )
     monkeypatch.setattr("tfc.capabilities.service.is_configured", lambda: True)
     service_check = MagicMock(
@@ -697,45 +852,40 @@ def test_handle_improve_prompt_denies_unentitled_org_through_ee_gating(monkeypat
     )
     monkeypatch.setattr("tfc.capabilities.service.check", service_check)
 
-    async def scenario():
-        await consumer.handle_improve_prompt(
+    asyncio.run(
+        consumer.handle_improve_prompt(
             {
                 "existing_prompt": "Say hi",
                 "improvement_requirements": "Be brief",
             }
         )
-        await asyncio.gather(*list(consumer._tasks))
+    )
 
-    asyncio.run(scenario())
-
-    started = consumer.send_json.await_args_list[0].args[0]
-    assert started["type"] == "execution_started"
-    improve_id = started["improve_id"]
     service_check.assert_called_once_with("optimization", org_id="org-a")
     runner.assert_not_awaited()
+    assert not consumer._direct_jobs
     consumer.close.assert_awaited_once_with(code=WS_CLOSE_CODE_PERMISSION_DENIED)
-    assert _error_frames(consumer) == [
-        {
-            "type": "error",
-            "message": "Optimization isn't included in your plan.",
-            "session_uuid": "sess-1",
-            "improve_id": improve_id,
-        }
-    ]
+    frames = [c.args[0] for c in consumer.send_json.await_args_list]
+    assert [f["type"] for f in frames] == ["error"]
+    assert frames[0]["message"] == "Optimization isn't included in your plan."
+    assert frames[0]["session_uuid"] == "sess-1"
+    assert frames[0]["improve_id"].startswith("improve_")
 
 
 def test_generate_prompt_does_not_check_optimization_entitlement(monkeypatch):
     consumer = _make_write_check_consumer(monkeypatch, can_write=True)
+    consumer.user.id = "user-1"
+    consumer._renew_workspace = AsyncMock(return_value=True)
     runner = AsyncMock()
     monkeypatch.setattr("sockets.prompt_stream_consumer.generate_prompt_async", runner)
     check = MagicMock(side_effect=AssertionError("should not be called"))
     monkeypatch.setattr("sockets.prompt_stream_consumer.check_ee_feature", check)
 
-    asyncio.run(
-        consumer.execute_generate_prompt_async(
-            {"description": "A greeter"}, "generate_1"
-        )
-    )
+    async def scenario():
+        await consumer.handle_generate_prompt({"statement": "A greeter"})
+        await _await_direct_jobs(consumer)
+
+    asyncio.run(scenario())
 
     check.assert_not_called()
     runner.assert_awaited_once()

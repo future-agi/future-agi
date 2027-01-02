@@ -12,13 +12,19 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import {
+  SIMULATION_CREDIT_RATE_LABEL,
+  SIMULATION_CREDIT_USD,
   formatRunCreditsUsd,
-  MAX_RUN_CREDITS,
+  creditLimitInputValue,
+  formatCreditLimit,
+  parseCreditLimitInput,
+  parseCredits,
 } from "src/api/simulate-environments/runCost";
 import {
   useSimulationRunPolicy,
   useUpdateSimulationRunPolicy,
 } from "src/api/simulate-environments/runPolicy";
+import type { SimulationRunPolicyApi } from "src/generated/api-contracts/api.schemas";
 
 interface PolicyErrorShape {
   statusCode?: number;
@@ -42,8 +48,41 @@ function formatPolicyError(err: unknown): string {
   );
 }
 
+type RunKind = SimulationRunPolicyApi["limited_runs"][number];
+
+const RUN_NAMES: Record<RunKind, string> = {
+  environment: "environment run",
+  voice: "voice simulation",
+  text: "text simulation",
+};
+
+/** What a server that does not send `limited_runs` yet holds the limit for. */
+const LIMITED_BEFORE: RunKind[] = ["environment", "voice"];
+
+/** Two sentences: for which runs the limit holds, and which start without it. */
+function describeLimitedRuns(limited: RunKind[]): [string, string | null] {
+  const runs = limited.map((kind) => RUN_NAMES[kind]);
+  const holds = [runs.slice(0, -1).join(", "), ...runs.slice(-1)]
+    .filter(Boolean)
+    .join(" or ");
+  const others = (["voice", "text"] as const).filter(
+    (kind) => !limited.includes(kind),
+  );
+  const names = others.join(" and ");
+  // Where the server does not name voice, some voice runs are limited all the same.
+  const state = others.includes("voice") ? "can go over it" : "are not limited";
+  return [
+    `The most one ${holds} can use at standard rates.`,
+    names
+      ? `${names[0].toUpperCase()}${names.slice(1)} simulations outside an environment ${state}.`
+      : null,
+  ];
+}
+
 /**
  * Workspace per-run simulation credit ceiling card on Settings -> Usage Summary.
+ * The card names the runs that the server holds it for, and those that start
+ * without a limit.
  * Hidden when cloud billing is off (`billing_active !== true`). Admins can set
  * or clear `max_run_credits`; members see the active limit read-only.
  */
@@ -52,8 +91,9 @@ export default function SimulationRunLimitCard() {
   const updatePolicy = useUpdateSimulationRunPolicy();
 
   const policy = policyQuery.data;
-  const serverValue =
-    policy?.max_run_credits != null ? String(policy.max_run_credits) : "";
+  // The limit is stored as a decimal, so it can arrive as "130.00"; it reads as 130.
+  const serverLimit = parseCredits(policy?.max_run_credits);
+  const serverValue = creditLimitInputValue(serverLimit);
 
   const [inputValue, setInputValue] = useState(serverValue);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -74,23 +114,14 @@ export default function SimulationRunLimitCard() {
     return null;
   }
 
-  const trimmed = inputValue.trim();
-  let validationError: string | null = null;
-  let parsedValue: number | null = null;
-  if (trimmed !== "") {
-    if (!/^\d+$/.test(trimmed)) {
-      validationError = "Enter a whole number of credits (1 or more).";
-    } else {
-      const num = Number(trimmed);
-      if (!Number.isSafeInteger(num) || num < 1 || num > MAX_RUN_CREDITS) {
-        validationError = "Enter a whole number of credits (1 or more).";
-      } else {
-        parsedValue = num;
-      }
-    }
-  }
+  const [limitHolds, limitDoesNotHold] = describeLimitedRuns(
+    policy.limited_runs ?? LIMITED_BEFORE,
+  );
+  const typed = parseCreditLimitInput(inputValue);
+  const validationError = typed.error;
+  const parsedValue = typed.value;
 
-  const unchanged = parsedValue === (policy.max_run_credits ?? null);
+  const unchanged = !validationError && parsedValue === serverLimit;
 
   const handleSave = () => {
     if (validationError || unchanged) return;
@@ -99,8 +130,8 @@ export default function SimulationRunLimitCard() {
       onSuccess: (updated) => {
         setSaveError(null);
         enqueueSnackbar(
-          updated.max_run_credits != null
-            ? `Max credits per run set to ${updated.max_run_credits.toLocaleString("en-US")}`
+          parseCredits(updated.max_run_credits) != null
+            ? `Max credits per run set to ${formatCreditLimit(updated.max_run_credits)}`
             : "Max credits per run cleared",
           { variant: "success" },
         );
@@ -122,7 +153,7 @@ export default function SimulationRunLimitCard() {
         </Typography>
       </Stack>
 
-      <Section variant="panel" sx={{ p: 2.5 }}>
+      <Section variant="panel">
         <Stack
           direction={{ xs: "column", sm: "row" }}
           alignItems={{ xs: "flex-start", sm: "center" }}
@@ -134,21 +165,11 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at standard rates (100
-              simulation credits = $1.00; $0.01 per credit). Leave empty for no
-              workspace limit.
+              {limitHolds} Leave empty for no workspace limit.
             </Typography>
-            {policy.can_edit && parsedValue != null && !validationError && (
-              <Typography
-                data-testid="run-policy-usd-equivalent"
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  mt: 0.5,
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {`Limit equivalent: ${formatRunCreditsUsd(parsedValue)} ($0.01 per credit)`}
+            {limitDoesNotHold && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {limitDoesNotHold}
               </Typography>
             )}
           </Box>
@@ -158,6 +179,8 @@ export default function SimulationRunLimitCard() {
               direction="row"
               alignItems="center"
               spacing={1.25}
+              useFlexGap
+              flexWrap="wrap"
               sx={{ flexShrink: 0 }}
             >
               <TextField
@@ -171,7 +194,7 @@ export default function SimulationRunLimitCard() {
                 }}
                 error={Boolean(validationError || saveError)}
                 inputProps={{
-                  inputMode: "numeric",
+                  inputMode: "decimal",
                   "aria-label": "Max credits per run",
                   "data-testid": "run-policy-max-credits-input",
                 }}
@@ -195,6 +218,19 @@ export default function SimulationRunLimitCard() {
                   },
                 }}
               />
+              <Typography
+                data-testid="run-policy-usd-equivalent"
+                sx={{
+                  typography: "s3",
+                  color: "text.secondary",
+                  whiteSpace: "nowrap",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {parsedValue != null
+                  ? `≈ ${formatRunCreditsUsd(parsedValue)} (1 credit = $${SIMULATION_CREDIT_USD})`
+                  : `1 credit = $${SIMULATION_CREDIT_USD}`}
+              </Typography>
               <Button
                 variant="contained"
                 size="small"
@@ -223,8 +259,8 @@ export default function SimulationRunLimitCard() {
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {policy.max_run_credits != null
-                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits (${formatRunCreditsUsd(policy.max_run_credits)})`
+                {serverLimit != null
+                  ? `${formatCreditLimit(serverLimit)} credits (${SIMULATION_CREDIT_RATE_LABEL})`
                   : "No limit"}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

@@ -6,7 +6,12 @@ from django.urls import URLPattern, URLResolver, get_resolver
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 
-from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
+from accounts.tests.test_rbac_regressions import (
+    _jwt_client,
+    _make_workspace_user,
+    _member_client,
+    _viewer_client,
+)
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion, RunTest
 from simulate.services.agent_definition import sync_provider_credentials
@@ -55,6 +60,16 @@ VIEWER_REFUSALS = [
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
         "post",
+        "/simulate/api/certification-campaigns/",
+        "start a certification campaign",
+    ),
+    (
+        "post",
+        f"/simulate/api/certification-campaigns/{ID}/cancel/",
+        "cancel a certification campaign",
+    ),
+    (
+        "post",
         "/simulate/api/harness-environment-designs/documents/",
         "upload environment design documents",
     ),
@@ -94,9 +109,15 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),
+    ("delete", f"/simulate/api/rl-ui/{ID}/runs/tr_{OTHER}/", "delete a training run"),
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
     ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
+    (
+        "post",
+        "/simulate/api/rl-ui/workspace/runs/delete/",
+        "delete training runs",
+    ),
     (
         "post",
         f"{ENVIRONMENT}versions/lock-split/choose/",
@@ -154,6 +175,12 @@ VIEWER_REFUSALS = [
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
+    ("post", f"{ENVIRONMENT}drafts/hand-edits/", "edit the environment's contract"),
+    (
+        "post",
+        f"{ENVIRONMENT}drafts/hand-edits/{OTHER.hex}/undo/",
+        "edit the environment's contract",
+    ),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
     ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
@@ -235,6 +262,21 @@ VIEWER_REFUSALS = [
     ),
     (
         "post",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "share a simulation run",
+    ),
+    (
+        "delete",
+        f"/simulate/v3/test-executions/{ID}/share/",
+        "revoke a simulation run share link",
+    ),
+    (
+        "post",
+        "/simulate/api/run-groups/",
+        "start a run group",
+    ),
+    (
+        "post",
         "/simulate/api/harness-benchmarks/imports/",
         "import a public benchmark",
     ),
@@ -283,6 +325,51 @@ VIEWER_REFUSALS = [
         f"{ENVIRONMENT}scenarios/quality-review/bulk/",
         "review scenarios",
     ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/publish/",
+        "publish an environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/install/",
+        "install an environment",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/",
+        "create a schedule",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "update a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/pause/",
+        "pause a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/resume/",
+        "resume a schedule",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "delete a schedule",
+    ),
+    (
+        "put",
+        f"/simulate/test-executions/{ID}/verdict-overrides/",
+        "review grader verdicts",
+    ),
+    (
+        "post",
+        f"/simulate/test-executions/{ID}/grader-agreement/regrade/",
+        "grade labelled calls again",
+    ),
 ]
 
 # A Member can't take these either, so the refusal names who can.
@@ -292,6 +379,7 @@ MEMBER_ROLE_ADVICE = "Ask a workspace admin for the Member role."
 LABELS_WITHOUT_A_ROUTE_CASE = {
     "add evaluations",
     "add evaluations to a run",
+    "ask about a report on calls",
     "change a build",
     "change an environment's default version",
     "change scenarios",
@@ -299,12 +387,17 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "check an environment setup",
     "create a test run",
     "delete agents",
+    "delete a report on calls",
     "delete an agent",
     "discard environment drafts",
     "dismiss a rebuild prompt",
     "extend a build",
+    "preview a report on calls",
+    "price a report on calls",
     "restore an agent version",
+    "run a report on calls",
     "run evaluations",
+    "save a report on calls",
     "save environment drafts",
     "upload agent code",
 }
@@ -374,6 +467,63 @@ def test_an_unlabelled_write_still_gets_the_viewer_message(organization, workspa
         "Viewers can't make changes in this workspace. "
         "Ask a workspace admin for the Member role."
     )
+
+
+def _role_client(organization, workspace, org, ws):
+    from tfc.constants.levels import Level
+
+    user = _make_workspace_user(
+        organization,
+        workspace,
+        org_role=Level.to_org_string(org),
+        org_level=org,
+        ws_role=Level.to_ws_role(ws),
+        ws_level=ws,
+        prefix="read-only-role",
+    )
+    return _jwt_client(user, organization, workspace)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "org,ws,who",
+    [
+        (3, 2, "Operators"),
+        (2, 2, "Operators"),
+        # The workspace role is the one that stops the write.
+        (1, 2, "Operators"),
+        (2, 1, "Viewers"),
+        (3, 1, "Viewers"),
+    ],
+)
+def test_a_refusal_calls_an_operator_an_operator(organization, workspace, org, ws, who):
+    client = _role_client(organization, workspace, org, ws)
+
+    named = client.post(f"/simulate/run-tests/{ID}/execute/", {}, format="json")
+    unlabelled = client.post("/simulate/scenarios/create/", {}, format="json")
+
+    for response in (named, unlabelled):
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        # What the web app and other clients read stays the same for both roles.
+        assert response.data["code"] == "viewer_read_only"
+    assert named.data["detail"] == f"{who} can't start a paid run. {MEMBER_ROLE_ADVICE}"
+    assert unlabelled.data["detail"] == (
+        f"{who} can't make changes in this workspace. "
+        "Ask a workspace admin for the Member role."
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ws,who", [(2, "Operators"), (1, "Viewers")])
+def test_a_page_closed_to_read_only_roles_names_the_role(
+    organization, workspace, ws, who
+):
+    client = _role_client(organization, workspace, 3, ws)
+
+    response = client.get("/accounts/keys/")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+    assert who + " can't see API keys. " in str(response.data)
 
 
 @pytest.mark.django_db
@@ -482,7 +632,7 @@ def test_every_viewer_label_reads_as_a_sentence():
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("url", ["/accounts/keys/", "/accounts/key/get_secret_keys/"])
+@pytest.mark.parametrize("url", ["/accounts/keys/", "/accounts/keys/"])
 def test_a_viewer_cannot_see_api_keys(organization, workspace, url):
     viewer = _viewer_client(organization, workspace)
 

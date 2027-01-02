@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
+from django.http import HttpRequest
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
@@ -26,7 +27,6 @@ from rest_framework.exceptions import (
     ParseError,
     UnsupportedMediaType,
 )
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -45,6 +45,7 @@ from accounts.services.handoff_exchange import (
     redeem,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 
 logger = structlog.get_logger(__name__)
 
@@ -104,8 +105,8 @@ def _app_origin():
     return f"{parts.scheme}://{parts.netloc}".lower()
 
 
-def _allowed_ws_origins(request):
-    """Return the exact set of trusted UI origins permitted to mint WS tickets.
+def _allowed_ui_origins(request):
+    """Return the exact set of trusted UI origins for handoff & WS endpoints.
 
     Always requires ``APP_BASE_URL`` to be configured. Includes ``APP_BASE_URL``
     and ``FRONTEND_URL`` (when set). On self-hosted loopback deployments
@@ -163,42 +164,59 @@ def _allowed_ws_origins(request):
     return allowed
 
 
+_allowed_ws_origins = _allowed_ui_origins
+
+
 def _refused():
     return Response(dict(HANDOFF_REFUSED_BODY), status=HANDOFF_REFUSED_STATUS)
 
 
-def _presented_binders(request, name):
+def presented_binders(request: HttpRequest, name: str) -> tuple[str, ...]:
     """The values the Cookie header carries under the binder's exact name.
 
     Only the space and tab a browser puts around a name are ignored:
     request.COOKIES strips Unicode whitespace from cookie names (str.strip),
     so a cookie whose name only becomes this one once stripped is not read.
     """
-    values = []
-    for pair in request.META.get("HTTP_COOKIE", "").split(";"):
+    values: list[str] = []
+    header: str = request.META.get("HTTP_COOKIE", "")
+    for pair in header.split(";"):
         key, sep, value = pair.partition("=")
         if sep and key.strip(" \t") == name:
             values.append(value.strip(" \t"))
     return tuple(values)
 
 
-def set_binder_cookie(response, code, binder):
+def set_binder_cookie(
+    response, code, binder, *, max_age: int = HANDOFF_CODE_TTL_SECONDS
+):
     """Bind ``code`` to the browser that receives ``response``.
 
     Only a response the starting browser alone receives may carry it: an OAuth
     callback, which already matched that browser's state cookie, the SAML
-    completion, which already checked that browser's SAML binder, or the AWS
-    Marketplace launch that issues the code. The cookie is HttpOnly, lives no
-    longer than the code and, over HTTPS, is a host-only __Host- cookie.
+    completion, which already checked that browser's SAML binder, the SSO
+    two-factor challenge redirect, which comes only after one of those two
+    checks, or the AWS Marketplace launch that issues the code. The cookie is
+    HttpOnly, lives no longer than ``max_age`` (the code's or challenge's
+    lifetime) and, over HTTPS, is a host-only __Host- cookie.
     """
     response.set_cookie(
         binder_cookie_name(code),
         binder,
-        max_age=HANDOFF_CODE_TTL_SECONDS,
+        max_age=max_age,
         path=BINDER_COOKIE_PATH,
         secure=binder_cookie_secure(),
         httponly=True,
         samesite="Lax",
+    )
+    return response
+
+
+def delete_binder_cookie(response, code):
+    """Delete ``code``'s binder once it is spent. A __Host- name makes the
+    deletion Secure, as the cookie was set."""
+    response.delete_cookie(
+        binder_cookie_name(code), path=BINDER_COOKIE_PATH, samesite="Lax"
     )
     return response
 
@@ -239,8 +257,10 @@ class HandoffRedeemView(APIView):
         ),
     )
     def post(self, request):
-        expected_origin = _app_origin()
-        if expected_origin is None or request.headers.get("Origin") != expected_origin:
+        allowed_origins = _allowed_ui_origins(request)
+        raw_origin = request.headers.get("Origin")
+        origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
+        if not allowed_origins or origin is None or origin not in allowed_origins:
             return _refused()
         data = request.validated_data
         kind = data.get("kind")
@@ -250,7 +270,7 @@ class HandoffRedeemView(APIView):
             return _refused()
         code = data.get("code")
         cookie_name = binder_cookie_name(code) if isinstance(code, str) else None
-        binders = _presented_binders(request, cookie_name) if cookie_name else ()
+        binders = presented_binders(request, cookie_name) if cookie_name else ()
         try:
             payload = cast(HandoffPayload, redeem(code, kind, binder=binders or None))
         except HandoffRefused:
@@ -260,9 +280,8 @@ class HandoffRedeemView(APIView):
                 {"access": payload["access"], "refresh": payload["refresh"]}
             )
         if binders:
-            # The binder is single use with its code, whatever the outcome. A
-            # __Host- name makes the deletion Secure, as the cookie was set.
-            response.delete_cookie(cookie_name, path=BINDER_COOKIE_PATH, samesite="Lax")
+            # The binder is single use with its code, whatever the outcome.
+            delete_binder_cookie(response, code)
         return response
 
 

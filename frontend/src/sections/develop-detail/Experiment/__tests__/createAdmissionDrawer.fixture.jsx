@@ -307,7 +307,10 @@ vi.mock("../ExternalRunCard", () => ({ issues: () => [] }));
 vi.mock("../LinkedTracesCard", () => ({ issues: () => [] }));
 vi.mock("../HarnessRunCard", () => ({ issues: () => [] }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/components/custom-dialog", () => ({ ConfirmDialog: () => null }));
+vi.mock("src/components/custom-dialog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  ConfirmDialog: () => null,
+}));
 // Keep the production discard dialog so close/reopen exercises its action.
 vi.mock(
   "src/components/custom-audio/context-provider/AudioPlaybackContext",

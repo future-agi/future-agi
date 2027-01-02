@@ -107,7 +107,8 @@ func isBlockedSelfHostedTarget(host string) bool {
 	}
 	switch host {
 	case "moodledemo.net", "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
-		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org",
+		"ci.woodpecker-ci.org", "gerrit-review.googlesource.com":
 		return true
 	}
 	if strings.HasSuffix(host, ".moodledemo.net") {

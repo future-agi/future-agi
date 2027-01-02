@@ -80,6 +80,9 @@ vi.mock("./RequestTable", async (importOriginal) => {
 });
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
 
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("./FilterPanel", async (importOriginal) => {
@@ -95,6 +98,10 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: {} }),
 }));
 
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {

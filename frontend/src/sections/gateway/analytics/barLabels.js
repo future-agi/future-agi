@@ -31,7 +31,7 @@ export function barValueOptions(theme, formatter) {
       offsetY: 0,
       style: {
         color: theme.palette.text.primary,
-        fontSize: "11px",
+        fontSize: "10px",
         fontFamily: theme.typography.fontFamily,
         fontWeight: 600,
       },

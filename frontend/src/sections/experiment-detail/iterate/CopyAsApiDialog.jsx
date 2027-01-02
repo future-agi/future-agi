@@ -92,7 +92,7 @@ const CopyAsApiDialog = ({ open, onClose, experimentId, body, runLabel }) => {
                 }}
                 sx={{ position: "absolute", top: 6, right: 6 }}
               >
-                <Iconify icon="eva:copy-outline" width={16} />
+                <Iconify icon="solar:copy-linear" width={14} />
               </IconButton>
             </CustomTooltip>
             <Box
@@ -105,7 +105,7 @@ const CopyAsApiDialog = ({ open, onClose, experimentId, body, runLabel }) => {
                 maxHeight: 420,
                 overflow: "auto",
                 fontFamily: MONO,
-                fontSize: 12,
+                fontSize: 11,
                 lineHeight: 1.55,
                 whiteSpace: "pre-wrap",
                 overflowWrap: "anywhere",

@@ -212,7 +212,7 @@ export function CheckResult({ result, testId }) {
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={16}
+        width={14}
         aria-hidden="true"
         sx={{ color: "status.warning.fg", flexShrink: 0 }}
       />
@@ -310,7 +310,7 @@ export function CopyRequest({
   // changes width and the icon never sits pinned to one side.
   const group = (icon, label, color) => (
     <>
-      <Iconify icon={icon} width={16} sx={color ? { color } : undefined} />
+      <Iconify icon={icon} width={14} sx={color ? { color } : undefined} />
       <span>{label}</span>
     </>
   );
@@ -459,7 +459,7 @@ export function CheckIcon({ checking, idleIcon = "solar:restart-linear" }) {
         />
       ) : (
         // A still arrow, unlike the busy spinner that replaces it.
-        <Iconify icon={idleIcon} width={16} />
+        <Iconify icon={idleIcon} width={14} />
       )}
     </Box>
   );
@@ -714,7 +714,7 @@ function RecoveryCopy({ descriptor, request, primary, scopeKey, help }) {
     <>
       <Iconify
         icon={isCopied ? "solar:check-circle-bold" : "solar:copy-linear"}
-        width={16}
+        width={14}
         aria-hidden="true"
         sx={{ flexShrink: 0, color: isCopied ? "success.main" : "inherit" }}
       />
@@ -880,7 +880,7 @@ export function RecoveryPreview({ request }) {
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{
@@ -1115,7 +1115,7 @@ export function RecoveryCheckResult({
                   ? "solar:check-circle-linear"
                   : "solar:info-circle-linear"
               }
-              width={16}
+              width={14}
               aria-hidden="true"
               sx={{ color: "text.primary", flexShrink: 0, mt: "1px" }}
             />
@@ -1198,7 +1198,7 @@ export function RecoveryActions({ recovery, help, onGuideOpen }) {
         {...(guide && {
           target: "_blank",
           rel: "noopener noreferrer",
-          endIcon: <Iconify icon="solar:arrow-right-up-linear" width={16} />,
+          endIcon: <Iconify icon="solar:arrow-right-up-linear" width={14} />,
         })}
         onClick={(event) => {
           if (guide) {

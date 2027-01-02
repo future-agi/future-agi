@@ -1,72 +1,110 @@
-schema: "connector-manifest/v1#provider"
-app: "azure-devops"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+# Sign-in is Microsoft Entra ID's v2 authorization code flow with PKCE. The old
+# Azure DevOps OAuth service (app.vssps.visualstudio.com/oauth2) takes no new
+# apps since April 2025 and is being removed. Entra names each Azure DevOps
+# permission under the resource 499b84ac-1321-427f-aa17-267ca6975798;
+# a bare vso.* scope is refused there. The scopes are listed one by one, not as
+# .default, so a person consents to these and nothing else.
+#
+# {tenant} sits in the path, so the token host is fixed. Azure DevOps takes no
+# personal Microsoft account through Entra: people sign in with a work or
+# school account.
+schema: connector-manifest/v1#provider
+app: azure-devops
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/azure-devops/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/azure-devops/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+- user
 auth:
-  kind: "oauth2"
-  help: "Supply a Azure DevOps OAuth2 access token."
+  kind: oauth2
+  help: Sign in with the Microsoft work or school account that can open the Azure DevOps organization.
   oauth2:
-    authorizeUrl: "https://app.vssps.visualstudio.com/oauth2/authorize"
-    tokenUrl: "https://app.vssps.visualstudio.com/oauth2/token"
+    authorizeUrl: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
+    tokenUrl: "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
     scopes:
-      - "vso.code_write"
-      - "vso.work_write"
-      - "vso.build"
+    - offline_access
+    - 499b84ac-1321-427f-aa17-267ca6975798/vso.project
+    - 499b84ac-1321-427f-aa17-267ca6975798/vso.code_write
+    - 499b84ac-1321-427f-aa17-267ca6975798/vso.build
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: body
+    urlVariables:
+      tenant:
+        description: "Entra tenant: common for a multitenant client, or the tenant id of a single-tenant client."
+        pattern: "^(common|organizations|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
+        default: common
+        scope: org
+    refresh: { supported: true, rotates: true }
+    registration:
+    - preregistered
+    clientGroup: microsoft
+    clientSources: [org, platform]
   verify:
-    tool: "list_projects"
+    tool: list_projects
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
-    format: "openapi-3"
-    sha256: "2cb2547292e823a8c3cc57efa7d9bd5c8cb8a94f0378824706e745156da3c47b"
-    licence: "Vendor API specification at dev.azure.com"
+    url: https://learn.microsoft.com/en-us/rest/api/azure/devops/
+    format: openapi-3
+    sha256: 2cb2547292e823a8c3cc57efa7d9bd5c8cb8a94f0378824706e745156da3c47b
+    licence: Vendor API specification at dev.azure.com
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://learn.microsoft.com/en-us/rest/api/azure/devops/"
-    fetchedAt: "2026-12-03"
+- fact: upstream.spec
+  url: https://learn.microsoft.com/en-us/rest/api/azure/devops/
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.authorizeUrl
+  url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.tokenUrl
+  url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.pkce
+  url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.scopes
+  url: https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/entra-oauth?view=azure-devops
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.scopes
+  url: https://learn.microsoft.com/en-us/rest/api/azure/devops/core/projects/list?view=azure-devops-rest-7.1
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.registration
+  url: https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/entra-oauth?view=azure-devops
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.urlVariables.tenant
+  url: https://learn.microsoft.com/en-us/entra/identity-platform/v2-protocols
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.refresh
+  url: https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens
+  fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

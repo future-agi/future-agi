@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "marqeta"
-version: "1.0.0"
+version: "1.0.1"
 name: "Marqeta"
 description: "Modern card issuing platform powering virtual/physical cards, JIT funding, and velocity controls."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.marqeta.com/docs/core-api/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://www.marqeta.com/docs/core-api/introduction"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "authorize-net"
-version: "1.0.0"
+version: "1.0.1"
 name: "Authorize.Net"
 description: "Visa payment gateway for card-not-present payments, CIM customer profiles, and ARB billing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.authorize.net/api/reference/index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.authorize.net/api/reference/index.html"

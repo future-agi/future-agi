@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "jira"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.1.0"
 kind: "rest"
+hostKind: "vendor_saas"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -83,3 +84,28 @@ x-gateway:
       - "connect"
       - "list_tools"
       - "invoke"
+triggers:
+  events:
+    - event: issue_created
+      description: "A new issue was created in a Jira project."
+      delivery: webhook
+      signature:
+        scheme: "hmac-sha256"
+        header: "X-Hub-Signature"
+        prefix: "sha256="
+        format: "raw"
+      payload:
+        eventIdPointer: "/issue/id"
+        eventTypePointer: "/webhookEvent"
+        identitySource: "payload"
+      sources:
+        - { fact: event, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: description, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: delivery, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: signature.scheme, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: signature.header, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: signature.prefix, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: signature.format, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: payload.eventIdPointer, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: payload.eventTypePointer, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }
+        - { fact: payload.identitySource, url: https://developer.atlassian.com/cloud/jira/platform/webhooks/, fetchedAt: 2026-12-18 }

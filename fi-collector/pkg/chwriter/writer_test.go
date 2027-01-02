@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestInsertConfirmationRequestSettings(t *testing.T) {
 	for _, async := range []bool{false, true} {
 		for _, curated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("async=%t/curated=%t", async, curated), func(t *testing.T) {
-				cfg := mkConfig(t, "http://offline.invalid")
+				cfg := mkConfig(t, "https://offline.invalid")
 				cfg.AsyncInsert = async
 				w, err := New(cfg)
 				if err != nil {
@@ -52,15 +53,18 @@ func TestInsertConfirmationRequestSettings(t *testing.T) {
 				w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
 					calls++
 					q := r.URL.Query()
-					wantAsync, wantWait, wantParams := "0", "", 3
+					wantAsync, wantWait, wantSkip, wantParams := "0", "", "1", 4
 					if async {
-						wantAsync, wantWait, wantParams = "1", "0", 4
+						wantAsync, wantWait, wantParams = "1", "0", 5
 					}
 					table := "spans"
 					if curated {
-						table = "end_users"
+						// Only span inserts set type_json_skip_duplicated_paths.
+						table, wantSkip = "end_users", ""
+						wantParams--
 					}
-					if q.Get("async_insert") != wantAsync || q.Get("wait_for_async_insert") != wantWait || len(q) != wantParams {
+					if q.Get("async_insert") != wantAsync || q.Get("wait_for_async_insert") != wantWait ||
+						q.Get("type_json_skip_duplicated_paths") != wantSkip || len(q) != wantParams {
 						t.Errorf("unexpected insert settings: %v", q)
 					}
 					if q.Get("database") != cfg.Database || q.Get("query") != "INSERT INTO "+table+" FORMAT JSONEachRow" || r.Method != http.MethodPost {
@@ -104,7 +108,7 @@ func TestInsertConfirmationResponse(t *testing.T) {
 	} {
 		for _, curated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/curated=%t", tc.name, curated), func(t *testing.T) {
-				cfg := mkConfig(t, "http://offline.invalid")
+				cfg := mkConfig(t, "https://offline.invalid")
 				cfg.InitialBackoff, cfg.MaxBackoff = time.Nanosecond, time.Nanosecond
 				w, err := New(cfg)
 				if err != nil {
@@ -198,7 +202,7 @@ func TestInsertConfirmationResponse(t *testing.T) {
 func TestInsertConfirmationPreservesExistingRetryPolicy(t *testing.T) {
 	for _, firstStatus := range []int{0, http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusBadRequest} {
 		t.Run(fmt.Sprint(firstStatus), func(t *testing.T) {
-			cfg := mkConfig(t, "http://offline.invalid")
+			cfg := mkConfig(t, "https://offline.invalid")
 			cfg.InitialBackoff, cfg.MaxBackoff = time.Nanosecond, time.Nanosecond
 			w, err := New(cfg)
 			if err != nil {
@@ -280,6 +284,121 @@ func TestInsertSuccess(t *testing.T) {
 	}
 	if n := strings.Count(bodies[0], "\n"); n != 2 {
 		t.Errorf("expected 2 newlines in JSONEachRow body, got %d in %q", n, bodies[0])
+	}
+}
+
+func TestWriterMetricsTrackQueueAndFlush(t *testing.T) {
+	var nilWriter *Writer
+	if got := nilWriter.MetricsSnapshot(); got != (WriterMetrics{}) {
+		t.Fatalf("nil writer metrics = %+v, want zero", got)
+	}
+	w, err := New(mkConfig(t, "https://offline.invalid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if got := w.MetricsSnapshot(); got != (WriterMetrics{}) {
+		t.Fatalf("initial metrics = %+v, want zero", got)
+	}
+	w.CountAccepted(3)
+	w.SetQueueMetrics(3, w.Clock(), 0)
+	if got := w.MetricsSnapshot().QueueDepth; got != 3 {
+		t.Fatalf("queue depth = %d, want 3", got)
+	}
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		time.Sleep(time.Millisecond)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+	})
+	if err := w.Insert(context.Background(), []map[string]any{{"id": "one"}, {"id": "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	w.SetQueueMetrics(1, w.Clock(), 0)
+	metrics := w.MetricsSnapshot()
+	if metrics.QueueDepth != 1 {
+		t.Errorf("queue depth after flush = %d, want 1", metrics.QueueDepth)
+	}
+	if metrics.LastBatchFlushDurationSeconds <= 0 {
+		t.Errorf("last flush duration = %v, want positive", metrics.LastBatchFlushDurationSeconds)
+	}
+	if metrics.IngestLagSeconds < 0 {
+		t.Errorf("ingest lag = %v, want non-negative", metrics.IngestLagSeconds)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.MetricsSnapshot(); got != (WriterMetrics{}) {
+		t.Fatalf("closed metrics = %+v, want zero", got)
+	}
+}
+
+func TestWriterMetricsConcurrentAccess(t *testing.T) {
+	w, err := New(mkConfig(t, "https://offline.invalid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	done := make(chan struct{})
+	var group sync.WaitGroup
+	group.Add(3)
+	go func() {
+		defer group.Done()
+		for i := 0; i < 1000; i++ {
+			w.CountAccepted(1)
+		}
+	}()
+	go func() {
+		defer group.Done()
+		for i := 0; i < 1000; i++ {
+			_ = w.MetricsSnapshot()
+		}
+	}()
+	go func() {
+		defer group.Done()
+		for i := 0; i < 1000; i++ {
+			w.SetQueueMetrics(uint64(i), time.Time{}, 0)
+		}
+		close(done)
+	}()
+	group.Wait()
+	<-done
+}
+
+func TestInsertDeadLetterFailureCountsFailedBatch(t *testing.T) {
+	w, err := New(mkConfig(t, "https://offline.invalid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := os.Mkdir(w.cfg.DeadLetterFile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.client.Transport = confirmationRoundTripper(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+	})
+	err = w.Insert(context.Background(), []map[string]any{{"id": "lost"}})
+	if err == nil || !errors.Is(err, ErrDeadLetterWrite) {
+		t.Fatalf("Insert error = %v, want dead-letter write failure", err)
+	}
+	stats := w.Snapshot()
+	if stats.BatchesFailed != 1 || stats.DeadLetterWriteFailures != 1 || stats.RowsLost != 1 {
+		t.Fatalf("stats = %+v, want one failed batch and lost row", stats)
+	}
+	if health := w.HealthSnapshot(); health.BatchesFailed != 0 {
+		t.Fatalf("health snapshot counted lost batch as readiness failure: %+v", health)
+	}
+}
+
+func TestSetQueueMetricsAtIgnoresOutOfOrderSequence(t *testing.T) {
+	w, err := New(mkConfig(t, "https://offline.invalid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.SetQueueMetricsAt(9, 4, time.Time{}, 7*time.Second)
+	w.SetQueueMetricsAt(8, 1, time.Time{}, 1*time.Second)
+	got := w.MetricsSnapshot()
+	if got.QueueDepth != 4 || got.IngestLagSeconds != 7 {
+		t.Fatalf("out-of-order update changed metrics: %+v", got)
 	}
 }
 
@@ -445,7 +564,7 @@ func TestInsertBestEffortRetriesThenDeadLetters(t *testing.T) {
 		{"dead-letter write fails", []int{503}, true, 4, Stats{CuratedBatchesFailed: 1, CuratedRowsLost: 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := mkConfig(t, "http://offline.invalid")
+			cfg := mkConfig(t, "https://offline.invalid")
 			w, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -567,7 +686,7 @@ func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err 
 // Fixed backoffs make the fourth attempt start with less than a slice of the
 // budget left, so the shared budget, not its own slice, must end it.
 func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
 	cfg.InitialBackoff = cfg.RequestTimeout
 	cfg.MaxBackoff = cfg.RequestTimeout
@@ -614,7 +733,7 @@ func (fixedJitter) Seed(int64)     {}
 
 // Hung attempts consume their full slice unless the shared budget cuts them off.
 func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
 	w, err := New(cfg)
 	if err != nil {
@@ -656,7 +775,7 @@ func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 // When the budget ends during a backoff, the error still carries the last
 // ClickHouse status next to the deadline.
 func TestInsertBestEffortBudgetEndingInABackoffKeepsTheStatus(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 100 * time.Millisecond
 	cfg.MaxRetries = 1
 	cfg.InitialBackoff = 20 * cfg.RequestTimeout
@@ -702,7 +821,7 @@ func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 }
 
 func TestContextCancellationStopsRetries(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.InitialBackoff = time.Minute
 	cfg.MaxBackoff = cfg.InitialBackoff
 	w, err := New(cfg)

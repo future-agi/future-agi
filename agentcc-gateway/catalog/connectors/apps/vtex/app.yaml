@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vtex"
-version: "1.0.0"
+version: "1.0.1"
 name: "VTEX"
 description: "Enterprise composable commerce and OMS platform managing catalogs, SKUs, pricing, and orders."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.vtex.com/docs/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.vtex.com/docs/api-reference"

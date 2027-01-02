@@ -5,16 +5,49 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
-from model_hub.models.prompt_base_template import PromptBaseTemplate
-from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
+from accounts.permissions import RefusesSupportSession
+from common.utils.page_limits import clamp_page_size
+from model_hub.models.prompt_base_template import (
+    DEFAULT_SAMPLE_PROMPT_TEMPLATES,
+    PromptBaseTemplate,
+)
+from model_hub.serializers.prompt_base_template import (
+    PromptBaseTemplateCategoriesResponseSerializer,
+    PromptBaseTemplateListResponseSerializer,
+    PromptBaseTemplateSerializer,
+)
+from tfc.permissions.rbac import IsNotViewer
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_workspace_q,
     reads_no_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
+
+_SEEDED_CATEGORIES = frozenset(
+    spec["category"] for spec in DEFAULT_SAMPLE_PROMPT_TEMPLATES
+)
+
+
+def distinct_category_names(categories):
+    """One spelling per category, whatever the case, sorted; blanks left out.
+
+    The spelling of a starter template wins, then one that is not all in lower
+    or all in upper case.
+    """
+    chosen: dict[str, tuple[bool, bool, bool, str]] = {}
+    for raw in categories:
+        name = (raw or "").strip()
+        if not name:
+            continue
+        rank = (name not in _SEEDED_CATEGORIES, name.islower(), name.isupper(), name)
+        key = name.casefold()
+        if key not in chosen or rank < chosen[key]:
+            chosen[key] = rank
+    return sorted((rank[-1] for rank in chosen.values()), key=str.casefold)
 
 
 class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -26,6 +59,12 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     serializer_class = PromptBaseTemplateSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
 
     def _duplicate_name_response(self):
         return self._gm.bad_request(
@@ -105,13 +144,16 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             is_sample=False,
         )
 
+    @validated_request(responses={200: PromptBaseTemplateListResponseSerializer})
     def list(self, request, *args, **kwargs):
         """List all prompt base templates for the user's organization"""
         try:
             name = request.query_params.get("name")
             category = request.query_params.get("category")
-            page_size = int(request.query_params.get("page_size", 10))
-            page_number = int(request.query_params.get("page_number", 0))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 10)), default=10
+            )
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
             start = page_number * page_size
             end = start + page_size
             sort_by = request.query_params.get("sort_by", "created_at")
@@ -119,7 +161,7 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             base_templates = self.get_queryset()
             if category:
-                base_templates = base_templates.filter(category=category)
+                base_templates = base_templates.filter(category__iexact=category)
 
             if name:
                 base_templates = base_templates.filter(name__icontains=name)
@@ -239,14 +281,18 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance.deleted_at = timezone.now()
         instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
+    @validated_request(responses={200: PromptBaseTemplateCategoriesResponseSerializer})
     @action(detail=False, methods=["get"], url_path="get-all-categories")
     def get_all_categories(self, request):
         """Get all categories for the user's organization"""
         try:
             categories = (
-                self.get_queryset().values_list("category", flat=True).distinct()
+                self.get_queryset()
+                .order_by()
+                .values_list("category", flat=True)
+                .distinct()
             )
 
-            return self._gm.success_response(list(set(categories)))
+            return self._gm.success_response(distinct_category_names(categories))
         except Exception as e:
             return self._gm.bad_request(f"Failed to get all categories: {str(e)}")

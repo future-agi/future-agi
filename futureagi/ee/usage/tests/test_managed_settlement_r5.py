@@ -5,12 +5,13 @@ not rescan an unchanged dead stream."""
 from unittest.mock import patch
 
 import pytest
+from django.db import IntegrityError, ProgrammingError
 
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services import gateway_push
 from ee.usage.services import managed_settlement as ms
 from ee.usage.tests import test_managed_settlement as base
-from ee.usage.tests.test_managed_settlement import _dead, _spends
+from ee.usage.tests.test_managed_settlement import _dead, _pending, _spends, _xadd
 from ee.usage.tests.test_managed_settlement_r2 import _real
 from ee.usage.tests.test_managed_settlement_r4 import _booked, _floor, _park
 from ee.usage.tests.test_managed_settlement_v2_tools import _tool
@@ -223,3 +224,78 @@ def test_a_record_parked_as_permanently_invalid_still_counts_until_deleted(
     rds.xdel(ms.dead_key(str(org.pk)), entry)
     assert _floor(org) == _booked(org)
     assert not _spends(org).exists()
+
+
+# --- Record-level refusals vs transient/unexpected errors ---------------------
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ProgrammingError("column missing"),
+        IntegrityError("unexpected constraint"),
+        RuntimeError("unexpected runtime bug"),
+    ],
+)
+def test_non_refusal_db_and_unexpected_errors_leave_entry_pending(rds, make_org, exc):
+    org = make_org()
+    _xadd(rds, org, _real(org, "req_r5_non_refusal", "ik:r5_non_refusal"))
+
+    with (
+        patch.object(ms, "settle_spend", side_effect=exc),
+        pytest.raises(type(exc)),
+    ):
+        ms.drain_managed_settlements(rds)
+
+    assert _dead(rds, org) == []
+    assert _pending(rds, org) == 1
+    assert not _spends(org).exists()
+
+
+# --- Atomic dead-letter retry replacement & deduplicated floor sum ------------
+
+
+def test_failed_retry_replaces_dead_letter_atomically_without_duplicate(rds, make_org):
+    org = make_org()
+    bad = _real(org, "req_r5_bad_retry", "ik:r5_bad_retry", billed_micros=450)
+    bad["workspace_id"] = "00000000-0000-0000-0000-000000000099"
+    bad["request_origin"] = "fa_internal_service"
+    original_id = _park(rds, org, bad)
+
+    assert ms.retry_managed_dead_letter(str(org.pk), original_id, client=rds) is False
+
+    entries = rds.xrange(ms.dead_key(str(org.pk)))
+    assert len(entries) == 1
+    new_id, new_fields = entries[0]
+    assert new_id != original_id
+    assert new_fields["request_id"] == "req_r5_bad_retry"
+    assert new_fields[ms.DEAD_ERROR] == "workspace_missing"
+    assert ms.dead_lettered_spend_micros(str(org.pk), client=rds) == 450
+
+
+def test_dead_lettered_spend_micros_dedupes_by_request_and_outbox_id(rds, make_org):
+    org = make_org()
+    oid = str(org.pk)
+    rec = _real(org, "req_r5_dup", "ik:r5_dup", billed_micros=300)
+    rds.xadd(ms.dead_key(oid), {**rec, ms.DEAD_SOURCE: "10-0", ms.DEAD_ERROR: "e1"})
+    rds.xadd(ms.dead_key(oid), {**rec, ms.DEAD_SOURCE: "10-0", ms.DEAD_ERROR: "e2"})
+    rds.xadd(ms.dead_key(oid), {**rec, ms.DEAD_SOURCE: "11-0", ms.DEAD_ERROR: "e3"})
+    # Tool spend with the same request_id is distinct from the model spend.
+    rds.xadd(
+        ms.dead_key(oid),
+        {
+            **_tool(org, "req_r5_dup", "tool:dup_key", billed_micros=70),
+            ms.DEAD_SOURCE: "12-0",
+            ms.DEAD_ERROR: "e4",
+        },
+    )
+    rds.xadd(
+        ms.dead_key(oid),
+        {
+            **_tool(org, "req_r5_dup", "tool:dup_key", billed_micros=70),
+            ms.DEAD_SOURCE: "12-0",
+            ms.DEAD_ERROR: "e5",
+        },
+    )
+
+    assert ms.dead_lettered_spend_micros(oid, client=rds) == 370

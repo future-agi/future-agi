@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "moodle-lms"
-version: "1.0.1"
+version: "1.0.4"
 name: "Moodle"
 description: "Manage open-source Moodle courses, learner cohorts, quiz attempts, and completions via Web Services."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.moodle.org/dev/Web_services"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.moodle.org/dev/Web_services"

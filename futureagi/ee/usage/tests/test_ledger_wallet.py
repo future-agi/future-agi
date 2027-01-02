@@ -12,6 +12,9 @@ from django.test import override_settings
 from jsonschema import Draft202012Validator
 
 from accounts.models.organization import Organization
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
+from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
+from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
 from ee.usage.models.billing_ledger import StripeEventLog, UsageEventRecord
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
@@ -688,15 +691,9 @@ class TestAutoTopup:
     def _actor(self, user):
         # Every enabled save is a signed-in user acknowledging the current terms.
         self.actor = user
-        self.auto_reload_consent_version = pytest.importorskip(
-            "agentcc.auto_reload_terms"
-        ).AUTO_RELOAD_CONSENT_VERSION
-        self.agentcc_auto_reload_consent = pytest.importorskip(
-            "agentcc.models.auto_reload_consent"
-        ).AgentccAutoReloadConsent
-        self.has_current_auto_reload_consent = pytest.importorskip(
-            "agentcc.services.auto_reload_consent"
-        ).has_current_auto_reload_consent
+        self.auto_reload_consent_version = AUTO_RELOAD_CONSENT_VERSION
+        self.agentcc_auto_reload_consent = AgentccAutoReloadConsent
+        self.has_current_auto_reload_consent = has_current_auto_reload_consent
 
     def _enable(self, org, **overrides):
         args = {
@@ -830,6 +827,14 @@ class TestAutoTopup:
         )
         with pytest.raises(mc.AutoTopupNotClaimed):
             mc.finish_auto_topup(organization, seq=9, outcome="failed")
+
+    def test_a_balance_above_the_level_is_never_charged(self, organization):
+        # Room in both daily caps, so only the balance can refuse.
+        self._enable(organization, daily_amount_cap_micros=50_000)
+        mc.fulfil_topup(organization, payment=_pi("pi_above", amount=5_000))
+        assert mc.claim_auto_topup(organization) is None
+        mc.settle_spend(spend_record(organization, "req_above", billed=4_000))
+        assert mc.claim_auto_topup(organization).seq == 1
 
     def test_count_cap(self, organization):
         self._enable(organization, daily_count_cap=1, daily_amount_cap_micros=50_000)

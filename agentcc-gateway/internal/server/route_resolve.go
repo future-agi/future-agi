@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -57,9 +59,10 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 
 	// 1. Model access group alias resolution and access check. The literal
 	// auto is not checked: eligibility judges the key's groups on every auto
-	// candidate.
+	// candidate. Bundle-funded requests stay strictly pinned to their admitted
+	// canonical model (never aliased to another model).
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
+	if !models.BundleFunded(rc) && h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
 			rc.SetMetadata("model_alias", rc.Model)
@@ -150,9 +153,9 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 	}
 
 	// 3. Auto routing: `model: "auto"` asks the gateway to choose. Never for
-	// a delegated Console run, which calls only the models its grant names
-	// (console_run_cap.go): its route is refused below instead.
-	if !route.ProviderLocked && !rc.ModelCap.Capped && routing.IsAutoModel(rc.Model) {
+	// a delegated Console run or a bundle-funded request (already pinned by
+	// pool-scoped bundle admission).
+	if !models.BundleFunded(rc) && !route.ProviderLocked && !rc.ModelCap.Capped && routing.IsAutoModel(rc.Model) {
 		d, err := h.routeAuto(ctx, r, rc, orgCfg)
 		if err != nil {
 			return nil, RouteResult{}, autoErrorResponse(err)
@@ -160,9 +163,9 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		route.AutoDecision = d
 	}
 
-	// 4. Complexity-based routing (only if not provider-locked or auto-routed,
-	// and never for a delegated Console run).
-	if !route.ProviderLocked && route.AutoDecision == nil && !rc.ModelCap.Capped && h.complexityAnalyzer.IsEnabled() && !strings.Contains(rc.Model, "/") {
+	// 4. Complexity-based routing (only if not provider-locked, auto-routed,
+	// delegated Console run, or bundle-funded).
+	if !models.BundleFunded(rc) && !route.ProviderLocked && route.AutoDecision == nil && !rc.ModelCap.Capped && h.complexityAnalyzer.IsEnabled() && !strings.Contains(rc.Model, "/") {
 		if override := r.Header.Get("x-agentcc-complexity-override"); override != "" {
 			rc.SetMetadata("complexity_override", override)
 		}
@@ -211,8 +214,8 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		return nil, RouteResult{}, apiErr
 	}
 
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
+	// Internal service keys skip org provider overrides and resolve from global
+	// config.yaml providers only.
 	if shouldApplyOrgProviderOverride(rc) && !route.KeyBound {
 		resolved := provider
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider, rc.Flags.AdmissionDryRun != nil)
@@ -220,31 +223,59 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 			rc.Metadata["billing_mode"] = billingBYOK
 		}
 	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
-			}
-		}
+	// Enforce provider ACL after routing (auth plugin stores allowed providers).
+	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" && !authpkg.MatchesPatternCSV(allowedCSV, rc.Provider) {
+		return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 	}
 	// The route is chosen: fix the identity the request's fallback plan is
 	// resolved for, before admission judges that plan and before any attempt
 	// (fallback_plan.go).
-	fixFallbackRoute(rc)
+	h.fixFallbackRoute(rc)
+	h.noteOnlyProvider(ctx, rc, orgCfg, rc.Request.Model)
 	// An auto-chosen route passed as a candidate; it is judged again as the
 	// route, so it takes its verdict's endpoint set and data policy.
 	if v := h.checkEligibility(rc, orgCfg, rc.Provider, rc.Request.Model, provider); v != nil {
 		return nil, RouteResult{}, v.apiError()
 	}
 	return provider, route, nil
+}
+
+// noteOnlyProvider tells the response cache when a request names its model as
+// "<provider>/<model>" and can only go to that provider by the bare name too, so
+// that it holds one answer for both names. Every route that caches calls it once
+// the provider is resolved; model is the name that the provider is sent. The
+// cache_ prefix is reserved, so callers cannot set the mark.
+func (h *Handlers) noteOnlyProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) {
+	delete(rc.Metadata, "cache_only_provider") // a queued job brings the one of its submit
+	if orgCfg != nil && rc.Metadata["org_cache_disabled"] != "true" && strings.EqualFold(rc.Model, rc.Provider+"/"+model) &&
+		h.onlyProvider(ctx, rc, orgCfg, model, rc.Provider) {
+		rc.Metadata["cache_only_provider"] = "1"
+	}
+}
+
+// onlyProvider reports whether a request for model can go to provider id and to no
+// other. It is false when model has routing targets, or can reach a connected
+// account or a managed model.
+func (h *Handlers) onlyProvider(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model, id string) bool {
+	if orgCfg.ManagedModelsEnabled() {
+		return false
+	}
+	if mapped, ok := orgCfg.ModelMap[model]; ok && mapped != id {
+		return false
+	}
+	first, own := nextOrgProviderListing(orgCfg, model, "", false)
+	if own != nil {
+		if _, other := nextOrgProviderListing(orgCfg, model, first, true); first != id || other != nil {
+			return false
+		}
+	}
+	if h.orgProvidersOnly(ctx, rc) {
+		return own != nil
+	}
+	if router := h.registry.Router(); router != nil && router.TargetCount(model) > 0 {
+		return false
+	}
+	return slices.Equal(h.registry.ProvidersFor(model), []string{id})
 }
 
 // orgOnlyLockTarget reports whether a provider lock naming id, which the

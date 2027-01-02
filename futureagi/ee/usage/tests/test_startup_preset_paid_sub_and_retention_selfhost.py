@@ -9,6 +9,7 @@ import pytest
 from django.contrib import admin
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.test import RequestFactory
+from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -150,7 +151,10 @@ class TestStartupPresetPreservesPaidSubscription:
 class TestSelfHostedRetentionEffectiveDays:
     def _policy(self, org):
         return OrganizationRetentionPolicy.objects.create(
-            organization=org, data_type="traces", retention_days=90
+            organization=org,
+            data_type="traces",
+            retention_days=90,
+            days_saved_at=timezone.now(),
         )
 
     def test_self_hosted_without_deletion_worker_reports_none(self):
@@ -272,9 +276,11 @@ class TestContractRetentionEffectiveDaysFallback:
             assert (
                 retention_svc.get_effective_retention_days(str(org.pk), "traces") == 180
             )
+            # observe_retention_days is the trace window only; another stream
+            # needs its own extra_limits.retention_days entry on the contract.
             assert (
                 retention_svc.get_effective_retention_days(str(org.pk), "gateway_logs")
-                == 180
+                is None
             )
 
             # Expired or paused contracts must not grant extended retention.

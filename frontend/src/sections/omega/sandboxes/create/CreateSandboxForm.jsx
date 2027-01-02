@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -8,12 +8,17 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import Link from "@mui/material/Link";
+import { useInRouterContext } from "react-router-dom";
+
+import { RouterLink } from "src/routes/components";
 
 import { formatDuration } from "../lib/format";
 import {
   CUSTOM_SIZE,
   LIMIT_FIELDS,
   canUseCustomLimits,
+  canUseMetadata,
   canUseNetwork,
   chooseSize,
   chooseTemplate,
@@ -25,9 +30,21 @@ import {
   templateChoices,
   ttlOptions,
 } from "../lib/createForm";
-import { networkOffText } from "../lib/offerCopy";
-import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
+import { SANDBOX_SETTINGS_PATH } from "../lib/links";
+import {
+  ALL_PUBLIC,
+  LIST_HELP,
+  NETWORK_MODE_LABELS,
+  ONLY_LISTED,
+  networkChoices,
+} from "../lib/networkPolicy";
+import { WORKSPACE_NETWORK_DISABLED, networkOffText } from "../lib/offerCopy";
+import {
+  isSandboxRouteEnabled,
+  UNSUPPORTED_CAPABILITY_COPY,
+} from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
+import SandboxRegionSelector from "../components/SandboxRegionSelector";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
 
@@ -346,6 +363,12 @@ function suggestedSize(caps, form) {
   return findTemplate(caps, form.template)?.sizeHint || null;
 }
 
+const NETWORK_ON_TEXT = {
+  [ONLY_LISTED]:
+    "Programs in the sandbox can reach only the addresses you list. Everything else is blocked.",
+  [ALL_PUBLIC]: "Programs in the sandbox can reach every public address.",
+};
+
 /** The fields of the create drawer; every choice comes from EE's caps. */
 export default function CreateSandboxForm({
   caps,
@@ -353,9 +376,13 @@ export default function CreateSandboxForm({
   errors,
   onChange,
   environments,
+  showRate = false,
 }) {
   const set = (key) => (event) => onChange({ [key]: event.target.value });
+  const inRouter = useInRouterContext();
+  const reasonId = useId();
   const networkOffered = canUseNetwork(caps);
+  const choices = networkChoices(caps);
   const networkOn = form.network === "full";
   const selectedSize =
     form.size === CUSTOM_SIZE ? null : findSize(caps, form.size);
@@ -377,6 +404,22 @@ export default function CreateSandboxForm({
         inputProps={{ "data-testid": "create-name", maxLength: 120 }}
       />
 
+      {canUseMetadata(caps) && (
+        <TextField
+          size="small"
+          label="Labels (optional)"
+          placeholder="e.g. env=staging, team=evals"
+          value={form.metadataText || ""}
+          onChange={set("metadataText")}
+          error={Boolean(errors.metadataText)}
+          helperText={
+            errors.metadataText ||
+            "Comma-separated key=value pairs for filtering. Labels are visible to anyone who can view this sandbox — do not include secrets."
+          }
+          inputProps={{ "data-testid": "create-metadata" }}
+        />
+      )}
+
       <SourcePicker
         caps={caps}
         form={form}
@@ -387,11 +430,15 @@ export default function CreateSandboxForm({
 
       <SizePicker caps={caps} form={form} errors={errors} onChange={onChange} />
 
-      <SandboxRateBadge
-        variant="create"
-        cpus={activeCpus}
-        memoryMb={activeMemoryMb}
-      />
+      <SandboxRegionSelector surface="create_drawer" />
+
+      {showRate && (
+        <SandboxRateBadge
+          variant="create"
+          cpus={activeCpus}
+          memoryMb={activeMemoryMb}
+        />
+      )}
 
       <Group label="Network" testId="create-network">
         <Box
@@ -407,7 +454,7 @@ export default function CreateSandboxForm({
               typography="s1"
               color={networkOffered ? "text.primary" : "text.disabled"}
             >
-              Outbound network {networkOn ? "policy-controlled" : "off"}
+              Outbound network {networkOn ? "on" : "off"}
             </Typography>
             <Typography
               typography="s2"
@@ -417,9 +464,21 @@ export default function CreateSandboxForm({
               {!networkOffered
                 ? networkOffText(caps)
                 : networkOn
-                  ? "With networking selected, outbound access depends on this deployment's network controls. Where per-sandbox network policy is enabled, sandboxes created here start with outbound IP traffic blocked until you set an allowed policy through the Sandboxes API."
+                  ? NETWORK_ON_TEXT[form.networkPolicyMode]
                   : "Off by default. The container has no network interface besides loopback, so nothing inside can reach the internet, your services or cloud metadata."}
             </Typography>
+            {!networkOffered &&
+              caps?.networkUnavailableCode === WORKSPACE_NETWORK_DISABLED &&
+              caps?.settings?.canEdit === true && (
+                <Link
+                  component={inRouter ? RouterLink : "a"}
+                  href={SANDBOX_SETTINGS_PATH}
+                  typography="s2"
+                  data-testid="create-network-settings-link"
+                >
+                  Open Sandbox settings
+                </Link>
+              )}
           </Box>
           <Switch
             checked={networkOn}
@@ -439,44 +498,69 @@ export default function CreateSandboxForm({
             color="text.secondary"
             data-testid="create-egress-reason"
           >
-            A policy can allow all public hosts, or only listed IPv4 address
-            ranges, optionally limited to TCP or UDP and then to specific ports.
-            This deployment sets the widest mode you can use. Cloud metadata,
-            private and link-local addresses, the sandbox host and other
-            sandboxes stay blocked in every mode.
+            Choose all public addresses, or only the IPv4 addresses you list.
+            Cloud metadata, private and link-local addresses, the sandbox host
+            and other sandboxes stay blocked either way.
           </Typography>
         )}
         {networkOffered && networkOn && (
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 0.5 }}>
+          <Box
+            sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 0.5 }}
+          >
             <ToggleButtonGroup
               exclusive
               size="small"
-              value={form.networkPolicyMode || "full"}
+              value={form.networkPolicyMode}
               onChange={(_, value) =>
                 value && onChange({ networkPolicyMode: value })
               }
-              aria-label="Network policy mode"
+              aria-label="What the sandbox may reach"
             >
-              <ToggleButton
-                value="allowlist"
-                data-testid="create-network-mode-allowlist"
-              >
-                Allowlist
-              </ToggleButton>
-              <ToggleButton
-                value="full"
-                data-testid="create-network-mode-full"
-              >
-                Full public
-              </ToggleButton>
+              {choices.map(({ mode, offered, reason }) => (
+                <ToggleButton
+                  key={mode}
+                  value={mode}
+                  disabled={!offered}
+                  aria-describedby={reason ? `${reasonId}-${mode}` : undefined}
+                  data-testid={`create-network-mode-${mode}`}
+                >
+                  {NETWORK_MODE_LABELS[mode]}
+                </ToggleButton>
+              ))}
             </ToggleButtonGroup>
-            {form.networkPolicyMode === "allowlist" && (
+            {choices
+              .filter(({ reason }) => reason)
+              .map(({ mode, reason }) => (
+                <Typography
+                  key={mode}
+                  id={`${reasonId}-${mode}`}
+                  typography="s3"
+                  color="text.secondary"
+                  data-testid={`create-network-reason-${mode}`}
+                >
+                  {reason}
+                </Typography>
+              ))}
+            {errors.networkPolicyMode && (
+              <Typography
+                typography="s3"
+                color="error.main"
+                data-testid="create-network-mode-error"
+              >
+                {errors.networkPolicyMode}
+              </Typography>
+            )}
+            {form.networkPolicyMode === ONLY_LISTED && (
               <TextField
                 size="small"
-                label="Allowed CIDR ranges"
-                placeholder="e.g. 1.1.1.1/32, 8.8.8.8/32"
+                multiline
+                maxRows={6}
+                label="Allowed addresses"
+                placeholder="e.g. 1.1.1.1, 203.0.113.0/24"
                 value={form.networkAllowlistCidrs || ""}
                 onChange={set("networkAllowlistCidrs")}
+                error={Boolean(errors.networkAllowlistCidrs)}
+                helperText={errors.networkAllowlistCidrs || LIST_HELP}
                 inputProps={{ "data-testid": "create-network-cidrs" }}
               />
             )}
@@ -484,6 +568,13 @@ export default function CreateSandboxForm({
         )}
       </Group>
 
+      {!isSandboxRouteEnabled(caps, "volumes") && (
+        <Group label="Persistent volume" testId="create-volume-unavailable">
+          <Typography typography="s2" color="text.secondary">
+            {UNSUPPORTED_CAPABILITY_COPY.volumes}
+          </Typography>
+        </Group>
+      )}
       {isSandboxRouteEnabled(caps, "volumes") && (
         <Group label="Persistent volume" testId="create-volume">
           <Box
@@ -499,7 +590,8 @@ export default function CreateSandboxForm({
                 Attach persistent workspace volume
               </Typography>
               <Typography typography="s2" color="text.secondary">
-                Keep data mounted across container restarts and hibernate cycles. First 5 GiB free.
+                Keep data mounted across container restarts and hibernate
+                cycles. First 5 GiB free.
               </Typography>
             </Box>
             <Switch
@@ -560,4 +652,5 @@ CreateSandboxForm.propTypes = {
     isLoading: PropTypes.bool,
     error: PropTypes.object,
   }).isRequired,
+  showRate: PropTypes.bool,
 };

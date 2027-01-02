@@ -216,6 +216,37 @@ class TestGetCreatedByName:
 # =============================================================================
 
 
+@pytest.mark.django_db
+def test_exact_name_lookup_can_resolve_hidden_system_eval(organization, workspace):
+    hidden = EvalTemplate.no_workspace_objects.create(
+        name="equals",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={"output": "Pass/Fail", "eval_type_id": "Equals"},
+        visible_ui=False,
+    )
+
+    default_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+        ).values_list("name", flat=True)
+    )
+    exact_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+            filters={"names": ["equals"]},
+        ).values_list("name", flat=True)
+    )
+
+    assert hidden.name not in default_names
+    assert exact_names == {hidden.name}
+
+
 @pytest.mark.e2e
 @pytest.mark.django_db
 class TestEvalTemplateListAPI:
@@ -946,3 +977,145 @@ class TestTagFilterCaseInsensitive:
         names = set(qs.values_list("name", flat=True))
         assert "eval_to_exclude" not in names
         assert "eval_to_keep" in names
+
+    @pytest.mark.parametrize("asked", ["RED_TEAMING", "red_teaming", "Red Teaming"])
+    def test_a_tag_of_two_words_matches_every_stored_spelling(
+        self, organization, workspace, asked
+    ):
+        """The page asks for RED_TEAMING; built-ins store 'Red Teaming' and the
+        create page 'red_teaming'."""
+        for name, tag in (
+            ("eval_built_in", "Red Teaming"),
+            ("eval_created", "red_teaming"),
+            ("eval_edited", "RED_TEAMING"),
+            ("eval_other", "teaming"),
+        ):
+            self._make(organization, workspace, name, [tag])
+
+        def names(**filters):
+            qs = build_eval_list_queryset(
+                organization=organization,
+                workspace=workspace,
+                owner_filter="user",
+                filters=filters,
+            )
+            return set(qs.values_list("name", flat=True))
+
+        assert names(tags=[asked]) == {"eval_built_in", "eval_created", "eval_edited"}
+        assert names(tags_not=[asked]) == {"eval_other"}
+
+
+@pytest.mark.django_db
+class TestEvalListFilterCombinator:
+    """Verify AND/OR combinator behavior for advanced eval list filters."""
+
+    def test_and_combinator_is_default_and_intersects_filters(
+        self, organization, workspace, user_eval_template, agent_eval_template
+    ):
+        qs = build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="user",
+            filters={"eval_type": ["code"], "output_type": ["deterministic"]},
+        )
+        assert list(qs.values_list("name", flat=True)) == []
+
+    def test_or_combinator_unions_advanced_filters(
+        self, organization, workspace, user_eval_template, agent_eval_template
+    ):
+        qs = build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="user",
+            filters={"eval_type": ["code"], "output_type": ["deterministic"]},
+            filter_combinator="or",
+        )
+        names = set(qs.values_list("name", flat=True))
+        assert names == {user_eval_template.name, agent_eval_template.name}
+
+    def test_or_combinator_keeps_owner_search_and_org_scope_anded_outside(
+        self,
+        organization,
+        workspace,
+        system_eval_template,
+        user_eval_template,
+        agent_eval_template,
+    ):
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(name="Other Eval List Org")
+        other_template = EvalTemplate.no_workspace_objects.create(
+            name="other_org_code_eval",
+            organization=other_org,
+            workspace=None,
+            owner=OwnerChoices.USER.value,
+            eval_type="code",
+            config={"output": "score"},
+            eval_tags=["safety"],
+            visible_ui=True,
+        )
+
+        # owner_filter="user" stays ANDed outside OR (excludes system_eval_template)
+        # organization scope stays ANDed outside OR (excludes other_template)
+        qs_user = build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="user",
+            filters={"tags": ["safety"], "eval_type": ["agent"]},
+            filter_combinator="or",
+        )
+        names_user = set(qs_user.values_list("name", flat=True))
+        assert agent_eval_template.name in names_user
+        assert system_eval_template.name not in names_user
+        assert other_template.name not in names_user
+
+        # search stays ANDed outside OR
+        qs_search = build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="user",
+            search="user_custom",
+            filters={"eval_type": ["code"], "output_type": ["deterministic"]},
+            filter_combinator="or",
+        )
+        assert list(qs_search.values_list("name", flat=True)) == [
+            user_eval_template.name
+        ]
+
+    def test_invalid_combinator_raises_value_error(self, organization, workspace):
+        with pytest.raises(ValueError, match="filter_combinator"):
+            build_eval_list_queryset(
+                organization=organization,
+                workspace=workspace,
+                filters={"eval_type": ["code"]},
+                filter_combinator="xor",
+            )
+
+    def test_api_accepts_or_combinator_and_rejects_invalid(
+        self,
+        auth_client,
+        user_eval_template,
+        agent_eval_template,
+    ):
+        resp = auth_client.post(
+            "/model-hub/eval-templates/list/",
+            data={
+                "owner_filter": "user",
+                "filters": {
+                    "eval_type": ["code"],
+                    "output_type": ["deterministic"],
+                },
+                "filter_combinator": "or",
+            },
+            format="json",
+        )
+        assert resp.status_code == 200
+        names = {item["name"] for item in resp.data["result"]["items"]}
+        assert names == {user_eval_template.name, agent_eval_template.name}
+
+        bad = auth_client.post(
+            "/model-hub/eval-templates/list/",
+            data={"filter_combinator": "xor"},
+            format="json",
+        )
+        assert bad.status_code == 400

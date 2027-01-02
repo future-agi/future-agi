@@ -45,7 +45,7 @@ export default function CategoricalSettings({ control }) {
           />
           {fields.length > 1 && (
             <IconButton size="small" onClick={() => remove(index)}>
-              <Iconify icon="solar:close-linear" width={20} />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           )}
         </Stack>

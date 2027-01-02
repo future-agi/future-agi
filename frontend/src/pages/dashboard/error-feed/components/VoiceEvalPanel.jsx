@@ -13,6 +13,8 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
 import ContentSkeleton from "src/components/content-skeleton";
+import ErrorState from "src/components/error-state";
+import { safePlay } from "src/utils/safePlay";
 
 // Marker pin tokens (status roles index theme.palette.status).
 const FAIL_COLOR = "status.danger.solid";
@@ -221,7 +223,7 @@ function useAudioPlayer({
       setPlaying(false);
     } else {
       onActiveChange?.();
-      audio.play();
+      safePlay(audio);
       setPlaying(true);
     }
   };
@@ -254,7 +256,7 @@ function useAudioPlayer({
           >
             <Iconify
               icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-              width={16}
+              width={14}
             />
           </IconButton>
           <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -268,7 +270,7 @@ function useAudioPlayer({
             />
           </Box>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.secondary"
             sx={{
@@ -346,7 +348,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
               }}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 color="text.disabled"
                 sx={{
                   fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -359,7 +361,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
               </Typography>
               <Box sx={{ flex: 1, minWidth: 0 }}>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   sx={{
                     color: isAgent ? "accent.brand" : "text.secondary",
@@ -371,7 +373,7 @@ function Transcript({ lines, currentTime, onSeek, dense }) {
                   {isAgent ? "Agent" : "Caller"}
                 </Typography>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   color="text.primary"
                   sx={{ lineHeight: 1.55 }}
                 >
@@ -407,11 +409,11 @@ function JudgeReasonCard({ reason, score }) {
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 0.75 }}>
         <Iconify
           icon="solar:scale-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.secondary"
           sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -430,7 +432,7 @@ function JudgeReasonCard({ reason, score }) {
           />
         )}
       </Stack>
-      <Typography fontSize="12px" color="text.primary" sx={{ lineHeight: 1.6 }}>
+      <Typography fontSize="11px" color="text.primary" sx={{ lineHeight: 1.6 }}>
         {reason}
       </Typography>
     </Box>
@@ -468,7 +470,12 @@ function toTranscriptLines(detail) {
 }
 
 function useVoiceCallData(traceId, projectId) {
-  const { data: detail, isLoading } = useVoiceCallDetail(traceId, {
+  const {
+    data: detail,
+    isLoading,
+    isError,
+    refetch,
+  } = useVoiceCallDetail(traceId, {
     enabled: !!traceId,
     projectId,
   });
@@ -480,6 +487,9 @@ function useVoiceCallData(traceId, projectId) {
     null;
   return {
     isLoading,
+    // A failed background refetch keeps showing the cached call.
+    isError: isError && !detail,
+    refetch,
     lines,
     recordingUrl,
     duration: detail?.duration_seconds ?? null,
@@ -516,7 +526,7 @@ function CallColumn({
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: accentColor,
@@ -531,12 +541,18 @@ function CallColumn({
         <Stack alignItems="center" sx={{ py: 3 }}>
           <CircularProgress size={18} />
         </Stack>
+      ) : call.isError ? (
+        <ErrorState
+          title="Couldn't load this call"
+          onRetry={() => call.refetch()}
+          sx={{ py: 2 }}
+        />
       ) : (
         <>
           {call.recordingUrl ? (
             player.render
           ) : (
-            <Typography fontSize="12px" color="text.disabled">
+            <Typography fontSize="11px" color="text.disabled">
               No recording available — transcript only.
             </Typography>
           )}
@@ -611,22 +627,43 @@ export default function VoiceEvalPanel({
     );
   }
 
+  const judgeCard = judgeReason && (
+    <JudgeReasonCard reason={judgeReason} score={judgeScore} />
+  );
+
+  if (failCall.isError) {
+    return (
+      <Stack gap={1.25}>
+        <ErrorState
+          title="Couldn't load the call details"
+          detail="The call recording and transcript could not be loaded."
+          onRetry={() => failCall.refetch()}
+          sx={{ py: 4 }}
+        />
+        {judgeCard}
+      </Stack>
+    );
+  }
+
   if (!failCall.lines.length && !failCall.recordingUrl) {
     return (
-      <Stack
-        alignItems="center"
-        justifyContent="center"
-        gap={0.5}
-        sx={{ py: 5 }}
-      >
-        <Iconify
-          icon="solar:end-call-linear"
-          width={20}
-          sx={{ color: "text.disabled" }}
-        />
-        <Typography fontSize="12px" color="text.secondary">
-          No voice evidence found for this call.
-        </Typography>
+      <Stack gap={1.25}>
+        <Stack
+          alignItems="center"
+          justifyContent="center"
+          gap={0.5}
+          sx={{ py: 5 }}
+        >
+          <Iconify
+            icon="solar:end-call-linear"
+            width={18}
+            sx={{ color: "text.disabled" }}
+          />
+          <Typography fontSize="11px" color="text.secondary">
+            No voice evidence found for this call.
+          </Typography>
+        </Stack>
+        {judgeCard}
       </Stack>
     );
   }
@@ -647,7 +684,7 @@ export default function VoiceEvalPanel({
                     ? "solar:list-linear"
                     : "solar:transfer-horizontal-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             onClick={() => setSplitView((v) => !v)}
@@ -666,7 +703,7 @@ export default function VoiceEvalPanel({
           {failCall.recordingUrl ? (
             singlePlayer.render
           ) : (
-            <Typography fontSize="12px" color="text.disabled">
+            <Typography fontSize="11px" color="text.disabled">
               No recording available — transcript only.
             </Typography>
           )}
@@ -707,9 +744,7 @@ export default function VoiceEvalPanel({
         </Box>
       )}
 
-      {judgeReason && (
-        <JudgeReasonCard reason={judgeReason} score={judgeScore} />
-      )}
+      {judgeCard}
     </Stack>
   );
 }

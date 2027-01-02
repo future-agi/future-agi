@@ -4787,184 +4787,25 @@ export const simulationAgentccJourneys = [
   },
   {
     id: "AGENTCC-API-001",
-    title:
-      "Gateway blocklist create, add words, remove words, update, and delete lifecycle",
-    tags: [
-      "gateway",
-      "agentcc",
-      "blocklists",
-      "mutating",
-      "data-roundtrip",
-      "db-audit",
-    ],
-    async run({ client, cleanup, runId, evidence, organizationId }) {
+    title: "Gateway blocklist writes require inline keyword words or patterns",
+    tags: ["gateway", "agentcc", "blocklists", "mutating"],
+    async run({ client, evidence }) {
       requireMutations();
-      const name = `api_journey_blocklist_${runId.replace(/[^a-z0-9]/gi, "_")}`;
-
-      const created = await client.post(apiPath("/agentcc/blocklists/"), {
-        name,
-        description: "Temporary blocklist for API journey regression.",
-        words: ["blocked-alpha"],
-        is_active: true,
-      });
-      assert(created?.id, "Blocklist create did not return id.");
-      cleanup.defer("delete API journey blocklist", () =>
-        ignoreNotFound(() =>
-          client.delete(
-            apiPath("/agentcc/blocklists/{id}/", { id: created.id }),
-          ),
-        ),
-      );
-
-      let dbAudit = await loadAgentccBlocklistDbAudit({
-        blocklistId: created.id,
-        organizationId,
-      });
-      assert(
-        dbAudit.id === created.id &&
-          dbAudit.name === name &&
-          dbAudit.organization_id === organizationId &&
-          dbAudit.deleted === false,
-        "Blocklist DB audit did not find the created org-scoped active row.",
-      );
-
-      const duplicateCreate = await expectApiError(
+      const refused = await expectApiError(
         () =>
           client.post(apiPath("/agentcc/blocklists/"), {
-            name,
-            description: "Duplicate blocklist should be rejected.",
+            name: "stored-blocklist-is-unsupported",
             words: ["blocked-alpha"],
           }),
         [400],
-        "Blocklist create accepted a duplicate active name.",
+        "Stored blocklist create was accepted even though the gateway cannot sync it.",
       );
+      const message = errorText(refused);
       assert(
-        errorText(duplicateCreate).toLowerCase().includes("unique") ||
-          errorText(duplicateCreate).toLowerCase().includes("duplicate"),
-        "Duplicate blocklist create did not return a uniqueness error.",
+        message.includes("config.words") && message.includes("config.patterns"),
+        "Stored blocklist refusal did not point to inline config.words or config.patterns.",
       );
-
-      const invalidCreate = await expectApiError(
-        () =>
-          client.post(apiPath("/agentcc/blocklists/"), {
-            name: `${name}_invalid`,
-            words: "blocked-alpha",
-          }),
-        [400],
-        "Blocklist create accepted a non-array words payload.",
-      );
-      assert(
-        errorText(invalidCreate).toLowerCase().includes("words"),
-        "Invalid blocklist create did not explain the words validation failure.",
-      );
-
-      const detail = await client.get(
-        apiPath("/agentcc/blocklists/{id}/", { id: created.id }),
-      );
-      assert(
-        detail?.id === created.id &&
-          detail.name === name &&
-          asArray(detail.words).includes("blocked-alpha"),
-        "Blocklist detail did not return the created row.",
-      );
-
-      const listed = asArray(await client.get(apiPath("/agentcc/blocklists/")));
-      assert(
-        listed.some((blocklist) => blocklist.id === created.id),
-        "Created blocklist was not visible through list.",
-      );
-
-      const invalidAdd = await expectApiError(
-        () =>
-          client.post(
-            apiPath("/agentcc/blocklists/{id}/add-words/", { id: created.id }),
-            { words: ["blocked-gamma", 123] },
-          ),
-        [400],
-        "Blocklist add-words accepted a non-string word.",
-      );
-      assert(
-        errorText(invalidAdd).includes("Word at index 1 must be a string"),
-        "Blocklist add-words did not identify the invalid word position.",
-      );
-
-      const withWords = await client.post(
-        apiPath("/agentcc/blocklists/{id}/add-words/", { id: created.id }),
-        { words: ["blocked-alpha", "blocked-beta"] },
-      );
-      assert(
-        asArray(withWords.words).includes("blocked-beta"),
-        "Blocklist add-words did not persist the added word.",
-      );
-
-      const withoutAlpha = await client.post(
-        apiPath("/agentcc/blocklists/{id}/remove-words/", { id: created.id }),
-        { words: ["blocked-alpha"] },
-      );
-      assert(
-        !asArray(withoutAlpha.words).includes("blocked-alpha") &&
-          asArray(withoutAlpha.words).includes("blocked-beta"),
-        "Blocklist remove-words did not remove only the requested word.",
-      );
-
-      const invalidRemove = await expectApiError(
-        () =>
-          client.post(
-            apiPath("/agentcc/blocklists/{id}/remove-words/", {
-              id: created.id,
-            }),
-            { words: "blocked-beta" },
-          ),
-        [400],
-        "Blocklist remove-words accepted a non-array words payload.",
-      );
-      assert(
-        errorText(invalidRemove).toLowerCase().includes("words must be a list"),
-        "Blocklist remove-words did not explain the words-list validation failure.",
-      );
-
-      const updated = await client.patch(
-        apiPath("/agentcc/blocklists/{id}/", { id: created.id }),
-        {
-          description:
-            "Updated temporary blocklist for API journey regression.",
-          is_active: false,
-        },
-      );
-      assert(
-        updated.is_active === false,
-        "Blocklist update did not persist is_active.",
-      );
-
-      await client.delete(
-        apiPath("/agentcc/blocklists/{id}/", { id: created.id }),
-      );
-      const afterDeleteList = asArray(
-        await client.get(apiPath("/agentcc/blocklists/")),
-      );
-      assert(
-        !afterDeleteList.some((blocklist) => blocklist.id === created.id),
-        "Deleted blocklist was still visible in list.",
-      );
-
-      dbAudit = await loadAgentccBlocklistDbAudit({
-        blocklistId: created.id,
-        organizationId,
-      });
-      assert(
-        dbAudit.deleted === true && dbAudit.deleted_at_set === true,
-        "Blocklist DB audit did not show soft-delete state.",
-      );
-
-      evidence.push({
-        blocklist_id: created.id,
-        blocklist_name: name,
-        duplicate_create_status: duplicateCreate.status,
-        invalid_create_status: invalidCreate.status,
-        invalid_add_status: invalidAdd.status,
-        invalid_remove_status: invalidRemove.status,
-        deleted_at_set: dbAudit.deleted_at_set,
-      });
+      evidence.push({ status: refused.status, inline_config_required: true });
     },
   },
   {
@@ -6663,23 +6504,19 @@ export const simulationAgentccJourneys = [
         "Gateway request-log CSV export did not include all seeded rows.",
       );
 
-      const jsonExport = await client.get(
+      const jsonRows = await client.get(
         apiPath("/agentcc/request-logs/export/"),
         {
           query: { api_key_id: apiKeyId, export_format: "json" },
         },
       );
-      const jsonRows = String(jsonExport)
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
       assert(
-        jsonRows.length === 3 &&
+        Array.isArray(jsonRows) &&
+          jsonRows.length === 3 &&
           jsonRows.some((row) => row.request_id === success.request_id) &&
           jsonRows.some((row) => row.request_id === error.request_id) &&
           jsonRows.some((row) => row.request_id === stream.request_id),
-        "Gateway request-log NDJSON export did not include all seeded rows.",
+        "Gateway request-log JSON export did not include all seeded rows.",
       );
 
       const emptyExportError = await expectApiError(
@@ -6716,7 +6553,7 @@ export const simulationAgentccJourneys = [
           )?.request_count || 0,
         ),
         csv_export_bytes: csvExport.length,
-        ndjson_export_rows: jsonRows.length,
+        json_export_rows: jsonRows.length,
         cleanup_remaining_count: cleanupAudit.remaining_count,
       });
     },
@@ -8161,6 +7998,7 @@ export const simulationAgentccJourneys = [
             username: `api_journey_${suffix}`,
             password: initialPassword,
             api_key: initialApiKey,
+            from_email: "api-journey-alerts@example.com",
           },
           is_active: false,
           cooldown_minutes: 17,
@@ -13733,27 +13571,6 @@ SELECT json_build_object(
     WHERE deleted = false
   )
 );
-`;
-  return runPostgresJson(sql);
-}
-
-async function loadAgentccBlocklistDbAudit({ blocklistId, organizationId }) {
-  const sql = `
-SELECT COALESCE((
-  SELECT json_build_object(
-    'id', id::text,
-    'organization_id', organization_id::text,
-    'name', name,
-    'description', description,
-    'words', words,
-    'is_active', is_active,
-    'deleted', deleted,
-    'deleted_at_set', deleted_at IS NOT NULL
-  )
-  FROM agentcc_blocklist
-  WHERE id = ${sqlUuid(blocklistId)}
-    AND organization_id = ${sqlUuid(organizationId)}
-), '{}'::json);
 `;
   return runPostgresJson(sql);
 }

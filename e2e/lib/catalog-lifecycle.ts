@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import pg from 'pg';
 import { test as fixtures } from './fixtures';
 import { E2E } from './env';
+import { runDockerAsync } from './docker-command';
 
 // H5 only. Local allowlist of values that are the same on every machine. Every
 // machine-specific pin is either declared by the operator through E2E_H5_*
@@ -275,6 +276,10 @@ async function docker(args: string[], env: NodeJS.ProcessEnv = {}, binary = fals
         stdout: String(stdout), stderr: String(stderr), uncertain: Boolean(error?.killed) || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
     }));
 }
+function execProbe(operation: string, container: string, command: string[], flags: string[] = [], acceptExit?: (code: number) => boolean) {
+  return runDockerAsync(`${operation} in ${container}`, ['--context', h5DockerContext(), 'exec', ...flags, container, ...command],
+    { timeout: 60_000, acceptExit });
+}
 async function checked(args: string[], env?: NodeJS.ProcessEnv) {
   const r = await docker(args, env);
   invariant(r.code === 0 && !r.uncertain, 'Docker read/operation failed: ' + args[0]);
@@ -310,8 +315,8 @@ export class CatalogLifecycle {
     validateSourceGrants(grants, Number(roles[0].n));
     await h5.sourceSelect('SELECT id FROM spans LIMIT 0');
     const kafka = h5.service('property-catalog-kafka');
-    const cli = await docker(['exec', kafka.Id, '/bin/sh', '-c',
-      'test -x /opt/kafka/bin/kafka-get-offsets.sh && test -x /opt/kafka/bin/kafka-consumer-groups.sh && command -v java']);
+    const cli = await execProbe('Check Kafka tools', kafka.Id, ['/bin/sh', '-c',
+      'test -x /opt/kafka/bin/kafka-get-offsets.sh && test -x /opt/kafka/bin/kafka-consumer-groups.sh && command -v java'], [], code => code === 1 || code === 127);
     if (cli.code === 0) h5.audit = kafka.Id;
     else {
       invariant(process.env.E2E_H5_AUDIT_CONTAINER === '1',
@@ -336,9 +341,10 @@ export class CatalogLifecycle {
   }
   private async adminSelect<T>(sql: string, params: Record<string, string> = {}): Promise<T[]> {
     invariant(sql.startsWith('SELECT ') && !sql.includes(';'), 'one metadata SELECT only');
-    return JSON.parse('[' + (await checked(['exec', this.service('clickhouse').Id, 'clickhouse-client',
+    const { stdout } = await execProbe('Read catalog metadata', this.service('clickhouse').Id, ['clickhouse-client',
       '--readonly', '1', ...Object.entries(params).flatMap(([k, v]) => ['--param_' + k, v]),
-      '--query', sql + ' FORMAT JSONEachRow'])).trim().split('\n').filter(Boolean).join(',') + ']');
+      '--query', sql + ' FORMAT JSONEachRow']);
+    return JSON.parse('[' + stdout.trim().split('\n').filter(Boolean).join(',') + ']');
   }
   async sourceSelect<T>(sql: string, params: Record<string, string> = {}): Promise<T[]> {
     invariant(sql.startsWith('SELECT ') && !sql.includes(';'), 'one source SELECT only');
@@ -512,9 +518,9 @@ export class CatalogLifecycle {
       this.audit = await this.create('audit', '/bin/sh', ['-c', 'exec sleep 600'], {}, false, this.pins.auditImage);
       await checked(['start', this.audit]);
     }
-    const output = await checked(['exec', '-e', 'KAFKA_HEAP_OPTS=-Xms32m -Xmx128m', this.audit,
-      '/opt/kafka/bin/kafka-consumer-groups.sh', '--bootstrap-server', H5_PIN.broker,
-      '--describe', '--group', H5_PIN.group]);
+    const { stdout: output } = await execProbe('Read Kafka offsets', this.audit,
+      ['/opt/kafka/bin/kafka-consumer-groups.sh', '--bootstrap-server', H5_PIN.broker, '--describe', '--group', H5_PIN.group],
+      ['-e', 'KAFKA_HEAP_OPTS=-Xms32m -Xmx128m']);
     this.receipts.push({ phase: 'offsets-raw', at: new Date().toISOString(), output });
     const rows = parseOffsets(output, this.pins.partitions);
     this.receipts.push({ phase: 'offsets', at: new Date().toISOString(), rows });

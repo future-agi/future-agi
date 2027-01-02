@@ -18,7 +18,7 @@ import {
 // The create wizard's preview chart spans the selected time window. The
 // preview returns only the buckets that hold data; with one bucket the chart
 // fitted its axis around that point and ran it days past today with 7D
-// selected (OME-146 alerts-wizard step 2).
+// selected (alerts-wizard step 2).
 
 // The graph was read at 12:00:20 UTC on 29 Nov, so the read minute ends at
 // 12:01.
@@ -28,7 +28,7 @@ const ONE_BUCKET = {
   result: [{ timestamp: "2026-11-29T05:00:00", value: 50 }],
 };
 
-// A preset range sends offset-less text, which the server reads as UTC.
+// A preset range is offset-less local text, read as browser-local time.
 const SEVEN_DAYS = {
   dateFilter: ["2026-11-22 12:00:20", "2026-11-29 23:59:59"],
   dateOption: "7D",

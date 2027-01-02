@@ -13,7 +13,10 @@ vi.hoisted(() => {
   });
 });
 
-import { buildFilterDefinitions, normalizeFilters } from "./common";
+import {
+  buildFilterDefinitions,
+  normalizeFilters,
+} from "./common";
 
 describe("prompt metric property registry definitions", () => {
   it("retains the registry identity separately from the native column id", () => {

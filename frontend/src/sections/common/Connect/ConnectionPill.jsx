@@ -25,7 +25,7 @@ export function StatusGlyph({ tone, size = 8, icon = 13 }) {
   if (tone === "locked")
     return (
       <Iconify
-        icon="mdi:lock-outline"
+        icon="solar:lock-linear"
         width={icon}
         sx={{ color: "text.secondary", flexShrink: 0 }}
         aria-hidden
@@ -34,7 +34,7 @@ export function StatusGlyph({ tone, size = 8, icon = 13 }) {
   if (tone === "update")
     return (
       <Iconify
-        icon="mdi:alert"
+        icon="solar:danger-triangle-linear"
         width={icon}
         sx={{ color: "warning.main", flexShrink: 0 }}
         aria-hidden

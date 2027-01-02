@@ -1,0 +1,421 @@
+# Simulation 3 of 3: designs, runs and their results, scenario coverage and tags.
+#
+# Two families of agent version tools. Which one works depends on who owns the agent
+# (`managed_by_environment` in list_agents and get_agent):
+#   false: change_, retry_, discard_agent_version and set_production_version.
+#   true:  create_, retry_, discard_environment_agent_version and
+#          set_environment_default_version.
+
+list_environment_runs:
+  title: List an environment's runs
+  description: >
+    List one environment's runs, newest first, with id (the test_execution_id), status, start time, scenario_pass_rate,
+    scenario and trial counts, versions used and cost. Take run_test_id from the row in list_harness_environments. Read a
+    run with list_run_calls; compare two or more with compare_environment_runs. For the runs of one agent over all
+    environments use list_agent_runs.
+  keywords:
+    [history, previous simulation, last week, trend, pass rate, regression, got worse, flipped
+     scenario, trials, finished]
+  params:
+    run_test_id: "run_test_id of the environment in list_harness_environments. It is not the environment ID."
+    status: "Only runs in this state."
+    search: "Text in the status, agent name or scenario name of a run, any case; also a version such as v3 or the start of a run ID (8 characters or more)."
+    page: "Page number, starting at 1."
+    limit: "Runs per page, 1 to 100, default 10."
+
+list_run_calls:
+  title: Read a run's results
+  description: >
+    Return a run's status, pass and fail counts and one page of its calls (trials) with outcome, reason, evaluations
+    and the checks that did not pass. This is the tool to poll while a run goes and to find what failed: execution.status
+    ends as completed, failed or cancelled. Long reasons are cut; get_call_execution has them whole, with the transcript.
+    For percentiles, costs and failure breakdowns of the whole run use get_run_analytics.
+  keywords:
+    [failed trials, red results, simulated conversations, progress, finished, pass rate, test case,
+     persona, transcript, caller]
+  params:
+    test_execution_id: &run "Run ID: test_execution_id from run_environment or last_run in list_harness_environments, or id from list_environment_runs."
+    search: "Text in the goal, scenario name, end reason or error message, any case."
+    filters: "JSON text of lists of strings, for example {\"status\":[\"failed\",\"error\"]}. Keys: status (passed, failed, inconclusive, no_score, error, cancelled, queued, in_progress), goal, sub_goal, scenario, situation, persona, age, attack, task, actor."
+    ordering: "Sort field, with - for descending. result and trials_passed need rows=scenarios."
+    rows: "calls (default): one row per trial. scenarios: one row per scenario with the ID and outcome of each trial, which shows flaky ones."
+    group_by: "Counts by this field in groups, which also shows the values filters can take. actor needs rows=scenarios. Leave out for no grouping."
+    group_key: "Keeps one group: a key from groups of an earlier answer. Needs group_by."
+    page: "Page number, starting at 1."
+    page_size: "Rows per page, 1 to 100 (scenarios: 50), default 20. More failed rows than that may not fit in one answer."
+  no_default: [page_size]
+
+get_run_analytics:
+  title: Analyse a whole run
+  description: >
+    Return a run's totals: pass rates, riskiest scenarios, failure breakdown, latency percentiles, duration, tokens,
+    cost and trends. Use it for "how did the run go" and for latency or cost; the single calls behind a number are
+    in list_run_calls. For pass and flaky counts per scenario get_run_reliability is smaller.
+  keywords: [p95 latency, statistics, failure reasons, distribution, interruptions, csat, dashboard]
+  params:
+    test_execution_id: *run
+
+get_run_reliability:
+  title: Pass and flaky counts of a run
+  description: >
+    Return how reliable a run was over its trials: scenario pass rate, flaky scenarios, pass^k, and one row per scenario
+    with its counts and the trials that did not pass. failing_only keeps the scenarios that did not pass; include failure_context adds
+    the failed check, its reason, a quote and a sample_call_id for get_call_execution. It is the shortest way to a
+    run's failures.
+  keywords: [consistency, failing scenarios, stability, failure summary]
+  params:
+    test_execution_id: *run
+    failing_only: "true returns only scenarios that failed or are flaky. Default false."
+    include: "failure_context adds why each scenario failed, with a quote and a sample call. Leave out for counts only."
+
+get_run_trial_routes:
+  title: Where trials of a scenario diverge
+  description: >
+    Line up all trials of one scenario in a run, step by step, and show the first step where they went different ways. Use
+    it when the same scenario passes once and fails another time. tool_calls adds the tools called; compare puts two
+    trials side by side.
+  keywords: [tries diverged, where split, same scenario different path, branches, repeat attempts]
+  params:
+    test_execution_id: *run
+    scenario_key: "source_scenario_key of a call in list_run_calls."
+    tool_calls: "true adds a column for each tool called. Default false."
+    compare: "Two trial numbers of the scenario to put side by side, for example \"3,1\"."
+
+get_run_call_traces:
+  title: Traces of one simulated call
+  description: >
+    List the traces the agent itself sent while it handled one simulated call: trace_id, name, status and latency, with
+    their project_id. get_trace opens one with its spans (model calls, retrieval, tools), which shows what happened
+    inside the agent. The conversation and the grading are in get_call_execution. Empty when the agent sends no traces.
+  keywords: [observability, what did it query, internal steps, llm calls, slow turn]
+  params:
+    test_execution_id: *run
+    call_execution_id: &call "Call ID (UUID): id of a row in list_run_calls. It is not the run's test_execution_id."
+
+compare_environment_runs:
+  title: Compare simulation runs
+  description: >
+    Compare 2 to 8 finished runs of one environment and show which scenarios got better or worse against the first
+    run. Use it to see whether a new agent version regressed. Rows that moved most come first, with pass counts per
+    run. comparability says when two runs used different versions or splits.
+  keywords: [regression, before and after, diff, flipped from pass to fail, side by side, baseline, between two runs]
+  params:
+    id: &env "Environment ID (UUID): id from list_harness_environments, or job.job_id from create_environment_build."
+    runs: "2 to 8 run IDs separated by commas, the baseline first: id from list_environment_runs."
+    search: "Text in the goal or scenario name, any case."
+    filters: "JSON text of lists of strings, for example {\"scenario_result\":[\"failed\",\"flaky\"]}. Also status, goal, sub_goal, scenario, persona, age, attack, task."
+    ordering: "movement (default): scenarios that changed most first. scenario: by name."
+    group_by: "Groups the scenarios by this field. Leave out for no grouping."
+    page: "Page number, starting at 1."
+    page_size: "Scenarios per page, 1 to 100, default 25."
+
+add_run_evaluation:
+  title: Grade a finished run with a new eval
+  description: >
+    Add an evaluation to an environment and grade the calls of one finished run with it, without running the calls again.
+    Later runs of the environment use it too. Grading calls models and may incur usage charges. To repeat evals the
+    environment already has use rerun_run_evaluations.
+  keywords:
+    [score finished calls, attach judge, afterwards, same conversations, politeness, without
+     calling again, last run]
+  params:
+    id: *env
+    execution_id: &finished_run "Finished run: id from list_environment_runs, or test_execution_id."
+    name: "Exact name of an eval template, for example from evaluations.suggested in get_harness_environment or list_eval_templates."
+    required: "true: a call that fails this eval fails as a whole. Default false."
+    pass_threshold: "Lowest passing score, 0 to 1, for example 0.7."
+
+rerun_run_evaluations:
+  title: Grade a run again
+  description: >
+    Grade the calls of a finished run again with evals the environment already has. The calls are not repeated; each old
+    score of those evals is replaced. Grading calls models and may incur usage charges. For an eval the environment does
+    not have yet use add_run_evaluation.
+  keywords: [regrade, rescore, judge again, changed rubric, tool judge]
+  params:
+    id: *env
+    execution_id: *finished_run
+    eval_config_ids: "evaluations.selected[].id from get_harness_environment. May be empty only when enable_tool_evaluation is true."
+    enable_tool_evaluation: "true or false turns the judge of tool calls on or off for this environment first. Leave out to keep it."
+
+retry_environment_build:
+  title: Restart a failed build
+  description: >
+    Start a failed or stopped environment build again from its approved design. It goes on from the last step that
+    can be kept, named in resume_from, or from the beginning. If the agent has a newer version since, the design can be
+    read again; its edits and approval are then lost and it waits for approval. It calls models and may incur usage charges; poll
+    get_environment_build. Only for builds; repeat a run with run_environment.
+  keywords: [try again, resume, rebuild, continue build, build error]
+  params:
+    id: *env
+    start_over: "true builds from the beginning even when a later step could be kept. Default false."
+
+get_environment_design_review:
+  title: Read a design waiting for approval
+  description: >
+    Return the design a build proposes and waits to have approved: tables, tools, rules, use cases and actors. Also
+    returns the edits so far and the revision approve_environment_design takes. status is awaiting_approval,
+    approved or discarded. agent_changed true means the agent was read again since, so approval is refused and a new
+    build is needed. For an environment designed in the builder's chat use get_scratch_design_edits.
+  keywords: [proposed plan, before building, what will be tested, review plan, approval pending]
+  params:
+    id: *env
+
+edit_environment_design:
+  title: Change a design before approval
+  description: >
+    Change one item of a design waiting for approval: remove a table, tool, rule or use case, reword a rule, or add a
+    rule. At least one use case must stay. get_environment_design_impact shows what depends on a table or tool first.
+    Returns the design with its new revision; undo_environment_design_edit takes an edit back.
+  keywords: [drop tool, reword rule, add rule, remove table, adjust plan]
+  params:
+    environment_id: *env
+    op: "remove: take an item out. edit: reword a rule. add: add a rule."
+    kind: "table, tool, rule or use_case. edit and add work only with rule."
+    id: "id of the item in get_environment_design_review. Leave out for add."
+    text: "The rule's new wording, for edit and add."
+
+undo_environment_design_edit:
+  title: Undo a design change
+  description: >
+    Take back one edit of a design that still waits for approval, so the removed or reworded item returns. Returns the
+    design with its new revision. For a design made in the builder's chat use undo_scratch_design_edit.
+  keywords: [put back, revert, restore tool, bring back]
+  params:
+    id: *env
+    edit_id: "edits[].edit_id from get_environment_design_review."
+
+get_environment_design_impact:
+  title: What a design item is used by
+  description: >
+    Show what removing one table or tool from a design waiting for approval would touch: the tools that read or change it,
+    and the rules and use cases that name it. Changes nothing; remove it with edit_environment_design.
+  keywords: [dependencies, what breaks, side effects, before removing]
+  params:
+    environment_id: *env
+    kind: table or tool.
+    id: "id of the table or tool in get_environment_design_review."
+
+approve_environment_design:
+  title: Approve a design and build it
+  description: >
+    Approve a design waiting for approval, with its edits, and start the build from it. The approval is the user's
+    decision. The build calls models and may incur usage charges; poll get_environment_build. A design that changed since
+    it was read is refused with design_review_changed. For a design made in the builder's chat use
+    approve_scratch_design.
+  keywords: [accept plan, go ahead, start building, sign off, looks good]
+  params:
+    id: *env
+    revision: "revision from get_environment_design_review."
+    sources: "Only for a build that was given files or a knowledge base: accepts what was read from them. The values come from job.metadata.source_review in get_environment_build."
+    sources.review_id: "source_review.id."
+    sources.expected_revision: "source_review.revision."
+    sources.expected_draft_digest: "source_review.draft_digest."
+    sources.expected_schema_digest: "source_review.schema_digest."
+    sources.idempotency_key: "Any unique text; the same one repeats the same approval safely."
+
+retry_environment_design_source:
+  title: Read a build's files again
+  description: >
+    Read again the files and knowledge bases given to a build whose design waits for approval, after a read that failed or
+    found nothing. Returns the new source_review_id; get_environment_build shows the result.
+  keywords: [knowledge base failed, attached documents, choked, source_failed, reload]
+  params:
+    id: *env
+
+remove_environment_design_source:
+  title: Take a file out of a build
+  description: >
+    Remove one file or knowledge base item from what a build waiting for design approval may read, and read the rest
+    again. With none left source_review_id is null and the design comes from the agent alone.
+  keywords: [detach document, drop knowledge base, take out wrong pdf, attachment]
+  params:
+    id: *env
+    key: "key of the item in job.metadata.review_sources of get_environment_build."
+
+discard_environment_design:
+  title: Discard a design
+  description: >
+    Throw away a design that waits for approval, or one whose agent is still being read, and delete its environment.
+    Nothing is built and no tool brings it back. A build that already started is stopped with cancel_environment_build.
+  keywords: [reject plan, cancel design, do not build]
+  params:
+    id: *env
+
+get_scratch_design_edits:
+  title: Read a chat design's edits
+  description: >
+    Return the edits made to a design that the builder's chat asks to approve, its status and its revision. This is
+    for an environment designed from scratch in the chat, not from an agent. The design itself is in
+    conversation.blocking_input.design_proposal of get_environment_build; approve_scratch_design takes the revision.
+    For a design made from an agent use get_environment_design_review.
+  keywords: [builder chat, proposal, pending approval]
+  params:
+    id: *env
+
+edit_scratch_design:
+  title: Change a chat design
+  description: >
+    Change one item of the design the builder's chat asks to approve: remove it, or reword a rule. Items are named by
+    section and position in design_proposal of get_environment_build. At least one use case must stay. Returns the edits
+    with the new revision. For a design made from an agent use edit_environment_design.
+  keywords: [from scratch, builder chat, drop item, reword rule]
+  params:
+    id: *env
+    op: "remove: take the item out. edit: reword a rule."
+    section: "List that holds the item: records, tools, rules, people or use_cases. edit works only with rules."
+    index: "Position of the item in that section of the proposal, starting at 0."
+    text: "The rule's new wording, at most max_rule_chars from get_scratch_design_edits. Only for edit."
+
+undo_scratch_design_edit:
+  title: Undo a chat design change
+  description: >
+    Take back one edit of a design made in the builder's chat that still waits for approval. Returns the edits with the
+    new revision. For a design made from an agent use undo_environment_design_edit.
+  keywords: [from scratch, builder chat, revert, put back]
+  params:
+    id: *env
+    edit_id: "edits[].edit_id from get_scratch_design_edits."
+
+get_scratch_design_impact:
+  title: What a chat design item is used by
+  description: >
+    Show which tools and rules of a design made in the builder's chat name one record or tool, before it is removed.
+    Changes nothing. For a design made from an agent use get_environment_design_impact.
+  keywords: [from scratch, builder chat, dependencies, what breaks]
+  params:
+    id: *env
+    section: records or tools.
+    index: "Position of the item in that section of the proposal, starting at 0."
+
+approve_scratch_design:
+  title: Approve a chat design
+  description: >
+    Approve the design the builder's chat asks about, with the edits made, so the builder goes on to build it. The
+    approval is the user's decision. It calls models and may incur usage charges. Refused when the design changed since it
+    was read or still has open dependencies. For a design made from an agent use approve_environment_design.
+  keywords: [from scratch, builder chat, go ahead, sign off]
+  params:
+    id: *env
+    revision: "revision from get_scratch_design_edits."
+
+amend_environment_scenarios:
+  title: Edit or drop scenarios
+  description: >
+    Edit an environment's scenarios: drop them, set a field, or change the simulated person. It cannot write new
+    scenarios. Every change gets a receipt with outcome applied, queued or refused and the reason. Edits stay unsaved
+    until save_environment_drafts; in an environment without versions they apply at once, and a dropped scenario is gone.
+    To take one out of runs and be able to bring it back use archive_environment_scenario.
+  keywords: [change test case, remove scenario, impatient, persona, must pass, max turns, modify]
+  params:
+    id: *env
+    changes: "For example [{\"op\":\"set_field\",\"scenario\":\"refund-late\",\"field\":\"must_pass\",\"value\":true}], [{\"op\":\"drop\",\"scenario\":\"12-15\"}] or [{\"op\":\"set_persona\",\"scenario\":\"4\",\"persona\":{\"personality\":\"Impatient and direct\"}}]."
+    changes.op: "drop, set_field (with field and value) or set_persona (with persona)."
+    changes.scenario: "scenario_key or number from list_harness_scenarios, a range of numbers such as \"12-30\", or several separated by commas. Not a name with spaces: a number inside it picks the scenario of that number."
+    changes.scenarios: "A list of keys or numbers instead of scenario."
+    changes.field: "must_pass, max_turns (2 to 20, chat only), tests, background_noise (voice only), keywords, faults, sources or negative_controls. list_harness_scenarios gives them in scenario_editing.editable_fields."
+    changes.value: "The new value; the type depends on field, for example true or 8."
+    changes.persona: "Fields to change: personality, communication_style, languages, location, occupation, accent (voice only). Valid values are in scenario_editing.persona_choices of list_harness_scenarios."
+    rework: "false refuses an edit after which the scenario must be proved again. Default true allows it."
+
+get_scenario_coverage:
+  title: Find gaps in the test scenarios
+  description: >
+    Show what an environment's scenarios cover and what is not tested, as a grid of the agent's tasks against
+    attacks. uncovered and requested_uncovered name the gaps, and workflows says which have a proof. The scenarios
+    themselves are in list_harness_scenarios.
+  keywords: [untested, holes, missing cases, blind spots, are we testing, completeness]
+  params:
+    id: *env
+
+list_environment_scenario_tags:
+  title: List scenario tags
+  description: >
+    List every tag used on an environment's scenarios. Tags are free labels apart from the versions, so changing them
+    makes no new version. Filter with tags in list_harness_scenarios.
+  keywords: [categories, groups, label names]
+  params:
+    environment_id: *env
+
+change_environment_scenario_tags:
+  title: Tag many scenarios
+  description: >
+    Add tags to, and remove tags from, many scenarios at once. Other tags stay. It applies at once and makes no new
+    version. Returns each scenario's tags. To replace all tags of one scenario use set_scenario_tags.
+  keywords: [label, categorise, mark, bulk]
+  params:
+    environment_id: *env
+    scenario_keys: "scenario_key values from list_harness_scenarios, at most 1000, for example [\"refund-late\"]."
+    add: "Tags to add, for example [\"smoke\"]; up to 64 characters each, at most 20 on one scenario."
+    remove: "Tags to take off."
+
+set_scenario_tags:
+  title: Replace one scenario's tags
+  description: >
+    Set the complete tag list of one scenario; tags not sent are removed and an empty list clears them. It applies at once
+    and makes no new version. To add a tag and keep the others use change_environment_scenario_tags.
+  keywords: [label, overwrite, clear labels]
+  params:
+    environment_id: *env
+    scenario_key: &scenario "scenario_key from list_harness_scenarios, not its id or scenario_id."
+    tags: "All tags the scenario should have, at most 20, for example [\"smoke\", \"refund\"]. [] clears them."
+
+get_scenario_starting_records:
+  title: Data a scenario starts from
+  description: >
+    Return the seeded records one scenario is built on, such as its customer or order, and say for each whether the test
+    world really holds it or it is missing. Use it when a scenario names data that does not seem to exist. Swap a record
+    with rework_scenario_starting_record.
+  keywords: [seed data, fixture, fake customer, order does not exist, test data]
+  params:
+    id: *env
+    scenario_key: *scenario
+
+rework_scenario_starting_record:
+  title: Give a scenario other data
+  description: >
+    Ask the environment's builder to rewrite one scenario so that it starts from another seeded row. The builder calls
+    models and may incur usage charges. Its rework goes to the unsaved changes; save_environment_drafts saves it, and
+    get_scenario_starting_records shows its state.
+  keywords: [replace seed record, swap customer, fix missing data, fixture]
+  params:
+    id: *env
+    scenario_key: *scenario
+    path: "path of the record to replace, a list, from get_scenario_starting_records."
+    table: "Table of the new row, for example orders."
+    key: "Key of the new row, from get_scenario_records."
+
+decide_environment_draft_changes:
+  title: Accept or reject unsaved changes
+  description: >
+    Accept or reject unsaved changes of an environment, one by one, by kind, or all that are left. Once one is decided,
+    all must be decided before the drafts can be validated or saved. Nothing is saved yet: save_environment_drafts does
+    that. To throw all of them away use discard_environment_draft.
+  keywords: [approve edit, keep some, reject others, pick changes, unsaved edits, partial]
+  params:
+    id: *env
+    expected_revisions: "revision per open draft from list_environment_drafts, for example {\"environment\":3,\"suite\":5}. Leave out a piece without a draft."
+    decisions: "For example [{\"id\":\"<change id>\",\"decision\":\"accepted\"}], [{\"kind\":\"actor\",\"decision\":\"rejected\"}] or [{\"remaining\":true,\"decision\":\"accepted\"}]. IDs come from review_environment_drafts."
+
+discard_environment_draft:
+  title: Throw away unsaved changes
+  description: >
+    Delete all unsaved changes of the environment part or of the scenarios. Saved versions stay as they are. It cannot be
+    undone; to reject only some changes use decide_environment_draft_changes.
+  keywords: [scrap unsaved edits, throw out draft, bin changes, suite edits, scenario edits, reset, undo edits, start over]
+  params:
+    id: *env
+    piece: "suite: the unsaved scenario edits. environment: all other unsaved edits, actors included."
+  enum:
+    piece: [environment, suite]
+
+stop_simulation_run:
+  title: Stop a simulation run
+  description: >
+    Stop a simulation run that has not finished, so that no further calls or chats start.
+    Finished calls keep their results; calls under way are cancelled. A finished run is
+    refused, and so is one that is only being graded. Run IDs come from
+    list_environment_runs, list_test_executions or the answer of run_environment.
+  keywords: [cancel run, kill run, abort, halt, test execution, wrong environment, burning credits]
+  params:
+    test_execution_id: ID of the run (a test execution), not of the environment.

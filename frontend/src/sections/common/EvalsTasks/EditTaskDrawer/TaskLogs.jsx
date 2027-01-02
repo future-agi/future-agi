@@ -8,7 +8,11 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { ShowComponent } from "src/components/show";
 import { formatTraceTimestamp, toValidDate } from "src/utils/format-time";
-import { readEvalTaskLogs } from "../task_log_read";
+import {
+  countsWindowLabel,
+  readEvalTaskLogs,
+  windowedCount,
+} from "../task_log_read";
 import {
   warningMessage,
   warningTypeLabel,
@@ -128,6 +132,7 @@ const TaskLogs = ({ evalTaskId }) => {
   };
   const warningGroups = data?.warning_groups || data?.warningGroups || [];
   const warningsCount = data?.warnings_count ?? data?.warningsCount ?? 0;
+  const windowLabel = countsWindowLabel(data);
 
   if (isError && !data) {
     return (
@@ -191,6 +196,11 @@ const TaskLogs = ({ evalTaskId }) => {
           gap: 1,
         }}
       >
+        {windowLabel && (
+          <Typography fontSize="11px" color="text.secondary" mt={2}>
+            {windowLabel}
+          </Typography>
+        )}
         {/* First Row */}
         <Box
           sx={{
@@ -198,10 +208,11 @@ const TaskLogs = ({ evalTaskId }) => {
             my: 2,
           }}
         >
-          <Typography fontSize="12px" minWidth={"200px"}>
-            Success: {data?.success_count ?? data?.successCount}
+          <Typography fontSize="11px" minWidth={"200px"}>
+            Success:{" "}
+            {windowedCount(data, data?.success_count ?? data?.successCount)}
           </Typography>
-          <Typography fontSize="12px">
+          <Typography fontSize="11px">
             Task Run:{" "}
             {(() => {
               const start = toValidDate(data?.start_time ?? data?.startTime);
@@ -213,11 +224,12 @@ const TaskLogs = ({ evalTaskId }) => {
         </Box>
         {/* Second Row */}
         <Box sx={{ display: "flex", mb: 2 }}>
-          <Typography fontSize="12px" minWidth={"200px"}>
+          <Typography fontSize="11px" minWidth={"200px"}>
             Skips: 0
           </Typography>
-          <Typography fontSize="12px">
-            Errors: {data?.errors_count ?? data?.errorsCount}
+          <Typography fontSize="11px">
+            Errors:{" "}
+            {windowedCount(data, data?.errors_count ?? data?.errorsCount)}
           </Typography>
         </Box>
         {warningsCount > 0 && (
@@ -237,10 +249,10 @@ const TaskLogs = ({ evalTaskId }) => {
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={20}
+                width={18}
                 color="warning.main"
               />
-              <Typography fontSize="12px" fontWeight={600}>
+              <Typography fontSize="11px" fontWeight={600}>
                 Runs with warnings: {warningsCount}
               </Typography>
             </Box>
@@ -295,7 +307,7 @@ const TaskLogs = ({ evalTaskId }) => {
                     {/* Icon */}
                     <Iconify
                       icon="solar:danger-triangle-linear"
-                      width={20}
+                      width={18}
                       color="error.main"
                     />
                     <Typography

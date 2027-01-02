@@ -17,6 +17,7 @@ import tomllib
 import unittest
 import urllib.error
 import zipfile
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "futureagi/.ci/lock_wheels.py"
@@ -340,7 +341,9 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertIn(self.ACTION, job)
                     self.assertLess(job.index(command), job.index(self.ACTION))
                     self.assertRegex(job, r"\n    needs: \[[^\]]*\bplan\b")
-        self.assertCountEqual(selecting, ["saml-multiworker", "agentic-eval"])
+        self.assertCountEqual(
+            selecting, ["saml-multiworker", "agentic-eval", "owned-session"]
+        )
         # The base-only jobs do not select the wheel; if one starts to, the
         # loop above makes it adopt the same wiring.
         for name in ("update-safety", "slim-smoke"):
@@ -365,7 +368,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     self.assertIn(skip, command)
                     self.assertIn(takes, job)
                     self.assertLess(job.index(command), job.index(takes))
-        self.assertEqual(selecting, ["saml-multiworker"])
+        self.assertCountEqual(selecting, ["saml-multiworker", "owned-session"])
         # agentic-eval syncs without the ml extra: its install skips the wheel.
         self.assertNotIn('built: "true"', self.jobs["agentic-eval"])
         (command,) = syncs(self.setup)
@@ -568,7 +571,9 @@ def wheel_bytes(name=BUILT_NAME, version="0.8.41"):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as wheel:
         metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nbody\n"
-        wheel.writestr("hdbscan-0.8.41.dist-info/METADATA", metadata)
+        # A ZipInfo carries a fixed 1980-01-01 timestamp, so two calls always
+        # produce the same bytes (writestr(name, ...) would store the clock).
+        wheel.writestr(zipfile.ZipInfo("hdbscan-0.8.41.dist-info/METADATA"), metadata)
     return stream.getvalue()
 
 
@@ -1205,6 +1210,16 @@ class TorchCudaSkipTest(unittest.TestCase):
         self.assertIn("cache-suffix: no-torch-v2", saml)
         self.assertIn("lock_wheels.py skip-torch-cuda uv.lock", saml)
         self.assertIn('--no-install-package "$pkg"', saml)
+
+
+class WheelBytesTest(unittest.TestCase):
+    def test_two_calls_give_the_same_bytes_whatever_the_clock_says(self):
+        # A zip stores time in 2-second steps; a clock that moves a step between
+        # two calls must not change the bytes.
+        ticks = itertools.count(1_800_000_000.0, 2.1)
+        with mock.patch("time.time", side_effect=lambda: next(ticks)):
+            first, second = wheel_bytes(), wheel_bytes()
+        self.assertEqual(first, second)
 
 
 if __name__ == "__main__":

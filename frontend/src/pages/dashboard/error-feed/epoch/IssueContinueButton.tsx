@@ -88,7 +88,7 @@ export default function IssueContinueButton({
           variant="contained"
           color="primary"
           disabled={!canRun || cont.isPending}
-          startIcon={<Iconify icon="solar:play-linear" width={14} />}
+          startIcon={<Iconify icon="solar:play-linear" width={13} />}
           onClick={openPopover}
           data-testid="issue-continue-epoch"
         >
@@ -136,7 +136,7 @@ export default function IssueContinueButton({
                 variant="contained"
                 color="primary"
                 disabled={!canRun || cont.isPending || !payload}
-                startIcon={<Iconify icon="solar:play-linear" width={14} />}
+                startIcon={<Iconify icon="solar:play-linear" width={13} />}
                 onClick={handleSubmit}
                 data-testid="issue-continue-submit"
               >

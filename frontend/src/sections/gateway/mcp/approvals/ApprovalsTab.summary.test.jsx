@@ -234,7 +234,7 @@ describe("approval decision and result", () => {
     expect(el).toHaveTextContent("Message ID: <test-1@mg.example.test>");
     expect(el).toHaveTextContent("Result: Queued. Thank you.");
     const link = within(el).getByRole("link", { name: "Open in Tool calls" });
-    expect(link.getAttribute("href")).toMatch(/\?tab=calls&call=42$/);
+    expect(link.getAttribute("href")).toMatch(/\?hub=calls&sub=log&call=42$/);
   });
 
   it("says when the approved call's result was not recorded", () => {

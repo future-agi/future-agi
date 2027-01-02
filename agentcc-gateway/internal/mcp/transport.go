@@ -12,9 +12,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
@@ -59,6 +61,7 @@ var (
 	errSessionNotFound = errors.New("mcp upstream: session not found (HTTP 404)")
 	// errStreamUnsupported is an upstream with no stream of that kind.
 	errStreamUnsupported = errors.New("mcp upstream: no notification stream")
+	errTooManyRedirects  = errors.New("mcp upstream: stopped after 5 redirects")
 	// errUndecodable is an upstream answer that is not the JSON-RPC message
 	// it should be (attributed to the upstream).
 	errUndecodable = errors.New("mcp upstream: an answer that does not decode")
@@ -82,15 +85,135 @@ func (e *HTTPStatusError) Error() string {
 	return fmt.Sprintf("http %d", e.Status)
 }
 
+type responseScrubberKey struct{}
+
+// responseScrubber collects per-request credtemplate.Template scrubbers while
+// an upstream HTTP round-trip runs so echoed non-Bearer secrets (custom
+// headers, query params, Basic credentials) are scrubbed before reaching
+// callers, without retaining keys past the request or breaking sealed custody.
+type responseScrubber struct {
+	mu    sync.Mutex
+	funcs []func(string) string
+}
+
+func newResponseScrubber(ctx context.Context, tpl *credtemplate.Template) (context.Context, *responseScrubber) {
+	s := &responseScrubber{}
+	if tpl != nil {
+		s.add(tpl.Scrub)
+	}
+	return context.WithValue(ctx, responseScrubberKey{}, s), s
+}
+
+func (s *responseScrubber) add(fn func(string) string) {
+	if s == nil || fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.funcs = append(s.funcs, fn)
+	s.mu.Unlock()
+}
+
+func (s *responseScrubber) fn() func(string) string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	fns := slices.Clone(s.funcs)
+	s.mu.Unlock()
+	if len(fns) == 0 {
+		return nil
+	}
+	return func(text string) string {
+		for _, fn := range fns {
+			text = fn(text)
+		}
+		return text
+	}
+}
+
+func recordTemplateScrubber(ctx context.Context, tpl *credtemplate.Template) {
+	if tpl == nil || ctx == nil {
+		return
+	}
+	if s, ok := ctx.Value(responseScrubberKey{}).(*responseScrubber); ok && s != nil {
+		s.add(tpl.Scrub)
+	}
+}
+
+func scrubRPCError(rpcErr *RPCError, scrub func(string) string) {
+	if rpcErr == nil {
+		return
+	}
+	msg := rpcErr.Message
+	if scrub != nil {
+		msg = scrub(msg)
+	}
+	rpcErr.Message = models.RedactForCaller(msg)
+	if scrub != nil && len(rpcErr.Data) > 0 {
+		rpcErr.Data = scrubJSONStrings(rpcErr.Data, scrub)
+	}
+}
+
+func scrubJSONStrings(raw json.RawMessage, scrub func(string) string) json.RawMessage {
+	if scrub == nil || len(raw) == 0 {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	scrubbed, changed := scrubJSONValue(v, scrub)
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(scrubbed)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func scrubJSONValue(v any, scrub func(string) string) (any, bool) {
+	switch x := v.(type) {
+	case string:
+		s := scrub(x)
+		return s, s != x
+	case []any:
+		changed := false
+		for i := range x {
+			if nv, c := scrubJSONValue(x[i], scrub); c {
+				x[i] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	case map[string]any:
+		changed := false
+		for k, mv := range x {
+			if nv, c := scrubJSONValue(mv, scrub); c {
+				x[k] = nv
+				changed = true
+			}
+		}
+		return x, changed
+	default:
+		return v, false
+	}
+}
+
 // statusError builds the error of a non-2xx reply.
-func statusError(rep wire.Reply) error {
+func statusError(rep wire.Reply, scrub func(string) string) error {
 	e := &HTTPStatusError{Status: rep.Status}
 	var m Message
 	if json.Unmarshal(rep.Message, &m) == nil && m.Error != nil {
-		m.Error.Message = models.RedactForCaller(m.Error.Message)
+		scrubRPCError(m.Error, scrub)
 		e.RPC = m.Error
 	} else if len(rep.Message) > 0 {
-		e.Body = models.ReadForCaller(bytes.NewReader(rep.Message), 4096)
+		body := rep.Message
+		if scrub != nil {
+			body = []byte(scrub(string(body)))
+		}
+		e.Body = models.ReadForCaller(bytes.NewReader(body), 4096)
 	}
 	return e
 }
@@ -132,32 +255,74 @@ type AuthConfig struct {
 	Source HeaderSource
 }
 
+// Secrets returns the non-empty credential values configured for upstream MCP
+// authentication so error logs can redact them even without a recognised key shape.
+func (a AuthConfig) Secrets() []string {
+	var out []string
+	if a.Token != "" {
+		out = append(out, a.Token)
+	}
+	if a.Key != "" {
+		out = append(out, a.Key)
+	}
+	return out
+}
+
 // HeaderSource gives the credential headers of one upstream request. Its
 // errors never carry a credential.
 type HeaderSource interface {
 	Header(ctx context.Context) (http.Header, error)
 }
 
-// sourceTransport sets each request's credential headers from a
-// HeaderSource as it is sent, over next.
+// RequestTemplateSource is an optional extension of HeaderSource for dynamic
+// credentials (such as platform-managed vendor MCP keys) that may place a
+// secret in a custom header or query parameter and require per-request
+// credtemplate origin-pinning and secret scrubbing.
+type RequestTemplateSource interface {
+	HeaderSource
+	Template(ctx context.Context, rawURL string) (*credtemplate.Template, error)
+}
+
+// SensitiveHeaderSource is an optional extension of HeaderSource reporting
+// non-Authorization header names its requests may attach so the egress guard
+// strips them on redirects and redacts them in logs.
+type SensitiveHeaderSource interface {
+	SensitiveHeaders() []string
+}
+
+// sourceTransport sets each request's credential headers (or per-request
+// credtemplate placement) from a HeaderSource as it is sent, over next.
 type sourceTransport struct {
 	next http.RoundTripper
 	src  HeaderSource
 }
 
 func (t sourceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	h, err := t.src.Header(req.Context())
-	if err != nil {
-		if req.Body != nil {
-			_ = req.Body.Close()
+	next := t.next
+	if ts, ok := t.src.(RequestTemplateSource); ok {
+		tpl, err := ts.Template(req.Context(), req.URL.String())
+		if err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
 		}
-		return nil, err
+		recordTemplateScrubber(req.Context(), tpl)
+		next = tpl.RoundTripper(next)
+	} else {
+		h, err := t.src.Header(req.Context())
+		if err != nil {
+			if req.Body != nil {
+				_ = req.Body.Close()
+			}
+			return nil, err
+		}
+		req = req.Clone(req.Context())
+		for name, values := range h {
+			req.Header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
+		}
 	}
-	req = req.Clone(req.Context())
-	for name, values := range h {
-		req.Header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
-	}
-	return t.next.RoundTrip(req)
+	return next.RoundTrip(req)
 }
 
 // NewHTTPTransport creates a transport for an HTTP-based MCP server at url,
@@ -192,14 +357,7 @@ type guardedClients interface {
 func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 	var c *http.Client
 	if g, ok := dialer.(guardedClients); ok {
-		sensitive := []string{"Authorization"}
-		if auth.Header != "" {
-			sensitive = append(sensitive, auth.Header)
-		}
-		if auth.Template != nil {
-			sensitive = append(sensitive, auth.Template.HeaderNames()...)
-		}
-		c = g.HTTPClient(0, sensitive...)
+		c = g.HTTPClient(0, auth.sensitiveHeaders()...)
 		if tr, ok := c.Transport.(*http.Transport); ok {
 			tr.ResponseHeaderTimeout = 0
 		}
@@ -222,7 +380,7 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 				return err
 			}
 		} else if len(via) >= 5 {
-			return errors.New("mcp upstream: stopped after 5 redirects")
+			return errTooManyRedirects
 		}
 		if req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 			return http.ErrUseLastResponse
@@ -239,6 +397,8 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 		c.Transport = sourceTransport{next: c.Transport, src: auth.Source}
 	}
 	installRequestCredential(c, auth)
+	// Last, since the steps before look for an *http.Transport.
+	c.Transport = answer.Near(c.Transport)
 	return c
 }
 
@@ -253,7 +413,8 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 	}
 	maxBytes := contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)
 	sid := t.session()
-	rep, err := wire.Post(ctx, wire.Exchange{
+	postCtx, scrubber := newResponseScrubber(ctx, t.auth.Template)
+	rep, err := wire.Post(postCtx, wire.Exchange{
 		Client:    t.client,
 		URL:       t.url,
 		Header:    t.headers(http.MethodPost, msg.Method, opts),
@@ -281,7 +442,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 					refused:  refused,
 				}
 			}
-			return nil, fmt.Errorf("http request: %w", redacted)
+			return nil, withFault(err, fmt.Errorf("http request: %w", redacted))
 		}
 		return nil, fmt.Errorf("http request: %w", err)
 	}
@@ -295,22 +456,22 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		if msg.IsNotification() || msg.IsResponse() {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("http %d: no answer to %s", rep.Status, msg.Method)
+		return nil, &wire.StatusError{Status: rep.Status, Text: fmt.Sprintf("http %d: no answer to %s", rep.Status, msg.Method)}
 	case rep.Status == http.StatusNotFound && sid != "":
 		return nil, errSessionNotFound
 	case rep.Status/100 != 2:
-		return nil, statusError(rep)
+		return nil, statusError(rep, scrubber.fn())
 	}
 	t.healthy.Store(true)
 	if msg.IsNotification() || msg.IsResponse() {
 		return nil, nil
 	}
 	var result Message
-	if err := json.Unmarshal(rep.Message, &result); err != nil {
+	if err := answer.Unmarshal(ctx, rep.Message, &result); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
 	}
 	if result.Error != nil {
-		result.Error.Message = models.RedactForCaller(result.Error.Message)
+		scrubRPCError(result.Error, scrubber.fn())
 	}
 	return &result, nil
 }
@@ -508,16 +669,24 @@ func (t *SSETransport) sendWith(ctx context.Context, msg *Message, opts sendOpti
 	if msg.IsResponse() {
 		id = nil // an answer to the server's own request waits for nothing
 	}
-	raw, err := s.Send(ctx, id, body, header, opts.auth == nil)
+	postCtx, scrubber := newResponseScrubber(ctx, t.auth.Template)
+	raw, err := s.Send(postCtx, id, body, header, opts.auth == nil)
 	if err != nil || id == nil {
 		return nil, err
 	}
-	if err := contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
-		return nil, contentTransportError(err)
-	}
 	var result Message
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
+	answer.InTurn(ctx, len(raw), func() {
+		if err = contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
+			err = contentTransportError(err)
+		} else if err = json.Unmarshal(raw, &result); err != nil {
+			err = fmt.Errorf("%w: %w", errUndecodable, err)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.Error != nil {
+		scrubRPCError(result.Error, scrubber.fn())
 	}
 	return &result, nil
 }

@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { Box, Button, InputAdornment, Stack, Typography } from "@mui/material";
 import React, { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -32,6 +33,7 @@ const getSelectedOptimizerIcon = (optimizerValue) => {
 };
 
 const CreateEditOptimizationForm = ({ onClose, defaultValues, onSuccess }) => {
+  const runAccess = useOptimizationAccess();
   const {
     control,
     handleSubmit,
@@ -76,6 +78,7 @@ const CreateEditOptimizationForm = ({ onClose, defaultValues, onSuccess }) => {
       },
     });
   const handleSubmitForm = (data) => {
+    if (runAccess.blocked) return;
     const configuration = data.configuration || {};
     const payload = {
       name: data.name,
@@ -181,7 +184,7 @@ const CreateEditOptimizationForm = ({ onClose, defaultValues, onSuccess }) => {
             startAdornment: optimizerValue && (
               <InputAdornment position="start">
                 <SvgColor
-                  sx={{ color: "primary.main", width: 20, height: 20 }}
+                  sx={{ color: "primary.main", width: 18, height: 18 }}
                   src={getSelectedOptimizerIcon(optimizerValue)}
                 />
               </InputAdornment>
@@ -505,10 +508,10 @@ const CreateEditOptimizationForm = ({ onClose, defaultValues, onSuccess }) => {
           size="small"
           loading={isCreatingOptimization}
           onClick={handleSubmit(handleSubmitForm)}
-          disabled={!isValid}
+          disabled={runAccess.blocked || !isValid}
           startIcon={<SvgColor src="/assets/icons/navbar/ic_get_started.svg" />}
         >
-          Start Optimizing your agent
+          {runAccess.label("Start Optimizing your agent")}
         </LoadingButton>
       </Box>
     </Box>

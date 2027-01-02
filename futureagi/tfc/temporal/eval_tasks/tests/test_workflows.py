@@ -130,6 +130,22 @@ def _set_status(task_id, status):
 
 
 @sync_to_async
+def _failed_spans(task_id):
+    return EvalTask.objects.get(id=task_id).failed_spans
+
+
+async def _scheduled_activities(env, task_id):
+    """The activity types the task's workflow scheduled, in order."""
+    handle = env.client.get_workflow_handle(f"eval-task-{task_id}")
+    history = await handle.fetch_history()
+    return [
+        event.activity_task_scheduled_event_attributes.activity_type.name
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+
+
+@sync_to_async
 def _make_running_stale(task_id):
     from datetime import timedelta
 

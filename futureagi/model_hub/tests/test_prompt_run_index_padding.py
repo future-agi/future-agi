@@ -27,6 +27,8 @@ def test_async_prompt_runner_pads_existing_output_when_input_row_added():
     template = SimpleNamespace(id="tpl-1")
     org = SimpleNamespace(id="org-1")
     ws_manager = SimpleNamespace(
+        stop_seen=False,
+        is_streaming_stopped=AsyncMock(return_value=False),
         notify_process_started=AsyncMock(),
         send_error_message=AsyncMock(),
         send_all_completed_message=AsyncMock(),
@@ -52,6 +54,7 @@ def test_async_prompt_runner_pads_existing_output_when_input_row_added():
             None,
         ),
         patch("model_hub.utils.async_prompt_runner.close_old_connections"),
+        patch("channels.db.close_old_connections"),
     ):
         asyncio.run(
             run_template_async(

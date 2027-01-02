@@ -8,7 +8,10 @@ from uuid import UUID
 from django.conf import settings
 
 from model_hub.models.skills_hub import HubSkillVersion
-from model_hub.selectors.skills_hub_v12 import resources_for_scope
+from model_hub.selectors.skills_hub_v12 import (
+    cohort_skill_versions,
+    resources_for_scope,
+)
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_reads import (
     cursor_after,
@@ -59,25 +62,29 @@ def _catalog(principal, ids, kind, *, include_archived=False):
     # Traces are history: archiving hides an identity but keeps its versions, so
     # a recorded skill load must still resolve. Only those loads opt in; contexts
     # and linked skills stay live-only. Both reads keep the principal's scope.
-    resources = resources_for_scope(scope=principal.scope, kind=kind)
     if include_archived:
-        resources = resources | resources_for_scope(
-            scope=principal.scope, kind=kind, archived=True
+        if kind != "skill":
+            raise ValueError("Only skill loads resolve archived versions.")
+        versions = cohort_skill_versions(
+            organization_id=principal.scope.organization_id,
+            workspace_ids=[principal.scope.workspace_id],
+        )
+    else:
+        versions = HubSkillVersion.objects.filter(
+            skill__in=resources_for_scope(scope=principal.scope, kind=kind)
         )
     valid_ids = {valid for value in ids if (valid := _uuid(value))}
     return {
         str(row.pk): row
-        for row in HubSkillVersion.objects.filter(
-            skill__in=resources,
-            pk__in=valid_ids,
-        ).select_related("skill")
+        for row in versions.filter(pk__in=valid_ids).select_related("skill")
     }
 
 
 def _verified_identities(principal):
     """Read at most the allowed catalogue; a handle-only cohort never needs it."""
-    versions = HubSkillVersion.objects.filter(
-        skill__in=resources_for_scope(scope=principal.scope, kind="skill"),
+    versions = cohort_skill_versions(
+        organization_id=principal.scope.organization_id,
+        workspace_ids=[principal.scope.workspace_id],
     ).values_list("skill_id", "id", "digest")[:10001]
     for index, (skill, version, digest) in enumerate(versions):
         if index == 10000:
@@ -98,9 +105,12 @@ def _skill_rows(rows, catalog, project_id):
             if version and version.digest == row["skill_digest"]
             else "mismatch"
         )
+        # One row per agent and request: the file-read batches of one agent's
+        # load merge, while another agent loading the same skill keeps its row.
         key = (
             row["skill_id"],
             row["skill_version_id"],
+            row["trace_id"],
             row["service_name"],
             row["agent_name"],
             row["requested_label"],
@@ -121,11 +131,15 @@ def _skill_rows(rows, catalog, project_id):
                 "agent_key": [str(project_id), row["service_name"], row["agent_name"]],
                 "evidence": row["evidence"],
                 "digest_status": digest,
-                "loads": 0,
+                # One row is one logical load. Load spans carry no per-load id,
+                # so a repeat load by the same agent and request reads like a
+                # file-read batch: both only add span ids and root_file.
+                "loads": 1,
+                "root_file": False,
                 "span_ids": [],
             },
         )
-        item["loads"] += 1
+        item["root_file"] |= bool(row.get("root_file"))
         item["span_ids"].append(row["span_id"])
     return list(groups.values())
 

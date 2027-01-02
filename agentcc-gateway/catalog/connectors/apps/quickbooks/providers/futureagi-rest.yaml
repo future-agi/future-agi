@@ -1,70 +1,267 @@
-schema: "connector-manifest/v1#provider"
-app: "quickbooks"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: quickbooks
+id: futureagi-rest
+version: 2.0.2
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/quickbooks/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/quickbooks/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "user"
+- user
 auth:
-  kind: "oauth2"
-  help: "Supply a QuickBooks Online OAuth2 access token."
+  kind: oauth2
+  help: Supply a QuickBooks Online OAuth2 access token.
   oauth2:
-    authorizeUrl: "https://appcenter.intuit.com/connect/oauth2"
-    tokenUrl: "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+    authorizeUrl: https://appcenter.intuit.com/connect/oauth2
+    tokenUrl: https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer
     scopes:
-      - "com.intuit.quickbooks.accounting"
+    - com.intuit.quickbooks.accounting
     pkce: true
-    tokenBody: "form"
-    clientAuth: "body"
+    tokenBody: form
+    clientAuth: basic
+    refresh:
+      supported: true
+      rotates: true
+    revocation:
+      url: https://developer.api.intuit.com/v2/oauth2/tokens/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: basic
+    registration:
+    - preregistered
+    clientGroup: quickbooks
+    clientSources:
+    - org
+    - platform
   verify:
-    tool: "get_company_info"
+    tool: get_company_info
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  items:
+  - name: get_company_info
+    title: Get QuickBooks company info
+    description: Retrieve legal name, fiscal year, and address of a QuickBooks Online
+      company.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - com.intuit.quickbooks.accounting
+    operation:
+      method: GET
+      path: /v3/company/{realmId}/companyinfo/{realmId}
+    inputSchema:
+      type: object
+      properties:
+        realmId:
+          type: string
+          description: QuickBooks Realm/Company ID
+      additionalProperties: false
+      x-origin: https://quickbooks.api.intuit.com
+    response:
+      maxBytes: 65536
+  - name: query_entities
+    title: Query QuickBooks entities
+    description: Run a QuickBooks SQL-like SELECT query against Invoice, Customer,
+      Bill, or Account.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - com.intuit.quickbooks.accounting
+    operation:
+      method: GET
+      path: /v3/company/{realmId}/query
+    inputSchema:
+      type: object
+      properties:
+        realmId:
+          type: string
+          description: Realm ID
+        query:
+          type: string
+          description: QBO query (e.g. SELECT * FROM Invoice MAXRESULTS 20)
+      additionalProperties: false
+      required:
+      - query
+      x-origin: https://quickbooks.api.intuit.com
+    response:
+      maxBytes: 65536
+  - name: create_invoice
+    title: Create QuickBooks invoice
+    description: Create a customer invoice in QuickBooks Online.
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - com.intuit.quickbooks.accounting
+    operation:
+      method: POST
+      path: /v3/company/{realmId}/invoice
+    inputSchema:
+      type: object
+      properties:
+        realmId:
+          type: string
+          description: Realm ID
+        body:
+          type: object
+          properties:
+            CustomerRef:
+              type: object
+              description: '{value: customerId}'
+              additionalProperties: true
+            Line:
+              type: array
+              description: Invoice line items
+              items:
+                type: object
+          additionalProperties: false
+          required:
+          - CustomerRef
+          - Line
+      additionalProperties: false
+      required:
+      - body
+      x-origin: https://quickbooks.api.intuit.com
+    response:
+      maxBytes: 65536
+  - name: create_customer
+    title: Create QuickBooks customer
+    description: Create a new customer in QuickBooks Online.
+    annotations:
+      readOnlyHint: false
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+    - com.intuit.quickbooks.accounting
+    operation:
+      method: POST
+      path: /v3/company/{realmId}/customer
+    inputSchema:
+      type: object
+      properties:
+        realmId:
+          type: string
+          description: Realm ID
+        body:
+          type: object
+          properties:
+            DisplayName:
+              type: string
+              description: Customer display name
+            PrimaryEmailAddr:
+              type: object
+              description: '{Address: email}'
+              additionalProperties: true
+          additionalProperties: false
+          required:
+          - DisplayName
+      additionalProperties: false
+      required:
+      - body
+      x-origin: https://quickbooks.api.intuit.com
+    response:
+      maxBytes: 65536
+  - name: get_profit_and_loss_report
+    title: Get QuickBooks Profit & Loss report
+    description: Run the ProfitAndLoss financial report in QuickBooks Online.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+    scopes:
+    - com.intuit.quickbooks.accounting
+    operation:
+      method: GET
+      path: /v3/company/{realmId}/reports/ProfitAndLoss
+    inputSchema:
+      type: object
+      properties:
+        realmId:
+          type: string
+          description: Realm ID
+        start_date:
+          type: string
+          description: YYYY-MM-DD
+        end_date:
+          type: string
+          description: YYYY-MM-DD
+      additionalProperties: false
+      x-origin: https://quickbooks.api.intuit.com
+    response:
+      maxBytes: 65536
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
-    format: "openapi-3"
-    sha256: "88bb9a64a7bd5de4951a78c831717621fdc71f906cafed56ba404e86ca144375"
-    licence: "Vendor API specification at intuit.com"
+    url: https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice
+    format: openapi-3
+    sha256: 88bb9a64a7bd5de4951a78c831717621fdc71f906cafed56ba404e86ca144375
+    licence: Vendor API specification at intuit.com
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.authorizeUrl"
-    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.tokenUrl"
-    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
-    fetchedAt: "2026-12-03"
-  - fact: "auth.oauth2.scopes"
-    url: "https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice"
-    fetchedAt: "2026-12-03"
+- fact: upstream.spec
+  url: https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/invoice
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.authorizeUrl
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.tokenUrl
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-03'
+- fact: auth.oauth2.scopes
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.pkce
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.clientAuth
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.refresh
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.revocation.url
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
+- fact: auth.oauth2.registration
+  url: https://developer.intuit.com/app/developer/qbo/docs/develop/authentication-and-authorization/oauth-2.0
+  fetchedAt: '2026-12-31'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

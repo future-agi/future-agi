@@ -1,10 +1,10 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 
+import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
 import Iconify from "src/components/iconify";
 import ViewerLock from "../../../../components/ViewerLock";
 import useSimulationAccess from "../../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../../workspace.constants";
-import { formatCreditsWithUnit } from "../debugCostTooltip";
 import { useRegradeEvals } from "../useRegradeEvals";
 
 export interface DebugAnalysisScoringWarning {
@@ -29,7 +29,7 @@ interface ToolCheckWarningNoteProps {
 function ctaLabel(estimatedCredits: number | null, isPending: boolean): string {
   if (isPending) return "Re-grading…";
   if (estimatedCredits != null && estimatedCredits > 0) {
-    return `Turn on tool-call checks and re-grade · ≈ ${formatCreditsWithUnit(estimatedCredits)}`;
+    return `Turn on tool-call checks and re-grade · ≈ ${formatRunCreditsWithUnit(estimatedCredits)}`;
   }
   return "Turn on tool-call checks and re-grade";
 }
@@ -74,7 +74,7 @@ export default function ToolCheckWarningNote({
       <Stack direction="row" alignItems="flex-start" spacing={1}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={15}
+          width={14}
           sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
         />
         <Box flex={1} minWidth={0}>
@@ -109,7 +109,7 @@ export default function ToolCheckWarningNote({
             {onViewCalls && warning.affectedCallIds.length > 0 && (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 data-testid="tool-check-view-calls-btn"
                 onClick={() => onViewCalls(warning.affectedCallIds)}

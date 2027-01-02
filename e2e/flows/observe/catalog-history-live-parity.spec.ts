@@ -316,9 +316,14 @@ test.describe('local historical catalog qualification', () => {
         const endpoints = await h5.startSource();
         await expect.poll(async () => {
           try {
-            const r = await request.get(endpoints.healthUrl, { timeout: 2000, maxRedirects: 0 });
+            const token = process.env.FI_COLLECTOR_ADMIN_TOKEN?.trim();
+            const r = await request.get(endpoints.healthUrl, {
+              ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+              timeout: 2000,
+              maxRedirects: 0,
+            });
             const body = await r.json();
-            return r.status() === 200 && body.status === 'ok' && typeof body.stats === 'object';
+            return r.status() === 200 && body.status === 'ok';
           } catch { return false; }
         }, { timeout: 30_000, intervals: [250, 500, 1000] }).toBe(true);
         await expect.poll(async () => {

@@ -30,18 +30,41 @@ import { ShareDialog } from "src/components/share-dialog";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 
-import { useProjectList, DOC_LINKS } from "./LLMTracing/common";
-import { resetTraceGridStore, resetSpanGridStore } from "./LLMTracing/states";
+import {
+  useProjectSwitcherPage,
+  PROJECT_SWITCHER_LIMIT,
+  DOC_LINKS,
+} from "./LLMTracing/common";
+import {
+  resetTraceGridStore,
+  resetSpanGridStore,
+  useLLMTracingStore,
+} from "./LLMTracing/states";
 import TagEditor from "src/sections/project/TagEditor";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
+import { PROJECT_SOURCE } from "src/utils/constants";
 import {
+  canRunPassiveListRefresh,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The rule form brings the filter panels with it; people who may only read
+// the workspace never load it (the server refuses them the rules too).
+const ProjectAutomationRules = lazyWithRetry(
+  () => import("./project-automation-rules"),
+);
 
 const parseUrlFilterArray = (raw) => {
   if (!raw) return [];
@@ -70,7 +93,8 @@ const ObserveHeader = ({
   refreshData,
   resetFilters,
 }) => {
-  const { headerConfig, getViewConfig } = useObserveHeader() || {};
+  const { headerConfig, getViewConfig, setActiveViewConfig } =
+    useObserveHeader() || {};
   const [openConfigDialog, setOpenConfigDialog] = useState(false);
   const queryClient = useQueryClient();
   const [openShareUrl, setOpenShareUrl] = useState(false);
@@ -78,6 +102,8 @@ const ObserveHeader = ({
   const [isAggregationRefreshing, setIsAggregationRefreshing] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
+  const currentPageRef = useRef(1);
+  const lastInteractionAtRef = useRef(0);
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
   );
@@ -90,8 +116,14 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
+  const { canEdit } = useObserveProjectPermissions();
 
-  const { data: projectDetail } = useGetProjectDetails(observeId, false);
+  // The page around the header reads the project; this only looks on.
+  const {
+    data: projectDetail,
+    isPending: isProjectDetailPending,
+    isPlaceholderData: projectDetailIsPlaceholder,
+  } = useGetProjectDetails(observeId, false);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
@@ -106,6 +138,19 @@ const ObserveHeader = ({
   const isLLMTracingTab = currentPath.includes("/llm-tracing");
   const isSessionsTab = currentPath.includes("/sessions");
   const isUsersTab = currentPath.includes("/users");
+  const activeObserveTab =
+    selectedTab ??
+    headerConfig?.selectedTab ??
+    new URLSearchParams(location.search || "").get("selectedTab") ??
+    "trace";
+  const isConfirmedNonSimulatorProject =
+    Boolean(projectDetail) &&
+    !projectDetailIsPlaceholder &&
+    projectDetail.source !== PROJECT_SOURCE.SIMULATOR;
+  const passiveTraceRefreshEnabled =
+    isLLMTracingTab &&
+    isConfirmedNonSimulatorProject &&
+    (activeObserveTab === "trace" || activeObserveTab === "traces");
 
   const handleBack = () => {
     if (window.history.length > 2) {
@@ -124,10 +169,46 @@ const ObserveHeader = ({
 
   useEffect(() => {
     let intervalId;
+    const dispatchPassiveRefresh = (reason) => {
+      if (currentPageRef.current > 1) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      if (
+        reason === "interval" &&
+        lastInteractionAtRef.current > 0 &&
+        Date.now() - lastInteractionAtRef.current <
+          PASSIVE_LIST_REFRESH_INTERVAL_MS
+      ) {
+        return;
+      }
+      if (
+        reason !== "interval" &&
+        !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+      ) {
+        return;
+      }
+      markPassiveListRefresh();
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId, passive: true, target: "trace", reason },
+        }),
+      );
+    };
+
     if (autoRefresh) {
-      intervalId = setInterval(() => {
+      const dispatchAutoRefresh = () => {
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
         // Keep the current rows painted while their same-query replacement is
-        // fetched. Calling the parent refresh callback directly bypasses each
+        // fetched. Calling the parent refresh callback directly skips each
         // grid's preserve-rows path and makes the whole table flash black.
         // Auto refresh never touches exact aggregations. They recompute on an
         // explicit Reload, and (for the Observe system-metric charts and the
@@ -138,18 +219,75 @@ const ObserveHeader = ({
             detail: { observeId },
           }),
         );
-      }, 10000);
+      };
+      intervalId = setInterval(dispatchAutoRefresh, 10000);
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === "visible") {
+          if (intervalId) {
+            clearInterval(intervalId);
+          }
+          dispatchAutoRefresh();
+          intervalId = setInterval(dispatchAutoRefresh, 10000);
+        }
+      };
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+      return () => {
+        if (intervalId) {
+          clearInterval(intervalId);
+        }
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityChange,
+        );
+      };
     }
+
+    // Passive trace freshness applies only to non-simulator Trace lists.
+    // Simulator voice calls, Users, Sessions, and Spans must not receive
+    // unsolicited background refreshes when auto-refresh is off.
+    if (!passiveTraceRefreshEnabled) {
+      return undefined;
+    }
+
+    const markUserInteraction = () => {
+      lastInteractionAtRef.current = Date.now();
+    };
+    // Even when 10s polling is off, keep page 1 fresh for newly ingested traces
+    // on a lower-frequency passive cadence (when idle) and when the tab regains focus.
+    intervalId = setInterval(
+      () => dispatchPassiveRefresh("interval"),
+      PASSIVE_LIST_REFRESH_INTERVAL_MS,
+    );
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        dispatchPassiveRefresh("visibility");
+      }
+    };
+    const handleWindowFocus = () => dispatchPassiveRefresh("focus");
+    window.addEventListener("pointerdown", markUserInteraction, {
+      passive: true,
+    });
+    window.addEventListener("keydown", markUserInteraction, { passive: true });
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
     return () => {
       if (intervalId) {
         clearInterval(intervalId);
       }
+      window.removeEventListener("pointerdown", markUserInteraction);
+      window.removeEventListener("keydown", markUserInteraction);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
     };
-  }, [autoRefresh, observeId]);
+  }, [autoRefresh, observeId, passiveTraceRefreshEnabled]);
 
   useEffect(() => {
     const handlePageChanged = (event) => {
-      if (Number(event?.detail?.page) > 1) setAutoRefresh(false);
+      const nextPage = Number(event?.detail?.page);
+      if (Number.isFinite(nextPage) && nextPage >= 1) {
+        currentPageRef.current = nextPage;
+      }
+      if (nextPage > 1) setAutoRefresh(false);
     };
     window.addEventListener(OBSERVE_PAGE_CHANGED_EVENT, handlePageChanged);
     return () =>
@@ -157,6 +295,7 @@ const ObserveHeader = ({
   }, [setAutoRefresh]);
 
   useEffect(() => {
+    currentPageRef.current = 1;
     setLastUpdated(null);
     aggregationRefreshSourcesRef.current.clear();
     setIsAggregationRefreshing(false);
@@ -212,30 +351,34 @@ const ObserveHeader = ({
     ? "Reload rows (charts are refreshing)"
     : "Reload data";
 
-  const { data: projectList, isLoading: isLoadingProjects } = useProjectList();
+  const {
+    data: switcherPage,
+    isLoading: isLoadingProjects,
+    isPlaceholderData: isSwitcherPlaceholder,
+  } = useProjectSwitcherPage(debouncedSearchText, projectDropdownOpen);
 
   const projectOptions = useMemo(
     () =>
-      projectList?.map(({ id, name }) => ({
+      switcherPage?.projects?.map(({ id, name }) => ({
         label: name,
         value: id,
       })) || [],
-    [projectList],
+    [switcherPage],
   );
 
-  // Filter projects based on search text
-  const filteredProjectOptions = useMemo(() => {
-    if (!debouncedSearchText) {
-      return projectOptions;
-    }
-    return projectOptions.filter((option) =>
-      option.label.toLowerCase().includes(debouncedSearchText.toLowerCase()),
-    );
-  }, [projectOptions, debouncedSearchText]);
+  const hasMoreProjects = Boolean(switcherPage?.has_more);
+  const isSearchingProjects =
+    isLoadingProjects ||
+    isSwitcherPlaceholder ||
+    searchText.trim() !== debouncedSearchText;
 
-  const currentProject = useMemo(() => {
-    return projectOptions.find((option) => option.value === observeId);
-  }, [projectOptions, observeId]);
+  const currentProject = useMemo(
+    () =>
+      projectDetail?.name
+        ? { label: projectDetail.name, value: observeId }
+        : undefined,
+    [projectDetail?.name, observeId],
+  );
 
   const handleProjectSelect = () => {
     // Always open config dialog if we have a project ID
@@ -252,6 +395,7 @@ const ObserveHeader = ({
     // doesn't touch AG Grid's internal server-side selection model.
     resetTraceGridStore();
     resetSpanGridStore();
+    useLLMTracingStore.getState().resetStates();
     window.dispatchEvent(new CustomEvent("observe-reset-selection"));
 
     // Get current tab from the URL to preserve it when switching projects
@@ -277,18 +421,17 @@ const ObserveHeader = ({
       targetPath = `/dashboard/observe/${project.value}/${currentTab}`;
     }
 
-    // Reset filters if resetFilters callback is provided (e.g., for LLM Tracing tab)
+    // Reset filters before navigating if resetFilters callback is provided
+    // (e.g., for LLM Tracing tab), then clear any active saved view after
+    // navigating so the new project starts on its default tab without
+    // inheriting the previous project's view filters, columns, or view id.
     if (resetFilters) {
       flushSync(() => resetFilters());
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
-    } else {
-      // No filters to reset, navigate immediately
-      navigate(targetPath);
-      setProjectDropdownOpen(false);
-      setSearchText("");
     }
+    navigate(targetPath);
+    setActiveViewConfig?.(null);
+    setProjectDropdownOpen(false);
+    setSearchText("");
   };
 
   const handleDropdownClose = () => {
@@ -307,24 +450,39 @@ const ObserveHeader = ({
   const handleBoundedCsvExport = useCallback(async () => {
     if (!observeId || isExportingCsv) return;
     const isSessionsExport = text === "Sessions";
-    const endpoint = isSessionsExport
-      ? endpoints.project.projectSessionListExport
-      : endpoints.project.getTraceForObserveExport;
-    if (!endpoint) return;
-
     const searchParams = new URLSearchParams(
       location.search || window.location.search,
     );
-    const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
+    const activeTab =
+      selectedTab ??
+      headerConfig?.selectedTab ??
+      searchParams.get("selectedTab") ??
+      "trace";
+    // A voice project lists its calls, whichever of Trace and Spans is pressed.
+    const isSpansExport =
+      !isSessionsExport &&
+      (activeTab === "spans" || activeTab === "span") &&
+      projectDetail?.source !== PROJECT_SOURCE.SIMULATOR;
+    const endpoint = isSessionsExport
+      ? endpoints.project.projectSessionListExport
+      : isSpansExport
+        ? endpoints.project.getSpansForObserveExport
+        : endpoints.project.getTraceForObserveExport;
+    if (!endpoint) return;
+
     const localFilters = isSessionsExport
-      ? (filterSession ?? headerConfig?.filterSession)
-      : activeTab === "span"
-        ? (filterSpan ?? headerConfig?.filterSpan)
-        : (filterTrace ?? headerConfig?.filterTrace);
+      ? filterSession ?? headerConfig?.filterSession
+      : isSpansExport
+        ? filterSpan ?? headerConfig?.filterSpan
+        : filterTrace ?? headerConfig?.filterTrace;
+    // The Spans tab hands over every filter of its list, so nothing is added.
+    const hasListFilters = isSpansExport && Array.isArray(localFilters);
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
-      typeof getViewConfig === "function" ? getViewConfig() : null;
+      !hasListFilters && typeof getViewConfig === "function"
+        ? getViewConfig()
+        : null;
     if (
       combinedFilters.length === 0 &&
       Array.isArray(viewConfig?.filters) &&
@@ -332,18 +490,11 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (
-      !isSessionsExport &&
-      Array.isArray(viewConfig?.extra_filters) &&
-      viewConfig.extra_filters.length > 0
-    ) {
-      combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
-    }
-    if (combinedFilters.length === 0) {
+    if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
-        : activeTab === "span"
-          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+        : isSpansExport
+          ? ["primarySpanFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
         const parsed = parseUrlFilterArray(searchParams.get(key));
@@ -358,6 +509,13 @@ const ObserveHeader = ({
     const params = { project_id: observeId };
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
+    }
+    // The Sessions and Trace lists are narrowed to the URL's topic; Spans is not.
+    const topic = isSpansExport
+      ? null
+      : topicParamOf(location.search || window.location.search);
+    if (topic) {
+      params.topic = topic;
     }
 
     setIsExportingCsv(true);
@@ -375,7 +533,11 @@ const ObserveHeader = ({
           .trim()
           .replace(/[^a-zA-Z0-9._-]+/g, "_")
           .replace(/^_+|_+$/g, "") || "project";
-      const fileSlug = isSessionsExport ? "sessions" : "traces";
+      const fileSlug = isSessionsExport
+        ? "sessions"
+        : isSpansExport
+          ? "spans"
+          : "traces";
       const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -414,6 +576,7 @@ const ObserveHeader = ({
     location.search,
     observeId,
     projectDetail?.name,
+    projectDetail?.source,
     selectedTab,
     text,
   ]);
@@ -430,14 +593,19 @@ const ObserveHeader = ({
         sx={{ minHeight: 38 }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
-        <Box display="flex" alignItems="center" gap={1.5}>
+        <Box
+          display="flex"
+          alignItems="center"
+          gap={1.5}
+          flexWrap={isLLMTracingTab || canEdit ? "wrap" : undefined}
+        >
           {/* Back button */}
           <Button
             variant="outlined"
             size="small"
             onClick={handleBack}
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
             /* Never squeezed by the row: the icon and label stay inside its border. */
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -461,7 +629,10 @@ const ObserveHeader = ({
             }
           >
             <Typography variant="body2" noWrap>
-              {currentProject?.label || "Select a project"}
+              {currentProject?.label ||
+                (observeId && isProjectDetailPending
+                  ? "Loading…"
+                  : "Select a project")}
             </Typography>
           </Button>
 
@@ -503,7 +674,7 @@ const ObserveHeader = ({
                 sx={{
                   paddingX: theme.spacing(1),
                   paddingBottom: theme.spacing(0.5),
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                 }}
@@ -511,7 +682,7 @@ const ObserveHeader = ({
                 All Projects
               </Typography>
               <Box sx={{ maxHeight: "220px", overflowY: "auto" }}>
-                {isLoadingProjects ? (
+                {isSearchingProjects ? (
                   <Box
                     sx={{
                       padding: 2,
@@ -527,48 +698,70 @@ const ObserveHeader = ({
                       Loading projects...
                     </Typography>
                   </Box>
-                ) : filteredProjectOptions.length === 0 ? (
+                ) : projectOptions.length === 0 ? (
                   <Box sx={{ padding: 2, textAlign: "center" }}>
                     <Typography variant="body2" color="text.secondary">
-                      {searchText
+                      {debouncedSearchText
                         ? "No projects found"
                         : "No projects available"}
                     </Typography>
                   </Box>
                 ) : (
-                  filteredProjectOptions.map((option) => (
-                    <MenuItem
-                      key={option.value}
-                      onClick={() => handleProjectChange(option)}
-                      selected={option.value === observeId}
-                      sx={{
-                        backgroundColor:
-                          option.value === observeId
-                            ? "action.selected"
-                            : "transparent",
-                        "&:hover": {
-                          backgroundColor: "action.hover",
-                        },
-                      }}
-                    >
-                      <Typography variant="body2" noWrap>
-                        {option.label}
+                  <>
+                    {projectOptions.map((option) => (
+                      <MenuItem
+                        key={option.value}
+                        onClick={() => handleProjectChange(option)}
+                        selected={option.value === observeId}
+                        sx={{
+                          backgroundColor:
+                            option.value === observeId
+                              ? "action.selected"
+                              : "transparent",
+                          "&:hover": {
+                            backgroundColor: "action.hover",
+                          },
+                        }}
+                      >
+                        <Typography variant="body2" noWrap>
+                          {option.label}
+                        </Typography>
+                      </MenuItem>
+                    ))}
+                    {hasMoreProjects && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{
+                          display: "block",
+                          px: 1.5,
+                          py: 0.75,
+                        }}
+                      >
+                        {debouncedSearchText
+                          ? `Showing the first ${PROJECT_SWITCHER_LIMIT} matches. Refine your search.`
+                          : `Showing the first ${PROJECT_SWITCHER_LIMIT} projects. Type to search.`}
                       </Typography>
-                    </MenuItem>
-                  ))
+                    )}
+                  </>
                 )}
               </Box>
             </Box>
           </Popover>
           {/* Tag editor */}
           {/* Keyed by project: a switch mounts a fresh editor (no open
-              picker or saved state carried over to the next project). */}
+              picker or saved state carried over to the next project).
+              Its button is as wide as its box: one of its own keeps it from
+              taking a whole line where the header may wrap. */}
           {observeId && (
-            <TagEditor
-              key={observeId}
-              projectId={observeId}
-              projectName={currentProject?.label}
-            />
+            <Box sx={{ minWidth: 0 }}>
+              <TagEditor
+                key={observeId}
+                projectId={observeId}
+                projectName={currentProject?.label}
+                readOnly={!canEdit}
+              />
+            </Box>
           )}
           {/* Linked agent in header */}
           {observeId && projectDetail && (
@@ -579,7 +772,18 @@ const ObserveHeader = ({
               linkedAgent={projectDetail.linked_agent ?? null}
             />
           )}
+          {observeId && projectDetail && canEdit && (
+            <React.Suspense fallback={null}>
+              <ProjectAutomationRules
+                key={`automation-rules-${observeId}`}
+                projectId={observeId}
+              />
+            </React.Suspense>
+          )}
 
+          {isLLMTracingTab && observeId && projectDetail && (
+            <ProjectChangesLink projectId={observeId} origin="observe" />
+          )}
           {/* Show simulation calls toggle — moved to Display panel */}
         </Box>
 
@@ -598,12 +802,12 @@ const ObserveHeader = ({
             >
               <Iconify
                 icon="solar:clock-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   whiteSpace: "nowrap",
@@ -658,7 +862,7 @@ const ObserveHeader = ({
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   color: "text.primary",
@@ -740,13 +944,19 @@ const ObserveHeader = ({
                 {isAggregationRefreshing ? (
                   <CircularProgress size={14} />
                 ) : (
-                  <Iconify icon="solar:refresh-linear" width={16} />
+                  <Iconify icon="solar:refresh-linear" width={14} />
                 )}
               </ObserveIconButton>
             </CustomTooltip>
 
-            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation). */}
-            {(text === "LLM Tracing" || text === "Sessions") && (
+            {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation).
+                The Trace tab has its own full export. Keep this bounded action
+                for voice calls and for the non-voice Spans tab. */}
+            {(text === "Sessions" ||
+              (text === "LLM Tracing" &&
+                (projectDetail?.source === PROJECT_SOURCE.SIMULATOR ||
+                  activeObserveTab === "spans" ||
+                  activeObserveTab === "span"))) && (
               <CustomTooltip
                 show
                 title={
@@ -770,7 +980,7 @@ const ObserveHeader = ({
                     ) : (
                       <Iconify
                         icon="solar:download-minimalistic-linear"
-                        width={16}
+                        width={14}
                       />
                     )}
                   </ObserveIconButton>
@@ -792,7 +1002,7 @@ const ObserveHeader = ({
                   window.open(handleDocLink(), "_blank", "noopener,noreferrer")
                 }
               >
-                <Iconify icon="solar:document-text-linear" width={16} />
+                <Iconify icon="solar:document-text-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
@@ -805,19 +1015,22 @@ const ObserveHeader = ({
               type="black"
             >
               <ObserveIconButton size="small" onClick={handleProjectSelect}>
-                <Iconify icon="solar:settings-linear" width={16} />
+                <Iconify icon="solar:settings-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
             {/* Share */}
-            <CustomTooltip show title="Share" arrow size="small" type="black">
-              <ObserveIconButton
-                size="small"
-                onClick={() => setOpenShareUrl(true)}
-              >
-                <Iconify icon="solar:share-linear" width={16} />
-              </ObserveIconButton>
-            </CustomTooltip>
+            {canEdit && (
+              <CustomTooltip show title="Share" arrow size="small" type="black">
+                <ObserveIconButton
+                  size="small"
+                  aria-label="Share project"
+                  onClick={() => setOpenShareUrl(true)}
+                >
+                  <Iconify icon="solar:share-linear" width={14} />
+                </ObserveIconButton>
+              </CustomTooltip>
+            )}
           </Box>
         </Box>
       </Box>

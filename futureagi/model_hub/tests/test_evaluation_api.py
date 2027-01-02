@@ -41,13 +41,21 @@ from model_hub.models.develop_dataset import (
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
+    EvalTemplateVersion,
     UserEvalMetric,
 )
+from model_hub.models.experiments import ExperimentsTable
+from model_hub.serializers.contracts import ModelHubErrorResponseSerializer
+from model_hub.serializers.eval_runner import UserEvalSerializer
 from tfc.constants.api_calls import (
     DATASET_EVALUATION_SOURCE,
     FIX_CHECK_RUN_EVAL_SOURCE,
 )
 from tfc.middleware.workspace_context import set_workspace_context
+from tfc.tests import usage_refusal_fixtures
+from tfc.utils.parse_errors import parse_serialized_errors
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -243,6 +251,35 @@ def other_org_knowledge_base(db):
 # ==================== AddUserEvalView Tests ====================
 
 
+@pytest.mark.parametrize("name", ["a", "eval-2_score", "a" * 50, "  quality  "])
+def test_valid_user_eval_name(name):
+    serializer = UserEvalSerializer(
+        data={"name": name, "template_id": "template", "config": {}}
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["name"] == name.strip()
+
+
+@pytest.mark.parametrize("name", ["Bad ev", "a!b", "a\nb", "_score", "end-", "a-_b"])
+def test_invalid_eval_name_takes_priority_over_invalid_weights(name):
+    serializer = UserEvalSerializer(
+        data={
+            "name": name,
+            "template_id": "template",
+            "config": {},
+            "composite_weight_overrides": {"x" * 250: -1},
+        }
+    )
+    assert not serializer.is_valid()
+    assert "composite_weight_overrides" in serializer.errors
+    assert parse_serialized_errors(serializer) == {"name": serializer.errors["name"]}
+
+
+def test_other_serializers_keep_their_error_list():
+    serializer = SimpleNamespace(errors={"name": ["This field is required."]})
+    assert isinstance(parse_serialized_errors(serializer), list)
+
+
 @pytest.mark.django_db
 class TestAddUserEvalView:
     """Tests for AddUserEvalView - POST /develops/<dataset_id>/add_user_eval/"""
@@ -265,6 +302,153 @@ class TestAddUserEvalView:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+    def test_add_user_eval_persists_selected_pinned_version(
+        self,
+        auth_client,
+        dataset,
+        output_column,
+        valid_eval_config,
+        eval_template,
+        user,
+        organization,
+        workspace,
+    ):
+        version = EvalTemplateVersion.objects.create_version(
+            eval_template=eval_template,
+            criteria="Version two: {{output}}",
+            model="gpt-4o-mini",
+            config_snapshot={
+                "eval_type_id": "CustomPromptEvaluator",
+                "rule_prompt": "Version two",
+            },
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "pinned-add-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(version.id),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="pinned-add-eval", dataset=dataset)
+        assert metric.pinned_version_id == version.id
+
+    def test_add_user_eval_rejects_unknown_pinned_version(
+        self, auth_client, dataset, output_column, valid_eval_config, eval_template
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "invalid-pinned-eval",
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+                "pinned_version_id": str(uuid.uuid4()),
+                "run": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Selected version not found" in str(response.data)
+        assert not UserEvalMetric.objects.filter(
+            name="invalid-pinned-eval", dataset=dataset
+        ).exists()
+
+    def test_add_user_eval_persists_instance_description(
+        self, auth_client, dataset, eval_template
+    ):
+        """Instance notes travel inside config and come back apart from the template."""
+        eval_template.description = "Template blurb"
+        eval_template.config = {"config": {}, "required_keys": []}
+        eval_template.save(update_fields=["description", "config"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "noted-eval",
+                "template_id": str(eval_template.id),
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "Checks this dataset's replies",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+        metric = UserEvalMetric.objects.get(name="noted-eval", dataset=dataset)
+        assert metric.config["description"] == "Checks this dataset's replies"
+
+        structure = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/",
+            {"eval_type": "user"},
+        )
+        assert structure.status_code == status.HTTP_200_OK, structure.data
+        eval_payload = structure.data["result"]["eval"]
+        assert eval_payload["description"] == "Template blurb"
+        assert eval_payload["instance_description"] == "Checks this dataset's replies"
+
+        edited = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "noted-eval",
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.data
+        metric.refresh_from_db()
+        assert metric.config["description"] == ""
+
+        listed = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/",
+            {"eval_type": "user"},
+        )
+        assert listed.status_code == status.HTTP_200_OK, listed.data
+        match = next(
+            item
+            for item in listed.data["result"]["evals"]
+            if item["name"] == "noted-eval"
+        )
+        assert match["description"] == "Template blurb"
+        assert match["instance_description"] == ""
+
+    def test_add_user_eval_without_description_leaves_config_key_absent(
+        self, auth_client, dataset, eval_template
+    ):
+        """A save that omits the note must not invent a blank description key."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "plain-eval",
+                "template_id": str(eval_template.id),
+                "config": {"mapping": {}, "config": {}, "reason_column": False},
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="plain-eval", dataset=dataset)
+        assert "description" not in (metric.config or {})
 
     def test_add_user_eval_with_template(
         self, auth_client, dataset, output_column, eval_template
@@ -309,6 +493,72 @@ class TestAddUserEvalView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+
+    @pytest.mark.parametrize(
+        "name, code, message",
+        [
+            (
+                "Bad name!",
+                "invalid",
+                "Name can only contain lowercase letters, numbers, "
+                "hyphens (-), or underscores (_). No spaces allowed.",
+            ),
+            (
+                "score-",
+                "invalid",
+                "Name cannot end with hyphens (-) or underscores (_).",
+            ),
+            (
+                "a_-b",
+                "invalid",
+                "Name cannot contain consecutive separators (_- or -_).",
+            ),
+            ("", "blank", "This field may not be blank."),
+            (" \t ", "blank", "This field may not be blank."),
+            (
+                "a" * 51,
+                "max_length",
+                "Ensure this field has no more than 50 characters.",
+            ),
+            (None, "null", "This field may not be null."),
+            (True, "invalid", "Not a valid string."),
+            ([], "invalid", "Not a valid string."),
+        ],
+    )
+    def test_invalid_name_returns_field_error(
+        self,
+        auth_client,
+        dataset,
+        eval_template,
+        valid_eval_config,
+        name,
+        code,
+        message,
+    ):
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": name,
+                "template_id": str(eval_template.id),
+                "config": valid_eval_config,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["status"] is False
+        assert body["type"] == "validation_error"
+        assert body["code"] == code
+        assert body["attr"] == "name"
+        assert body["details"] == {"name": [message]}
+        for key in ("detail", "message", "error", "result"):
+            assert body[key] == f"name: {message}"
+            assert len(body[key]) <= 220
+            assert body[key].splitlines() == [body[key]]
+        contract = ModelHubErrorResponseSerializer(data=body)
+        assert contract.is_valid(), contract.errors
+        assert not UserEvalMetric.objects.filter(dataset=dataset).exists()
 
     def test_add_user_eval_missing_name(
         self, auth_client, dataset, output_column, valid_eval_config, eval_template
@@ -2334,9 +2584,15 @@ class TestPreviewRunEvalView:
         organization,
         workspace,
         settings,
+        monkeypatch,
     ):
         """Preview should pass function params to code eval kwargs."""
         # No code-executor runs under pytest; let the eval use the local runner.
+        from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+            patch_local_executor,
+        )
+
+        patch_local_executor(monkeypatch)
         settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
         settings.CLOUD_DEPLOYMENT = ""
         template = EvalTemplate.objects.create(
@@ -2521,6 +2777,45 @@ class TestSingleRowEvaluationView:
         assert eval_cell.status == CellStatus.RUNNING.value
         assert eval_cell.value is None
         assert eval_cell.value_infos == {}
+
+    def test_an_evaluation_that_cannot_start_keeps_the_results(
+        self, auth_client, dataset, row, user_eval_metric
+    ):
+        eval_column = Column.objects.create(
+            name="Eval Output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+            status=StatusType.COMPLETED.value,
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            column=eval_column,
+            row=row,
+            value="existing",
+            value_infos={"reason": "kept"},
+            status=CellStatus.PASS.value,
+        )
+
+        with patch(
+            "model_hub.views.develop_dataset.run_evaluation_task.apply_async",
+            side_effect=RuntimeError("the job queue is down"),
+        ):
+            response = auth_client.post(
+                "/model-hub/evaluate-rows/",
+                {
+                    "row_ids": [str(row.id)],
+                    "user_eval_metric_ids": [str(user_eval_metric.id)],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        eval_cell.refresh_from_db()
+        assert eval_cell.status == CellStatus.PASS.value
+        assert eval_cell.value == "existing"
+        assert eval_cell.value_infos == {"reason": "kept"}
 
     def test_evaluate_single_row_rejects_row_outside_metric_dataset(
         self, auth_client, organization, workspace, user_eval_metric
@@ -2741,7 +3036,7 @@ class TestSingleRowEvaluationView:
         mock_runner.run_evaluation_for_row.assert_called_once_with(str(row.id))
 
     def test_dataset_eval_rerun_stops_when_usage_limit_exceeded(
-        self, user_eval_metric, row
+        self, user_eval_metric, row, usage_refusals
     ):
         """If AI credits are exhausted, reruns should not execute evaluator calls."""
         from model_hub.models.choices import StatusType
@@ -2777,6 +3072,65 @@ class TestSingleRowEvaluationView:
         assert user_eval_metric.status == StatusType.FAILED.value
         mock_mark_limit.assert_called_once()
         mock_runner_class.assert_not_called()
+        usage_refusals.assert_one_warning(
+            user_eval_metric.organization_id,
+            "USAGE_LIMIT_EXCEEDED",
+            current_usage=10,
+            limit=10,
+        )
+
+    def test_dataset_eval_rerun_goes_on_after_a_refused_metric(
+        self, user_eval_metric, row, usage_refusals
+    ):
+        """A refused metric fails alone: the next one in the rerun still runs."""
+        from model_hub.views.develop_dataset import run_evaluation_task
+
+        allowed_metric = UserEvalMetric.objects.create(
+            name="Allowed Evaluation",
+            dataset=user_eval_metric.dataset,
+            organization=user_eval_metric.organization,
+            workspace=user_eval_metric.workspace,
+            template=user_eval_metric.template,
+            config=user_eval_metric.config,
+        )
+        refused = SimpleNamespace(
+            allowed=False,
+            reason="Usage is paused",
+            error_code="BUDGET_PAUSED",
+            dimension="ai_credits",
+            current_usage=0,
+            limit=0,
+            upgrade_cta=None,
+        )
+
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                side_effect=[refused, SimpleNamespace(allowed=True)],
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch(
+                "model_hub.views.develop_dataset.EvaluationRunner"
+            ) as mock_runner_class,
+        ):
+            run_evaluation_task._original_func(
+                {
+                    "metric_ids": [str(user_eval_metric.id), str(allowed_metric.id)],
+                    "row_ids": [str(row.id)],
+                }
+            )
+
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        mock_runner_class.assert_called_once()
+        assert str(mock_runner_class.call_args.kwargs["user_eval_metric_id"]) == str(
+            allowed_metric.id
+        )
+        usage_refusals.assert_one_warning(user_eval_metric.organization_id)
 
 
 # ==================== Workspace Isolation Tests ====================
@@ -3564,3 +3918,234 @@ class TestMissingMappingAndColumnCompletionStatus:
         assert merged["failure_threshold"] == 0.7
         assert merged["expected_response"] == "ref text"
         assert merged["response"] == "hyp text"
+
+
+@pytest.fixture
+def experiment_eval_scope(
+    db, dataset, organization, workspace, eval_template, output_column
+):
+    """An experiment whose evals live on its snapshot dataset, as the create flow writes them."""
+    snapshot = Dataset.objects.create(
+        name="[Snapshot] Test Dataset",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+    )
+    experiment = ExperimentsTable.objects.create(
+        name="Test Experiment",
+        dataset=dataset,
+        column=output_column,
+        status=StatusType.COMPLETED.value,
+        snapshot_dataset=snapshot,
+    )
+
+    def add_eval(name, on_dataset=None):
+        metric = UserEvalMetric.objects.create(
+            name=name,
+            dataset=on_dataset or snapshot,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            config={},
+        )
+        experiment.user_eval_template_ids.add(metric)
+        return metric
+
+    return SimpleNamespace(
+        dataset=dataset,
+        snapshot=snapshot,
+        experiment=experiment,
+        add_eval=add_eval,
+    )
+
+
+@pytest.mark.django_db
+class TestExperimentScopedEvalLookup:
+    """Experiment evals are reachable from the dataset id the experiment page carries."""
+
+    def test_configure_eval_opens_for_an_experiment_eval(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={scope.experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(metric.id)
+
+    def test_configure_eval_still_opens_for_a_dataset_eval(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        response = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{user_eval_metric.id}/"
+            f"?eval_type=user"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(user_eval_metric.id)
+
+    def test_configure_eval_refuses_an_experiment_on_another_dataset(
+        self, auth_client, experiment_eval_scope, organization, workspace, output_column
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        unrelated_dataset = Dataset.objects.create(
+            name="Unrelated Dataset",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        unrelated_experiment = ExperimentsTable.objects.create(
+            name="Unrelated Experiment",
+            dataset=unrelated_dataset,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={unrelated_experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_configure_eval_refuses_an_eval_from_a_different_experiment(
+        self, auth_client, experiment_eval_scope, output_column
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        sibling_experiment = ExperimentsTable.objects.create(
+            name="Sibling Experiment",
+            dataset=scope.dataset,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={sibling_experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_a_malformed_experiment_id_is_a_bad_request_not_an_error(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.delete(
+            f"/model-hub/develops/{scope.dataset.id}/delete_user_eval/{metric.id}/",
+            {"delete_column": False, "experiment_id": "not-a-uuid"},
+            format="json",
+        )
+
+        # The request contract types experiment_id as a UUID: a malformed id
+        # is a 400 validation error, never a 500, and the eval is kept.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert UserEvalMetric.objects.filter(id=metric.id, deleted=False).exists()
+
+    def test_stopping_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/stop_user_eval/{metric.id}/",
+            {"experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_editing_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {"config": {}, "experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_deleting_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        scope.add_eval("Second Experiment Eval")
+
+        response = auth_client.delete(
+            f"/model-hub/develops/{scope.dataset.id}/delete_user_eval/{metric.id}/",
+            {"delete_column": True, "experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.deleted is True
+
+    def test_an_eval_written_on_the_experiment_dataset_is_still_found(
+        self, auth_client, experiment_eval_scope
+    ):
+        # Eval groups, the MCP add_experiment_eval tool and the additional
+        # evaluations view write experiment evals against experiment.dataset
+        # even when the experiment has a snapshot.
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Group Eval", on_dataset=scope.dataset)
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={scope.experiment.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(metric.id)
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/stop_user_eval/{metric.id}/",
+            {"experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_edit_and_run_queues_an_experiment_eval_for_the_experiment_runner(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {"config": {}, "experiment_id": str(scope.experiment.id), "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.status == StatusType.EXPERIMENT_EVALUATION.value
+
+    def test_edit_and_run_queues_a_dataset_eval_as_not_started(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {"config": {}, "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value

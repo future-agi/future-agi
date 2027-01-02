@@ -28,13 +28,17 @@ RECORDING_ATTR_KEYS = {
 }
 
 
+class SessionOutOfScopeError(ValueError):
+    """Raised when a baseline session is outside the caller's authorized scope."""
+
+
 def _scope_uuid(value: object) -> UUID:
     if not isinstance(value, str):
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     try:
         return UUID(value)
     except ValueError as exc:
-        raise ValueError("Session not found in organization scope") from exc
+        raise SessionOutOfScopeError("Session not found in organization scope") from exc
 
 
 def resolve_session_project_id(
@@ -49,7 +53,7 @@ def resolve_session_project_id(
     if not isinstance(session_id, str) or not session_id:
         raise ValueError("Session ID is required")
     if organization is None:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     session_uuid = _scope_uuid(session_id)
 
     if workspace is not None:
@@ -59,14 +63,14 @@ def resolve_session_project_id(
             or not workspace.is_active
             or not user.can_access_workspace(workspace)
         ):
-            raise ValueError("Session not found in organization scope")
+            raise SessionOutOfScopeError("Session not found in organization scope")
         scope = workspace_scope_q(Project, workspace)
     else:
         if not (
             user.can_access_organization(organization)
             and user.has_global_workspace_access(organization)
         ):
-            raise ValueError("Session not found in organization scope")
+            raise SessionOutOfScopeError("Session not found in organization scope")
         scope = Q(workspace__isnull=True) | Q(
             workspace__organization=organization,
             workspace__deleted=False,
@@ -91,7 +95,7 @@ def resolve_session_project_id(
         .first()
     )
     if scenario_source is None:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     created_from, source_project_id = scenario_source
     if created_from == "replay_session":
         # The scenario keeps its source project across replay generations.
@@ -112,7 +116,7 @@ def resolve_session_project_id(
             and projects.filter(pk=replay_project_ids[0]).exists()
         ):
             return str(replay_project_ids[0])
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
 
     # Without a matching replay, ingestion's session ID can identify the project.
     traces = Trace.objects.filter(session_id=session_uuid)
@@ -123,7 +127,7 @@ def resolve_session_project_id(
         )[:2]
     )
     if len(owners) != 1:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     return str(owners[0])
 
 
@@ -136,8 +140,7 @@ def fetch_base_session_metrics(session_id: str, *, project_id: str):
     raw_id = str(UUID(session_id))
     with get_reader() as reader:
         # The rollup and the tool count use the same survivor within this project.
-        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
-        canonical_id = survivors.get(raw_id, raw_id)
+        canonical_id = resolve_canonical_session_id(raw_id, reader=reader)
         per_session = reader.aggregate_by_session_ids(
             [canonical_id],
             project_id=project_id,
@@ -205,37 +208,35 @@ def convert_trace_to_chat_messages(traces: List[Trace]):
     return chat_messages
 
 
+def _call_duration_seconds(call_execution: CallExecution) -> float:
+    """The call's whole length: its recorded duration, else its start-to-end span."""
+    if call_execution.duration_seconds:
+        return float(call_execution.duration_seconds)
+    started_at, completed_at = call_execution.started_at, call_execution.completed_at
+    if started_at and completed_at:
+        return max((completed_at - started_at).total_seconds(), 0.0)
+    return 0.0
+
+
 def fetch_call_execution_metrics(call_execution: CallExecution):
-
-    call_execution_metrics = (
-        call_execution.conversation_metrics_data
-        if call_execution.conversation_metrics_data
-        else {}
-    )
-    latency_ms = call_execution_metrics.get("avg_latency_ms", 0)
-    tokens = call_execution_metrics.get("output_tokens", 0)
-    turn_count = call_execution_metrics.get("turn_count", 0)
-
+    """The replay call's metrics, each measuring what the session's does: the
+    call's whole length and all its tokens, so the comparison is like for like."""
+    conversation_metrics = call_execution.conversation_metrics_data or {}
     tool_call_metrics = fetch_tool_calls(call_execution, ChatRole.ASSISTANT)
 
-    if latency_ms > 0:
-        latency_ms = latency_ms / 1000
-
-    call_execution_metrics = {
-        "duration": latency_ms,
-        "turn_count": turn_count,
-        "tokens": tokens,
+    return {
+        "duration": _call_duration_seconds(call_execution),
+        "turn_count": conversation_metrics.get("turn_count", 0),
+        "tokens": conversation_metrics.get("total_tokens", 0),
         "tools_count": tool_call_metrics.get("no_of_tool_calls", 0),
     }
-
-    return call_execution_metrics
 
 
 def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
 
     chat_messages = ChatMessageModel.objects.filter(
         call_execution=call_execution, role=role, deleted=False
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
     no_of_tool_calls = 0
     tool_calls = []
@@ -258,13 +259,37 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
     }
 
 
+def resolve_canonical_session_id(session_id: str, *, reader) -> str:
+    """Return the canonical remap-survivor session ID, which the metrics group by."""
+    raw_id = str(session_id)
+    survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+    return str(survivors.get(raw_id, raw_id))
+
+
+def resolve_session_alias_ids(session_id: str) -> set[UUID]:
+    """Every ID the session's traces may carry: the given ID and those the remap
+    consolidates with it.
+
+    A Postgres trace keeps the session ID it was ingested with, so filtering by
+    one ID of the group would show only part of the session, while the metrics
+    count all of it."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    raw_id = str(UUID(session_id))
+    with get_reader() as reader:
+        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+    canonical_id = survivors.get(raw_id, raw_id)
+    aliases = {alias for alias, owner in survivors.items() if owner == canonical_id}
+    return {UUID(alias) for alias in {raw_id, canonical_id, *aliases}}
+
+
 def fetch_base_session_transcripts(session_id: str, *, project_id: str):
     if not session_id or not project_id:
         raise ValueError("Session and project IDs are required")
 
     traces = Trace.objects.filter(
         project_id=UUID(project_id),
-        session_id=UUID(session_id),
+        session_id__in=resolve_session_alias_ids(session_id),
     ).order_by("created_at")
     base_session_transcripts = convert_trace_to_chat_messages(traces)
     return base_session_transcripts
@@ -278,7 +303,7 @@ def fetch_call_execution_transcripts(call_execution: CallExecution):
         call_execution=call_execution,
         role__in=[ChatRole.USER, ChatRole.ASSISTANT],
         deleted=False,
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     chat_messages = ChatMessageSerializer(chat_messages, many=True).data
 
     return chat_messages
@@ -497,6 +522,8 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
     # Final fallback: read from raw_log.messages (full Vapi/Retell response)
     if not transcripts or all(t["role"] == "user" for t in transcripts):
         raw_messages = span_raw_log(attrs).get("messages", [])
+        if not isinstance(raw_messages, list):
+            raw_messages = []
         if raw_messages:
             from_raw = []
             for msg in raw_messages:

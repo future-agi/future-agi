@@ -36,6 +36,7 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.utils.transcript_parse import FORMATS, MAX_TRANSCRIPT_CHARS
 from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.topics_loop import TopicSourceSerializer
 
 # unreadable: recorded, but could not be read; missing: not recorded.
 PART_STATUSES = ("present", "partial", "truncated", "missing", "unreadable")
@@ -145,6 +146,22 @@ class EvidenceSelectionSerializer(SelectionSerializer):
     is_voice_call."""
 
 
+class EvidenceTopicSerializer(TopicSourceSerializer):
+    """The Insights topic an import's sources were picked from."""
+
+    source_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        max_length=MAX_IMPORT_SOURCES,
+        required=False,
+        help_text="Which of the import's sources are the topic's, where others "
+        "were picked beside them. Leave out when all are.",
+    )
+
+    class Meta:
+        # Its name in the contract from before it said which are the topic's.
+        ref_name = "TopicSource"
+
+
 class EvidenceErrorFeedPickSerializer(serializers.Serializer):
     """One situation or trace selected from an Error Feed issue."""
 
@@ -183,9 +200,9 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         EvidenceImport.SourceKind.FAILING_CASE: ("run_id", "scenario_keys"),
     }
     TAKES = {
-        EvidenceImport.SourceKind.SESSION: ("ids", "selection", "goal"),
-        EvidenceImport.SourceKind.CALL: ("ids", "selection", "goal"),
-        EvidenceImport.SourceKind.TRACE: ("ids", "selection", "goal"),
+        EvidenceImport.SourceKind.SESSION: ("ids", "selection", "topic", "goal"),
+        EvidenceImport.SourceKind.CALL: ("ids", "selection", "topic", "goal"),
+        EvidenceImport.SourceKind.TRACE: ("ids", "selection", "topic", "goal"),
         EvidenceImport.SourceKind.TRANSCRIPT: ("production", "goal"),
         EvidenceImport.SourceKind.DATASET: ("ids", "selected_all_rows", "production"),
         EvidenceImport.SourceKind.ERROR_FEED: ("reproduce",),
@@ -195,6 +212,7 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         "project_id",
         "ids",
         "selection",
+        "topic",
         "transcripts",
         "production",
         "dataset_id",
@@ -231,6 +249,11 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         required=False,
         help_text="Session, call and trace imports, instead of ids: every source "
         "the filter matches, minus exclude_ids.",
+    )
+    topic = EvidenceTopicSerializer(
+        required=False,
+        help_text="Session, call and trace imports: the Insights topic the sources "
+        "were picked from, so its page finds the tests they become.",
     )
     dataset_id = serializers.UUIDField(
         required=False, help_text="Dataset imports: the dataset."
@@ -446,6 +469,12 @@ class EvidenceImportCaseSerializer(serializers.Serializer):
     )
     status = serializers.ChoiceField(choices=EvidenceImportCase.Status.choices)
     reason = serializers.CharField(allow_blank=True)
+    simulated = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="True when this case came from a simulated conversation rather "
+        "than production traffic.",
+    )
     source_available = serializers.BooleanField(
         help_text="False once Observe or the dataset no longer holds the source: "
         "its provenance is unavailable, though what became of the case stands. "

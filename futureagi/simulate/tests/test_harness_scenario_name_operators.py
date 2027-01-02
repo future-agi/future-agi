@@ -42,3 +42,21 @@ def test_indexed_name_operators(organization, workspace):
     )
     index_scenarios(job, [{"scenario_key": name, "name": name} for name in _NAMES])
     _assert_matches(HostedHarnessScenario.no_workspace_objects.filter(job=job))
+
+
+def test_list_query_declares_text_operator_and_tag_keys():
+    # The frontend checks every request against this schema, so a key the filter panel sends must be declared here.
+    from simulate.serializers.harness_environment import (
+        HarnessScenarioListQuerySerializer,
+    )
+
+    fields = HarnessScenarioListQuerySerializer().get_fields()
+    for key in (
+        "name__contains",
+        "name__not_contains",
+        "instruction__starts_with",
+        "tags",
+        "tags_not",
+    ):
+        assert key in fields
+    assert "use_case__contains" not in fields

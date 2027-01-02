@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-todo"
-version: "1.0.0"
+version: "1.0.2"
 name: "Microsoft To Do"
 description: "Manage Microsoft To Do task lists and personal action items via Microsoft Graph REST API v1.0."
 vendor:

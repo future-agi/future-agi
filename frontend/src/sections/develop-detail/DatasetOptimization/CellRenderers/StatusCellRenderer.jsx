@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { Box, Button, IconButton, styled } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
@@ -30,6 +31,7 @@ const StyledIconButton = styled(IconButton)(({ theme }) => ({
 }));
 
 const StatusCellRenderer = ({ value, data }) => {
+  const runAccess = useOptimizationAccess();
   const {
     setRerunDefaultValues,
     setIsCreateDrawerOpen,
@@ -67,20 +69,27 @@ const StatusCellRenderer = ({ value, data }) => {
       <ShowComponent condition={value === DatasetOptimizationStatus.FAILED}>
         <CustomTooltip
           show={true}
-          title="Re-run optimization. This will create a new optimization run."
+          title={runAccess.reason || "Rerun optimization as a new run."}
           arrow
           size="small"
           type="black"
         >
-          <StyledIconButton
-            className="optimization-run-detail-refresh-button"
-            onClick={handleRerun}
-          >
-            <SvgColor
-              src="/assets/icons/ic_refresh.svg"
-              sx={{ width: 16, height: 16, color: "text.primary" }}
-            />
-          </StyledIconButton>
+          <span className="optimization-run-detail-refresh-button">
+            <StyledIconButton
+              aria-label={runAccess.label("Rerun optimization")}
+              disabled={runAccess.blocked}
+              onClick={handleRerun}
+            >
+              <SvgColor
+                src={
+                  runAccess.blocked
+                    ? "/assets/icons/navbar/ic_lock.svg"
+                    : "/assets/icons/ic_refresh.svg"
+                }
+                sx={{ width: 14, height: 14, color: "text.primary" }}
+              />
+            </StyledIconButton>
+          </span>
         </CustomTooltip>
       </ShowComponent>
       <StatusBadge

@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 
+from agentcc.services.go_duration import go_duration_seconds
 from agentcc.services.url_safety import (
     METADATA_HOSTNAMES,
     private_provider_urls_allowed,
@@ -59,6 +60,8 @@ _FUTUREAGI_CHECK_NAME = "futureagi-eval"
 
 URL_KEYS = frozenset({"url", "base_url", "endpoint", "webhook_url", "api_base"})
 SLACK_HOSTS = frozenset({"hooks.slack.com"})
+# The gateway's alerting.MinWindow.
+MIN_ALERT_WINDOW_SECONDS = 1
 # The ports an outbound URL may name; None is https's default, 443.
 _ALLOWED_PORTS = frozenset({None, 443, 8443})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -110,6 +113,35 @@ SENSITIVE_KEYS = frozenset(
     }
 )
 ENCRYPTED_SENTINEL = "__encrypted__"
+
+
+def _is_plaintext_text(value):
+    return isinstance(value, str) and value.strip() not in ("", ENCRYPTED_SENTINEL)
+
+
+def is_plaintext_guardrail_secret(key, value):
+    """Whether a guardrail field holds a credential stored in plain text.
+
+    The one rule for which guardrail fields are encrypted on save, masked on
+    read and moved out of stored rows: a credential-named field (a
+    SENSITIVE_KEYS name, or any secret-shaped name such as provider_api_key or
+    Authorization) holding a non-empty string, or a list of strings, other
+    than the placeholder. Numbers, booleans and mappings are never credentials
+    themselves (a mapping is walked instead), so check names and settings
+    such as ``max_secrets`` are never masked, whatever they are called.
+    """
+    # Imported here: org_config_secrets imports this module.
+    from agentcc.services.org_config_secrets import _is_guardrail_secret_key
+
+    if not _is_guardrail_secret_key(key):
+        return False
+    if isinstance(value, list):
+        return (
+            bool(value)
+            and all(isinstance(item, str) for item in value)
+            and any(_is_plaintext_text(item) for item in value)
+        )
+    return _is_plaintext_text(value)
 
 
 def _has_unsafe_characters(value):
@@ -766,7 +798,12 @@ def alerting_settings_error(value, path="alerting", lookups=None):
     A rule or channel stored with enabled false is not checked. Pass one
     ``Lookups`` to every check a save makes.
     """
-    value = _with_entries_turned_on(value, ("rules", "channels"))
+    # Imported here: that module imports this one.
+    from agentcc.services.org_config_secrets import alerting_as_pushed
+
+    # A stored section can hold a channel's URL and headers encrypted: what
+    # the gateway would get is checked, never the ciphertext.
+    value = _with_entries_turned_on(alerting_as_pushed(value), ("rules", "channels"))
     lookups = Lookups() if lookups is None else lookups
     if reason := env_reference_error(value, path):
         return reason
@@ -792,4 +829,51 @@ def alerting_settings_error(value, path="alerting", lookups=None):
             reason = url_error(url, lookups=lookups)
         if reason:
             return f"{child}.url {reason}"
+    return _alert_rule_filters_error(value, path)
+
+
+def _alert_rule_entries(value, path):
+    """(field path, rule) of each rule in an alerting section."""
+    rules = value.get("rules") if isinstance(value, dict) else None
+    if isinstance(rules, dict):
+        return [(f"{path}.rules.{key}", item) for key, item in rules.items()]
+    if isinstance(rules, list):
+        return [(f"{path}.rules[{i}]", item) for i, item in enumerate(rules)]
+    return []
+
+
+def _alert_rule_filters_error(value, path):
+    """Reason a rule's filters may not be saved, or None."""
+    from agentcc.services.notification_filters import FilterError, normalize_filters
+
+    for child, rule in _alert_rule_entries(value, path):
+        if not isinstance(rule, dict) or "filters" not in rule:
+            continue
+        try:
+            normalize_filters(rule["filters"], f"{child}.filters")
+        except FilterError as exc:
+            return str(exc)
+    return None
+
+
+def alert_rule_windows_error(value, path="alerting"):
+    """Reason a rule's window may not be saved, or None.
+
+    For a save that writes the rules. The gateway does not run a rule whose
+    window it cannot use, so an older version that holds one may go live again,
+    and a channel may be edited beside one. A rule, or a section, turned off is
+    not checked: turning it on checks it.
+    """
+    if _is_turned_off(value):
+        return None
+    for child, rule in _alert_rule_entries(value, path):
+        if not isinstance(rule, dict) or _is_turned_off(rule):
+            continue
+        window = rule.get("window")
+        # The gateway counts a rule that sets no window over one minute.
+        if window in (None, ""):
+            continue
+        seconds = go_duration_seconds(window)
+        if seconds is None or seconds < MIN_ALERT_WINDOW_SECONDS:
+            return f"{child}.window must be a duration of at least 1s, such as 5m"
     return None

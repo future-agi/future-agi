@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	provider "github.com/futureagi/agentcc-gateway/internal/providers/video"
@@ -128,6 +129,26 @@ func (s *Service) refreshUsage(ctx context.Context, j *video.VideoJob, l video.L
 	}
 	return s.settle(ctx, j, l)
 }
+
+// settleAtManagedHold settles a completed managed video whose upstream never
+// reported billable usage within the refresh window at its reserved managed
+// hold so the hold never expires uncharged at $0.
+func (s *Service) settleAtManagedHold(ctx context.Context, j *video.VideoJob, l video.Lease) error {
+	j.BillingKnown = true
+	if j.ReservedMicros > 0 {
+		j.BillingMicros = j.ReservedMicros
+	} else if j.ManagedHoldMicros > 0 {
+		j.BillingMicros = j.ManagedHoldMicros * 10000 / int64(10000+j.ManagedMarkupBps)
+		if j.BillingMicros <= 0 {
+			j.BillingMicros = j.ManagedHoldMicros
+		}
+	}
+	if e := s.save(ctx, j, l); e != nil {
+		return e
+	}
+	return s.settle(ctx, j, l)
+}
+
 func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) error {
 	if j.SettlementState == video.SettlementSettled || j.SettlementState == video.SettlementReleased {
 		return nil
@@ -150,7 +171,7 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 		if s.budget == nil {
 			return video.ErrStoreUnavailable
 		}
-		_, ok := s.budget.WithOperation("video:"+j.ID+":settle", j.CreatedAt).RecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, j.Model, delta)
+		_, ok := s.budget.WithOperation("video:"+j.ID+":settle", j.CreatedAt).RecordSpend(scope.BudgetOrg(j.OrgID), scope.Level, scope.Key, scope.Period, scope.BookedModel(j.Model, j.BudgetModel), delta)
 		if !ok {
 			return video.ErrStoreUnavailable
 		}
@@ -158,7 +179,36 @@ func (s *Service) settle(ctx context.Context, j *video.VideoJob, l video.Lease) 
 			return e
 		}
 	}
-	j.SettledMicros = j.BillingMicros
+	settledMicros := j.BillingMicros
+	if j.ManagedBilling {
+		if ledger, _, _ := s.managedCredits(); ledger != nil {
+			holdKey := videoHoldKey(j.ID)
+			if j.BillingMicros <= 0 {
+				if _, err := ledger.Void(ctx, j.OrgID, holdKey, billing.Settlement{
+					OrgID: j.OrgID, RequestID: holdKey, Model: j.Model, Provider: j.Service, HoldMicros: j.ManagedHoldMicros,
+				}); err != nil {
+					return err
+				}
+			} else {
+				billedMicros := withMarkupMicros(j.BillingMicros, j.ManagedMarkupBps)
+				costSource := string(models.CostSourceCatalog)
+				if j.Usage == nil && j.ManagedHoldMicros > 0 {
+					billedMicros = j.ManagedHoldMicros
+					costSource = string(models.CostSourceCatalogMax)
+				}
+				if _, err := ledger.Settle(ctx, j.OrgID, holdKey, billing.Settlement{
+					OrgID: j.OrgID, RequestID: holdKey, Model: j.Model, Provider: j.Service,
+					UpstreamMicros: j.BillingMicros, BilledMicros: billedMicros,
+					MarkupMicros: max(billedMicros-j.BillingMicros, 0), MarkupBps: j.ManagedMarkupBps,
+					HoldMicros: j.ManagedHoldMicros, CostSource: costSource,
+				}); err != nil {
+					return err
+				}
+				settledMicros = billedMicros
+			}
+		}
+	}
+	j.SettledMicros = settledMicros
 	j.Cost = float64(j.SettledMicros) / 1e6
 	// Post plugins are observers for BYOK video. A persisted claim gives them
 	// at-most-once dispatch across process death; money is independently durable.

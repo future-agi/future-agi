@@ -21,7 +21,11 @@ import (
 // keeps both equal to the key store's lists.
 var (
 	authorityNames     = []string{"access_groups", "allow_policy_override", "org_id", "role", "team", "user_id", "workspace_id"}
-	reservedLabelNames = []string{"billing", "budget_limit_usd", "budget_period", "end_users", "id", "internal_service", "is_admin", "key_type", "mcp_personal", "name", "owner", "scopes", "type"}
+	reservedLabelNames = []string{
+		"billing", "billing_mode", "budget_limit_usd", "budget_period",
+		"bundle_account_age_days", "bundle_promo", "bundle_promo_expires_at", "bundle_seat_user_id", "bundle_tier",
+		"end_users", "id", "internal_service", "is_admin", "key_type", "mcp_personal", "name", "owner", "scopes", "type",
+	}
 )
 
 // authenticate runs this plugin for a single config key and returns the

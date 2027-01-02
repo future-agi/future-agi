@@ -509,3 +509,68 @@ def test_changed_vault_secret_ref_compares_against_saved_version_not_itself(
     assert resp_body["agent_version_id"] != str(connected.version.id)
     assert stored_version_values(connected.version.id)["OPENAI_API_KEY"] == STORED_KEY
     _assert_no_secrets_in_logs(caplog, STORED_KEY, NEW_WRONG_KEY)
+
+
+def test_source_environment_values_trigger_reuse_guard_warn_and_fork_when_changed(
+    client,  # noqa: F811
+    user,
+    workspace,
+    gates,  # noqa: F811
+):
+    from simulate.services.harness_agent_versions import change_credentials
+
+    connected = _connected_from_agents_page(user, workspace)
+    seeded = change_credentials(
+        None,
+        secret_values={"OPENAI_API_KEY": STORED_KEY, "MODEL_NAME": "gemini-2.0-flash"},
+        parent=connected.version,
+        user=user,
+        activate=True,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=seeded).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
+
+    # Same MODEL_NAME in source.environment_values -> no warning and no fork.
+    same_body = _repo()
+    same_body.pop("credential_values", None)
+    same_body["source"]["environment_values"] = {"MODEL_NAME": "gemini-2.0-flash"}
+    same_preflight = client.post(
+        PREFLIGHT_URL,
+        same_body,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert same_preflight.status_code == 200, same_preflight.content
+    assert "connected_agent_values" not in {
+        c["id"] for c in same_preflight.json()["checks"]
+    }
+    same_job = _job(_post(client, workspace, same_body))
+    assert same_job.agent_version_id == seeded.id
+
+    # Changed MODEL_NAME in source.environment_values -> preflight warns
+    # credential_values_differ and submit forks a non-activated child version
+    # carrying the new MODEL_NAME overlaid on the parent's stored credentials.
+    changed_body = _repo()
+    changed_body.pop("credential_values", None)
+    changed_body["source"]["environment_values"] = {"MODEL_NAME": "gemini-2.5-flash"}
+    diff_preflight = client.post(
+        PREFLIGHT_URL,
+        changed_body,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert diff_preflight.status_code == 200, diff_preflight.content
+    diff_checks = {c["id"]: c for c in diff_preflight.json()["checks"]}
+    assert diff_checks["connected_agent_values"]["status"] == "warn"
+    assert (
+        diff_checks["connected_agent_values"]["reason_code"]
+        == "credential_values_differ"
+    )
+
+    changed_job = _job(_post(client, workspace, changed_body))
+    assert changed_job.agent_version_id != seeded.id
+    child_values = stored_version_values(changed_job.agent_version_id)
+    assert child_values["MODEL_NAME"] == "gemini-2.5-flash"
+    assert child_values["OPENAI_API_KEY"] == STORED_KEY
+    assert stored_version_values(seeded.id)["MODEL_NAME"] == "gemini-2.0-flash"

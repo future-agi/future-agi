@@ -34,10 +34,17 @@ def _setup(monkeypatch):
     metadata = MagicMock()
     metadata.select_related.return_value = []
     monkeypatch.setattr(
-        view_module.CustomEvalConfig.objects, "filter", lambda **_kwargs: metadata
+        view_module.CustomEvalConfig.objects,
+        "filter",
+        lambda *_args, **_kwargs: metadata,
     )
     monkeypatch.setattr(
         view_module, "get_annotation_labels_for_project", lambda *_args: []
+    )
+    monkeypatch.setattr(
+        view_module,
+        "resolve_session_filter_values",
+        lambda filters, **_kwargs: list(filters),
     )
     request = SimpleNamespace(
         query_params={},

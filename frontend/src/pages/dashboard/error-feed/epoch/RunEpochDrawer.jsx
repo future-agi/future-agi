@@ -7,13 +7,16 @@ import {
   Button,
   Checkbox,
   Chip,
+  IconButton,
   InputAdornment,
   Link,
   Radio,
+  Skeleton,
   Stack,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
@@ -35,9 +38,13 @@ import {
   useRunIssueEpoch,
   useStopIssueEpoch,
 } from "src/api/errorFeed/epochFromIssue";
+import { useErrorFeedTraces } from "src/api/errorFeed/error-feed";
 import { fixErrorOf } from "src/api/simulate-environments/fixRuns";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
 import {
   buildEnvironmentReturnHref,
   saveReturnToIssue,
@@ -76,10 +83,13 @@ const AGENT_SOURCE = {
 const AGENT_TYPE = { voice: "Voice", chat: "Chat" };
 // Why the plan picked a trace, in words.
 const PICK_REASON = {
-  example: "Typical of the issue",
-  cited: "Cited in the root cause",
-  recent: "Recent",
+  example: "Picked because it's a typical example of this issue",
+  cited: "Picked because the root cause analysis cites it",
+  recent: "Picked because it's recent",
 };
+// The issue's newest traces, read once for the picks' messages. A pick that isn't
+// among them is named by its id.
+const MESSAGE_TRACES = { limit: 100 };
 const UNIT_NOUN = { call: "call", session: "session", trace: "trace" };
 // No job on the issue yet: a new plan is for "none".
 const NO_JOB = "none";
@@ -214,6 +224,7 @@ function NoEnvironment({
   issueTitle,
   projectLinked,
   onLinkAgent,
+  canRun,
 }) {
   const router = useRouter();
   const handleBuild = () => {
@@ -227,17 +238,20 @@ function NoEnvironment({
       action={
         <Stack direction="row" spacing={1} justifyContent="center">
           {projectLinked === false && onLinkAgent ? (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={
-                <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
-              }
-              onClick={onLinkAgent}
-              data-testid="epoch-no-env-link-agent"
-            >
-              Link agent
-            </Button>
+            <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={!canRun}
+                startIcon={
+                  <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
+                }
+                onClick={onLinkAgent}
+                data-testid="epoch-no-env-link-agent"
+              >
+                Link agent
+              </Button>
+            </ViewerLock>
           ) : null}
           <Button
             size="small"
@@ -262,6 +276,7 @@ NoEnvironment.propTypes = {
   issueTitle: PropTypes.string,
   projectLinked: PropTypes.bool,
   onLinkAgent: PropTypes.func,
+  canRun: PropTypes.bool.isRequired,
 };
 
 function hostedAgentExplanation(linkedAgent) {
@@ -282,10 +297,13 @@ const TYPE_ORDER = ["Chat", "Voice", "Other"];
 const typeOf = (env) => AGENT_TYPE[env.agent_type] || "Other";
 
 function EnvironmentPicker({ environments, value, onPick }) {
-  const readyOnly = environments.filter(isReadyEnvironment);
-  // Prefer ready environments when any exist; if every code environment is still
-  // building, show them so picking one lets the plan explain the build in progress.
-  const readyEnvironments = readyOnly.length > 0 ? readyOnly : environments;
+  // Keep non-ready environments visible alongside ready ones (ready first) and
+  // label them Not ready using the existing status field; the server's readiness
+  // check remains the final word if the state changes after selection.
+  const readyEnvironments = [
+    ...environments.filter(isReadyEnvironment),
+    ...environments.filter((env) => !isReadyEnvironment(env)),
+  ];
   const [picked, setPicked] = useState(value);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("All");
@@ -340,7 +358,7 @@ function EnvironmentPicker({ environments, value, onPick }) {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifer-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>
@@ -427,6 +445,23 @@ function EnvironmentPicker({ environments, value, onPick }) {
                 >
                   {env.name}
                 </Typography>
+                {!isReadyEnvironment(env) ? (
+                  <Box
+                    component="span"
+                    data-testid="environment-not-ready"
+                    sx={{
+                      typography: "s3",
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: 0.75,
+                      bgcolor: "status.warning.bg",
+                      color: "status.warning.fg",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Not ready
+                  </Box>
+                ) : null}
                 <Typography
                   sx={{
                     typography: "s3",
@@ -468,55 +503,107 @@ EnvironmentPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-function PickRow({ pick, projectId, taken, onSwap }) {
+// Shown on hover or keyboard focus of the row, and out of the layout until then so the
+// message has the whole row. Always there without a mouse.
+const rowActionSx = {
+  "@media (hover: hover)": {
+    "[data-testid=epoch-pick]:not(:hover):not(:focus-within) &": {
+      position: "absolute",
+      opacity: 0,
+      pointerEvents: "none",
+    },
+  },
+};
+
+// One picked trace by what the user said in it. The message opens the trace; hovering
+// it says why the plan picked it.
+function PickRow({ pick, message, loading, projectId, taken, onSwap }) {
   return (
     <Stack
       direction="row"
       alignItems="center"
-      spacing={1.5}
+      spacing={1}
       sx={{
         px: 1.25,
-        py: 0.5,
+        position: "relative",
         minHeight: 36,
         borderTop: 1,
         borderColor: "divider",
         "&:first-of-type": { borderTop: 0 },
+        "&:hover, &:focus-within": { bgcolor: "action.hover" },
       }}
       data-testid="epoch-pick"
     >
-      <Link
-        href={observeHref(projectId, pick.unit, pick) ?? undefined}
-        target="_blank"
-        rel="noopener"
-        underline="hover"
-        sx={{ typography: "code_sm", color: "text.primary" }}
+      <Tooltip
+        title={PICK_REASON[pick.reason] || ""}
+        placement="top-start"
+        arrow
+        // The link keeps the message as its name; the reason describes it.
+        describeChild
       >
-        {String(pick.source_id ?? "").slice(0, 12)}
-      </Link>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: taken ? "text.primary" : "text.tertiary",
-          flex: 1,
-        }}
-      >
-        {taken ? "In review for another epoch" : PICK_REASON[pick.reason] || ""}
-      </Typography>
-      {onSwap ? (
-        <Button
-          size="small"
-          variant="text"
-          onClick={onSwap}
-          sx={{ color: "text.secondary", minWidth: 0 }}
+        <Link
+          href={observeHref(projectId, pick.unit, pick) ?? undefined}
+          target="_blank"
+          rel="noopener"
+          underline="hover"
+          color="text.primary"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flex: 1,
+            minWidth: 0,
+            minHeight: 36,
+          }}
         >
-          Swap
-        </Button>
+          {loading ? (
+            <Skeleton width="60%" data-testid="epoch-pick-loading" />
+          ) : (
+            <Typography
+              component="span"
+              noWrap
+              sx={{ typography: message ? "s2" : "code_sm", minWidth: 0 }}
+            >
+              {message || String(pick.source_id ?? "").slice(0, 12)}
+            </Typography>
+          )}
+          <Iconify
+            icon="solar:arrow-right-up-linear"
+            width={14}
+            sx={{
+              ml: "auto",
+              flexShrink: 0,
+              color: "text.secondary",
+              ...rowActionSx,
+            }}
+          />
+        </Link>
+      </Tooltip>
+      {taken ? (
+        <Typography sx={{ typography: "s3", flexShrink: 0 }}>
+          In review for another epoch
+        </Typography>
+      ) : null}
+      {onSwap ? (
+        <Tooltip title="Swap for another trace" arrow>
+          <IconButton
+            size="small"
+            aria-label="Swap"
+            onClick={onSwap}
+            // A trace another epoch reviews has to be swapped: always offered.
+            sx={{ color: "text.secondary", ...(taken ? {} : rowActionSx) }}
+          >
+            <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+          </IconButton>
+        </Tooltip>
       ) : null}
     </Stack>
   );
 }
 PickRow.propTypes = {
   pick: PropTypes.object.isRequired,
+  message: PropTypes.string,
+  loading: PropTypes.bool,
   projectId: PropTypes.string,
   taken: PropTypes.bool,
   onSwap: PropTypes.func,
@@ -530,19 +617,20 @@ function BlockedAlert({ blocked, environmentId, onChangeEnvironment }) {
   let action = null;
   if (next) {
     action = (
-      <Button
-        color="inherit"
-        size="small"
+      <Link
         component={RouterLink}
         href={next.href}
+        color="inherit"
+        underline="always"
+        typography="s1"
         data-testid="epoch-blocker-action"
       >
         {next.label}
-      </Button>
+      </Link>
     );
   } else if (blocked.code === "fix_agent_not_editable") {
     action = (
-      <Button color="inherit" size="small" onClick={onChangeEnvironment}>
+      <Button variant="outlined" color="inherit" size="small" onClick={onChangeEnvironment}>
         Pick another environment
       </Button>
     );
@@ -568,7 +656,7 @@ BlockedAlert.propTypes = {
 function ShipsAsRow({ ship }) {
   const next = ship.blocked ? blockerAction(ship.blocked.code) : null;
   return (
-    <Row k="Ships as">
+    <Row even k="Ships as">
       <Typography sx={{ typography: "s2" }}>{shipHeadline(ship)}</Typography>
       {ship.blocked ? (
         <Typography
@@ -597,11 +685,18 @@ function PlanForm({
   traceCount,
   onChangeEnvironment,
   onLinkAgent,
+  canRun,
 }) {
   const create = useCreateIssueEpoch();
   const { environment, blocked, sample } = plan;
   const [picks, setPicks] = useState(sample.picks);
   const [spares, setSpares] = useState(sample.alternates);
+  const traces = useErrorFeedTraces(clusterId, MESSAGE_TRACES, {
+    enabled: sample.picks.length > 0,
+  });
+  const messages = new Map(
+    (traces.data?.traces ?? []).map((t) => [t.id, (t.input || "").trim()]),
+  );
   // The fix the issue's root-cause analysis proposed starts the suggested change: open
   // (for an agent Epoch can edit) and sent as the diagnosis override unless the person
   // edits or hides it.
@@ -656,9 +751,10 @@ function PlanForm({
           Nothing runs yet. Drafting turns these traces into scenarios you
           review next.
         </StepIntro>
-        <Box sx={sheetSx}>
+        {/* The rows carry all the space, so the first and last match the rest. */}
+        <Box sx={{ ...sheetSx, py: 0 }}>
           {(linkedAgent || plan.project_linked === false) && (
-            <Row k="Agent">
+            <Row even k="Agent">
               {linkedAgent ? (
                 <Stack
                   direction="row"
@@ -682,26 +778,32 @@ function PlanForm({
                     No agent linked to this project
                   </Typography>
                   {onLinkAgent ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={
-                        <Iconify
-                          icon="solar:link-minimalistic-2-linear"
-                          width={14}
-                        />
-                      }
-                      onClick={onLinkAgent}
-                      data-testid="epoch-plan-link-agent"
+                    <ViewerLock
+                      locked={!canRun}
+                      title={WORKSPACE_COPY.viewer.run}
                     >
-                      Link agent
-                    </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={!canRun}
+                        startIcon={
+                          <Iconify
+                            icon="solar:link-minimalistic-2-linear"
+                            width={13}
+                          />
+                        }
+                        onClick={onLinkAgent}
+                        data-testid="epoch-plan-link-agent"
+                      >
+                        Link agent
+                      </Button>
+                    </ViewerLock>
                   ) : null}
                 </Stack>
               )}
             </Row>
           )}
-          <Row k="Runs in">
+          <Row even k="Runs in">
             <Stack direction="row" alignItems="baseline" spacing={1}>
               <Typography sx={{ typography: "s2" }}>
                 {environment.name}
@@ -723,7 +825,7 @@ function PlanForm({
             ) : null}
           </Row>
           {(hasDiagnosis || editingDiagnosis) && (
-            <Row k="Diagnosis">
+            <Row even k="Diagnosis">
               <Stack spacing={0.5} data-testid="epoch-plan-diagnosis">
                 {diagnosis?.description ? (
                   <Typography sx={{ typography: "s2" }}>
@@ -762,36 +864,41 @@ function PlanForm({
               </Stack>
             </Row>
           )}
-          <Row k="Traces">
+          <Row even k="Traces">
             <Typography sx={{ typography: "s2" }}>{traceSummary}</Typography>
-            {picks.length > 0 ? (
-              <Box
-                sx={{
-                  mt: 0.75,
-                  border: 1,
-                  borderColor: "divider",
-                  borderRadius: 1,
-                }}
-              >
-                {picks.map((pick, i) => (
-                  <PickRow
-                    key={pick.member_id}
-                    pick={pick}
-                    projectId={projectId}
-                    taken={taken.has(pick.member_id)}
-                    onSwap={spares.length ? () => swap(i) : undefined}
-                  />
-                ))}
-              </Box>
-            ) : null}
           </Row>
-          <Row k="Drafting">
+          {/* The full width of the sheet, so the messages have room. */}
+          {picks.length > 0 ? (
+            <Box
+              sx={{
+                // The Traces row's own space above the list, repeated below it.
+                mb: 1,
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1,
+              }}
+              data-testid="epoch-picks"
+            >
+              {picks.map((pick, i) => (
+                <PickRow
+                  key={pick.member_id}
+                  pick={pick}
+                  message={messages.get(pick.member_id)}
+                  loading={traces.isLoading}
+                  projectId={projectId}
+                  taken={taken.has(pick.member_id)}
+                  onSwap={spares.length ? () => swap(i) : undefined}
+                />
+              ))}
+            </Box>
+          ) : null}
+          <Row even k="Drafting">
             <Typography sx={{ typography: "s2" }}>
               One builder turn, billed as authoring credits.
             </Typography>
           </Row>
           {editable ? (
-            <Row k="Budget" data-testid="epoch-plan-budget">
+            <Row even k="Budget" data-testid="epoch-plan-budget">
               <Typography sx={{ typography: "s2" }}>
                 {`You set the epoch's budget and limits after the review, before anything runs. It stops at your budget, ${plan.defaults.budget_credits.toLocaleString("en-US")} credits by default.`}
               </Typography>
@@ -804,7 +911,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -840,7 +947,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -884,28 +991,32 @@ function PlanForm({
             {editingDiagnosis ? "Hide diagnosis" : "Edit plan"}
           </Button>
         ) : null}
-        <LoadingButton
-          size="small"
-          variant="contained"
-          color="primary"
-          // Once created, the issue's new job takes the drawer over.
-          disabled={!editable || !!blocked || !picks.length || create.isSuccess}
-          loading={create.isPending}
-          onClick={() =>
-            create.mutate({
-              cluster_id: clusterId,
-              project_id: projectId,
-              environment_id: environment.id,
-              member_ids: picks.map((p) => p.member_id),
-              ...(editingDiagnosis && trimmedOverride
-                ? { diagnosis_override: trimmedOverride }
-                : {}),
-            })
-          }
-          data-testid="epoch-draft-scenarios"
-        >
-          Draft scenarios
-        </LoadingButton>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            // Once created, the issue's new job takes the drawer over.
+            disabled={
+              !canRun || !editable || !!blocked || !picks.length || create.isSuccess
+            }
+            loading={create.isPending}
+            onClick={() =>
+              create.mutate({
+                cluster_id: clusterId,
+                project_id: projectId,
+                environment_id: environment.id,
+                member_ids: picks.map((p) => p.member_id),
+                ...(editingDiagnosis && trimmedOverride
+                  ? { diagnosis_override: trimmedOverride }
+                  : {}),
+              })
+            }
+            data-testid="epoch-draft-scenarios"
+          >
+            Draft scenarios
+          </LoadingButton>
+        </ViewerLock>
       </Footer>
     </>
   );
@@ -917,9 +1028,10 @@ PlanForm.propTypes = {
   traceCount: PropTypes.number,
   onChangeEnvironment: PropTypes.func.isRequired,
   onLinkAgent: PropTypes.func,
+  canRun: PropTypes.bool.isRequired,
 };
 
-function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
+function NewPlan({ clusterId, projectId, issueTitle, traceCount, canRun }) {
   const queryClient = useQueryClient();
   const [environmentId, setEnvironmentId] = useState(null);
   const [choosing, setChoosing] = useState(false);
@@ -934,13 +1046,14 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
     setChoosing(false);
     queryClient.invalidateQueries({ queryKey: [ISSUE_EPOCH_PLAN] });
   };
-  const linkModal = linking ? (
-    <LinkProjectModal
-      projectId={projectId}
-      onClose={() => setLinking(false)}
-      onLinked={handleLinked}
-    />
-  ) : null;
+  const linkModal =
+    linking && canRun ? (
+      <LinkProjectModal
+        projectId={projectId}
+        onClose={() => setLinking(false)}
+        onLinked={handleLinked}
+      />
+    ) : null;
   const unpicked = !!plan.data && !plan.data.environment;
   const hostedOnly =
     unpicked && plan.data.agent_editable === false && !!plan.data.linked_agent;
@@ -979,6 +1092,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
           issueTitle={issueTitle}
           projectLinked={plan.data?.project_linked}
           onLinkAgent={() => setLinking(true)}
+          canRun={canRun}
         />
         {linkModal}
       </>
@@ -1012,6 +1126,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             issueTitle={issueTitle}
             projectLinked={plan.data?.project_linked}
             onLinkAgent={() => setLinking(true)}
+            canRun={canRun}
           />
           {linkModal}
         </>
@@ -1024,14 +1139,18 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             severity="info"
             sx={{ mx: 2, mt: 2 }}
             action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => setLinking(true)}
-                data-testid="epoch-picker-link-agent"
-              >
-                Link agent
-              </Button>
+              <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canRun}
+                  onClick={() => setLinking(true)}
+                  data-testid="epoch-picker-link-agent"
+                >
+                  Link agent
+                </Button>
+              </ViewerLock>
             }
             data-testid="epoch-link-agent-banner"
           >
@@ -1090,6 +1209,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
         traceCount={traceCount}
         onChangeEnvironment={() => setChoosing(true)}
         onLinkAgent={() => setLinking(true)}
+        canRun={canRun}
       />
       {linkModal}
     </>
@@ -1100,6 +1220,7 @@ NewPlan.propTypes = {
   projectId: PropTypes.string.isRequired,
   issueTitle: PropTypes.string,
   traceCount: PropTypes.number,
+  canRun: PropTypes.bool.isRequired,
 };
 
 function CaseList({ evidence, cases, dropped, onToggle }) {
@@ -1151,14 +1272,15 @@ function runFailure(error, environmentId) {
         severity="error"
         action={
           next ? (
-            <Button
-              color="inherit"
-              size="small"
+            <Link
               component={RouterLink}
               href={next.href}
+              color="inherit"
+              underline="always"
+              typography="s1"
             >
               {next.label}
-            </Button>
+            </Link>
           ) : null
         }
       >
@@ -1173,14 +1295,15 @@ function runFailure(error, environmentId) {
     <Alert
       severity="warning"
       action={
-        <Button
-          color="inherit"
-          size="small"
+        <Link
           component={RouterLink}
           href={scenariosHref(environmentId)}
+          color="inherit"
+          underline="always"
+          typography="s1"
         >
           Open scenarios
-        </Button>
+        </Link>
       }
     >
       {`This environment already holds ${held} of at most ${limit} scenarios from issues. Remove some on its Scenarios tab, then run the epoch.`}
@@ -1190,7 +1313,7 @@ function runFailure(error, environmentId) {
 
 // The one review stop: keep or drop each drafted scenario, set what the epoch is held
 // to, then Run Epoch saves the kept ones and starts it.
-function ReviewStep({ status }) {
+function ReviewStep({ status, canRun }) {
   const evidence = status.evidenceImport;
   const keepable = evidence.cases.filter(isKeepable);
   const initialOverride = status.diagnosisOverride || "";
@@ -1265,42 +1388,50 @@ function ReviewStep({ status }) {
         </Box>
       </Box>
       <Footer note={launch.error || "Nothing runs until you start it."}>
-        <Button
-          size="small"
-          onClick={() => stop.mutate()}
-          disabled={stop.isPending}
-          sx={{ color: "text.secondary" }}
-        >
-          Discard
-        </Button>
-        <LoadingButton
-          size="small"
-          variant="contained"
-          color="primary"
-          disabled={!kept.length || !!launch.error}
-          loading={run.isPending}
-          onClick={() => {
-            const overridePayload =
-              editingDiagnosis && trimmedOverride
-                ? { diagnosis_override: trimmedOverride }
-                : initialOverride
-                  ? { diagnosis_override: "" }
-                  : {};
-            run.mutate({
-              case_ids: kept.map((one) => one.id),
-              ...launch.body,
-              ...overridePayload,
-            });
-          }}
-          data-testid="epoch-run"
-        >
-          {`Use ${kept.length} and run Epoch`}
-        </LoadingButton>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => stop.mutate()}
+            disabled={!canRun || stop.isPending}
+            sx={{ color: "text.secondary" }}
+          >
+            Discard
+          </Button>
+        </ViewerLock>
+        <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!canRun || !kept.length || !!launch.error}
+            loading={run.isPending}
+            onClick={() => {
+              const overridePayload =
+                editingDiagnosis && trimmedOverride
+                  ? { diagnosis_override: trimmedOverride }
+                  : initialOverride
+                    ? { diagnosis_override: "" }
+                    : {};
+              run.mutate({
+                case_ids: kept.map((one) => one.id),
+                ...launch.body,
+                ...overridePayload,
+              });
+            }}
+            data-testid="epoch-run"
+          >
+            {`Use ${kept.length} and run Epoch`}
+          </LoadingButton>
+        </ViewerLock>
       </Footer>
     </>
   );
 }
-ReviewStep.propTypes = { status: PropTypes.object.isRequired };
+ReviewStep.propTypes = {
+  status: PropTypes.object.isRequired,
+  canRun: PropTypes.bool.isRequired,
+};
 
 const PROGRESS_NOTE = {
   drafting: "Drafting goes on if you close this.",
@@ -1310,7 +1441,7 @@ const PROGRESS_NOTE = {
 
 // Drafting, a blocked draft and the run on the current version: what is happening,
 // and the one way out of each.
-function JobProgress({ status, onPlan }) {
+function JobProgress({ status, onPlan, canRun }) {
   const key = epochKey(status);
   const evidence = status.evidenceImport;
   const stop = useStopIssueEpoch(status.jobId);
@@ -1345,14 +1476,17 @@ function JobProgress({ status, onPlan }) {
             Plan again
           </Button>
         ) : (
-          <Button
-            size="small"
-            onClick={() => stop.mutate()}
-            disabled={stop.isPending}
-            sx={{ color: "text.secondary" }}
-          >
-            {key === "measuring" ? "Stop" : "Discard"}
-          </Button>
+          <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.stop}>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => stop.mutate()}
+              disabled={!canRun || stop.isPending}
+              sx={{ color: "text.secondary" }}
+            >
+              {key === "measuring" ? "Stop" : "Discard"}
+            </Button>
+          </ViewerLock>
         )}
       </Footer>
     </>
@@ -1361,6 +1495,7 @@ function JobProgress({ status, onPlan }) {
 JobProgress.propTypes = {
   status: PropTypes.object.isRequired,
   onPlan: PropTypes.func.isRequired,
+  canRun: PropTypes.bool.isRequired,
 };
 
 // The job ended before any epoch, with the drawer open: say how, and plan again
@@ -1415,6 +1550,7 @@ function DrawerBody({
   traceCount,
   onClose,
 }) {
+  const { canRun } = useSimulationAccess();
   const [planFor, setPlanFor] = useState(() => planningFor(status));
   const jobId = status?.jobId ?? NO_JOB;
   const key = epochKey(status);
@@ -1436,16 +1572,19 @@ function DrawerBody({
     enqueueSnackbar(live ? `${fixName(fix)} started.` : epochSentence(status), {
       variant: live ? "success" : "info",
       action: (id) => (
-        <Button
-          size="small"
+        <Link
+          component="button"
+          type="button"
           color="inherit"
+          underline="always"
+          typography="s1"
           onClick={() => {
             closeSnackbar(id);
             router.push(epochHref(fix));
           }}
         >
           {`View ${fixName(fix)}`}
-        </Button>
+        </Link>
       ),
     });
     onClose();
@@ -1460,6 +1599,7 @@ function DrawerBody({
         projectId={projectId}
         issueTitle={issueTitle}
         traceCount={traceCount}
+        canRun={canRun}
       />
     );
   } else if (PRE_LAUNCH[key]) {
@@ -1471,9 +1611,16 @@ function DrawerBody({
         </Box>
       );
     } else if (key === "review") {
-      body = <ReviewStep key={status.jobId} status={status} />;
+      body = <ReviewStep key={status.jobId} status={status} canRun={canRun} />;
     } else {
-      body = <JobProgress key={status.jobId} status={status} onPlan={plan} />;
+      body = (
+        <JobProgress
+          key={status.jobId}
+          status={status}
+          onPlan={plan}
+          canRun={canRun}
+        />
+      );
     }
   } else {
     body = <Ended status={status} onPlan={plan} />;

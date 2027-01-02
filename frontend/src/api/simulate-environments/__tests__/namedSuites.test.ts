@@ -20,6 +20,7 @@ import {
   createNamedSuite,
   deleteNamedSuite,
   listNamedSuites,
+  namedSuiteErrorMessage,
   namedSuitesKey,
   updateNamedSuite,
   useCreateNamedSuite,
@@ -71,6 +72,7 @@ describe("namedSuites API contract", () => {
 
     expect(mockAxios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/named-suites/",
+      { signal: undefined },
     );
     expect(suites).toEqual([SAMPLE_SUITE]);
   });
@@ -141,6 +143,83 @@ describe("namedSuites API contract", () => {
         scenario_keys: ["scn-1"],
       }),
     ).toEqual([]);
+  });
+
+  it("extracts user-facing 409 server messages and falls back safely on 5xx, network, or non-showable errors", () => {
+    const fallback = "Couldn't create suite. Try again";
+    const dupMessage =
+      "A suite named 'Smoke' already exists in this environment";
+
+    // Unwrapped customError shape rejected by src/utils/axios interceptor
+    expect(
+      namedSuiteErrorMessage(
+        {
+          error: "named_suite_already_exists",
+          message: dupMessage,
+          retryable: false,
+          statusCode: 409,
+        },
+        fallback,
+      ),
+    ).toBe(dupMessage);
+
+    // Raw AxiosError shape
+    expect(
+      namedSuiteErrorMessage(
+        {
+          message: "Request failed with status code 409",
+          response: {
+            status: 409,
+            data: {
+              error: "named_suite_already_exists",
+              message: dupMessage,
+              retryable: false,
+            },
+          },
+        },
+        fallback,
+      ),
+    ).toBe(dupMessage);
+
+    // DRF detail field on 400
+    expect(
+      namedSuiteErrorMessage(
+        { statusCode: 400, detail: "Suite name cannot be blank." },
+        fallback,
+      ),
+    ).toBe("Suite name cannot be blank.");
+
+    // 5xx collapses to fallback
+    expect(
+      namedSuiteErrorMessage(
+        { statusCode: 500, message: "Internal database failure" },
+        fallback,
+      ),
+    ).toBe(fallback);
+
+    // Network transport failure collapses to fallback
+    expect(
+      namedSuiteErrorMessage(
+        { transportCode: "ERR_NETWORK", message: "Something went wrong" },
+        fallback,
+      ),
+    ).toBe(fallback);
+
+    // Non-showable traceback / multiline collapses to fallback
+    expect(
+      namedSuiteErrorMessage(
+        { statusCode: 400, message: "Traceback:\nline 1" },
+        fallback,
+      ),
+    ).toBe(fallback);
+
+    // Missing message collapses to fallback
+    expect(
+      namedSuiteErrorMessage(
+        { response: { status: 409, data: {} }, message: "Request failed" },
+        fallback,
+      ),
+    ).toBe(fallback);
   });
 });
 

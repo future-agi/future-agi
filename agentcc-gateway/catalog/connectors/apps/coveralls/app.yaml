@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "coveralls"
-version: "1.0.0"
+version: "1.0.1"
 name: "Coveralls"
 description: "Track Coveralls test coverage history, repository thresholds, build jobs, and parallel webhooks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.coveralls.io/api-introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.coveralls.io/api-introduction"

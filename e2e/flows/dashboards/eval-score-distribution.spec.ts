@@ -307,24 +307,33 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
         await attach(`seeded-trace-${i}`, { ...seed, answer, marker: markers[i],
           organizationId: actor.organizationId, workspaceId: actor.workspaceId });
       }
+      // The collector creates the project row while it handles the send. project_id leads the
+      // sorting keys below: with it each FINAL read covers this project, not every project.
+      let projects: ProjectRow[] = [];
       const traceStrings = bindings(seeds.map(s => s.traceId), 'String');
-      await expect.poll(async () => (await probe.ch<{ id: string }>(
-        `SELECT id FROM spans FINAL WHERE trace_id IN (${traceStrings.sql}) ORDER BY id`, traceStrings.params))
-        .map(r => r.id), { ...POLL.SPAN_VISIBLE, message: 'all ten seeded spans in spans FINAL' })
+      await expect.poll(async () => {
+        if (projects.length === 0) {
+          projects = await probe.pg<ProjectRow>(
+            'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [projectName]);
+          if (projects.length === 0) return [];
+        }
+        return (await probe.ch<{ id: string }>(
+          `SELECT id FROM spans FINAL WHERE project_id={p:UUID} AND trace_id IN (${traceStrings.sql}) ORDER BY id`,
+          { ...traceStrings.params, p: projects[0].id })).map(r => r.id);
+      }, { ...POLL.SPAN_VISIBLE, message: 'all ten seeded spans in spans FINAL' })
         .toEqual(seeds.flatMap(s => s.spanIds).sort());
+      expect(projects).toHaveLength(1);
+      expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
+      projectId = projects[0].id;
       // The distribution query joins curated traces (query_builders/dashboard.py:2102-2108), which
       // the collector writes separately (flows/observe/trace-ingestion.spec.ts:56-64).
       const traceUUIDs = bindings(seeds.map(s => s.traceId), 'UUID');
       await expect.poll(async () => (await probe.ch<{ id: string }>(
         // Not "toString(id) AS id": ClickHouse would read that alias in WHERE and match nothing.
-        `SELECT id FROM traces FINAL WHERE id IN (${traceUUIDs.sql}) ORDER BY toString(id)`, traceUUIDs.params))
+        `SELECT id FROM traces FINAL WHERE project_id={p:UUID} AND id IN (${traceUUIDs.sql}) ORDER BY toString(id)`,
+        { ...traceUUIDs.params, p: projectId }))
         .map(r => r.id).sort(), { ...POLL.SPAN_VISIBLE, message: 'five curated traces in traces FINAL' })
         .toEqual(seeds.map(s => s.traceId).sort());
-      const projects = await probe.pg<ProjectRow>(
-        'SELECT id, organization_id, workspace_id FROM tracer_project WHERE name=$1', [projectName]);
-      expect(projects).toHaveLength(1);
-      expect(projects[0]).toMatchObject({ organization_id: actor.organizationId, workspace_id: actor.workspaceId });
-      projectId = projects[0].id;
       await attach('project', { projectId, projectName });
     });
 
@@ -435,7 +444,7 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
     }, { timeout: UI_READY });
 
     await test.step('UI: add a widget, name it and choose 7D', async () => {
-      await page.getByRole('button', { name: /^add widget$/i }).first().click();
+      await page.getByTestId('empty-dashboard-custom-chart-card').click();
       await page.getByText('Untitled widget', { exact: true }).click();
       await page.getByPlaceholder('Untitled widget').fill(widgetName);
       await page.getByPlaceholder('Untitled widget').press('Enter');

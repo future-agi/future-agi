@@ -6,11 +6,13 @@ import userEvent from "@testing-library/user-event";
 import { renderWithRouter, screen, within } from "src/utils/test-utils";
 import ObserveToolbar from "../ObserveToolbar";
 
+const capabilities = vi.hoisted(() => ({ denied: new Set() }));
+
 // At 390 the trace list toolbar is one row: search, a Filter icon with the
 // active-filter count and a labelled More. The rest sits in the sheet.
 vi.mock("src/hooks/useCapabilities", () => ({
   CAPABILITY: { INSTANT_EVAL: "instant_eval", INSIGHTS: "insights" },
-  useFeatureDenied: () => false,
+  useFeatureDenied: (feature) => capabilities.denied.has(feature),
 }));
 vi.mock("../TraceFilterPanel", () => ({ default: () => null }));
 vi.mock("../BulkActionsBar", () => ({ default: () => null }));
@@ -49,6 +51,7 @@ const setViewport = (width) => {
 };
 
 afterEach(() => {
+  capabilities.denied = new Set();
   window.matchMedia = originalMatchMedia;
   window.history.replaceState({}, "", "/");
 });
@@ -151,5 +154,24 @@ describe("Trace list toolbar on a 390px phone", () => {
         "Ask AI about these traces: get an answer for a sample or every trace in view.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("marks Sort into topics as Enterprise when Insights is denied", async () => {
+    const user = userEvent.setup();
+    capabilities.denied = new Set(["insights"]);
+    setViewport(390);
+    renderToolbar({
+      topicsHref: "/dashboard/insights/project-1/topics",
+    });
+    await user.click(moreButton());
+    const sheet = await screen.findByRole("dialog", {
+      name: "Trace list options",
+    });
+    const link = within(sheet).getByRole("link", { name: /Sort into topics/ });
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/insights/project-1/topics",
+    );
+    expect(within(link).getByText("Enterprise")).toBeInTheDocument();
   });
 });

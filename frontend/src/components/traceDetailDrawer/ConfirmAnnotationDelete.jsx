@@ -24,16 +24,16 @@ const ConfirmAnnotationDelete = ({ open, onClose, onConfirm, loading }) => {
           alignItems: "center",
         }}
       >
-        Delete Label
+        Archive Label
         <IconButton onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </DialogTitle>
       <DialogContent sx={{ px: 2 }}>
         <Typography variant="s1" color="text.secondary">
-          This label has been used for an existing annotation. Deleting this
-          label will also delete the annotations applied. Are you sure you want
-          to proceed?
+          Archiving this label keeps its existing annotations. You can restore
+          it later from Annotations &gt; Labels &gt; Archived. Are you sure you
+          want to proceed?
         </Typography>
       </DialogContent>
       <DialogActions sx={{ p: 2 }}>
@@ -53,7 +53,7 @@ const ConfirmAnnotationDelete = ({ open, onClose, onConfirm, loading }) => {
           loading={loading}
           sx={{ lineHeight: 1.5 }}
         >
-          Delete
+          Archive
         </LoadingButton>
       </DialogActions>
     </Dialog>

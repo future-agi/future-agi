@@ -5,12 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // SelectRequest describes the criteria for choosing an account from the pool.
@@ -31,9 +31,21 @@ type SelectRequest struct {
 	Tools           []string
 	OpeningMessages []string
 	ExcludeIDs      map[string]bool
+	// Allowed, when set, limits selection to the accounts it reports true for.
+	// It gets the account with its stored credentials, before any refresh. An
+	// account whose credentials cannot be read is left out too.
+	Allowed func(*SelectedAccount) bool
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
+	// EstimatedTokens / EstimatedUSD are an estimate that Select reserves against the chosen account's
+	// caps atomically; an account whose reservation is refused is skipped like a capped one. The
+	// gateway's requests leave both 0: a cap counts what finished calls used.
+	EstimatedTokens int64
+	EstimatedUSD    float64
+	// Peek only asks for an account that could take the request: nothing is
+	// reserved, refreshed, counted or bound to a session.
+	Peek bool
 }
 
 // ComputePrefixFingerprint computes a deterministic SHA-256 hex digest over the stable prompt prefix
@@ -60,6 +72,11 @@ type SelectedAccount struct {
 	HeadroomPct          float64
 	StickyAccountHit     bool
 	ManagedPromptCaching bool
+	// ReservationID is the quota reservation taken for this request ("" when the account has no
+	// caps). The caller must Settle it on success or Release it on any failure path.
+	ReservationID string
+	// ModelKey names the asked model on the account for the quota tracker, "" when none was asked.
+	ModelKey string
 }
 
 // AttemptResult captures the outcome of one upstream attempt inside ExecuteWithFailover.
@@ -91,13 +108,13 @@ type Manager struct {
 	totalFailovers  atomic.Int64
 
 	createMu                  sync.Mutex
+	restoreMu                 sync.Mutex
 	maxAccountsPerWorkspace   int
 	maxAccountsGlobal         int
 	maxUnverifiedPerWorkspace int
 	maxUnverifiedPerUser      int
 	maxUnverifiedGlobal       int
 	instanceID                string
-	refreshInterval           time.Duration
 
 	mu                           sync.RWMutex
 	wsSelections                 map[string]int64
@@ -110,10 +127,27 @@ type Manager struct {
 	wsLastModelsRefreshAttemptAt map[string]time.Time                          // ws -> last model refresh attempt timestamp
 	wsLastModelsRefreshError     map[string]string                             // ws -> last model refresh failure reason
 	refreshClient                *http.Client
+	usageMu                      sync.Mutex
+	usageRefresh                 map[string]usageRefreshResult
+	usageInflight                map[string]chan struct{}
+	usageProbes                  atomic.Bool          // EnableUsageProbes
+	sharedUsageChecked           map[string]time.Time // account -> last look for another replica's reading
+	shared                       SharedState
+	modelDiscoveryMu             sync.Mutex
+	modelDiscoveryCache          map[string]modelDiscoveryResult
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
-	stopOnce                     sync.Once
-	stopCh                       chan struct{}
+	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
+	onModelsDiscovered           func(workspaceID, accountID string, models []string)
+	background                   context.Context // ends with Stop
+	stop                         context.CancelFunc
+}
+
+type usageRefreshResult struct {
+	at     time.Time
+	quota  QuotaSnapshot
+	source string
+	err    error
 }
 
 // NewManager constructs an account pool Manager.
@@ -141,6 +175,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	if quota == nil {
 		quota = NewQuotaTracker()
 	}
+	if qs, ok := store.(QuotaStore); ok {
+		quota.SetStore(qs)
+	}
 	policies := make(map[string]PoolPolicy)
 	defaultStrategy := make(map[string]Strategy)
 	if ps, ok := store.(PolicyStore); ok {
@@ -163,7 +200,16 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		}
 		fs.mu.RUnlock()
 	}
-	return &Manager{
+	shared, ok := store.(SharedState)
+	if !ok {
+		// Such a store serves one process, which can keep this for itself.
+		var err error
+		if shared, err = NewFileStore(""); err != nil {
+			return nil, err
+		}
+	}
+	background, stop := context.WithCancel(context.Background())
+	m := &Manager{
 		vault:                        vault,
 		store:                        store,
 		oauth:                        oauth,
@@ -184,9 +230,19 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		wsLastModelsRefreshAt:        make(map[string]time.Time),
 		wsLastModelsRefreshAttemptAt: make(map[string]time.Time),
 		wsLastModelsRefreshError:     make(map[string]string),
-		refreshClient:                newSSRFSafeHTTPClient(5 * time.Second),
-		stopCh:                       make(chan struct{}),
-	}, nil
+		refreshClient:                newSSRFSafeHTTPClient(accountRefreshLimit), // each call has a shorter limit of its own
+		usageRefresh:                 make(map[string]usageRefreshResult),
+		usageInflight:                make(map[string]chan struct{}),
+		modelDiscoveryCache:          make(map[string]modelDiscoveryResult),
+		sharedUsageChecked:           make(map[string]time.Time),
+		shared:                       shared,
+		background:                   background,
+		stop:                         stop,
+	}
+	if b, ok := store.(RestBroadcaster); ok {
+		b.SetOnRestCleared(m.restCleared)
+	}
+	return m, nil
 }
 
 // SetAccountLimits configures the per-workspace and global account count caps.
@@ -369,15 +425,13 @@ func (m *Manager) putAccountWithLimits(acct *Account) error {
 
 // Stop shuts down background tickers and store subscriptions started by the Manager.
 func (m *Manager) Stop() {
-	if m == nil || m.stopCh == nil {
+	if m == nil || m.stop == nil {
 		return
 	}
-	m.stopOnce.Do(func() {
-		close(m.stopCh)
-		if closer, ok := m.store.(interface{ Close() error }); ok {
-			_ = closer.Close()
-		}
-	})
+	m.stop()
+	if closer, ok := m.store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
 }
 
 // SetOnAccountChanged registers a hook called whenever an account's credentials,
@@ -398,6 +452,227 @@ func (m *Manager) notifyAccountChanged(workspaceID, accountID string) {
 	if fn != nil {
 		fn(workspaceID, accountID)
 	}
+}
+
+// SetOnCredentialsRefreshed registers a hook invoked whenever OAuth token
+// refresh rotates credentials so the control plane can persist the updated
+// token material for store-loss durability.
+func (m *Manager) SetOnCredentialsRefreshed(fn func(workspaceID, accountID string, mat CredentialMaterial)) {
+	m.mu.Lock()
+	m.onCredentialsRefreshed = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyCredentialsRefreshed(workspaceID, accountID string, mat CredentialMaterial) {
+	m.mu.RLock()
+	fn := m.onCredentialsRefreshed
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(workspaceID, accountID, mat)
+	}
+}
+
+// RehydrateAccountPayload holds the decrypted durable mirror of an OAuth account
+// fetched from the Django control plane during gateway startup rehydration.
+type RehydrateAccountPayload struct {
+	ID         string   `json:"id"`
+	Provider   string   `json:"provider"`
+	Label      string   `json:"label"`
+	AuthType   AuthType `json:"auth_type"`
+	Scope      Scope    `json:"scope"`
+	Models     []string `json:"models,omitempty"`
+	UserModels []string `json:"user_models,omitempty"` // the ones of Models a person chose
+	// DiscoveredModels is the provider's own list as last read. With it Models is not needed.
+	DiscoveredModels []string           `json:"discovered_models,omitempty"`
+	ModelsVerified   bool               `json:"models_verified,omitempty"`
+	Paused           bool               `json:"paused"`
+	BaseURL          string             `json:"base_url,omitempty"`
+	OAuthProvider    string             `json:"oauth_provider,omitempty"`
+	OAuthScopes      []string           `json:"oauth_scopes,omitempty"`
+	Priority         int                `json:"priority,omitempty"`
+	Weight           int                `json:"weight,omitempty"`
+	DailyTokenCap    int64              `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap    float64            `json:"monthly_usd_cap,omitempty"`
+	Credentials      CredentialMaterial `json:"credentials"`
+}
+
+// RehydratePolicy restores a durable pool policy from the control plane at startup
+// without requiring an interactive UI visit first.
+func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return ErrInvalidInput
+	}
+	def := DefaultPoolPolicy()
+	if policy.Strategy == "" {
+		policy.Strategy = def.Strategy
+	}
+	if policy.SoftBalanceCapPct <= 0 {
+		policy.SoftBalanceCapPct = def.SoftBalanceCapPct
+	}
+	if policy.StickyAffinityTTLSec <= 0 {
+		policy.StickyAffinityTTLSec = def.StickyAffinityTTLSec
+	}
+	m.mu.Lock()
+	m.policies[ws] = policy
+	m.mu.Unlock()
+	if ps, ok := m.store.(PolicyStore); ok {
+		if err := ps.PutPolicy(ws, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RestoreAccount puts back a shared account that the store has lost, under the ID it was
+// saved with (RehydrateAccount), for an organization Owner or Admin. An account the store
+// still holds stays as it is. A personal account is its owner's and is not restored here.
+func (m *Manager) RestoreAccount(caller Caller, ownerUserID string, req RehydrateAccountPayload) (*AccountView, error) {
+	if !caller.Valid() {
+		return nil, ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return nil, ErrForbidden
+	}
+	var err error
+	if req.Scope, err = NormalizeScope(req.Scope); err != nil {
+		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+	}
+	if req.Scope != ScopeWorkspacePool {
+		return nil, ErrForbidden
+	}
+	if req.AuthType, err = NormalizeAuthType(req.AuthType); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Credentials.APIKey) != "" {
+		return nil, ErrOAuthOnly
+	}
+	if req.Credentials.ActiveSecret() == "" {
+		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
+	}
+	if err := m.RehydrateAccount(caller.WorkspaceID, ownerUserID, req); err != nil {
+		return nil, err
+	}
+	acct, ok := m.store.Get(strings.TrimSpace(req.ID))
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return m.toView(acct), nil
+}
+
+// RehydrateAccount restores a durable mirrored account from the control plane at
+// startup when the local/Redis pool store does not already hold it.
+func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
+	ws := strings.TrimSpace(workspaceID)
+	id := strings.TrimSpace(req.ID)
+	if ws == "" || id == "" {
+		return ErrInvalidInput
+	}
+	// One at a time, so that a second restore of the same account finds the first.
+	m.restoreMu.Lock()
+	defer m.restoreMu.Unlock()
+	if held, exists := m.store.Get(id); exists {
+		if held.WorkspaceID != ws {
+			return ErrForbidden
+		}
+		return nil
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provider == "" {
+		return ErrInvalidInput
+	}
+	if NormalizeOAuthProviderID(req.OAuthProvider) == "openai-codex" && req.Credentials.ChatGPTAccountID == "" {
+		// Codex calls name the ChatGPT account, which a sign-in saved without it
+		// still says in its token.
+		claims := ExtractOpenAICodexClaims("", req.Credentials.AccessToken)
+		if claims.ChatGPTAccountID != "" {
+			req.Credentials.ChatGPTAccountID, req.Credentials.PlanType, req.Credentials.Email = claims.ChatGPTAccountID, claims.PlanType, claims.Email
+		}
+	}
+	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
+	if err != nil {
+		return err
+	}
+	weight := req.Weight
+	if weight <= 0 {
+		weight = 1
+	}
+	scope := req.Scope
+	if scope == "" {
+		scope = ScopePersonal
+	}
+	authType := req.AuthType
+	if authType == "" {
+		authType = AuthTypeOAuth
+	}
+	oauthProv := strings.TrimSpace(req.OAuthProvider)
+	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	if len(baseURL) > maxBaseURLLength {
+		return fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
+	}
+	if baseURL != "" && !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
+		return fmt.Errorf("%w: base_url override is not allowed for provider %s", ErrInvalidInput, provider)
+	}
+	var oauthScopes []string
+	if len(req.OAuthScopes) > 0 {
+		for _, sc := range req.OAuthScopes {
+			if trimmed := strings.TrimSpace(sc); trimmed != "" {
+				oauthScopes = append(oauthScopes, trimmed)
+			}
+		}
+		if err := validateOAuthScopes(oauthScopes); err != nil {
+			return err
+		}
+	}
+	userModels := sanitizeModels(req.UserModels)
+	userModels = userModels[:min(len(userModels), maxUserModels)]
+	discovered := sanitizeModels(req.DiscoveredModels)
+	discovered = discovered[:min(len(discovered), maxDiscoveredModels)]
+	modelsList := sanitizeModels(req.Models)
+	if len(discovered) > 0 {
+		modelsList = sanitizeModels(append(append([]string(nil), userModels...), discovered...))
+	}
+	now := m.now()
+	acct := &Account{
+		ID:             id,
+		WorkspaceID:    ws,
+		OwnerUserID:    strings.TrimSpace(ownerUserID),
+		Provider:       provider,
+		Label:          strings.TrimSpace(req.Label),
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         modelsList,
+		UserModels:     userModels,
+		ExplicitModels: len(userModels) > 0,
+		ModelsVerified: req.ModelsVerified && len(discovered) > 0,
+
+		UserModelsChecked: true, // the control plane says which models a person chose
+
+		Priority:       req.Priority,
+		Weight:         weight,
+		DailyTokenCap:  req.DailyTokenCap,
+		MonthlyUSDCap:  req.MonthlyUSDCap,
+		Strategy:       StrategyCacheStickyBalanced,
+		Paused:         req.Paused,
+		BaseURL:        baseURL,
+		OAuthProvider:  oauthProv,
+		OAuthScopes:    oauthScopes,
+		Ciphertext:     ct,
+		KeyFingerprint: MaskSecret(req.Credentials.ActiveSecret()),
+		TokenExpiresAt: req.Credentials.ExpiresAt,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+
+		ChatGPTAccountID: req.Credentials.ChatGPTAccountID,
+		PlanType:         req.Credentials.PlanType,
+		Email:            req.Credentials.Email,
+		DiscoveredModels: discovered,
+	}
+	if err := m.store.Put(acct); err != nil {
+		return err
+	}
+	m.notifyAccountChanged(ws, id)
+	return nil
 }
 
 // GetPolicy returns the workspace's active balancing & managed prompt-cache policy.
@@ -483,25 +758,54 @@ func (m *Manager) UpdatePolicy(caller Caller, req UpdatePolicyRequest) (PoolPoli
 	return p, nil
 }
 
-// HasMatchingAccount reports whether caller has at least one active pooled account
-// matching model (even if currently rate-limited / cooled down / exhausted).
-func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
+// HoldReason is why no account of a caller can take a request, from the reason
+// that waiting helps least with to the one it helps most with.
+type HoldReason int
+
+const (
+	HoldNone       HoldReason = iota // the caller has no account for the model
+	HoldNotAllowed                   // only accounts of providers the key may not use
+	HoldReauth                       // needs a new sign-in
+	HoldCapped                       // at its own daily or monthly cap until ResetsAt
+	HoldResting                      // rate-limited, cooling down or refused by Reserve for Wait
+)
+
+// AccountHold is what keeps an account from taking a request.
+type AccountHold struct {
+	Reason   HoldReason
+	Provider string
+	Wait     time.Duration
+	Cap      string
+	ResetsAt time.Time
+}
+
+// Hold is why Select found no eligible account for caller and model: of all
+// the accounts that match, the hold that waiting helps most with, and the
+// shortest wait of those. Paused accounts do not count.
+func (m *Manager) Hold(caller Caller, model string, allowed func(provider string) bool) AccountHold {
+	var best AccountHold
 	wantModel := strings.TrimSpace(model)
-	if !caller.Valid() || wantModel == "" {
-		return false
-	}
-	if !m.HasWorkspaceAccounts(caller.WorkspaceID) {
-		return false
+	if !caller.Valid() || wantModel == "" || !m.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return best
 	}
 	for _, a := range m.store.List(caller.WorkspaceID) {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
+		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if accountSupportsModel(a, wantModel) {
-			return true
+		var h AccountHold
+		switch {
+		case !allowed(a.Provider):
+			h.Reason = HoldNotAllowed
+		case a.ReauthRequired:
+			h = AccountHold{Reason: HoldReauth, Provider: a.Provider}
+		default:
+			h = m.quota.hold(a, accountModelKey(a, wantModel))
+		}
+		if h.Reason > best.Reason || (h.Reason == best.Reason && h.Wait < best.Wait) {
+			best = h
 		}
 	}
-	return false
+	return best
 }
 
 // RecordUsage records token, spend, and prompt-cache telemetry for an account.
@@ -538,6 +842,16 @@ func (m *Manager) OAuth() *OAuthManager { return m.oauth }
 
 // Quota returns the underlying QuotaTracker.
 func (m *Manager) Quota() *QuotaTracker { return m.quota }
+
+// AccountServes reports whether the connected account id is of provider and
+// lists model.
+func (m *Manager) AccountServes(id, provider, model string) bool {
+	if id == "" {
+		return false
+	}
+	acct, ok := m.store.Get(id)
+	return ok && strings.EqualFold(acct.Provider, provider) && accountSupportsModel(acct, model)
+}
 
 // CanAccess enforces strict Personal vs. Workspace Pool RBAC isolation.
 func CanAccess(caller Caller, acct *Account) bool {
@@ -589,8 +903,14 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if provider == "" {
 		return nil, fmt.Errorf("%w: provider is required", ErrInvalidInput)
 	}
-	if IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	defaultOAuthProv := ""
+	switch provider {
+	case "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
+		provider = "anthropic"
+		defaultOAuthProv = "anthropic-oauth"
+	case "openai-codex", "codex", "chatgpt":
+		provider = "openai"
+		defaultOAuthProv = "openai-codex"
 	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
@@ -622,7 +942,12 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
-	if scope == ScopePersonal && strings.TrimSpace(caller.UserID) == "" {
+	reqOwner := strings.TrimSpace(req.OwnerUserID)
+	callerUser := strings.TrimSpace(caller.UserID)
+	if reqOwner != "" && reqOwner != callerUser && (callerUser != "" || scope == ScopePersonal) {
+		return nil, ErrForbidden
+	}
+	if scope == ScopePersonal && callerUser == "" {
 		return nil, fmt.Errorf("%w: personal scope requires an authenticated user identity", ErrInvalidInput)
 	}
 	if req.Priority < 0 {
@@ -639,6 +964,26 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
 	}
 
+	if req.Credentials != nil {
+		if strings.TrimSpace(req.Credentials.APIKey) != "" {
+			return nil, ErrOAuthOnly
+		}
+		if req.AccessToken == "" {
+			req.AccessToken = req.Credentials.AccessToken
+		}
+		if req.RefreshToken == "" {
+			req.RefreshToken = req.Credentials.RefreshToken
+		}
+		if req.OAuthAccessToken == "" {
+			req.OAuthAccessToken = req.Credentials.AccessToken
+		}
+		if req.OAuthRefreshToken == "" {
+			req.OAuthRefreshToken = req.Credentials.RefreshToken
+		}
+		if req.TokenExpiresAt == nil {
+			req.TokenExpiresAt = req.Credentials.ExpiresAt
+		}
+	}
 	accessToken := strings.TrimSpace(req.OAuthAccessToken)
 	if accessToken == "" {
 		accessToken = strings.TrimSpace(req.AccessToken)
@@ -647,16 +992,17 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if refreshToken == "" {
 		refreshToken = strings.TrimSpace(req.RefreshToken)
 	}
-	if IsDisallowedAnthropicOAuthToken(accessToken) || IsDisallowedAnthropicOAuthToken(refreshToken) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth tokens are not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
 	oauthProv := strings.TrimSpace(req.OAuthProvider)
 	tokenURL := ""
 	if IsOAuthAuthType(authType) {
 		if oauthProv == "" {
-			oauthProv = NormalizeOAuthProviderID(provider)
+			if defaultOAuthProv != "" {
+				oauthProv = defaultOAuthProv
+			} else {
+				oauthProv = NormalizeOAuthProviderID(provider)
+			}
 		}
-		if spec, ok := BuiltinOAuthProviders()[oauthProv]; ok {
+		if spec, ok := BuiltinOAuthProviders()[NormalizeOAuthProviderID(oauthProv)]; ok {
 			tokenURL = spec.TokenURL
 		}
 	}
@@ -667,6 +1013,11 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
+	if req.Credentials != nil {
+		mat.ChatGPTAccountID = strings.TrimSpace(req.Credentials.ChatGPTAccountID)
+		mat.PlanType = strings.TrimSpace(req.Credentials.PlanType)
+		mat.Email = strings.TrimSpace(req.Credentials.Email)
+	}
 	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
 		claims := ExtractOpenAICodexClaims("", accessToken)
 		mat.ChatGPTAccountID = claims.ChatGPTAccountID
@@ -675,6 +1026,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if mat.ClientID == "" {
 			mat.ClientID = OpenAICodexClientID()
 		}
+	}
+	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "anthropic-oauth" && mat.ClientID == "" {
+		mat.ClientID = AnthropicOAuthClientID()
 	}
 	if mat.ActiveSecret() == "" {
 		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
@@ -686,8 +1040,8 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if len(baseURL) > maxBaseURLLength {
 		return nil, fmt.Errorf("%w: base_url exceeds maximum length (%d)", ErrInvalidInput, maxBaseURLLength)
 	}
-	if baseURL != "" {
-		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth accounts", ErrInvalidInput)
+	if baseURL != "" && !IsAllowedProviderBaseURL(provider, authType, oauthProv, baseURL) {
+		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth provider %s", ErrInvalidInput, provider)
 	}
 
 	var modelsList []string
@@ -719,17 +1073,20 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	}
 	now := m.now()
 	acct := &Account{
-		ID:               id,
-		WorkspaceID:      caller.WorkspaceID,
-		OwnerUserID:      caller.UserID,
-		Provider:         provider,
-		Label:            label,
-		AuthType:         authType,
-		Scope:            scope,
-		Models:           modelsList,
-		UserModels:       userModels,
-		ExplicitModels:   explicitModels,
-		ModelsVerified:   false,
+		ID:             id,
+		WorkspaceID:    caller.WorkspaceID,
+		OwnerUserID:    caller.UserID,
+		Provider:       provider,
+		Label:          label,
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         modelsList,
+		UserModels:     userModels,
+		ExplicitModels: explicitModels,
+		ModelsVerified: false,
+
+		UserModelsChecked: true,
+
 		Priority:         req.Priority,
 		Weight:           weight,
 		DailyTokenCap:    req.DailyTokenCap,
@@ -751,6 +1108,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
+	m.probeUsageInBackground(acct.ID)
 	return m.toView(acct), nil
 }
 
@@ -758,11 +1116,6 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat CredentialMaterial) (*AccountView, error) {
 	if pending == nil {
 		return nil, ErrInvalidInput
-	}
-	if IsDisallowedOAuthProvider(pending.Provider) || IsDisallowedOAuthProvider(pending.TargetProv) ||
-		IsDisallowedAnthropicOAuthToken(mat.AccessToken) || IsDisallowedAnthropicOAuthToken(mat.RefreshToken) ||
-		IsDisallowedAnthropicOAuthToken(mat.APIKey) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	modelsList := sanitizeModels(pending.Models)
 	explicitModels := len(modelsList) > 0
@@ -790,25 +1143,33 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 	if explicitModels {
 		oauthUserModels = append([]string(nil), modelsList...)
 	}
+	baseURL := strings.TrimSpace(pending.BaseURL)
+	if baseURL != "" && !IsAllowedProviderBaseURL(pending.TargetProv, AuthTypeOAuth2, pending.Provider, baseURL) {
+		return nil, fmt.Errorf("%w: base_url override is not allowed for OAuth provider %s", ErrInvalidInput, pending.TargetProv)
+	}
 	now := m.now()
 	acct := &Account{
-		ID:               id,
-		WorkspaceID:      pending.WorkspaceID,
-		OwnerUserID:      pending.OwnerUserID,
-		Provider:         pending.TargetProv,
-		Label:            pending.Label,
-		AuthType:         AuthTypeOAuth2,
-		Scope:            pending.Scope,
-		Models:           modelsList,
-		UserModels:       oauthUserModels,
-		ExplicitModels:   explicitModels,
-		ModelsVerified:   false,
+		ID:             id,
+		WorkspaceID:    pending.WorkspaceID,
+		OwnerUserID:    pending.OwnerUserID,
+		Provider:       pending.TargetProv,
+		Label:          pending.Label,
+		AuthType:       AuthTypeOAuth2,
+		Scope:          pending.Scope,
+		Models:         modelsList,
+		UserModels:     oauthUserModels,
+		ExplicitModels: explicitModels,
+		ModelsVerified: false,
+
+		UserModelsChecked: true,
+
 		Priority:         priority,
 		Weight:           weight,
 		DailyTokenCap:    pending.DailyTokenCap,
 		MonthlyUSDCap:    pending.MonthlyUSDCap,
 		Strategy:         pending.Strategy,
 		KeyFingerprint:   MaskSecret(mat.ActiveSecret()),
+		BaseURL:          baseURL,
 		OAuthProvider:    pending.Provider,
 		OAuthScopes:      append([]string(nil), pending.Scopes...),
 		TokenExpiresAt:   mat.ExpiresAt,
@@ -823,6 +1184,7 @@ func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat Credent
 		return nil, err
 	}
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
+	m.probeUsageInBackground(acct.ID)
 	return m.toView(acct), nil
 }
 
@@ -835,9 +1197,6 @@ func (m *Manager) ListAccounts(caller Caller) ([]AccountView, error) {
 	views := make([]AccountView, 0, len(raw))
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		views = append(views, *m.toViewForCaller(caller, a))
@@ -881,7 +1240,7 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
-		if req.Scope != nil {
+		if req.Scope != nil && strings.TrimSpace(string(*req.Scope)) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
@@ -903,16 +1262,8 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				return err
 			}
 			acct.UserModels = append([]string(nil), validated...)
-			acct.ExplicitModels = true
-			if len(acct.DiscoveredModels) > 0 {
-				merged := sanitizeModels(append(append([]string(nil), acct.UserModels...), acct.DiscoveredModels...))
-				if len(merged) > maxModelsPerAccount {
-					merged = merged[:maxModelsPerAccount]
-				}
-				acct.Models = merged
-			} else {
-				acct.Models = validated
-			}
+			acct.ExplicitModels, acct.UserModelsChecked = true, true
+			acct.Models = sanitizeModels(append(append([]string(nil), validated...), acct.DiscoveredModels...))
 		}
 		if req.Priority != nil {
 			if *req.Priority < 0 {
@@ -1015,6 +1366,14 @@ func (m *Manager) DeleteAccount(caller Caller, id string) error {
 		m.store.Delete(id)
 	}
 	m.quota.Delete(id)
+	m.forgetDiscoveredModels(id)
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+	_ = m.shared.DeleteShared(ctx, sharedUsageKey(id))
+	m.usageMu.Lock()
+	delete(m.usageRefresh, id)
+	delete(m.sharedUsageChecked, id)
+	m.usageMu.Unlock()
 	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
 	return nil
 }
@@ -1030,6 +1389,11 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	candidates := m.eligibleCandidates(caller, req)
 	if len(candidates) == 0 {
 		return nil, ErrNoEligibleAccount
+	}
+	if req.Peek {
+		acct := withoutModelRests(candidates)[0].acct
+		mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
+		return &SelectedAccount{Account: acct, Credentials: mat}, err
 	}
 
 	policy := m.GetPolicy(caller.WorkspaceID)
@@ -1049,9 +1413,32 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		prefixHash = ComputePrefixFingerprint(req.SystemPrompt, req.Tools, req.OpeningMessages)
 	}
 	scopeKey := strings.ToLower(strings.TrimSpace(req.Provider)) + ":" + strings.ToLower(strings.TrimSpace(req.Model))
-	chosen, stickyHit := m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
+	var chosen scoredCandidate
+	var stickyHit bool
+	reservationID := ""
+	for {
+		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, withoutModelRests(candidates), strategy, prefixHash, policy)
+		// Check the caps once more on the use that all replicas share, and reserve the request's
+		// estimate, if it has one, in the same step. A refused account is skipped.
+		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
+		if ok {
+			reservationID = id
+			break
+		}
+		remaining := candidates[:0:0]
+		for _, c := range candidates {
+			if c.acct.ID != chosen.acct.ID {
+				remaining = append(remaining, c)
+			}
+		}
+		candidates = remaining
+		if len(candidates) == 0 {
+			return nil, ErrNoEligibleAccount
+		}
+	}
 	mat, err := m.vault.Decrypt(chosen.acct.WorkspaceID, chosen.acct.ID, chosen.acct.Ciphertext)
 	if err != nil {
+		m.quota.Release(reservationID)
 		return nil, err
 	}
 
@@ -1078,16 +1465,46 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			}); updErr != nil {
 				return updErr
 			}
 			m.notifyAccountChanged(wsID, acctID)
+			m.notifyCredentialsRefreshed(wsID, acctID, updated)
 			return nil
 		})
 		if err == nil {
 			mat = refreshed
+		} else {
+			// An expired OAuth grant must be visible to callers and excluded from this attempt.
+			// Swallowing invalid_grant/401 leaves a poisoned account selected indefinitely.
+			if signInRefused(err) {
+				_, _ = m.store.Update(acctID, func(cur *Account) error {
+					if cur.WorkspaceID != wsID {
+						return ErrNotFound
+					}
+					cur.ReauthRequired = true
+					cur.UpdatedAt = m.now()
+					return nil
+				})
+				m.quota.Release(reservationID)
+				// Another account may still serve. When none does, the caller is told as for
+				// any request without an eligible account (Hold), so its fallback policy
+				// applies to this first request too.
+				rest := maps.Clone(req.ExcludeIDs)
+				if rest == nil {
+					rest = make(map[string]bool, 1)
+				}
+				rest[acctID] = true
+				req.ExcludeIDs = rest
+				next, nextErr := m.Select(ctx, caller, req)
+				if errors.Is(nextErr, ErrNoEligibleAccount) {
+					return nil, fmt.Errorf("%w: %w", nextErr, err)
+				}
+				return next, nextErr
+			}
 		}
 	}
 
@@ -1101,34 +1518,36 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		HeadroomPct:          chosen.headroom,
 		StickyAccountHit:     stickyHit,
 		ManagedPromptCaching: policy.ManagedPromptCaching,
+		ReservationID:        reservationID,
+		ModelKey:             accountModelKey(chosen.acct, strings.TrimSpace(req.Model)),
 	}, nil
 }
 
 // RefreshAccountOAuth forces an immediate single-flight OAuth token refresh for an account.
 func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id string) (*AccountView, error) {
+	view, _, err := m.RefreshAccountOAuthWithMaterial(ctx, caller, id)
+	return view, err
+}
+
+// RefreshAccountOAuthWithMaterial forces an immediate single-flight OAuth token
+// refresh and returns the refreshed CredentialMaterial for trusted control-plane mirroring.
+func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Caller, id string) (*AccountView, CredentialMaterial, error) {
 	if !caller.Valid() {
-		return nil, ErrUnauthenticated
+		return nil, CredentialMaterial{}, ErrUnauthenticated
 	}
 	acct, ok := m.store.Get(id)
 	if !ok || acct.WorkspaceID != caller.WorkspaceID {
-		return nil, ErrNotFound
+		return nil, CredentialMaterial{}, ErrNotFound
 	}
 	if !CanMutate(caller, acct) {
-		return nil, ErrForbidden
+		return nil, CredentialMaterial{}, ErrForbidden
 	}
 	if !IsOAuthAuthType(acct.AuthType) {
-		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
-	}
-	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
-		quarantined := *acct
-		quarantined.Paused = true
-		quarantined.UpdatedAt = time.Now().UTC()
-		_ = m.store.Put(&quarantined)
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if acct.OAuthProvider != "" {
 		provKey := NormalizeOAuthProviderID(acct.OAuthProvider)
@@ -1139,7 +1558,7 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		}
 	}
 	var updatedAcct *Account
-	_, err = m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
+	refreshedMat, err := m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
 		latest, ok := m.store.Get(acct.ID)
 		if !ok || latest.WorkspaceID != caller.WorkspaceID {
 			return CredentialMaterial{}, ErrNotFound
@@ -1169,6 +1588,10 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			cur.Ciphertext = ct
 			cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 			cur.TokenExpiresAt = updated.ExpiresAt
+			// Fresh tokens from a successful refresh make the account
+			// usable again after an upstream 401 flagged it.
+			cur.ReauthRequired = false
+			clearModelsBackoff(cur)
 			cur.UpdatedAt = m.now()
 			return nil
 		})
@@ -1176,16 +1599,18 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			return updErr
 		}
 		m.notifyAccountChanged(saved.WorkspaceID, saved.ID)
+		m.notifyCredentialsRefreshed(saved.WorkspaceID, saved.ID, updated)
 		updatedAcct = saved
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if updatedAcct == nil {
 		updatedAcct = acct
 	}
-	return m.toView(updatedAcct), nil
+	m.probeUsageInBackground(acct.ID)
+	return m.toView(updatedAcct), refreshedMat, nil
 }
 
 // SaveOAuthClientConfig encrypts and stores workspace-scoped OAuth app credentials for a provider (admin only).
@@ -1317,6 +1742,31 @@ func (m *Manager) SaveOAuthClientConfig(caller Caller, req OAuthClientConfigRequ
 	}, nil
 }
 
+// DeleteOAuthClientConfig removes a workspace OAuth app registration.
+func (m *Manager) DeleteOAuthClientConfig(caller Caller, provider string) error {
+	if !caller.Valid() {
+		return ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return ErrForbidden
+	}
+	provKey := NormalizeOAuthProviderID(provider)
+	if provKey == "" {
+		return fmt.Errorf("%w: provider is required", ErrInvalidInput)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ocs, ok := m.store.(OAuthConfigStore); ok {
+		if err := ocs.DeleteOAuthClientConfig(caller.WorkspaceID, provKey); err != nil {
+			return err
+		}
+	}
+	if byProv := m.oauthClientConfigs[caller.WorkspaceID]; byProv != nil {
+		delete(byProv, provKey)
+	}
+	return nil
+}
+
 // ListOAuthClientConfigs returns all configured OAuth app configs for caller's workspace (zero secrets).
 func (m *Manager) ListOAuthClientConfigs(caller Caller) ([]OAuthClientConfigView, error) {
 	if !caller.Valid() {
@@ -1375,8 +1825,14 @@ func (m *Manager) getOAuthClientConfig(workspaceID, provKey string) (StoredOAuth
 	return StoredOAuthClientConfig{}, false
 }
 
-// StartOAuthAuthorization fills in any saved workspace OAuth app config and starts PKCE authorization.
+// StartOAuthAuthorization fills in any saved workspace OAuth app config and starts authorization.
 func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) (*OAuthStartResponse, error) {
+	return m.StartOAuthAuthorizationWithContext(context.Background(), caller, req)
+}
+
+// StartOAuthAuthorizationWithContext fills in any saved workspace OAuth app config
+// and starts PKCE or RFC 8628 device-code authorization honoring ctx.
+func (m *Manager) StartOAuthAuthorizationWithContext(ctx context.Context, caller Caller, req OAuthStartRequest) (*OAuthStartResponse, error) {
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
@@ -1458,7 +1914,7 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 			req.Scopes = append([]string(nil), wsCfg.Scopes...)
 		}
 	}
-	return m.oauth.StartAuthorization(caller, req)
+	return m.oauth.StartAuthorizationWithContext(ctx, caller, req)
 }
 
 // ExecuteWithFailover selects eligible accounts and executes fn, failing over in <1ms
@@ -1504,13 +1960,15 @@ func (m *Manager) ExecuteWithFailover(
 		lastRes = res
 
 		if res.StatusCode > 0 || res.Headers != nil {
-			m.quota.ObserveResponse(sel.Account.ID, res.StatusCode, res.Headers)
+			m.quota.ObserveResponse(sel.Account.ID, RestingModel(sel.ModelKey, res.Err), res.StatusCode, res.Headers)
 		}
 		if res.CacheUsage != nil {
 			m.quota.RecordCacheUsage(sel.Account.ID, *res.CacheUsage)
 		} else if res.TokensUsed > 0 || res.USDUsed > 0 {
 			m.quota.RecordUsage(sel.Account.ID, res.TokensUsed, res.USDUsed)
 		}
+		// Usage (if any) is recorded above, so the reservation is settled; drop it on every outcome.
+		m.quota.Release(sel.ReservationID)
 
 		isRetryableStatus := res.StatusCode == http.StatusTooManyRequests ||
 			res.StatusCode == 529 ||
@@ -1544,6 +2002,8 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 	raw := m.store.List(caller.WorkspaceID)
 	type agg struct {
 		provider  string
+		quota     QuotaSnapshot
+		hasQuota  bool
 		total     int
 		active    int
 		cooling   int
@@ -1558,7 +2018,6 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			continue
 		}
 		snap := m.quota.Snapshot(a)
-		cooling := m.quota.IsCooling(a.ID)
 		capped := m.quota.IsCapped(a)
 		for _, modelID := range a.Models {
 			if modelID == "" {
@@ -1574,13 +2033,18 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 				byModel[modelID] = entry
 			}
 			entry.total++
-			if cooling {
+			if m.quota.IsResting(a.ID, accountModelKey(a, modelID)) {
 				entry.cooling++
 			} else if !capped {
 				entry.active++
 			}
-			if snap.HeadroomPct > entry.headroom {
+			// Keep a real snapshot even when all accounts are cooling or exhausted
+			// (their headroom is legitimately zero).
+			if !entry.hasQuota || snap.HeadroomPct > entry.headroom {
 				entry.headroom = snap.HeadroomPct
+				entry.quota = snap
+				entry.quota.LimitReset = nil // of one account, not of the model
+				entry.hasQuota = true
 			}
 			entry.scopes[a.Scope] = true
 			entry.authTypes[string(a.AuthType)] = true
@@ -1610,6 +2074,7 @@ func (m *Manager) ListPoolModels(caller Caller) ([]PoolModelSummary, error) {
 			HeadroomPct:     round2(e.headroom),
 			Scopes:          scopes,
 			AuthTypes:       auths,
+			Quota:           e.quota,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -1654,9 +2119,6 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		summary.TotalAccounts++
@@ -1704,137 +2166,6 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 	return summary, nil
 }
 
-type accountRefreshOutcome struct {
-	account        *Account
-	liveSynced     bool
-	staticFallback bool
-	failed         bool
-	discovered     []string
-	errMsg         string
-}
-
-func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountRefreshOutcome {
-	out := accountRefreshOutcome{account: a}
-	if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
-		return out
-	}
-	mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
-	if err != nil || mat.ActiveSecret() == "" {
-		out.failed = true
-		out.errMsg = "failed to decrypt account credentials"
-		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, out.errMsg)
-		return out
-	}
-	// Refresh expiring OAuth tokens before probing upstream /models so valid refreshable
-	// accounts do not spuriously fail with 401.
-	if mat.RefreshToken != "" && mat.ExpiresAt != nil && !m.now().Add(defaultRefreshBuffer).Before(*mat.ExpiresAt) {
-		acctID := a.ID
-		wsID := a.WorkspaceID
-		if refreshed, rErr := m.oauth.EnsureFreshTokenLatest(ctx, acctID, func() (CredentialMaterial, error) {
-			latest, ok := m.store.Get(acctID)
-			if !ok || latest.WorkspaceID != wsID {
-				return CredentialMaterial{}, ErrNotFound
-			}
-			return m.vault.Decrypt(latest.WorkspaceID, latest.ID, latest.Ciphertext)
-		}, func(updated CredentialMaterial) error {
-			ct, encErr := m.vault.Encrypt(wsID, acctID, updated)
-			if encErr != nil {
-				return encErr
-			}
-			_, updErr := m.store.Update(acctID, func(cur *Account) error {
-				if cur.WorkspaceID != wsID {
-					return ErrNotFound
-				}
-				cur.Ciphertext = ct
-				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
-				cur.TokenExpiresAt = updated.ExpiresAt
-				cur.UpdatedAt = m.now()
-				return nil
-			})
-			return updErr
-		}); rErr == nil {
-			mat = refreshed
-		}
-	}
-
-	discoveredRaw, isStaticFallback, fetchErr := m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret())
-	discovered := sanitizeModels(discoveredRaw)
-	if isStaticFallback {
-		out.staticFallback = true
-		out.discovered = discovered
-		_, _ = m.store.Update(a.ID, func(cur *Account) error {
-			if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
-				return ErrNotFound
-			}
-			if !cur.ExplicitModels && len(cur.Models) == 0 && len(discovered) > 0 {
-				cur.Models = discovered
-			}
-			cur.ModelsVerified = false
-			cur.LastModelsSyncError = ""
-			return nil
-		})
-		return out
-	}
-	if fetchErr != nil || len(discovered) == 0 {
-		errMsg := "upstream /models returned no models"
-		if fetchErr != nil {
-			errMsg = fetchErr.Error()
-		}
-		out.failed = true
-		out.errMsg = errMsg
-		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, errMsg)
-		return out
-	}
-
-	now := m.now()
-	_, updErr := m.store.Update(a.ID, func(cur *Account) error {
-		if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
-			return ErrNotFound
-		}
-		cur.DiscoveredModels = append([]string(nil), discovered...)
-		var nextModels []string
-		if cur.ExplicitModels {
-			userBase := cur.UserModels
-			if len(userBase) == 0 {
-				userBase = cur.Models
-				cur.UserModels = append([]string(nil), cur.Models...)
-			}
-			nextModels = sanitizeModels(append(append([]string(nil), userBase...), discovered...))
-		} else {
-			// Replace stale/unverified default catalog entries with the live provider response.
-			nextModels = discovered
-		}
-		if len(nextModels) > maxModelsPerAccount {
-			nextModels = nextModels[:maxModelsPerAccount]
-		}
-		cur.Models = nextModels
-		cur.ModelsVerified = true
-		ts := now
-		cur.LastModelsSyncAt = &ts
-		cur.LastModelsSyncError = ""
-		cur.UpdatedAt = now
-		return nil
-	})
-	if updErr != nil {
-		out.failed = true
-		out.errMsg = "failed to persist discovered models"
-		return out
-	}
-	out.liveSynced = true
-	out.discovered = discovered
-	return out
-}
-
-func (m *Manager) recordAccountSyncFailure(workspaceID, accountID, errMsg string) {
-	_, _ = m.store.Update(accountID, func(cur *Account) error {
-		if cur.WorkspaceID != workspaceID {
-			return ErrNotFound
-		}
-		cur.LastModelsSyncError = errMsg
-		return nil
-	})
-}
-
 // RefreshModels discovers live models from connected providers (with bounded concurrency)
 // and reports honest sync counts, fallback counts, and sanitized upstream errors.
 func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefreshResult, error) {
@@ -1854,9 +2185,6 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
 			continue
 		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
 		// Only refresh and persist models for accounts the caller is authorized to mutate (P1-4).
 		if CanMutate(caller, a) {
@@ -1874,7 +2202,10 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				outcomes[idx] = m.refreshSingleAccount(ctx, a)
+				acctCtx, cancel := context.WithTimeout(ctx, workspaceModelsLimit)
+				defer cancel()
+				outcomes[idx] = m.refreshSingleAccount(acctCtx, a)
+				m.mirrorModels(outcomes[idx])
 			}(i, acct)
 		}
 		wg.Wait()
@@ -1910,30 +2241,7 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		}
 	}
 
-	now := m.now()
-	var lastRefreshedPtr *time.Time
-	m.mu.Lock()
-	if m.wsLastModelsRefreshAt == nil {
-		m.wsLastModelsRefreshAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshAttemptAt == nil {
-		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshError == nil {
-		m.wsLastModelsRefreshError = make(map[string]string)
-	}
-	m.wsLastModelsRefreshAttemptAt[caller.WorkspaceID] = now
-	if liveSynced > 0 {
-		m.wsLastModelsRefreshAt[caller.WorkspaceID] = now
-		m.wsLastModelsRefreshError[caller.WorkspaceID] = ""
-	} else if liveFailed > 0 {
-		m.wsLastModelsRefreshError[caller.WorkspaceID] = refreshErrors[0].Error
-	}
-	if prev, ok := m.wsLastModelsRefreshAt[caller.WorkspaceID]; ok && !prev.IsZero() {
-		ts := prev
-		lastRefreshedPtr = &ts
-	}
-	m.mu.Unlock()
+	lastRefreshedPtr, now := m.recordWorkspaceRefresh(caller.WorkspaceID, outcomes)
 
 	pooledModels, _ := m.ListPoolModels(caller)
 	catalogModels := make(map[string]bool)
@@ -1960,254 +2268,27 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 	}, nil
 }
 
-// StartModelRefreshTicker periodically refreshes connected account models and
-// sweeps expired OAuth pending states in the background (default 30m model tick,
-// 1m pending state sweep). Timestamps are recorded per workspace only when at
-// least one connected account in that workspace is actually live-synced.
-func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = 30 * time.Minute
-	}
-	m.mu.Lock()
-	m.refreshInterval = interval
-	m.mu.Unlock()
-	stopCh := m.stopCh
-	go func() {
-		ticker := time.NewTicker(interval)
-		sweepTicker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		defer sweepTicker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-stopCh:
-				return
-			case <-sweepTicker.C:
-				if m.oauth != nil {
-					m.oauth.SweepExpired()
-				}
-			case <-ticker.C:
-				m.refreshAllLiveAccounts(ctx)
-			}
-		}
-	}()
-}
-
-// refreshAllLiveAccounts elects a single leader replica when backed by a shared
-// store and refreshes active connected OAuth accounts strictly per workspace.
-func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
-	if m == nil || m.store == nil || m.vault == nil {
-		return
-	}
-	if rc, ok := m.store.(RefreshCoordinator); ok {
-		m.mu.RLock()
-		interval := m.refreshInterval
-		m.mu.RUnlock()
-		ttl := interval / 2
-		if ttl < 5*time.Second {
-			ttl = 5 * time.Second
-		}
-		if ttl > 5*time.Minute {
-			ttl = 5 * time.Minute
-		}
-		leader, err := rc.TryAcquireRefreshLeader(ctx, m.instanceID, ttl)
-		if err != nil || !leader {
-			return
-		}
-		wss, err := rc.ListWorkspaces(ctx)
-		if err != nil {
-			return
-		}
-		for _, ws := range wss {
-			if ctx.Err() != nil {
-				return
-			}
-			m.refreshWorkspaceAccounts(ctx, ws, m.store.List(ws))
-		}
-		return
-	}
-	accounts := m.store.List("")
-	byWS := make(map[string][]*Account)
-	for _, a := range accounts {
-		if a == nil || a.WorkspaceID == "" {
-			continue
-		}
-		byWS[a.WorkspaceID] = append(byWS[a.WorkspaceID], a)
-	}
-	for ws, wsAccounts := range byWS {
-		if ctx.Err() != nil {
-			return
-		}
-		m.refreshWorkspaceAccounts(ctx, ws, wsAccounts)
-	}
-}
-
-func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID string, accounts []*Account) {
-	targets := make([]*Account, 0, len(accounts))
-	for _, a := range accounts {
-		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
-		targets = append(targets, a)
-	}
-	if len(targets) == 0 {
-		return
-	}
-
-	outcomes := make([]accountRefreshOutcome, len(targets))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, acct := range targets {
-		wg.Add(1)
-		go func(idx int, a *Account) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			outcomes[idx] = m.refreshSingleAccount(ctx, a)
-		}(i, acct)
-	}
-	wg.Wait()
-
-	now := m.now()
-	liveSynced := false
-	attempted := false
-	var errMsg string
-	for _, o := range outcomes {
-		if o.account == nil {
-			continue
-		}
-		attempted = true
-		if o.liveSynced {
-			liveSynced = true
-		} else if o.failed && errMsg == "" {
-			errMsg = o.errMsg
-		}
-	}
-	if !attempted {
-		return
-	}
-
-	m.mu.Lock()
-	if m.wsLastModelsRefreshAt == nil {
-		m.wsLastModelsRefreshAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshAttemptAt == nil {
-		m.wsLastModelsRefreshAttemptAt = make(map[string]time.Time)
-	}
-	if m.wsLastModelsRefreshError == nil {
-		m.wsLastModelsRefreshError = make(map[string]string)
-	}
-	m.wsLastModelsRefreshAttemptAt[workspaceID] = now
-	if liveSynced {
-		m.wsLastModelsRefreshAt[workspaceID] = now
-		m.wsLastModelsRefreshError[workspaceID] = ""
-	} else if errMsg != "" {
-		m.wsLastModelsRefreshError[workspaceID] = errMsg
-	}
-	m.mu.Unlock()
-}
-
-func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) ([]string, bool, error) {
-	if acct == nil || secret == "" {
-		return nil, false, errors.New("missing account credentials")
-	}
-	if IsCodexOAuthAccount(acct, CredentialMaterial{}) {
-		// ChatGPT/Codex OAuth tokens do not expose api.openai.com/v1/models;
-		// report static fallback honestly rather than counting as live-synced.
-		return codexFallbackModels(), true, nil
-	}
-	if m.refreshClient == nil {
-		return nil, false, errors.New("model refresh HTTP client unavailable")
-	}
-	prov := strings.ToLower(strings.TrimSpace(acct.Provider))
-	base := ""
-	m.mu.RLock()
-	if m.providerBaseOverrides != nil {
-		base = strings.TrimRight(strings.TrimSpace(m.providerBaseOverrides[prov]), "/")
-	}
-	m.mu.RUnlock()
-	if base == "" {
-		for _, p := range OfficialProviderCatalog() {
-			if p.ID == prov {
-				base = strings.TrimRight(p.DefaultBase, "/")
-				break
-			}
-		}
-	}
-	if base == "" {
-		return nil, false, fmt.Errorf("provider %s has no configured /models endpoint", prov)
-	}
-	if !isSafeOAuthURL(base) {
-		return nil, false, errors.New("provider /models endpoint rejected by SSRF guard")
-	}
-	endpoint := base + "/models"
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, false, errors.New("failed to construct /models request")
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+secret)
-	resp, err := m.refreshClient.Do(req)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
-			return nil, false, errors.New("upstream /models request timed out")
-		}
-		return nil, false, errors.New("upstream /models request failed")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("upstream /models returned HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
-	if err != nil {
-		return nil, false, errors.New("failed to read upstream /models response")
-	}
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			Name string `json:"name"`
-			ID   string `json:"id"`
-		} `json:"models"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, false, errors.New("upstream /models returned invalid JSON")
-	}
-	out := make([]string, 0, len(payload.Data)+len(payload.Models))
-	for _, d := range payload.Data {
-		if id := strings.TrimSpace(d.ID); id != "" {
-			out = append(out, id)
-		}
-	}
-	for _, gm := range payload.Models {
-		id := strings.TrimSpace(gm.ID)
-		if id == "" {
-			id = strings.TrimPrefix(strings.TrimSpace(gm.Name), "models/")
-		}
-		if id != "" {
-			out = append(out, id)
-		}
-	}
-	out = sanitizeModels(out)
-	if len(out) == 0 {
-		return nil, false, errors.New("upstream /models returned no valid model IDs")
-	}
-	if len(out) > maxModelsPerAccount {
-		out = out[:maxModelsPerAccount]
-	}
-	return out, false, nil
-}
-
 type scoredCandidate struct {
 	acct     *Account
 	headroom float64
+	// modelRests is set when a rate limit rests another model of the account.
+	modelRests bool
+}
+
+// withoutModelRests is the candidates on which no model rests, or all of them
+// when there is none: a provider's limit on one model can be the whole
+// account's, so such an account comes last.
+func withoutModelRests(candidates []scoredCandidate) []scoredCandidate {
+	free := make([]scoredCandidate, 0, len(candidates))
+	for _, c := range candidates {
+		if !c.modelRests {
+			free = append(free, c)
+		}
+	}
+	if len(free) == 0 {
+		return candidates
+	}
+	return free
 }
 
 func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredCandidate {
@@ -2218,9 +2299,6 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 	out := make([]scoredCandidate, 0, len(raw))
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
-			continue
-		}
-		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		if a.Paused || a.ReauthRequired {
@@ -2238,11 +2316,17 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		if wantModel != "" && !accountSupportsModel(a, wantModel) {
 			continue
 		}
-		if m.quota.IsCooling(a.ID) || m.quota.IsCapped(a) {
+		if m.quota.IsResting(a.ID, accountModelKey(a, wantModel)) || m.quota.IsCapped(a) {
 			continue
 		}
+		if req.Allowed != nil {
+			mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+			if err != nil || !req.Allowed(&SelectedAccount{Account: a, Credentials: mat}) {
+				continue
+			}
+		}
 		snap := m.quota.Snapshot(a)
-		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct})
+		out = append(out, scoredCandidate{acct: a, headroom: snap.HeadroomPct, modelRests: m.quota.anyModelRests(a.ID)})
 	}
 	return out
 }
@@ -2509,11 +2593,14 @@ func (m *Manager) toViewForCaller(caller Caller, a *Account) *AccountView {
 		v.ChatGPTAccountID = ""
 		v.PlanType = ""
 	}
+	if v.Quota.LimitReset != nil && !CanMutate(caller, a) {
+		v.Quota.LimitReset.CanReset = false
+	}
 	return v
 }
 
 func (m *Manager) toView(a *Account) *AccountView {
-	snap := m.quota.Snapshot(a)
+	snap := m.quotaOf(a)
 	m.mu.RLock()
 	counts := m.stickySessionCountsLocked(m.now())
 	m.mu.RUnlock()
@@ -2533,6 +2620,11 @@ func (m *Manager) toView(a *Account) *AccountView {
 		ModelsVerified:      a.ModelsVerified,
 		LastModelsSyncAt:    a.LastModelsSyncAt,
 		LastModelsSyncError: a.LastModelsSyncError,
+		LastModelsAttemptAt: a.LastModelsAttemptAt,
+		ModelsSyncFailures:  a.ModelsSyncFailures,
+		ModelsSync:          modelsSyncState(a),
+		ModelsFiltered:      a.ModelsFiltered,
+		ModelsTruncated:     a.ModelsTruncated,
 		Priority:            a.Priority,
 		Weight:              a.Weight,
 		DailyTokenCap:       a.DailyTokenCap,
@@ -2556,7 +2648,6 @@ func (m *Manager) toView(a *Account) *AccountView {
 }
 
 const (
-	maxModelsPerAccount               = 128
 	maxModelIDLength                  = 128
 	maxLabelLength                    = 128
 	maxProviderLength                 = 64
@@ -2587,25 +2678,71 @@ func validateOAuthScopes(scopes []string) error {
 }
 
 func accountSupportsModel(a *Account, model string) bool {
-	if len(a.Models) == 0 {
-		return false
+	return accountModelKey(a, model) != ""
+}
+
+// accountModelKey is the entry of a's model list that serves model, in lower
+// case and without the provider's prefix, or "" when none does. One model has
+// one key however it is asked for, and a caller cannot make up new ones.
+func accountModelKey(a *Account, model string) string {
+	// Suffix matching only strips prefixes that map to this account's canonical
+	// provider so cross-provider aliases (openrouter/, vercel/, bedrock/,
+	// azure/, or arbitrary prefixes) cannot hijack native accounts.
+	suffix := ""
+	if prefix, rest, ok := strings.Cut(model, "/"); ok && (prefix == "" || canonicalCatalogProvider(prefix) == canonicalCatalogProvider(a.Provider)) {
+		suffix = rest
 	}
+	found := ""
+	// This runs for every request over every model of every account, so it
+	// compares in place and checks an entry only once it matches.
 	for _, m := range a.Models {
+		// Match exact entry (including aggregator-qualified IDs like
+		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form,
+		// whichever of the two has the prefix ("openrouter/auto" asked as "auto").
+		exact := strings.EqualFold(m, model) || hasProviderPrefix(model, a.Provider, m) || hasProviderPrefix(m, a.Provider, model)
+		if !exact && (found != "" || suffix == "" || !strings.EqualFold(m, suffix)) {
+			continue
+		}
 		if m == "*" || !isValidModelID(m) {
 			continue
 		}
-		if strings.EqualFold(m, model) {
-			return true
-		}
-		// Match provider-prefixed form e.g. "openai/gpt-4o" vs "gpt-4o"
-		if strings.EqualFold(a.Provider+"/"+m, model) {
-			return true
-		}
-		if _, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(m, suffix) {
-			return true
+		found = m
+		if exact {
+			break
 		}
 	}
-	return false
+	found = strings.ToLower(found)
+	if prefix, suffix, ok := strings.Cut(found, "/"); ok && strings.EqualFold(prefix, a.Provider) && suffix != "" {
+		return suffix
+	}
+	return found
+}
+
+// hasProviderPrefix reports whether full is provider + "/" + id in any letter case.
+func hasProviderPrefix(full, provider, id string) bool {
+	n := len(provider)
+	return len(full) == n+1+len(id) && full[n] == '/' && strings.EqualFold(full[:n], provider) && strings.EqualFold(full[n+1:], id)
+}
+
+// RestingModel is the model that a 429 with err rests on an account: key, or
+// "" (the whole account) when err says that the quota or the credits are used
+// up, which no other model of the account escapes.
+func RestingModel(key string, err error) string {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return key
+	}
+	// A failure rewritten for the client keeps the provider's own words there.
+	meta, _ := apiErr.Metadata.(map[string]any)
+	providerCode, _ := meta["provider_code"].(string)
+	providerType, _ := meta["provider_type"].(string)
+	for _, code := range []string{apiErr.Code, apiErr.Type, providerCode, providerType} {
+		switch strings.ToLower(code) {
+		case "insufficient_quota", "quota_exceeded", "usage_limit_reached", "codex_quota_exceeded":
+			return ""
+		}
+	}
+	return key
 }
 
 // isValidModelID strictly validates a model identifier: non-empty, <= 128 chars,
@@ -2640,9 +2777,9 @@ func canonicalCatalogProvider(raw string) string {
 		return "openai"
 	case "google", "google-oauth", "gemini", "vertex", "vertex_ai", "vertex_ai-language-models", "vertex_ai-chat-models", "palm":
 		return "google"
-	case "anthropic", "anthropic-oauth", "claude", "claude-oauth":
+	case "anthropic", "anthropic-oauth", "claude", "claude-oauth", "claude-pro", "claude-max":
 		return "anthropic"
-	case "xai", "xai-oauth", "grok":
+	case "xai", "x-ai", "xai-oauth", "grok":
 		return "xai"
 	case "kimi", "kimi-oauth", "moonshot":
 		return "kimi"
@@ -2788,8 +2925,8 @@ func validateModels(models []string) ([]string, error) {
 	if len(models) == 0 {
 		return nil, fmt.Errorf("%w: models must not be empty", ErrInvalidInput)
 	}
-	if len(models) > maxModelsPerAccount {
-		return nil, fmt.Errorf("%w: too many models (max %d)", ErrInvalidInput, maxModelsPerAccount)
+	if len(models) > maxUserModels {
+		return nil, fmt.Errorf("%w: too many models (max %d)", ErrInvalidInput, maxUserModels)
 	}
 	seen := make(map[string]bool, len(models))
 	out := make([]string, 0, len(models))

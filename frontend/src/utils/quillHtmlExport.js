@@ -1,4 +1,5 @@
 import Quill from "quill";
+import "quill/dist/quill.snow.css";
 
 // Formula and video blots export their value as text: html() escapes it, so
 // getSemanticHTML() and copy/cut output show the value exactly as stored. The

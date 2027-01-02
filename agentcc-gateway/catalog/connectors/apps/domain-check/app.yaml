@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: domain-check
+version: 1.0.0
+name: Excubitor
+description: 'Check a domain''s email and website security: SPF, DKIM, DMARC, certificate, headers.'
+vendor:
+  name: Excubitor
+  domains:
+  - excubitorsecurity.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://excubitorsecurity.com/mcp-server/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://excubitorsecurity.com/mcp-server/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

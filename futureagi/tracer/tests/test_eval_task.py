@@ -6,18 +6,39 @@ Tests for /tracer/eval-task/ endpoints.
 
 import json
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier, Lock
 
 import pytest
+from django.conf import settings
+from django.db import OperationalError, close_old_connections, connection, connections
+from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from tfc.temporal.eval_tasks import client as workflow_client
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.eval_task import EvalTask, EvalTaskLogger, EvalTaskStatus
-from tracer.models.observation_span import EvalLogger
+from tracer.models.eval_task import EvalTask, EvalTaskLogger, EvalTaskStatus, RunType
+from tracer.models.observation_span import (
+    EvalEntryStatus,
+    EvalLogger,
+    EvalTargetType,
+    ObservationSpan,
+)
 from tracer.models.project import Project
+from tracer.selectors.eval_tasks.row_resolver import eval_metric_filter_ids
+from tracer.selectors.eval_tasks.stranded import (
+    automatic_recovery_eligibility,
+    find_stranded_tasks,
+)
 from tracer.serializers.eval_task import EvalTaskSerializer
+from tracer.services.eval_tasks.recovery import recover_task
 from tracer.views import eval_task as eval_task_views
 from tracer.views.eval_task import EvalTaskView
 
@@ -68,6 +89,61 @@ def make_custom_eval_config_for_project(project, custom_eval_config, name):
         mapping=custom_eval_config.mapping or {},
         filters={},
     )
+
+
+def make_logs_entries(task, observation_span, base_config, rows):
+    """One entry per row (oldest first), each on its own eval config.
+
+    A row may set ``created_at``; otherwise rows are one minute apart.
+    """
+    now = timezone.now()
+    for index, row in enumerate(rows):
+        fields = dict(row)
+        created_at = fields.pop(
+            "created_at", now - timedelta(minutes=len(rows) - index)
+        )
+        config = make_custom_eval_config_for_project(
+            task.project, base_config, f"Logs Window Eval {index}"
+        )
+        entry = EvalLogger.objects.create(
+            eval_task_id=str(task.id),
+            observation_span=observation_span,
+            trace=observation_span.trace,
+            custom_eval_config=config,
+            **fields,
+        )
+        EvalLogger.objects.filter(id=entry.id).update(created_at=created_at)
+
+
+ERRORED_ENTRY = {
+    "status": EvalEntryStatus.ERRORED,
+    "error": True,
+    "error_message": "Error during evaluation: boom",
+}
+WARNED_ENTRY = {
+    "status": EvalEntryStatus.COMPLETED,
+    "output_metadata": {
+        "warnings": [
+            {
+                "type": "partial_input",
+                "empty_keys": ["context"],
+                "filled_keys": ["input"],
+                "message": "Some inputs were empty.",
+            }
+        ]
+    },
+}
+
+
+class _RecordingLogger:
+    def __init__(self):
+        self.events = []
+
+    def __getattr__(self, level):
+        def record(event, *args, **kwargs):
+            self.events.append((level, event, kwargs))
+
+        return record
 
 
 def make_sibling_project(project):
@@ -255,6 +331,233 @@ class TestEvalTaskCreateAPI:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_rejects_filter_eval_metric_from_other_project(
+        self, auth_client, project, custom_eval_config
+    ):
+        """Create rejects EVAL_METRIC filter ids belonging to another project."""
+        project_b = make_sibling_project(project)
+        eval_b = make_custom_eval_config_for_project(
+            project_b, custom_eval_config, "Project B Eval Config"
+        )
+        before_count = EvalTask.objects.count()
+
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project_b.id),
+                "name": "Cross Project Eval Filter Task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(eval_b.id)],
+                "filters": {
+                    "project_id": str(project_b.id),
+                    "filters": [
+                        {
+                            "column_id": str(custom_eval_config.id),
+                            "filter_config": {
+                                "col_type": "EVAL_METRIC",
+                                "filter_type": "number",
+                                "filter_op": "greater_than",
+                                "filter_value": 0,
+                            },
+                        }
+                    ],
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert str(custom_eval_config.id) in response.content.decode()
+        assert EvalTask.objects.count() == before_count
+
+    def test_create_accepts_filter_eval_metric_from_same_project(
+        self, auth_client, project, custom_eval_config
+    ):
+        """Create accepts an EVAL_METRIC filter pointing at the task's own project."""
+        project_b = make_sibling_project(project)
+        eval_b = make_custom_eval_config_for_project(
+            project_b, custom_eval_config, "Project B Same Eval Config"
+        )
+
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project_b.id),
+                "name": "Same Project Eval Filter Task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(eval_b.id)],
+                "filters": {
+                    "project_id": str(project_b.id),
+                    "filters": [
+                        {
+                            "column_id": str(eval_b.id),
+                            "filter_config": {
+                                "col_type": "EVAL_METRIC",
+                                "filter_type": "number",
+                                "filter_op": "greater_than",
+                                "filter_value": 0,
+                            },
+                        }
+                    ],
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        )
+
+    def test_create_accepts_filter_eval_metric_by_template_id(
+        self, auth_client, project, custom_eval_config
+    ):
+        """Create accepts an EVAL_METRIC filter keyed by an active template id."""
+        project_b = make_sibling_project(project)
+        eval_b = make_custom_eval_config_for_project(
+            project_b, custom_eval_config, "Project B Template Eval Config"
+        )
+
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project_b.id),
+                "name": "Template Id Eval Filter Task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(eval_b.id)],
+                "filters": {
+                    "project_id": str(project_b.id),
+                    "filters": [
+                        {
+                            "column_id": str(eval_b.eval_template_id),
+                            "filter_config": {
+                                "col_type": "EVAL_METRIC",
+                                "filter_type": "number",
+                                "filter_op": "greater_than",
+                                "filter_value": 0,
+                            },
+                        }
+                    ],
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code in (
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        )
+
+    def test_create_rejects_non_uuid_filter_eval_metric(
+        self, auth_client, project, custom_eval_config
+    ):
+        """Non-UUID EVAL_METRIC filter column_id returns 400 rather than 500."""
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project.id),
+                "name": "Non UUID Eval Filter Task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(custom_eval_config.id)],
+                "filters": {
+                    "project_id": str(project.id),
+                    "filters": [
+                        {
+                            "column_id": "not-a-uuid",
+                            "filter_config": {
+                                "col_type": "EVAL_METRIC",
+                                "filter_type": "number",
+                                "filter_op": "greater_than",
+                                "filter_value": 0,
+                            },
+                        }
+                    ],
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not-a-uuid" in response.content.decode()
+
+    def test_create_rejects_malformed_filter_entries(
+        self, auth_client, project, custom_eval_config
+    ):
+        """Non-object entries in task filters return 400 with validation error."""
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "project": str(project.id),
+                "name": "Malformed Filter Entries Task",
+                "run_type": "continuous",
+                "sampling_rate": 100,
+                "evals": [str(custom_eval_config.id)],
+                "filters": {"filters": ["x"]},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Filter item must be an object." in response.content.decode()
+
+    @pytest.mark.parametrize("bad_column_id", ["other_project", "not-a-uuid"])
+    def test_create_eval_task_helper_rejects_unmatchable_filter_eval_metric(
+        self, user, project, custom_eval_config, bad_column_id
+    ):
+        """Public create_eval_task helper rejects cross-project and non-UUID filters."""
+        project_b = make_sibling_project(project)
+        eval_b = make_custom_eval_config_for_project(
+            project_b, custom_eval_config, "Project B Public Helper Eval"
+        )
+        column_id = (
+            str(custom_eval_config.id)
+            if bad_column_id == "other_project"
+            else bad_column_id
+        )
+        request = APIRequestFactory().post("/tracer/eval-task/")
+        request.user = user
+        request.organization = project.organization
+        request.workspace = project.workspace
+        app_view = EvalTaskView(
+            request=request,
+            args=(),
+            kwargs={},
+            format_kwarg=None,
+            action="create",
+        )
+
+        with pytest.raises(eval_task_views.EvalTaskCreateRefused) as exc_info:
+            eval_task_views.create_eval_task(
+                app_view,
+                {
+                    "project": str(project_b.id),
+                    "name": "Public Helper Invalid Filter",
+                    "run_type": "continuous",
+                    "sampling_rate": 100,
+                    "evals": [str(eval_b.id)],
+                    "filters": {
+                        "project_id": str(project_b.id),
+                        "filters": [
+                            {
+                                "column_id": column_id,
+                                "filter_config": {
+                                    "col_type": "EVAL_METRIC",
+                                    "filter_type": "number",
+                                    "filter_op": "greater_than",
+                                    "filter_value": 0,
+                                },
+                            }
+                        ],
+                    },
+                },
+            )
+
+        assert column_id in str(exc_info.value.detail)
 
     @pytest.mark.parametrize("boundary", ["workspace", "organization"])
     def test_create_answers_outside_project_like_unknown_id(
@@ -692,6 +995,232 @@ class TestEvalTaskGetLogsAPI:
         assert data["total_count"] == 2
         assert data["success_count"] == 2
         assert data["target_count"] == 1
+        assert data["counts_sampled"] is False
+        assert data["counts_row_limit"] == settings.EVAL_TASK_LOGS_COUNT_ROW_LIMIT
+
+    def test_get_logs_continuous_counts_cover_newest_window_when_over_limit(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [
+                ERRORED_ENTRY,
+                ERRORED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+                WARNED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+            ],
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["success_count"] == 3
+        assert data["errors_count"] == 0
+        assert data["error_groups"] == []
+        assert data["warnings_count"] == 1
+        assert data["counts_sampled"] is True
+        assert data["counts_row_limit"] == 3
+
+    def test_get_logs_continuous_window_tie_on_cutoff(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        now = timezone.now()
+        tied_at = now - timedelta(minutes=2)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [
+                {"created_at": now - timedelta(minutes=4)},
+                {"created_at": tied_at},
+                {"created_at": tied_at},
+                {"created_at": now - timedelta(minutes=1)},
+                {"created_at": now},
+            ],
+        )
+        ordered = list(
+            EvalLogger.objects.filter(eval_task_id=str(eval_task.id))
+            .order_by("-created_at", "-id")
+            .values_list("id", "created_at")
+        )
+        assert ordered[2][1] == ordered[3][1] == tied_at
+        # Everything outside the first three of the window order errors, so a
+        # cutoff on ``created_at`` alone would count the tied fourth entry.
+        EvalLogger.objects.filter(id__in=[row[0] for row in ordered[3:]]).update(
+            **ERRORED_ENTRY
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["success_count"] == 3
+        assert data["errors_count"] == 0
+        assert data["counts_sampled"] is True
+
+    def test_get_logs_continuous_exact_at_limit(
+        self,
+        auth_client,
+        eval_task,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        make_logs_entries(
+            eval_task,
+            observation_span,
+            custom_eval_config,
+            [{"status": EvalEntryStatus.COMPLETED}] * 3,
+        )
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["total_count"] == 3
+        assert data["counts_sampled"] is False
+
+    def test_get_logs_historical_total_matches_progress_over_limit(
+        self,
+        auth_client,
+        project,
+        observation_span,
+        custom_eval_config,
+        monkeypatch,
+    ):
+        monkeypatch.setattr(eval_task_views, "_EVAL_TASK_LOGS_COUNT_ROW_LIMIT", 3)
+        task = EvalTask.objects.create(
+            project=project,
+            name="Historical Logs Window Task",
+            filters={},
+            sampling_rate=1.0,
+            run_type=RunType.HISTORICAL,
+            status=EvalTaskStatus.COMPLETED,
+            spans_limit=100,
+        )
+        task.evals.add(custom_eval_config)
+        make_logs_entries(
+            task,
+            observation_span,
+            custom_eval_config,
+            [
+                ERRORED_ENTRY,
+                {"status": EvalEntryStatus.SKIPPED, "skipped_reason": "absent"},
+                {"status": EvalEntryStatus.COMPLETED},
+                WARNED_ENTRY,
+                {"status": EvalEntryStatus.COMPLETED},
+            ],
+        )
+
+        logs = get_result(
+            auth_client.get(
+                "/tracer/eval-task/get_eval_task_logs/",
+                {"eval_task_id": str(task.id)},
+            )
+        )
+        detail = auth_client.get(f"/tracer/eval-task/{task.id}/")
+        listed = auth_client.get("/tracer/eval-task/", {"limit": 100})
+
+        assert detail.status_code == status.HTTP_200_OK
+        assert listed.status_code == status.HTTP_200_OK
+        list_row = next(
+            row for row in listed.json()["results"] if row["id"] == str(task.id)
+        )
+        assert logs["counts_sampled"] is False
+        for progress in (get_result(detail)["progress"], list_row["progress"]):
+            assert logs["total_count"] == progress["dispatched"] == 5
+            assert (
+                logs["success_count"] + logs["errors_count"] == (progress["completed"])
+            )
+            assert logs["skipped_count"] == progress["skipped"]
+
+    def test_get_logs_caps_each_statement_and_other_views_do_not(
+        self, auth_client, eval_task, monkeypatch
+    ):
+        recorded = []
+        real_reads = eval_task_views.application_postgres_reads
+
+        def recording_reads(**kwargs):
+            recorded.append(kwargs)
+            return real_reads(**kwargs)
+
+        monkeypatch.setattr(
+            eval_task_views, "application_postgres_reads", recording_reads
+        )
+
+        logs = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert logs.status_code == status.HTTP_200_OK
+        assert recorded
+        assert all(callable(kwargs["statement_timeout_ms"]) for kwargs in recorded)
+
+        recorded.clear()
+        listed = auth_client.get("/tracer/eval-task/", {"limit": 10})
+
+        assert listed.status_code == status.HTTP_200_OK
+        assert recorded
+        assert all(kwargs["statement_timeout_ms"] is None for kwargs in recorded)
+
+    def test_get_logs_statement_cancel_returns_503(
+        self, auth_client, eval_task, monkeypatch
+    ):
+        real_aggregate = QuerySet.aggregate
+
+        def cancelled_aggregate(queryset, *args, **kwargs):
+            if queryset.model is EvalLogger:
+                raise OperationalError("canceling statement due to statement timeout")
+            return real_aggregate(queryset, *args, **kwargs)
+
+        monkeypatch.setattr(QuerySet, "aggregate", cancelled_aggregate)
+        recording_logger = _RecordingLogger()
+        monkeypatch.setattr(eval_task_views, "logger", recording_logger)
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_task_logs/",
+            {"eval_task_id": str(eval_task.id)},
+        )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["code"] == "eval_task_read_unavailable"
+        unavailable = [
+            kwargs
+            for _level, event, kwargs in recording_logger.events
+            if event == "eval_task.read_unavailable"
+        ]
+        assert unavailable == [
+            {"action": "get_eval_task_logs", "error_type": "OperationalError"}
+        ]
 
     def test_get_logs_rejects_other_workspace_task(
         self, auth_client, project, user, custom_eval_config
@@ -1157,6 +1686,78 @@ class TestEvalTaskUpdateAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not eval_task.evals.filter(id=other_config.id).exists()
 
+    def test_update_eval_task_rejects_other_project_filter_eval_metric(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """update_eval_task rejects a new EVAL_METRIC filter from another project."""
+        other_project = make_sibling_project(project)
+        other_config = make_custom_eval_config_for_project(
+            other_project, custom_eval_config, "Other Project Filter Config Update"
+        )
+
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(eval_task.id),
+                "edit_type": "edit_rerun",
+                "filters": {
+                    "project_id": str(project.id),
+                    "filters": [
+                        {
+                            "column_id": str(other_config.id),
+                            "filter_config": {
+                                "col_type": "EVAL_METRIC",
+                                "filter_type": "number",
+                                "filter_op": "greater_than",
+                                "filter_value": 0,
+                            },
+                        }
+                    ],
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert str(other_config.id) in response.content.decode()
+
+    def test_update_eval_task_allows_resending_unchanged_stored_filters(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """update_eval_task allows resending stored filters whose eval was deleted."""
+        deleted_config = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Deleted Filter Eval Config"
+        )
+        stored_filters = {
+            "project_id": str(project.id),
+            "filters": [
+                {
+                    "column_id": str(deleted_config.id),
+                    "filter_config": {
+                        "col_type": "EVAL_METRIC",
+                        "filter_type": "number",
+                        "filter_op": "greater_than",
+                        "filter_value": 0,
+                    },
+                }
+            ],
+        }
+        eval_task.filters = stored_filters
+        eval_task.save(update_fields=["filters"])
+        deleted_config.delete()
+
+        response = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(eval_task.id),
+                "edit_type": "edit_rerun",
+                "filters": stored_filters,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+
     @pytest.mark.parametrize("boundary", ["workspace", "organization"])
     def test_update_eval_task_answers_outside_evaluator_like_unknown_id(
         self, auth_client, user, project, eval_task, custom_eval_config, boundary
@@ -1462,6 +2063,77 @@ class TestEvalTaskUpdateAPI:
             custom_eval_config.pk
         ]
 
+    def test_generic_project_patch_rejects_stored_filter_from_old_project(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """Moving a task rejects stored EVAL_METRIC filters from the old project."""
+        sibling = make_sibling_project(project)
+        sibling_config = make_custom_eval_config_for_project(
+            sibling, custom_eval_config, "Sibling Move Eval Config"
+        )
+        eval_task.filters = {
+            "project_id": str(project.id),
+            "filters": [
+                {
+                    "column_id": str(custom_eval_config.id),
+                    "filter_config": {
+                        "col_type": "EVAL_METRIC",
+                        "filter_type": "number",
+                        "filter_op": "greater_than",
+                        "filter_value": 0,
+                    },
+                }
+            ],
+        }
+        eval_task.save(update_fields=["filters"])
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {
+                "project": str(sibling.pk),
+                "evals": [str(sibling_config.pk)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert str(custom_eval_config.id) in response.content.decode()
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.pk
+
+    def test_generic_patch_allows_resending_stored_deleted_eval_filter(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """Detail PATCH keeping the project allows resending a deleted eval filter."""
+        deleted_config = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Deleted Detail Patch Filter Config"
+        )
+        stored_filters = {
+            "project_id": str(project.id),
+            "filters": [
+                {
+                    "column_id": str(deleted_config.id),
+                    "filter_config": {
+                        "col_type": "EVAL_METRIC",
+                        "filter_type": "number",
+                        "filter_op": "greater_than",
+                        "filter_value": 0,
+                    },
+                }
+            ],
+        }
+        eval_task.filters = stored_filters
+        eval_task.save(update_fields=["filters"])
+        deleted_config.delete()
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {"filters": stored_filters},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+
     @pytest.mark.parametrize("retained", ["soft_deleted", "sibling_project"])
     def test_generic_rename_keeps_retained_evals(
         self, auth_client, project, eval_task, custom_eval_config, retained
@@ -1512,6 +2184,192 @@ class TestEvalTaskUpdateAPI:
         eval_task.refresh_from_db()
         assert eval_task.project_id == sibling.pk
         assert task_links_config(eval_task, moved)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestEvalTaskDetailPatchRecoveryEligibility:
+    """Generic PATCH preserves NULL activation; writable status is not acceptance."""
+
+    @pytest.fixture
+    def workflow_calls(self, monkeypatch):
+        calls = {"described": [], "started": []}
+
+        def describe(task_id):
+            calls["described"].append(task_id)
+            return workflow_client.WF_ABSENT
+
+        def start(task, **kwargs):
+            calls["started"].append((task.pk, kwargs))
+
+        monkeypatch.setattr(
+            workflow_client, "describe_eval_task_workflow_sync", describe
+        )
+        monkeypatch.setattr(workflow_client, "start_eval_task_workflow_sync", start)
+        monkeypatch.setattr(eval_task_views, "start_eval_task_workflow_sync", start)
+        return calls
+
+    def _add_stale_backlog(self, task, custom_eval_config, trace):
+        # PG-only, fixture-owned data: no CH seeding or global cleanup needed.
+        span = ObservationSpan.objects.create(
+            id=f"detail-patch-{uuid.uuid4().hex}",
+            project=task.project,
+            trace=trace,
+            name="synthetic PATCH backlog",
+            observation_type="llm",
+        )
+        entry = EvalLogger.objects.create(
+            observation_span=span,
+            trace=trace,
+            custom_eval_config=custom_eval_config,
+            eval_task_id=str(task.pk),
+            target_type=EvalTargetType.SPAN,
+            status=EvalEntryStatus.RUNNING,
+        )
+        EvalLogger.all_objects.filter(pk=entry.pk).update(
+            updated_at=task.created_at - timedelta(days=2)
+        )
+
+    def _snapshot(self, task):
+        return (
+            EvalTask.all_objects.using("default").filter(pk=task.pk).values().get(),
+            list(
+                EvalLogger.all_objects.using("default")
+                .filter(eval_task_id=str(task.pk))
+                .order_by("pk")
+                .values()
+            ),
+            list(
+                task.evals.using("default").order_by("pk").values_list("pk", flat=True)
+            ),
+        )
+
+    def _assert_unstamped_and_unrecovered(self, task, expected, workflow_calls):
+        assert self._snapshot(task) == expected
+        task.refresh_from_db()
+        assert task.start_time is None
+        # Check the exact row as well as the real capped backlog/idle selector;
+        # other tests' rows must not be deleted or hidden to make this pass.
+        assert not (
+            EvalTask.no_workspace_objects.using("default")
+            .filter(automatic_recovery_eligibility(), pk=task.pk)
+            .exists()
+        )
+        assert task.pk not in {
+            candidate.pk for candidate in find_stranded_tasks(limit=1000)
+        }
+        outcome = recover_task(task, stale_running_seconds=7200)
+        assert outcome["skipped"] and not outcome["restarted"], outcome
+        assert (outcome["requeued"], outcome["failed"]) == (0, 0)
+        assert workflow_calls == {"described": [], "started": []}
+        assert self._snapshot(task) == expected
+
+    @pytest.mark.parametrize("stored_last_run", ["before_creation", "at_creation"])
+    @pytest.mark.parametrize("incoming_start_time", ["past", "future"])
+    @pytest.mark.parametrize(
+        "requested_status",
+        [EvalTaskStatus.RUNNING, EvalTaskStatus.PAUSED, EvalTaskStatus.PENDING],
+    )
+    @pytest.mark.parametrize("incoming_last_run", ["past", "future"])
+    @pytest.mark.parametrize("with_backlog", [False, True], ids=["idle", "backlog"])
+    def test_detail_patch_cannot_activate_a_new_unstamped_continuous_task(
+        self,
+        auth_client,
+        eval_task,
+        custom_eval_config,
+        trace,
+        monkeypatch,
+        workflow_calls,
+        stored_last_run,
+        incoming_start_time,
+        requested_status,
+        incoming_last_run,
+        with_backlog,
+    ):
+        created = eval_task.created_at
+        initial_last_run = (
+            created - timedelta(seconds=1)
+            if stored_last_run == "before_creation"
+            else created
+        )
+        EvalTask.all_objects.filter(pk=eval_task.pk).update(last_run=initial_last_run)
+        if with_backlog:
+            self._add_stale_backlog(eval_task, custom_eval_config, trace)
+        expected = self._snapshot(eval_task)
+        assert (
+            expected[0]["run_type"],
+            expected[0]["status"],
+            expected[0]["start_time"],
+            expected[0]["continuous_cursor"],
+        ) == (RunType.CONTINUOUS, EvalTaskStatus.PENDING, None, None)
+        assert expected[0]["last_run"] <= created
+        now = created + timedelta(seconds=10)
+        monkeypatch.setattr(timezone, "now", lambda: now)
+        supplied_start = created + timedelta(
+            days=-1 if incoming_start_time == "past" else 1
+        )
+        supplied_last_run = created + timedelta(
+            days=-1 if incoming_last_run == "past" else 1
+        )
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {
+                "start_time": supplied_start.isoformat(),
+                "status": requested_status,
+                "last_run": supplied_last_run.isoformat(),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        # Pin the landed writable fields, not new API ownership rules: a past
+        # last_run persists; a future one is clamped to the locked stored value.
+        # Neither it nor a client-written RUNNING status proves activation.
+        expected[0].update(
+            status=requested_status,
+            last_run=(
+                supplied_last_run if incoming_last_run == "past" else initial_last_run
+            ),
+            updated_at=now,
+        )
+        self._assert_unstamped_and_unrecovered(eval_task, expected, workflow_calls)
+
+    @pytest.mark.parametrize("with_backlog", [False, True], ids=["idle", "backlog"])
+    def test_detail_metadata_patch_leaves_legacy_running_task_unstamped(
+        self,
+        auth_client,
+        eval_task,
+        custom_eval_config,
+        trace,
+        monkeypatch,
+        workflow_calls,
+        with_backlog,
+    ):
+        now = timezone.now()
+        old = now - timedelta(days=30)
+        EvalTask.all_objects.filter(pk=eval_task.pk).update(
+            status=EvalTaskStatus.RUNNING,
+            created_at=old,
+            last_run=old,
+            start_time=None,
+            continuous_cursor=None,
+        )
+        if with_backlog:
+            self._add_stale_backlog(eval_task, custom_eval_config, trace)
+        expected = self._snapshot(eval_task)
+        monkeypatch.setattr(timezone, "now", lambda: now)
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.pk}/",
+            {"name": "renamed unstamped legacy task"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        expected[0].update(name="renamed unstamped legacy task", updated_at=now)
+        self._assert_unstamped_and_unrecovered(eval_task, expected, workflow_calls)
 
 
 @pytest.mark.integration
@@ -1739,6 +2597,51 @@ class TestEvalTaskRowTypePersistence:
         task = EvalTask.objects.get(id=task_id)
         assert task.row_type == "spans"
 
+    def test_live_session_task_is_listed_for_the_duplicate_check(
+        self, auth_client, project, custom_eval_config
+    ):
+        """A session question's live task, created with the body the Ask page
+        sends, lists with the fields its duplicate check matches on: name,
+        run type, row type, evaluator names and the view's filters."""
+        name = "Instant eval (live) · Did the user get help?"
+        response = auth_client.post(
+            "/tracer/eval-task/",
+            {
+                "name": name,
+                "project": str(project.id),
+                "evals": [str(custom_eval_config.id)],
+                "filters": {},
+                "run_type": "continuous",
+                "row_type": "sessions",
+                "sampling_rate": 100,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        task_id = get_result(response)["id"]
+        task = EvalTask.objects.get(id=task_id)
+        assert (task.run_type, task.row_type) == ("continuous", "sessions")
+
+        response = auth_client.get(
+            "/tracer/eval-task/list_eval_tasks/",
+            {
+                "project_id": str(project.id),
+                "name": "Instant eval (live)",
+                "page_number": 0,
+                "page_size": 50,
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        table = get_result(response)["table"]
+        rows = [row for row in table if str(row["id"]) == str(task_id)]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["name"] == name
+        assert row["run_type"] == "continuous"
+        assert row["row_type"] == "sessions"
+        assert row["evals_applied"] == [custom_eval_config.name]
+        assert not (row["filters_applied"] or {}).get("filters")
+
     def test_get_eval_details_returns_row_type(
         self, auth_client, project, custom_eval_config
     ):
@@ -1765,6 +2668,44 @@ class TestEvalTaskRowTypePersistence:
         data = get_result(response)
         assert data["row_type"] == "traces"
 
+    def test_get_eval_details_returns_weekly_spend_limit(
+        self, auth_client, project, custom_eval_config
+    ):
+        """The task page hydrates the spend limit from get_eval_details."""
+        from decimal import Decimal
+
+        from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
+
+        def create_task(name: str, limit: Decimal | None) -> EvalTask:
+            task = EvalTask.objects.create(
+                project=project,
+                name=name,
+                filters={},
+                sampling_rate=100,
+                run_type=RunType.CONTINUOUS,
+                status=EvalTaskStatus.PENDING,
+                weekly_spend_limit_usd=limit,
+            )
+            task.evals.add(custom_eval_config)
+            return task
+
+        capped = create_task("Capped task", Decimal("5"))
+        uncapped = create_task("Uncapped task", None)
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(capped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["weekly_spend_limit_usd"] == "5"
+
+        response = auth_client.get(
+            "/tracer/eval-task/get_eval_details/", {"eval_id": str(uncapped.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert "weekly_spend_limit_usd" in result
+        assert result["weekly_spend_limit_usd"] is None
+
     def test_update_eval_task_rejects_row_type_change(self, auth_client, eval_task):
         """row_type is immutable after task creation.
 
@@ -1790,6 +2731,438 @@ class TestEvalTaskRowTypePersistence:
 
         eval_task.refresh_from_db()
         assert eval_task.row_type == original_row_type
+
+
+def _live_session_body(project, config, **extra):
+    """The body Keep answering posts for a session question."""
+    return {
+        "name": "Instant eval (live) · Did the user get help?",
+        "project": str(project.id),
+        "evals": [str(config.id)],
+        "filters": {},
+        "run_type": "continuous",
+        "row_type": "sessions",
+        "sampling_rate": 100,
+        **extra,
+    }
+
+
+def _live_session_tasks(project):
+    return EvalTask.objects.filter(
+        project=project, run_type="continuous", row_type="sessions"
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_is_reused_only_when_asked(
+    auth_client, project, custom_eval_config
+):
+    """A start that asks for reuse gets the matching live task back; the task
+    editor, which doesn't ask, still saves the task it was told to."""
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    first = auth_client.post("/tracer/eval-task/", body, format="json")
+    again = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert get_result(again)["id"] == get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 1
+
+    editor = auth_client.post(
+        "/tracer/eval-task/",
+        _live_session_body(project, custom_eval_config),
+        format="json",
+    )
+    assert editor.status_code == status.HTTP_200_OK
+    assert get_result(editor)["id"] != get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_is_not_handed_another_views_task(
+    auth_client, project, custom_eval_config
+):
+    """Reuse matches the view's filters too: once the saved task's view
+    filters differ from the start's, the start saves its own task."""
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    first = auth_client.post("/tracer/eval-task/", body, format="json")
+    again = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert get_result(again)["id"] == get_result(first)["id"]
+
+    saved = EvalTask.objects.get(id=get_result(first)["id"])
+    user_filter = {
+        "column_id": "user_id",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "alice@example.com",
+        },
+    }
+    EvalTask.objects.filter(id=saved.id).update(
+        filters={**(saved.filters or {}), "filters": [user_filter]}
+    )
+
+    other = auth_client.post("/tracer/eval-task/", body, format="json")
+    assert other.status_code == status.HTTP_200_OK
+    assert get_result(other)["id"] != get_result(first)["id"]
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_live_session_starts_save_and_start_one_task(
+    user, organization, workspace, project, custom_eval_config, monkeypatch
+):
+    """Two Keep answering starts at once, both past validation before either
+    saves, save one task, start its workflow once and return its id to both."""
+    if connection.vendor != "postgresql":
+        pytest.skip("Concurrent row-lock behavior requires PostgreSQL")
+    login = APIClient().post(
+        "/accounts/token/",
+        {"email": user.email, "password": "testpassword123", "remember_me": True},
+        format="json",
+    )
+    assert login.status_code == 200
+    token = login.data["access"]
+    body = _live_session_body(project, custom_eval_config, reuse_existing=True)
+    barrier = Barrier(2)
+    guard = Lock()
+    starts = []
+    check_evals = EvalTaskView._invalid_eval_ids_for_project
+
+    def both_validated(self, eval_ids, project_id):
+        # Runs before the create transaction: neither request saves until both
+        # have got this far.
+        barrier.wait(timeout=15)
+        return check_evals(self, eval_ids, project_id)
+
+    def start(task):
+        with guard:
+            starts.append(str(task.id))
+
+    monkeypatch.setattr(EvalTaskView, "_invalid_eval_ids_for_project", both_validated)
+    monkeypatch.setattr(eval_task_views, "start_eval_task_workflow_sync", start)
+
+    def request():
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.credentials(
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+                HTTP_X_ORGANIZATION_ID=str(organization.id),
+                HTTP_X_WORKSPACE_ID=str(workspace.id),
+            )
+            response = client.post("/tracer/eval-task/", body, format="json")
+            return response.status_code, get_result(response)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: request(), range(2)))
+    assert [code for code, _ in responses] == [200, 200], responses
+    task = _live_session_tasks(project).get()
+    assert {str(result["id"]) for _, result in responses} == {str(task.id)}
+    assert starts == [str(task.id)]
+
+
+def _session_reuse_post(client, project, config, **extra):
+    return client.post(
+        "/tracer/eval-task/",
+        _live_session_body(project, config, reuse_existing=True, **extra),
+        format="json",
+    )
+
+
+def _flag_filter(value):
+    """A span attribute map filter on one member, ``enabled``."""
+    return {
+        "filters": [
+            {
+                "column_id": "routing",
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": "map",
+                    "filter_op": "contains",
+                    "filter_value": {"enabled": value},
+                },
+            }
+        ]
+    }
+
+
+def _user_id_filter(values):
+    return {
+        "filters": [
+            {
+                "column_id": "user_id",
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "text",
+                    "filter_op": "in",
+                    "filter_value": values,
+                },
+            }
+        ]
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_hands_back_a_paused_task_with_its_status(
+    auth_client, project, custom_eval_config
+):
+    """A paused task over the same view, saved under another name, is handed
+    back with its status: not saved again, and not resumed."""
+    paused = EvalTask.objects.create(
+        project=project,
+        name="Weekly help check",
+        filters={"project_id": str(project.id)},
+        sampling_rate=100,
+        run_type="continuous",
+        row_type="sessions",
+        status=EvalTaskStatus.PAUSED,
+    )
+    paused.evals.add(custom_eval_config)
+
+    response = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert get_result(response) == {"id": str(paused.id), "matched_status": "paused"}
+    paused.refresh_from_db()
+    assert paused.status == EvalTaskStatus.PAUSED
+    assert _live_session_tasks(project).count() == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("live_status", ["running", "pending"])
+def test_live_session_start_prefers_an_answering_task_to_an_older_paused_one(
+    auth_client, project, custom_eval_config, live_status
+):
+    """An older paused task and a newer one still answering, over the same
+    view: a start gets the one answering back, and the paused one is left as
+    it is."""
+    paused = EvalTask.objects.create(
+        project=project,
+        name="Weekly help check",
+        filters={"project_id": str(project.id)},
+        sampling_rate=100,
+        run_type="continuous",
+        row_type="sessions",
+        status=EvalTaskStatus.PAUSED,
+    )
+    paused.evals.add(custom_eval_config)
+    live = EvalTask.objects.create(
+        project=project,
+        name="Instant eval (live) · Did the user get help?",
+        filters={"project_id": str(project.id)},
+        sampling_rate=100,
+        run_type="continuous",
+        row_type="sessions",
+        status=live_status,
+    )
+    live.evals.add(custom_eval_config)
+    # The paused task is the older one, whatever order their ids fall in.
+    EvalTask.objects.filter(id=paused.id).update(
+        created_at=live.created_at - timedelta(hours=1)
+    )
+
+    response = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert get_result(response) == {"id": str(live.id), "matched_status": live_status}
+    paused.refresh_from_db()
+    assert paused.status == EvalTaskStatus.PAUSED
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_gets_its_task_back_after_an_editor_save(
+    auth_client, project, custom_eval_config
+):
+    """The task editor saves its window and preset with a live task. A live
+    task doesn't read them, so a later start still gets that task back; a
+    real restriction saved beside them still keeps the tasks apart."""
+    first = _session_reuse_post(auth_client, project, custom_eval_config)
+    assert first.status_code == status.HTTP_200_OK
+    saved_id = get_result(first)["id"]
+    edited = {
+        "project_id": str(project.id),
+        "date_range": ["2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z"],
+        "date_preset": "7d",
+        "filters": [],
+    }
+    EvalTask.objects.filter(id=saved_id).update(filters=edited)
+
+    again = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert again.status_code == status.HTTP_200_OK
+    assert get_result(again)["id"] == saved_id
+    assert _live_session_tasks(project).count() == 1
+
+    one_session = {**edited, "session_id": [str(uuid.uuid4())]}
+    EvalTask.objects.filter(id=saved_id).update(filters=one_session)
+    other = _session_reuse_post(auth_client, project, custom_eval_config)
+    assert other.status_code == status.HTTP_200_OK
+    assert get_result(other)["id"] != saved_id
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_tells_true_from_one_in_a_filter(
+    auth_client, project, custom_eval_config
+):
+    """A map filter on ``true`` and one on ``1`` select different sessions, so
+    a start over one is never handed the other's task."""
+    flagged = _session_reuse_post(
+        auth_client, project, custom_eval_config, filters=_flag_filter(True)
+    )
+    again = _session_reuse_post(
+        auth_client, project, custom_eval_config, filters=_flag_filter(True)
+    )
+    assert (flagged.status_code, again.status_code) == (200, 200)
+    assert get_result(again)["id"] == get_result(flagged)["id"]
+
+    numbered = _session_reuse_post(
+        auth_client, project, custom_eval_config, filters=_flag_filter(1)
+    )
+
+    assert numbered.status_code == status.HTTP_200_OK
+    assert get_result(numbered)["id"] != get_result(flagged)["id"]
+    assert _live_session_tasks(project).count() == 2
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_refuses_a_user_filter_that_names_no_user(
+    auth_client, project, custom_eval_config
+):
+    """A User ID filter that must match a user but names none would answer
+    every session; it is refused rather than saved."""
+    named = _session_reuse_post(
+        auth_client,
+        project,
+        custom_eval_config,
+        filters=_user_id_filter(["alice@example.com"]),
+    )
+    assert named.status_code == status.HTTP_200_OK
+
+    nobody = _session_reuse_post(
+        auth_client, project, custom_eval_config, filters=_user_id_filter([""])
+    )
+
+    assert nobody.status_code == status.HTTP_400_BAD_REQUEST
+    assert _live_session_tasks(project).count() == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_task_edit_refuses_a_user_filter_that_names_no_user(auth_client, eval_task):
+    """The task editor can't save such a filter either; the task keeps the
+    filters it had."""
+
+    def edit(filters):
+        return auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(eval_task.id),
+                "filters": filters,
+                "edit_type": "fresh_run",
+            },
+            format="json",
+        )
+
+    named = edit(_user_id_filter(["alice@example.com"]))
+    assert named.status_code == status.HTTP_200_OK
+    eval_task.refresh_from_db()
+    saved = eval_task.filters
+
+    nobody = edit(_user_id_filter([""]))
+
+    assert nobody.status_code == status.HTTP_400_BAD_REQUEST
+    eval_task.refresh_from_db()
+    assert eval_task.filters == saved
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_start_is_refused_once_the_project_leaves_the_workspace(
+    auth_client, user, project, custom_eval_config, monkeypatch
+):
+    """The project moves to another workspace after the request was checked
+    and before the start locks it: the start is refused, and no existing
+    task id is handed back."""
+    first = _session_reuse_post(auth_client, project, custom_eval_config)
+    assert first.status_code == status.HTTP_200_OK
+    saved_id = str(get_result(first)["id"])
+    elsewhere = Workspace.objects.create(
+        name="Elsewhere",
+        organization=project.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    check_evals = EvalTaskView._invalid_eval_ids_for_project
+
+    def moved_after_checks(self, eval_ids, project_id):
+        invalid = check_evals(self, eval_ids, project_id)
+        Project._base_manager.filter(id=project.id).update(workspace=elsewhere)
+        return invalid
+
+    monkeypatch.setattr(
+        EvalTaskView, "_invalid_eval_ids_for_project", moved_after_checks
+    )
+
+    again = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert again.status_code == status.HTTP_400_BAD_REQUEST
+    assert saved_id not in again.content.decode()
+    assert _live_session_tasks(project).count() == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_live_session_reuse_reads_only_tasks_with_its_evaluators_and_sampling(
+    auth_client, project, custom_eval_config
+):
+    """Reuse narrows its candidates in the database: tasks with other
+    evaluators or another sampling rate are never read into the request."""
+    other_config = make_custom_eval_config_for_project(
+        project, custom_eval_config, "Other question"
+    )
+    unrelated = []
+    for evals, sampling_rate in (
+        ([other_config], 100),
+        ([custom_eval_config], 50),
+        ([custom_eval_config, other_config], 100),
+    ):
+        task = EvalTask.objects.create(
+            project=project,
+            name="Instant eval (live) · Other question",
+            filters={"project_id": str(project.id)},
+            sampling_rate=sampling_rate,
+            run_type="continuous",
+            row_type="sessions",
+            status=EvalTaskStatus.RUNNING,
+        )
+        task.evals.add(*evals)
+        unrelated.append(task)
+    first = _session_reuse_post(auth_client, project, custom_eval_config)
+    assert first.status_code == status.HTTP_200_OK
+
+    with CaptureQueriesContext(connections["default"]) as captured:
+        again = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert get_result(again)["id"] == get_result(first)["id"]
+    statements = "\n".join(query["sql"] for query in captured.captured_queries)
+    for task in unrelated:
+        assert str(task.id) not in statements
+        assert task.id.hex not in statements
 
 
 @pytest.mark.integration
@@ -1865,3 +3238,397 @@ class TestCompositeEvalAcrossRowTypes:
         task = EvalTask.objects.get(id=task_id)
         assert task.row_type == row_type
         assert task.evals.filter(id=composite_custom_eval_config.id).exists()
+
+
+def test_eval_metric_filter_ids_extracts_ordered_unique_ids():
+    """eval_metric_filter_ids handles camelCase, snake_case, duplicates, and junk."""
+    rows = [
+        "not-a-dict",
+        {"column_id": "ignored", "filter_config": "not-a-dict"},
+        {
+            "column_id": "eval-1",
+            "filter_config": {"col_type": "EVAL_METRIC"},
+        },
+        {
+            "columnId": "eval-2",
+            "filterConfig": {"colType": "eval_metric"},
+        },
+        {
+            "column_id": "eval-1",
+            "filter_config": {"col_type": "EVAL_METRIC"},
+        },
+        {
+            "column_id": "tag-1",
+            "filter_config": {"col_type": "TAG"},
+        },
+    ]
+
+    assert eval_metric_filter_ids(rows) == ("eval-1", "eval-2")
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestUpdateEvalTaskConfigUpdates:
+    """Tests for eval_config_updates handled atomically in update_eval_task."""
+
+    def _make_task(self, project, config, *, task_status=EvalTaskStatus.PAUSED):
+        task = EvalTask.objects.create(
+            project=project,
+            name=f"Task {uuid.uuid4().hex[:6]}",
+            run_type=RunType.CONTINUOUS,
+            sampling_rate=100,
+            status=task_status,
+            continuous_cursor=timezone.now() - timedelta(hours=1),
+            start_time=timezone.now() - timedelta(days=1),
+            filters={"filters": []},
+        )
+        task.evals.add(config)
+        return task
+
+    def test_running_task_rejects_eval_config_updates(
+        self, auth_client, project, custom_eval_config
+    ):
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task = self._make_task(
+            project, custom_eval_config, task_status=EvalTaskStatus.RUNNING
+        )
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "pause it first" in str(get_result(resp))
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+
+    def test_paused_continuous_task_updates_config_and_resets_cursor(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.mapping == {"input": "output.value"}
+        assert task.continuous_cursor is None
+        assert task.start_time == task.last_run
+
+    def test_shared_config_refused_with_no_partial_write(
+        self, auth_client, project, custom_eval_config
+    ):
+        original_mapping = dict(custom_eval_config.mapping or {})
+        task_a = self._make_task(project, custom_eval_config)
+        self._make_task(project, custom_eval_config)
+        original_name = task_a.name
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task_a.id),
+                "name": "Should Roll Back",
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "mapping": {"input": "output.value"},
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "different name" in str(get_result(resp))
+        custom_eval_config.refresh_from_db()
+        task_a.refresh_from_db()
+        assert custom_eval_config.mapping == original_mapping
+        assert task_a.name == original_name
+
+    def test_unchanged_resend_on_shared_config_is_allowed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task_a = self._make_task(project, custom_eval_config)
+        self._make_task(project, custom_eval_config)
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task_a.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": custom_eval_config.name,
+                        "mapping": custom_eval_config.mapping or {},
+                        "config": custom_eval_config.config or {},
+                        "model": custom_eval_config.model,
+                        "error_localizer": custom_eval_config.error_localizer,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+
+    def test_eval_edit_plus_filters_change_requires_fresh_run(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        new_filters = {
+            "filters": [
+                {
+                    "column_id": "model",
+                    "filter_config": {
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": "gpt-4o",
+                    },
+                }
+            ]
+        }
+        payload = {
+            "eval_task_id": str(task.id),
+            "evals": [str(custom_eval_config.id)],
+            "filters": new_filters,
+            "eval_config_updates": [
+                {
+                    "id": str(custom_eval_config.id),
+                    "mapping": {"input": "output.value"},
+                }
+            ],
+            "edit_type": "edit_rerun",
+        }
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/", payload, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        payload["edit_type"] = "fresh_run"
+        resp_fresh = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/", payload, format="json"
+        )
+        assert resp_fresh.status_code == status.HTTP_200_OK
+
+    def test_rename_only_persists_name_without_evals_changed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        task = self._make_task(project, custom_eval_config)
+        original_cursor = task.continuous_cursor
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": "Renamed Eval Only",
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.name == "Renamed Eval Only"
+        assert task.continuous_cursor == original_cursor
+
+    def test_update_id_not_in_evals_and_duplicate_name_refused(
+        self, auth_client, project, custom_eval_config
+    ):
+        other = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Existing Sibling Eval"
+        )
+        task = self._make_task(project, custom_eval_config)
+
+        resp_missing = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {"id": str(other.id), "name": "New Name"},
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp_missing.status_code == status.HTTP_400_BAD_REQUEST
+
+        resp_dup = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "name": "Task Should Not Change",
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "name": other.name,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp_dup.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already exists in this project" in str(get_result(resp_dup))
+        task.refresh_from_db()
+        assert task.name != "Task Should Not Change"
+
+    def test_eval_template_change_counts_as_evals_changed(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        from model_hub.models.evals_metric import EvalTemplate
+
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        alt_template = EvalTemplate.objects.create(
+            name=f"alt_template_{uuid.uuid4().hex[:6]}",
+            organization=project.organization,
+            workspace=project.workspace,
+            config={},
+        )
+        task = self._make_task(project, custom_eval_config)
+
+        resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "eval_template": str(alt_template.id),
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.eval_template_id == alt_template.id
+        assert task.continuous_cursor is None
+
+    def test_pinned_version_set_and_clear_persist_and_trigger_change_detection(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        from model_hub.models.evals_metric import EvalTemplateVersion
+        from tracer.services.eval_tasks.config_hash import resolved_config_hash
+
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        v1 = EvalTemplateVersion.objects.create(
+            eval_template=custom_eval_config.eval_template,
+            version_number=1,
+            organization=project.organization,
+            workspace=project.workspace,
+            criteria="Version 1 criteria",
+            model="gpt-4o",
+        )
+        EvalTemplateVersion.objects.create(
+            eval_template=custom_eval_config.eval_template,
+            version_number=2,
+            is_default=True,
+            organization=project.organization,
+            workspace=project.workspace,
+            criteria="Version 2 default criteria",
+            model="gpt-4.1",
+        )
+        task = self._make_task(project, custom_eval_config)
+        initial_hash = resolved_config_hash(custom_eval_config)
+
+        pin_resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "pinned_version": str(v1.id),
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert pin_resp.status_code == status.HTTP_200_OK, pin_resp.content
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.pinned_version_id == v1.id
+        pinned_hash = resolved_config_hash(custom_eval_config)
+        assert pinned_hash != initial_hash
+        assert task.continuous_cursor is None
+
+        # Restore cursor and clear the pin back to default via version-only edit.
+        EvalTask.objects.filter(id=task.id).update(
+            status=EvalTaskStatus.PAUSED,
+            continuous_cursor=timezone.now() - timedelta(minutes=30),
+        )
+        clear_resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "pinned_version": None,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.pinned_version_id is None
+        assert resolved_config_hash(custom_eval_config) == initial_hash
+        assert resolved_config_hash(custom_eval_config) != pinned_hash
+        assert task.continuous_cursor is None

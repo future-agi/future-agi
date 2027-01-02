@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "paperform"
-version: "1.0.0"
+version: "1.0.1"
 name: "Paperform"
 description: "Document-style custom forms, conditional logic, bookings, and submissions API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://paperform.co/help"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://paperform.co/help"

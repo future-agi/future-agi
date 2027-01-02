@@ -1,13 +1,13 @@
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 // POST /model-hub/datasets/{dataset_id}/trace-runs/: score traces already
 // sent to an Observe project as an external run. `preview: true` reads and
 // matches only; nothing is created. The envelope's `result` is returned.
 // The route is not in the generated Swagger surface yet, so the path is
-// built here through uncontractedApiPath().
+// built here through apiPath().
 export const traceRunsUrl = (datasetId) =>
-  uncontractedApiPath("/model-hub/datasets/{dataset_id}/trace-runs/", {
+  apiPath("/model-hub/datasets/{dataset_id}/trace-runs/", {
     dataset_id: datasetId,
   });
 

@@ -49,6 +49,7 @@ import {
   scopedVerdict,
   shipLineOf,
   verdictsAsText,
+  withUnscoredCandidate,
 } from "./verdictScope";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import useShortcuts from "src/sections/common/ux/useShortcuts";
@@ -114,6 +115,7 @@ import { pageCandidateId, whoText } from "./pageShip";
 import { LegendHelp } from "./MatrixLegend";
 import { explainCoverage, whoFailsText } from "./explainCoverage";
 import { canRerunHere } from "src/sections/common/Runs/runKind";
+import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { mergeLedgers } from "src/sections/common/Runs/runLedger";
 import { canIterate } from "../iterate/iterateModel";
 import useMatrixRunActions from "src/sections/common/MatrixRuns/MatrixRunMenu";
@@ -166,7 +168,7 @@ const baseLabelOf = (model, runsById) =>
 function Notice({
   children,
   tone = "info",
-  icon = "mdi:information-outline",
+  icon = "solar:info-circle-linear",
   action,
 }) {
   return (
@@ -186,7 +188,7 @@ function Notice({
     >
       <Iconify
         icon={icon}
-        width={18}
+        width={16}
         sx={{ color: `${tone}.main`, flexShrink: 0 }}
       />
       <Typography typography="s2" sx={{ flex: 1 }}>
@@ -663,13 +665,13 @@ const MatrixView = ({
   const noteDraftHref = (row, runId) => {
     const cell = row.cells?.[runId];
     const failIdx = (cell?.trials ?? []).findIndex(
-      (t) => t === 0 || t === "error",
+      (t) => t === 0 || t === false || t === "error",
     );
     const trial = failIdx >= 0 ? failIdx + 1 : 1;
     const label =
       runsById[runId]?.label ?? model?.columnsById[runId]?.label ?? "";
     const draft = `${label} · trial ${trial}: `;
-    return `${DEVELOP}/${datasetId}?tab=data&row=${row.row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
+    return `${DEVELOP}/${datasetId}?tab=data&row=${row.legacy_row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
   };
   const setRowsPill = (ids, label) =>
     patch({
@@ -720,13 +722,13 @@ const MatrixView = ({
     return [
       {
         label: "Make baseline",
-        icon: "mdi:flag-outline",
+        icon: "solar:flag-linear",
         onClick: () => setBaseline(runId),
         disabled: runId === baselineId,
       },
       {
         label: "Sort by this run, worst first",
-        icon: "mdi:sort-ascending",
+        icon: "solar:sort-vertical-linear",
         onClick: () => patch({ sort: `run:${runId}` }),
       },
       // dataset integration FE-0: Test a fix only for a prompt or agent run.
@@ -736,7 +738,7 @@ const MatrixView = ({
               label: readOnly
                 ? `${VOCAB.TEST_A_FIX} on this run… (Editors can start runs)`
                 : `${VOCAB.TEST_A_FIX} on this run…`,
-              icon: "mdi:source-branch",
+              icon: "solar:git-branch-linear",
               disabled: readOnly,
               onClick: () =>
                 navigate(
@@ -758,7 +760,7 @@ const MatrixView = ({
               label: readOnly
                 ? `${VOCAB.RERUN_WITH_CHANGES} (Editors can start runs)`
                 : VOCAB.RERUN_WITH_CHANGES,
-              icon: "mdi:restart",
+              icon: "solar:restart-linear",
               disabled: readOnly,
               onClick: () => openRerunWithChanges({ runId }),
             },
@@ -767,7 +769,7 @@ const MatrixView = ({
       ...runActions.columnItems(runId),
       {
         label: "Same config on other datasets",
-        icon: "mdi:database-search-outline",
+        icon: "solar:database-linear",
         onClick: () =>
           navigate(
             byDatasetHref({
@@ -781,14 +783,14 @@ const MatrixView = ({
       },
       {
         label: "Open run details",
-        icon: "mdi:open-in-new",
+        icon: "solar:square-top-down-linear",
         disabled: !run?.experiment_id,
         onClick: () =>
           navigate(`${DEVELOP}/experiment/${run.experiment_id}/data`),
       },
       {
         label: "Hide",
-        icon: "mdi:eye-off-outline",
+        icon: "solar:eye-closed-linear",
         divider: true,
         disabled: (model?.runIds.length ?? 0) <= 2,
         onClick: () => setHidden((h) => [...h, runId]),
@@ -815,7 +817,7 @@ const MatrixView = ({
     { worse, worseRows, firstWorseId, unit, runLabel, summary },
   ) => ({
     label: "Why",
-    icon: "mdi:chevron-down",
+    icon: "solar:alt-arrow-down-linear",
     tooltip: `Why ${runLabel} moved: open the worst ${unit}, or explain the pattern`,
     onClick: (e) => {
       const r = e?.currentTarget?.getBoundingClientRect?.();
@@ -977,7 +979,16 @@ const MatrixView = ({
     // IT-R3 G6 P1 (S6): the ship / don't-ship line is part of the verdict
     // (pinned under the lead line, never behind `+N more`).
     const ship = shipLineOf(
-      pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+      withUnscoredCandidate(
+        pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+        {
+          matrix: hasPagePair ? matrix : null,
+          baselineId: model.baselineId,
+          candId: leadCandidate,
+          noun: verdictNoun,
+          ended: getRunStatus(runsById[leadCandidate]).terminal,
+        },
+      ),
       {
         candId: leadCandidate,
         strictCandidate: mode === "compare",
@@ -1065,6 +1076,7 @@ const MatrixView = ({
     leadCandidate,
     mode,
     pageCompare,
+    hasPagePair,
     scopedInputs,
   ]);
   const foldItems = useMemo(() => {
@@ -1133,7 +1145,7 @@ const MatrixView = ({
             label: `Open side by side for ${paletteRow.label}`,
             keywords: ["compare", "lanes", "task", "trajectory"],
             shortcut: "open",
-            icon: "mdi:compare-horizontal",
+            icon: "solar:transfer-horizontal-linear",
             run: () =>
               navigate(sideBySideHref(paletteRow, { runIds: model.runIds })),
           },
@@ -1147,14 +1159,14 @@ const MatrixView = ({
                   id: `matrix.baseline.${id}`,
                   label: `Make ${label} baseline`,
                   keywords: ["baseline", "compare against", label],
-                  icon: "mdi:flag-outline",
+                  icon: "solar:flag-linear",
                   run: () => setBaseline(id),
                 },
                 {
                   id: `matrix.pair.${id}`,
                   label: `Compare ${label} vs ${baseLabel0}`,
                   keywords: ["side by side", "pair", label],
-                  icon: "mdi:compare-horizontal",
+                  icon: "solar:transfer-horizontal-linear",
                   run: () =>
                     navigate(
                       sideBySideHref(firstWorse(id), {
@@ -1168,7 +1180,7 @@ const MatrixView = ({
             id: "matrix.regressions",
             label: "Show regressions only",
             keywords: ["worse", "regressed", "got worse"],
-            icon: "mdi:trending-down",
+            icon: "solar:graph-down-linear",
             run: () => {
               const ids = [
                 ...new Set(model.columns.flatMap((c) => c.worseRows ?? [])),
@@ -1181,14 +1193,14 @@ const MatrixView = ({
             label: moreMetrics ? "Fewer metrics" : "More metrics",
             keywords: ["pass^3", "reliable", "time per task", "p50"],
             shortcut: "moreMetrics",
-            icon: "mdi:table-row-plus-after",
+            icon: "solar:add-square-linear",
             run: toggleMore,
           },
           {
             id: "matrix.chart",
             label: paretoOpen ? "Hide chart" : "Show chart",
             keywords: ["frontier", "pareto", "cost vs success"],
-            icon: "mdi:chart-scatter-plot",
+            icon: "solar:graph-linear",
             run: () => setParetoOpen(!paretoOpen),
           },
         ].filter(Boolean)
@@ -1314,7 +1326,7 @@ const MatrixView = ({
       <Box sx={{ py: 1 }}>
         <Notice
           tone="error"
-          icon="mdi:alert-circle-outline"
+          icon="solar:danger-circle-linear"
           action={
             <Button
               size="small"
@@ -1337,8 +1349,8 @@ const MatrixView = ({
       // on a phone.
       <Stack alignItems="center" spacing={1.25} sx={{ py: 8, px: 2 }}>
         <Iconify
-          icon="mdi:table-large"
-          width={28}
+          icon="solar:table-linear"
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         {emptyLine ? (
@@ -1476,7 +1488,11 @@ const MatrixView = ({
   );
   const groupOptions = [
     ...(voice ? [{ value: "persona", label: "Persona" }] : []),
-    ...GROUP_OPTIONS.filter((o) => o.value !== "none"),
+    // Category, Difficulty, Split and Source are example metadata too: each is
+    // offered only when an example has it, else every row reads "No split".
+    ...GROUP_OPTIONS.filter(
+      (o) => o.value === "failed_eval" || candidateKeys.includes(o.value),
+    ),
     ...metaKeys.map((k) => ({ value: `meta:${k}`, label: k })),
     { value: "none", label: "None" },
   ];
@@ -1552,7 +1568,7 @@ const MatrixView = ({
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+        startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
         onClick={() =>
           navigate(
             `${taskCompareHref({
@@ -1598,6 +1614,14 @@ const MatrixView = ({
       onPick={addRuns}
     />
   );
+  // A matrix row's id is its example's; the dataset opens by its own row id.
+  // An example that was uploaded has none, and then no link is offered.
+  const datasetRowIds = (items) => {
+    const own = new Map(model.allRows.map((r) => [r.row_id, r.legacy_row_id]));
+    return items.map((item) => own.get(item.id)).filter(Boolean);
+  };
+  const nobodyRowIds = datasetRowIds(model.nobody);
+  const everyoneRowIds = datasetRowIds(model.everyone);
   // IT-R4 G6 P3: `Row checks` opens from the View menu; the popover
   // anchors to this spot in the toolbar.
   const rowChecks = (
@@ -1633,25 +1657,26 @@ const MatrixView = ({
             <BottomLine
               label={`${model.nobody.length} ${model.nobody.length === 1 ? "row" : "rows"} no run passes every time`}
               action={
-                <CalloutAction
-                  tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
-                  onClick={() =>
-                    navigate(
-                      `${datasetGridHref(
-                        datasetId,
-                        [
-                          rowIdsFilter(
-                            model.nobody.map((r) => r.id),
-                            { label: "No run passes every time" },
-                          ),
-                        ],
-                        { row: model.nobody[0].id },
-                      )}&rowTab=row`,
-                    )
-                  }
-                >
-                  Review these rows →
-                </CalloutAction>
+                nobodyRowIds.length > 0 && (
+                  <CalloutAction
+                    tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
+                    onClick={() =>
+                      navigate(
+                        `${datasetGridHref(
+                          datasetId,
+                          [
+                            rowIdsFilter(nobodyRowIds, {
+                              label: "No run passes every time",
+                            }),
+                          ],
+                          { row: nobodyRowIds[0] },
+                        )}&rowTab=row`,
+                      )
+                    }
+                  >
+                    Review these rows →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.nobody)}
@@ -1661,20 +1686,21 @@ const MatrixView = ({
             <BottomLine
               label={`${model.everyone.length} ${model.everyone.length === 1 ? "row" : "rows"} every run passes every time`}
               action={
-                <CalloutAction
-                  onClick={() =>
-                    navigate(
-                      datasetGridHref(datasetId, [
-                        rowIdsFilter(
-                          model.everyone.map((r) => r.id),
-                          { label: "Every run passes" },
-                        ),
-                      ]),
-                    )
-                  }
-                >
-                  Consider harder variants →
-                </CalloutAction>
+                everyoneRowIds.length > 0 && (
+                  <CalloutAction
+                    onClick={() =>
+                      navigate(
+                        datasetGridHref(datasetId, [
+                          rowIdsFilter(everyoneRowIds, {
+                            label: "Every run passes",
+                          }),
+                        ]),
+                      )
+                    }
+                  >
+                    Consider harder variants →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.everyone)}
@@ -1695,13 +1721,13 @@ const MatrixView = ({
             size="small"
             variant="outlined"
             data-testid="matrix-versions-chip"
-            icon={<Iconify icon="mdi:source-branch" width={14} />}
+            icon={<Iconify icon="solar:git-branch-linear" width={13} />}
             label={
               <span>
                 Different dataset versions{" "}
                 <Iconify
-                  icon="mdi:information-outline"
-                  width={13}
+                  icon="solar:info-circle-linear"
+                  width={12}
                   sx={{ verticalAlign: "-2px" }}
                 />
               </span>
@@ -1879,7 +1905,7 @@ const MatrixView = ({
           color="inherit"
           data-testid="cost-vs-quality"
           onClick={() => setParetoOpen(true)}
-          startIcon={<Iconify icon="mdi:chart-scatter-plot" width={16} />}
+          startIcon={<Iconify icon="solar:graph-linear" width={14} />}
           sx={{
             typography: "s2",
             whiteSpace: "nowrap",
@@ -1917,10 +1943,13 @@ const MatrixView = ({
 
   // IT-R4 G6 P6: `Why` is a visible outlined split button — the main part
   // opens the worst task (call) side by side, the caret opens the menu
-  // (Show the N that got worse · Explain).
+  // (Show the N that got worse · Explain). Beside the page candidate's own
+  // line it never opens another run's rows.
   const leadItem =
     verdictItems.find((i) => i.key === leadCandidate) ??
-    (mode === "compare" ? null : verdictItems[0]) ??
+    (mode === "compare" || (nextStepItem && leadCandidate)
+      ? null
+      : verdictItems[0]) ??
     null;
   const leadWhy = leadItem?.actions?.find((a) => a.label === "Why") ?? null;
   const whyUnit = voice ? "call" : verdictNoun;
@@ -1939,7 +1968,7 @@ const MatrixView = ({
         aria-label={`Why: open the worst ${whyUnit}, show the ones that got worse, or explain`}
         data-testid="matrix-why"
         onClick={(e) => leadWhy.onClick(e)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{
           typography: "s2",
           whiteSpace: "nowrap",
@@ -1993,7 +2022,7 @@ const MatrixView = ({
                 ? [
                     {
                       label: "Copy as text",
-                      icon: "mdi:content-copy",
+                      icon: "solar:copy-linear",
                       onClick: () => copyRef.current?.(),
                     },
                   ]
@@ -2077,7 +2106,7 @@ const MatrixView = ({
           {
             id: "row-checks",
             label: "Row checks…",
-            icon: "mdi:table-check",
+            icon: "solar:checklist-minimalistic-linear",
             onClick: () => setChecksAnchor(checksSpotRef.current),
           },
         ]}
@@ -2147,7 +2176,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:compare-horizontal" width={18} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary="Side by side with baseline"
@@ -2173,7 +2202,7 @@ const MatrixView = ({
                     }}
                   >
                     <ListItemIcon>
-                      <Iconify icon="mdi:history" width={18} />
+                      <Iconify icon="solar:history-linear" width={16} />
                     </ListItemIcon>
                     <ListItemText
                       primary={`Side by side with ${runsById[other]?.label ?? ""}`}
@@ -2195,8 +2224,8 @@ const MatrixView = ({
               >
                 <ListItemIcon>
                   <Iconify
-                    icon="mdi:selection-ellipse-arrow-inside"
-                    width={18}
+                    icon="solar:cursor-linear"
+                    width={16}
                   />
                 </ListItemIcon>
                 <ListItemText
@@ -2245,7 +2274,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:compare-horizontal" width={18} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Open the worst ${whyMenu.unit}${
@@ -2273,7 +2302,7 @@ const MatrixView = ({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon="mdi:filter-variant" width={18} />
+                    <Iconify icon="solar:filter-linear" width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={`Show the ${fmtCount(whyMenu.worse, whyMenu.unit)} that got worse`}
@@ -2290,7 +2319,7 @@ const MatrixView = ({
                 }}
               >
                 <ListItemIcon>
-                  <Iconify icon="mdi:lightbulb-on-outline" width={18} />
+                  <Iconify icon="solar:lightbulb-linear" width={16} />
                 </ListItemIcon>
                 <ListItemText
                   primary="Explain"
@@ -2405,7 +2434,7 @@ const MatrixView = ({
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
                 sx={{ alignSelf: "flex-start" }}
                 onClick={() => {
                   const row = firstWorse(why.runId);
@@ -2505,7 +2534,13 @@ const MatrixView = ({
         onAddNote={() =>
           hover && navigate(noteDraftHref(hover.row, hover.runId))
         }
-        addNoteDisabledReason={readOnly ? "Editors can add notes" : null}
+        addNoteDisabledReason={
+          readOnly
+            ? "Editors can add notes"
+            : hover && !hover.row.legacy_row_id
+              ? "This example was uploaded, so it has no dataset row to note"
+              : null
+        }
         onEnter={() => clearTimeout(leaveTimer.current)}
         onLeave={onLeaveCell}
         call={

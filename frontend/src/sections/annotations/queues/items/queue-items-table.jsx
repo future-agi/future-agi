@@ -10,11 +10,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
   IconButton,
   List,
   ListItemButton,
@@ -27,11 +22,11 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { getInitials } from "../annotation-queue-table";
-import { isQueueAnnotatorRole } from "../constants";
+import { isQueueAnnotatorRole, shortId } from "../constants";
 import SourceBadge from "./source-badge";
 import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
@@ -74,18 +69,33 @@ function getPreviewText(preview) {
 
   switch (preview.type) {
     case "dataset_row":
-      return `${preview.dataset_name || "Dataset"} - Row ${preview.row_order ?? ""}`;
+      // `row_order` counts from 0, the dataset's table from 1.
+      return `${preview.dataset_name || "Dataset"} - Row ${
+        preview.row_order == null ? "" : preview.row_order + 1
+      }`;
     case "trace":
       return preview.name || preview.input_preview || "Trace";
+    case "trace_session":
+      return preview.name || preview.session_id || "Session";
     case "observation_span":
       return `${preview.name || "Span"} (${preview.observation_type || ""})`;
     case "prototype_run":
       return `${preview.name || "Run"} - ${preview.model || ""}`;
     case "call_execution":
       return `${preview.simulation_call_type || "Call"} - ${preview.status || ""}`;
+    case "pairwise":
+      return `A: ${getPairSideText(preview.source_a)} · B: ${getPairSideText(preview.source_b)}`;
     default:
       return preview.type || "—";
   }
+}
+
+// Two sessions are told apart by their names, not by the word for the type.
+function getPairSideText(preview) {
+  if (preview?.type === "trace_session" && !preview.deleted) {
+    return preview.name || `Session ${shortId(preview.session_id)}`;
+  }
+  return getPreviewText(preview);
 }
 
 // ---------------------------------------------------------------------------
@@ -108,7 +118,9 @@ function PreviewCellRenderer({ data }) {
   if (!data) return null;
   const preview = data.source_preview;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
+    >
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
@@ -136,7 +148,7 @@ function StatusCellRenderer({ data }) {
           <Tooltip title={`Reserved by ${data.reserved_by_name || "someone"}`}>
             <Iconify
               icon="solar:lock-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main" }}
             />
           </Tooltip>
@@ -182,10 +194,12 @@ function AssignedCellRenderer({ data, context }) {
   const handleClick = (e) => {
     if (!canAssign) return;
     e.stopPropagation();
+    // Someone who left the queue is not in the list and the API refuses them,
+    // so they are not carried along as a hidden choice.
     const selectedIds =
       isAutoAssign && assignedUsers.length === 0
         ? annotatorIds
-        : assignedUsers.map((u) => String(u.id));
+        : annotatorIds.filter((uid) => assignedUserIds.has(uid));
     setLocalSelected(new Set(selectedIds));
     setAnchorEl(e.currentTarget);
     setSearch("");
@@ -269,7 +283,7 @@ function AssignedCellRenderer({ data, context }) {
               "& .MuiAvatar-root": {
                 width: 28,
                 height: 28,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               },
             }}
@@ -446,7 +460,7 @@ function CommentsCellRenderer({ data }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:chat-round-dots-bold" width={14} />}
+            icon={<Iconify icon="solar:chat-round-dots-bold" width={13} />}
             label={comments}
           />
         )}
@@ -455,7 +469,7 @@ function CommentsCellRenderer({ data }) {
             size="small"
             color="warning"
             variant="outlined"
-            icon={<Iconify icon="solar:flag-bold" width={14} />}
+            icon={<Iconify icon="solar:flag-bold" width={13} />}
             label={openFeedback}
           />
         )}
@@ -485,7 +499,7 @@ AddedCellRenderer.propTypes = {
 };
 
 function ActionsCellRenderer({ data, context }) {
-  if (!data || !context?.onRemoveConfirm) return null;
+  if (!data || !context?.onRemove) return null;
   return (
     <Box
       sx={{
@@ -501,13 +515,13 @@ function ActionsCellRenderer({ data, context }) {
           size="small"
           onClick={(e) => {
             e.stopPropagation();
-            context?.onRemoveConfirm(data);
+            context.onRemove(data);
           }}
           sx={{
             "&:hover": { color: "error.main" },
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Tooltip>
     </Box>
@@ -544,8 +558,6 @@ export default function QueueItemsTable({
   onAddedSortChange,
 }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
-
-  const [removeTarget, setRemoveTarget] = useState(null);
 
   const annotatorsRef = useRef(annotators);
   annotatorsRef.current = annotators;
@@ -661,13 +673,13 @@ export default function QueueItemsTable({
 
   const gridContext = useMemo(
     () => ({
-      onRemoveConfirm: canManageItems ? (item) => setRemoveTarget(item) : null,
+      onRemove: canManageItems ? (item) => onRemove?.(item) : null,
       annotatorsRef,
       onAssign,
       autoAssign,
       gridRef,
     }),
-    [onAssign, autoAssign, gridRef, canManageItems],
+    [onAssign, autoAssign, gridRef, canManageItems, onRemove],
   );
 
   const onCellClicked = useCallback(
@@ -735,13 +747,6 @@ export default function QueueItemsTable({
     [],
   );
 
-  const handleConfirmRemove = () => {
-    if (removeTarget && onRemove) {
-      onRemove(removeTarget);
-      setRemoveTarget(null);
-    }
-  };
-
   return (
     <>
       <Box
@@ -798,7 +803,7 @@ export default function QueueItemsTable({
             alignItems: "center",
             py: 1.5,
             px: 2,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             flexShrink: 0,
           }}
@@ -813,33 +818,6 @@ export default function QueueItemsTable({
           )}
         </Box>
       </Box>
-
-      {/* Remove confirmation dialog */}
-      <Dialog
-        open={Boolean(removeTarget)}
-        onClose={() => setRemoveTarget(null)}
-        maxWidth={false}
-        PaperProps={{ sx: { maxWidth: 560 } }}
-        fullWidth
-      >
-        <DialogTitle>Remove Item</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to remove this item from the queue? This
-            action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRemoveTarget(null)}>Cancel</Button>
-          <Button
-            onClick={handleConfirmRemove}
-            color="error"
-            variant="contained"
-          >
-            Remove
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   );
 }
@@ -854,6 +832,7 @@ QueueItemsTable.propTypes = {
   selectedIds: PropTypes.object.isRequired,
   onSelectToggle: PropTypes.func,
   onSelectAll: PropTypes.func,
+  // The row's Remove item was pressed; the opener asks before it removes.
   onRemove: PropTypes.func,
   onItemClick: PropTypes.func,
   annotators: PropTypes.array,

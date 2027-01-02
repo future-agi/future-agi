@@ -13,7 +13,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import TextDiff from "src/sections/common/ValueViewer/TextDiff";
-import { kindDiffLabel } from "./configDiff";
+import { kindDiffLabel, namedModelOf, resolvedConfigOf } from "./configDiff";
 import { captureLabel, provenanceOf } from "./provenanceModel";
 
 const names = (list) => (list ?? []).map((x) => x.name ?? x.id).join(", ");
@@ -109,7 +109,7 @@ function Section({ title, children, right }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          sx={{ flex: 1, textTransform: "uppercase", letterSpacing: 0.4 }}
+          sx={{ flex: 1, letterSpacing: 0.4 }}
         >
           {title}
         </Typography>
@@ -147,7 +147,7 @@ function CopyButton({ text, what }) {
         }}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="basil:copy-outline" width={14} />
+        <Iconify icon="solar:copy-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   );
@@ -233,17 +233,26 @@ const msgText = (messages, role) =>
     .join("\n\n");
 
 function PromptDiff({ a, b }) {
+  const sameName = (a?.name ?? null) === (b?.name ?? null);
+  const sideLabel = (p) =>
+    p
+      ? sameName
+        ? p.version ?? "—"
+        : [p.name, p.version].filter(Boolean).join(" ") || "—"
+      : "—";
   const roles = [
     ...new Set(
       [...(a?.messages ?? []), ...(b?.messages ?? [])].map((m) => m.role),
     ),
   ];
-  if (!roles.length)
+  if (!roles.length) {
+    const pair = `${sideLabel(a)} → ${sideLabel(b)}`;
     return (
       <Typography typography="s2" color="text.secondary">
-        {`${a?.version ?? "—"} → ${b?.version ?? "—"} (the message text was not captured)`}
+        {`${pair} (the message text was not captured)`}
       </Typography>
     );
+  }
   return roles.map((role) => {
     const ta = msgText(a?.messages, role);
     const tb = msgText(b?.messages, role);
@@ -419,7 +428,7 @@ function CodeDiff({ a, b }) {
         size="small"
         onClick={() => setShow((s) => !s)}
         sx={{ alignSelf: "flex-start", px: 0 }}
-        endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
       >
         View commit
       </Button>
@@ -449,14 +458,20 @@ const keysOf = (...objs) => [
   ...new Set(objs.flatMap((o) => Object.keys(o ?? {}))),
 ];
 
+const modelNameOf = (run, config) =>
+  namedModelOf(config) ??
+  config?.harness?.model ??
+  run?.target?.model ??
+  null;
+
 /**
  * The diff behind one ConfigDiffStrip chip (560 px popover body): prompt
  * words per message, model / params table, tools, agent nodes, code files,
  * harness key / values, or the two kinds side by side.
  */
 const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
-  const ca = a?.config ?? {};
-  const cb = b?.config ?? {};
+  const ca = resolvedConfigOf(a) ?? {};
+  const cb = resolvedConfigOf(b) ?? {};
   const extra = r4Rows(
     chip.axis,
     provenanceOf({ config: ca }),
@@ -476,17 +491,20 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
     case "prompt":
       return <PromptDiff a={ca.prompt} b={cb.prompt} />;
     case "model":
-    case "params":
+    case "params": {
+      const modelA =
+        modelNameOf(a, ca) ??
+        (chip.axis === "model" ? chip.detail?.from : null);
+      const modelB =
+        modelNameOf(b, cb) ?? (chip.axis === "model" ? chip.detail?.to : null);
       return (
         <TwoColumns
           labelA={labelA}
           labelB={labelB}
           rows={[
-            [
-              "model",
-              ca.model?.id ?? chip.detail?.from,
-              cb.model?.id ?? chip.detail?.to,
-            ],
+            ...(modelA != null || modelB != null
+              ? [["model", modelA, modelB]]
+              : []),
             ...keysOf(ca.model?.params, cb.model?.params).map((k) => [
               k,
               ca.model?.params?.[k],
@@ -501,6 +519,7 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
           ]}
         />
       );
+    }
     case "tools":
       return <ToolsDiff a={ca.tools} b={cb.tools} />;
     case "agent":
@@ -533,8 +552,8 @@ const ConfigDiffDetail = ({ chip, a, b, labelA, labelB }) => {
             ],
             [
               "model",
-              ca.model?.id ?? ca.harness?.model,
-              cb.model?.id ?? cb.harness?.model,
+              modelNameOf(a, ca),
+              modelNameOf(b, cb),
             ],
             [
               "agent",

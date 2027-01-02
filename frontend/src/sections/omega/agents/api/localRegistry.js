@@ -35,8 +35,10 @@ export const LOCAL_PROBLEM = Object.freeze({
   originRefused: "origin-refused",
   /** Studio still had no key when the wait ran out (STUDIO_EMBED_NOT_READY). */
   notReady: "not-ready",
-  /** Studio could not read its server, or never answered (AGENTS_UNAVAILABLE, timeout). */
+  /** Studio could not read its server, or never opened (AGENTS_UNAVAILABLE, timeout). */
   unavailable: "unavailable",
+  /** Studio is there and does not know the question: this Omega cannot share its agents. */
+  notShared: "not-shared",
   /** No such agent (STUDIO_EMBED_AGENT_NOT_FOUND, or not an agent id). */
   notFound: "not-found",
   /** Any other refusal or a malformed answer. */
@@ -69,6 +71,8 @@ function registryError(error) {
   if (!(error instanceof StudioBridgeAnswer)) return error;
   if (error.outcome === "timeout")
     return new LocalRegistryError(LOCAL_PROBLEM.unavailable);
+  if (error.outcome === "unanswered")
+    return new LocalRegistryError(LOCAL_PROBLEM.notShared);
   if (error.outcome === "not-ready")
     return new LocalRegistryError(LOCAL_PROBLEM.notReady, { code: error.code });
   if (error.outcome === "refused")

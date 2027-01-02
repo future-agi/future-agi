@@ -1,7 +1,7 @@
-// Who takes Cmd/Ctrl+K: the app's command palette, on every page. The Falcon
-// AI assistant takes no key. Each mounted palette registers itself as a host;
-// the first one mounted is the active one, so two hosts can never show two
-// palettes.
+// Who takes Cmd/Ctrl+K: the app's command palette, on every page. Falcon AI
+// has its own key, Cmd/Ctrl+I (sections/falcon-ai/shortcut.js). Each mounted
+// palette registers itself as a host; the first one mounted is the active one,
+// so two hosts can never show two palettes.
 const hosts = [];
 
 const register = (list, id) => {
@@ -25,3 +25,35 @@ export function appPaletteOwnsCommandShortcut() {
 
 // The earlier name of the palette's answer.
 export const dsxOwnsCommandShortcut = appPaletteOwnsCommandShortcut;
+
+/** True when the key was pressed inside a Monaco code editor. */
+export const isCodeEditorTarget = (target) =>
+  Boolean(target?.closest?.(".monaco-editor"));
+
+/** True when focus is inside a text input, textarea, contenteditable, or Monaco editor. */
+export function isEditableShortcutTarget(target) {
+  const el =
+    target && target.nodeType === 1
+      ? target
+      : typeof document !== "undefined"
+        ? document.activeElement
+        : null;
+  if (!el || el.nodeType !== 1) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.getAttribute === "function") {
+    const ce = el.getAttribute("contenteditable");
+    if (ce === "" || ce === "true" || ce === "plaintext-only") return true;
+  }
+  if (typeof el.closest === "function") {
+    if (
+      el.closest(
+        '[contenteditable="true"], [contenteditable=""], .monaco-editor',
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}

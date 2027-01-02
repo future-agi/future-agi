@@ -9,6 +9,13 @@ their bare span association cannot attest this physical reference.
 from datetime import UTC, datetime
 
 from tracer.services.clickhouse.application_read_policy import application_read_settings
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
 
 
 class PhysicalSpanDetailError(RuntimeError):
@@ -30,19 +37,8 @@ def _microseconds(value):
 
 def build_physical_span_detail_query(*, span_id, reference):
     """The caller has validated this complete selector; no mutable bind exists."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        is_trajectory_store_read_enabled,
-    )
-
-    traj_select = (
-        """,
-            input_item_hashes, output_item_hashes, tool_def_hashes,
-            item_scope_id, payload_encoding, payload_envelope"""
-        if is_trajectory_store_read_enabled()
-        else ""
-    )
     return (
-        f"""
+        """
         SELECT
             toString(project_id) AS project_id_str, trace_id, id,
             observation_type, service_name, start_time,
@@ -54,7 +50,7 @@ def build_physical_span_detail_query(*, span_id, reference):
             custom_eval_config_id, toString(trace_session_id) AS trace_session_id,
             toJSONString(metadata) AS metadata_json,
             toJSONString(resource_attrs) AS resource_attrs,
-            attrs_string, attrs_number, attrs_bool{traj_select}
+            attrs_string, attrs_number, attrs_bool
         FROM spans FINAL
         PREWHERE project_id = %(physical_project_id)s
           AND observation_type = %(physical_observation_type)s
@@ -72,6 +68,40 @@ def build_physical_span_detail_query(*, span_id, reference):
             "physical_service_name": reference["service_name"],
         },
     )
+
+
+def _overlay_saved_tags(analytics, row):
+    """Replace the winner's tags with its saved tags when a saved row exists
+    for the span in its project (an explicit empty list included).
+
+    Nothing is read while ``FI_SAVED_TAGS_ENABLED`` is off, and a missing
+    ``saved_tags`` table (UNKNOWN_TABLE) reads as no saved row."""
+    if not saved_tags_enabled():
+        return
+    sql, params = build_saved_tags_query(
+        project_id=row["project_id"],
+        entity_type=ENTITY_SPAN,
+        entity_ids=[row["id"]],
+    )
+    result = read_saved_tags_tolerant(
+        lambda: analytics.execute_ch_query(
+            sql, params, settings=application_read_settings({"max_threads": 1})
+        ),
+        default=None,
+    )
+    if result is None:
+        return
+    data = result.data
+    if getattr(result, "complete", True) is not True or not isinstance(data, list):
+        raise PhysicalSpanDetailError("span_reference_unavailable")
+    saved = saved_tags_from_rows(
+        (item["entity_id"], item["latest_tags"])
+        for item in data
+        if isinstance(item, dict)
+    )
+    tags = saved.get(str(row["id"]))
+    if tags is not None:
+        row["tags"] = tags_to_text(tags)
 
 
 def read_physical_span_detail(*, analytics, span_id, reference, authorized_project_id):
@@ -144,20 +174,5 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     ):
         raise PhysicalSpanDetailError("span_reference_changed")
     row.update(start_time=_utc(row["start_time"]), start_hour=actual[3])
-
-    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
-
-    hydrate_span_dicts(
-        [row],
-        lambda traj_sql, traj_params: list(
-            analytics.execute_ch_query(
-                traj_sql,
-                traj_params,
-                settings=application_read_settings({"max_threads": 1}),
-            ).data
-            or []
-        ),
-        project_id_fallback=str(row["project_id"]),
-        attr_key="span_attributes",
-    )
+    _overlay_saved_tags(analytics, row)
     return row

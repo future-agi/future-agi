@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "crossref-doi"
-version: "1.0.0"
+version: "1.0.1"
 name: "Crossref DOI"
 description: "Resolve scholarly DOIs, publisher metadata, journal ISSN records, and funding grants via Crossref."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.crossref.org/swagger-ui/index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.crossref.org/swagger-ui/index.html"

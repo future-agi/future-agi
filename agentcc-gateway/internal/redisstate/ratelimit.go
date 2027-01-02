@@ -22,7 +22,7 @@ import (
 // ARGV[3] = current unix timestamp (int)
 //
 // Returns {allowed (0/1), total_count, ttl_seconds, prev_count, curr_count}.
-// The two counts let a refusal say when the window reopens; the TTL is the
+// The two counts let the answer say when the window resets; the TTL is the
 // counter key's expiry (twice the window), not that.
 var slidingWindowScript = redis.NewScript(`
 local curr_key  = KEYS[1]
@@ -87,6 +87,16 @@ func NewRateLimiter(client *Client, local LocalLimiter, prefix string) *RateLimi
 	return &RateLimiter{client: client, local: local, prefix: prefix}
 }
 
+// Distributed reports whether this limiter was configured with a Redis client.
+func (r *RateLimiter) Distributed() bool {
+	return r != nil && r.client != nil
+}
+
+// Available reports whether the backing Redis client is currently healthy.
+func (r *RateLimiter) Available() bool {
+	return r != nil && r.client != nil && r.client.Available()
+}
+
 // Allow checks the rate limit. Returns (allowed, remaining, resetSeconds).
 // On Redis failure, falls back to the local limiter.
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
@@ -126,24 +136,32 @@ func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
 
 	allowed := result[0] == 1
 	total := int(result[1])
-	ttl := int(result[2])
 
 	remaining := limit - total
 	if remaining < 0 {
 		remaining = 0
 	}
-	if ttl < 1 {
-		ttl = 1
-	}
 
+	// The reset is sent as x-ratelimit-reset-requests and, on a refusal, as
+	// Retry-After. The key's TTL is twice the window from its first request, so
+	// it told callers to wait up to 120 s for a window that ends within 60.
+	reset := allowResetSeconds(result[3], result[4], limit, now)
 	if !allowed {
-		// A refusal's reset is sent as Retry-After. The key's TTL is twice the
-		// window from its first request, so it told callers to wait up to
-		// 120 s for a window that reopens within about 60.
-		return false, remaining, secondsUntilAdmitted(result[3], result[4], limit, now)
+		return false, remaining, reset
 	}
 	r.mirrorLocal([]LimitCheck{{Key: key, Limit: int64(limit), Cost: 1}})
-	return allowed, remaining, ttl
+	return true, remaining, reset
+}
+
+// allowResetSeconds is the reset Allow reports at unix second now, from the
+// counts of the previous and current windows: the rest of the current window
+// while the key has requests left, else the wait until the next one is
+// admitted. CounterQuery.window reports the same for a read of the counter.
+func allowResetSeconds(prev, curr int64, limit int, now int64) int {
+	if slidingTotal(prev, curr, now%windowSeconds) >= int64(limit) {
+		return secondsUntilAdmitted(prev, curr, limit, now)
+	}
+	return resetSecondsFor(now*1000, windowSeconds)
 }
 
 // slidingTotal is the script's weighted count at a second elapsed into a

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ringcentral"
-version: "1.0.0"
+version: "1.0.1"
 name: "RingCentral"
 description: "Enterprise UCaaS cloud phone, SMS, fax, team messaging, and video meeting platform API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.ringcentral.com/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.ringcentral.com/api-reference"

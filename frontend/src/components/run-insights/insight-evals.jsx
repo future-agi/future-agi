@@ -70,7 +70,7 @@ const InsightEvals = ({ evalMetrics }) => {
             <Box sx={{ display: "flex", alignItems: "center" }}>
               <Iconify
                 icon="solar:check-circle-linear"
-                width={20}
+                width={18}
                 color="status.success.fg"
               />
               <Typography

@@ -442,6 +442,46 @@ describe("TraceFilterPanel auto-apply behavior", () => {
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(serializeFilterSet(onApply.mock.calls[0][0])).toContain("9");
   });
+
+  it("commits filter row removal immediately on a single click without duplicate apply", () => {
+    const EVAL_PROP = {
+      id: "gui_step_count",
+      name: "gui_step_count",
+      category: "eval",
+      type: "categorical",
+      choices: ["Passed", "Failed"],
+    };
+    const { onApply, utils } = renderPanel(
+      [
+        {
+          field: "gui_step_count",
+          fieldCategory: "eval",
+          fieldType: "categorical",
+          operator: "in",
+          value: ["Passed"],
+        },
+      ],
+      {
+        properties: [EVAL_PROP],
+      },
+    );
+
+    expect(onApply).not.toHaveBeenCalled();
+
+    act(() => {
+      fireEvent.click(utils.getByRole("button", { name: "Remove filter" }));
+    });
+
+    // Commits immediately without waiting for the debounce timer.
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply.mock.calls[0][0]).toBeNull();
+
+    // Debounce settling afterwards must not fire a duplicate apply.
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(onApply).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ---------------------------------------------------------------------------

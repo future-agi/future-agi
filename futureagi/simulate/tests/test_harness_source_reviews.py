@@ -155,6 +155,32 @@ def test_environment_schema_reads_generated_json_schema(monkeypatch):
     ]
 
 
+def test_environment_schema_offers_the_columns_inside_a_fields_descriptor(monkeypatch):
+    monkeypatch.setattr(reviews.drafts, "fresh_draft", lambda *_: None)
+    owner = SimpleNamespace(
+        environment_version=SimpleNamespace(
+            documents={
+                "contract": {
+                    "data_schema": {
+                        "agent_sessions": {
+                            "fields": {"session_id": "TEXT", "turns": "INTEGER"},
+                            "primary_key": ["session_id"],
+                        }
+                    }
+                }
+            }
+        )
+    )
+
+    schema, tables = reviews._environment_schema(owner, None)
+
+    assert tables == ["agent_sessions"]
+    assert schema["fields"] == [
+        {"name": "session_id", "data_type": "string", "required": False},
+        {"name": "turns", "data_type": "integer", "required": False},
+    ]
+
+
 @pytest.fixture
 def mock_processor(monkeypatch):
     calls = []
@@ -344,9 +370,10 @@ def test_one_private_receipt_for_a_mixed_batch(
     put = storage.put_object
     writes = []
 
-    def record_bucket(bucket, key, *args, **kwargs):
+    def record_bucket(*args, **kwargs):
+        bucket = args[0] if args else kwargs["bucket_name"]
         writes.append(bucket)
-        return put(bucket, key, *args, **kwargs)
+        return put(*args, **kwargs)
 
     monkeypatch.setattr(storage, "put_object", record_bucket)
     owner, request, scope = _case(user, workspace, kind)

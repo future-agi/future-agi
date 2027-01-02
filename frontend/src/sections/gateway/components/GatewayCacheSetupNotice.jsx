@@ -6,29 +6,85 @@ import {
   CACHE_CONFIG_PATH_ENV,
   CACHE_SETUP_DOCS_URL,
 } from "../utils/cacheSetup";
+import Box from "@mui/material/Box";
+import { GATEWAY_MONO } from "../utils/fonts";
+import { useOptionalGatewayContext } from "../mcp/hooks/hostedAvailability";
+
+function resolveDeploymentKind({ hosted, deploymentModeConfirmed }) {
+  if (typeof hosted !== "boolean" || deploymentModeConfirmed === false) {
+    return "unknown";
+  }
+  return hosted ? "hosted" : "self-hosted";
+}
 
 /**
- * Tells the operator how to turn on the gateway's own response cache, which
- * the console cannot do. Org-level caching only takes effect once it is on.
+ * Tells the operator about the gateway's own response cache, which the console
+ * cannot turn on. Org-level caching only takes effect once it is on.
  *
  * gatewayCacheEnabled: true hides the notice, false says the gateway cache is
  * off, undefined (gateway config not known) states the requirement.
  */
-const GatewayCacheSetupNotice = ({ gatewayCacheEnabled, sx }) => {
+const GatewayCacheSetupNotice = ({
+  gatewayCacheEnabled,
+  hosted: hostedProp,
+  deploymentModeConfirmed: confirmedProp,
+  sx,
+}) => {
+  const gatewayContext = useOptionalGatewayContext();
+
   if (gatewayCacheEnabled === true) return null;
+
+  const deploymentKind = resolveDeploymentKind({
+    hosted: hostedProp ?? gatewayContext?.hosted,
+    deploymentModeConfirmed:
+      confirmedProp ?? gatewayContext?.deploymentModeConfirmed,
+  });
+
+  if (deploymentKind === "hosted") {
+    const hostedCopy =
+      gatewayCacheEnabled === false
+        ? "Response caching is not yet available on Future AGI Cloud. Saved organization cache settings will not be applied here."
+        : "Response caching is not yet available on Future AGI Cloud. Organization caching only applies where the gateway's response cache is enabled.";
+
+    return (
+      <Alert severity="info" sx={sx} data-testid="gateway-cache-setup-notice">
+        <Typography variant="body2">{hostedCopy}</Typography>
+      </Alert>
+    );
+  }
+
+  if (deploymentKind === "unknown") {
+    const unknownCopy =
+      gatewayCacheEnabled === false
+        ? "Response caching is off on this gateway, and the console cannot turn it on."
+        : "Organization caching works only when the gateway's response cache is on.";
+
+    return (
+      <Alert severity="info" sx={sx} data-testid="gateway-cache-setup-notice">
+        <Typography variant="body2">{unknownCopy}</Typography>
+      </Alert>
+    );
+  }
 
   const lead =
     gatewayCacheEnabled === false
       ? "Response caching is off on this gateway, and the console cannot turn it on."
-      : "Organization caching only takes effect when the gateway's own response cache is on. Self-hosted gateways ship with it off.";
+      : "Organization caching works only when the gateway's response cache is on. Self-hosted gateways ship with it off.";
 
   return (
     <Alert severity="info" sx={sx} data-testid="gateway-cache-setup-notice">
       <Typography variant="body2">
-        {lead} Set <code>{CACHE_CONFIG_KEY}</code> in the gateway config file
-        that <code>{CACHE_CONFIG_PATH_ENV}</code> points to, then restart the
-        gateway.{" "}
+        {lead} Set{" "}
+        <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+          {CACHE_CONFIG_KEY}
+        </Box>{" "}
+        in the gateway config file that{" "}
+        <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
+          {CACHE_CONFIG_PATH_ENV}
+        </Box>{" "}
+        points to, then restart the gateway.{" "}
         <Link
+          color="text.link"
           href={CACHE_SETUP_DOCS_URL}
           target="_blank"
           rel="noopener noreferrer"
@@ -43,6 +99,8 @@ const GatewayCacheSetupNotice = ({ gatewayCacheEnabled, sx }) => {
 
 GatewayCacheSetupNotice.propTypes = {
   gatewayCacheEnabled: PropTypes.bool,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
   sx: PropTypes.object,
 };
 

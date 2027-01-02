@@ -23,8 +23,9 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 //    ready is 0, not 1.
 // 2. (Check 2) launch with accepted.answers = checked.body.answers + 1: refused with
 //    409 answers_changed, not 201.
-// 3. (Check 3) leave FALCON_AI_LLM_URL unset (or point it away from the mock) so grading misses the
-//    mock: the ask closes with counts.grading_error 1 and counts.answered 0, not answered 1.
+// 3. (Check 3) skip the OpenAI key save (or point AGENT_EVAL_DIRECT_PROVIDER_URLS in
+//    e2e/stack/backend/settings_e2e.py away from the mock) so grading has no key or misses the mock:
+//    the ask closes with counts.grading_error 1 and counts.answered 0, not answered 1.
 // 4. (Check 3) put "result": "No" in the template instructions: counts.rate.labels is { No: 1 },
 //    not { Yes: 1 }.
 // 5. (Check 4) put "explanation": "other-verdict" in the template instructions without changing
@@ -39,6 +40,11 @@ const checkRoute = (run: string) => `${asks(run)}check/`;
 const askRoute = (run: string, ask: string) => `${asks(run)}${ask}/`;
 // frontend/src/utils/axios.js endpoints, as catalog-result-types.spec.ts reaches create-v2.
 const TEMPLATES = '/model-hub/eval-templates/';
+// src/utils/axios.js endpoints.develop.apiKey.create, the route AI Providers saves a key through.
+const API_KEYS = '/model-hub/api-keys/';
+// A synthetic OpenAI key, the value flows/evals/decision-model-connections.spec.ts saves; mock-llm's
+// /v1/chat/completions reads no key.
+const OPENAI_KEY_BODY = { provider: 'openai', key: 'e2e-decision-openai-key' };
 
 // The offered labels, pinned from the template's choice_scores below ({ Yes: 1, No: 0 }); the ask reads
 // them in that order (simulate/services/ask_engine.py _labels_of).
@@ -92,6 +98,7 @@ test(
         'A person with a finished run asks a saved agent evaluation about one of its saved calls, launches it, and reads the answered Yes verdict and explanation produced through the mock model. API-level: no screen offers a saved evaluation to ask with yet, so the flow drives its routes and does not claim what a screen shows.',
       steps: [
         'seed a finished run with one saved call (lib/simulate-seed.ts, seedHarnessEnvironment with a trial)',
+        'save a synthetic OpenAI key for the organization, which the evaluator\'s direct-provider path sends',
         'create a Yes/No agent evaluation template through create-v2 with the input placeholder outside the JSON reply',
         'check the evaluation by name on the seeded call',
         'launch the ask accepting what the check showed',
@@ -129,135 +136,148 @@ test(
       }),
     });
 
-    // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer
-    // and model_hub/views/separate_evals.py (agent branch). Keep the input placeholder outside the JSON so
-    // unescaped quotes in the substituted scenario JSON cannot break reply parsing.
-    const instructions = `Reply with exactly this JSON: {"result": "Yes", "explanation": "${verdict}"} Input: {{${inputKey}}}`;
-    const offered = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
-      name: tpl, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
-      choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions,
-      check_internet: false, error_localizer_enabled: false,
-    })).result.id;
-    await testInfo.attach('template', {
-      contentType: 'application/json',
-      body: JSON.stringify({ templateId: offered, tpl }),
-    });
+    // The direct-provider path the agent evaluator takes on this unlicensed stack sends the
+    // organization's saved OpenAI key (ee/evals/llm/agent_evaluator/evaluator.py
+    // _resolve_direct_provider_client_kwargs); the E2E image points that path at mock-llm
+    // (e2e/stack/backend/settings_e2e.py AGENT_EVAL_DIRECT_PROVIDER_URLS). Save a synthetic key at the
+    // actor's scope through the AI Providers route, and remove it after, so later flows in this worker
+    // still find no OpenAI key.
+    const keyId = (await actor.api.post<Created>(API_KEYS, OPENAI_KEY_BODY)).result.id;
+    try {
+      // The create-v2 body, pinned from model_hub/serializers/contracts.py EvalTemplateCreateV2RequestSerializer
+      // and model_hub/views/separate_evals.py (agent branch). Keep the input placeholder outside the JSON so
+      // unescaped quotes in the substituted scenario JSON cannot break reply parsing.
+      const instructions = `Reply with exactly this JSON: {"result": "Yes", "explanation": "${verdict}"} Input: {{${inputKey}}}`;
+      const offered = (await actor.api.post<Created>(`${TEMPLATES}create-v2/`, {
+        name: tpl, eval_type: 'agent', mode: 'quick', output_type: 'deterministic', pass_threshold: 0.5,
+        choice_scores: { Yes: 1, No: 0 }, model: 'gpt-4o', instructions,
+        check_internet: false, error_localizer_enabled: false,
+      })).result.id;
+      await testInfo.attach('template', {
+        contentType: 'application/json',
+        body: JSON.stringify({ templateId: offered, tpl }),
+      });
 
-    const send = <T>(method: 'get' | 'post', path: string, data?: unknown) =>
-      actor.api.request<T>(method, path, { data });
-    const selection = { kind: 'calls', call_ids: [callId] };
-    // Wire body pinned from simulate/serializers/run_ask.py AskQuestionSerializer,
-    // AskCheckRequestSerializer and AskLaunchRequestSerializer.
-    const question = {
-      selection,
-      questions: [{ configured_eval: { name: tpl }, mapping: { [inputKey]: 'scenario' } }],
-    };
+      const send = <T>(method: 'get' | 'post', path: string, data?: unknown) =>
+        actor.api.request<T>(method, path, { data });
+      const selection = { kind: 'calls', call_ids: [callId] };
+      // Wire body pinned from simulate/serializers/run_ask.py AskQuestionSerializer,
+      // AskCheckRequestSerializer and AskLaunchRequestSerializer.
+      const question = {
+        selection,
+        questions: [{ configured_eval: { name: tpl }, mapping: { [inputKey]: 'scenario' } }],
+      };
 
-    // Check 1: pre-launch check on the one seeded call.
-    const checked = await send<Check>('post', checkRoute(runId), question);
-    await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
-    expect(checked.status).toBe(200);
-    expect(checked.body).toMatchObject({
-      requested: 1, answers: 1, credits_estimate: null, priced_by_use: [tpl], refusal: null,
-    });
-    expect(checked.body.questions).toEqual([expect.objectContaining({
-      name: tpl, kinds: ['scenario'], ready: 1, unmeasured: 0, not_applicable: 0,
-    })]);
+      // Check 1: pre-launch check on the one seeded call.
+      const checked = await send<Check>('post', checkRoute(runId), question);
+      await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
+      expect(checked.status).toBe(200);
+      expect(checked.body).toMatchObject({
+        requested: 1, answers: 1, credits_estimate: null, priced_by_use: [tpl], refusal: null,
+      });
+      expect(checked.body.questions).toEqual([expect.objectContaining({
+        name: tpl, kinds: ['scenario'], ready: 1, unmeasured: 0, not_applicable: 0,
+      })]);
 
-    // Check 2: launch accepting what the check showed.
-    const launched = await send<{ id: string; status: string }>('post', asks(runId), {
-      ...question,
-      launch_key: launchKey,
-      accepted: {
-        requested: checked.body.requested,
-        credits_estimate: checked.body.credits_estimate,
-        answers: checked.body.answers,
-      },
-    });
-    expect(launched.status).toBe(201);
-    const askId = launched.body.id;
-    expect(askId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
-    await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
+      // Check 2: launch accepting what the check showed.
+      const launched = await send<{ id: string; status: string }>('post', asks(runId), {
+        ...question,
+        launch_key: launchKey,
+        accepted: {
+          requested: checked.body.requested,
+          credits_estimate: checked.body.credits_estimate,
+          answers: checked.body.answers,
+        },
+      });
+      expect(launched.status).toBe(201);
+      const askId = launched.body.id;
+      expect(askId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
 
-    // Check 3: wait for pending 0 and the ask no longer running, then assert counts.answered == 1.
-    let detail: Detail | undefined;
-    await expect.poll(async () => {
-      const read = await send<Detail>('get', askRoute(runId, askId));
-      expect(read.status).toBe(200);
-      detail = read.body;
-      return detail.pending === 0 && detail.status !== 'running'
-        ? 'closed'
-        : `${detail.status}/${detail.pending}`;
-    }, POLL.EVAL_RESULT).toBe('closed');
-    await testInfo.attach('detail', { contentType: 'application/json', body: JSON.stringify(detail) });
-    const closed = detail!;
-    const row = closed.results[0];
-    const diag = `state=${row?.state ?? 'none'} cause=${row?.cause ?? ''} reason=${String(row?.reason ?? '').slice(0, 200)}`;
-    expect(closed, diag).toMatchObject({ id: askId, status: 'finished', requested: 1, pending: 0 });
-    expect(closed.questions).toEqual([expect.objectContaining({
-      key: 'q1',
-      name: tpl,
-      labels: LABELS,
-      kinds: ['scenario'],
-      configured_eval: {
-        name: tpl, eval_config_id: null, mapping: { [inputKey]: 'scenario' }, applied_settings: null,
-      },
-    })]);
-    const counts: Counts = {
-      requested: 1, answered: 1, unmeasured: 0, not_applicable: 0, grading_error: 0,
-      infrastructure_error: 0, cancelled: 0, pending: 0, calls_gone: 0,
-      rate: { answered: 1, labels: { Yes: 1 } },
-    };
-    expect(closed.questions[0].counts, diag).toEqual(counts);
+      // Check 3: wait for pending 0 and the ask no longer running, then assert counts.answered == 1.
+      let detail: Detail | undefined;
+      await expect.poll(async () => {
+        const read = await send<Detail>('get', askRoute(runId, askId));
+        expect(read.status).toBe(200);
+        detail = read.body;
+        return detail.pending === 0 && detail.status !== 'running'
+          ? 'closed'
+          : `${detail.status}/${detail.pending}`;
+      }, POLL.EVAL_RESULT).toBe('closed');
+      await testInfo.attach('detail', { contentType: 'application/json', body: JSON.stringify(detail) });
+      const closed = detail!;
+      const row = closed.results[0];
+      const diag = `state=${row?.state ?? 'none'} cause=${row?.cause ?? ''} reason=${String(row?.reason ?? '').slice(0, 200)}`;
+      expect(closed, diag).toMatchObject({ id: askId, status: 'finished', requested: 1, pending: 0 });
+      expect(closed.questions).toEqual([expect.objectContaining({
+        key: 'q1',
+        name: tpl,
+        labels: LABELS,
+        kinds: ['scenario'],
+        configured_eval: {
+          name: tpl, eval_config_id: null, mapping: { [inputKey]: 'scenario' }, applied_settings: null,
+        },
+      })]);
+      const counts: Counts = {
+        requested: 1, answered: 1, unmeasured: 0, not_applicable: 0, grading_error: 0,
+        infrastructure_error: 0, cancelled: 0, pending: 0, calls_gone: 0,
+        rate: { answered: 1, labels: { Yes: 1 } },
+      };
+      expect(closed.questions[0].counts, diag).toEqual(counts);
 
-    // Check 4: the API detail result row carries answered, Yes, and the minted verdict in reason.
-    expect(closed.results).toHaveLength(1);
-    expect(closed.results[0], diag).toMatchObject({
-      call_execution_id: callId,
-      test_execution_id: runId,
-      question_key: 'q1',
-      state: 'answered',
-      cause: '',
-      answer: 'Yes',
-    });
-    expect(closed.results[0].reason ?? '', diag).toContain(verdict);
+      // Check 4: the API detail result row carries answered, Yes, and the minted verdict in reason.
+      expect(closed.results).toHaveLength(1);
+      expect(closed.results[0], diag).toMatchObject({
+        call_execution_id: callId,
+        test_execution_id: runId,
+        question_key: 'q1',
+        state: 'answered',
+        cause: '',
+        answer: 'Yes',
+      });
+      expect(closed.results[0].reason ?? '', diag).toContain(verdict);
 
-    // Check 5: storage lane (Postgres simulate_ask and simulate_eval_result).
-    expect(await probe.pg<{ id: string; status: string }>(
-      'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
-      [actor.organizationId, launchKey],
-    )).toEqual([{ id: askId, status: 'finished' }]);
-    const stored = await probe.pg<{
-      ask_id: string;
-      call_execution_id: string;
-      question_key: string;
-      state: string;
-      cause: string;
-      label: string | null;
-      reason: string | null;
-      origin: string;
-      template_id: string;
-      inputs: unknown;
-    }>(
-      `SELECT ask_id::text AS ask_id, call_execution_id::text, question_key, state, cause, label,
-              reason, origin, question_definition->>'eval_template_id' AS template_id,
-              question_definition->'inputs' AS inputs
-         FROM simulate_eval_result WHERE call_execution_id = $1`,
-      [callId],
-    );
-    await testInfo.attach('stored', { contentType: 'application/json', body: JSON.stringify(stored) });
-    expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({
-      ask_id: askId,
-      call_execution_id: callId,
-      question_key: 'q1',
-      origin: 'ask',
-      state: 'answered',
-      cause: '',
-      label: 'Yes',
-      template_id: offered,
-      inputs: [[inputKey, 'scenario']],
-    });
-    expect(stored[0].reason ?? '').toContain(verdict);
+      // Check 5: storage lane (Postgres simulate_ask and simulate_eval_result).
+      expect(await probe.pg<{ id: string; status: string }>(
+        'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
+        [actor.organizationId, launchKey],
+      )).toEqual([{ id: askId, status: 'finished' }]);
+      const stored = await probe.pg<{
+        ask_id: string;
+        call_execution_id: string;
+        question_key: string;
+        state: string;
+        cause: string;
+        label: string | null;
+        reason: string | null;
+        origin: string;
+        template_id: string;
+        inputs: unknown;
+      }>(
+        `SELECT ask_id::text AS ask_id, call_execution_id::text, question_key, state, cause, label,
+                reason, origin, question_definition->>'eval_template_id' AS template_id,
+                question_definition->'inputs' AS inputs
+           FROM simulate_eval_result WHERE call_execution_id = $1`,
+        [callId],
+      );
+      await testInfo.attach('stored', { contentType: 'application/json', body: JSON.stringify(stored) });
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({
+        ask_id: askId,
+        call_execution_id: callId,
+        question_key: 'q1',
+        origin: 'ask',
+        state: 'answered',
+        cause: '',
+        label: 'Yes',
+        template_id: offered,
+        inputs: [[inputKey, 'scenario']],
+      });
+      expect(stored[0].reason ?? '').toContain(verdict);
+    } finally {
+      // Soft, so a failed removal is reported without hiding a failure above.
+      const removed = await actor.api.request('delete', `${API_KEYS}${keyId}/`);
+      expect.soft(removed.status, 'remove the synthetic OpenAI key').toBe(200);
+    }
   },
 );

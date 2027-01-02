@@ -22,15 +22,12 @@ Output:
 """
 
 import json
-import re
 from typing import Any
 
 from agent_playground.services.engine.node_runner import BaseNodeRunner, register_runner
 from agent_playground.services.engine.utils.json_path import resolve_variable
+from agent_playground.utils.placeholders import render_placeholders
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
-
-# Regex pattern to match {{variable}} placeholders (with optional whitespace)
-_PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*(?P<placeholder>.*?)\s*\}\}")
 
 
 class LLMPromptRunner(BaseNodeRunner):
@@ -42,6 +39,10 @@ class LLMPromptRunner(BaseNodeRunner):
     resolution, and calls RunPrompt.
     """
 
+    def is_repeat_safe(self, config: dict) -> bool:
+        # A model call changes nothing outside; repeating it costs one more call.
+        return True
+
     def run(
         self,
         config: dict[str, Any],
@@ -52,9 +53,20 @@ class LLMPromptRunner(BaseNodeRunner):
         Execute LLM prompt via RunPrompt using config from PromptVersion.
 
         Args:
-            config: Node configuration (ignored — config comes from PromptVersion)
+            config: Node configuration. Normally ignored — config comes from
+                    PromptVersion — unless execution_context["test_mode"] is
+                    True and config carries a "messages" override, in which
+                    case config is used directly (see "Test mode" below).
             inputs: Input port values used to fill template variables
             execution_context: Must contain node_id, organization_id, workspace_id
+
+        Test mode:
+            When execution_context.get("test_mode") is True and config is a
+            non-empty dict containing "messages", that config is used as the
+            prompt config snapshot instead of fetching PromptTemplateNode from
+            the database. This lets callers test unsaved edits (e.g. from the
+            Agent Playground node drawer) without persisting anything or
+            requiring a linked PromptTemplateNode to already exist.
 
         Returns:
             Dict with "response" key containing LLM response
@@ -63,26 +75,36 @@ class LLMPromptRunner(BaseNodeRunner):
             ValueError: If PromptTemplateNode not found, modality unsupported,
                         model missing, or variable resolution fails
         """
-        from agent_playground.models.prompt_template_node import PromptTemplateNode
-
-        # Fetch config from PromptVersion via bridge table
         node_id = execution_context.get("node_id")
-        if not node_id:
-            raise ValueError("execution_context missing 'node_id'")
+        test_mode = bool(execution_context.get("test_mode"))
 
-        try:
-            ptn = PromptTemplateNode.no_workspace_objects.select_related(
-                "prompt_version"
-            ).get(node_id=node_id, deleted=False)
-        except PromptTemplateNode.DoesNotExist:
-            raise ValueError(
-                f"No PromptTemplateNode found for node {node_id}. "
-                "Link a prompt version to this node before execution."
+        if test_mode and config and config.get("messages"):
+            # Test-mode override: use the caller-supplied config directly
+            # instead of reading the saved PromptTemplateNode/PromptVersion.
+            prompt_config = config
+        else:
+            from agent_playground.models.prompt_template_node import (
+                PromptTemplateNode,
             )
 
-        prompt_config = ptn.prompt_version.prompt_config_snapshot
-        if not prompt_config:
-            raise ValueError("PromptVersion has empty prompt_config_snapshot")
+            # Fetch config from PromptVersion via bridge table
+            if not node_id:
+                raise ValueError("execution_context missing 'node_id'")
+
+            try:
+                ptn = PromptTemplateNode.no_workspace_objects.select_related(
+                    "prompt_version"
+                ).get(node_id=node_id, deleted=False)
+            except PromptTemplateNode.DoesNotExist:
+                raise ValueError(
+                    f"No PromptTemplateNode found for node {node_id}. "
+                    "Link a prompt version to this node before execution."
+                )
+
+            snapshot = ptn.prompt_version.prompt_config_snapshot
+            if not isinstance(snapshot, dict) or not snapshot:
+                raise ValueError("PromptVersion has empty prompt_config_snapshot")
+            prompt_config = snapshot
 
         configuration = prompt_config.get("configuration", {})
 
@@ -157,7 +179,7 @@ class LLMPromptRunner(BaseNodeRunner):
             messages: Messages from prompt_config_snapshot
             inputs: Input port values for variable resolution
             model: Model name (needed for media capability checks)
-            template_format: "jinja" for Jinja2 rendering, otherwise regex replacement
+            template_format: "jinja" for Jinja2 rendering, otherwise plain replacement
 
         Returns:
             List of rendered messages ready for RunPrompt
@@ -211,7 +233,7 @@ class LLMPromptRunner(BaseNodeRunner):
         Args:
             text: Text containing {{variable}} or Jinja2 placeholders
             inputs: Input port values for variable resolution
-            template_format: "jinja" for Jinja2 rendering, otherwise regex replacement
+            template_format: "jinja" for Jinja2 rendering, otherwise plain replacement
 
         Returns:
             Text with all resolvable placeholders replaced
@@ -248,9 +270,8 @@ class LLMPromptRunner(BaseNodeRunner):
 
             return render_template(text, context, TEMPLATE_FORMAT_JINJA2)
 
-        # Default: regex-based placeholder replacement
-        def replacer(match: re.Match) -> str:
-            variable_str = match.group("placeholder").strip()
+        # Default: plain {{variable}} replacement
+        def replacer(variable_str: str) -> str:
             try:
                 value = resolve_variable(variable_str, inputs)
                 return str(value) if not isinstance(value, str) else value
@@ -260,7 +281,7 @@ class LLMPromptRunner(BaseNodeRunner):
                     f"Available inputs: {list(inputs.keys())}"
                 )
 
-        return _PLACEHOLDER_PATTERN.sub(replacer, text)
+        return render_placeholders(text, replacer)
 
     def _format_response(
         self,

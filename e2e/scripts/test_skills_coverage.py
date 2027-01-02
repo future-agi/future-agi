@@ -238,6 +238,29 @@ class FailureSummaryTests(unittest.TestCase):
                        'abc_0123456789abcdef0123456789abcdef', 'Expected values to be strictly equal:', 'plainword'):
             self.assertEqual(detail(unsafe), '', unsafe)
 
+    def test_summary_keeps_native_reason_and_labels_the_runner_location(self):
+        for case in ('054', '055'):
+            failure = {'message': '\x1b[31mAssertionError [ERR_ASSERTION]: load_check_failed:native_exec_exit_1\x1b[0m\n'
+                                  '  + actual private bytes\n    at CampaignJourney.install (/private/j5.mjs:1258:7)',
+                       'location': {'file': '/private/j5.mjs', 'line': 1258}}
+            result = {'status': 'failed', 'errors': [failure]}
+            spec = {'title': f'SKILLS-E2E-{case}: campaign', 'tests': [{'status': 'unexpected', 'results': [result]}]}
+            line, = coverage['failure_summary']({'suites': [{'specs': [spec]}]})
+            self.assertEqual(line, f'SKILLS-E2E-{case} | unexpected | failed | AssertionError '
+                                   '[load_check_failed:native_exec_exit_1] assertNativeCapture (runner j5.mjs:1258)')
+
+    def test_colon_codes_are_bounded_and_never_copy_arbitrary_probe_errors(self):
+        detail = coverage['safe_detail']
+        for code in ('load_check_failed:no_capture', 'load_check_failed:native_probe_modified_instructions',
+                     'load_check_failed:native_exec_spawn_eagain', 'other_check:timeout'):
+            self.assertEqual(detail(code), code)
+            self.assertEqual(detail(f'AssertionError: {code}\nprivate'), code)
+            self.assertEqual(detail(f'Error: {code}'), code)
+        for unsafe in ('', 'first_code:next_code', 'Bearer secret', 'Command failed: /private', 'sk_live_short',
+                       'abc_0123456789abcdef', 'native_sk_token', 'https://example.test', 'a_' + 'x' * 21):
+            self.assertEqual(detail(f'AssertionError: load_check_failed:{unsafe}'), '')
+        self.assertEqual(detail('\x1b[31m\x1b[0m'), '')
+
     def test_observations_print_only_allowlisted_status_lines_pass_or_fail(self):
         note = lambda text: {'type': 'skills-observation', 'description': text}
         report = {'suites': [{'specs': [

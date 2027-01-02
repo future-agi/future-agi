@@ -199,6 +199,7 @@ class TestMalformedCreateApiKeyArguments:
             '"alpha"',
             "123",
             "   ",
+            pytest.param('{"name": ' + "[" * 100_000 + "]" * 100_000 + "}", id="deep"),
         ],
     )
     async def test_malformed_and_non_object_arguments_never_dispatch_tool(
@@ -436,5 +437,6 @@ class TestMalformedCreateApiKeyArguments:
         assert len(requests) == SELF_CORRECTION_THRESHOLD + 1
         assert len(result["tool_calls"]) == SELF_CORRECTION_THRESHOLD
         assert all(c["status"] == "error" for c in result["tool_calls"])
-        system_msgs = [m["content"] for m in requests[-1] if m.get("role") == "system"]
-        assert any("consecutive tool call failures" in msg for msg in system_msgs)
+        # Two notes: three calls of one tool as well.
+        notes = [str(m["content"]) for m in requests[-1][-2:] if m["role"] == "user"]
+        assert any("consecutive tool call failures" in note for note in notes)

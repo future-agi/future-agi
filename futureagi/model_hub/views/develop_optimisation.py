@@ -29,6 +29,7 @@ from model_hub.utils.workspace_scope import (
     scoped_user_eval_metric_queryset,
 )
 from model_hub.views.develop_optimiser import DevelopOptimizer
+from tfc.capabilities.optimization import check_self_hosted_optimization
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -55,6 +56,7 @@ class OptimisationCreateView(APIView):
         serializer_context=_request_serializer_context,
     )
     def post(self, request):
+        check_self_hosted_optimization()
         try:
             validated_data = request.validated_data
             # Extract nested data. `validated_request` owns request-shape errors;
@@ -182,7 +184,7 @@ class OptimisationCreateView(APIView):
 
 
 class OptimizationDatasetListView(generics.ListAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -223,7 +225,7 @@ class OptimizationDatasetListView(generics.ListAPIView):
 
 
 class OptimizationDatasetDetailView(generics.RetrieveAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetGetSerializer
     permission_classes = [IsAuthenticated]
 

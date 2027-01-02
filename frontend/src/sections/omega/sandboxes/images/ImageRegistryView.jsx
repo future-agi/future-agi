@@ -6,7 +6,10 @@ import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import CircularProgress from "@mui/material/CircularProgress";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import Tab from "@mui/material/Tab";
 import TextField from "@mui/material/TextField";
+
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import Typography from "@mui/material/Typography";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
@@ -22,8 +25,8 @@ function sdkSnippetFor(image) {
     ? image.exposedPorts.join(", ")
     : "8000";
   return [
-    "# Python SDK (omega_client)",
-    "from omega_client import Sandbox",
+    "# Python SDK (futureagi)",
+    "from fi.sandbox import Sandbox",
     "",
     `with Sandbox.create(image="${imageRef}", cpu=2, memory_mb=4096${image.gpuRequired ? ', gpu="L4"' : ""}) as sbx:`,
     '    print(sbx.exec("uname -a").stdout)',
@@ -285,7 +288,7 @@ export default function ImageRegistryView({
             minRows={5}
             value={dockerfileText}
             onChange={(e) => setDockerfileText(e.target.value)}
-            InputProps={{ sx: { fontFamily: "monospace", fontSize: 12 } }}
+            InputProps={{ sx: { fontFamily: "monospace", fontSize: 11 } }}
           />
           <Box
             sx={{
@@ -507,26 +510,14 @@ export default function ImageRegistryView({
                 </Typography>
               )}
 
-            <Box sx={{ display: "flex", gap: 1 }}>
-              <Button
-                size="small"
-                variant={specTab === "dockerfile" ? "contained" : "outlined"}
-                color={specTab === "dockerfile" ? "primary" : "inherit"}
-                onClick={() => setSpecTab("dockerfile")}
-              >
-                Dockerfile
-              </Button>
-              {pythonSdkReleased && (
-                <Button
-                  size="small"
-                  variant={specTab === "sdk" ? "contained" : "outlined"}
-                  color={specTab === "sdk" ? "primary" : "inherit"}
-                  onClick={() => setSpecTab("sdk")}
-                >
-                  SDK snippet
-                </Button>
-              )}
-            </Box>
+            <SegmentedTabs
+              value={specTab}
+              onChange={(_e, next) => next && setSpecTab(next)}
+              aria-label="Image snippet format"
+            >
+              <Tab value="dockerfile" label="Dockerfile" />
+              {pythonSdkReleased && <Tab value="sdk" label="SDK snippet" />}
+            </SegmentedTabs>
 
             <Box
               component="pre"
@@ -538,7 +529,7 @@ export default function ImageRegistryView({
                 borderColor: "divider",
                 bgcolor: "background.default",
                 fontFamily: "monospace",
-                fontSize: 12,
+                fontSize: 11,
                 whiteSpace: "pre-wrap",
                 overflowX: "auto",
               }}

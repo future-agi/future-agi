@@ -10,7 +10,7 @@ import {
 } from "@mui/material";
 import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
-import { MAX_DOCK_TRIALS, TRIAL_CHOICES, fmtUsd } from "./iterateModel";
+import { fmtUsd } from "./iterateModel";
 import { SmallSelect } from "./changes/changeParts";
 
 const rowsWord = (k) => `${k} ${k === 1 ? "row" : "rows"}`;
@@ -34,7 +34,7 @@ export function scopeSentence({
     return `${rowsWord(n)} rerun with the fix, then the other ${rest} · one verdict on all ${total}`;
   return carry
     ? `${rowsWord(n)} rerun · ${rest} other ${rest === 1 ? "row keeps its" : "rows keep their"} ${label} results (not re-run)`
-    : `${rowsWord(n)} rerun · the other ${rest} are left out of the new run`;
+    : `${rowsWord(n)} rerun · the other ${rest} ${rest === 1 ? "is" : "are"} left out of the new run`;
 }
 
 /** Column 2 · Rerun scope: `Rerun: Failed (13) ▾`, trials, what happens to the other rows, quick test. */
@@ -50,12 +50,6 @@ const ScopePane = ({ dock }) => {
     quickTest,
     verifyPreview,
   } = dock;
-  const trialChoices = [
-    ...new Set([
-      ...TRIAL_CHOICES,
-      Math.min(MAX_DOCK_TRIALS, Number(draft.trials) || 1),
-    ]),
-  ].sort((a, b) => a - b);
   const picks = options.filter((o) => o.type !== "then");
   const help = picks.find((o) => o.type === scopeType)?.tip ?? null;
   const total = sets.all.length;
@@ -63,7 +57,10 @@ const ScopePane = ({ dock }) => {
   const rest = dock.others?.length ?? Math.max(0, total - n);
   const then = dock.then;
   const carry = draft.carryOver !== false;
-  const canVerify = !quickTest && scopeType !== "all" && rest > 0 && n > 0;
+  // The server keeps no results of other rows and runs none of them after
+  // (serializers/experiment_iterate.py): both choices show only while a saved
+  // draft has them on, so that they can be turned off.
+  const canVerify = Boolean(then);
   const sentence = scopeSentence({
     n,
     rest,
@@ -113,8 +110,8 @@ const ScopePane = ({ dock }) => {
           {help ? (
             <CustomTooltip show title={help} size="small" placement="top" arrow>
               <Iconify
-                icon="mdi:information-outline"
-                width={16}
+                icon="solar:info-circle-linear"
+                width={14}
                 aria-label={help}
                 sx={{ color: "text.disabled", cursor: "help" }}
               />
@@ -125,21 +122,22 @@ const ScopePane = ({ dock }) => {
               Trials
             </Typography>
             <CustomTooltip
-              show={quickTest}
-              title="A quick test runs 1 trial"
+              show
+              title={
+                quickTest
+                  ? "A quick test runs 1 trial"
+                  : "A fix runs the trials this experiment was created with"
+              }
               size="small"
               arrow
             >
               <span>
                 <SmallSelect
                   label="Trials"
-                  value={quickTest ? 1 : draft.trials}
-                  disabled={!canEdit || quickTest}
-                  options={trialChoices.map((t) => ({
-                    value: t,
-                    label: String(t),
-                  }))}
-                  onChange={(v) => patch({ trials: v })}
+                  value={dock.trials}
+                  disabled
+                  options={[{ value: dock.trials, label: String(dock.trials) }]}
+                  onChange={() => {}}
                   sx={{ minWidth: 64 }}
                 />
               </span>
@@ -154,7 +152,7 @@ const ScopePane = ({ dock }) => {
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
           {sentence}
-          {!quickTest && !then && rest > 0 ? (
+          {!quickTest && !then && rest > 0 && carry ? (
             <>
               {" "}
               <Link
@@ -164,11 +162,11 @@ const ScopePane = ({ dock }) => {
                 color="text.secondary"
                 underline="always"
                 disabled={!canEdit}
-                onClick={() => patch({ carryOver: !carry })}
+                onClick={() => patch({ carryOver: false })}
                 data-testid="scope-carry-toggle"
                 sx={{ verticalAlign: "baseline" }}
               >
-                {carry ? "Leave them out" : `Keep their ${label} results`}
+                Leave them out
               </Link>
             </>
           ) : null}

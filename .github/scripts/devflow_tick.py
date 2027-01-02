@@ -133,6 +133,14 @@ NOT_BASE_SIGNALS = frozenset({
     # the blocking aggregate.
     "Extended overlay cloud tests",
     "backend / Extended overlay cloud tests",
+    # Report-only (drift gate step 1); remove when it joins the blocking
+    # aggregate.
+    "API response drift (report)",
+    "backend / API response drift (report)",
+    # Non-gating dev-push alarm for released migrations not yet merged back from
+    # main; delta mode keeps dev merges tested until the back-merge lands.
+    "Released migrations (dev push)",
+    "backend / Released migrations (dev push)",
     "Base-health breaker",
 })
 # Two checks read every shard's records: the terminal inventory qualification

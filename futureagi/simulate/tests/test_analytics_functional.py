@@ -1078,6 +1078,7 @@ class TestRunResultsV3Views:
                 0.5,
             ),
             ("pass_fail", "Passed", False, 0.5, {}, "error", "inconclusive", None),
+            ("pass_fail", None, False, 0.5, {}, "timed_out", "inconclusive", None),
         ],
     )
     @pytest.mark.parametrize("required_rule", [False, True])
@@ -1158,7 +1159,7 @@ class TestRunResultsV3Views:
         )
 
         assert row["required_evals_failed"] == (
-            ["Quality Gate"] if expected == "failed" else []
+            ["Quality Gate"] if expected in ("failed", "inconclusive") else []
         )
 
         filtered = auth_client.get(
@@ -1178,7 +1179,7 @@ class TestRunResultsV3Views:
         )
         assert evaluation["passed"] == int(expected == "passed")
         assert evaluation["failed"] == int(expected == "failed")
-        assert evaluation["errored"] == int(status_value == "error")
+        assert evaluation["errored"] == int(expected == "inconclusive")
         if expected_score is None:
             assert evaluation["average_score"] is None
         else:
@@ -1448,10 +1449,11 @@ class TestRunResultsV3Views:
             {**query, "page": 2},
         )
         assert first.status_code == second.status_code == 200
+        assert first.json()["total_pages"] == 1
+        assert second.json()["groups"] == []
         group = first.json()["groups"][0]
-        assert len(group["result_ids"]) == 1
+        assert len(group["result_ids"]) == 2
         assert group["total"] == 2
-        assert group["aggregates"] == second.json()["groups"][0]["aggregates"]
         assert group["aggregates"] == {
             "csat": 7,
             "turns": 3,
@@ -1937,6 +1939,43 @@ class TestRunResultsV3Views:
         )
         assert "simulator" not in row["outcome_reason"].lower()
 
+    def test_evidence_missing_receipt_reports_artifact_domain_and_backend_copy(
+        self, auth_client, test_execution, analytics_call_executions
+    ):
+        call = analytics_call_executions[0]
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.error_message = "Something went wrong on our side."
+        call.call_metadata = {
+            "harness_outcome_status": "errored",
+            "hosted_harness_receipt": {
+                "status": "errored",
+                "sub_goals": [],
+                "failure": {
+                    "domain": "simulator",
+                    "code": "evidence_missing",
+                    "message": "tool capture failed for this scenario's call",
+                },
+            },
+        }
+        call.eval_outputs = {}
+        call.save(
+            update_fields=["status", "error_message", "call_metadata", "eval_outputs"]
+        )
+
+        row = next(
+            item
+            for item in auth_client.get(
+                f"/simulate/v3/test-executions/{test_execution.id}/calls/"
+            ).json()["results"]
+            if item["id"] == str(call.id)
+        )
+        assert row["failure_domain"] == "artifact"
+        assert row["failure_code"] == "evidence_missing"
+        assert row["outcome_reason"] == (
+            "This trial couldn't be scored because required tool evidence wasn't captured."
+        )
+        assert "simulator" not in row["outcome_reason"].lower()
+
     def test_a_call_where_nothing_it_tests_happened_reads_no_score(
         self, auth_client, test_execution, analytics_call_executions
     ):
@@ -2163,6 +2202,8 @@ class TestRunResultsV3Views:
             "score": None,
             "passed": None,
             "required": False,
+            "optional": False,
+            "pass_threshold": None,
             "subject_kind": "task",
         }
         assert _scoring(scoring) == {
@@ -2659,8 +2700,29 @@ class TestRunResultsV3Views:
         assert evaluations["policy-check"]["passed"] == 1
 
     def test_calls_groups_only_reference_the_requested_page(
-        self, auth_client, test_execution, analytics_call_executions
+        self,
+        auth_client,
+        test_execution,
+        analytics_call_executions,
+        organization,
+        workspace,
     ):
+        other_scenario = Scenarios.objects.create(
+            name="Secondary goal",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+            organization=organization,
+            workspace=workspace,
+        )
+        other_call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=other_scenario,
+            phone_number="+9100000099",
+            status="completed",
+            overall_score=0.8,
+            duration_seconds=30,
+        )
+
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/calls/",
             {"group_by": "goal", "page": 2, "page_size": 1},
@@ -2668,10 +2730,13 @@ class TestRunResultsV3Views:
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
-        assert body["count"] == len(analytics_call_executions)
+        assert body["count"] == len(analytics_call_executions) + 1
         assert body["page"] == 2
-        assert len(body["results"]) == 1
-        assert body["groups"][0]["result_ids"] == [body["results"][0]["id"]]
+        assert body["total_pages"] == 2
+        assert [row["id"] for row in body["results"]] == [str(other_call.id)]
+        assert len(body["groups"]) == 1
+        assert body["groups"][0]["total"] == 1
+        assert body["groups"][0]["result_ids"] == [str(other_call.id)]
 
     def test_sub_goal_groups_match_exact_memberships_across_pages(
         self, analytics_call_executions, django_assert_num_queries

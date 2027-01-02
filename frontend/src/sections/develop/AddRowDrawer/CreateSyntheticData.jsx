@@ -1,13 +1,7 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Drawer,
-  IconButton,
-  Typography,
-  Button,
-  Divider,
-} from "@mui/material";
+import { Box, IconButton, Typography, Button, Divider } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useForm, useFieldArray, FormProvider } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
@@ -26,8 +20,12 @@ import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { FormSelectField } from "src/components/FormSelectField";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  getSyntheticActionErrorMessage,
+  isSyntheticGenerationCanceled,
+  sanitizeSyntheticColumn,
+  SYNTHETIC_REQUEST_CANCELED_MESSAGE,
+} from "./CreateSyntheticData/common";
 import {
   syntheticDataColumnEventFields,
   syntheticDataEventFields,
@@ -83,7 +81,7 @@ const SyntheticDataDrawer = ({
   const navigate = useNavigate();
 
   const { data: knowledgeBaseList, refetch: refetchKnowledgeBaseList } =
-    useKnowledgeBaseList("", { enabled: !!open });
+    useKnowledgeBaseList("", { enabled: !!open }, { status: "indexed" });
 
   const knowledgeBaseOptions = useMemo(
     () =>
@@ -152,15 +150,41 @@ const SyntheticDataDrawer = ({
     setOpenDescription(false);
   };
 
+  const abortControllerRef = useRef(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const handleStopGeneration = () => {
+    abortControllerRef.current?.abort();
+  };
+
   const { mutate: createSyntheticData, isPending } = useMutation({
-    mutationFn: (data) => {
-      if (datasetId) {
-        return axios.post(
-          endpoints.develop.addSyntheticDataset(datasetId),
-          data,
-        );
-      } else {
-        return axios.post(endpoints.develop.createSyntheticDataset, data);
+    mutationFn: async (data) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      try {
+        if (datasetId) {
+          return await axios.post(
+            endpoints.develop.addSyntheticDataset(datasetId),
+            data,
+            { signal: controller.signal },
+          );
+        }
+        return await axios.post(endpoints.develop.createSyntheticDataset, data, {
+          signal: controller.signal,
+        });
+      } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
       }
     },
     onSuccess: (res) => {
@@ -182,10 +206,19 @@ const SyntheticDataDrawer = ({
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        if (!unmountedRef.current) {
+          enqueueSnackbar(SYNTHETIC_REQUEST_CANCELED_MESSAGE, {
+            variant: "info",
+          });
+        }
+        return;
+      }
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to create synthetic dataset", {
-          retryAction: "creating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not create synthetic dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -228,13 +261,11 @@ const SyntheticDataDrawer = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
+        return sanitizeSyntheticColumn(item, {
           description: replaceColumn(item.description, item.name),
           property,
           ...(datasetId && { is_new: true, skip: true }),
-        };
-        return newItem;
+        });
       }),
     };
 
@@ -269,21 +300,18 @@ const SyntheticDataDrawer = ({
 
   const knowledgeBaseDropdownDisabled = Boolean(knowledgeId);
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onCloseClick}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
-          // width: "480px",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -453,14 +481,26 @@ const SyntheticDataDrawer = ({
                 width: "100%",
               }}
             >
-              <Button
-                onClick={onCloseClick}
-                size="small"
-                fullWidth
-                variant="outlined"
-              >
-                Cancel
-              </Button>
+              {isPending ? (
+                <Button
+                  onClick={handleStopGeneration}
+                  size="small"
+                  fullWidth
+                  variant="outlined"
+                  color="error"
+                >
+                  Cancel request
+                </Button>
+              ) : (
+                <Button
+                  onClick={onCloseClick}
+                  size="small"
+                  fullWidth
+                  variant="outlined"
+                >
+                  Cancel
+                </Button>
+              )}
               <LoadingButton
                 fullWidth
                 size="small"
@@ -492,7 +532,7 @@ const SyntheticDataDrawer = ({
         title="Confirm Action"
         message="Are you sure you want to close?"
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

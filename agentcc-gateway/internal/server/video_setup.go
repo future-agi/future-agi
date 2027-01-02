@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -98,6 +99,9 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 		} else {
 			s.videoExporter = otel.NewStdoutExporter(os.Stdout)
 		}
+	}
+	if s.managed.Ledger != nil {
+		svc.SetManagedCredits(s.managed.Ledger, s.managed.RequireCredits, int(math.Round(s.managed.MarkupPercent*100)))
 	}
 	svc.SetTelemetry(s.metricsRegistry, s.videoExporter, s.cfg.OTel.ServiceName)
 	s.handlers.videoService = svc

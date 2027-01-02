@@ -8,11 +8,14 @@ concurrent sessions, and login edge cases like password reset and reinvite.
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.authentication import decrypt_message
+from accounts.authentication import access_token_cache_digest, decrypt_message
 from accounts.models import User
 from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
@@ -90,6 +93,33 @@ class TestLogoutInvalidatesTokens:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+    @pytest.mark.parametrize("cause", [RedisTimeoutError, RedisConnectionError])
+    def test_logout_works_while_the_cache_is_away(self, api_client, user, cause):
+        """The person is signed out and is told so. The sign-in that stays in the
+        cache is refused, also when the cache is back."""
+        tokens = _login(api_client, user.email).json()
+        headers = _auth_header(tokens["access"])
+        key = f"access_token_{_token_id(tokens['access'])}"
+        kept = {
+            "token_digest": access_token_cache_digest(tokens["access"]),
+            "user": user,
+            "non_saml_v1": True,
+        }
+        cache.set(key, kept, timeout=600)
+        assert api_client.get("/accounts/user-info/", **headers).status_code == 200
+
+        away = ConnectionInterrupted(connection=None)
+        away.__cause__ = cause("no answer")
+        with patch.object(type(caches["default"]), "delete", side_effect=away) as asked:
+            response = api_client.post("/accounts/logout/", **headers)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        # One try, not one for each token.
+        assert asked.call_count == 1
+
+        cache.set(key, kept, timeout=600)
+        assert api_client.get("/accounts/user-info/", **headers).status_code == 401
+        assert _refresh(api_client, tokens["refresh"]).status_code == 400
 
     def test_workspace_viewer_can_logout_with_workspace_header(
         self, api_client, organization, workspace
@@ -227,12 +257,13 @@ class TestLogoutInvalidatesTokens:
         assert logout_resp.status_code == status.HTTP_200_OK
         assert AuthToken.objects.get(id=_token_id(tokens["access"])).is_active is False
 
-    def test_logout_keeps_sos_session_refresh(self, api_client, user):
+    def test_logout_keeps_the_support_session(self, api_client, user):
         """Ending the user's own session leaves a support session running."""
         from accounts.services.sos_service import start_sos_session
 
         tokens = _login(api_client, user.email).json()
-        sos_tokens = start_sos_session(user, source="test")
+        sos_session = start_sos_session(user, source="test")
+        assert set(sos_session) == {"access"}
 
         logout_resp = api_client.post(
             "/accounts/logout/",
@@ -246,9 +277,8 @@ class TestLogoutInvalidatesTokens:
             _refresh(api_client, tokens["refresh"]).status_code
             == status.HTTP_400_BAD_REQUEST
         )
-        sos_resp = _refresh(api_client, sos_tokens["refresh"])
-        assert sos_resp.status_code == status.HTTP_200_OK
-        assert "access" in sos_resp.json()
+        sos_row = AuthToken.objects.get(id=_token_id(sos_session["access"]))
+        assert sos_row.is_active is True
 
 
 @pytest.mark.integration
@@ -257,17 +287,28 @@ class TestRefreshKeepsSessionKind:
     """A refresh issues an access token of the same kind as the session."""
 
     def test_refreshed_support_session_is_still_one(self, api_client, user):
-        """The access token a support session's refresh issues is still turned
-        away where the user's own sign-in is needed; a refresh of the user's
-        own session issues an ordinary access token."""
-        from accounts.models.auth_token import SOS_ORIGIN
-        from accounts.services.sos_service import start_sos_session
+        """The access token an older support session's refresh issues is still
+        turned away where the user's own sign-in is needed; a refresh of the
+        user's own session issues an ordinary access token.
+
+        New support sessions have no refresh token; a refresh row with
+        ``SOS_ORIGIN`` is one minted before that, until it expires."""
+        from accounts.models.auth_token import (
+            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            SOS_ORIGIN,
+        )
+        from accounts.services.token_service import _mint
 
         own_tokens = _login(api_client, user.email).json()
-        sos_tokens = start_sos_session(user, source="test")
+        legacy_sos_refresh = _mint(
+            user,
+            AuthTokenType.REFRESH,
+            REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
+            auth_origin=SOS_ORIGIN,
+        )
 
         own_resp = _refresh(api_client, own_tokens["refresh"])
-        sos_resp = _refresh(api_client, sos_tokens["refresh"])
+        sos_resp = _refresh(api_client, legacy_sos_refresh)
         assert own_resp.status_code == status.HTTP_200_OK
         assert sos_resp.status_code == status.HTTP_200_OK
         sos_access = sos_resp.json()["access"]
@@ -901,13 +942,15 @@ class TestLoginAfterOrgRemovalAndReinvite:
 
 
 @pytest.mark.django_db
-def test_login_accepts_pending_invite_from_another_org(api_client, user, organization):
-    """Logging in accepts a pending invite the user has not joined yet.
+def test_login_does_not_auto_accept_pending_invite_from_another_org(
+    api_client, user, organization
+):
+    """Logging in leaves a pending invite to another org untouched.
 
-    The invite email tells an existing user to sign in. Login calls
-    invite.accept for that pending invite, so the membership becomes active
-    when the user signs in.
+    Existing users explicitly accept pending invitations via the invite-accept
+    link instead of joining implicitly during sign-in.
     """
+    from accounts.invite_tokens import make_existing_user_invite_token
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     other = Organization.objects.create(name="Inviting Org")
@@ -953,20 +996,36 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
     home = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=organization
     )
     assert home.is_active is True
 
+    # Explicit acceptance with the signed token activates the memberships.
+    token = make_existing_user_invite_token(user, invite)
+    authed = APIClient()
+    authed.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+    accept_resp = authed.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accept_resp.status_code == status.HTTP_200_OK
+    membership.refresh_from_db()
+    workspace_membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is True
+    assert workspace_membership.is_active is True
+    assert invite.status == InviteStatus.ACCEPTED
+
 
 @pytest.mark.django_db
-def test_login_with_only_a_pending_invite_signs_into_that_org(
+def test_login_with_only_a_pending_invite_requires_explicit_accept(
     api_client, user, organization
 ):
-    """A user whose only membership is a pending invite gets into that org."""
+    """A user with only a pending invite stays unjoined until explicit accept."""
+    from accounts.invite_tokens import make_existing_user_invite_token
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
     OrganizationMembership.no_workspace_objects.filter(
@@ -989,14 +1048,25 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is not True
+    assert resp.json().get("requires_org_setup") is True
 
+    membership.refresh_from_db()
+    invite.refresh_from_db()
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
+
+    # Explicit acceptance activates the membership using the session from login.
+    token = make_existing_user_invite_token(user, invite)
+    authed = APIClient()
+    authed.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+    accept_resp = authed.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accept_resp.status_code == status.HTTP_200_OK
     membership.refresh_from_db()
     invite.refresh_from_db()
     assert membership.is_active is True
     assert invite.status == InviteStatus.ACCEPTED
-    user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
 
 
 # ---------------------------------------------------------------------------

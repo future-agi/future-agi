@@ -66,6 +66,67 @@ spec:
       securityContext:
         {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $g.podSecurityContext) | nindent 8 }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $g "spread" true "component" "omega-gateway" "multi" (include "futureagi.multiReplica" $g))) "indent" 6) }}
+      {{- if or .Values.omega.hostEvents.existingSecret (include "futureagi.omega.console.hasBundleImage" .) }}
+      initContainers:
+        {{- if .Values.omega.hostEvents.existingSecret }}
+        - name: prepare-host-events-keyring
+          image: {{ include "futureagi.image" (dict "root" . "image" $g.image) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $g.image) }}
+          command:
+            - node
+            - -e
+            - |
+              const fs = require("node:fs");
+              const raw = fs.readFileSync("/var/run/secrets/futureagi/omega-host-events-raw/secret", "utf8").trim();
+              const outPath = "/var/run/secrets/futureagi/omega-host-events/keyring.json";
+              let payload = raw;
+              if (!raw.startsWith("{")) {
+                const keyId = process.env.OMEGA_GATEWAY_HOST_EVENTS_KEY_ID || "default";
+                payload = JSON.stringify({ schemaVersion: "omega-host-events-secrets/v1", keys: [{ keyId, secret: raw }] });
+              }
+              fs.writeFileSync(outPath, payload, { mode: 0o600 });
+              fs.chmodSync(outPath, 0o600);
+          env:
+            - name: OMEGA_GATEWAY_HOST_EVENTS_KEY_ID
+              value: {{ .Values.omega.hostEvents.keyId | default "default" | quote }}
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $g.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: omega-host-events-raw
+              mountPath: /var/run/secrets/futureagi/omega-host-events-raw
+              readOnly: true
+            - name: omega-host-events
+              mountPath: /var/run/secrets/futureagi/omega-host-events
+        {{- end }}
+        {{- if include "futureagi.omega.console.hasBundleImage" . }}
+        {{- $cb := $g.console.bundleImage }}
+        - name: copy-omega-console-bundle
+          image: {{ include "futureagi.image" (dict "root" . "image" $cb) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $cb) }}
+          env:
+            - name: OMEGA_CONSOLE_TARGET_DIR
+              value: /out
+            - name: OMEGA_CONSOLE_SOURCE_DIR
+              value: {{ $cb.sourceDir | default "/srv/omega-console" | quote }}
+          command:
+            - sh
+            - -eu
+            - -c
+            - |
+              src="${OMEGA_CONSOLE_SOURCE_DIR:-/srv/omega-console}"
+              mkdir -p /out
+              find /out -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+              cp -a "${src}/." /out/
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $g.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: omega-console-static
+              mountPath: /out
+        {{- end }}
+      {{- end }}
       containers:
         - name: omega-gateway
           image: {{ include "futureagi.image" (dict "root" . "image" $g.image) }}
@@ -116,9 +177,19 @@ spec:
               mountPath: /etc/omega-gateway/ca
               readOnly: true
             {{- end }}
+            {{- if .Values.omega.hostEvents.existingSecret }}
+            - name: omega-host-events
+              mountPath: /var/run/secrets/futureagi/omega-host-events
+              readOnly: true
+            {{- end }}
             {{- if and $g.otlp.tracesUrl $g.otlp.credentials.existingSecret }}
             - name: otlp-credentials
               mountPath: /var/run/secrets/futureagi/omega-otlp
+              readOnly: true
+            {{- end }}
+            {{- if include "futureagi.omega.console.hasBundleImage" . }}
+            - name: omega-console-static
+              mountPath: {{ include "futureagi.omega.console.staticDir" . }}
               readOnly: true
             {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
@@ -155,6 +226,18 @@ spec:
               - key: {{ $ca.key }}
                 path: ca.crt
         {{- end }}
+        {{- if .Values.omega.hostEvents.existingSecret }}
+        - name: omega-host-events-raw
+          secret:
+            secretName: {{ .Values.omega.hostEvents.existingSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.omega.hostEvents.secretKey | default .Values.omega.hostEvents.key | default "secret" }}
+                path: secret
+        - name: omega-host-events
+          emptyDir:
+            medium: Memory
+        {{- end }}
         {{- if and $g.otlp.tracesUrl $g.otlp.credentials.existingSecret }}
         - name: otlp-credentials
           secret:
@@ -163,6 +246,10 @@ spec:
             items:
               - key: {{ $g.otlp.credentials.key }}
                 path: credentials.json
+        {{- end }}
+        {{- if include "futureagi.omega.console.hasBundleImage" . }}
+        - name: omega-console-static
+          emptyDir: {}
         {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
 ---

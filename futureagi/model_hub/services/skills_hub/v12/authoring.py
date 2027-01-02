@@ -19,6 +19,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextOperation,
 )
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.authoring_foundation import (
     acknowledge_head_locked,
     head_review,
@@ -70,6 +71,7 @@ def actor_for_principal(principal: SkillPrincipal) -> Actor:
             if principal.api_key_id
             else None
         ),
+        agent=principal.agent,
     )
 
 
@@ -282,7 +284,9 @@ def create_context(
 ) -> dict:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=True)
-    Workspace.no_workspace_objects.select_for_update().get(
+    # NO KEY UPDATE: serializes context creation without blocking the foreign
+    # key checks other transactions run on this workspace at COMMIT.
+    Workspace.no_workspace_objects.select_for_update(no_key=True).get(
         pk=principal.scope.workspace_id, organization_id=principal.scope.organization_id
     )
     request = {"name": name, "description": description, "tags": tags, "files": files}
@@ -307,6 +311,9 @@ def create_context(
         else [{"path": "AGENTS.md", "content": "# Instructions\n"}]
     )
     _validate_payload(files, "")
+    refuse_agent_secrets(
+        agent=principal.agent, files=files, texts=[name, description, *tags]
+    )
     checks = check_context_files(files=files, complete=False)
     # Drafts may be incomplete, but never accept generated or host-control paths.
     if any(item["code"] == "unsupported_instruction_scope" for item in checks["items"]):
@@ -906,6 +913,9 @@ def publish_context_draft(
             draft=draft,
             candidate_digest=compiled.digest,
             review_fingerprint=review_fingerprint,
+        )
+        refuse_agent_secrets(
+            agent=principal.agent, files=compiled.files, checks=compiled.checks
         )
         if compiled.checks["summary"]["warnings"] and not acknowledge_warnings:
             raise SkillsHubError(

@@ -18,7 +18,7 @@ export const VersionNumber = ({ number }) => (
       px: 0.75,
       pt: 0.25,
       pb: 0.25,
-      lineHeight: "16px",
+      lineHeight: "14px",
       fontVariantNumeric: "tabular-nums",
       flexShrink: 0,
     }}

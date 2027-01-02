@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "prestashop"
-version: "1.0.0"
+version: "1.0.1"
 name: "PrestaShop"
 description: "Open-source ecommerce store webservice API managing products, stock, carts, and orders."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://devdocs.prestashop-project.org/8/webservice/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://devdocs.prestashop-project.org/8/webservice/"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -126,7 +127,7 @@ class TestSurfaceMeasurementStatusModelAndIngestion:
         metadata: dict = {}
         with patch(
             "simulate.services.hosted_harness_ingestion._read_hosted_json_artifact",
-            side_effect=lambda art, *, field: (
+            side_effect=lambda art, *, field, prefetched_bytes=None: (
                 timeline_doc if art.kind == "visual_timeline" else guards_doc
             ),
         ):
@@ -410,7 +411,7 @@ class TestRunExportV3AndSummaryMetrics:
         execution = _make_execution(organization, workspace)
         scenario = _make_scenario(organization, workspace, name="Find product price")
         now = timezone.now()
-        rlds_key = "harness-trial-media/org-1/job-1/call-measured-rlds.jsonl"
+        rlds_key = f"harness-trial-media/{organization.id}/job-1/measured-rlds.jsonl"
 
         measured_pass = CallExecution.objects.create(
             test_execution=execution,
@@ -761,6 +762,33 @@ class TestRunExportV3AndSummaryMetrics:
             ]
             ids_all = {row["call_id"] for row in rows_all}
             assert ids_all == {str(c.id) for c in calls.values()}
+
+    def test_export_reads_only_trajectories_kept_for_the_runs_organization(
+        self, auth_client, organization, workspace
+    ):
+        execution, calls, _rlds_key = self._seed_live_web_run(organization, workspace)
+        call = calls["measured_pass"]
+        other_key = f"harness-trial-media/{uuid.uuid4()}/job-1/measured-rlds.jsonl"
+        visual = call.call_metadata["alk_visual_artifacts"]
+        visual["rlds_trajectory"]["object_key"] = other_key
+        call.save(update_fields=["call_metadata"])
+
+        with patch(
+            "simulate.services.run_export.get_storage_client",
+            return_value=self._fake_storage_client(
+                other_key, [{"step": 1, "action": {"type": "click"}, "reward": 1.0}]
+            ),
+        ):
+            resp = auth_client.post(
+                EXPORT_URL.format(execution.id),
+                data={"format": "rlds_jsonl"},
+                format="json",
+            )
+            assert resp.status_code == status.HTTP_200_OK
+            rows = [json.loads(line) for line in _read_stream(resp).splitlines()]
+
+        steps = {row["call_id"]: row["steps"] for row in rows}
+        assert steps[str(call.id)] == []
 
     def test_export_sft_jsonl_streams_chat_format_and_respects_recording_retention(
         self, auth_client, organization, workspace

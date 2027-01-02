@@ -12,13 +12,19 @@ split follow-up closes that.
 """
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
+from simulate.held_back_metadata import HELD_BACK_METADATA_KEY as HELD_BACK_METADATA_KEY
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import (
@@ -37,19 +43,17 @@ from simulate.services.hosted_harness_gateway import (
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import (
-    trial_verdict,
-    wilson_interval,
-)
+from simulate.services.run_compare import trial_verdict
 
-# The environment payload metadata key; never copied to a run's payload.
-HELD_BACK_METADATA_KEY = "verify_held_back"
 # A verify run's payload metadata key: the locked version whose test split it held
 # back. A verify without one held back a sample.
 VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
-# because a coding agent had read them before the lock.
+# because a scoped agent read them or a full-access read stamp covered them.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -74,21 +78,45 @@ class HeldBack:
     locked_version_id: UUID | None
 
 
+def malformed_held_back() -> HostedHarnessError:
+    return HostedHarnessError(
+        "held_back_invalid",
+        "Cannot read or verify these cases because the stored held-back set is malformed.",
+        status_code=409,
+    )
+
+
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
-    """The environment's held-back cases, or ``None`` before any were chosen."""
-    stored = ((environment.payload or {}).get("metadata") or {}).get(
-        HELD_BACK_METADATA_KEY
-    )
-    if not isinstance(stored, Mapping):
-        return None
-    locked_version_id = stored.get("locked_version_id")
-    return HeldBack(
-        suite_version_id=UUID(str(stored["suite_version_id"])),
-        scenario_keys=tuple(stored["scenario_keys"]),
-        seen_keys=tuple(stored.get("seen_keys") or ()),
-        read_keys=tuple(stored.get("read_keys") or ()),
-        locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
-    )
+    """The environment's held-back cases, or ``None`` before any were chosen.
+
+    Strict: a stored set that is not a mapping, or whose keys are not lists of
+    strings, raises ``held_back_invalid``. It is never read as absent or coerced,
+    so no caller samples, carries or marks a replacement over it."""
+    metadata = (environment.payload or {}).get("metadata", {})
+    try:
+        if not isinstance(metadata, Mapping):
+            raise ValueError("invalid metadata")
+        if HELD_BACK_METADATA_KEY not in metadata:
+            return None
+        stored = metadata[HELD_BACK_METADATA_KEY]
+        if not isinstance(stored, Mapping):
+            raise ValueError("invalid set")
+        for field in ("scenario_keys", "seen_keys", "read_keys"):
+            keys = stored.get(field, [])
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                raise ValueError("invalid case keys")
+        locked_version_id = stored.get("locked_version_id")
+        return HeldBack(
+            suite_version_id=UUID(str(stored["suite_version_id"])),
+            scenario_keys=tuple(stored["scenario_keys"]),
+            seen_keys=tuple(stored.get("seen_keys", [])),
+            read_keys=tuple(stored.get("read_keys", [])),
+            locked_version_id=(
+                UUID(str(locked_version_id)) if locked_version_id else None
+            ),
+        )
+    except (KeyError, ValueError) as exc:
+        raise malformed_held_back() from exc
 
 
 def coding_agent_key(request: Any) -> OrgApiKey | None:
@@ -134,10 +162,98 @@ def refusal_body(exc: Any, request: Any) -> dict[str, Any]:
     return body
 
 
+def _filter_fault_targets(
+    targets: list[Any],
+    kept_actors: Sequence[Mapping[str, Any]],
+    dropped_actors: Sequence[Mapping[str, Any]],
+) -> list[Any]:
+    """Recompute or trim fault_targets approval options after dropping actors."""
+    from simulate.services.harness_actor_rules import ActorRecord
+    from simulate.services.scenario_faults import (
+        APPROVAL_REQUIRED,
+        approval_options,
+        fault_modes,
+    )
+
+    if any(actor.get("permitted_actions") for actor in (*kept_actors, *dropped_actors)):
+        kept_cast: list[ActorRecord] = [
+            cast(ActorRecord, dict(actor)) for actor in kept_actors
+        ]
+        rebuilt: list[Any] = []
+        for target in targets:
+            if not isinstance(target, Mapping):
+                rebuilt.append(target)
+                continue
+            approvals = approval_options(str(target.get("action") or ""), kept_cast)
+            rebuilt.append(
+                {
+                    **target,
+                    "modes": fault_modes(
+                        reachable=bool(target.get("reachable")),
+                        writes=bool(target.get("writes")),
+                        approvals=approvals,
+                    ),
+                }
+            )
+        return rebuilt
+
+    kept_names = {
+        str(actor.get("name") or actor.get("id") or "")
+        for actor in kept_actors
+        if actor.get("name") or actor.get("id")
+    }
+    dropped_names = {
+        str(actor.get("name") or actor.get("id") or "")
+        for actor in dropped_actors
+        if actor.get("name") or actor.get("id")
+    } - kept_names
+    if not dropped_names:
+        return targets
+
+    trimmed: list[Any] = []
+    for target in targets:
+        if not isinstance(target, Mapping) or not isinstance(target.get("modes"), list):
+            trimmed.append(target)
+            continue
+        modes: list[Any] = []
+        for mode in target["modes"]:
+            if (
+                not isinstance(mode, Mapping)
+                or mode.get("mode") != APPROVAL_REQUIRED
+                or not isinstance(mode.get("approval_options"), list)
+            ):
+                modes.append(mode)
+                continue
+            kept_options: list[dict[str, Any]] = []
+            for option in mode["approval_options"]:
+                if not isinstance(option, Mapping):
+                    continue
+                value = str(option.get("value") or "")
+                label = str(option.get("label") or "")
+                prefix = f"{value}, by "
+                if label.startswith(prefix):
+                    holders = [
+                        holder
+                        for holder in label[len(prefix) :].split(", ")
+                        if holder and holder not in dropped_names
+                    ]
+                    if not holders:
+                        continue
+                    kept_options.append(
+                        {**option, "label": f"{prefix}{', '.join(holders)}"}
+                    )
+                else:
+                    kept_options.append(dict(option))
+            if kept_options:
+                modes.append({**mode, "approval_options": kept_options})
+        trimmed.append({**target, "modes": modes})
+    return trimmed
+
+
 def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, Any]:
     """An environment detail read with the ``keys`` scenarios taken out: their rows,
-    their authoring results, the personas only they use, the checks only they make,
-    and the counts of each."""
+    their authoring results, the personas and actors only they use, the checks only
+    they make, and the counts of each."""
     hidden = set(keys)
     if not hidden:
         return detail
@@ -150,6 +266,19 @@ def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, A
         if row["scenario_key"] in hidden
         for goal in row["sub_goals"]
     } - shown_goals
+    shown_actor_counts: dict[str, int] = {}
+    for row in scenarios:
+        for actor in row.get("actors") or []:
+            if isinstance(actor, Mapping) and actor.get("id"):
+                actor_id = str(actor["id"])
+                shown_actor_counts[actor_id] = shown_actor_counts.get(actor_id, 0) + 1
+    hidden_only_actors = {
+        str(actor["id"])
+        for row in rows
+        if row["scenario_key"] in hidden
+        for actor in row.get("actors") or []
+        if isinstance(actor, Mapping) and actor.get("id")
+    } - set(shown_actor_counts)
     overview = {
         **detail["overview"],
         "scenario_count": max(
@@ -173,15 +302,47 @@ def detail_without(detail: dict[str, Any], keys: Collection[str]) -> dict[str, A
         shown["world"] = {**detail["world"], "personas": personas}
         if overview.get("personas_count") is not None:
             overview["personas_count"] = len(personas) or None
-    if detail["contract"] is not None and hidden_goals:
-        goals = [
-            goal
-            for goal in detail["contract"]["sub_goals"]
-            if goal["name"] not in hidden_goals
-        ]
-        shown["contract"] = {**detail["contract"], "sub_goals": goals}
-        if overview.get("sub_goals_count") is not None:
-            overview["sub_goals_count"] = len(goals)
+    contract = detail["contract"]
+    if contract is not None:
+        updated_contract: dict[str, Any] = dict(contract)
+        contract_changed = False
+        if hidden_goals:
+            goals = [
+                goal
+                for goal in contract["sub_goals"]
+                if goal["name"] not in hidden_goals
+            ]
+            updated_contract["sub_goals"] = goals
+            contract_changed = True
+            if overview.get("sub_goals_count") is not None:
+                overview["sub_goals_count"] = len(goals)
+        raw_call_actors = contract.get("call_actors")
+        if isinstance(raw_call_actors, list):
+            kept_actors: list[dict[str, Any]] = []
+            dropped_actors: list[Mapping[str, Any]] = []
+            for entry in raw_call_actors:
+                if not isinstance(entry, Mapping):
+                    continue
+                actor_id = str(entry.get("id") or "")
+                if actor_id in hidden_only_actors:
+                    dropped_actors.append(entry)
+                    continue
+                kept_actors.append(
+                    {
+                        **entry,
+                        "scenarios_count": shown_actor_counts.get(actor_id, 0),
+                    }
+                )
+            updated_contract["call_actors"] = kept_actors
+            contract_changed = True
+            if dropped_actors and isinstance(contract.get("fault_targets"), list):
+                updated_contract["fault_targets"] = _filter_fault_targets(
+                    contract["fault_targets"], kept_actors, dropped_actors
+                )
+            if shown.get("actors_tab") == "list" and not kept_actors:
+                shown["actors_tab"] = None
+        if contract_changed:
+            shown["contract"] = updated_contract
     return shown
 
 
@@ -246,14 +407,28 @@ CAUSE_WORDS = {
         "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
         "CLI command, then push a new agent version."
     ),
+    FailureCause.EGRESS_BLOCKED: egress_blocked_message(),
     FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
     ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
@@ -275,7 +450,7 @@ def has_plain_words(failure: Mapping[str, Any]) -> bool:
     """Whether a person's failure gets product wording instead of the recorded diagnostic."""
     return (
         failure_cause(failure) is not None
-        or failure.get("code") == START_TIMEOUT_CODE
+        or failure.get("code") in (START_TIMEOUT_CODE, EGRESS_BLOCKED)
         or (
             failure.get("domain") == "infrastructure"
             and failure.get("retryable") is not False
@@ -287,9 +462,14 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
     """A failure's message as a coding agent and a call row read it: when the failure has a
     cause, what it means and what to do, with a named cause's code last; otherwise fixed text
     for its code. An unknown cause reads as words only: the machine field still says it."""
+    if failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     cause = failure_cause(failure)
     if cause == UNKNOWN_FAILURE_CAUSE:
         return CAUSE_WORDS[cause]
+    if cause == FailureCause.EGRESS_BLOCKED:
+        words = egress_blocked_message(blocked_hosts_from(failure))
+        return f"{words} (cause: {cause})"
     if cause is not None:
         return f"{CAUSE_WORDS[cause]} (cause: {cause})"
     code = str(failure.get("code") or "failed")
@@ -297,6 +477,47 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
 
 
 _VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+_BARE_ERROR_CLASS = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):?\s*$"
+)
+_TRAILING_BARE_ERROR_CLASS = re.compile(
+    r"(?:^|[\s:;.-]+)(?:[A-Za-z_][A-Za-z0-9_]*\.)*[A-Z][A-Za-z0-9_]*"
+    r"(?:Error|Exception|Warning|Fault):\s*$"
+)
+_STAGE_LABELS = {
+    "provisioning": "provisioning the environment",
+    "installing_dependencies": "installing dependencies",
+    "generating_environment": "building the environment",
+    "building_environment": "building the environment",
+    "generating_scenarios": "generating scenarios",
+    "validating_scenarios": "validating scenarios",
+    "validating_environment": "validating the environment",
+    "running": "running the agent",
+}
+
+
+def _clean_failure_detail(message: str) -> str:
+    """Strip bare exception class names (such as ``BundleAuthorError:``) with no detail."""
+    cleaned = message.strip()
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    cleaned = _TRAILING_BARE_ERROR_CLASS.sub("", cleaned).strip(" :;-")
+    if not cleaned or _BARE_ERROR_CLASS.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _stage_label(failure: Mapping[str, Any]) -> str | None:
+    stage = str(failure.get("stage") or "").strip().lower()
+    return _STAGE_LABELS.get(stage)
+
+
+def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
+    return (
+        failure.get("domain") == "infrastructure"
+        and failure.get("retryable") is not False
+    )
 
 
 def person_failure_message(
@@ -318,6 +539,11 @@ def person_failure_message(
 
     if attribution_enabled() and audience != "staff":
         return public_sentence_for_failure(failure)
+    if (
+        failure.get("code") == EGRESS_BLOCKED
+        or failure_cause(failure) == EGRESS_BLOCKED
+    ):
+        return egress_blocked_message(blocked_hosts_from(failure))
     if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
         match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
         if match:
@@ -329,15 +555,33 @@ def person_failure_message(
             else:
                 remedy = f"Check the {location} field in the job"
             return f"{remedy} before building the environment ({location}: {reason})."
+    stage_name = _stage_label(failure)
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE
         if has_plain_words(failure):
+            if stage_name:
+                return (
+                    f"Stopped while {stage_name} — a temporary platform issue "
+                    "occurred. Run it again; it doesn't count against the agent."
+                )
             return (
                 "Stopped — an issue occurred while running this. Run it again; "
                 "it doesn't count against the agent."
             )
-        return str(failure.get("message") or "")
+        cleaned = _clean_failure_detail(str(failure.get("message") or ""))
+        if not cleaned and stage_name:
+            if _is_retryable_platform_failure(failure):
+                return (
+                    f"Build failed while {stage_name} due to a temporary "
+                    "platform issue. Run it again; it doesn't count against "
+                    "the agent."
+                )
+            return (
+                f"Build failed while {stage_name}. Check your agent "
+                "configuration and logs, then try again."
+            )
+        return cleaned
     words = coding_agent_failure_message(failure)
     message = str(failure.get("message") or "")
     label = _FAILURE_LABELS.get(str(failure.get("code") or ""))
@@ -345,6 +589,14 @@ def person_failure_message(
         message = message[len(label) + 2 :]
     elif message == label:
         message = ""
+    message = _clean_failure_detail(message)
+    if not message and failure_cause(failure) == UNKNOWN_FAILURE_CAUSE and stage_name:
+        if _is_retryable_platform_failure(failure):
+            return (
+                f"Failed while {stage_name} due to a temporary platform issue. "
+                "Run it again; it doesn't count against the agent."
+            )
+        return f"Failed while {stage_name}. {words}"
     return f"{words} {message}" if message else words
 
 
@@ -360,17 +612,21 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
             trimmed_status["failure_summary"] = None
         failure = trimmed_status.get("failure")
         if isinstance(failure, Mapping):
+            cause = failure_cause(failure)
+            hosts = (
+                blocked_hosts_from(failure)
+                if failure.get("code") == EGRESS_BLOCKED
+                or cause == FailureCause.EGRESS_BLOCKED
+                else []
+            )
             trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
                     if name in failure
                 },
-                **(
-                    {"cause": cause}
-                    if (cause := failure_cause(failure)) is not None
-                    else {}
-                ),
+                **({"cause": cause} if cause is not None else {}),
+                **({"details": {"blocked_hosts": hosts}} if hosts else {}),
                 "message": coding_agent_failure_message(failure),
             }
         shown["status"] = trimmed_status
@@ -421,10 +677,12 @@ def version_verify(
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
     when every sub-goal held and fails on a failed required eval; one nothing decided
-    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
-    once the run has finished. It says how the cases were chosen: a verify that ran
-    before its pair was locked held back a sample, and stays one. On a lock it counts
-    the test cases it left out because a coding agent had read them, never naming one."""
+    counts as neither. The range is the 95% Wilson interval with a case as the sampling
+    unit (via ``scenario_interval``), once the run has finished and enough cases have a
+    decided trial. It says how the cases were chosen: a verify that ran before its pair
+    was locked held back a sample, and stays one. On a lock it counts the test cases it
+    left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_reliability_v3 import scenario_interval
     from simulate.services.run_results_v3 import call_outcome
     from simulate.services.run_results_v3_scoring import (
         LiveEvals,
@@ -435,7 +693,9 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = (run.payload or {}).get("metadata") or {}
     locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
     lock = (
-        HarnessLockedVersion.no_workspace_objects.filter(id=locked_version_id)
+        HarnessLockedVersion.no_workspace_objects.filter(
+            id=locked_version_id, environment__organization_id=run.organization_id
+        )
         .values_list("label", "unlocked_at")
         .first()
         if locked_version_id
@@ -447,10 +707,12 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     specs = {eval_id: one.spec for eval_id, one in live.items()}
     judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
+    by_case: dict[Any, list[int]] = {}
     for execution in (
         HostedHarnessExecution.no_workspace_objects.filter(job=run)
         .select_related("call_execution")
         .only(
+            "source_scenario_id",
             "call_execution",
             "call_execution__status",
             "call_execution__eval_outputs",
@@ -473,11 +735,28 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
             else None,
             judged=judged_by_required,
         )
-        passed += verdict is True
-        failed += verdict is False
+        if verdict is True:
+            passed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[0] += 1
+            counts[1] += 1
+        elif verdict is False:
+            failed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[1] += 1
     rate = None
-    if run.state in FINISHED_RUN_STATES and passed + failed:
-        rate = [round(bound, 4) for bound in wilson_interval(passed, passed + failed)]
+    if run.state in FINISHED_RUN_STATES and by_case:
+        interval = scenario_interval(
+            [
+                (case_passed, case_decided)
+                for case_passed, case_decided in by_case.values()
+            ]
+        )
+        if interval is not None:
+            rate = [
+                round(interval["low"] / 100, 4),
+                round(interval["high"] / 100, 4),
+            ]
     return {
         "state": run.state,
         "passed": passed,
@@ -485,7 +764,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "total": total,
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
-        "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "limited_validation": 0 < cases < HELD_BACK_VERIFIED_MIN,
         "held_back_by": "lock" if lock is not None else "sample",
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None

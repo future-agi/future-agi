@@ -16,6 +16,7 @@ import {
   NOT_IN_RELEASE,
   dimExceptLine,
 } from "src/components/NotInRelease/notInRelease";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import WorkspaceSharingCard from "../WorkspaceSharingCard";
 
 // The Sharing card on Settings > Workspace > General. While this build does
@@ -24,6 +25,9 @@ import WorkspaceSharingCard from "../WorkspaceSharingCard";
 // Flipped to served, it is the working card it always was.
 
 const POLICY_URL = "/model-hub/workspaces/ws-1/sharing-policy/";
+// The server answers for the workspace in this header only, and the page may
+// be open for another workspace than the current one.
+const IN_WORKSPACE = { headers: { "X-Workspace-Id": "ws-1" } };
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
@@ -105,7 +109,10 @@ beforeEach(() => {
   h.put.mockReset();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  setLaunchOverrideForTest(null);
+  cleanup();
+});
 
 describe("Sharing while this build does not serve the policy", () => {
   it("is shown with both controls off and disabled, and the shared release line says why", () => {
@@ -120,10 +127,10 @@ describe("Sharing while this build does not serve the policy", () => {
     expect(publicLinks).not.toBeChecked();
     expect(publicLinks).toHaveAccessibleDescription(NOT_IN_RELEASE);
     expect(
-      sharing.getByText("· Allow public, read-only links to datasets", {
-        exact: false,
-      }),
+      sharing.getByText("· Allow read-only dataset links", { exact: false }),
     ).toBeVisible();
+    // No page of this build makes or opens a link for an outside reviewer.
+    expect(card).not.toHaveTextContent(/review/i);
 
     expect(sharing.getByText("Links expire after at most")).toBeVisible();
     const maxDays = sharing.getByLabelText(
@@ -165,10 +172,9 @@ describe("Sharing while this build does not serve the policy", () => {
 
     const rows = {
       switchLabel,
-      description: sharing.getByText(
-        "· Allow public, read-only links to datasets",
-        { exact: false },
-      ),
+      description: sharing.getByText("· Allow read-only dataset links", {
+        exact: false,
+      }),
       expiry: sharing.getByText("Links expire after at most"),
       days: sharing.getByText("days"),
       expiryNote: sharing.getByText(
@@ -216,7 +222,7 @@ describe("Sharing with production defaults", () => {
     const publicLinks = await screen.findByRole("checkbox", {
       name: "Public links",
     });
-    expect(h.get).toHaveBeenCalledWith(POLICY_URL);
+    expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE);
     expect(publicLinks).toBeEnabled();
     expect(publicLinks).toBeChecked();
     expect(
@@ -226,7 +232,11 @@ describe("Sharing with production defaults", () => {
 
     fireEvent.click(publicLinks);
     await waitFor(() =>
-      expect(h.put).toHaveBeenCalledWith(POLICY_URL, { public_links: false }),
+      expect(h.put).toHaveBeenCalledWith(
+        POLICY_URL,
+        { public_links: false },
+        IN_WORKSPACE,
+      ),
     );
     await waitFor(() => expect(publicLinks).not.toBeChecked());
     await waitFor(() =>
@@ -253,7 +263,33 @@ describe("Sharing with production defaults", () => {
 
   it("renders nothing, as before, while no policy has arrived", async () => {
     showCard();
-    await waitFor(() => expect(h.get).toHaveBeenCalledWith(POLICY_URL));
+    await waitFor(() =>
+      expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE),
+    );
     expect(screen.queryByTestId("workspace-sharing-card")).toBeNull();
+  });
+});
+
+describe("Sharing in a launch/production build", () => {
+  it("renders the sharing policy form by default even when launch mode is on", async () => {
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    h.get.mockResolvedValue({ data: policy() });
+    showCard();
+
+    const publicLinks = await screen.findByRole("checkbox", {
+      name: "Public links",
+    });
+    expect(h.get).toHaveBeenCalledWith(POLICY_URL, IN_WORKSPACE);
+    expect(publicLinks).toBeEnabled();
+    expect(publicLinks).toBeChecked();
+    expect(screen.queryByText(NOT_IN_RELEASE)).toBeNull();
+  });
+
+  it("still hides the form behind the release notice when policyServed={false} is passed explicitly", () => {
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    showCard({ policyServed: false });
+
+    expect(screen.getByText(NOT_IN_RELEASE)).toBeVisible();
+    expect(h.get).not.toHaveBeenCalled();
   });
 });

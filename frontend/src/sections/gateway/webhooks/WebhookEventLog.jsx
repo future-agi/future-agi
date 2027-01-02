@@ -336,6 +336,7 @@ function DeliveryDrawer({
             })}
           >
             <Button
+              variant="outlined"
               aria-expanded={showPayload}
               onClick={() => setShowPayload((open) => !open)}
             >
@@ -344,6 +345,7 @@ function DeliveryDrawer({
             <Stack direction="row" alignItems="center" gap={1}>
               {requestId && (
                 <Button
+                  variant="outlined"
                   onClick={() =>
                     copyText(String(requestId), "Reference copied")
                   }
@@ -382,6 +384,7 @@ function DeliveryDrawer({
                         {label}
                       </Typography>
                       <Button
+                        variant="outlined"
                         aria-label={copyName}
                         onClick={() => copyText(value, "Reference copied")}
                       >
@@ -517,13 +520,14 @@ const WebhookEventLog = ({
   const emptyTile = !isLoading && !filtered && rows.length === 0;
   // Told to the page while the tab shows its error or empty tile, and undone
   // on leaving.
-  const tile = Boolean(error) || emptyTile;
+  const failedToLoad = Boolean(error) && !events;
+  const tile = failedToLoad || emptyTile;
   useEffect(() => {
     onTileChange?.(tile);
   }, [tile, onTileChange]);
   useEffect(() => () => onTileChange?.(false), [onTileChange]);
 
-  if (error) {
+  if (failedToLoad) {
     return (
       <GatewayEmptyState
         icon="webhooks"
@@ -667,8 +671,11 @@ const WebhookEventLog = ({
                 : {
                     icon: "webhooks",
                     title: "No deliveries yet",
-                    description:
-                      "Deliveries appear here when an event or a test is sent.",
+                    // The server gives an Owner or Admin every delivery, and
+                    // anyone else those of the selected workspace's keys.
+                    description: canEdit
+                      ? "Deliveries appear here when an event or a test is sent."
+                      : "Deliveries about this workspace's keys appear here. An Owner or Admin sees every delivery.",
                     ...(onOpenEndpoints && {
                       actionLabel: "Send a test",
                       onAction: onOpenEndpoints,
@@ -696,7 +703,7 @@ const WebhookEventLog = ({
             description={
               alreadyDelivered
                 ? "It may no longer match the current filters."
-                : "This delivery is no longer in the loaded deliveries. It may be outside the current filters or newest-100 subset; its current status is unknown here."
+                : "This delivery is no longer in the loaded deliveries; it may be outside the filters or the newest 100."
             }
             actionLabel="Refresh deliveries"
             onAction={() => refetch?.()}

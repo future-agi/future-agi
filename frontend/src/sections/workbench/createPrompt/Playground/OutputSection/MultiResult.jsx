@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemePrompt } from "src/hooks/use-ag-theme";
 import "./MultiResult.css";
@@ -25,7 +25,7 @@ import { useSingleImageViewContext } from "src/sections/develop-detail/Common/Si
 import {
   shouldRenderAsJson,
   shouldRenderAsImage,
-  isValidUrl,
+  getValidImageSrc,
 } from "src/utils/utils";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
 import {
@@ -132,29 +132,33 @@ const MultiResult = ({
                   />
                 );
               }
-              if (text && !isValidUrl(text)) {
-                return (
-                  <Typography
-                    component={"pre"}
-                    sx={{
-                      overflow: "hidden",
-                      wordWrap: "break-word",
-                      whiteSpace: "pre-wrap",
-                    }}
-                    typography={"m3"}
-                    fontWeight={"fontWeightRegular"}
-                  >
-                    {text}
-                  </Typography>
-                );
+              const imageSrc = getValidImageSrc(text);
+              if (!imageSrc) {
+                if (typeof text === "string" && text.trim()) {
+                  return (
+                    <Typography
+                      component={"pre"}
+                      sx={{
+                        overflow: "hidden",
+                        wordWrap: "break-word",
+                        whiteSpace: "pre-wrap",
+                      }}
+                      typography={"m3"}
+                      fontWeight={"fontWeightRegular"}
+                    >
+                      {text}
+                    </Typography>
+                  );
+                }
+                return null;
               }
               return (
                 <GridIcon
-                  src={text}
+                  src={imageSrc}
                   alt="Generated image"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setImageUrl?.(text);
+                    setImageUrl?.(imageSrc);
                   }}
                   sx={{
                     cursor: "pointer",
@@ -272,9 +276,9 @@ const MultiResult = ({
       cellRendererSelector: false,
       cellEditorSelector: false,
       cellStyle: {
-        lineHeight: "18px",
+        lineHeight: "16px",
         padding: "8px",
-        fontSize: "12px",
+        fontSize: "11px",
       },
     }),
     [],
@@ -351,8 +355,8 @@ const MultiResult = ({
             >
               <SvgColor
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_tag.svg"
@@ -383,8 +387,8 @@ const MultiResult = ({
             >
               <SvgColor
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_template.svg"

@@ -40,7 +40,7 @@ function IOBlock({ label, icon, value }) {
           bgcolor: "action.hover",
         }}
       >
-        <Iconify icon={icon} width={14} sx={{ color: "text.secondary" }} />
+        <Iconify icon={icon} width={13} sx={{ color: "text.secondary" }} />
         <Typography
           variant="s3"
           fontWeight={600}
@@ -101,7 +101,7 @@ function JudgeReasonCard({ reason, score }) {
       <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 0.75 }}>
         <Iconify
           icon="solar:scale-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography

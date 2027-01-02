@@ -17,13 +17,15 @@ from django.test import override_settings
 from pydantic import ValidationError
 from redis import exceptions as redis_errors
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.request import Request
+from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts.models import Organization
 from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
+    clear_last_bulk_sync,
     org_left_out_of_last_bulk,
     remember_last_bulk_unbuilt,
 )
@@ -47,10 +49,11 @@ def _set_agentcc_admin_token():
 
 @pytest.fixture(autouse=True)
 def _no_bulk_record():
-    # Each bulk sync records the orgs it left out in the cache, which
-    # outlives one test.
+    # Each bulk sync records its snapshot in the cache, which outlives
+    # one test.
+    clear_last_bulk_sync()
     yield
-    remember_last_bulk_unbuilt([])
+    clear_last_bulk_sync()
 
 
 @pytest.fixture
@@ -127,6 +130,28 @@ class TestOrgConfigBulk:
         # Only the enabled entry counts: the disabled block does not.
         assert checks["secret-detection"]["enabled"] is True
         assert checks["secret-detection"]["action"] == "log"
+
+    def test_a_managed_tools_switch_is_served_under_tools_wherever_it_is_stored(
+        self, admin_client, organization
+    ):
+        # The contract takes the switch under tools only. An org named unbuilt
+        # for one stored under tool_policy would lose its providers.
+        _make_active_config(
+            organization, tool_policy={"managed": {"enabled": False}, "deny": ["x"]}
+        )
+        peer = Organization.objects.create(name="Bulk Sync Switch Org")
+        _make_active_config(
+            peer,
+            tools={"managed": {"enabled": True}, "policy": {"zdr_required": True}},
+        )
+
+        body = admin_client.get(BULK_URL).json()
+
+        assert body["unbuilt_org_ids"] == []
+        legacy = body["result"][str(organization.id)]
+        assert legacy["tools"] == {"managed": {"enabled": False}}
+        assert legacy["tool_policy"] == {"deny": ["x"]}
+        assert body["result"][str(peer.id)]["tools"] == {"managed": {"enabled": True}}
 
     def test_multi_org_configs_all_returned(self, admin_client, organization, db):
         _make_active_config(organization)
@@ -564,6 +589,11 @@ class TestOrgConfigBulk:
         assert checks["pii-detection"]["action"] == "warn"
 
 
+def _get_from_the_view():
+    """The view's own answer, without the middleware, which also uses the cache."""
+    return bulk.OrgConfigBulkView().get(Request(APIRequestFactory().get(BULK_URL)))
+
+
 @contextmanager
 def _warning_pipeline():
     # Both the marker pipeline and the last-unbuilt write use this Redis client.
@@ -597,7 +627,7 @@ def test_one_pipeline_for_build_and_budget_warnings(db, count):
         patch.object(bulk, "BULK_RESULT_MAX_BYTES", 0),
     ):
         pipe.execute.return_value = [True] * count
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     # The ones over the budget are named unbuilt too.
     unbuilt = configs
@@ -646,7 +676,7 @@ def test_mixed_claims_warn_only_for_new_markers(db):
             return [replies_by_key[cmd.args[0]] for cmd in pipe.set.call_args_list]
 
         pipe.execute.side_effect = execute
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     pipe.execute.assert_called_once_with()
     assert response.status_code == status.HTTP_200_OK
@@ -699,7 +729,7 @@ def test_cache_failure_warns_for_every_unbuilt_org(db, reply, record_reply):
     ):
         pipe.execute.side_effect = [reply]
         client.set.side_effect = [record_reply]
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
 
     pipe.execute.assert_called_once_with()
     client.set.assert_called_once()
@@ -741,7 +771,7 @@ def test_last_unbuilt_record_is_written_after_warning_markers(db):
         override_settings(CACHES=cache_settings),
         patch.object(bulk, "_build_payload", side_effect=ValueError),
     ):
-        response = bulk.OrgConfigBulkView().get(None)
+        response = _get_from_the_view()
         assert response.status_code == status.HTTP_200_OK
         assert response.data["unbuilt_org_ids"] == sorted(str(org.id) for org in orgs)
         assert all(org_left_out_of_last_bulk(org.id) for org in orgs)
@@ -807,7 +837,7 @@ def test_concurrent_syncs_claim_one_warning(organization):
 
     def sync():
         try:
-            return bulk.OrgConfigBulkView().get(None)
+            return _get_from_the_view()
         finally:
             connections.close_all()
 

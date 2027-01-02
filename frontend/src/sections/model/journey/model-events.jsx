@@ -152,7 +152,7 @@ export default function ModelEvents({ modelId: _modelId }) {
                   startAdornment: (
                     <InputAdornment position="start">
                       <Iconify
-                        icon="solar:magnifier-linear" width={16}
+                        icon="solar:magnifier-linear" width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>

@@ -93,9 +93,9 @@ const ShapePicker = ({ sourceKind, value, onChange, disabledReason }) => {
                   alignItems="center"
                   gap={0.5}
                 >
-                  {selected ? <Iconify icon="mdi:check" width={14} /> : null}
+                  {selected ? <Iconify icon="solar:check-linear" width={13} /> : null}
                   {reason ? (
-                    <Iconify icon="mdi:lock-outline" width={13} />
+                    <Iconify icon="solar:lock-linear" width={12} />
                   ) : null}
                   <span>{s.label}</span>
                 </Stack>
@@ -120,8 +120,8 @@ const ShapePicker = ({ sourceKind, value, onChange, disabledReason }) => {
             data-testid="shape-disabled-reason"
           >
             <Iconify
-              icon="mdi:information-outline"
-              width={15}
+              icon="solar:info-circle-linear"
+              width={14}
               sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
             />
             <Stack sx={{ flex: 1, minWidth: 0 }} alignItems="flex-start">

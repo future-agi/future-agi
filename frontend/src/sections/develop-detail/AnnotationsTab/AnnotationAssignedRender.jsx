@@ -28,13 +28,13 @@ const AnnotationAssignedRender = ({ value, data }) => {
         <Box display="flex" alignItems="center" gap={1}>
           <Avatar {...stringAvatar(value?.name)} sx={style.avatarStyle} />
 
-          <Typography color="text.primary" fontSize={12}>
+          <Typography color="text.primary" fontSize={11}>
             {value?.name}
           </Typography>
         </Box>
 
         {value?.otherCount > 0 && (
-          <Typography color="text.secondary" fontSize={12} fontWeight={400}>
+          <Typography color="text.secondary" fontSize={11} fontWeight={400}>
             +{value?.otherCount} others
           </Typography>
         )}
@@ -83,7 +83,7 @@ const style = {
     width: "25px",
     height: "25px",
     objectFit: "cover",
-    fontSize: "12px",
+    fontSize: "11px",
     backgroundColor: "action.hover",
     color: "status.discovery.fg",
   },

@@ -29,7 +29,8 @@ class TimingTests(unittest.TestCase):
         self.view._decode_projected_trace_attribute_value = json.loads
         merge = ModuleType("tracer.services.clickhouse.v2.span_selectors")
         merge.merge_content_rows = lambda rows, content, **kw: None
-        self.stack.enter_context(patch.dict(q.sys.modules, {merge.__name__: merge}))
+        fakes = {merge.__name__: merge}
+        self.stack.enter_context(patch.dict(q.sys.modules, fakes))
         self.stack.enter_context(patch.object(q, "normalize_filters", return_value=[]))
 
     def advance(self, seconds):

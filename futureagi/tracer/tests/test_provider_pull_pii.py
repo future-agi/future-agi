@@ -913,6 +913,27 @@ def test_gate(monkeypatch, metadata, lookup, expected):
     assert op._pii_redaction_enabled(project) is expected
 
 
+def test_gate_reads_a_project_without_a_workspace_among_projects_without_one(
+    monkeypatch,
+):
+    from tracer.utils.pii_settings import NULL_WORKSPACE
+
+    lookup = mock.Mock(return_value={PROJECT_NAME: True})
+    monkeypatch.setattr(op, "get_pii_settings_for_projects", lookup)
+    project = SimpleNamespace(
+        name=PROJECT_NAME,
+        trace_type="observe",
+        organization_id=ORGANIZATION_ID,
+        workspace_id=None,
+        metadata=None,
+    )
+
+    assert op._pii_redaction_enabled(project) is True
+    lookup.assert_called_once_with(
+        {(PROJECT_NAME, "observe")}, str(ORGANIZATION_ID), NULL_WORKSPACE
+    )
+
+
 # The gate over the real lookup and the stored project setting.
 
 
@@ -979,15 +1000,21 @@ def test_the_stored_setting_redacts_when_the_loaded_flag_is_stale(
 
 @pytest.mark.django_db
 @pytest.mark.usefixtures("_empty_pii_cache")
-def test_the_lookup_names_the_project_by_trace_type_and_workspace(
-    organization, workspace, other_workspace
+@pytest.mark.parametrize("other_type_on", [True, False])
+def test_the_lookup_reads_the_name_in_its_workspace_across_trace_types(
+    organization, workspace, other_workspace, other_type_on
 ):
     from tracer.utils import pii_settings
 
     project = _stored_project(organization, other_workspace, "support-line", False)
-    # Same name, but another trace type or workspace: neither may decide.
+    # Same name: another trace type in the project's workspace decides, a
+    # project in another workspace does not.
     _stored_project(
-        organization, other_workspace, "support-line", True, trace_type="experiment"
+        organization,
+        other_workspace,
+        "support-line",
+        other_type_on,
+        trace_type="experiment",
     )
     _stored_project(organization, workspace, "support-line", True)
 
@@ -1001,7 +1028,7 @@ def test_the_lookup_names_the_project_by_trace_type_and_workspace(
     lookup.assert_called_once_with(
         {("support-line", "observe")}, str(organization.id), other_workspace.id
     )
-    assert enabled is False
+    assert enabled is other_type_on
 
 
 # ---------------------------------------------------------------------------

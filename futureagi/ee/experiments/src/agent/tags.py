@@ -1,47 +1,80 @@
 import json
-import uuid
+import math
 
 from openai import OpenAI
 
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.llm.provider_keys import required_provider_key
 
-# NOTE: chromadb is lazy-loaded in Tags.__init__ to avoid loading onnxruntime at startup
+# Squared L2 distance between unit-normalised embeddings, the distance the
+# previous vector-store backend reported. 0.5 here is a cosine similarity of
+# 0.75.
+SIMILAR_TAG_MAX_DISTANCE = 0.5
 
 
-# class EmbeddingModel:
-#     def __init__(self):
-#         self.model = model
+def _normalise(vector):
+    values = [float(v) for v in vector]
+    norm = math.sqrt(sum(v * v for v in values))
+    if norm == 0:
+        return values
+    return [v / norm for v in values]
 
-#     def __call__(self, input: str):
-#         instruction = "Represent the following text:"
-#         embeddings = self.model.encode([[instruction, input]])
-#         return embeddings
+
+class TagStore:
+    """In-process store of the tags generated for one metric.
+
+    Keeps each tag's text, sentiment and unit-normalised embedding, and finds
+    the nearest stored tag by squared L2 distance.
+    """
+
+    def __init__(self, embed):
+        self._embed = embed
+        self._entries = []
+
+    def documents(self):
+        return [document for document, _, _ in self._entries]
+
+    def add(self, document, sentiment):
+        self._entries.append((document, sentiment, _normalise(self._embed(document))))
+
+    def nearest(self, text):
+        """Return (document, sentiment, distance) of the closest tag, or None."""
+        if not self._entries:
+            return None
+        query = _normalise(self._embed(text))
+        return min(
+            (
+                (
+                    document,
+                    sentiment,
+                    sum((a - b) ** 2 for a, b in zip(query, vector, strict=True)),
+                )
+                for document, sentiment, vector in self._entries
+            ),
+            key=lambda entry: entry[2],
+        )
 
 
 class Tags:
     def __init__(self, metric_properties: dict):
-        import chromadb
-
         self.metric_id = metric_properties["id"]
         self.metric_properties = metric_properties
-        self.chroma_client = chromadb.Client()
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
             api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.embedding_model = get_embedding_model()
-        self.tag_db = self.chroma_client.get_or_create_collection(
-            f"{self.metric_id}_tags"
-        )  # , embedding_function=self.embedding_fn
+        if self.embedding_model is None:
+            raise ValueError("Text embeddings are not available for tag matching.")
+        self.tag_db = TagStore(self.embedding_model)
 
     def add_tags(self, tags: list):
-        self.tag_db.add(tags)
+        for tag in tags:
+            sentiment, _, text = tag.partition(":")
+            self.tag_db.add(text, sentiment)
 
     def get_existing_tags(self):
-        total_items = self.tag_db.count()
-        existing_tags = self.tag_db.peek(total_items)
-        return existing_tags["documents"]
+        return self.tag_db.documents()
 
     def _get_tags_from_reason(self, reason: str):
         completion = self.client.chat.completions.create(
@@ -59,27 +92,17 @@ class Tags:
         tag_list = json.loads(completion.choices[0].message.content)["tags"]
         return tag_list
 
-    def embedding_fn(self, text: str):
-        instruction = "Represent the following text:"
-        embeddings = self.embedding_model([[instruction, text]])
-        return embeddings
-
     def generate_tags(self, reason: str):
         tag_list = self._get_tags_from_reason(reason)
         new_tags = []
         for tag in tag_list:
-            results = self.tag_db.query(query_texts=[tag.split(":")[1]], n_results=1)
-            if len(results["distances"][0]) > 0 and results["distances"][0][0] < 0.5:
-                retrieved_tag = results["documents"][0][0]
-                sentiment = results["metadatas"][0][0]["sentiment"]
-                new_tags.append(f"{sentiment}:{retrieved_tag}")
+            sentiment, _, text = tag.partition(":")
+            match = self.tag_db.nearest(text)
+            if match is not None and match[2] < SIMILAR_TAG_MAX_DISTANCE:
+                retrieved_tag, retrieved_sentiment, _ = match
+                new_tags.append(f"{retrieved_sentiment}:{retrieved_tag}")
             else:
-                id = str(uuid.uuid4())
-                self.tag_db.upsert(
-                    documents=[tag.split(":")[1]],
-                    ids=[id],
-                    metadatas=[{"sentiment": tag.split(":")[0]}],
-                )
+                self.tag_db.add(text, sentiment)
                 new_tags.append(tag)
         return new_tags
 

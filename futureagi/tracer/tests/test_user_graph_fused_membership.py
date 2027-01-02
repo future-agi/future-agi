@@ -44,6 +44,7 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
+    yield
 
 
 def _leaf(

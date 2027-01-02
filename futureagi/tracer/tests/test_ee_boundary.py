@@ -80,3 +80,20 @@ def test_usage_boundary_uses_existing_emitter_in_cloud():
     assert event.event_id == payload["event_id"]
     assert event.org_id == payload["org_id"]
     assert event.amount == payload["amount"]
+
+
+def test_the_insights_engine_version_and_spend_tally_are_none_without_ee():
+    import sys
+
+    absent = {"ee.agenthub.insights.agent": None, "ee.agenthub.insights.llm": None}
+    with patch.dict(sys.modules, absent):
+        assert ee_boundary.insights_builtin_engine_version() is None
+        assert ee_boundary.insights_spend_type() is None
+
+
+def test_the_insights_engine_version_and_spend_tally_come_from_ee():
+    agent = pytest.importorskip("ee.agenthub.insights.agent")
+    llm = pytest.importorskip("ee.agenthub.insights.llm")
+
+    assert ee_boundary.insights_builtin_engine_version() == agent.BUILTIN_ENGINE_VERSION
+    assert ee_boundary.insights_spend_type() is llm.Spend

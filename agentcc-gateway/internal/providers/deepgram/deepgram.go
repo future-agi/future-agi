@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -95,21 +96,22 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = defaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     idleConnTimeout,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	return &Provider{
 		Provider: speechProvider,
 		baseURL:  speechProvider.BaseURL(),
 		apiKey:   cfg.APIKey,
 		httpClient: &http.Client{
-			Transport: transport,
-			Timeout:   timeout,
+			Transport:     transport,
+			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
+			Timeout:       timeout,
 		},
 		semaphore: make(chan struct{}, maxConcurrent),
 	}, nil
@@ -189,17 +191,17 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTranscriptBodyBytes))
+	respBody, err := answer.Read(ctx, resp, maxTranscriptBodyBytes)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "deepgram: reading transcription response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseError(resp.StatusCode, respBody)
+		return nil, parseError(resp.StatusCode, respBody, p.apiKey)
 	}
 
 	var listen listenResponse
-	if err := json.Unmarshal(respBody, &listen); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &listen); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("deepgram: parsing transcription response: %v", err))
 	}
 	if len(listen.Results.Channels) == 0 || len(listen.Results.Channels[0].Alternatives) == 0 {
@@ -269,7 +271,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	httpReq.Header.Set("Content-Type", contentTypeJSON)
 	httpReq.Header.Set("Authorization", authScheme+p.apiKey)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -285,7 +287,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if readErr != nil {
 			return nil, "", common.ReadError(readErr, resp.StatusCode, "deepgram: reading speech response")
 		}
-		return nil, "", parseError(resp.StatusCode, errBody)
+		return nil, "", parseError(resp.StatusCode, errBody, p.apiKey)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -335,21 +337,18 @@ type errorResponse struct {
 	RequestID string `json:"request_id"`
 }
 
-func parseError(status int, body []byte) *models.APIError {
+func parseError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.ErrMsg != "" {
 		return &models.APIError{
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: models.RedactCredentials(errResp.ErrMsg),
+			Message: common.RedactProviderText(errResp.ErrMsg, secrets...),
 		}
 	}
 
-	message := string(body)
-	if len(message) > maxErrorBodyLength {
-		message = message[:maxErrorBodyLength] + "..."
-	}
+	message := common.ErrorExcerpt(body, maxErrorBodyLength, secrets...)
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("deepgram error (HTTP %d): %s", status, message))
 }
 

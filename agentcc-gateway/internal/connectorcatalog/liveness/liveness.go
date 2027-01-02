@@ -36,18 +36,45 @@ const (
 	ReasonHTTPError    = "ENDPOINT_HTTP_ERROR"
 )
 
-// Default probing parameters.
+// Default probing parameters and committed dead-hosts schema.
 const (
 	DefaultTimeout     = 5 * time.Second
 	DefaultConcurrency = 16
 	DefaultRetries     = 1
+	DeadHostsSchema    = "connector-dead-hosts/v1"
 	maxSpecBodyBytes   = 32 << 20 // 32 MiB cap when verifying upstream spec docs
 )
+
+// DefaultResolverAddresses are the two public resolvers used for deterministic
+// two-resolver consensus during audit --record.
+var DefaultResolverAddresses = []string{"8.8.8.8:53", "1.1.1.1:53"}
 
 // DNSResolver resolves a hostname to IP address strings. net.DefaultResolver
 // satisfies this interface.
 type DNSResolver interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
+}
+
+// NewStaticDNSResolver constructs a Go DNS resolver pinned to a single UDP/TCP
+// nameserver address (such as "8.8.8.8:53" or "1.1.1.1:53").
+func NewStaticDNSResolver(serverAddr string) DNSResolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: DefaultTimeout}
+			return d.DialContext(ctx, network, serverAddr)
+		},
+	}
+}
+
+// DefaultPublicResolvers returns resolvers pinned to 8.8.8.8:53 and 1.1.1.1:53
+// for two-resolver DNS dead-host agreement.
+func DefaultPublicResolvers() []DNSResolver {
+	out := make([]DNSResolver, len(DefaultResolverAddresses))
+	for i, addr := range DefaultResolverAddresses {
+		out[i] = NewStaticDNSResolver(addr)
+	}
+	return out
 }
 
 // HTTPDoer executes an HTTP request. *http.Client satisfies this interface.
@@ -58,6 +85,8 @@ type HTTPDoer interface {
 // Options configures Check. Zero values use safe defaults.
 type Options struct {
 	Resolver         DNSResolver
+	Resolvers        []DNSResolver
+	ResolverNames    []string
 	HTTPClient       HTTPDoer
 	Timeout          time.Duration
 	Concurrency      int
@@ -66,6 +95,7 @@ type Options struct {
 	FailOnDNSError   bool
 	FailOnHTTPError  bool
 	SkipExampleHosts bool
+	IncludeSunset    bool
 }
 
 // Target is one upstream host (and optional MCP HTTP URL) extracted from an
@@ -133,16 +163,23 @@ func (r *Report) Err() error {
 // {connectorsHost}, {subdomain}.vendor.com) and local/reserved test domains
 // (.localhost, .test, .invalid) are skipped.
 func ExtractTargets(cat *manifest.Catalog, skipExampleHosts bool) []Target {
+	return ExtractTargetsForAudit(cat, skipExampleHosts, false)
+}
+
+// ExtractTargetsForAudit collects static, probeable upstream targets from cat.
+// Test-only records are always skipped; sunset records are included only when
+// includeSunset is true.
+func ExtractTargetsForAudit(cat *manifest.Catalog, skipExampleHosts, includeSunset bool) []Target {
 	if cat == nil {
 		return nil
 	}
 	var out []Target
 	for _, app := range cat.Apps {
-		if app.Lifecycle.Status == "sunset" || app.Lifecycle.Status == manifest.StatusTest {
+		if app.Lifecycle.Status == manifest.StatusTest || (!includeSunset && app.Lifecycle.Status == "sunset") {
 			continue
 		}
 		for _, p := range app.Providers {
-			if p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == manifest.StatusTest {
+			if p.Lifecycle.Status == manifest.StatusTest || (!includeSunset && p.Lifecycle.Status == "sunset") {
 				continue
 			}
 			out = append(out, extractProviderTargets(app.ID, p, skipExampleHosts)...)
@@ -329,8 +366,13 @@ type httpOutcome struct {
 // Check runs DNS resolution (and optional HTTP MCP endpoint probing) against
 // every unique upstream host in cat using bounded concurrency.
 func Check(ctx context.Context, cat *manifest.Catalog, opts Options) (*Report, error) {
-	if opts.Resolver == nil {
-		opts.Resolver = net.DefaultResolver
+	resolvers := opts.Resolvers
+	if len(resolvers) == 0 {
+		r := opts.Resolver
+		if r == nil {
+			r = net.DefaultResolver
+		}
+		resolvers = []DNSResolver{r}
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = DefaultTimeout
@@ -353,7 +395,7 @@ func Check(ctx context.Context, cat *manifest.Catalog, opts Options) (*Report, e
 		}
 	}
 
-	targets := ExtractTargets(cat, opts.SkipExampleHosts)
+	targets := ExtractTargetsForAudit(cat, opts.SkipExampleHosts, opts.IncludeSunset)
 	uniqueHosts := make([]string, 0, len(targets))
 	seenHosts := map[string]bool{}
 	for _, t := range targets {
@@ -374,7 +416,7 @@ func Check(ctx context.Context, cat *manifest.Catalog, opts Options) (*Report, e
 		go func(h string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			outcome := lookupWithRetry(ctx, opts.Resolver, h, opts.Timeout, opts.Retries)
+			outcome := lookupConsensus(ctx, resolvers, opts.ResolverNames, h, opts.Timeout, opts.Retries)
 			dnsMu.Lock()
 			dnsResults[h] = outcome
 			dnsMu.Unlock()
@@ -464,6 +506,56 @@ func Check(ctx context.Context, cat *manifest.Catalog, opts Options) (*Report, e
 	}
 
 	return report, nil
+}
+
+func lookupConsensus(ctx context.Context, resolvers []DNSResolver, names []string, host string, timeout time.Duration, retries int) dnsOutcome {
+	if len(resolvers) == 1 {
+		return lookupWithRetry(ctx, resolvers[0], host, timeout, retries)
+	}
+	outcomes := make([]dnsOutcome, len(resolvers))
+	var wg sync.WaitGroup
+	for i, r := range resolvers {
+		wg.Add(1)
+		go func(idx int, res DNSResolver) {
+			defer wg.Done()
+			outcomes[idx] = lookupWithRetry(ctx, res, host, timeout, retries)
+		}(i, r)
+	}
+	wg.Wait()
+
+	definitive := 0
+	hasNX := false
+	var parts []string
+	for i, o := range outcomes {
+		if o.reason == "" {
+			return dnsOutcome{}
+		}
+		label := fmt.Sprintf("resolver[%d]", i)
+		if i < len(names) && names[i] != "" {
+			label = names[i]
+		}
+		parts = append(parts, label+"="+o.reason)
+		if o.reason == ReasonNXDOMAIN || o.reason == ReasonNoAddress {
+			definitive++
+			if o.reason == ReasonNXDOMAIN {
+				hasNX = true
+			}
+		}
+	}
+	if definitive == len(resolvers) {
+		reason := ReasonNoAddress
+		if hasNX {
+			reason = ReasonNXDOMAIN
+		}
+		return dnsOutcome{
+			reason: reason,
+			detail: fmt.Sprintf("%s agreed by %s", reason, strings.Join(parts, ", ")),
+		}
+	}
+	return dnsOutcome{
+		reason: ReasonDNSError,
+		detail: fmt.Sprintf("resolvers did not agree on dead status (%s)", strings.Join(parts, ", ")),
+	}
 }
 
 func lookupWithRetry(ctx context.Context, resolver DNSResolver, host string, timeout time.Duration, retries int) dnsOutcome {
@@ -572,13 +664,237 @@ func doProbeRequest(ctx context.Context, client HTTPDoer, method, rawURL string,
 type PruneSummary struct {
 	RemovedProviders []string // "<appId>/<providerId>"
 	RemovedApps      []string // "<appId>"
+	ComingSoonApps   []string // "<appId>" with zero surviving reachable providers
 	UpdatedDefaults  map[string]string
+}
+
+// DeadHostsFile is the committed deterministic record of verified dead DNS
+// hosts and dead HTTP 404/410 vendor MCP endpoints written by `audit --record`.
+type DeadHostsFile struct {
+	Schema    string    `json:"schema"`
+	Resolvers []string  `json:"resolvers"`
+	ProbeHTTP bool      `json:"probeHttp"`
+	Hosts     []string  `json:"hosts"`
+	Endpoints []string  `json:"endpoints"`
+	Findings  []Finding `json:"findings"`
+}
+
+func isDefinitiveDeadFinding(f Finding) bool {
+	switch f.Reason {
+	case ReasonNXDOMAIN, ReasonNoAddress, ReasonHTTPNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+func canonicalDeadDetail(f Finding) string {
+	if f.Reason == ReasonHTTPNotFound && f.StatusCode > 0 {
+		return fmt.Sprintf("HTTP %d %s on MCP endpoint", f.StatusCode, http.StatusText(f.StatusCode))
+	}
+	if strings.Contains(f.Detail, "agreed by ") {
+		return f.Detail
+	}
+	return f.Reason
+}
+
+// BuildDeadHostsFile converts a live liveness Report into a sorted,
+// deterministic DeadHostsFile containing only definitive dead DNS and HTTP
+// 404/410 findings.
+func BuildDeadHostsFile(report *Report, resolvers []string, probeHTTP bool) *DeadHostsFile {
+	df := &DeadHostsFile{
+		Schema:    DeadHostsSchema,
+		Resolvers: slices.Clone(resolvers),
+		ProbeHTTP: probeHTTP,
+		Hosts:     []string{},
+		Endpoints: []string{},
+		Findings:  []Finding{},
+	}
+	if df.Resolvers == nil {
+		df.Resolvers = []string{}
+	}
+	if report == nil {
+		return df
+	}
+	hostSet := map[string]bool{}
+	endpointSet := map[string]bool{}
+	seenFinding := map[string]bool{}
+	for _, f := range report.Findings {
+		if !isDefinitiveDeadFinding(f) {
+			continue
+		}
+		f.Host = normalizeHost(f.Host)
+		f.Detail = canonicalDeadDetail(f)
+		key := strings.Join([]string{f.AppID, f.ProviderID, f.Source, f.Host, f.URL, f.Reason}, "|")
+		if !seenFinding[key] {
+			seenFinding[key] = true
+			df.Findings = append(df.Findings, f)
+		}
+		if (f.Reason == ReasonNXDOMAIN || f.Reason == ReasonNoAddress) && f.Host != "" {
+			hostSet[f.Host] = true
+		}
+		if f.Reason == ReasonHTTPNotFound && f.URL != "" {
+			endpointSet[f.URL] = true
+		}
+	}
+	for h := range hostSet {
+		df.Hosts = append(df.Hosts, h)
+	}
+	for u := range endpointSet {
+		df.Endpoints = append(df.Endpoints, u)
+	}
+	slices.Sort(df.Hosts)
+	slices.Sort(df.Endpoints)
+	sortFindings(df.Findings)
+	return df
+}
+
+func sortFindings(findings []Finding) {
+	slices.SortFunc(findings, func(a, b Finding) int {
+		if c := strings.Compare(a.AppID, b.AppID); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.ProviderID, b.ProviderID); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Source, b.Source); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Host, b.Host); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.URL, b.URL); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Reason, b.Reason)
+	})
+}
+
+// EncodeDeadHostsFile serializes df as deterministic formatted JSON with a trailing newline.
+func EncodeDeadHostsFile(df *DeadHostsFile) ([]byte, error) {
+	if df == nil {
+		df = BuildDeadHostsFile(nil, nil, false)
+	}
+	data, err := json.MarshalIndent(df, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+// ParseDeadHostsFile decodes and validates a committed dead-hosts.json document.
+func ParseDeadHostsFile(data []byte) (*DeadHostsFile, error) {
+	var df DeadHostsFile
+	if err := json.Unmarshal(data, &df); err != nil {
+		return nil, fmt.Errorf("parse dead-hosts: %w", err)
+	}
+	if df.Schema != DeadHostsSchema {
+		return nil, fmt.Errorf("dead-hosts schema is %q, want %q", df.Schema, DeadHostsSchema)
+	}
+	if df.Resolvers == nil {
+		df.Resolvers = []string{}
+	}
+	if df.Hosts == nil {
+		df.Hosts = []string{}
+	}
+	if df.Endpoints == nil {
+		df.Endpoints = []string{}
+	}
+	if df.Findings == nil {
+		df.Findings = []Finding{}
+	}
+	for i, h := range df.Hosts {
+		df.Hosts[i] = normalizeHost(h)
+	}
+	for i := range df.Findings {
+		df.Findings[i].Host = normalizeHost(df.Findings[i].Host)
+	}
+	return &df, nil
+}
+
+// ReportFromDeadHosts builds an offline liveness Report matching providers in
+// cat against the hosts, endpoints, and provider findings recorded in df.
+func ReportFromDeadHosts(cat *manifest.Catalog, df *DeadHostsFile, includeSunset bool) *Report {
+	rep := &Report{
+		DeadProviders: map[string][]Finding{},
+	}
+	if cat == nil || df == nil {
+		return rep
+	}
+	rep.CheckedHosts = len(df.Hosts)
+	rep.CheckedEndpoints = len(df.Endpoints)
+
+	deadHosts := make(map[string]bool, len(df.Hosts))
+	for _, h := range df.Hosts {
+		if nh := normalizeHost(h); nh != "" {
+			deadHosts[nh] = true
+		}
+	}
+	deadEndpoints := make(map[string]bool, len(df.Endpoints))
+	for _, u := range df.Endpoints {
+		if u != "" {
+			deadEndpoints[u] = true
+		}
+	}
+
+	seenFinding := map[string]bool{}
+	addFinding := func(f Finding) {
+		f.Host = normalizeHost(f.Host)
+		key := strings.Join([]string{f.AppID, f.ProviderID, f.Source, f.Host, f.URL, f.Reason}, "|")
+		if seenFinding[key] {
+			return
+		}
+		seenFinding[key] = true
+		rep.Findings = append(rep.Findings, f)
+		rep.DeadProviders[f.ProviderKey()] = append(rep.DeadProviders[f.ProviderKey()], f)
+	}
+
+	for _, t := range ExtractTargetsForAudit(cat, false, includeSunset) {
+		if deadHosts[t.Host] {
+			addFinding(Finding{
+				AppID:      t.AppID,
+				ProviderID: t.ProviderID,
+				Source:     t.Source,
+				Host:       t.Host,
+				URL:        t.ProbeURL,
+				Reason:     ReasonNXDOMAIN,
+				Detail:     fmt.Sprintf("host %s recorded in dead-hosts.json", t.Host),
+			})
+			continue
+		}
+		if t.ProbeURL != "" && deadEndpoints[t.ProbeURL] {
+			addFinding(Finding{
+				AppID:      t.AppID,
+				ProviderID: t.ProviderID,
+				Source:     t.Source,
+				Host:       t.Host,
+				URL:        t.ProbeURL,
+				Reason:     ReasonHTTPNotFound,
+				StatusCode: http.StatusNotFound,
+				Detail:     fmt.Sprintf("endpoint %s recorded in dead-hosts.json", t.ProbeURL),
+			})
+		}
+	}
+
+	for _, f := range df.Findings {
+		app := cat.App(f.AppID)
+		if app == nil || app.Provider(f.ProviderID) == nil {
+			continue
+		}
+		if !includeSunset && (app.Lifecycle.Status == "sunset" || app.Provider(f.ProviderID).Lifecycle.Status == "sunset") {
+			continue
+		}
+		addFinding(f)
+	}
+	sortFindings(rep.Findings)
+	return rep
 }
 
 // FilterReachable returns a shallow-cloned catalog with every provider named in
 // report.DeadProviders removed. If an app's defaultProvider is removed, the
 // highest-priority surviving provider is selected deterministically. Apps with
-// zero surviving providers are removed cleanly.
+// zero surviving providers are removed from the served catalog and recorded as
+// coming soon in PruneSummary.
 func FilterReachable(cat *manifest.Catalog, report *Report) (*manifest.Catalog, PruneSummary) {
 	summary := PruneSummary{UpdatedDefaults: map[string]string{}}
 	if cat == nil {
@@ -603,6 +919,7 @@ func FilterReachable(cat *manifest.Catalog, report *Report) (*manifest.Catalog, 
 		}
 		if len(surviving) == 0 {
 			summary.RemovedApps = append(summary.RemovedApps, app.ID)
+			summary.ComingSoonApps = append(summary.ComingSoonApps, app.ID)
 			continue
 		}
 		cloned := *app
@@ -615,6 +932,7 @@ func FilterReachable(cat *manifest.Catalog, report *Report) (*manifest.Catalog, 
 	}
 	slices.Sort(summary.RemovedProviders)
 	slices.Sort(summary.RemovedApps)
+	slices.Sort(summary.ComingSoonApps)
 	return out, summary
 }
 

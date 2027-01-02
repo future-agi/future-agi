@@ -18,9 +18,30 @@ from typing import Any, Dict, List, Optional, Tuple
 import structlog
 
 from agentic_eval.core.utils.json_utils import strip_code_fence
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    calculate_total_cost,
+    optional_usage_count,
+)
 
 logger = structlog.get_logger(__name__)
+
+
+def resolve_pricing_model(
+    requested_model: str | None,
+    response_model: str | None,
+) -> str:
+    """Resolve the model name for pricing, keeping the requested provider prefix."""
+    req = (requested_model or "").strip()
+    resp = (response_model or "").strip()
+    if not resp:
+        return req
+    if not req:
+        return resp
+    if "/" not in resp and "/" in req:
+        provider, _ = req.split("/", 1)
+        if provider:
+            return f"{provider}/{resp}"
+    return resp
 
 
 @dataclass
@@ -158,14 +179,19 @@ class ResponseFormatter:
             prompt_tokens=response.usage.prompt_tokens,
             completion_tokens=response.usage.completion_tokens,
             total_tokens=response.usage.total_tokens,
-            input_characters=getattr(response.usage, "input_characters", None),
-            output_characters=getattr(response.usage, "output_characters", None),
+            input_characters=optional_usage_count(
+                getattr(response.usage, "input_characters", None)
+            ),
+            output_characters=optional_usage_count(
+                getattr(response.usage, "output_characters", None)
+            ),
         )
 
         # Build metadata
+        pricing_model = resolve_pricing_model(model, response_model)
         metadata = {
             "usage": usage.to_dict(),
-            "cost": calculate_total_cost(response_model, usage.to_cost_dict()),
+            "cost": calculate_total_cost(pricing_model, usage.to_cost_dict()),
             "response_time": completion_time,
         }
 
@@ -269,6 +295,7 @@ class ResponseFormatter:
     def build_streaming_metadata(
         chunk: Any,
         start_time: float,
+        model: str | None = None,
     ) -> Dict[str, Any]:
         """
         Build metadata from the final streaming chunk.
@@ -300,9 +327,10 @@ class ResponseFormatter:
             "total_tokens": chunk.usage.total_tokens,
         }
 
+        pricing_model = resolve_pricing_model(model, getattr(chunk, "model", None))
         return {
             "usage": usage_dict,
-            "cost": calculate_total_cost(chunk.model, dict(chunk.usage)),
+            "cost": calculate_total_cost(pricing_model, dict(chunk.usage)),
             "response_time": completion_time,
         }
 

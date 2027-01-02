@@ -1,4 +1,5 @@
-import { parseGitHubInput, parseEgressDomains } from "src/pages/dashboard/harness/requestMapper";
+import { parseEgressDomains } from "src/api/simulate-environments/egressDomains";
+import { parseGitHubInput } from "src/utils/githubRepository";
 
 /**
  * Maps a redacted Phase-1 source draft to a schema-valid `HarnessPreflight`
@@ -283,6 +284,9 @@ function repoPayload(draft, name) {
   const ref = resolveRef(parsed.ref, draft.ref);
   if (ref) source.ref = ref;
   const subfolder = normalizeSubfolder(draft.subfolder);
+  if (subfolder && !isValidSubfolder(subfolder)) {
+    return { skipped: "Subfolder must be a relative path inside the repository" };
+  }
   if (subfolder) source.subfolder = subfolder;
   if (/^[0-9a-f]{40}$/i.test(draft.commitSha || "")) {
     source.commit_sha = draft.commitSha;

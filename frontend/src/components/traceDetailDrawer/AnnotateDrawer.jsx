@@ -2,13 +2,12 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   LinearProgress,
   Link,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeleteAnnotationLabel } from "./useDeleteAnnotationLabel";
 import PropTypes from "prop-types";
@@ -43,6 +42,7 @@ const AnnotateDrawerChild = ({
   onAnnotationChanges = null,
   showCreateLabel = false,
   failedReasons = null,
+  isRefreshing = false,
 }) => {
   const [openCreateEditLabel, setOpenCreateEditLabel] = useState(null);
   const { labels, fetchNextPage, isPending, isFetchingNextPage } =
@@ -64,9 +64,11 @@ const AnnotateDrawerChild = ({
     control,
     handleSubmit,
     setError,
-    formState: { errors, isDirty, dirtyFields },
+    formState: { errors, dirtyFields },
   } = useForm({
     defaultValues,
+    values: defaultValues,
+    resetOptions: { keepDirtyValues: true, keepDirty: true, keepErrors: true },
     resolver: zodResolver(formSchema),
     mode: "onChange",
   });
@@ -208,7 +210,7 @@ const AnnotateDrawerChild = ({
             sx={{ mt: 2 }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{ color: "inherit" }}
                 src={"/assets/icons/ic_add.svg"}
               />
@@ -230,12 +232,13 @@ const AnnotateDrawerChild = ({
           color="primary"
           variant="contained"
           onClick={() => {
-            if (!isDirty) {
+            if (Object.keys(dirtyFields).length === 0) {
               onClose();
             } else {
               handleSubmit(submitChangedAnswers)();
             }
           }}
+          disabled={isRefreshing}
         >
           Annotate
         </Button>
@@ -258,6 +261,7 @@ AnnotateDrawerChild.propTypes = {
   showCreateLabel: PropTypes.bool,
   onAnnotationChanges: PropTypes.func,
   failedReasons: PropTypes.object,
+  isRefreshing: PropTypes.bool,
 };
 
 const AnnotateDrawer = ({
@@ -276,7 +280,7 @@ const AnnotateDrawer = ({
   const { user } = useAuthContext();
   const updatedSpanId =
     listSpanId ?? (selectedNode ? selectedNode?.id : voiceObserveSpanId);
-  const { data: spanAnnotationData, isPending } = useQuery({
+  const { data: spanAnnotationData, isPending, isFetching } = useQuery({
     queryKey: ["span-annotation", updatedSpanId, [user?.id], "contains"],
     queryFn: () => {
       return axios.get(endpoints.project.getAnnotationsForSpanId(), {
@@ -295,7 +299,7 @@ const AnnotateDrawer = ({
   const formDefaultValues = useMemo(() => {
     const newAnnotations = spanAnnotationData?.annotations.reduce(
       (acc, curr) => {
-        acc[curr.annotationLabelId] = curr.annotationValue;
+        acc[curr.annotation_label_id] = curr.annotation_value;
         return acc;
       },
       {},
@@ -306,13 +310,12 @@ const AnnotateDrawer = ({
       notes: spanAnnotationData?.notes?.[0]?.notes ?? "",
     };
   }, [spanAnnotationData]);
-  const covered = useDrawerCovered(open, { overlay: true });
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       BackdropProps={{ invisible: true }}
       PaperProps={{
         sx: { width: "40%", p: 2, display: "flex", flexDirection: "column" },
@@ -341,14 +344,14 @@ const AnnotateDrawer = ({
                 </ShowComponent>
               </Typography>
               <IconButton onClick={onClose}>
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             </Box>
 
             <Typography
               sx={{
                 mb: 1,
-                fontSize: "16px",
+                fontSize: "14px",
                 fontWeight: 400,
               }}
             >
@@ -387,14 +390,14 @@ const AnnotateDrawer = ({
                   Learn more
                 </Link>
                 <IconButton onClick={onClose}>
-                  <Iconify icon="solar:close-linear" width={20} />
+                  <Iconify icon="solar:close-linear" width={18} />
                 </IconButton>
               </Box>
             </Box>
             <Divider />
           </ShowComponent>
 
-          <ShowComponent condition={isPending}>
+          <ShowComponent condition={isPending || isFetching}>
             <LinearProgress />
           </ShowComponent>
           <ShowComponent condition={!isPending}>
@@ -405,11 +408,12 @@ const AnnotateDrawer = ({
               projectId={projectId}
               showCreateLabel={Boolean(voiceObserveSpanId)}
               failedReasons={failedReasons}
+              isRefreshing={isFetching}
             />
           </ShowComponent>
         </Box>
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -129,7 +129,7 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
   if (result.status === "queued" || result.status === "running")
     return (
       <Box sx={cellBoxSx}>
-        <MutedText icon="mdi:clock-outline">
+        <MutedText icon="solar:clock-circle-linear">
           {result.status === "queued"
             ? queuedLabel(ctx.runsById?.[runId])
             : "Scoring…"}
@@ -145,7 +145,7 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
   if (score?.typed?.pending)
     return (
       <Box sx={cellBoxSx} data-testid="score-remote-pending">
-        <MutedText icon="mdi:clock-outline">
+        <MutedText icon="solar:clock-circle-linear">
           {`Scoring at ${score.typed.host}`}
         </MutedText>
       </Box>
@@ -240,7 +240,11 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
       error={
         result.status === "error" ? result.error ?? "Run failed" : undefined
       }
-      reason={score?.reason ?? undefined}
+      reason={
+        score?.reason ??
+        ctx.reasons?.[data?.example_id]?.[runId]?.[metricKey] ??
+        undefined
+      }
       showReason={!!ctx.showReasons}
       onFilter={pill && ctx.onFilter ? () => ctx.onFilter(pill) : undefined}
     />
@@ -459,9 +463,9 @@ export const PreferenceCell = ({ data, context, source }) => {
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
             icon={
-              source === "judge" ? "mdi:robot-outline" : "mdi:account-outline"
+              source === "judge" ? "solar:bot-linear" : "solar:user-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           {color && (

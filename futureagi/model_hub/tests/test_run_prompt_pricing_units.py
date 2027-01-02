@@ -2,18 +2,27 @@
 
 import json
 import threading
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
 
 from accounts.models import OrgApiKey
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset, Row
 
 # A catalog chat row priced per 1k characters on both sides.
 CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+
+
+@pytest.fixture(autouse=True)
+def _before_the_token_prices(monkeypatch):
+    """The model is priced per 1k characters until its token prices start."""
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
 
 
 @pytest.fixture
@@ -97,9 +106,35 @@ def test_character_provider_fixture_contract(
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("scenario", ["explicit characters", "tokens only"])
 def test_preview_api_preserves_character_usage_or_labels_estimate(
-    live_server, user, workspace, character_usage_provider, scenario
+    live_server, user, workspace, character_usage_provider, scenario, monkeypatch
 ):
+    import httpx
+
+    from tfc.utils.ssrf_httpx import (
+        check_outbound_url as real_check_outbound_url,
+    )
+
     provider_url, observed_usage = character_usage_provider
+    monkeypatch.setattr(
+        "model_hub.utils.custom_model_credentials.check_outbound_url",
+        lambda url, **kwargs: (
+            None if url == provider_url else real_check_outbound_url(url, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.litellm_client_guard.pinned_client",
+        lambda **kwargs: httpx.Client(
+            follow_redirects=kwargs.get("follow_redirects", False),
+            timeout=kwargs.get("timeout"),
+        ),
+    )
+    monkeypatch.setattr(
+        "model_hub.utils.litellm_client_guard.pinned_async_client",
+        lambda **kwargs: httpx.AsyncClient(
+            follow_redirects=kwargs.get("follow_redirects", False),
+            timeout=kwargs.get("timeout"),
+        ),
+    )
     organization = user.organization
     key = OrgApiKey.objects.create(
         name="Synthetic pricing check",

@@ -57,15 +57,23 @@ class FakeStorageSDK:
     def get_bucket_policy(self, bucket):
         return '{"Statement": []}'
 
-    def put_object(self, bucket, object_key, data, size, content_type, metadata=None):
+    def put_object(
+        self,
+        bucket_name,
+        object_name,
+        data,
+        length,
+        content_type="application/octet-stream",
+        metadata=None,
+    ):
         if self.put_error is not None:
             raise self.put_error
         self.put_calls.append(
             {
-                "bucket": bucket,
-                "object_key": object_key,
+                "bucket": bucket_name,
+                "object_key": object_name,
                 "data": data.read(),
-                "size": size,
+                "size": length,
                 "content_type": content_type,
                 "metadata": metadata,
             }
@@ -362,6 +370,7 @@ class TestFileUploadView:
     def test_upload_uses_the_platform_storage_backend(
         self,
         auth_client,
+        settings,
         monkeypatch,
         storage,
         backend,
@@ -373,8 +382,16 @@ class TestFileUploadView:
         """No MinIO endpoint is configured in a hosted deployment: the upload
         goes to the backend STORAGE_BACKEND names, never to minio:9000."""
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils.private_storage import reset_private_storage_state
 
+        reset_private_storage_state()
         monkeypatch.setattr(storage, "STORAGE_BACKEND", backend)
+        expected_bucket = UPLOAD_BUCKET_NAME
+        if backend == "gcs":
+            expected_bucket = "fi-content-private"
+            settings.PRIVATE_STORAGE_BUCKET = expected_bucket
+        else:
+            settings.PRIVATE_STORAGE_BUCKET = ""
         upload = SimpleUploadedFile(
             "falcon notes.txt",
             b"Falcon file upload text",
@@ -390,9 +407,7 @@ class TestFileUploadView:
         falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
         assert falcon_file.text_content == "Falcon file upload text"
         assert falcon_file.storage_key.endswith("/falcon notes.txt")
-        expected_url = storage.get_object_url(
-            UPLOAD_BUCKET_NAME, falcon_file.storage_key
-        )
+        expected_url = storage.get_object_url(expected_bucket, falcon_file.storage_key)
         assert falcon_file.storage_url == expected_url
         assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         [client] = FakeStorageSDK.instances
@@ -402,10 +417,10 @@ class TestFileUploadView:
         # The proxy-aware transport the app's own storage client uses.
         assert type(client.http_client) is type(storage_http_client())
         assert client.bucket_exists_calls == (
-            [UPLOAD_BUCKET_NAME] if checks_bucket else []
+            [expected_bucket] if checks_bucket else []
         )
         [put] = client.put_calls
-        assert put["bucket"] == UPLOAD_BUCKET_NAME
+        assert put["bucket"] == expected_bucket
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"
@@ -579,6 +594,17 @@ class TestFileUploadView:
             "payload.bin",
             b"plain bytes",
             content_type="application/octet-stream",
+        )
+        resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
+
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+
+    def test_upload_rejects_html_behind_a_byte_order_mark(self, auth_client):
+        upload = SimpleUploadedFile(
+            "notes.txt",
+            b"\xef\xbb\xbf<html><script>alert(1)</script></html>",
+            content_type="text/plain",
         )
         resp = auth_client.post(self.URL, {"file": upload}, format="multipart")
 
@@ -1734,6 +1760,24 @@ class TestSkillDetailView:
 class TestSkillListView:
     URL = "/falcon-ai/skills/"
 
+    def test_create_rejects_name_without_slash_command(self, auth_client, organization):
+        name = "周报"
+        response = auth_client.post(
+            self.URL,
+            {
+                "name": name,
+                "instructions": "Summarize the week",
+                "trigger_phrases": ["weekly review"],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert response.data["details"]["name"]
+        assert not Skill.no_workspace_objects.filter(
+            organization=organization, name=name
+        ).exists()
+
     def test_recreate_deleted_custom_skill(self, auth_client):
         original = {
             "name": "Summary Style",
@@ -1793,3 +1837,47 @@ class TestSkillListView:
         # URL import can seed built-in skills on first request; only assert
         # that this rejected request did not create its unique skill.
         assert not Skill.objects.filter(name=skill_name).exists()
+
+
+def test_message_serializer_serves_history_files_from_authenticated_download():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.falcon_ai.models import FalconFile
+    from ee.falcon_ai.serializers import MessageSerializer
+
+    fake_file = SimpleNamespace(id="file-uuid-1", organization_id="org-uuid-1")
+    fake_msg = SimpleNamespace(
+        id="msg-1",
+        conversation=SimpleNamespace(pk="conv-1"),
+        conversation_id="conv-1",
+        role="user",
+        content="See attached",
+        thoughts=None,
+        tool_calls=[],
+        completion_card=None,
+        files=[
+            {
+                "id": "file-uuid-1",
+                "name": "notes.txt",
+                "size": 12,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/falcon-ai/org/id/notes.txt?X-Amz-Signature=stale",
+            }
+        ],
+        feedback=None,
+        input_tokens=0,
+        output_tokens=0,
+        model_used="",
+        latency_ms=0,
+        created_at=None,
+        updated_at=None,
+    )
+
+    with patch.object(FalconFile.objects, "filter", return_value=[fake_file]):
+        data = MessageSerializer(fake_msg).data
+
+    assert len(data["files"]) == 1
+    rewritten_url = data["files"][0]["url"]
+    assert rewritten_url == "/falcon-ai/files/file-uuid-1/"
+    assert "X-Amz-Signature" not in rewritten_url

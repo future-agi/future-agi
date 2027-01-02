@@ -1,6 +1,7 @@
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -34,13 +35,16 @@ import {
 import ConfigHistoryDrawer from "./ConfigHistoryDrawer";
 import OrgConfigEditor from "./OrgConfigEditor";
 import { orgConfigSections } from "./orgConfigSections";
-import { Figure, SettingsPanel } from "./ui";
+import MetricStrip from "src/components/metric-strip";
+import { SettingsPanel } from "./ui";
 import { EMPTY } from "../utils/formatters";
 import { guardrailsAreOff } from "../utils/guardrailPipeline";
 import {
   enforcementUnknownCause,
   sectionEnforcement,
 } from "./sectionEnforcement";
+
+const LINKED_TABS = ["budgets", "security"];
 
 // An org cache TTL as the gateway reads it: seconds (Django stores 300 for
 // "5m") or the duration text an older save kept; 300 s when none is set.
@@ -102,7 +106,7 @@ function WhyCell({ value }) {
   return (
     <Box sx={{ display: "flex", alignItems: "center", minHeight: 40, py: 1 }}>
       <Typography
-        typography="s2"
+        typography="s1"
         color={text ? "text.primary" : "text.disabled"}
         sx={{ whiteSpace: "normal", lineHeight: 1.5 }}
       >
@@ -207,18 +211,21 @@ export default function OrgConfigSection() {
   const [searchParams, setSearchParams] = useSearchParams();
   // A bounded deep link into the existing editor, not a second budget form.
   // Loading/errors below still gate opening; the editor owns write access.
-  const linkedBudgets =
-    searchParams.get("tab") === "org-config" &&
-    searchParams.get("section") === "budgets";
-  const focusAdmission =
-    linkedBudgets && searchParams.get("focus") === "admission";
-  const openedTab = linkedBudgets ? "budgets" : editorTab;
+  const section = searchParams.get("section");
+  const linkedTab =
+    searchParams.get("tab") === "org-config" && LINKED_TABS.includes(section)
+      ? section
+      : null;
+  const focus = searchParams.get("focus");
+  const focusAdmission = linkedTab === "budgets" && focus === "admission";
+  const focusLogStorage = linkedTab === "security" && focus === "log-storage";
+  const openedTab = linkedTab ?? editorTab;
   const closeEditor = () => {
     setEditorTab(null);
-    if (linkedBudgets) {
+    if (linkedTab) {
       const next = new URLSearchParams(searchParams);
       next.delete("section");
-      if (focusAdmission) next.delete("focus");
+      if (focusAdmission || focusLogStorage) next.delete("focus");
       setSearchParams(next, { replace: true });
     }
   };
@@ -241,19 +248,26 @@ export default function OrgConfigSection() {
 
   if (error && !hasLoaded) {
     return (
-      <GatewayEmptyState
-        icon="alertCircle"
-        title="Organization config could not be loaded"
-        description={
-          getGatewayAuthenticationErrorMessage(error) ||
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        <AlertTitle>Organization config could not be loaded</AlertTitle>
+        {getGatewayAuthenticationErrorMessage(error) ||
           getErrorMessage(
             error,
             "Try again to check which configuration is active.",
-          )
-        }
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+          )}
+      </Alert>
     );
   }
 
@@ -285,7 +299,7 @@ export default function OrgConfigSection() {
         <Alert
           severity="warning"
           action={
-            <Button size="small" onClick={() => refetch()}>
+            <Button variant="outlined" size="small" onClick={() => refetch()}>
               Try again
             </Button>
           }
@@ -294,17 +308,18 @@ export default function OrgConfigSection() {
           stale; your editor draft is unchanged.
         </Alert>
       )}
-      {receipt && (
+      {/* The open editor shows the same receipt; say it in one place. */}
+      {receipt && openedTab === null && (
         <Alert
           severity={receipt.applyState === "applied" ? "success" : "warning"}
         >
-          <Typography variant="subtitle2">
+          <AlertTitle>
             {receipt.applyState === "applied"
-              ? "Saved · Applied to gateway"
+              ? "Saved and applied to the gateway"
               : receipt.applyState === "not_applied"
-                ? "Saved · Not applied"
+                ? "Saved, not applied"
                 : "Saved, application not confirmed"}
-          </Typography>
+          </AlertTitle>
           <Typography variant="body2">
             {receipt.version == null
               ? "Last save: version not reported."
@@ -318,7 +333,6 @@ export default function OrgConfigSection() {
         </Alert>
       )}
       <SettingsPanel
-        sx={{ borderRadius: "8px" }}
         title="Organization config"
         description={
           canEdit
@@ -359,11 +373,13 @@ export default function OrgConfigSection() {
                 {`Version ${activeConfig.version || 1}`}
               </Typography>
             </Stack>
-            {activeConfig.created_at && (
+            {/* updated_at also moves when an older version is put back into
+                use, which saves no new version. */}
+            {(activeConfig.updated_at || activeConfig.created_at) && (
               <Typography typography="s2" color="text.secondary">
                 Last updated:{" "}
                 <EventTime
-                  value={activeConfig.created_at}
+                  value={activeConfig.updated_at || activeConfig.created_at}
                   fallback="No update time recorded"
                 />
               </Typography>
@@ -391,55 +407,48 @@ export default function OrgConfigSection() {
         )}
 
         {hasConfig && (
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: {
-                xs: "1fr 1fr",
-                md: "repeat(4, minmax(0, 1fr))",
+          <MetricStrip
+            wrap
+            items={[
+              {
+                key: "providers",
+                label: "Providers",
+                value: String(providerCount),
+                hint: providerCount === 0 ? "None configured" : undefined,
               },
-              gap: 2,
-            }}
-          >
-            <Figure
-              label="Providers"
-              value={String(providerCount)}
-              caption={
-                providerCount === 0
-                  ? "No configured providers"
-                  : `${providerCount} configured`
-              }
-            />
-            <Figure
-              label="Guardrail checks"
-              value={String(checkCount)}
-              caption={
-                guardrailsAreOff(gatewayConfigQuery)
+              {
+                key: "checks",
+                label: "Guardrail checks",
+                value: String(checkCount),
+                hint: guardrailsAreOff(gatewayConfigQuery)
                   ? "Not enforced: guardrails are off on this gateway"
                   : checkCount === 0
                     ? "Using defaults"
-                    : `${checkCount} overrides`
-              }
-            />
-            <Figure
-              label="Routing strategy"
-              value={(routing.strategy || "default").replace(/[_-]/g, " ")}
-              caption={routing.strategy ? "Custom" : "System default"}
-            />
-            <Figure
-              label="Cache"
-              value={cache.value}
-              caption={cache.caption}
-              testId="org-config-cache"
-            />
-          </Box>
+                    : undefined,
+                testId: "org-config-checks",
+              },
+              {
+                key: "routing",
+                label: "Routing strategy",
+                value: (routing.strategy || "default").replace(/[_-]/g, " "),
+                hint: routing.strategy ? "Custom" : "System default",
+              },
+              {
+                key: "cache",
+                label: "Cache",
+                value: cache.value,
+                hint: cache.caption,
+                testId: "org-config-cache",
+              },
+            ]}
+          />
         )}
       </SettingsPanel>
 
       <SettingsPanel
-        sx={{ borderRadius: "8px" }}
+        flat
         title="Sections"
-        description="What each section holds, and where this gateway does not apply it. Select a section to open it in the editor; MCP opens its own page."
+        description="What each section holds and where this gateway doesn't apply it; MCP opens its own page."
       >
         {rows.length && stacked ? (
           <StackedRowCards
@@ -493,12 +502,14 @@ export default function OrgConfigSection() {
         isSaving={createMutation.isPending}
         defaultTab={openedTab ?? "providers"}
         focusAdmission={focusAdmission}
+        focusLogStorage={focusLogStorage}
       />
 
       <ConfigHistoryDrawer
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
         onActivated={onActivated}
+        activeConfig={activeConfig}
       />
     </Stack>
   );

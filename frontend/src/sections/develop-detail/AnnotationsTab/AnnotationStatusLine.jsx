@@ -14,7 +14,7 @@ const AnnotationsStatusLine = ({ value }) => {
         sx={{ width: "100px", height: "4px", borderRadius: "4px" }}
         color="success"
       />
-      <Typography fontSize={12} color="text.secondary">
+      <Typography fontSize={11} color="text.secondary">
         {statusText}
       </Typography>
     </Box>

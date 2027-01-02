@@ -1,14 +1,15 @@
 """Billing Temporal activities and schedules.
 
-Schedules: budget catch-up (15 min), monthly closing (``0 0 1 * *``),
-and hourly scoped-credit refill sweep (Startup Plan & custom contracts).
+Schedules: budget catch-up (15 min), the check that usage is being counted (5 min),
+monthly closing (``0 0 1 * *``), and hourly scoped-credit refill sweep (Startup Plan
+& custom contracts).
 Cloud deployments also register declarative schedules returned by
 ``ee.cloud.temporal.get_schedules()`` (e.g. ``ScopedCreditRefillWorkflow``,
 ``ContractInvoicingWorkflow``).
 Dunning is owned by Stripe Revenue Recovery — no scheduled checks here.
 Meter events fire at invoice-close inside the monthly closing activity —
 no hourly catch-up. The usage consumer is a separate long-lived
-workflow, not a schedule.
+workflow, not a schedule; ``usage-counting-check`` starts it again when it has ended.
 """
 
 from collections.abc import Mapping
@@ -34,12 +35,14 @@ def _monthly_closing_workflow() -> Any:
 
 @temporal_activity(time_limit=300, queue="default")
 def evaluate_budgets_catchup_activity():
-    """Evaluate all active budgets that haven't fired this period.
+    """Evaluate the active budgets that still have something to do this period.
 
     Called every 15 minutes by Temporal schedule. Catches budgets missed by consumer:
     - Consumer was down when threshold crossed
     - Budget created after usage already exceeded threshold
     - total_spend scope budgets (require BillingEngine cost calculation)
+    - A warning or pause that was in force and got lost: its Redis flag is set again
+    - A warning or pause that no budget holds any more: its Redis flag is removed
     """
     try:
         from ee.usage.models.usage import UsageBudget
@@ -53,6 +56,11 @@ def evaluate_budgets_catchup_activity():
     except ImportError:
         evaluate_budgets_catchup = None
         evaluate_total_spend_budget = None
+
+    try:
+        from ee.cloud.billing.budget_enforcement import flagged_budget_scopes
+    except ImportError:
+        flagged_budget_scopes = None  # an older billing package
 
     if evaluate_budgets_catchup is None or evaluate_total_spend_budget is None:
         # Budget enforcement lives in the private cloud overlay (ee/cloud/),
@@ -68,15 +76,26 @@ def evaluate_budgets_catchup_activity():
             is_active=True,
             deleted=False,
         )
-        .exclude(last_triggered_period=period)
+        # A notify budget is done once it fired. The others hold a flag that has
+        # to stay for as long as the limit is reached.
+        .exclude(last_triggered_period=period, action="notify")
         .values_list("organization_id", "scope")
         .distinct()
     )
 
-    evaluated = 0
-    for org_id, scope in active_budgets.iterator(chunk_size=500):
+    due = {(str(org_id), scope) for org_id, scope in active_budgets}
+    flagged = set()
+    if flagged_budget_scopes is not None:
         try:
-            if scope == "total_spend":
+            # Also those whose last budget was removed: nothing else visits them.
+            flagged = flagged_budget_scopes()
+        except Exception:
+            logger.exception("budget_catchup_flags_unreadable", period=period)
+
+    evaluated = 0
+    for org_id, scope in sorted(due | flagged):
+        try:
+            if scope == "total_spend" and (org_id, scope) not in flagged:
                 evaluate_total_spend_budget(str(org_id), period)
             else:
                 evaluate_budgets_catchup(str(org_id), scope, period)
@@ -92,6 +111,15 @@ def evaluate_budgets_catchup_activity():
     return {"evaluated": evaluated, "period": period}
 
 
+@temporal_activity(time_limit=120, queue="tasks_s", max_retries=0)
+def check_usage_counting_activity():
+    """Start the usage consumer again when it has ended, and raise the alarm when
+    usage waits to be counted. Not retried: the next look comes in five minutes."""
+    from ee.usage.services.usage_counting_check import check_usage_counting
+
+    return check_usage_counting()
+
+
 @temporal_activity(time_limit=1800, queue="default")
 def refill_monthly_scoped_credits_activity():
     """Refill all due active scoped credit grants idempotently (hourly sweep).
@@ -103,6 +131,14 @@ def refill_monthly_scoped_credits_activity():
     from ee.usage.tasks.scoped_credits import run_monthly_scoped_credit_refills
 
     return run_monthly_scoped_credit_refills()
+
+
+@temporal_activity(time_limit=1800, queue="default")
+def expire_promotional_credits_activity():
+    """Expire unspent balances of expired promotional managed-credit grants (daily sweep)."""
+    from ee.usage.tasks.promotional_credits import run_promotional_credit_expiry
+
+    return run_promotional_credit_expiry()
 
 
 def get_ee_cloud_schedules() -> list[ScheduleConfig]:
@@ -174,6 +210,17 @@ BILLING_SCHEDULES: list[ScheduleConfig] = [
         description="Evaluate budgets missed by consumer (every 15 min)",
     ),
     ScheduleConfig(
+        schedule_id="usage-counting-check",
+        activity_name="check_usage_counting_activity",
+        interval_seconds=300,
+        # Not the queue of the usage consumer: see usage_counting_check.py.
+        queue="tasks_s",
+        description=(
+            "Check that usage is being counted: start the usage consumer again when "
+            "it has ended, raise the alarm when usage waits (every 5 min)"
+        ),
+    ),
+    ScheduleConfig(
         schedule_id="scoped-credit-refill-hourly",
         activity_name="refill_monthly_scoped_credits_activity",
         interval_seconds=3600,
@@ -181,6 +228,16 @@ BILLING_SCHEDULES: list[ScheduleConfig] = [
         description=(
             "Refill due monthly scoped credit grants for Startup Plan and custom "
             "contracts (idempotent hourly sweep)"
+        ),
+    ),
+    ScheduleConfig(
+        schedule_id="promotional-credit-expiry-daily",
+        activity_name="expire_promotional_credits_activity",
+        cron_expression="0 1 * * *",
+        queue="default",
+        description=(
+            "Expire unspent balances of expired promotional managed-credit grants "
+            "(idempotent daily sweep)"
         ),
     ),
     ScheduleConfig(

@@ -13,7 +13,7 @@ class Preview(ctx.ContextSerializer):
     kind = s.ChoiceField(choices=["skill", "agent_context"])
     candidate_version_id = s.UUIDField()
     target = r3.TargetConfiguration(allow_null=True, default=None)
-    evidence = r3.EvidenceSelection(many=True, max_length=20, default=list)
+    evidence = r3.ReleaseEvidenceList(child=r3.EvidenceSelection(), default=list)
     external_pipeline = r3.ExternalPipelineReference(allow_null=True, default=None)
 
     def get_fields(self):

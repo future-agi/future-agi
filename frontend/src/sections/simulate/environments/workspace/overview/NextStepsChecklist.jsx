@@ -132,7 +132,7 @@ export default function NextStepsChecklist({
                       ? "solar:check-circle-bold"
                       : s.icon || "solar:circle-linear"
                   }
-                  width={14}
+                  width={13}
                 />
               </Box>
               <Box flex={1} minWidth={0}>

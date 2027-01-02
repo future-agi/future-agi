@@ -95,6 +95,35 @@ function send(res, status, type, body, headers = {}) {
 const sendJson = (res, status, body) =>
   send(res, status, "application/json", JSON.stringify(body));
 
+const sendSignInRedirect = (res, location) =>
+  send(res, 302, "text/plain; charset=utf-8", "Sign in required", {
+    location,
+  });
+
+const SIGN_IN_TARGET_HTML = [
+  "<!doctype html>",
+  '<html><head><meta charset="utf-8"><title>Sign in</title></head>',
+  "<body><p>Sign in required.</p></body></html>",
+].join("");
+
+function startSignInTarget() {
+  // Local cross-origin target for sign-in proxy redirect mode: stays on
+  // 127.0.0.1 so nothing leaves this machine (helpers.cjs keepLocal), while
+  // being a different origin from localhost (and any host port).
+  const server = http.createServer((_req, res) => {
+    send(res, 200, "text/html; charset=utf-8", SIGN_IN_TARGET_HTML);
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      const url = `http://127.0.0.1:${port}/sign-in`;
+      console.log(`[console-host] sign-in proxy target on ${url}`);
+      resolve({ server, url });
+    });
+  });
+}
+
 function readBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -130,10 +159,13 @@ function createHost({
   fixtures,
   bind = "localhost",
   baseConfig = {},
+  signInRedirectUrl = `http://127.0.0.1:${port}/sign-in`,
 }) {
   const state = {
     exchangeMode: "ok",
     consoleUp: true,
+    consoleDenyFraming: false,
+    signInProxyRedirect: false,
     exchanges: [],
     minted: new Set(),
     api: [],
@@ -146,6 +178,7 @@ function createHost({
     state.exchangeMode = "ok";
     state.consoleUp = true;
     state.consoleDenyFraming = false;
+    state.signInProxyRedirect = false;
     state.exchanges = [];
     state.minted = new Set();
     state.api = [];
@@ -215,9 +248,13 @@ function createHost({
   async function gateway(req, res, url) {
     const apiPath = url.pathname.slice("/omega/api".length) + url.search;
     // The app's liveness probe (once per page while the Console switch is
-    // unset): this stand-in serves the Console, so it answers live. It is not
-    // a Console call, so it stays out of the API log the tests read.
+    // unset): this stand-in serves the Console, so it answers live unless
+    // sign-in proxy redirect mode is active. It is not a Console call, so it
+    // stays out of the API log the tests read.
     if (req.method === "GET" && url.pathname === "/omega/api/healthz") {
+      if (state.signInProxyRedirect) {
+        return sendSignInRedirect(res, signInRedirectUrl);
+      }
       return sendJson(res, 200, { live: true });
     }
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1];
@@ -250,6 +287,11 @@ function createHost({
   }
 
   function consolePage(res, url) {
+    // A sign-in proxy in front of the product turns away requests for the
+    // Console's address with a redirect to another origin.
+    if (state.signInProxyRedirect) {
+      return sendSignInRedirect(res, signInRedirectUrl);
+    }
     // Down the way a deployment that doesn't route /omega/console/ answers:
     // a plain 404, or (consoleDenyFraming) a 404 that also refuses to be
     // framed, as a site-wide X-Frame-Options: DENY does.
@@ -290,6 +332,8 @@ function createHost({
         name,
         exchangeMode: state.exchangeMode,
         consoleUp: state.consoleUp,
+        signInProxyRedirect: state.signInProxyRedirect,
+        signInRedirectUrl,
         exchanges: state.exchanges,
         // The keys are fake and local; tests look for them in URLs and storage.
         minted: [...state.minted],
@@ -308,6 +352,8 @@ function createHost({
       if (typeof body.consoleUp === "boolean") state.consoleUp = body.consoleUp;
       if (typeof body.consoleDenyFraming === "boolean")
         state.consoleDenyFraming = body.consoleDenyFraming;
+      if (typeof body.signInProxyRedirect === "boolean")
+        state.signInProxyRedirect = body.signInProxyRedirect;
       if (body.config && typeof body.config === "object") {
         state.config = body.config;
       }
@@ -384,6 +430,9 @@ async function main() {
   // The fake host starts last: Playwright waits on its state URL, so every
   // other server is already listening when the first test runs.
   const hosts = [];
+  const others = [];
+  const signInTarget = await startSignInTarget();
+  others.push(signInTarget.server);
   const fixtures = await loadFixtures();
   if (EE_DIST) {
     hosts.push(
@@ -392,21 +441,28 @@ async function main() {
         port: EE_PORT,
         consoleDist: path.resolve(EE_DIST),
         fixtures,
+        signInRedirectUrl: signInTarget.url,
       }),
     );
   }
-  const others = [];
   if (XO_ORIGIN_DIR) {
     const xo = await startCrossOrigin({
       hostPort: XO_HOST_PORT,
       originDir: path.resolve(XO_ORIGIN_DIR),
       fixtures,
-      createHost,
+      createHost: (options) =>
+        createHost({ signInRedirectUrl: signInTarget.url, ...options }),
     });
     hosts.push(xo.host);
     others.push(...xo.servers);
   }
-  hosts.push(await createHost({ name: "fake", port: FAKE_PORT }));
+  hosts.push(
+    await createHost({
+      name: "fake",
+      port: FAKE_PORT,
+      signInRedirectUrl: signInTarget.url,
+    }),
+  );
   const stop = () => {
     hosts.forEach(({ server }) => server.close());
     others.forEach((server) => server.close());

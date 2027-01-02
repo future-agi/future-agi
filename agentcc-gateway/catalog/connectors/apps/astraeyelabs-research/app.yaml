@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: astraeyelabs-research
+version: 1.0.0
+name: AstraEye Labs
+description: 'Score Your Portfolio: each stock''s AstraEye Score, plus sourced AI research on stocks and crypto.'
+vendor:
+  name: AstraEye Labs
+  domains:
+  - astraeyelabs.io
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://astraeyelabs.io/research-api
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://astraeyelabs.io/research-api
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -14,6 +14,11 @@ vi.mock("src/hooks/useCapabilities", async (orig) => ({
   }),
 }));
 
+vi.mock("src/api/persona/persona", async (orig) => ({
+  ...(await orig<typeof import("src/api/persona/persona")>()),
+  useGetPersonasPaginated: () => ({ data: undefined }),
+}));
+
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual<
     typeof import("src/api/simulate-environments/versions")
@@ -141,7 +146,9 @@ describe("RunDialog run budgets integration", () => {
       per_call_low: 20,
       per_call_high: 40,
       basis_runs: 2,
-      assumptions: ["From 2 earlier runs of this environment at list rates."],
+      assumptions: [
+        "From 2 earlier runs of this environment at standard rates.",
+      ],
       max_allowed: 200,
     };
   });

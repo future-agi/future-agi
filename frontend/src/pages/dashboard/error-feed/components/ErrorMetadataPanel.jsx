@@ -9,6 +9,7 @@ import {
   DialogTitle,
   Divider,
   IconButton,
+  InputBase,
   Link,
   Menu,
   MenuItem,
@@ -33,15 +34,17 @@ import {
 } from "src/api/errorFeed/error-feed";
 import { useErrorFeedAlerts } from "src/api/errorFeed/alerts";
 import { useIntegrationConnections } from "src/api/integrations";
-import { useOrgMembers } from "src/api/annotation-queues/annotation-queues";
+import { useOrgMembersInfinite } from "src/api/annotation-queues/annotation-queues";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useSharedIssueSidebar } from "src/api/shared-links";
 import openExternal, { safeExternalUrl } from "../openExternal";
 import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
-import ErrorSeverityBadge from "./ErrorSeverityBadge";
-import { severityExplanation } from "./ErrorSeverityBadge";
+import ErrorChecksList from "./ErrorChecksList";
+import ErrorSeverityBadge, { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
 import { statusColors } from "src/utils/runStatus";
 
@@ -64,7 +67,7 @@ function FieldRow({ label, children }) {
       gap={1}
     >
       <Typography
-        sx={{ fontSize: "12px", color: "text.secondary", flexShrink: 0 }}
+        sx={{ fontSize: "11px", color: "text.secondary", flexShrink: 0 }}
       >
         {label}
       </Typography>
@@ -93,13 +96,13 @@ function MetaRow({ label, value, icon, linkHref }) {
         {icon && (
           <Iconify
             icon={icon}
-            width={12}
+            width={11}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.secondary",
             whiteSpace: "nowrap",
           }}
@@ -114,7 +117,7 @@ function MetaRow({ label, value, icon, linkHref }) {
           target="_blank"
           rel="noopener noreferrer"
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             color: "primary.main",
             fontFamily: "inherit",
@@ -132,7 +135,7 @@ function MetaRow({ label, value, icon, linkHref }) {
         <Tooltip title={String(value)} placement="top-start">
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               color: "text.primary",
               fontFamily: "inherit",
@@ -158,25 +161,44 @@ MetaRow.propTypes = {
 };
 
 // ── Section ──────────────────────────────────────────────────────────────────
-function Section({ title, children }) {
+function Section({ title, action, children }) {
+  const heading = (
+    <Typography
+      sx={{
+        fontSize: "10px",
+        fontWeight: 600,
+        color: "text.tertiary",
+        textTransform: "none",
+        letterSpacing: "0.01em",
+      }}
+    >
+      {title}
+    </Typography>
+  );
   return (
     <Stack gap={0.85}>
-      <Typography
-        sx={{
-          fontSize: "11px",
-          fontWeight: 600,
-          color: "text.tertiary",
-          textTransform: "none",
-          letterSpacing: "0.01em",
-        }}
-      >
-        {title}
-      </Typography>
+      {action ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ minHeight: 20 }}
+        >
+          {heading}
+          {action}
+        </Stack>
+      ) : (
+        heading
+      )}
       {children}
     </Stack>
   );
 }
-Section.propTypes = { title: PropTypes.string, children: PropTypes.node };
+Section.propTypes = {
+  title: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
+};
 
 // ── Status dropdown ──────────────────────────────────────────────────────────
 const STATUS_OPTIONS = [
@@ -259,13 +281,13 @@ export function StatusDropdown({ clusterId, current }) {
           transition: "all 0.15s",
         }}
       >
-        <Iconify icon={cur.icon} width={12} sx={{ color: "inherit" }} />
-        <Typography fontSize="12px" fontWeight={600} sx={{ color: "inherit" }}>
+        <Iconify icon={cur.icon} width={11} sx={{ color: "inherit" }} />
+        <Typography fontSize="11px" fontWeight={600} sx={{ color: "inherit" }}>
           {cur.label}
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
@@ -286,7 +308,7 @@ export function StatusDropdown({ clusterId, current }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -311,10 +333,10 @@ export function StatusDropdown({ clusterId, current }) {
             >
               <Iconify
                 icon={option.icon}
-                width={16}
+                width={14}
                 sx={{ color: statusColor }}
               />
-              <Typography fontSize="12px">{option.label}</Typography>
+              <Typography fontSize="11px">{option.label}</Typography>
             </MenuItem>
           );
         })}
@@ -392,7 +414,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
           }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{ color: `status.${cur.role}.fg` }}
         >
@@ -400,7 +422,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: `status.${cur.role}.fg`, opacity: 0.7 }}
         />
       </Box>
@@ -421,7 +443,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -451,7 +473,7 @@ function SeverityDropdown({ current, onChange, fallbackLabel }) {
                   flexShrink: 0,
                 }}
               />
-              <Typography fontSize="12px" sx={{ color: `status.${s.role}.fg` }}>
+              <Typography fontSize="11px" sx={{ color: `status.${s.role}.fg` }}>
                 {s.label}
               </Typography>
             </MenuItem>
@@ -478,9 +500,25 @@ function getInitials(name, email) {
   return (email || "??").slice(0, 2).toUpperCase();
 }
 
-function AssigneeDropdown({ current, onChange, members = [] }) {
+function AssigneeDropdown({
+  current,
+  onChange,
+  members = [],
+  search = "",
+  onSearchChange,
+  hasMore = false,
+  isFetchingMore = false,
+  onLoadMore,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
   const member = members.find((m) => m.email === current);
+  const displayLabel = member
+    ? member.name || member.email.split("@")[0]
+    : current;
+  const closeMenu = () => {
+    setAnchorEl(null);
+    onSearchChange?.("");
+  };
 
   return (
     <>
@@ -517,7 +555,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           transition: "all 0.15s",
         }}
       >
-        {member ? (
+        {current ? (
           <>
             <Box
               sx={{
@@ -532,31 +570,31 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               }}
             >
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 fontWeight={600}
                 sx={{ color: "status.discovery.fg" }}
               >
-                {getInitials(member.name, member.email)}
+                {getInitials(member?.name, member?.email || current)}
               </Typography>
             </Box>
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.primary"
               noWrap
               sx={{ maxWidth: 90 }}
             >
-              {member.name || member.email.split("@")[0]}
+              {displayLabel}
             </Typography>
           </>
         ) : (
           <>
             <Iconify
               icon="solar:user-plus-linear"
-              width={12}
+              width={11}
               sx={{ color: "inherit" }}
             />
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={600}
               sx={{ color: "inherit" }}
             >
@@ -566,20 +604,31 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         )}
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
       <Menu
         anchorEl={anchorEl}
         open={Boolean(anchorEl)}
-        onClose={() => setAnchorEl(null)}
+        onClose={closeMenu}
         PaperProps={{
+          onScroll: (e) => {
+            const el = e.currentTarget;
+            if (
+              hasMore &&
+              !isFetchingMore &&
+              el.scrollTop + el.clientHeight >= el.scrollHeight - 40
+            ) {
+              onLoadMore?.();
+            }
+          },
           sx: {
             borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            minWidth: 200,
+            minWidth: 220,
+            maxHeight: 320,
             mt: 0.5,
           },
         }}
@@ -587,7 +636,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: "text.disabled",
               textTransform: "none",
@@ -596,22 +645,41 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
           >
             Assign to
           </Typography>
+          <InputBase
+            value={search}
+            onChange={(e) => onSearchChange?.(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            placeholder="Search members..."
+            inputProps={{ "aria-label": "Search members" }}
+            fullWidth
+            sx={{
+              mt: 0.75,
+              px: 1,
+              py: 0.35,
+              fontSize: "11px",
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+              color: "text.primary",
+            }}
+          />
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
         {current && (
           <MenuItem
             onClick={() => {
               onChange?.(null);
-              setAnchorEl(null);
+              closeMenu();
             }}
             sx={{ gap: 1, py: 0.75 }}
           >
             <Iconify
               icon="solar:user-minus-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               Unassign
             </Typography>
           </MenuItem>
@@ -623,7 +691,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               key={m.email}
               onClick={() => {
                 onChange?.(m.email);
-                setAnchorEl(null);
+                closeMenu();
               }}
               sx={{ gap: 1, py: 0.75 }}
             >
@@ -640,18 +708,23 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   sx={{ color: "status.discovery.fg" }}
                 >
                   {getInitials(m.name, m.email)}
                 </Typography>
               </Box>
-              <Typography fontSize="12px" color="text.primary">
+              <Typography fontSize="11px" color="text.primary">
                 {m.name || m.email.split("@")[0]}
               </Typography>
             </MenuItem>
           ))}
+        {isFetchingMore && (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 1 }}>
+            <CircularProgress size={14} />
+          </Box>
+        )}
       </Menu>
     </>
   );
@@ -660,6 +733,11 @@ AssigneeDropdown.propTypes = {
   current: PropTypes.string,
   onChange: PropTypes.func,
   members: PropTypes.array,
+  search: PropTypes.string,
+  onSearchChange: PropTypes.func,
+  hasMore: PropTypes.bool,
+  isFetchingMore: PropTypes.bool,
+  onLoadMore: PropTypes.func,
 };
 
 // ── Co-occurring issues ───────────────────────────────────────────────────────
@@ -774,21 +852,21 @@ export function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
           justifyContent="space-between"
         >
           <Stack gap={0.2}>
-            <Typography fontSize="13px" fontWeight={600} color="text.primary">
+            <Typography fontSize="12px" fontWeight={600} color="text.primary">
               Create Linear Issue
             </Typography>
-            <Typography fontSize="12px" color="text.secondary">
+            <Typography fontSize="11px" color="text.secondary">
               Select a team to create the issue in.
             </Typography>
           </Stack>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent sx={{ px: 2.5, pb: 2.5, pt: 0 }}>
         {teams.length === 0 ? (
-          <Typography fontSize="12px" color="text.disabled" sx={{ py: 2 }}>
+          <Typography fontSize="11px" color="text.disabled" sx={{ py: 2 }}>
             {teamsLoading
               ? "Loading teams…"
               : teamsError
@@ -836,12 +914,12 @@ export function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
                   }}
                 >
                   {/* eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear) */}
-                  <Typography fontSize="12px" fontWeight={600} color="#5E6AD2">
+                  <Typography fontSize="11px" fontWeight={600} color="#5E6AD2">
                     {t.key}
                   </Typography>
                 </Box>
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   fontWeight={600}
                   color="text.primary"
                   flex={1}
@@ -896,11 +974,16 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={14} sx={{ color }} />
+        <Iconify icon={icon} width={13} sx={{ color }} />
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
-        <Typography typography="s1" fontWeight={600} color="text.primary" noWrap>
+        <Typography
+          typography="s1"
+          fontWeight={600}
+          color="text.primary"
+          noWrap
+        >
           {name}
         </Typography>
         <Typography
@@ -948,27 +1031,27 @@ function SharedLinearLink({ url, issueId }) {
   const href = safeExternalUrl(url);
   if (url && !href) {
     return (
-      <Typography fontSize="12px" color="text.secondary">
+      <Typography fontSize="11px" color="text.secondary">
         {issueId || "Linear issue"}
       </Typography>
     );
   }
   if (!url) {
     return (
-      <Typography fontSize="12px" color="text.disabled">
+      <Typography fontSize="11px" color="text.disabled">
         No linked issue
       </Typography>
     );
   }
   return (
     <Stack direction="row" alignItems="center" gap={0.75}>
-      <Iconify icon="simple-icons:linear" width={12} />
+      <Iconify icon="simple-icons:linear" width={11} />
       <Link
         href={href}
         target="_blank"
         rel="noopener noreferrer"
         underline="hover"
-        fontSize="12px"
+        fontSize="11px"
       >
         {issueId || "Linear issue"}
       </Link>
@@ -986,6 +1069,9 @@ function Integrations({
   projectId,
   externalIssueUrl,
   externalIssueId,
+  readOnly = false,
+  // The server refuses a Viewer every new alert and Linear issue.
+  canTriage = true,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();
@@ -1015,6 +1101,7 @@ function Integrations({
       openExternal(externalIssueUrl);
       return;
     }
+    if (readOnly || !canTriage) return;
     if (!linearConnected) {
       navigate(paths.dashboard.settings.integrations);
       return;
@@ -1024,7 +1111,7 @@ function Integrations({
 
   const handleSlackAction = () => {
     const q = new URLSearchParams();
-    if (matchingAlertRules.length === 0) {
+    if (canTriage && matchingAlertRules.length === 0) {
       q.set("create", "1");
       if (projectId) q.set("project_id", projectId);
     }
@@ -1047,7 +1134,11 @@ function Integrations({
     }
     return parts.length > 0 ? parts.join(" · ") : "Active";
   })();
-  const alertAction = matchingAlertRules.length > 0 ? "Manage" : "Set up";
+  const alertAction = !canTriage
+    ? "View"
+    : matchingAlertRules.length > 0
+      ? "Manage"
+      : "Set up";
 
   const linearSubtitle = linked
     ? externalIssueId
@@ -1060,7 +1151,7 @@ function Integrations({
           : "Not connected";
   const linearAction = linked
     ? `View ${externalIssueId ?? "issue"}`
-    : linearLoading
+    : readOnly || linearLoading || !canTriage
       ? null
       : linearConnected
         ? "Create issue"
@@ -1109,16 +1200,11 @@ Integrations.propTypes = {
   projectId: PropTypes.string,
   externalIssueUrl: PropTypes.string,
   externalIssueId: PropTypes.string,
+  readOnly: PropTypes.bool,
+  canTriage: PropTypes.bool,
 };
 
-// Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
-// `"llm" | "pass" | "deterministic"`. Translate on the way in.
-const EVAL_TYPE_MAP = {
-  llm_judge: "llm",
-  deterministic: "deterministic",
-};
-
-export default function ErrorMetadataPanel({ error }) {
+export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
   const errorSeverity = error?.severity ?? "high";
   const errorAssignee = error?.assignees?.[0] ?? null;
   const [severity, setSeverityLocal] = useState(errorSeverity);
@@ -1144,9 +1230,19 @@ export default function ErrorMetadataPanel({ error }) {
   // A shared issue is read-only and its viewer may be signed out: nothing
   // here fetches, and triage shows as text.
   const shared = useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
+  const readOnlyTriage = Boolean(shared) || !canTriage;
   const { currentOrganizationId } = useOrganization();
-  const { data: orgMembers = [] } = useOrgMembers(
-    shared ? null : currentOrganizationId,
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const debouncedAssigneeSearch = useDebounce(assigneeSearch.trim(), 250);
+  const {
+    data: orgMembers = [],
+    hasNextPage: hasMoreMembers = false,
+    fetchNextPage: fetchMoreMembers,
+    isFetchingNextPage: isFetchingMoreMembers = false,
+  } = useOrgMembersInfinite(
+    readOnlyTriage ? null : currentOrganizationId,
+    debouncedAssigneeSearch,
   );
   const updateIssue = useUpdateErrorFeedIssue();
 
@@ -1207,7 +1303,6 @@ export default function ErrorMetadataPanel({ error }) {
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
-    type: EVAL_TYPE_MAP[ev.type] ?? ev.type,
     result: ev.result,
     score: ev.score ?? undefined,
     value: ev.value ?? undefined,
@@ -1228,21 +1323,46 @@ export default function ErrorMetadataPanel({ error }) {
   return (
     <Box
       sx={{
-        width: 268,
+        // A column beside the issue; under it, at full width, on a phone.
+        width: { xs: "100%", md: 268 },
         flexShrink: 0,
-        borderLeft: "1px solid",
+        borderStyle: "solid",
+        borderWidth: { xs: "1px 0 0", md: "0 0 0 1px" },
         borderColor: "divider",
-        overflowY: "auto",
+        overflowY: { xs: "visible", md: "auto" },
+        // Long values truncate inside their rows; the panel never scrolls
+        // sideways (TH-16385).
+        overflowX: "hidden",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <Stack gap={2.25} sx={{ p: 2, pb: 9 }}>
+      <Stack gap={2.25} sx={{ p: 2, pb: 9, minWidth: 0 }}>
         {/* ── Triage (single source of truth for Status & Severity) ── */}
-        <Section title="Triage">
+        <Section
+          title="Triage"
+          action={
+            onHide && (
+              <Tooltip title="Hide panel" placement="left" arrow>
+                <IconButton
+                  ref={hideButtonRef}
+                  size="small"
+                  aria-label="Hide panel"
+                  onClick={onHide}
+                  sx={{ p: 0.25, mr: -0.5, color: "text.secondary" }}
+                >
+                  <Iconify
+                    icon="solar:double-alt-arrow-right-linear"
+                    width={14}
+                  />
+                </IconButton>
+              </Tooltip>
+            )
+          }
+        >
           <Stack gap={0.9}>
             <FieldRow label="Status">
-              {shared ? (
+              {readOnlyTriage ? (
                 <ErrorStatusChip status={error.status} />
               ) : (
                 <StatusDropdown
@@ -1252,7 +1372,7 @@ export default function ErrorMetadataPanel({ error }) {
               )}
             </FieldRow>
             <FieldRow label="Severity">
-              {shared ? (
+              {readOnlyTriage ? (
                 <ErrorSeverityBadge
                   severity={error.severity}
                   assessmentStatus={error.severity_assessment_status}
@@ -1288,6 +1408,10 @@ export default function ErrorMetadataPanel({ error }) {
                       current={severity}
                       onChange={setSeverity}
                       fallbackLabel={
+                        // Only while the pick is still the saved default: right
+                        // after a pick, `error` holds the old severity until
+                        // the refetch lands.
+                        severity === error.severity &&
                         error.severity_source === "default" &&
                         error.severity_assessment_status !== "completed"
                           ? error.severity_assessment_status === "pending"
@@ -1301,7 +1425,7 @@ export default function ErrorMetadataPanel({ error }) {
               )}
             </FieldRow>
             <FieldRow label="Owner">
-              {shared ? (
+              {readOnlyTriage ? (
                 <Typography typography="s1" color="text.primary" noWrap>
                   {assignee || "Unassigned"}
                 </Typography>
@@ -1310,6 +1434,11 @@ export default function ErrorMetadataPanel({ error }) {
                   current={assignee}
                   onChange={setAssignee}
                   members={orgMembers}
+                  search={assigneeSearch}
+                  onSearchChange={setAssigneeSearch}
+                  hasMore={hasMoreMembers}
+                  isFetchingMore={isFetchingMoreMembers}
+                  onLoadMore={fetchMoreMembers}
                 />
               )}
             </FieldRow>
@@ -1319,7 +1448,9 @@ export default function ErrorMetadataPanel({ error }) {
         {/* ── Issue Details (non-duplicated rail facts; users/traces/project live in header) ── */}
         <Section title="Details">
           <Stack gap={0.7}>
-            {fixLayerLabel && <MetaRow label="Fix layer" value={fixLayerLabel} />}
+            {fixLayerLabel && (
+              <MetaRow label="Fix layer" value={fixLayerLabel} />
+            )}
             {sidebar?.ai_metadata?.trace_id && (
               <MetaRow label="Trace ID" value={sidebar.ai_metadata.trace_id} />
             )}
@@ -1360,8 +1491,10 @@ export default function ErrorMetadataPanel({ error }) {
                     sx={{ p: 0.25, color: "text.secondary" }}
                   >
                     <Iconify
-                      icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
-                      width={14}
+                      icon={
+                        idCopied ? "solar:check-linear" : "solar:copy-linear"
+                      }
+                      width={13}
                     />
                   </IconButton>
                 </Tooltip>
@@ -1370,7 +1503,7 @@ export default function ErrorMetadataPanel({ error }) {
           </Stack>
         </Section>
 
-        {/* ── Verification Checks (calm semantic colours, never red-washed) ── */}
+        {/* ── Verification Checks (coloured by the API's verdict) ── */}
         {sidebarPending ? (
           <Section title="Checks">
             <Stack gap={0.75}>
@@ -1381,39 +1514,8 @@ export default function ErrorMetadataPanel({ error }) {
           </Section>
         ) : (
           qualityScores.length > 0 && (
-            <Section title="Checks">
-              <Stack gap={0.65}>
-                {qualityScores.map((qs) => {
-                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
-                  const isPath = qs.result === "INFO" || qs.type === "info";
-                  return (
-                    <FieldRow key={qs.label} label={qs.label}>
-                      <Typography
-                        typography="s3"
-                        fontWeight={500}
-                        color={
-                          isPath
-                            ? "text.primary"
-                            : isConfirmed
-                              ? "status.warning.fg"
-                              : qs.result === "FAIL"
-                                ? "status.danger.fg"
-                                : "status.success.fg"
-                        }
-                        sx={
-                          isPath
-                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
-                            : undefined
-                        }
-                        noWrap
-                      >
-                        {qs.value || qs.result}
-                      </Typography>
-                    </FieldRow>
-                  );
-                })}
-              </Stack>
-            </Section>
+            <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
+
           )
         )}
 
@@ -1443,7 +1545,11 @@ export default function ErrorMetadataPanel({ error }) {
                 }}
               >
                 <Stack gap={0}>
-                  <Typography typography="s3" fontWeight={600} color="text.secondary">
+                  <Typography
+                    typography="s3"
+                    fontWeight={600}
+                    color="text.secondary"
+                  >
                     Co-occurring issues ({coOccurringIssues.length})
                   </Typography>
                   <Typography typography="s3" color="text.tertiary">
@@ -1456,7 +1562,7 @@ export default function ErrorMetadataPanel({ error }) {
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={14}
+                  width={13}
                   sx={{ color: "text.tertiary" }}
                 />
               </Box>
@@ -1488,6 +1594,8 @@ export default function ErrorMetadataPanel({ error }) {
               projectId={error?.project_id}
               externalIssueUrl={error?.external_issue_url}
               externalIssueId={error?.external_issue_id}
+              readOnly={readOnlyTriage}
+              canTriage={canTriage}
             />
           )}
         </Stack>
@@ -1498,4 +1606,8 @@ export default function ErrorMetadataPanel({ error }) {
 
 ErrorMetadataPanel.propTypes = {
   error: PropTypes.object,
+  /* Shows a "Hide panel" button beside the Triage heading. */
+  onHide: PropTypes.func,
+  /* Lets the page focus the Hide button after the panel is shown again. */
+  hideButtonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };

@@ -9,15 +9,26 @@ import ObserveCommentsDrawer from "./ObserveCommentsDrawer";
  * The comment count on a trace, span or session; opens its thread in a side
  * panel. Renders nothing without a project and a target.
  */
-const ObserveCommentsButton = ({ projectId, targetType, targetId, sx }) => {
+const ObserveCommentsButton = ({
+  projectId,
+  targetType,
+  targetId,
+  sx,
+  counts: asks = true,
+  hideZero = false,
+}) => {
   const [open, setOpen] = useState(false);
-  const { data: counts } = useObserveCommentCounts(projectId, targetType, [
-    targetId,
-  ]);
+  const { data: counts } = useObserveCommentCounts(
+    projectId,
+    targetType,
+    [targetId],
+    { enabled: asks },
+  );
   if (!projectId || !targetId) return null;
   const count = Number(counts?.[targetId] ?? 0);
   const label =
     count === 1 ? "1 comment" : count ? `${count} comments` : "Comments";
+  const bare = hideZero && !count;
 
   return (
     <>
@@ -28,10 +39,15 @@ const ObserveCommentsButton = ({ projectId, targetType, targetId, sx }) => {
           aria-label={label}
           data-testid={`observe-comments-button-${targetType}`}
           onClick={() => setOpen(true)}
-          startIcon={<Iconify icon="solar:chat-round-line-linear" width={16} />}
-          sx={{ minWidth: 0, ...sx }}
+          startIcon={<Iconify icon="solar:chat-round-line-linear" width={14} />}
+          sx={{
+            minWidth: 0,
+            ...sx,
+            // Alone the icon stands in the middle.
+            ...(bare && { px: 0, "& .MuiButton-startIcon": { m: 0 } }),
+          }}
         >
-          {count}
+          {bare ? null : count}
         </Button>
       </Tooltip>
       {open && (
@@ -52,6 +68,11 @@ ObserveCommentsButton.propTypes = {
   targetType: PropTypes.oneOf(["span", "trace", "session"]).isRequired,
   targetId: PropTypes.string,
   sx: PropTypes.object,
+  // Whether the count may be asked for yet: what the button stands beside can
+  // be more urgent.
+  counts: PropTypes.bool,
+  // Without a comment only the icon stands there.
+  hideZero: PropTypes.bool,
 };
 
 export default ObserveCommentsButton;

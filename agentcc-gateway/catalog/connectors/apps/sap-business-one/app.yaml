@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sap-business-one"
-version: "1.0.0"
+version: "1.0.1"
 name: "SAP Business One"
 description: "SMB ERP Service Layer OData API for business partners, invoices, journal entries, and stock."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/index.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.sap.com/docs/SAP_BUSINESS_ONE/68a2e87fb29941b5bf959a184d9c6727/index.html"

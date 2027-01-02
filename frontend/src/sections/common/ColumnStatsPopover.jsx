@@ -305,7 +305,7 @@ export function statsActions(stats, { canHide = true } = {}) {
     out.push({
       key: "failed",
       label: "Show failed rows",
-      icon: "mdi:close-circle-outline",
+      icon: "solar:close-circle-linear",
     });
   if (
     stats.kind === "score" &&
@@ -315,13 +315,13 @@ export function statsActions(stats, { canHide = true } = {}) {
     out.push({
       key: "below",
       label: `Show rows below ${stats.threshold}`,
-      icon: "mdi:arrow-collapse-down",
+      icon: "solar:arrow-down-linear",
     });
   if (stats.error_count)
     out.push({
       key: "errors",
       label: "Show errored rows",
-      icon: "mdi:alert-circle-outline",
+      icon: "solar:danger-circle-linear",
     });
   if (
     ["expected", "input", "metadata"].includes(stats.kind) &&
@@ -330,25 +330,25 @@ export function statsActions(stats, { canHide = true } = {}) {
     out.push({
       key: "empty",
       label: "Show empty rows",
-      icon: "mdi:checkbox-blank-outline",
+      icon: "solar:minus-circle-linear",
     });
   if (["pass_fail", "score"].includes(stats.kind)) {
     out.push({
       key: "sortWorst",
       label: "Sort worst first",
-      icon: "mdi:sort-ascending",
+      icon: "solar:sort-vertical-linear",
     });
     out.push({
       key: "sortBest",
       label: "Sort best first",
-      icon: "mdi:sort-descending",
+      icon: "solar:sort-from-top-to-bottom-linear",
     });
   }
   if (canHide)
     out.push({
       key: "hide",
       label: "Hide column",
-      icon: "mdi:eye-off-outline",
+      icon: "solar:eye-closed-linear",
     });
   return out;
 }
@@ -393,7 +393,7 @@ const ColumnStatsPopover = ({ anchorEl, onClose, column, onAction }) => {
                     sx={{ typography: "s2", py: 0.75 }}
                   >
                     <ListItemIcon sx={{ minWidth: 28 }}>
-                      <Iconify icon={a.icon} width={16} />
+                      <Iconify icon={a.icon} width={14} />
                     </ListItemIcon>
                     {a.label}
                   </MenuItem>

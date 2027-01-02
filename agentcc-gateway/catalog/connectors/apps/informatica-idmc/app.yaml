@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "informatica-idmc"
-version: "1.0.0"
+version: "1.0.1"
 name: "Informatica IDMC"
 description: "Enterprise cloud data integration, master data management, and data quality MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.informatica.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.informatica.com"

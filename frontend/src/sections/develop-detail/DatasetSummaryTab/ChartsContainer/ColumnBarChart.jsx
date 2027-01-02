@@ -1,3 +1,4 @@
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Radio, Typography, useTheme } from "@mui/material";
@@ -63,6 +64,8 @@ const getDefaultOptions = (isDark, axis) => ({
   },
   tooltip: {
     theme: isDark ? "dark" : "light",
+    x: escapedTooltip.x,
+    y: { title: escapedTooltip.y.title },
   },
   colors: generateAllColors(palette),
 });
@@ -184,7 +187,7 @@ const ColumnBarChart = ({
                 value={item.total_cells}
                 sx={{ marginTop: "4px" }}
               />
-              <SvgColor width={24}
+              <SvgColor width={22}
                 // @ts-ignore
                 src="/assets/icons/summary/bar-graph.svg"
                 color={generateAllColors(palette, colors || undefined)[index]}

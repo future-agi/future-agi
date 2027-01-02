@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kisi-access"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kisi"
 description: "Provision office door shares, NFC/Apple Wallet badges, geofenced locks, and security alerts in Kisi."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.kisi.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.kisi.io/docs"

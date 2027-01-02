@@ -1,0 +1,114 @@
+list_gateways:
+  title: Get the gateway address and health
+  description: >
+    Return the base_url of the AI gateway, its health, and how many providers and models are set up.
+    Use it to find the address an OpenAI-compatible client must call. Every organization has exactly
+    one gateway, with the id "default"; its settings are in get_gateway_config.
+  keywords:
+    [base url, endpoint, proxy, connected gateway, status, providers, model fallback, timeout, rate
+     limit, routes]
+
+get_gateway_config:
+  title: Read the gateway settings
+  description: >
+    Return how the AI gateway is set up: providers and their models, routing and fallbacks,
+    guardrails, cache, rate limits, budgets, timeouts, MCP servers and logging. Secrets are masked.
+    Use it to check whether a guardrail, a fallback or caching is switched on; a part missing from
+    the answer was never set up. For what really happened to requests, use
+    list_gateway_request_logs.
+  keywords: [routing, fallback, guardrails enabled, rate limit, budget, cache, model alias, timeout]
+  enum:
+    id: [default]
+  params:
+    id: Always "default"; there is one gateway.
+
+list_gateway_request_logs:
+  title: List gateway requests
+  description: >
+    List requests sent through the AI gateway, newest first, with model, provider, status_code,
+    latency_ms, tokens, cost, error_message and guardrail_results (which rule fired and what it did).
+    Use it for "why did this call fail?" or "what was blocked?". Prompts and answers are not
+    included. For totals use get_gateway_analytics. A note in the answer says when this workspace
+    cannot see the traffic.
+  keywords: ['429', '500', blocked, refused, timeout, failed calls, retries, guardrail, provider error]
+  drop: [search]
+  enum:
+    ordering: [-started_at, started_at, -latency_ms, latency_ms, -cost, cost, -total_tokens, total_tokens, -status_code, status_code]
+  params:
+    page: Page number, starting at 1.
+    limit: Requests per page, default 10. 30 or fewer keeps every row.
+    q: Text of at least 2 characters in the model, provider, error message, request id, user id or session id.
+    status_code: 'HTTP status codes separated by commas, for example "429,500".'
+    min_status_code: Lowest HTTP status, for example 400.
+    max_status_code: Highest HTTP status, for example 499.
+    is_error: true = failed requests only, false = successful ones only.
+    guardrail_triggered: true = requests on which a guardrail fired, whether it blocked or only warned.
+    cache_hit: true = answered from the cache.
+    fallback_used: true = another provider or model answered after a failure.
+    is_stream: true = streaming requests.
+    started_after: ISO 8601 time with zone, for example 2026-12-30T00:00:00Z.
+    started_before: ISO 8601 time with zone, for example 2026-12-31T00:00:00Z.
+    session_id: 'Exact session id the app sent: session_id, not id, from list_gateway_sessions.'
+    user_id: Exact end-user id the app sent with the request.
+    request_id: Exact gateway request id.
+    model: 'Model names separated by commas, for example "gpt-4o,gpt-4o-mini".'
+    provider: 'Provider names separated by commas, for example "openai,anthropic".'
+    min_latency: Milliseconds.
+    max_latency: Milliseconds.
+    min_cost: US dollars for one request, for example 0.05. Requests without a known price are left out.
+    max_cost: US dollars for one request. Requests without a known price are left out.
+    min_tokens: Lowest total tokens of one request.
+    max_tokens: Highest total tokens of one request.
+    ordering: Default is newest first. Put - in front for highest first, for example "-cost".
+
+list_guardrail_rules:
+  title: Count fired guardrail rules
+  description: >
+    Return the guardrail rules that fired on gateway requests in a time range, with how often each
+    one fired, blocked or warned, counted in at most 10,000 requests. Without start and end it
+    covers the last 24 hours. A rule that did not fire is not in the list; every rule that is set up
+    is under guardrails in get_gateway_config. For the blocked requests themselves use
+    list_gateway_request_logs with guardrail_triggered=true.
+  keywords: [blocked requests, PII, prompt injection, content policy, refused, moderation, triggered]
+  params:
+    start: 'Start of the range, ISO 8601 with zone, for example 2026-12-24T00:00:00Z. Default: 24 hours ago.'
+    end: 'End of the range, ISO 8601 with zone. Default: now.'
+    api_key_id: Only requests made with this gateway key. It is api_key_id in the request logs, not a UUID.
+
+list_gateway_sessions:
+  title: List gateway sessions
+  description: >
+    List AI gateway sessions, which are requests that share a session id, with status, first and last
+    request, request count, tokens, cost and average latency. To read the calls of one session, pass
+    its session_id to list_gateway_request_logs. These are not the tracing sessions of list_sessions.
+    Sessions made by gateway traffic show only in the default workspace.
+  keywords: [conversation cost, chat session, calls per conversation]
+  params:
+    page: Page number, starting at 1.
+    limit: Sessions per page, default 10. 50 or fewer keeps every row.
+
+list_gateway_session_requests:
+  title: List requests of a gateway session
+  description: >
+    Return the newest 100 requests of one gateway session, without a total or further pages.
+    list_gateway_request_logs with session_id returns the same requests with pages and filters.
+  keywords: [conversation calls, same session, around a failure]
+  params:
+    id: 'Session UUID: id, not session_id, from list_gateway_sessions.'
+
+get_gateway_analytics:
+  title: Get gateway totals
+  description: >
+    Return totals for the AI gateway in a time range: requests, tokens, cost, average and p95
+    latency, error rate, cache hit rate and active models, each with its change from the period
+    before. Without start and end it covers the last 24 hours. It has no split by model, user or key;
+    for single requests use list_gateway_request_logs. For the Future AGI bill use
+    get_usage_overview if it is available on this server.
+  keywords:
+    [llm spend, cost, p95, error rate, traffic, cache hit, provider, rate limit, expensive, "429"]
+  drop: [granularity]
+  params:
+    start: 'Start of the range, ISO 8601 with zone, for example 2026-12-24T00:00:00Z. Default: 24 hours ago.'
+    end: 'End of the range, ISO 8601 with zone. Default: now.'
+    api_key_id: Only requests made with this gateway key. It is api_key_id in the request logs, not a UUID.
+    cache_savings: true returns only what the answers from the cache would have cost, without the other totals.

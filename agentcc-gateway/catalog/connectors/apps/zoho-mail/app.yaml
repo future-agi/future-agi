@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-mail"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho Mail"
 description: "Business email hosting API managing folders, threads, aliases, and domain email delivery."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.zoho.com/mail/help/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.zoho.com/mail/help/api/"

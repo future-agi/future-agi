@@ -32,8 +32,7 @@ export default function TypedEvalBindingConfig({
             size="small"
             variant="text"
             onClick={() => setOpen(true)}
-            startIcon={<Iconify icon="solar:pen-bold" width={14} />}
-            sx={{ textTransform: "none" }}
+            startIcon={<Iconify icon="solar:pen-bold" width={13} />}
             data-testid="typed-eval-edit"
           >
             Edit definition

@@ -1,9 +1,9 @@
 package catalog
 
 import (
-	"math"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -18,14 +18,15 @@ func (m *Model) ManagedBillable(source string) bool {
 	if m.InclusivePrice(source) != nil {
 		return true // endpoint policy still narrows the route before dispatch
 	}
-	if !m.Priced() || !supportedCard(m.Prices, m.PriceTiers, m.ExplicitlyFree(source)) {
+	mode := m.EffectiveMode()
+	if !m.Priced() || !supportedCardFor(m.Prices, m.PriceTiers, m.ExplicitlyFree(source), source, mode) {
 		return false
 	}
 	if len(m.Endpoints) == 0 {
 		return true
 	}
 	for i := range m.Endpoints {
-		if m.Endpoints[i].ManagedBillable(m.ID) {
+		if m.Endpoints[i].ManagedBillableForMode(m.ID, mode) {
 			return true
 		}
 	}
@@ -45,31 +46,75 @@ func freeOffering(source, id string) bool {
 }
 
 // ManagedBillable applies the same representation rule to a selected endpoint.
+// Dedicated per-image and per-second audio endpoints (on sources quoting
+// whole-image or per-second rates) are billable alongside standard token and
+// per-request cards; chat callers still enforce card.BillableForEndpoint at
+// route admission so chat never admits an image-only or audio-only card.
 // A free endpoint must belong to a listed free offering on its own source.
 func (e *Endpoint) ManagedBillable(model string) bool {
-	return e != nil && routerCreditRefusal(model) == "" && !e.DynamicPrice && !e.Unpriced && supportedCard(e.Prices, e.PriceTiers,
-		freeOffering(e.Source, model) && e.Prices == (Prices{}))
-}
-
-func supportedCard(p Prices, tiers []PriceTier, free bool) bool {
-	// PriceCard does not carry prompt tiers or per-input-image counts through
-	// reservation and interrupted-stream settlement. Those offers need a
-	// richer representation before they can be sold on Future AGI credits.
-	card := p.Card()
+	if e == nil || routerCreditRefusal(model) != "" || e.DynamicPrice || e.Unpriced {
+		return false
+	}
+	free := freeOffering(e.Source, model) && e.Prices == (Prices{})
+	card := e.Prices.Card(e.PriceTiers)
 	card.ExplicitFree = free
-	return len(tiers) == 0 && card.Billable()
+	switch e.Source {
+	case SourceVercel, SourcePriceCard:
+	default:
+		card.ImagePerToken = card.Image > 0
+	}
+	return card.Billable() || card.ImageBillable() || card.AudioBillable()
 }
 
-// Card preserves every supported price dimension for reservation and settlement.
-func (p Prices) Card() models.PriceCard {
-	return models.PriceCard{Prompt: p.Prompt, Completion: p.Completion,
+// ManagedBillableForMode applies the modality-aware representation rule to a
+// selected endpoint.
+func (e *Endpoint) ManagedBillableForMode(model string, mode modeldb.ModelMode) bool {
+	return e != nil && routerCreditRefusal(model) == "" && !e.DynamicPrice && !e.Unpriced && supportedCardFor(e.Prices, e.PriceTiers,
+		freeOffering(e.Source, model) && e.Prices == (Prices{}), e.Source, mode)
+}
+
+func supportedCardFor(p Prices, tiers []PriceTier, free bool, source string, mode modeldb.ModelMode) bool {
+	card := p.Card(tiers)
+	card.ExplicitFree = free
+	switch source {
+	case SourceVercel, SourcePriceCard:
+	default:
+		card.ImagePerToken = card.Image > 0
+	}
+	if card.Billable() {
+		return true
+	}
+	switch mode {
+	case modeldb.ModeImageGeneration:
+		return card.ImageBillable()
+	case modeldb.ModeAudioTranscription:
+		return card.AudioBillable()
+	}
+	return false
+}
+
+// Card preserves every supported price dimension, and the steps, for
+// reservation and settlement.
+func (p Prices) Card(tiers []PriceTier) models.PriceCard {
+	card := models.PriceCard{Prompt: p.Prompt, Completion: p.Completion,
 		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite, Request: p.Request,
-		Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning}
+		Image: p.Image, WebSearch: p.WebSearch, Reasoning: p.Reasoning,
+		CacheWrite1h: p.CacheWrite1h, Audio: p.Audio, AudioCache: p.AudioCache,
+		ImageToken: p.ImageToken, ImageOutput: p.ImageOutput, AudioOutput: p.AudioOutput, UnknownPrice: p.UnknownPrice}
+	if len(tiers) != 0 {
+		steps := make([]models.PriceStep, len(tiers))
+		for i, t := range tiers {
+			steps[i] = models.PriceStep{MinPromptTokens: t.MinPromptTokens, UTCStart: t.UTCStart, UTCEnd: t.UTCEnd,
+				UTCDays: t.UTCDays, UnknownCondition: t.UnknownCondition, Card: t.Prices.Card(nil)}
+		}
+		card.Steps = &models.PriceSteps{List: steps}
+	}
+	return card
 }
 
 // completePricing distinguishes an explicit zero quote from an omitted,
-// malformed, non-finite or unsupported price line. Unknown price dimensions
-// fail closed, including when familiar token lines are also present.
+// malformed or non-finite price line. A line the gateway does not know leaves
+// the quote complete only next to a known charge: alone it cannot be priced.
 func completePricing(raw map[string]any) bool {
 	if len(raw) == 0 {
 		return false
@@ -86,48 +131,39 @@ func completePricing(raw map[string]any) bool {
 	if !(prompt && completion) && !requestOnly {
 		return false
 	}
-	base, _, dynamic := parsePricing(raw)
-	if !dynamic && base == (Prices{}) && !(prompt && completion) {
+	if base, _, dynamic := parsePricing(raw); !dynamic && base.UnknownPrice && !base.BillsCall() {
 		return false
 	}
-	for key, value := range raw {
-		if key == "discount" {
-			continue
+	if !readableLines(raw) {
+		return false
+	}
+	overrides, listed := raw["overrides"]
+	if !listed {
+		return true
+	}
+	steps, ok := overrides.([]any)
+	if !ok {
+		return false
+	}
+	for _, step := range steps {
+		obj, ok := step.(map[string]any)
+		if !ok || !readableLines(obj) {
+			return false
 		}
-		if key == "overrides" {
-			tiers, ok := value.([]any)
-			if !ok {
+		if _, ok := stepConditions(obj); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// readableLines reports whether every known price line in raw is a number.
+func readableLines(raw map[string]any) bool {
+	for line := range pricingKeys {
+		if v, listed := raw[line]; listed {
+			if _, ok := number(v); !ok {
 				return false
 			}
-			for _, tier := range tiers {
-				obj, ok := tier.(map[string]any)
-				if !ok {
-					return false
-				}
-				min, ok := number(obj["min_prompt_tokens"])
-				if !ok || min <= 0 || math.Trunc(min) != min {
-					return false
-				}
-				for line, price := range obj {
-					if line == "min_prompt_tokens" {
-						continue
-					}
-					if _, known := pricingKeys[line]; !known {
-						return false
-					}
-					if _, ok := number(price); !ok {
-						return false
-					}
-				}
-			}
-			continue
-		}
-		if _, known := pricingKeys[key]; !known {
-			return false
-		}
-		v, ok := number(value)
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
-			return false
 		}
 	}
 	return true

@@ -48,6 +48,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "actor" } }),
 }));
@@ -75,6 +81,7 @@ vi.mock("../hooks/useApiKeys", async (importOriginal) => ({
   ...(await importOriginal()),
   // Keep the real rotation hook, composition and React Query mutation cache.
   useApiKeys: () => ({ data: [fixture.key], isLoading: false, isError: false }),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: fixture.key, isLoading: false }),
   useRevokeApiKey: () => ({ mutate: vi.fn(), isPending: false }),
   useSyncApiKeys: () => ({ mutate: vi.fn(), isPending: false }),
@@ -190,7 +197,7 @@ describe("rotation enforcement notes", () => {
     expect(fixture.patch).not.toHaveBeenCalled();
   });
 
-  it("uses the submitted grants for examples when the source refreshes and the reply omits grants", async () => {
+  it("uses the key's grants for examples when the source refreshes and the reply omits grants", async () => {
     const user = userEvent.setup();
     const { rerender } = renderPage(<KeyManagementSection />);
     const confirm = await openRotationConfirmation(user);
@@ -217,17 +224,67 @@ describe("rotation enforcement notes", () => {
     const reveal = within(
       await screen.findByRole("dialog", { name: "Copy your new key" }),
     );
-    expect(fixture.post).toHaveBeenCalledWith(
-      "/fixture/keys/",
-      expect.objectContaining({
-        allowed_models: ["fixture/excluded-fixture"],
-        allowed_providers: ["fixture"],
-      }),
-    );
+    // The server copies the grants itself: the ones on this page may be old.
+    expect(fixture.post).toHaveBeenCalledExactlyOnceWith("/fixture/keys/", {
+      name: fixture.key.name,
+      rotates_key_id: "old-row",
+      revoke_rotated_key: true,
+    });
     await user.click(reveal.getByRole("button", { name: "Copy cURL request" }));
     const code = await navigator.clipboard.readText();
     expect(code).toContain('"model": "fixture/excluded-fixture"');
     expect(code).not.toContain("fixture/chat-fixture");
+  });
+
+  it("says in the dialog why a key is not replaced, and leads to a new secret", async () => {
+    const why = "This key cannot be replaced: these name it: budgets.";
+    fixture.post.mockRejectedValueOnce(
+      Object.assign(new Error(why), { code: "key_cannot_be_replaced" }),
+    );
+    const user = userEvent.setup();
+    renderPage(<KeyManagementSection />);
+    const confirm = await openRotationConfirmation(user);
+    await user.click(
+      within(confirm).getByRole("button", { name: "Rotate key" }),
+    );
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent(why);
+    expect(
+      within(confirm).queryByText(/Rotation creates a new key/),
+    ).toBeNull();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    await user.click(
+      within(confirm).getByRole("button", { name: "Rotate secret" }),
+    );
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Rotate the secret of Rotation fixture?",
+      }),
+    ).toBeInTheDocument();
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the key changed meanwhile", "key_changed_meanwhile"],
+    ["its budget did not move to the new key", "key_budget_not_moved"],
+  ])("lets a person try again when %s", async (_why, code) => {
+    fixture.post.mockRejectedValueOnce(
+      Object.assign(new Error("This key was not replaced. Try again."), {
+        code,
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage(<KeyManagementSection />);
+    const confirm = await openRotationConfirmation(user);
+    const again = within(confirm).getByRole("button", { name: "Rotate key" });
+    await user.click(again);
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent(
+      "Try again.",
+    );
+    await user.click(again);
+    expect(
+      await screen.findByRole("dialog", { name: "Copy your new key" }),
+    ).toBeInTheDocument();
   });
 
   it("copies SDK activation for the replacement without repeating rotation or sending inference", async () => {

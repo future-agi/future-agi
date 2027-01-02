@@ -644,7 +644,7 @@ describe("ColumnsPickerPopover", () => {
     render(<ColumnsPickerPopover {...buildProps({ status: "pending" })} />);
     const dialog = screen.getByRole("dialog", { name: "Choose columns" });
     expect(
-      within(dialog).getByText(/Loading custom properties/),
+      within(dialog).getByRole("status", { name: "Loading custom properties" }),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText("tenant")).toBeNull();
   });

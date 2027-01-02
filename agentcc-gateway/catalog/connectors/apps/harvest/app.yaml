@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "harvest"
-version: "1.0.0"
+version: "1.0.1"
 name: "Harvest"
 description: "Team time tracking, billable project budgets, expenses, and client invoicing."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://help.getharvest.com/api-v2"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.getharvest.com/api-v2"

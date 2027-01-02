@@ -22,6 +22,7 @@ import uuid
 
 import structlog
 from django.db import connection, transaction
+from django.db.models import F
 
 from tracer.services.instant_eval_rows import ANALYZE_AFTER, analyze
 
@@ -79,29 +80,44 @@ def is_instant_task(task_id) -> bool:
     return found
 
 
-def _lock_retained_run(task_id) -> bool:
+def _lock_retained_run_row(task_id):
     from tracer.models.eval_task import EvalTask
     from tracer.models.instant_eval import InstantEvalRun
 
-    locked = (
+    run = (
         InstantEvalRun.objects.select_for_update(of=("self",))
         .filter(
             eval_task_id=task_id,
             eval_task__deleted=False,
         )
         .first()
-        is not None
     )
-    if not locked:
-        return False
+    if run is None:
+        return None
     # READ COMMITTED: after a lock wait only the locked run row is re-read; the
     # joined task keeps its pre-wait version. Re-read the task in a statement of
     # its own so a retirement that committed during the wait is seen.
-    return (
-        EvalTask._base_manager.using("default")
+    if (
+        not EvalTask._base_manager.using("default")
         .filter(pk=task_id, deleted=False)
         .exists()
-    )
+    ):
+        return None
+    return run
+
+
+def _lock_retained_run(task_id) -> bool:
+    return _lock_retained_run_row(task_id) is not None
+
+
+def _bump_cancelled_version(run) -> None:
+    """Invalidate cached summaries when an in-flight answer lands after cancel."""
+    from tracer.models.instant_eval import InstantEvalRun
+
+    if run.cancelled_at is not None:
+        InstantEvalRun.objects.filter(pk=run.pk).update(
+            answers_version=F("answers_version") + 1
+        )
 
 
 @transaction.atomic
@@ -117,7 +133,10 @@ def record_answer(entry_id) -> int:
         )
         found = cur.fetchone()
         task_id = _uuid(found[0]) if found and found[0] else None
-        if not task_id or not found[1] or not _lock_retained_run(task_id):
+        if not task_id or not found[1]:
+            return 0
+        run = _lock_retained_run_row(task_id)
+        if run is None:
             return 0
         cur.execute(
             "INSERT INTO tracer_instant_eval_answer "
@@ -131,13 +150,17 @@ def record_answer(entry_id) -> int:
             "answered_at = EXCLUDED.answered_at",
             {"id": str(entry_id), "task": task_id, "rid": str(found[1])},
         )
-        return cur.rowcount
+        written = cur.rowcount
+        if written > 0:
+            _bump_cancelled_version(run)
+        return written
 
 
 @transaction.atomic
 def _copy(cur, task_id, entry_ids) -> int:
     """Copy the settled answers of these entries (one task's) onto its rows."""
-    if not _lock_retained_run(task_id):
+    run = _lock_retained_run_row(task_id)
+    if run is None:
         return 0
     label, confidence = _label_sql()
     cur.execute(
@@ -154,7 +177,10 @@ def _copy(cur, task_id, entry_ids) -> int:
         "answered_at = EXCLUDED.answered_at",
         {"task": str(task_id), "ids": [str(i) for i in entry_ids]},
     )
-    return cur.rowcount
+    written = cur.rowcount
+    if written > 0:
+        _bump_cancelled_version(run)
+    return written
 
 
 def record_answers(task_id, entry_ids) -> int:
@@ -173,21 +199,29 @@ def record_answers(task_id, entry_ids) -> int:
 
 
 def forget_answers(task_id, entry_ids) -> int:
-    """Drop the answers of entries that are being asked again."""
+    """Drop the answers of entries that are being asked again.
+
+    Locks the retained ``InstantEvalRun`` before deleting ``InstantEvalAnswer``
+    rows so every mutation follows the canonical lock order
+    (``InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer``).
+    """
     ids = [str(i) for i in entry_ids]
     if not ids:
         return 0
     removed = 0
     with connection.cursor() as cur:
         for start in range(0, len(ids), BATCH):
-            cur.execute(
-                "DELETE FROM tracer_instant_eval_answer a USING tracer_eval_logger l, "
-                "tracer_instant_eval_row r "
-                f"WHERE l.id = ANY(%(ids)s::uuid[]) AND r.task_id = %(task)s AND r.row_id = {_ENTRY_RID} "
-                "AND a.row_id = r.id AND a.config_id = l.custom_eval_config_id",
-                {"ids": ids[start : start + BATCH], "task": str(task_id)},
-            )
-            removed += cur.rowcount
+            with transaction.atomic():
+                if not _lock_retained_run(task_id):
+                    return removed
+                cur.execute(
+                    "DELETE FROM tracer_instant_eval_answer a USING tracer_eval_logger l, "
+                    "tracer_instant_eval_row r "
+                    f"WHERE l.id = ANY(%(ids)s::uuid[]) AND r.task_id = %(task)s AND r.row_id = {_ENTRY_RID} "
+                    "AND a.row_id = r.id AND a.config_id = l.custom_eval_config_id",
+                    {"ids": ids[start : start + BATCH], "task": str(task_id)},
+                )
+                removed += cur.rowcount
     return removed
 
 

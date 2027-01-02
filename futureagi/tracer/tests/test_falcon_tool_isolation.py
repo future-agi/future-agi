@@ -134,7 +134,7 @@ def test_held_activity_preserves_existing_feed_result_and_failure_marker(
     TraceErrorDetail.objects.create(
         analysis=saved, error_id="E001", category="Own finding", location_spans=[root]
     )
-    deep_analysis_state.set_failed(assigned)
+    deep_analysis_state.set_failed(assigned, project_id=project_id)
     stream = scripted_tool_stream(
         read_call(assigned, root),
         ("submit_trace_finding", finding_params(assigned) | {"location_spans": [root]}),
@@ -146,8 +146,11 @@ def test_held_activity_preserves_existing_feed_result_and_failure_marker(
     status = feed.get_deep_analysis(group.cluster_id, assigned, [project_id])
     assert status.status == "done"  # Pinned Feed prefers the stored analysis row.
     assert [r.id for r in status.recommendations] == ["E001"]
-    assert deep_analysis_state.status(assigned, has_analysis=False) == "failed"
-    assert not deep_analysis_state.is_running(assigned)
+    assert (
+        deep_analysis_state.status(assigned, project_id=project_id, has_analysis=False)
+        == "failed"
+    )
+    assert not deep_analysis_state.is_running(assigned, project_id=project_id)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -184,8 +187,17 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     ctx = ToolContext(
         project.workspace.created_by, project.organization, project.workspace
     )
-    reader = Mock(side_effect=AssertionError("Read spans without the PG trace"))
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
+    reader = Mock()
+    reader.__enter__ = Mock(return_value=reader)
+    reader.__exit__ = Mock(return_value=False)
+    reader.root_ids_by_trace_ids.return_value = {}
+    reader.newest_trace_project.return_value = None
+    reader.list_by_trace.side_effect = reader.get.side_effect = AssertionError(
+        "Read spans for a trace not in the caller's workspace"
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", Mock(return_value=reader)
+    )
     params = {"trace_id": trace_id}
     if tool_name == "read_trace_span":
         params["span_id"] = "shared-span"
@@ -195,7 +207,8 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     assert result.is_error and result.error_code == "NOT_FOUND"
     assert TraceErrorAnalysis.objects.filter(pk=foreign.pk).values().get() == before
     assert not TraceErrorDetail.objects.filter(analysis=foreign).exists()
-    reader.assert_not_called()
+    reader.list_by_trace.assert_not_called()
+    reader.get.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -218,20 +231,21 @@ def test_dev_claim_and_completed_row_precedence():
 
     from tracer.queries import deep_analysis_state as state
 
+    pid = str(uuid.uuid4())
     tid = str(uuid.uuid4())
     try:
-        assert state.set_running(tid)
-        assert cache.get(f"deep_analysis:running:{tid}") == "1"
-        assert not state.set_running(tid)
-        assert state.status(tid, has_analysis=False) == "running"
-        state.set_failed(tid)
-        assert cache.get(f"deep_analysis:failed:{tid}") == "1"
-        assert state.status(tid, has_analysis=False) == "failed"
-        assert state.status(tid, has_analysis=True) == "done"
-        assert state.set_running(tid)
-        assert cache.get(f"deep_analysis:failed:{tid}") is None
+        assert state.set_running(tid, project_id=pid)
+        assert cache.get(f"deep_analysis:running:{pid}:{tid}") == "1"
+        assert not state.set_running(tid, project_id=pid)
+        assert state.status(tid, project_id=pid, has_analysis=False) == "running"
+        state.set_failed(tid, project_id=pid)
+        assert cache.get(f"deep_analysis:failed:{pid}:{tid}") == "1"
+        assert state.status(tid, project_id=pid, has_analysis=False) == "failed"
+        assert state.status(tid, project_id=pid, has_analysis=True) == "done"
+        assert state.set_running(tid, project_id=pid)
+        assert cache.get(f"deep_analysis:failed:{pid}:{tid}") is None
     finally:
-        state.clear(tid)
+        state.clear(tid, project_id=pid)
 
 
 @pytest.mark.django_db
@@ -255,7 +269,18 @@ def test_foreground_span_uses_dev_trace_lookup(
         setattr(ctx, missing_scope, None)
     lookup = Mock(side_effect=Trace.DoesNotExist)
     monkeypatch.setattr(Trace.objects, "get", lookup)
-    reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst = Mock()
+        reader_inst.__enter__ = Mock(return_value=reader_inst)
+        reader_inst.__exit__ = Mock(return_value=False)
+        reader_inst.root_ids_by_trace_ids.return_value = {}
+        reader_inst.newest_trace_project.return_value = None
+        missing = AssertionError("Read spans for a missing trace")
+        reader_inst.list_by_trace.side_effect = missing
+        reader_inst.get.side_effect = missing
+        reader = Mock(return_value=reader_inst)
+    else:
+        reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
     result = registry.get("read_trace_span").run(
         {"trace_id": str(tid), "span_id": "absent"}, ctx
@@ -263,7 +288,11 @@ def test_foreground_span_uses_dev_trace_lookup(
     assert result.is_error and result.error_code == "NOT_FOUND"
     # The lookup goes through the trace's project: organization and workspace.
     lookup.assert_called_once_with(project_scope_q(ctx), id=tid)
-    reader.assert_not_called()
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst.list_by_trace.assert_not_called()
+        reader_inst.get.assert_not_called()
+    else:
+        reader.assert_not_called()
 
 
 @pytest.fixture
@@ -298,7 +327,6 @@ def test_producer_refuses_legacy_project_without_disclosing_scope(
 @pytest.fixture
 def queued_trace_pair(project, settings, outside_workspace):
     """Two real CH roots and an existing competing claim; do not enqueue a job in setup."""
-    from django.core.cache import cache
     from django.utils import timezone
 
     from ee.usage.deployment import _detect_mode
@@ -330,14 +358,17 @@ def queued_trace_pair(project, settings, outside_workspace):
     )
     try:
         seed_ch_spans(roots)
-        assert deep_analysis_state.set_running(other)
+        assert deep_analysis_state.set_running(other, project_id=project_id)
         yield assigned, other, ctx, outside_workspace
     finally:
+        from tracer.tests._falcon_analysis import clear_owned_falcon_redis_state
+
         _detect_mode.cache_clear()
-        cache.delete(f"deep_analysis:running:{other}")
-        for tid in (assigned, other):
-            deep_analysis_state.clear(tid)
-        delete_ch_spans([row["id"] for row in roots])
+        clear_owned_falcon_redis_state(
+            org_ids=[project.organization_id],
+            project_trace_pairs=[(project_id, assigned), (project_id, other)],
+        )
+        delete_ch_spans([row["id"] for row in roots], project_ids=[project_id])
 
 
 def assert_queued_pair_refused(project_id, pair):
@@ -351,10 +382,10 @@ def assert_queued_pair_refused(project_id, pair):
     assert_tool_refused(ctx, outside, project_id, [other])
     # A pre-hold Temporal message can contain a trace with a live claim.
     # Refusing that message must preserve even the claim for its own input.
-    assert deep_analysis_state.is_running(other)
+    assert deep_analysis_state.is_running(other, project_id=project_id)
     assert_activity_refused(project_id, [assigned, other])
-    assert cache.get(f"deep_analysis:running:{other}") == "1"
-    assert deep_analysis_state.is_running(other)
+    assert cache.get(f"deep_analysis:running:{project_id}:{other}") == "1"
+    assert deep_analysis_state.is_running(other, project_id=project_id)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -437,7 +468,9 @@ def test_held_activity_leaves_sibling_trace_and_claim_untouched(
     assert not analyses.filter(trace_id=assigned).exists()
     assert list(analyses.filter(trace_id=other).values()) == [before]
     assert not TraceErrorDetail.objects.filter(analysis=existing).exists()
-    assert deep_analysis_state.is_running(other)
-    state = deep_analysis_state.status(assigned, has_analysis=False)
+    assert deep_analysis_state.is_running(other, project_id=str(project.id))
+    state = deep_analysis_state.status(
+        assigned, project_id=str(project.id), has_analysis=False
+    )
     assert state == "idle"
     summary.assert_not_called()

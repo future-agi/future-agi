@@ -241,7 +241,7 @@ export function ToneChip({ label, tone = "neutral", icon, title, sx }) {
     <Chip
       size="small"
       label={label}
-      icon={icon ? <Iconify icon={icon} width={13} /> : undefined}
+      icon={icon ? <Iconify icon={icon} width={12} /> : undefined}
       sx={{
         maxWidth: "100%",
 
@@ -320,7 +320,7 @@ export function NotableLine({ note }) {
     <Stack direction="row" spacing={1} alignItems="flex-start">
       <Iconify
         icon={directionIcon(note)}
-        width={16}
+        width={14}
         sx={{ color: toneColor(theme, tone), mt: "3px", flexShrink: 0 }}
       />
       <Box>
@@ -373,7 +373,7 @@ export function AttributePills({ attributes }) {
             borderColor: "divider",
             borderRadius: "4px",
             typography: "s2",
-            lineHeight: "18px",
+            lineHeight: "16px",
             overflow: "hidden",
           }}
         >

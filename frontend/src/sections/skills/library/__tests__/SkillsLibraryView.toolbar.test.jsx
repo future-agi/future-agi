@@ -2,7 +2,8 @@ import React from "react";
 import { describe, it, expect, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("src/api/skills", () => ({
   useSkillsList: () => ({
@@ -31,6 +32,7 @@ vi.mock("src/api/skills", () => ({
     isFetching: false,
     refetch: vi.fn(),
   }),
+  useLibraryAgents: () => ({ data: [] }),
 }));
 vi.mock("src/api/skills/runtime", () => ({
   useLibraryRuntime: () => ({ data: null }),
@@ -52,25 +54,31 @@ import SkillsLibraryView from "../SkillsLibraryView";
 
 describe("SkillsLibraryView toolbar single-line desktop layout", () => {
   it.each(["light", "dark"])(
-    "renders search, filters, Value, and Sort inside one non-wrapping desktop toolbar in %s mode",
+    "renders the search box and the Filter button inside one toolbar in %s mode",
     (mode) => {
       const theme = createTheme({ palette: { mode } });
+      // The Filter panel runs React Query hooks even while it is closed.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
       render(
-        <ThemeProvider theme={theme}>
-          <MemoryRouter initialEntries={["/dashboard/skills"]}>
-            <SkillsLibraryView />
-          </MemoryRouter>
-        </ThemeProvider>,
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={theme}>
+            <MemoryRouter initialEntries={["/dashboard/skills"]}>
+              <SkillsLibraryView />
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>,
       );
 
       const toolbar = screen.getByTestId("skills-library-toolbar");
       expect(toolbar).toBeInTheDocument();
-      expect(screen.getByLabelText("Search skills")).toBeInTheDocument();
-      expect(screen.getByLabelText("Tag")).toBeInTheDocument();
-      expect(screen.getByLabelText("Label")).toBeInTheDocument();
-      expect(screen.getByLabelText("Frontmatter key")).toBeInTheDocument();
-      expect(screen.getByLabelText("Value")).toBeInTheDocument();
-      expect(screen.getByLabelText("Sort")).toBeInTheDocument();
+      expect(
+        within(toolbar).getByRole("textbox", { name: "Search skills" }),
+      ).toBeInTheDocument();
+      expect(
+        within(toolbar).getByRole("button", { name: /^Filter/ }),
+      ).toBeInTheDocument();
     },
   );
 });

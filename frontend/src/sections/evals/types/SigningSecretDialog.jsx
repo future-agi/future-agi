@@ -11,6 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { replayBlockProps } from "src/utils/replay-block";
 
 export default function SigningSecretDialog({
   open,
@@ -41,16 +42,17 @@ export default function SigningSecretDialog({
       fullWidth
       data-testid="signing-secret-dialog"
     >
-      <DialogTitle sx={{ fontSize: 16 }}>Signing secret</DialogTitle>
+      <DialogTitle sx={{ fontSize: 14 }}>Signing secret</DialogTitle>
       <DialogContent>
         <Typography variant="body2" sx={{ mb: 1.5 }}>
           Copy it now. You won&apos;t see it again.
         </Typography>
         <Box
           data-testid="signing-secret-value"
+          {...replayBlockProps()}
           sx={{
             fontFamily: "monospace",
-            fontSize: 13,
+            fontSize: 12,
             p: 1.25,
             borderRadius: 1,
             bgcolor: "background.neutral",
@@ -67,11 +69,11 @@ export default function SigningSecretDialog({
           sx={{ mt: 1.5 }}
         >
           Future AGI signs each call as X-FutureAGI-Signature:
-          t=&lt;unix&gt;,v1=&lt;hex&gt;, an HMAC-SHA256 of
-          &quot;&lt;t&gt;.&lt;body&gt;&quot; with this secret. Reject a t older
-          than 5 minutes.
+          sha256=&lt;hex&gt;, an HMAC-SHA256 of the request body, as received,
+          with this secret. The header can hold two signatures, separated by a
+          comma: accept the call when one of them is yours.
           {rotatedUntil
-            ? ` The old secret still signs too, as a second v1, until ${new Date(rotatedUntil).toLocaleString()}.`
+            ? ` The old secret still signs too, as the second one, until ${new Date(rotatedUntil).toLocaleString()}.`
             : ""}
         </Typography>
       </DialogContent>

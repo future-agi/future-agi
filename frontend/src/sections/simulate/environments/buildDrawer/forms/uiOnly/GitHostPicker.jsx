@@ -186,7 +186,7 @@ export function GitHostConnect({ host, except = [], onConnected, onCancel }) {
       >
         <Iconify
           icon={meta.icon}
-          width={20}
+          width={18}
           sx={{ color: "text.primary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -277,7 +277,7 @@ export function GitHostConnect({ host, except = [], onConnected, onCancel }) {
                   sx={{ color: "inherit" }}
                 />
               ) : (
-                <Iconify icon={meta.icon} width={16} />
+                <Iconify icon={meta.icon} width={14} />
               )
             }
             sx={BTN_SX}

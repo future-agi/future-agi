@@ -184,8 +184,8 @@ const AnnotationFieldWrapper = ({
                 src="/assets/icons/ic_ellipsis.svg"
                 sx={{
                   color: "text.secondary",
-                  height: 24,
-                  width: 24,
+                  height: 22,
+                  width: 22,
                   rotate: "90deg",
                 }}
               />
@@ -202,6 +202,12 @@ const AnnotationFieldWrapper = ({
                     action.action?.();
                     setActionsButtonsOpen(null);
                   }}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
                 >
                   <Box
                     component="span"
@@ -215,7 +221,7 @@ const AnnotationFieldWrapper = ({
                   >
                     <SvgColor
                       src={action.icon}
-                      sx={{ width: 16, height: 16 }}
+                      sx={{ width: 14, height: 14 }}
                     />
                     {action?.label}
                   </Box>
@@ -239,7 +245,7 @@ const AnnotationFieldWrapper = ({
               <Iconify
                 icon="solar:code-linear"
                 color="text.primary"
-                width={16}
+                width={14}
                 style={{ marginRight: "5px" }}
               />
               {index + 1}
@@ -251,7 +257,7 @@ const AnnotationFieldWrapper = ({
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
                   color="text.primary"
-                  width={20}
+                  width={18}
                   style={{
                     transform: open ? "rotate(180deg)" : "rotate(0deg)",
                   }}

@@ -1,12 +1,20 @@
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
-import React, { useCallback, useMemo, forwardRef, useRef, useEffect } from "react";
+import React, {
+  useCallback,
+  useMemo,
+  forwardRef,
+  useRef,
+  useEffect,
+  useState,
+} from "react";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { TitleCell } from "./knowledge-cells";
 import DownloadFileCell from "./download-file-cell";
+import NoFiles from "./no-files";
 import { ProcessingStatusCell } from "../KnowledgeBaseData/CellRenderer";
 import { useRetryKnowledgeBaseFiles } from "src/api/knowledge-base/readiness";
 import { enqueueSnackbar } from "notistack";
@@ -18,6 +26,8 @@ import { formatFileSize } from "src/utils/utils";
 import { NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED } from "./utils";
 import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 
 const cellCenterStyle = {
   display: "flex",
@@ -44,11 +54,15 @@ const SheetTableView = forwardRef((props, ref) => {
   } = props;
 
   const isRefreshing = useRef(null);
+  // The knowledge base was read and holds no file (a search that finds none
+  // is not that).
+  const [hasNoFiles, setHasNoFiles] = useState(false);
   const matchingFileIds = useRef(null);
 
   const refreshRowsManual = async () => {
+    // No grid yet (its status can arrive first): nothing to refresh.
     const totalPages = Object.keys(
-      ref?.current?.api?.getCacheBlockState(),
+      ref?.current?.api?.getCacheBlockState?.() ?? {},
     ).length;
 
     for (let p = 0; p < totalPages; p++) {
@@ -103,6 +117,10 @@ const SheetTableView = forwardRef((props, ref) => {
     [knowledgeId, retryFileIndexing],
   );
 
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.KNOWLEDGE_BASE[PERMISSIONS.UPDATE][role])
+    : true;
   const columnDefs = useMemo(
     () => [
       {
@@ -110,6 +128,7 @@ const SheetTableView = forwardRef((props, ref) => {
         field: "name",
         flex: 1,
         cellRenderer: TitleCell,
+        cellRendererParams: { knowledgeId },
         columnId: "name",
       },
       {
@@ -131,7 +150,7 @@ const SheetTableView = forwardRef((props, ref) => {
           <ProcessingStatusCell
             value={params.value}
             data={params.data}
-            onRetry={handleRetryFile}
+            onRetry={canWrite ? handleRetryFile : undefined}
             retrying={isRetryingFile}
           />
         ),
@@ -163,7 +182,7 @@ const SheetTableView = forwardRef((props, ref) => {
           data ? <DownloadFileCell file={data} knowledgeId={knowledgeId} /> : null,
       },
     ],
-    [handleRetryFile, isRetryingFile, knowledgeId],
+    [canWrite, handleRetryFile, isRetryingFile, knowledgeId],
   );
 
   const defaultColDef = useMemo(
@@ -222,6 +241,8 @@ const SheetTableView = forwardRef((props, ref) => {
               ? { ids: [...ids], knowledgeId, search: debouncedSearchQuery }
               : null;
           setTotalRows(totalRows);
+          const noFiles = totalRows === 0 && !debouncedSearchQuery;
+          setHasNoFiles(noFiles);
 
           if (data?.result?.status) {
             setStatus({
@@ -243,7 +264,11 @@ const SheetTableView = forwardRef((props, ref) => {
             }
           });
 
-          if (displayedNodes?.length === 0) {
+          // NoFiles speaks for a knowledge base with none; the grid would also
+          // announce "No Rows To Show" to a screen reader.
+          if (noFiles) {
+            params?.api?.hideOverlay();
+          } else if (displayedNodes?.length === 0) {
             setTimeout(() => {
               params?.api?.showNoRowsOverlay();
             }, 100);
@@ -254,6 +279,7 @@ const SheetTableView = forwardRef((props, ref) => {
           }
         } catch (error) {
           setTotalRows(0);
+          setHasNoFiles(false);
           params.fail();
           isRefreshing.current = null;
           setTimeout(() => {
@@ -301,20 +327,13 @@ const SheetTableView = forwardRef((props, ref) => {
       });
     } else {
       setExcludingIds(new Set());
+      // The grid reports a deselection after the code that asked for it has
+      // run (deselectAll after a delete, then setSelectedFiles([])). Take the
+      // row's own state: toggling put the deleted file back as "1 selected".
+      const isSelected = Boolean(event.node?.isSelected());
       setSelectedFiles((prevSelectedItems) => {
-        const updatedSelectedRowsData = [...prevSelectedItems];
-
-        const rowIndex = updatedSelectedRowsData.findIndex(
-          (row) => row?.id === rowId,
-        );
-
-        if (rowIndex === -1) {
-          updatedSelectedRowsData.push(event.data);
-        } else {
-          updatedSelectedRowsData.splice(rowIndex, 1);
-        }
-
-        return updatedSelectedRowsData;
+        const others = prevSelectedItems.filter((row) => row?.id !== rowId);
+        return isSelected && event.data ? [...others, event.data] : others;
       });
     }
   };
@@ -344,15 +363,29 @@ const SheetTableView = forwardRef((props, ref) => {
         flex: 1,
         height: 600,
         width: "100%",
+        position: "relative",
+        // The grid stays mounted, unseen, while there is no file: it is what
+        // reads the files, so one added later still shows up.
+        ...(hasNoFiles && { "& .ag-root-wrapper": { visibility: "hidden" } }),
       }}
     >
+      {hasNoFiles ? (
+        <Box sx={{ position: "absolute", inset: 0 }}>
+          <NoFiles knowledgeId={knowledgeId} status={status} />
+        </Box>
+      ) : null}
       <AgGridReact
         ref={ref}
         rowHeight={ROW_HEIGHT.default}
         defaultColDef={defaultColDef}
         theme={agTheme}
         columnDefs={columnDefs}
-        rowSelection={{ mode: "multiRow" }}
+        rowSelection={{
+          mode: "multiRow",
+          // Selecting a longer list needs every file's id, which the server
+          // doesn't send: no box there, instead of one that only clears.
+          headerCheckbox: totalRows <= NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED,
+        }}
         rowModelType="serverSide"
         serverSideStoreType="partial"
         suppressServerSideFullWidthLoadingRow={true}

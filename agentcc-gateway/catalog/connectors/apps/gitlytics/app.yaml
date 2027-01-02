@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gitlytics
+version: 1.0.0
+name: Gitlytics
+description: GitHub traffic analytics, 4-pillar repo health, pre-edit risk gate, portfolios, and SVG widgets.
+vendor:
+  name: Gitlytics
+  domains:
+  - gitlytics.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://gitlytics.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://gitlytics.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

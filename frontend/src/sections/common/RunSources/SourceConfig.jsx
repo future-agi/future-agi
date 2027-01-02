@@ -10,7 +10,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Dialog,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -21,6 +20,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { isPrototypeMode } from "src/utils/prototype";
@@ -778,7 +778,9 @@ export default function SourceConfig({
               color="primary.main"
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
-              {`→ step ${setup.steps.length || 5}`}
+              {setup.standalone
+                ? `→ step ${setup.steps.length || 5}`
+                : "→ status"}
             </Typography>
           </ButtonBase>
         ) : (
@@ -817,7 +819,7 @@ export default function SourceConfig({
                 setPendingSim(true);
                 if (standIn === "terminal") revealStep("run");
               }}
-              startIcon={<Iconify icon="mdi:play-outline" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               data-testid="footer-simulate"
               title={
                 standIn === "terminal"
@@ -854,7 +856,7 @@ export default function SourceConfig({
               data-testid="try-one-row"
               startIcon={
                 scriptTry ? (
-                  <Iconify icon="mdi:content-copy" width={14} />
+                  <Iconify icon="solar:copy-linear" width={13} />
                 ) : undefined
               }
               sx={{
@@ -1021,7 +1023,7 @@ export default function SourceConfig({
                 aria-label="Run it options"
                 onClick={(e) => setMenu(e.currentTarget)}
               >
-                <Iconify icon="mdi:dots-horizontal" width={18} />
+                <Iconify icon="solar:menu-dots-bold" width={16} />
               </IconButton>
               <Menu
                 open={Boolean(menu)}
@@ -1044,7 +1046,6 @@ export default function SourceConfig({
           <PathTabs
             entry={entry}
             form={state.form}
-            onForm={(form) => onState({ form })}
             view={state.view}
             onView={(view) => onState({ view })}
             lang={lang}
@@ -1060,7 +1061,6 @@ export default function SourceConfig({
             connectPanel={null}
             scope={runScope}
             onScope={setRunScope}
-            connected={Boolean(live && connected)}
             reveal={reveal}
             arrived={Boolean(arrival)}
             onDone={(done, o) => setSetup({ done, ...o })}
@@ -1266,7 +1266,7 @@ export default function SourceConfig({
         {footerEl ? createPortal(footer, footerEl) : footer}
       </React.Fragment>
 
-      <Dialog
+      <ClosableDialog
         open={yaml}
         onClose={() => setYaml(false)}
         maxWidth="sm"
@@ -1310,7 +1310,7 @@ export default function SourceConfig({
             copyTooltip="Copy run config"
           />
         </DialogContent>
-      </Dialog>
+      </ClosableDialog>
     </Stack>
   );
 }

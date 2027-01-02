@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"io"
 	"runtime"
 	"strconv"
@@ -997,12 +998,15 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 	appCount := 0
 	type providerTruthRow struct {
 		app             string
+		id              string
 		kind            string
 		status          string
 		tier            string
 		authKind        string
+		specURL         string
 		hasHostSelector bool
 		hasBlockedOrig  bool
+		hasDoubledWord  bool
 	}
 	var provs []providerTruthRow
 
@@ -1039,6 +1043,10 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 					case "app":
 						s, err := p.readStringValue()
 						row.app = s
+						return err
+					case "id":
+						s, err := p.readStringValue()
+						row.id = s
 						return err
 					case "kind":
 						s, err := p.readStringValue()
@@ -1089,6 +1097,22 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 								return p.skipValue()
 							}
 						})
+					case "upstream":
+						return p.forEachObjectField(func(uk []byte) error {
+							if string(uk) != "spec" {
+								return p.skipValue()
+							}
+							return p.forEachObjectField(func(sk []byte) error {
+								if string(sk) == "url" {
+									s, err := p.readStringValue()
+									if err == nil {
+										row.specURL = s
+									}
+									return err
+								}
+								return p.skipValue()
+							})
+						})
 					case "tools":
 						return p.forEachObjectField(func(tk []byte) error {
 							if string(tk) != "items" {
@@ -1096,22 +1120,35 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 							}
 							return p.forEachArrayElem(func() error {
 								return p.forEachObjectField(func(ik []byte) error {
-									if string(ik) != "inputSchema" {
+									switch string(ik) {
+									case "title":
+										if row.hasDoubledWord {
+											return p.skipValue()
+										}
+										title, err := p.readStringValue()
+										if err == nil && title != "" {
+											if _, ok := manifest.FindDoubledWord(title); ok {
+												row.hasDoubledWord = true
+											}
+										}
+										return err
+									case "inputSchema":
+										return p.forEachObjectField(func(sk []byte) error {
+											if string(sk) == "x-origin" {
+												if row.hasBlockedOrig {
+													return p.skipValue()
+												}
+												orig, err := p.readStringValue()
+												if err == nil && orig != "" && isDemoOrPlaceholderHost(orig) {
+													row.hasBlockedOrig = true
+												}
+												return err
+											}
+											return p.skipValue()
+										})
+									default:
 										return p.skipValue()
 									}
-									return p.forEachObjectField(func(sk []byte) error {
-										if string(sk) == "x-origin" {
-											if row.hasBlockedOrig {
-												return p.skipValue()
-											}
-											orig, err := p.readStringValue()
-											if err == nil && orig != "" && isDemoOrPlaceholderHost(orig) {
-												row.hasBlockedOrig = true
-											}
-											return err
-										}
-										return p.skipValue()
-									})
 								})
 							})
 						})
@@ -1152,7 +1189,9 @@ func parseCatalogTruthFast(data []byte) map[string]catalogTruth {
 		if row.kind == "rest" && row.status != "sunset" {
 			authServed := row.authKind == "api_key" || row.authKind == "oauth2" || row.authKind == "managed_vendor" || row.authKind == "none"
 			originClean := row.hasHostSelector || !row.hasBlockedOrig
-			if authServed && originClean {
+			hasBadSpecURL := manifest.HasDisallowedHTMLDocsSpecURL(row.app, row.id, row.specURL)
+			specClean := row.tier == "verified" || row.tier == "optimized" || (!hasBadSpecURL && !row.hasDoubledWord)
+			if authServed && originClean && specClean {
 				truth.hasRestRuntime = true
 			}
 		}

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "checkout-com"
-version: "1.0.0"
+version: "1.0.1"
 name: "Checkout.com"
 description: "Global cloud payment acquiring and issuing platform with 3DS2, payouts, and fraud detection."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-reference.checkout.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-reference.checkout.com/"

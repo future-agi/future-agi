@@ -1,4 +1,4 @@
-# TH-8088 architecture stage: sources checked
+# Video generation architecture stage: sources checked
 
 All fetches were read-only documentation reads on 2026-10-02 unless marked PM (approved provider matrix r2, checked 2026-09-30, not re-fetched). No provider API call, no credential, no spend.
 
@@ -7,11 +7,8 @@ All fetches were read-only documentation reads on 2026-10-02 unless marked PM (a
 - Files inspected: `agentcc-gateway/internal/video/{models.go,store.go}`, `internal/server/{handlers_video.go,handlers_image.go,handlers.go,server.go}`, `internal/providers/{provider.go,registry.go,presets.go,override.go}`, `internal/providers/{gemini/gemini.go,gemini/image.go,bedrock/auth.go,bedrock/translate.go}`, `internal/pipeline/{engine.go,plugin.go}`, `internal/plugins/{auth,budget,cost,credits,ratelimit,quota,rbac}`, `internal/redisstate/{budget.go,client.go,credits.go,cluster.go,ratelimit.go}`, `internal/async/{store.go,worker.go}`, `internal/files/store.go`, `internal/netguard/netguard.go`, `internal/cache/backend_s3.go`, `internal/secrets/resolver.go`, `internal/config/config.go`, `config.example.yaml`, `Makefile`, `go.mod`, `README.md`; `.github/workflows/agentcc-gateway-ci.yml`; `scripts/generate-agentcc-gateway-contracts.py`; `api_contracts/gateway/*`.
 - `grep -rn 'v1/videos' futureagi` returned nothing (no Django consumer).
 
-## Approved inputs
-- company-brain worktree `<company-brain-worktree>` (HEAD c9ede36, contains PRD r2 self-approval record referencing 5b41783): `engineering/gateway-video-generation/{PRD.md,provider-matrix.md,decisions.md,evidence-ledger.md}`, `brain/org/oss.md`, `brain/org/decision-making.md`, `engineering/CODING-BIBLE.md`.
-
 ## Provider documentation (checked 2026-10-02)
-- BytePlus ModelArk (content extracted from `window._ROUTER_DATA.curDoc.MDContent`, cached in scratch `th8088/*.md`):
+- BytePlus ModelArk (content extracted from `window._ROUTER_DATA.curDoc.MDContent`):
   - https://docs.byteplus.com/en/docs/ModelArk/2298881 (video generation tutorial; page header "Last updated: September 22, 2026")
   - https://docs.byteplus.com/en/docs/ModelArk/create-video-generation-task-api
   - https://docs.byteplus.com/en/docs/ModelArk/get-video-generation-task-api

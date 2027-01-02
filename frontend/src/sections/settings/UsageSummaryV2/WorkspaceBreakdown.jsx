@@ -20,8 +20,10 @@ import {
 } from "@mui/material";
 import { useState } from "react";
 
+import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
 import { fUsage } from "src/utils/format-number";
+import { formatUsageUnit } from "./usage-units";
 
 WorkspaceBreakdown.propTypes = {
   dimension: PropTypes.string.isRequired,
@@ -39,7 +41,7 @@ export default function WorkspaceBreakdown({
   const [orderBy, setOrderBy] = useState("usage");
   const [order, setOrder] = useState("desc");
 
-  const { data: workspaces, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ["v2-workspace-breakdown", dimension, period, periodEnd],
     queryFn: () =>
       axios.get(endpoints.settings.v2.usageWorkspaceBreakdown, {
@@ -49,9 +51,14 @@ export default function WorkspaceBreakdown({
           ...(periodEnd ? { period_end: periodEnd } : {}),
         },
       }),
-    select: (res) => res.data?.result?.workspaces || [],
+    select: (res) => res.data?.result ?? {},
     enabled: !!dimension,
+    meta: { errorHandled: true },
   });
+
+  const workspaces = data && (data.workspaces ?? []);
+  // A member sees the workspaces they are in, which are not the whole.
+  const isPartial = data?.is_partial === true;
 
   const sortedWorkspaces = [...(workspaces || [])].sort((a, b) => {
     const multiplier = order === "desc" ? -1 : 1;
@@ -72,6 +79,16 @@ export default function WorkspaceBreakdown({
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
+  }
+
+  if (isError && !workspaces) {
+    return (
+      <LoadFailedState
+        title="The workspace breakdown couldn't be loaded"
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
   }
 
   if (!workspaces || workspaces.length === 0) {
@@ -119,14 +136,14 @@ export default function WorkspaceBreakdown({
                 direction={orderBy === "usage" ? order : "desc"}
                 onClick={() => handleSort("usage")}
               >
-                Usage ({displayUnit})
+                Usage ({formatUsageUnit(displayUnit)})
               </TableSortLabel>
             </TableCell>
             <TableCell
               sx={{ fontVariantNumeric: "tabular-nums" }}
               align="right"
             >
-              % of Total
+              {isPartial ? "% of your workspaces" : "% of Total"}
             </TableCell>
           </TableRow>
         </TableHead>
@@ -164,7 +181,9 @@ export default function WorkspaceBreakdown({
           {/* Total row */}
           <TableRow sx={{ bgcolor: "action.hover" }}>
             <TableCell>
-              <Typography variant="subtitle2">Total</Typography>
+              <Typography variant="subtitle2">
+                {isPartial ? "Your workspaces" : "Total"}
+              </Typography>
             </TableCell>
             <TableCell
               sx={{ fontVariantNumeric: "tabular-nums" }}

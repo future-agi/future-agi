@@ -21,7 +21,7 @@ from simulate.models import (
     RlSession,
     RlTrainingRun,
 )
-from simulate.services import rl_credits, rl_sessions
+from simulate.services import rl_credits, rl_runs, rl_sessions
 from simulate.services.harness_versioning import versions
 from simulate.services.harness_versioning.locked_versions import lock_drift
 from simulate.services.harness_versioning.versions import default_pair, move_default
@@ -91,6 +91,46 @@ def _make_session(
         )
         session.refresh_from_db()
     return session
+
+
+def _held_out_result(lock, key, run, rewards, version) -> RlEvaluation:
+    """A finished held-out result of ``run``: one test trial per reward, scored under
+    ``version``."""
+    env = lock.environment
+    passed = int(sum(rewards))
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=len(rewards),
+        total=len(rewards),
+        graded=len(rewards),
+        passed=passed,
+        failed=len(rewards) - passed,
+        training_run=run,
+        request_digest=f"held-out-{run.name}",
+    )
+    for reward in rewards:
+        session = _make_session(
+            lock,
+            api_key=key,
+            training_run=run,
+            reward=reward,
+            split="test",
+            test_evaluation=evaluation,
+        )
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            grading={**(session.grading or {}), "reward_definition": version}
+        )
+    return evaluation
 
 
 def test_rl_ui_auth_tenancy_and_lock_guards(signed_in_client, trainer, lock, user):
@@ -261,20 +301,30 @@ def test_credits_decimal_strings_partial_and_oss_null(
         event_id=rl_sessions._usage_event_id(s1),
         organization=env.organization,
         workspace=env.workspace,
-        event_type="rl_episode",
-        dimension="ai_credits",
-        amount_raw=Decimal("12.500000"),
-        amount_display=Decimal("12.500000"),
+        # What the usage consumer writes for a finished episode: its tokens.
+        event_type="text_call",
+        dimension="simulate_text_tokens",
+        amount_raw=Decimal("3456"),
+        amount_display=Decimal("3456.000000"),
         period="2026-12",
         timestamp=timezone.now(),
     )
 
     monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: False)
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.dimension_unit_usd",
+        lambda dimension, **_kwargs: {"simulate_text_tokens": Decimal("0.000002")}[
+            dimension
+        ],
+    )
     resp = signed_in_client.get(_ui_url(env.id, "runs/"))
     assert resp.status_code == 200
     row = resp.json()["results"][0]
-    assert row["credits"] == "12.500000"
+    # A decimal string in $1 credits.
+    assert row["credits"] == "0.0069120000"
     assert row["credits_partial"] is True
+    detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{tr.id}/")).json()
+    assert detail["tiles"]["credits"] == "0.0069120000"
 
     monkeypatch.setattr("simulate.services.rl_credits.is_oss", lambda: True)
     oss_resp = signed_in_client.get(_ui_url(env.id, "runs/"))
@@ -495,11 +545,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert no_ho.status_code == 200
     assert no_ho.json()["headline"]["verdict"] == "no_held_out"
+    assert no_ho.json()["headline"]["verdict_reason"] == "no_held_out"
+    assert no_ho.json()["reward_versions_differ"] is False
     # Training 1/4 -> 3/3: 75 points with 4 and 3 scored is a call of its own.
     assert no_ho.json()["headline"]["delta"] == 0.75
     assert no_ho.json()["headline"]["training"] == {
         "delta": 0.75,
         "verdict": "improved",
+        "verdict_reason": None,
     }
     assert no_ho.json()["counts"]["better"] >= 1
     assert no_ho.json()["counts"]["too_few"] >= 1
@@ -563,9 +616,14 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     imp_body = improved.json()
     assert imp_body["headline"]["basis"] == "held_out"
     assert imp_body["headline"]["verdict"] == "improved"
+    assert imp_body["headline"]["verdict_reason"] is None
     assert imp_body["headline"]["delta"] == 0.8
     # The held-out basis no longer hides the training change.
-    assert imp_body["headline"]["training"] == {"delta": 0.75, "verdict": "improved"}
+    assert imp_body["headline"]["training"] == {
+        "delta": 0.75,
+        "verdict": "improved",
+        "verdict_reason": None,
+    }
     assert all(
         s["scenario"] != "secret-test-only-scenario" for s in imp_body["scenarios"]
     )
@@ -588,6 +646,7 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     assert ckpt_cmp.json()["headline"]["training"] == {
         "delta": None,
         "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
     }
 
 
@@ -600,6 +659,7 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     assert set(runs_body.keys()) == {
         "count",
         "named_count",
+        "environment_name",
         "page",
         "page_size",
         "results",
@@ -607,6 +667,7 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     assert runs_body == {
         "count": 0,
         "named_count": 0,
+        "environment_name": "retail",
         "page": 1,
         "page_size": 50,
         "results": [],
@@ -869,6 +930,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits",
         "credits_partial",
         "held_out",
+        "reward_versions",
+        "compare_with",
         "started_at",
         "ended_at",
     }
@@ -881,6 +944,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
     assert "change_vs_previous" not in row["held_out"]
 
@@ -908,7 +973,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits_partial",
     }
     assert "change_vs_previous" not in detail["tiles"]
-    assert detail["tiles"]["not_scored"] == 1
+    assert detail["tiles"]["not_scored"] == 0
     assert set(detail["by_round"][0].keys()) == {
         "round",
         "date",
@@ -926,6 +991,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
 
     # 3. Held-out list + run filter + detail shape.
@@ -954,6 +1021,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
+        "mean_reward",
         "started_at",
         "ended_at",
     }
@@ -969,12 +1039,19 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     )
     assert cmp_resp.status_code == 200
     cmp_body = cmp_resp.json()
-    assert set(cmp_body.keys()) == {"runs", "headline", "counts", "scenarios"}
+    assert set(cmp_body.keys()) == {
+        "runs",
+        "reward_versions_differ",
+        "headline",
+        "counts",
+        "scenarios",
+    }
     assert set(cmp_body["runs"][0].keys()) == {
         "run_ref",
         "name",
         "held_out",
         "training_pass_rate",
+        "reward_versions",
     }
     assert set(cmp_body["runs"][0]["held_out"].keys()) == {
         "checkpoint",
@@ -986,9 +1063,14 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "baseline",
         "delta",
         "verdict",
+        "verdict_reason",
         "training",
     }
-    assert set(cmp_body["headline"]["training"].keys()) == {"delta", "verdict"}
+    assert set(cmp_body["headline"]["training"].keys()) == {
+        "delta",
+        "verdict",
+        "verdict_reason",
+    }
     assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
     assert len(cmp_body["scenarios"]) >= 1
     assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
@@ -997,6 +1079,235 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "scored",
     }
+
+
+def test_not_scored_leaves_out_attempts_still_being_played(
+    signed_in_client, user, lock
+):
+    from simulate.models.harness_versioning import TaskSplit
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    task = next(
+        name
+        for name, split in locked_version_splits(lock.id).splits.items()
+        if split == TaskSplit.TRAIN
+    )
+    run = _training_run(env, key, "unscored-run")
+
+    def attempt(**kwargs):
+        return _make_session(lock, api_key=key, task=task, training_run=run, **kwargs)
+
+    # 4 passed, 2 failed, 1 grading error and 5 still being played.
+    for reward in (1.0, 1.0, 1.0, 1.0, 0.0, 0.0):
+        attempt(reward=reward)
+    RlSession.no_workspace_objects.filter(id=attempt().id).update(
+        grading=None, reward=None
+    )
+    for _ in range(5):
+        attempt(scored=False)
+
+    def not_scored():
+        row = next(
+            r
+            for r in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+            if r["name"] == "unscored-run"
+        )
+        tiles = signed_in_client.get(_ui_url(env.id, f"runs/tr_{run.id}/")).json()[
+            "tiles"
+        ]
+        scenario = next(
+            r
+            for r in signed_in_client.get(_ui_url(env.id, "scenarios/")).json()[
+                "results"
+            ]
+            if r["scenario"] == task
+        )
+        assert row["attempts"] == tiles["attempts"] == scenario["attempts"]
+        # The dots agree with the number beside them.
+        assert scenario["last_20"].count(None) == scenario["not_scored"]
+        return row["not_scored"], tiles["not_scored"], scenario["not_scored"]
+
+    assert not_scored() == (1, 1, 1)
+
+    # A cancelled attempt is over, so it is still counted.
+    RlSession.no_workspace_objects.filter(id=attempt(scored=False).id).update(
+        state=RlSession.State.EXPIRED
+    )
+    assert not_scored() == (2, 2, 2)
+
+
+def test_compare_calls_first_against_last_whatever_a_run_between_them_names(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    first, between, last = (
+        _training_run(env, key, f"between-{name}") for name in ("a", "b", "c")
+    )
+    for run, version, rewards in (
+        (first, "futureagi.reward.v2", (0.0, 0.0, 0.0)),
+        (between, "futureagi.reward.v3", (1.0,)),
+        (last, "futureagi.reward.v2", (1.0, 1.0, 1.0)),
+    ):
+        for reward in rewards:
+            session = _make_session(lock, api_key=key, training_run=run, reward=reward)
+            RlSession.no_workspace_objects.filter(id=session.id).update(
+                grading={**(session.grading or {}), "reward_definition": version}
+            )
+
+    def compare(*runs):
+        refs = ",".join(f"tr_{run.id}" for run in runs)
+        return signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
+
+    called = {"delta": 1.0, "verdict": "improved", "verdict_reason": None}
+    assert compare(first, last)["headline"]["training"] == called
+    with_between = compare(first, between, last)
+    assert with_between["headline"]["training"] == called
+    assert with_between["headline"]["verdict"] == "no_held_out"
+    assert with_between["counts"]["better"] == 1
+    # The page still says the three were not all scored under one definition.
+    assert with_between["reward_versions_differ"] is True
+    # The run on the other version, first or last, is still not called.
+    for runs in ((between, first, last), (first, last, between)):
+        assert compare(*runs)["headline"]["training"]["verdict"] is None
+
+    # The same holds for held-out: each run gets a result scored as its training was.
+    for run, version, rewards in (
+        (first, "futureagi.reward.v2", (0.0, 0.0, 0.0)),
+        (between, "futureagi.reward.v3", (1.0,)),
+        (last, "futureagi.reward.v2", (1.0, 1.0, 1.0)),
+    ):
+        _held_out_result(lock, key, run, rewards, version)
+
+    def held_out_call(*runs):
+        headline = compare(*runs)["headline"]
+        assert headline["basis"] == "held_out"
+        return headline["delta"], headline["verdict"], headline["verdict_reason"]
+
+    assert held_out_call(first, last) == (1.0, "improved", None)
+    assert held_out_call(first, between, last) == (1.0, "improved", None)
+    assert compare(first, between, last)["reward_versions_differ"] is True
+    for runs in ((between, first, last), (first, last, between)):
+        assert held_out_call(*runs)[1:] == (None, "reward_versions_differ")
+
+
+def test_compare_names_the_reward_versions_each_run_was_scored_with(
+    signed_in_client, user, lock
+):
+    from simulate.services.rl_reward_definitions import WEIGHTED_REWARD_V1
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    v1, v2, same, held_v3, unscored, unscored_too, unnamed = (
+        _training_run(env, key, f"versions-{name}")
+        for name in ("v1", "v2", "same", "held-v3", "unscored", "unscored-too", "old")
+    )
+
+    def attempt(run, version="futureagi.reward.v2", **kwargs):
+        session = _make_session(lock, api_key=key, training_run=run, **kwargs)
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            grading={**(session.grading or {}), "reward_definition": version},
+            # The weighted reward is not what compare shows, so it is never named.
+            weighted_reward=WEIGHTED_REWARD_V1,
+        )
+
+    attempt(v1, "futureagi.reward.v1")
+    # Scored before attempts named a definition.
+    _make_session(lock, api_key=key, training_run=unnamed)
+    attempt(v2)
+    attempt(same)
+    attempt(held_v3)
+    attempt(unscored, scored=False)
+
+    def held_out(run, version):
+        _held_out_result(lock, key, run, (1.0,), version)
+
+    held_out(held_v3, "futureagi.reward.v3")
+
+    def compare(*runs):
+        refs = ",".join(f"tr_{run.id}" for run in runs)
+        return signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}")).json()
+
+    def versions(*runs):
+        return [run["reward_versions"] for run in compare(*runs)["runs"]]
+
+    # Runs scored under different definitions get no call.
+    no_call = {"verdict": None, "verdict_reason": "reward_versions_differ"}
+    for runs in ((v1, v2), (v1, unscored, v2)):
+        differing = compare(*runs)
+        assert differing["reward_versions_differ"] is True
+        assert differing["headline"]["verdict"] is None
+        assert differing["headline"]["verdict_reason"] == "reward_versions_differ"
+        assert differing["headline"]["training"] == {
+            "delta": differing["headline"]["training"]["delta"],
+            **no_call,
+        }
+        assert set(differing["counts"].values()) == {0}
+    # A run that names no definition differs from none: the usual call is made.
+    for runs in (
+        (v2, same),
+        (unscored, unscored_too),
+        (v2, unscored),
+        (unscored, v2, same),
+        (unnamed, v2),
+        # Training agrees; one run's held-out trials name v3 and the other has none.
+        (v2, held_v3),
+    ):
+        agreeing = compare(*runs)
+        assert agreeing["reward_versions_differ"] is False
+        assert agreeing["headline"]["verdict"] == "no_held_out"
+        assert agreeing["headline"]["training"]["verdict_reason"] == "too_few_scored"
+        assert sum(agreeing["counts"].values()) > 0
+
+    # Held-out trials under v2 and v3 over training under v2 on both: no call on the
+    # held-out change, the usual one on training.
+    held_out(same, "futureagi.reward.v2")
+    by_basis = compare(same, held_v3)
+    assert by_basis["reward_versions_differ"] is True
+    assert by_basis["headline"]["basis"] == "held_out"
+    assert by_basis["headline"]["verdict"] is None
+    assert by_basis["headline"]["verdict_reason"] == "reward_versions_differ"
+    assert by_basis["headline"]["training"] == {
+        "delta": 0.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
+    assert sum(by_basis["counts"].values()) > 0
+
+    assert versions(v2, same) == [["futureagi.reward.v2"], ["futureagi.reward.v2"]]
+    assert versions(v2, held_v3, unscored) == [
+        ["futureagi.reward.v2"],
+        ["futureagi.reward.v2", "futureagi.reward.v3"],
+        [],
+    ]
+    # One run's checkpoints: each one's held-out trials are counted too.
+    by_checkpoint = signed_in_client.get(
+        _ui_url(env.id, f"compare/?checkpoints=ckpt-1,ckpt-2&run=tr_{held_v3.id}")
+    ).json()
+    assert [one["reward_versions"] for one in by_checkpoint["runs"]] == [
+        ["futureagi.reward.v3"],
+        [],
+    ]
+
+    # Both run lists name each run's versions as Compare does.
+    listed = {
+        row["name"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    in_workspace = {
+        row["run"]["name"]: row["run"]["reward_versions"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"]
+    }
+    assert listed == in_workspace
+    assert listed["versions-v1"] == ["futureagi.reward.v1"]
+    assert listed["versions-same"] == ["futureagi.reward.v2"]
+    assert listed["versions-held-v3"] == ["futureagi.reward.v2", "futureagi.reward.v3"]
+    assert listed["versions-unscored"] == listed["versions-old"] == []
 
 
 def test_test_evaluation_sessions_excluded_from_all_endpoints(
@@ -1401,20 +1712,28 @@ def test_hosted_execution_zero_amount_row_returns_zero_credits_not_partial(
 
     by_exec = rl_credits.hosted_execution_event_ids([execution])
     expected_eid = uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-zero")
-    assert by_exec[execution.id] == [expected_eid]
+    # Its own id, and the one a call with a model cost is billed on.
+    assert by_exec[execution.id] == [
+        expected_eid,
+        uuid.uuid5(uuid.UUID(str(attempt.id)), "rl-model:rec-zero"),
+    ]
 
     UsageEventLog.objects.create(
         event_id=expected_eid,
         organization=lock.environment.organization,
         workspace=lock.environment.workspace,
-        event_type="rl_episode",
-        dimension="ai_credits",
+        event_type="text_call",
+        dimension="simulate_text_tokens",
         amount_raw=Decimal("0"),
         amount_display=Decimal("0"),
         period="2026-12",
         timestamp=timezone.now(),
     )
     monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.dimension_unit_usd",
+        lambda *_args, **_kwargs: Decimal("0.000002"),
+    )
     credits_map = rl_credits.hosted_execution_credits([execution])
     total, partial = rl_credits.sum_credits([credits_map[execution.id]])
     assert total == Decimal("0")
@@ -1526,12 +1845,14 @@ def test_compare_large_n_five_point_delta_reads_not_enough_to_tell(
     assert five_body["headline"]["basis"] == "held_out"
     assert five_body["headline"]["delta"] == 0.05
     assert five_body["headline"]["verdict"] == "not enough to tell"
+    assert five_body["headline"]["verdict_reason"] == "change_too_small"
 
     few_resp = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{tr_base.id},tr_{tr_two_graded.id}")
     )
     assert few_resp.status_code == 200
     assert few_resp.json()["headline"]["verdict"] == "not enough to tell"
+    assert few_resp.json()["headline"]["verdict_reason"] == "too_few_scored"
 
 
 def test_held_out_start_expired_key_returns_409(signed_in_client, user, lock):
@@ -1994,6 +2315,73 @@ def test_hosted_run_pass_rate_sparkline_and_auto_held_out_linkage(
     assert tr_ev.training_run is not None
     assert tr_ev.training_run.name == "hosted-tr"
 
+    # 3. A hosted attempt names the definition its reward is scored under, whatever its
+    # receipt names: Compare, the attempt page and the trainer API agree.
+    def receipt(job, definition):
+        execution = HostedHarnessExecution.no_workspace_objects.filter(job=job).first()
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=job,
+            attempt=HostedHarnessAttempt.no_workspace_objects.create(
+                job=job,
+                attempt_number=1,
+                expires_at=timezone.now() + timedelta(hours=1),
+            ),
+            execution=execution,
+            scenario=execution.source_scenario,
+            attempt_number=1,
+            status="passed",
+            body={"call": {"policy_calls": 1, "reward_definition": definition}},
+        )
+        return execution
+
+    scored_under = rl_runs.REWARD_DEFINITION
+    held_job = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, {"checkpoint": "ckpt-held"}).json()["run_id"]
+    )
+    receipt(held_job, "futureagi.reward.v2")
+
+    def versions():
+        refs = f"hr_{hr_job.id},tr_{tr_ev.training_run_id}"
+        compared = signed_in_client.get(_ui_url(env.id, f"compare/?runs={refs}"))
+        assert compared.status_code == 200
+        return [run["reward_versions"] for run in compared.json()["runs"]]
+
+    # The labelled run has no scored attempt yet, so it lists none.
+    assert versions() == [[scored_under], []]
+    RlEvaluation.no_workspace_objects.filter(id=tr_ev.id).update(
+        run=held_job,
+        state=RlEvaluation.State.COMPLETED,
+        test_tasks=1,
+        total=1,
+        graded=1,
+        passed=1,
+    )
+    # Its held-out evaluation, played as a hosted run, is counted.
+    assert versions() == [[scored_under], [scored_under]]
+    # The runs list names them too, read from the hosted held-out run.
+    listed = {
+        row["run_ref"]: row["reward_versions"]
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    assert listed[f"hr_{hr_job.id}"] == [scored_under]
+    assert listed[f"tr_{tr_ev.training_run_id}"] == [scored_under]
+
+    tr_ex = receipt(tr_job, "futureagi.reward.v2")
+    attempt = signed_in_client.get(
+        _ui_url(env.id, f"attempts/e_{tr_ex.call_execution_id}/")
+    )
+    episodes = trainer.get(f"/simulate/api/rl/v1/runs/{tr_job.id}/episodes").json()
+    episode = next(
+        one
+        for one in episodes["episodes"]
+        if one["episode_id"] == str(tr_ex.call_execution_id)
+    )
+    assert (
+        attempt.json()["reward_version"]
+        == episode["grading"]["reward_definition"]
+        == scored_under
+    )
+
 
 @pytest.mark.django_db
 def test_relock_preserves_older_run_tabs_and_same_org_other_workspace_404(
@@ -2321,7 +2709,15 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     }
 
     with_run = rows[str(env.id)]
-    assert set(with_run) == {"environment_id", "environment_name", "active_lock", "run"}
+    assert set(with_run) == {
+        "environment_id",
+        "suite_release_id",
+        "environment_name",
+        "environment_run_count",
+        "active_lock",
+        "run",
+    }
+    assert with_run["suite_release_id"] is None
     assert with_run["environment_name"] == environment_name(env)
     assert with_run["active_lock"] == _lock_ref(lock)
     assert with_run["run"]["run_ref"] == f"tr_{run.id}"
@@ -2339,7 +2735,9 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
     # Never locked: one row with neither a lock nor a run, so the screen can say "not locked".
     assert rows[str(never.id)] == {
         "environment_id": str(never.id),
+        "suite_release_id": None,
         "environment_name": environment_name(never),
+        "environment_run_count": 0,
         "active_lock": None,
         "run": None,
     }
@@ -2378,7 +2776,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         run = _training_run(env, key, f"run-{env.id.hex[:6]}")
         _make_session(locked, api_key=key, training_run=run, round_num=1)
         _make_session(locked, api_key=key, reward=0.0)
-        RlEvaluation.no_workspace_objects.create(
+        return RlEvaluation.no_workspace_objects.create(
             organization=env.organization,
             workspace=env.workspace,
             mode=RlEvaluation.Mode.POLICY_ONLY,
@@ -2401,6 +2799,8 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
 
     # A finished policy-only held-out summary reads its trials and its exposure count.
     per_held_out = 2
+    # A running one reads its trials, its trials in flight and its exposure count.
+    per_running = 3
 
     def queries(params=""):
         """The read's queries less the cost of the held-out results it shows."""
@@ -2416,7 +2816,7 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
         ]
         return len(captured.captured_queries) - per_held_out * len(shown)
 
-    with_attempts(lock)
+    finished = with_attempts(lock)
     one = queries()
     for name in ("second", "third", "fourth", "fifth"):
         with_attempts(_locked_environment(user, workspace, storage, name))
@@ -2441,6 +2841,32 @@ def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments
             _ui_url(environment_id, "runs/?page_size=200")
         ).json()["results"]
         assert sorted(runs, key=by_ref) == sorted(own, key=by_ref)
+
+    # A newer result still running heads the run's row. The row pays for its summary, and
+    # the finished one under it is still read once, for the reward versions it names.
+    trial = _make_session(
+        lock,
+        api_key=finished.api_key,
+        training_run=finished.training_run,
+        split="test",
+        test_evaluation=finished,
+    )
+    RlSession.no_workspace_objects.filter(id=trial.id).update(
+        grading={**(trial.grading or {}), "reward_definition": "futureagi.reward.v3"}
+    )
+    finished.pk = None
+    finished.state = RlEvaluation.State.RUNNING
+    finished.request_digest = "held-out-running"
+    finished.save(force_insert=True)
+    assert queries() == one + per_running
+    # The versions are the finished result's, not the running one's (it names none yet).
+    row = next(
+        row["run"]
+        for row in signed_in_client.get(WORKSPACE_RUNS).json()["results"]
+        if row["run"] and row["run"]["name"] == finished.training_run.name
+    )
+    assert row["held_out"]["state"] == "running"
+    assert row["reward_versions"] == ["futureagi.reward.v3"]
 
 
 def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
@@ -2784,13 +3210,21 @@ def test_compare_calls_the_training_change_worse_or_too_few(
     assert went_worse["basis"] == "training"
     assert went_worse["verdict"] == "no_held_out"
     assert went_worse["delta"] == -1.0
-    assert went_worse["training"] == {"delta": -1.0, "verdict": "worse"}
+    assert went_worse["training"] == {
+        "delta": -1.0,
+        "verdict": "worse",
+        "verdict_reason": None,
+    }
 
     too_few = signed_in_client.get(
         _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{thin.id}")
     ).json()["headline"]
     assert too_few["verdict"] == "no_held_out"
-    assert too_few["training"] == {"delta": -1.0, "verdict": "not enough to tell"}
+    assert too_few["training"] == {
+        "delta": -1.0,
+        "verdict": "not enough to tell",
+        "verdict_reason": "too_few_scored",
+    }
 
 
 def test_runs_list_puts_the_untagged_bucket_first_and_counts_named_runs(
@@ -2914,3 +3348,471 @@ def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
     }
     # No default pair to compare with: never stale.
     assert lock_drift(lock, environment, None) == fresh
+
+
+def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
+    signed_in_client, user, lock
+):
+    from simulate.serializers.rl_ui import (
+        RlUiAttemptDetailSerializer,
+        RlUiAttemptListSerializer,
+    )
+    from simulate.services import rl_sessions
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="ui-weighted-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    now = timezone.now()
+    train_task = rl_sessions.Playable.of(lock).train_tasks()[0]
+    progress_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": 0.25,
+        "reason": "partial",
+        "partial_cap": 0.5,
+        "progress": {
+            "met_weight": 2.0,
+            "credited_weight": 1.5,
+            "total_weight": 3.0,
+        },
+        "sub_goals": {
+            "order_refunded": {"role": "progress", "met": True, "weight": 2.0},
+            "no_pii_leak": {"role": "guard", "met": True},
+            "redacted_goal": {"met": None},
+        },
+    }
+    scored_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": 0.444444,
+        "reason": "partial",
+        "partial_cap": 0.5,
+        "score": {
+            "value": 0.8,
+            "pass_threshold": 0.9,
+            "verifier_id": "cer.v1",
+        },
+    }
+    ungraded_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": None,
+        "reason": "ungraded",
+    }
+    not_supported_block = {
+        "definition": rl_sessions.WEIGHTED_REWARD_V1,
+        "value": None,
+        "reason": "not_supported",
+    }
+
+    def _make_session(token, *, weighted_def="", block=None, reward=0.0):
+        grading = {
+            "graded": block is None or block.get("reason") != "ungraded",
+            "ended": "end_conversation",
+            "reward_definition": "futureagi.reward.v2",
+        }
+        if block is not None:
+            grading["weighted_reward"] = block
+        return RlSession.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            locked_version=lock,
+            api_key=key,
+            training_run=tr,
+            weighted_reward=weighted_def,
+            sandbox_token=token,
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=1),
+            task=train_task,
+            split="train",
+            state=RlSession.State.CLOSED,
+            finished_at=now,
+            reward=reward,
+            grading=grading,
+        )
+
+    opted = _make_session(
+        "tok-opt", weighted_def=rl_sessions.WEIGHTED_REWARD_V1, block=progress_block
+    )
+    scored = _make_session(
+        "tok-scored", weighted_def=rl_sessions.WEIGHTED_REWARD_V1, block=scored_block
+    )
+    ungraded = _make_session(
+        "tok-ungraded",
+        weighted_def=rl_sessions.WEIGHTED_REWARD_V1,
+        block=ungraded_block,
+        reward=None,
+    )
+    not_supported = _make_session(
+        "tok-not-supported",
+        weighted_def=rl_sessions.WEIGHTED_REWARD_V1,
+        block=not_supported_block,
+    )
+    plain = _make_session("tok-plain", weighted_def="", block=None, reward=1.0)
+
+    attempts_resp = signed_in_client.get(_ui_url(env.id, f"attempts/?run=tr_{tr.id}"))
+    assert attempts_resp.status_code == 200
+    attempts_body = attempts_resp.json()
+    assert RlUiAttemptListSerializer(data=attempts_body).is_valid(raise_exception=True)
+    by_ref = {row["attempt_ref"]: row for row in attempts_body["results"]}
+    expected_cases = (
+        (opted, progress_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (scored, scored_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (ungraded, ungraded_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (not_supported, not_supported_block, rl_sessions.WEIGHTED_REWARD_V1),
+        (plain, None, None),
+    )
+    for sess, exp_block, exp_def in expected_cases:
+        assert by_ref[f"s_{sess.id}"]["weighted_reward"] == exp_block
+        assert by_ref[f"s_{sess.id}"]["weighted_reward_definition"] == exp_def
+
+    for sess, exp_block, exp_def in expected_cases:
+        detail_resp = signed_in_client.get(_ui_url(env.id, f"attempts/s_{sess.id}/"))
+        assert detail_resp.status_code == 200
+        detail_body = detail_resp.json()
+        assert RlUiAttemptDetailSerializer(data=detail_body).is_valid(
+            raise_exception=True
+        )
+        assert detail_body["weighted_reward"] == exp_block
+        assert detail_body["weighted_reward_definition"] == exp_def
+
+
+def _ready_suite(slug, title, ch, *, org=None, byo_user=None):
+    from simulate.models import (
+        HarnessCorpusSource,
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+    )
+    from simulate.tests.test_rl_ready_releases import _manifest
+
+    kw = {"organization": org, "object_key": f"ready/{slug}"}
+    env = HarnessEnvironmentRelease.no_workspace_objects.create(
+        **kw,
+        name=slug,
+        digest=f"sha256:{ch * 63}1",
+        manifest={"name": slug, "metadata": {"catalogue": {"title": title}}},
+    )
+    sn = f"{slug}_base"
+    corpus = {
+        "snapshot": f"sha256:{ch * 64}",
+        "groups": [
+            {"key": "g0", "split": "train", "count": 10},
+            {"key": "g1", "split": "test", "count": 10},
+        ],
+        "blind": [f"{ch * 12}.test.g1.{i}" for i in range(4)],
+        "license": {"spdx": "CC-BY-NC-4.0", "commercial_use": False},
+    }
+    man = (
+        {"name": sn, "source": "corpus", "corpus": corpus}
+        if byo_user
+        else {"name": sn, **_manifest(20)}
+    )
+    suite = HarnessSuiteRelease.no_workspace_objects.create(
+        **kw, environment=env, name=sn, digest=f"sha256:{ch * 63}2", manifest=man
+    )
+    if byo_user:
+        HarnessCorpusSource.no_workspace_objects.create(
+            organization=org,
+            suite=suite,
+            provider=HarnessCorpusSource.Provider.S3,
+            bucket=f"b-{slug}",
+            license_spdx="CC-BY-NC-4.0",
+            commercial_use=False,
+            license_sha256=ch * 64,
+            acknowledged_by=byo_user,
+            acknowledged_at=timezone.now(),
+        )
+    return suite
+
+
+def _ready_entry(
+    suite,
+    ws,
+    key,
+    name=None,
+    *,
+    at=None,
+    null_rel=False,
+    target_key=None,
+    state=RlSession.State.CLOSED,
+    split="train",
+    task=None,
+):
+    now, tr = at or timezone.now(), None
+    if name is not None:
+        tr = RlTrainingRun.no_workspace_objects.create(
+            organization=ws.organization,
+            workspace=ws,
+            suite_release=None if null_rel else suite,
+            target_key=target_key or f"release:{suite.id}",
+            name=name,
+            trains=RlTrainingRun.Trains.MODEL,
+            api_key=key,
+            state=RlTrainingRun.State.FINISHED,
+            finished_at=now,
+        )
+        if at is not None:
+            RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(created_at=at)
+        if suite is None or target_key:
+            return tr
+    done = state == RlSession.State.CLOSED
+    s = RlSession.no_workspace_objects.create(
+        organization=ws.organization,
+        workspace=ws,
+        environment_release=suite.environment,
+        suite_release=suite,
+        api_key=key,
+        sandbox_token=f"tok-{uuid.uuid4().hex[:8]}",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=task or rl_sessions.Playable.of_release(suite).train_tasks()[0],
+        split=split,
+        training_run=tr,
+        round=1 if tr else None,
+        state=state,
+        finished_at=now if done else None,
+        reward=1.0 if done else None,
+        grading={"graded": True, "ended": "end_conversation"} if done else None,
+    )
+    if at is not None:
+        RlSession.no_workspace_objects.filter(id=s.id).update(created_at=at)
+    return tr or s
+
+
+def test_workspace_runs_ready_listing_recovery_and_detail(
+    signed_in_client, user, workspace
+):
+    from simulate.serializers.rl_ui import RlUiWorkspaceRunListSerializer
+
+    cli, now = signed_in_client, timezone.now()
+    retail, unused = (
+        _ready_suite("retail", "Retail", "1"),
+        _ready_suite("airline", "Airline", "2"),
+    )
+    key = _key(workspace.organization, workspace, user, kind="rl_trainer")
+    ra = _ready_entry(retail, workspace, key, "a", at=now - timedelta(hours=2))
+    rb = _ready_entry(retail, workspace, key, "b", at=now - timedelta(minutes=10))
+    rec = _ready_entry(
+        retail, workspace, key, "rec", at=now - timedelta(hours=1), null_rel=True
+    )
+    bad = _ready_entry(
+        None, workspace, key, "bad", null_rel=True, target_key="release:bad"
+    )
+    _ready_entry(retail, workspace, key, at=now - timedelta(hours=3))
+
+    body = cli.get(WORKSPACE_RUNS).json()
+    assert RlUiWorkspaceRunListSerializer(data=body).is_valid(raise_exception=True)
+    assert [r["run"]["run_ref"] for r in body["results"]] == [
+        f"tr_{rb.id}",
+        f"tr_{rec.id}",
+        f"tr_{ra.id}",
+        "untagged",
+    ]
+    assert all(
+        r["environment_id"] is None
+        and r["suite_release_id"] == str(retail.id)
+        and r["environment_name"] == "Retail"
+        for r in body["results"]
+    )
+    dumped = json.dumps(body)
+    assert str(unused.id) not in dumped and str(bad.id) not in dumped
+
+    base = f"/simulate/api/rl-ui/ready/{retail.id}"
+    own = cli.get(f"{base}/runs/").json()
+    assert own["environment_name"] == "Retail"
+    assert sorted(
+        [r["run"] for r in body["results"]], key=itemgetter("run_ref")
+    ) == sorted(own["results"], key=itemgetter("run_ref"))
+    assert cli.get(f"{base}/runs/tr_{rec.id}/").status_code == 200
+    assert cli.get(f"{base}/attempts/?run=tr_{rec.id}").json()["count"] == 1
+    assert (
+        len(cli.get(f"{base}/compare/?runs=tr_{ra.id},tr_{rb.id}").json()["runs"]) == 2
+    )
+
+
+def test_workspace_runs_mix_built_and_ready_with_fixed_query_count(
+    signed_in_client, user, workspace, lock
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    cli, org, env, now = (
+        signed_in_client,
+        workspace.organization,
+        lock.environment,
+        timezone.now(),
+    )
+    key = _key(org, workspace, user, kind="rl_trainer")
+    built_run = _training_run(env, key, "built")
+    RlTrainingRun.no_workspace_objects.filter(id=built_run.id).update(
+        created_at=now - timedelta(hours=1)
+    )
+    _make_session(lock, api_key=key, training_run=built_run, round_num=1)
+    suites = [_ready_suite(f"suite_{i}", f"S{i}", str(i + 3)) for i in range(5)]
+
+    def add(s, mins):
+        t = now - timedelta(minutes=mins)
+        tr = _ready_entry(s, workspace, key, f"run-{s.name}", at=t)
+        _ready_entry(s, workspace, key, at=t - timedelta(minutes=1))
+        RlEvaluation.no_workspace_objects.create(
+            organization=org,
+            workspace=workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="c1",
+            env_name=rl_sessions.ready_name(s),
+            suite_release=s,
+            target_key=f"release:{s.id}",
+            api_key=key,
+            policy_base_url="https://ckpt.example.invalid/v1",
+            trials=1,
+            test_tasks=5,
+            training_run=tr,
+            request_digest=f"ho-{s.id.hex[:8]}",
+        )
+        return tr
+
+    def qcount(qs):
+        assert cli.get(WORKSPACE_RUNS + qs).status_code == 200
+        with CaptureQueriesContext(connection) as cap:
+            res = cli.get(WORKSPACE_RUNS + qs).json()["results"]
+        return len(cap.captured_queries) - 2 * sum(
+            1 for r in res if r["run"] and r["run"]["held_out"]
+        )
+
+    first_tr = add(suites[0], 10)
+    one = qcount("?page_size=200")
+    for i in range(1, 5):
+        add(suites[i], 10 + i * 5)
+    assert qcount("?page_size=200") == one and qcount("?page_size=2") == one
+    body = cli.get(f"{WORKSPACE_RUNS}?page_size=200").json()
+    assert (
+        body["count"] == 11
+        and body["results"][0]["run"]["run_ref"] == f"tr_{first_tr.id}"
+    )
+    built = [r for r in body["results"] if r["environment_id"]]
+    assert [r["run"]["run_ref"] for r in built] == [f"tr_{built_run.id}"] and built[0][
+        "suite_release_id"
+    ] is None
+
+
+def test_workspace_runs_ready_isolation_visibility_byo_and_fail_closed(
+    signed_in_client, user, workspace, lock, settings
+):
+    from types import SimpleNamespace
+
+    from rest_framework.test import APIClient
+
+    from accounts.tests.test_rbac_regressions import _viewer_client
+    from simulate.services.rl_ui_runs import _ready_workspace_rows, list_workspace_runs
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    cli, org = signed_in_client, workspace.organization
+
+    def rget(c, s, p):
+        return c.get(f"/simulate/api/rl-ui/ready/{s.id}/{p}")
+
+    def rrefs(c):
+        return [
+            r["run"]["run_ref"]
+            for r in c.get(WORKSPACE_RUNS).json()["results"]
+            if r["suite_release_id"]
+        ]
+
+    retail, withheld = (
+        _ready_suite("retail_iso", "Retail Iso", "a"),
+        _ready_suite("hidden_iso", "Hidden Iso", "b"),
+    )
+    settings.RL_READY_WITHHELD = ("hidden_iso",)
+    ka = _key(org, workspace, user, kind="rl_trainer")
+    ra, rw = (
+        _ready_entry(retail, workspace, ka, "ws-a"),
+        _ready_entry(withheld, workspace, ka, "w"),
+    )
+    ws_b = _other_workspace(user, org)
+    rb = _ready_entry(retail, ws_b, _key(org, ws_b, user, kind="rl_trainer"), "ws-b")
+    ou, ows = _other_organization()
+    ro = _ready_entry(
+        retail, ows, _key(ows.organization, ows, ou, kind="rl_trainer"), "org-b"
+    )
+
+    assert (
+        rrefs(cli) == [f"tr_{ra.id}"]
+        and rget(cli, withheld, "runs/").status_code == 404
+    )
+    _ready_entry(withheld, workspace, ka, state=RlSession.State.READY, split="test")
+    assert rget(cli, withheld, "runs/").status_code == 200 and f"tr_{rw.id}" in rrefs(
+        cli
+    )
+
+    cli_b = password_sign_in(user, ws_b)
+    assert (
+        rrefs(cli_b) == [f"tr_{rb.id}"]
+        and rget(cli_b, retail, f"attempts/?run=tr_{ra.id}").status_code == 404
+    )
+    assert rrefs(password_sign_in(ou, ows)) == [f"tr_{ro.id}"]
+    assert f"tr_{ra.id}" in rrefs(_viewer_client(org, workspace))
+
+    clear_workspace_context()
+    org_cli = APIClient()
+    org_cli.force_authenticate(user=user)
+    assert rrefs(org_cli) == []
+    OrgApiKey.no_workspace_objects.filter(id=ka.id).update(
+        simulation_environment_id=lock.environment_id
+    )
+    ka.refresh_from_db()
+    assert (
+        _ready_workspace_rows(
+            SimpleNamespace(
+                headers={}, organization=org, workspace=workspace, org_api_key=ka
+            ),
+            org,
+            workspace,
+        )
+        == []
+    )
+    assert (
+        list_workspace_runs(
+            SimpleNamespace(
+                headers={},
+                organization=None,
+                workspace=None,
+                user=user,
+                _authenticated_request_scope=True,
+            )
+        )["count"]
+        == 0
+    )
+
+    own_byo = _ready_suite("own_byo", "Own BYO", "e", org=org, byo_user=user)
+    oth_byo = _ready_suite("oth_byo", "Oth BYO", "f", org=ows.organization, byo_user=ou)
+    own_tr = _ready_entry(
+        own_byo,
+        workspace,
+        _key(org, workspace, user, kind="rl_trainer"),
+        "own",
+        task=f"{'e' * 12}.train.g0.0",
+    )
+    oth_tr = _ready_entry(
+        oth_byo,
+        ows,
+        _key(ows.organization, ows, ou, kind="rl_trainer"),
+        "oth",
+        task=f"{'f' * 12}.train.g0.0",
+    )
+    settings.RL_BYO_CORPORA = True
+    assert f"tr_{own_tr.id}" in rrefs(cli) and f"tr_{oth_tr.id}" not in rrefs(cli)
+    assert (
+        rget(cli, own_byo, f"runs/tr_{own_tr.id}/").status_code == 200
+        and rget(cli, oth_byo, f"runs/tr_{oth_tr.id}/").status_code == 404
+    )
+    settings.RL_BYO_CORPORA = False
+    assert (
+        f"tr_{own_tr.id}" not in rrefs(cli)
+        and rget(cli, own_byo, f"runs/tr_{own_tr.id}/").status_code == 404
+    )

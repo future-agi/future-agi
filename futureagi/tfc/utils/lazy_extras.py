@@ -92,6 +92,11 @@ def extra_available(module_path: str) -> bool:
     return importlib.util.find_spec(module_path) is not None
 
 
+def is_missing_extra(module: object) -> bool:
+    """True when *module* is a ``_MissingExtra`` proxy for an absent extra."""
+    return isinstance(module, _MissingExtra)
+
+
 # audio extras
 av = _try_import("av", "audio")
 soundfile = _try_import("soundfile", "audio")

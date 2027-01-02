@@ -11,16 +11,26 @@ import pytest
 from structlog.testing import capture_logs
 
 from accounts.models import OrgApiKey
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    LiteLLMModelManager,
+    MissingProviderKeyError,
+)
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.views import run_prompt
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    get_current_workspace,
+)
 
 pytestmark = pytest.mark.django_db
 
 URL = "/model-hub/develops/preview_run_prompt_column/"
+MODELS_LIST_URL = "/model-hub/api/models_list/"
+PROMPT_OPTIONS_URL = "/model-hub/develops/retrieve_run_prompt_options/"
 MODEL = "gpt-4o-mini"
 PROVIDER_KEY = "synthetic-preview-key-never-sent"
 COMPLETED = "Completed preview output"
@@ -368,3 +378,208 @@ def test_unexpected_preflight_value_error_remains_server_error(
     assert response.json()["code"] == "server_error"
     provider.assert_not_called()
     assert len([event for event in logs if event.get("exc_info")]) == 1
+
+
+@pytest.mark.parametrize("keys", ["organization", "both", "sibling", "empty_override"])
+def test_preview_model_pickers_match_nondefault_workspace_key_availability(
+    api_client, organization, user, workspace, provider, keys
+):
+    selected = Workspace.objects.create(
+        name="Picker preview workspace", organization=organization, created_by=user
+    )
+    assert not selected.is_default and user.can_write_to_workspace(selected)
+    dataset = Dataset.objects.create(
+        name="Picker preview dataset", organization=organization, workspace=selected
+    )
+    Row.objects.bulk_create([Row(dataset=dataset, order=0)])
+    auth_key = OrgApiKey.objects.create(
+        type="user", user=user, organization=organization, workspace=selected
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=auth_key.api_key, HTTP_X_SECRET_KEY=auth_key.secret_key
+    )
+
+    org_key = "synthetic-picker-org-key"
+    if keys == "sibling":
+        ApiKey.objects.create(
+            organization=organization,
+            workspace=workspace,
+            provider="openai",
+            key="synthetic-picker-sibling-key",
+        )
+    else:
+        fallback = ApiKey.objects.create(
+            organization=organization, provider="openai", key=org_key
+        )
+        saved = ApiKey.no_workspace_objects.filter(pk=fallback.pk)
+        saved.update(workspace=None)
+        assert saved.filter(workspace__isnull=True).exists()
+        if keys == "both":
+            ApiKey.objects.create(
+                organization=organization,
+                workspace=selected,
+                provider="openai",
+                key=PROVIDER_KEY,
+            )
+        elif keys == "empty_override":
+            ApiKey.objects.create(
+                organization=organization,
+                workspace=selected,
+                provider="openai",
+            )
+
+    expected_available = keys in {"organization", "both"}
+
+    list_response = api_client.get(MODELS_LIST_URL, {"name": MODEL})
+    assert list_response.status_code == 200, list_response.json()
+    list_body = list_response.json()
+    assert len(list_body["results"]) == 1
+    assert list_body["results"][0]["model_name"] == MODEL
+    assert list_body["results"][0]["is_available"] is expected_available
+    assert org_key not in str(list_body)
+    assert PROVIDER_KEY not in str(list_body)
+
+    options_response = api_client.get(PROMPT_OPTIONS_URL)
+    assert options_response.status_code == 200, options_response.json()
+    options_body = options_response.json()
+    option_model = next(
+        model
+        for model in options_body["result"]["models"]
+        if model["model_name"] == MODEL
+    )
+    assert option_model["is_available"] is expected_available
+    assert org_key not in str(options_body)
+    assert PROVIDER_KEY not in str(options_body)
+
+    preview_response = api_client.post(URL, payload(dataset), format="json")
+    if expected_available:
+        assert preview_response.status_code == 200, preview_response.json()
+        assert preview_response.json()["result"]["responses"] == [COMPLETED]
+        provider.assert_called_once()
+        expected_key = org_key if keys == "organization" else PROVIDER_KEY
+        assert provider.call_args.kwargs["api_key"] == expected_key
+    else:
+        assert preview_response.status_code == 400, preview_response.json()
+        assert MISSING_KEY_MESSAGE in str(preview_response.json())
+        provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "inactive_workspace",
+        "deleted_workspace",
+        "foreign_workspace",
+        "other_provider",
+    ],
+)
+def test_org_key_fallback_rejects_unusable_workspaces_and_other_providers(
+    organization, user, workspace, case
+):
+    org_key = "synthetic-org-fallback-guard-key"
+    clear_workspace_context()
+    key_provider = "anthropic" if case == "other_provider" else "openai"
+    fallback = ApiKey.no_workspace_objects.create(
+        organization=organization,
+        provider=key_provider,
+        key=org_key,
+    )
+    ApiKey.no_workspace_objects.filter(pk=fallback.pk).update(workspace=None)
+    assert ApiKey.no_workspace_objects.filter(
+        pk=fallback.pk, workspace__isnull=True
+    ).exists()
+
+    # Positive control: the organization key is valid for an active workspace.
+    if case == "other_provider":
+        resolved = LiteLLMModelManager(MODEL).get_provider_api_key(
+            organization.id, "anthropic", workspace_id=workspace.id
+        )
+    else:
+        resolved = LiteLLMModelManager(MODEL).get_api_key(
+            organization.id, workspace_id=workspace.id
+        )
+    assert resolved == org_key
+
+    if case == "inactive_workspace":
+        target = Workspace.no_workspace_objects.create(
+            name="Inactive fallback workspace",
+            organization=organization,
+            is_active=False,
+            created_by=user,
+        )
+    elif case == "deleted_workspace":
+        target = Workspace.no_workspace_objects.create(
+            name="Deleted fallback workspace",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        target.delete()
+        assert Workspace.all_objects.get(pk=target.pk).deleted is True
+    elif case == "foreign_workspace":
+        foreign_org = Organization.objects.create(name="Foreign Fallback Organization")
+        target = Workspace.no_workspace_objects.create(
+            name="Foreign fallback workspace",
+            organization=foreign_org,
+            is_active=True,
+            created_by=user,
+        )
+    else:
+        target = Workspace.no_workspace_objects.create(
+            name="Other provider fallback workspace",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+    assert get_current_workspace() is None
+    with pytest.raises(MissingProviderKeyError) as raised:
+        LiteLLMModelManager(MODEL).get_api_key(organization.id, workspace_id=target.id)
+    assert raised.value.provider == "openai"
+
+    available = LiteLLMModelManager.get_available_providers(
+        organization.id, workspace_id=target.id
+    )
+    if case == "other_provider":
+        assert "openai" not in available
+        assert "anthropic" in available
+    else:
+        assert available == set()
+
+
+def test_preview_rejects_other_provider_organization_key_in_nondefault_workspace(
+    api_client, organization, user, provider
+):
+    selected = Workspace.objects.create(
+        name="Other provider preview workspace",
+        organization=organization,
+        created_by=user,
+    )
+    dataset = Dataset.objects.create(
+        name="Other provider preview dataset",
+        organization=organization,
+        workspace=selected,
+    )
+    Row.objects.bulk_create([Row(dataset=dataset, order=0)])
+    auth_key = OrgApiKey.objects.create(
+        type="user", user=user, organization=organization, workspace=selected
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=auth_key.api_key, HTTP_X_SECRET_KEY=auth_key.secret_key
+    )
+
+    fallback = ApiKey.objects.create(
+        organization=organization,
+        provider="anthropic",
+        key="synthetic-anthropic-org-key",
+    )
+    ApiKey.no_workspace_objects.filter(pk=fallback.pk).update(workspace=None)
+
+    list_response = api_client.get(MODELS_LIST_URL, {"name": MODEL})
+    assert list_response.status_code == 200, list_response.json()
+    assert list_response.json()["results"][0]["is_available"] is False
+
+    preview_response = api_client.post(URL, payload(dataset), format="json")
+    assert preview_response.status_code == 400, preview_response.json()
+    assert MISSING_KEY_MESSAGE in str(preview_response.json())
+    provider.assert_not_called()

@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from simulate.models import HarnessSourceReview, HostedHarnessJob
 from simulate.services.harness_versioning import archives
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, publication_refused
 
 SNAPSHOT = "/run/futureagi/reviewed-source-snapshot.json"
 PRIVATE_CONTROLLER_JOB = "/run/futureagi/reviewed-source-job.json"
@@ -598,11 +598,12 @@ def _publish(job, body):
 @transaction.atomic
 def complete(attempt, body):
     """Settle the build from its packed archive. ``body`` is None when the archive was
-    over the size it may be read at, which fails the build as an archive too large."""
+    over the size it may be read at, which fails the build as an archive too large. A
+    job already ended, or queued again since ``attempt`` built, is returned as it is."""
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
         pk=attempt.job_id
     )
-    if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
+    if publication_refused(attempt, job) or job.terminal_at:
         return job
     try:
         if body is None:
@@ -630,4 +631,9 @@ def complete(attempt, body):
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     return job

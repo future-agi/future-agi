@@ -1,35 +1,65 @@
 import json
+import math
+from typing import Any
 
 from django.conf import settings
+from django.core.validators import RegexValidator
 from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
+from agent_playground.templates.code_execution import CODE_LANGUAGES, MAX_CODE_CHARS
+from agentic_eval.core.utils.reasoning_capabilities import (
+    REASONING_EFFORT_LEVELS,
+    validate_judge_model_params,
+)
+from evaluations.decision_models import is_decision_model
 from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
     MAX_EMPTY_DATASET_ROWS,
 )
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
+from model_hub.models.custom_models import CustomAIModel
 from model_hub.serializers.experiments import _ExtraFieldsMixin
+from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
 )
 from model_hub.serializers.performance_report import PerformanceReportSerializer
-from model_hub.services.ai_eval_writer_service import OUTPUT_FORMAT_PROMPTS
+from model_hub.services.ai_eval_writer_service import (
+    MAX_INPUT_VARIABLES,
+    OUTPUT_FORMAT_PROMPTS,
+)
 from model_hub.services.dataset_validators import MAX_PAGE_SIZE as DATASET_MAX_PAGE_SIZE
+from model_hub.utils.scoring import choice_label_error, savable_choice_scores
 from model_hub.utils.SQL_queries import EVAL_TEMPLATE_SORT_COLUMNS
 from tfc.utils.api_errors import API_ERROR_TYPE_CHOICES
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 from tracer.serializers.filters import (
+    FilterListQueryParamField,
     SortParamField,
+    StandardFilterListField,
     StrictInputSerializer,
     filter_list_field,
     filter_list_query_param_field,
     json_object_query_param_field,
     parse_filter_list_payload,
 )
+
+
+def _validate_judge_model_params_object(value: Any) -> None:
+    try:
+        validate_judge_model_params(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
+
+
+def _validate_choice_scores_object(value: Any) -> None:
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("choice_scores must be an object.")
+
 
 _EVAL_LOG_DEFAULT_PAGE_SIZE = settings.EVAL_LOG_DEFAULT_PAGE_SIZE
 _EVAL_LOG_MAX_PAGE_SIZE = settings.INTERACTIVE_READ_DEFAULT_MAX_PAGE_SIZE
@@ -273,6 +303,9 @@ class EvalSummaryTemplateDeleteResponseSerializer(serializers.Serializer):
     result = EvalSummaryTemplateDeleteResponseResultSerializer()
 
 
+_CODE_ONLY_FIELDS = ("language", "input_variables", "current_code")
+
+
 class AIEvalWriterRequestSerializer(serializers.Serializer):
     description = serializers.CharField()
     output_format = serializers.ChoiceField(
@@ -282,6 +315,37 @@ class AIEvalWriterRequestSerializer(serializers.Serializer):
         required=False,
         default="prompt",
     )
+    # output_format="code" only: the code node's language, its input names
+    # with sample values, and the current code when asking for changes.
+    language = serializers.ChoiceField(choices=list(CODE_LANGUAGES), required=False)
+    # Sample values are any JSON (including null), not only strings.
+    input_variables = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    current_code = serializers.CharField(
+        required=False, allow_blank=True, max_length=MAX_CODE_CHARS
+    )
+
+    def validate_input_variables(self, value: dict) -> dict:
+        if len(value) > MAX_INPUT_VARIABLES:
+            raise serializers.ValidationError(
+                f"At most {MAX_INPUT_VARIABLES} input variables."
+            )
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        if attrs.get("output_format") == "code":
+            if "language" not in attrs:
+                raise serializers.ValidationError(
+                    {"language": "Required when output_format is 'code'."}
+                )
+            return attrs
+        extra = [field for field in _CODE_ONLY_FIELDS if field in attrs]
+        if extra:
+            raise serializers.ValidationError(
+                dict.fromkeys(extra, "Only allowed when output_format is 'code'.")
+            )
+        return attrs
 
 
 class AIEvalWriterResultSerializer(serializers.Serializer):
@@ -289,16 +353,36 @@ class AIEvalWriterResultSerializer(serializers.Serializer):
     #   prompt    -> instruction text (string)
     #   messages  -> LLM-as-a-Judge messages (list of {role, content})
     #   test_data -> generated test data (object of variable -> value)
+    #   code      -> a code node's code (string)
     prompt = serializers.CharField(required=False, allow_null=True)
     messages = serializers.ListField(
         child=serializers.DictField(), required=False, allow_null=True
     )
     test_data = serializers.DictField(required=False, allow_null=True)
+    code = serializers.CharField(required=False, allow_null=True)
 
 
 class AIEvalWriterResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = AIEvalWriterResultSerializer()
+
+
+def _match_pattern_field() -> serializers.CharField:
+    """The model column's rule: its max length and its pattern validator."""
+    field = CustomAIModel._meta.get_field("match_pattern")
+    assert field.max_length is not None
+    return serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=field.max_length,
+        validators=[v for v in field.validators if isinstance(v, RegexValidator)],
+    )
+
+
+def _match_priority_field() -> serializers.IntegerField:
+    return serializers.IntegerField(
+        required=False, min_value=-(2**31), max_value=2**31 - 1
+    )
 
 
 class CustomAIModelCreateRequestSerializer(serializers.Serializer):
@@ -308,6 +392,64 @@ class CustomAIModelCreateRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    match_pattern = _match_pattern_field()
+    match_priority = _match_priority_field()
+
+
+class _TokenPriceField(serializers.FloatField):
+    """A price per million tokens: a finite, non-negative number."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        if not math.isfinite(value) or value < 0:
+            raise serializers.ValidationError(
+                "Price must be a finite, non-negative number."
+            )
+        return value
+
+
+class CustomAIModelPriceRequestSerializer(serializers.Serializer):
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
+
+    effective_from = serializers.DateTimeField()
+    input_token_cost = _TokenPriceField()
+    output_token_cost = _TokenPriceField()
+    cache_read_token_cost = _TokenPriceField(required=False, allow_null=True)
+    cache_write_token_cost = _TokenPriceField(required=False, allow_null=True)
+    reasoning_token_cost = _TokenPriceField(required=False, allow_null=True)
+    late_spans_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "A price dated more than a few minutes in the past is refused "
+            "unless this is true. A backdated price never changes stored "
+            "span costs; it only prices spans that arrive late with a start "
+            "time inside the backdated window."
+        ),
+    )
+
+
+class CustomAIModelPriceSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    effective_from = serializers.DateTimeField()
+    input_token_cost = serializers.FloatField()
+    output_token_cost = serializers.FloatField()
+    cache_read_token_cost = serializers.FloatField(allow_null=True)
+    cache_write_token_cost = serializers.FloatField(allow_null=True)
+    reasoning_token_cost = serializers.FloatField(allow_null=True)
+    created_at = serializers.DateTimeField()
+
+
+class CustomAIModelPriceListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer(many=True)
+
+
+class CustomAIModelPriceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = CustomAIModelPriceSerializer()
 
 
 class CustomAIModelUpdateRequestSerializer(serializers.Serializer):
@@ -336,6 +478,8 @@ class CustomAIModelEditRequestSerializer(serializers.Serializer):
     output_token_cost = serializers.FloatField(required=False, allow_null=True)
     config_json = serializers.JSONField(required=False, default=dict)
     key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    match_pattern = _match_pattern_field()
+    match_priority = _match_priority_field()
 
 
 class CustomAIModelCreateResponseDataSerializer(serializers.Serializer):
@@ -363,6 +507,8 @@ class CustomAIModelEditResultSerializer(serializers.Serializer):
     model_provider = serializers.CharField()
     key = serializers.JSONField(required=False)
     config_json = serializers.JSONField(required=False)
+    match_pattern = serializers.CharField(allow_blank=True)
+    match_priority = serializers.IntegerField()
 
 
 class CustomAIModelEditResponseSerializer(serializers.Serializer):
@@ -809,6 +955,14 @@ class LegacyKnowledgeBaseMutationRequestSerializer(serializers.Serializer):
         required=False,
         default=list,
     )
+    # Alternative source to `file` uploads: build the KB from an existing
+    # dataset's rows instead, indexing only the chosen columns.
+    dataset_id = serializers.UUIDField(required=False)
+    column_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
 
 
 class LegacyKnowledgeBaseFilesRequestSerializer(serializers.Serializer):
@@ -1190,6 +1344,7 @@ class EvalStructureQuerySerializer(StrictInputSerializer):
     eval_type = serializers.ChoiceField(
         choices=["preset", "user", "previously_configured"]
     )
+    experiment_id = serializers.UUIDField(required=False)
 
 
 PERFORMANCE_FILTER_TYPES = ("property", "performanceMetric", "performanceTag")
@@ -1367,7 +1522,7 @@ class ExtractEntitiesRequestSerializer(
 ):
     column_id = serializers.UUIDField()
     instruction = serializers.CharField()
-    language_model_id = serializers.CharField(required=False, default="gpt-4")
+    language_model_id = serializers.CharField(required=False, default="gpt-4o")
     concurrency = serializers.IntegerField(required=False, default=5)
     new_column_name = serializers.CharField(required=False, allow_blank=True)
 
@@ -1406,14 +1561,27 @@ APPROVED_HUGGINGFACE_EMBEDDING_MODELS = frozenset(
 )
 
 
+RERUN_OPERATION_SCOPES = ("all", "failed", "failed_only")
+
+
 class RerunOperationRequestSerializer(serializers.Serializer):
     operation_type = serializers.CharField()
     config = serializers.JSONField(required=False)
+    scope = serializers.ChoiceField(
+        choices=RERUN_OPERATION_SCOPES,
+        required=False,
+        default="all",
+    )
+    # Run only these rows. No default: a request without the field means the whole
+    # column, and an empty selection must stay distinguishable from that.
+    row_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
 
 
 class OperationConfigResultSerializer(serializers.Serializer):
     column_id = serializers.UUIDField()
     metadata = serializers.JSONField()
+    # Why the column can't be run again on this deployment; absent when it can.
+    rerun_refusal = serializers.CharField(required=False)
 
 
 class OperationConfigResponseSerializer(serializers.Serializer):
@@ -1425,6 +1593,8 @@ class RerunOperationResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     column_id = serializers.UUIDField()
     status = serializers.CharField()
+    # How many rows this run covers; absent when it is the whole column.
+    rows = serializers.IntegerField(required=False)
 
 
 class RerunOperationResponseSerializer(serializers.Serializer):
@@ -1515,6 +1685,9 @@ class DatasetColumnDetailItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
     data_type = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    source = serializers.CharField(required=False, allow_blank=True, allow_null=True)  # type: ignore[assignment]  # shadows Field.source
+    # What the column is marked as (DATASET_COLUMN_ROLES); left out without one.
+    role = serializers.CharField(required=False)
 
 
 class DatasetColumnDetailResultSerializer(serializers.Serializer):
@@ -1539,6 +1712,16 @@ class DatasetEvalStatsItemSerializer(serializers.Serializer):
     output_type = serializers.CharField()
     result = DatasetEvalStatsMetricSerializer(many=True)
     total_pass_rate = serializers.FloatField(required=False, allow_null=True)
+    total_fail_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_rate = serializers.FloatField(required=False, allow_null=True)
+    total_unknown_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_count = serializers.IntegerField(required=False, allow_null=True)
+    total_unknown_count = serializers.IntegerField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "error", "unknown"),
+        required=False,
+        allow_null=True,
+    )
     total_avg = serializers.JSONField(required=False, allow_null=True)
     total_choices_avg = serializers.JSONField(required=False, allow_null=True)
     is_numeric_eval = serializers.BooleanField(required=False)
@@ -1728,6 +1911,8 @@ class DatasetSortParamField(SortParamField):
             raise serializers.ValidationError(
                 f"Unknown sort item keys: {', '.join(extra)}"
             )
+        if not isinstance(value["column_id"], str):
+            raise serializers.ValidationError("column_id must be a string.")
         sort_type = value.get("type", "ascending")
         if sort_type not in ("ascending", "descending"):
             raise serializers.ValidationError(
@@ -1746,8 +1931,67 @@ class DatasetSortListQueryParamField(serializers.CharField):
         return DatasetSortListField().run_validation(sort_params)
 
 
+# Rows one table link can name; other filter lists stop at the shared limit.
+DATASET_ROW_IDS_FILTER_MAX = 500
+
+
+class _GridFilterListMixin:
+    """The shared filter list, plus ``system:row_ids`` with its own limit.
+
+    The table, the row view and a delete of "all rows shown" read the same list,
+    so a link that opens the table also opens its rows.
+    """
+
+    def to_internal_value(self, data):
+        named: list[object] = []
+        rest: list[object] = []
+        for item in parse_filter_list_payload(data):
+            is_row_ids = (
+                isinstance(item, dict) and item.get("column_id") == "system:row_ids"
+            )
+            (named if is_row_ids else rest).append(item)
+        # The filter list field this is mixed into has the method.
+        return super().to_internal_value(rest) + [self._row_ids(item) for item in named]  # type: ignore[misc]
+
+    def _row_ids(self, item):
+        config = item.get("filter_config")
+        values = config.get("filter_value") if isinstance(config, dict) else None
+        if (
+            set(item) != {"column_id", "filter_config"}
+            or not isinstance(values, list)
+            or set(config) != {"filter_type", "filter_op", "filter_value"}
+            or config["filter_type"] != "categorical"
+            or config["filter_op"] != "in"
+            or not values
+        ):
+            raise serializers.ValidationError("Invalid row-ID filter.")
+        if len(values) > DATASET_ROW_IDS_FILTER_MAX:
+            raise serializers.ValidationError(
+                f"A row link can name at most {DATASET_ROW_IDS_FILTER_MAX} rows."
+            )
+        ids = serializers.ListField(child=serializers.UUIDField())
+        return {
+            "column_id": "system:row_ids",
+            "filter_config": {
+                **config,
+                "filter_value": [str(value) for value in ids.run_validation(values)],
+            },
+        }
+
+
+class DatasetGridFilterListQueryParamField(
+    _GridFilterListMixin, FilterListQueryParamField
+):
+    pass
+
+
+class DatasetGridFilterListField(_GridFilterListMixin, StandardFilterListField):
+    pass
+
+
 class DatasetTableQuerySerializer(StrictInputSerializer):
-    filters = filter_list_query_param_field(required=False, default=list)
+    # A CharField to the stubs, but its value is a list.
+    filters = DatasetGridFilterListQueryParamField(required=False, default=list)  # type: ignore[arg-type]
     sort = DatasetSortListQueryParamField(required=False, default=list)
     search = json_object_query_param_field(required=False, default=dict)
     page_size = serializers.IntegerField(
@@ -1811,6 +2055,20 @@ class ExperimentDatasetTableQuerySerializer(StrictInputSerializer):
         default=0,
         min_value=0,
     )
+    # Published SDKs expose the conventional one-based ``page`` argument.
+    # Keep accepting it at the API boundary while the internal grid contract
+    # remains zero-based ``current_page_index``.
+    page = serializers.IntegerField(required=False, min_value=1, write_only=True)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # ``current_page_index`` has a default, so inspect the raw request to
+        # distinguish an omitted value from an explicit one.  Explicit modern
+        # callers always win when both aliases are supplied.
+        if "page" in attrs and "current_page_index" not in self.initial_data:
+            attrs["current_page_index"] = max(0, int(attrs["page"]) - 1)
+        attrs.pop("page", None)
+        return attrs
 
 
 class ExperimentTableRowsQuerySerializer(ExperimentDatasetTableQuerySerializer):
@@ -1982,6 +2240,12 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     check_internet = serializers.BooleanField()
     error_localizer_enabled = serializers.BooleanField()
     template_format = serializers.CharField()
+    model_params = serializers.JSONField(required=False, allow_null=True)
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
     aggregation_enabled = serializers.BooleanField()
     aggregation_function = serializers.CharField()
     composite_child_axis = serializers.CharField(required=False, allow_blank=True)
@@ -2605,7 +2869,9 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         default="pass_fail",
     )
     pass_threshold = serializers.FloatField(required=False, min_value=0, max_value=1)
-    choice_scores = serializers.JSONField(required=False, allow_null=True)
+    choice_scores = serializers.JSONField(
+        required=False, allow_null=True, validators=[_validate_choice_scores_object]
+    )
     description = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, trim_whitespace=False
     )
@@ -2656,6 +2922,74 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         required=False,
         default="mustache",
     )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        attrs = super().validate(attrs)
+        # A decision model has its own label rules and typed error codes
+        # (validate_jev_template_save); one label is valid for most of them.
+        if not is_decision_model(attrs.get("model")):
+            # The create view drops a lone Scoring label, so check what it saves.
+            error = choice_label_error(
+                savable_choice_scores(
+                    attrs.get("output_type"), attrs.get("choice_scores")
+                )
+            )
+            if error:
+                raise serializers.ValidationError({"choice_scores": [error]})
+        return attrs
+
+
+class EvaluatorDocumentConfigSerializer(serializers.Serializer):
+    """Allowlisted config of an evaluator document; llm or code fields only."""
+
+    instructions = serializers.CharField(required=False, allow_blank=True)
+    messages = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_null=True
+    )
+    model = serializers.CharField(required=False)
+    output_type = serializers.ChoiceField(
+        choices=["pass_fail", "percentage", "deterministic"], required=False
+    )
+    pass_threshold = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=1
+    )
+    choice_scores = serializers.DictField(
+        child=serializers.FloatField(), required=False, allow_null=True
+    )
+    multi_choice = serializers.BooleanField(required=False)
+    template_format = serializers.ChoiceField(
+        choices=["mustache", "jinja"], required=False
+    )
+    check_internet = serializers.BooleanField(required=False)
+    code = serializers.CharField(required=False, allow_blank=True)
+    code_language = serializers.ChoiceField(
+        choices=["python", "javascript"], required=False
+    )
+
+
+class EvaluatorDocumentSerializer(serializers.Serializer):
+    """A portable evaluator: format futureagi-evaluator/1. Unknown fields are 400."""
+
+    format = serializers.ChoiceField(choices=["futureagi-evaluator/1"])
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, allow_null=True)
+    kind = serializers.ChoiceField(choices=["llm", "code"])
+    config = EvaluatorDocumentConfigSerializer()
+
+
+class EvaluatorExportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = EvaluatorDocumentSerializer()
 
 
 class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
@@ -2685,7 +3019,9 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
         min_value=0,
         max_value=1,
     )
-    choice_scores = serializers.JSONField(required=False, allow_null=True)
+    choice_scores = serializers.JSONField(
+        required=False, allow_null=True, validators=[_validate_choice_scores_object]
+    )
     multi_choice = serializers.BooleanField(required=False, allow_null=True)
     description = serializers.CharField(
         required=False,
@@ -2741,6 +3077,16 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
 
 
 class EvalTemplateVersionCreateRequestSerializer(serializers.Serializer):
@@ -2753,6 +3099,7 @@ class EvalTemplateVersionCreateRequestSerializer(serializers.Serializer):
     )
     model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     config_snapshot = serializers.JSONField(required=False, allow_null=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionItemSerializer(serializers.Serializer):
@@ -2765,6 +3112,7 @@ class EvalTemplateVersionItemSerializer(serializers.Serializer):
     config_snapshot = serializers.JSONField(required=False)
     created_by_name = serializers.CharField(required=False, allow_blank=True)
     created_at = serializers.CharField(required=False, allow_blank=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionListResponseResultSerializer(serializers.Serializer):
@@ -2782,6 +3130,7 @@ class EvalTemplateVersionResponseResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField()
     is_default = serializers.BooleanField()
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionResponseSerializer(serializers.Serializer):
@@ -3254,6 +3603,12 @@ class LegacyEvalTemplatesRequestSerializer(serializers.Serializer):
 
 class HuggingFaceDatasetConfigRequestSerializer(serializers.Serializer):
     dataset_path = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceDatasetListRequestSerializer(serializers.Serializer):
@@ -3272,6 +3627,12 @@ class HuggingFaceDatasetCreateRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField(required=False, allow_blank=True)
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
@@ -3279,6 +3640,12 @@ class HuggingFaceAddRowsRequestSerializer(serializers.Serializer):
     huggingface_dataset_name = serializers.CharField()
     huggingface_dataset_config = serializers.CharField()
     huggingface_dataset_split = serializers.CharField()
+    revision = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=200,
+        help_text="Hub branch, tag or commit to read; send the resolved commit.",
+    )
 
 
 class CompareDatasetStatsRequestSerializer(serializers.Serializer):
@@ -3352,6 +3719,92 @@ class DatasetRowSelectionRequestSerializer(serializers.Serializer):
     selected_all_rows = serializers.BooleanField(required=False, default=False)
 
 
+class DatasetShownRowsSerializer(StrictInputSerializer):
+    """The rows the dataset table shows, by what narrows them."""
+
+    filters = DatasetGridFilterListField(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
+    # The table leaves out rows that have no value to sort by.
+    sort = DatasetSortListField(required=False, default=list)
+    exclude_row_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+
+
+class DeleteRowsRequestSerializer(serializers.Serializer):
+    row_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_null=True,
+        default=list,
+        help_text=(
+            "The rows to delete; with selected_all_rows, the rows to keep instead."
+        ),
+    )
+    selected_all_rows = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=False,
+        help_text=(
+            "Delete every row of the dataset but row_ids, whatever the table is "
+            "filtered to. For a filtered table send selection."
+        ),
+    )
+    selection = DatasetShownRowsSerializer(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Delete the rows the table shows under these filters, this search and "
+            "this sort, minus exclude_row_ids. Not together with row_ids or "
+            "selected_all_rows."
+        ),
+    )
+    confirmed_count = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        default=None,
+        min_value=0,
+        help_text=(
+            "The number of rows the person confirmed. A delete of clearly more or "
+            "fewer rows answers 409 and deletes nothing. Required with selection."
+        ),
+    )
+
+    def validate(self, attrs):
+        selection = attrs.get("selection")
+        selected_all_rows = bool(attrs.get("selected_all_rows"))
+        confirmed_count = attrs.get("confirmed_count")
+
+        if selection is not None and (attrs.get("row_ids") or selected_all_rows):
+            raise serializers.ValidationError(
+                {"selection": "Send selection, or row_ids, not both."}
+            )
+
+        if selection is not None or selected_all_rows:
+            if confirmed_count is None:
+                raise serializers.ValidationError(
+                    {"confirmed_count": "Send the number of rows that was confirmed."}
+                )
+            raw = self.initial_data
+            if isinstance(raw, dict) and not hasattr(raw, "getlist"):
+                raw_count = raw.get("confirmed_count")
+                if isinstance(raw_count, bool) or not isinstance(raw_count, int):
+                    raise serializers.ValidationError(
+                        {"confirmed_count": "A valid integer is required."}
+                    )
+
+        return attrs
+
+
+class DeleteRowsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = serializers.CharField()
+    deleted_rows = serializers.IntegerField(min_value=0)
+
+
 class DuplicateRowsRequestSerializer(DatasetRowSelectionRequestSerializer):
     num_copies = serializers.IntegerField(required=False, min_value=1, default=1)
 
@@ -3371,7 +3824,9 @@ class AddAsNewDatasetRequestSerializer(serializers.Serializer):
 
 
 class AddRowsFromFileRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
+    # Let the view turn a zero-byte upload into a clean domain error instead
+    # of exposing DRF's internal ``file:`` field prefix.
+    file = serializers.FileField(allow_empty_file=True)
     dataset_id = serializers.UUIDField()
     model_type = serializers.CharField(required=False, allow_blank=True)
 
@@ -3384,7 +3839,7 @@ class CreateDatasetFromLocalFileRequestSerializer(serializers.Serializer):
     file = serializers.FileField()
     new_dataset_name = serializers.CharField(required=False, allow_blank=True)
     model_type = serializers.CharField(required=False, allow_blank=True)
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class CreateDatasetFromExperimentRequestSerializer(serializers.Serializer):
@@ -3409,18 +3864,46 @@ class CreateEmptyDatasetRequestSerializer(serializers.Serializer):
         return canonical
 
 
-class ManualDatasetCreateRequestSerializer(serializers.Serializer):
-    dataset_name = serializers.CharField()
-    number_of_rows = serializers.IntegerField(required=False, min_value=1, default=1)
-    number_of_columns = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        default=1,
+class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer):
+    pass
+
+
+class DatasetAddColumnRequestSerializer(serializers.Serializer):
+    """One column in a dataset-column mutation.
+
+    ``JSONField`` used to accept an empty object here.  The view then indexed
+    the missing ``data_type`` key inside its broad exception handler, turning a
+    client validation error into a 500 response.  Keep the wire format the
+    same, but validate the required fields before the view is called.
+    """
+
+    name = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
+    data_type = serializers.CharField(
+        required=True, allow_blank=False, trim_whitespace=True
     )
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
     new_columns_data = serializers.ListField(child=serializers.JSONField())
+
+    def validate_new_columns_data(self, value: list[Any]) -> list[Any]:
+        if not value:
+            raise serializers.ValidationError("This list may not be empty.")
+        validated: list[Any] = []
+        errors: dict[str, Any] = {}
+        for index, item in enumerate(value):
+            if not isinstance(item, dict):
+                errors[str(index)] = ["Expected a JSON object."]
+                continue
+            item_serializer = DatasetAddColumnRequestSerializer(data=item)
+            if not item_serializer.is_valid():
+                errors[str(index)] = item_serializer.errors
+                continue
+            validated.append(item_serializer.validated_data)
+        if errors:
+            raise serializers.ValidationError(errors)
+        return validated
 
 
 class DatasetAddEmptyColumnsRequestSerializer(serializers.Serializer):
@@ -3432,10 +3915,21 @@ class DatasetCellDataRequestSerializer(serializers.Serializer):
     column_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+# The role a user column plays in a dataset (stored per column in
+# Dataset.column_config[<column id>]["role"]); "none" or null clears it.
+DATASET_COLUMN_ROLES = ("input", "expected", "metadata", "id")
+
+
 class DatasetStaticColumnRequestSerializer(serializers.Serializer):
     new_column_name = serializers.CharField()
     column_type = serializers.CharField()
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    role = serializers.ChoiceField(
+        choices=(*DATASET_COLUMN_ROLES, "none"),
+        required=False,
+        allow_null=True,
+        help_text='The role the column plays; "none" or null leaves it unmarked.',
+    )
 
 
 class DatasetMultipleStaticColumnsRequestSerializer(serializers.Serializer):
@@ -3491,6 +3985,7 @@ class DatasetAddRowsRequestSerializer(StrictInputSerializer):
 class DatasetAddRowsFromExistingRequestSerializer(serializers.Serializer):
     source_dataset_id = serializers.UUIDField()
     column_mapping = serializers.DictField(child=serializers.UUIDField())
+    num_rows = serializers.IntegerField(required=False, min_value=1)
 
 
 class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
@@ -3499,6 +3994,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
@@ -3506,6 +4010,25 @@ class DatasetBehaviorRequestSerializer(serializers.Serializer):
     )
     column_config = serializers.JSONField(required=False, default=dict)
     dataset_config = serializers.JSONField(required=False, default=dict)
+    metadata = serializers.JSONField(
+        required=False,
+        help_text=(
+            "Metadata keys to set: text, a number or true/false. A key sent as "
+            "null is removed; keys not sent stay as they are."
+        ),
+    )
+    attach_agent_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=200,
+        help_text="Agents of this workspace to attach. Others stay attached.",
+    )
+    detach_agent_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=200,
+        help_text="Agents of this workspace to detach.",
+    )
 
 
 class DatasetCellValueField(serializers.Field):
@@ -3535,7 +4058,8 @@ class DatasetUpdateColumnTypeRequestSerializer(serializers.Serializer):
 
 
 class DatasetRowDataRequestSerializer(StrictInputSerializer):
-    filters = filter_list_field(required=False, default=list)
+    filters = DatasetGridFilterListField(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
     # Row navigation can express one stable scalar key plus the row UUID
     # tie-breaker. Multiple independent cell sorts do not have a bounded
     # continuation predicate and were never applied consistently here.
@@ -3561,6 +4085,11 @@ class UserEvalMutationRequestSerializer(serializers.Serializer):
     run = serializers.BooleanField(required=False, default=False)
     save_as_template = serializers.BooleanField(required=False, default=False)
     experiment_id = serializers.UUIDField(required=False)
+    # Explicit dataset-eval version selection (UUID or the ``latest`` alias).
+    # Resolution is performed after the template is scoped to the caller.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
     composite_weight_overrides = serializers.JSONField(
         required=False,
         allow_null=True,
@@ -3588,7 +4117,11 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
         allow_null=True,
         default=None,
     )
-    pinned_version_id = serializers.UUIDField(required=False, allow_null=True)
+    # UUID string or the ``latest`` selector; the view validates ownership and
+    # template membership before mutating the binding.
+    pinned_version_id = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class StartEvalsProcessRequestSerializer(serializers.Serializer):
@@ -3618,7 +4151,7 @@ class PreviewRunEvalRequestSerializer(serializers.Serializer):
     model = serializers.CharField(required=False, allow_blank=True)
     sdk_uuid = serializers.CharField(required=False, allow_blank=True)
     # Accepted for compatibility; the view records its own usage source.
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     protect_flash = serializers.BooleanField(required=False, default=False)
 
 

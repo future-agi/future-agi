@@ -2,10 +2,13 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -15,6 +18,10 @@ const maxStreamCaptureBytes = 2 << 20
 const maxStreamCaptureChoices = 128
 const maxStreamCaptureTools = 128
 
+// maxHeldStreamTools bounds the calls of a held stream, over all its choices: an answer
+// with many of them can still be read.
+const maxHeldStreamTools = 32 << 10
+
 // streamCapture reconstructs the response for post-plugins and full-body logs.
 // It is enabled only for an answer reader or a sink that records bodies.
 // The client still receives the original deltas, never this reconstruction.
@@ -22,35 +29,97 @@ type streamCapture struct {
 	choices   []*capturedChoice
 	size      int
 	truncated bool
+	// beyondText says the stream sent something other than content: a tool
+	// call in either form, a refusal or audio, kept here or dropped.
+	beyondText bool
 	// holdAll uses the held stream's larger, still finite byte budget.
 	limit int
+	texts *heldMemory // counts the content of all choices
+	calls int         // over all choices
+	// mu is for the end of the request: after a panic in the handler the goroutine that
+	// reads the stream can still observe (teeStreamUsage).
+	mu sync.Mutex
+	// closesCalls gives the arguments of a call that was cut off as JSON (closedJSON).
+	closesCalls bool
 }
 
 type capturedChoice struct {
-	index        int
-	content      strings.Builder
-	finishReason string
-	tools        []*capturedTool
-	refusal      strings.Builder
-	hasRefusal   bool
-	audio        *models.MessageAudio
-	audioData    strings.Builder
-	transcript   strings.Builder
+	index              int
+	content            heldBuffer // in applyTo it goes to the response
+	finishReason       string
+	nativeFinishReason string
+	tools              []*capturedTool
+	toolAt             map[int]*capturedTool // by their index
+	function           *capturedTool         // the legacy function_call: one, with no id or type
+	refusal            strings.Builder
+	hasRefusal         bool
+	audio              *models.MessageAudio
+	audioData          strings.Builder
+	transcript         strings.Builder
+
+	// pieces are the parts of content by the message that each came in, for a stream
+	// that names its messages (responsesEvents.inMessage).
+	pieces []messagePiece
+}
+
+// messagePiece is a part of a choice's content that is all of one message: from the end
+// of the last piece up to its own.
+type messagePiece struct {
+	message responsesItemKey
+	end     int
 }
 
 type capturedTool struct {
 	index     int
 	id        string
 	kind      string
+	custom    bool // its parts are those of a custom tool's call
 	name      strings.Builder
 	arguments strings.Builder
+	// firstPart is the length of the name's first part. split says that a
+	// different part followed it. lateName is the length of the arguments when
+	// the last part of a split name came: 0 when the name was there before them.
+	firstPart int
+	split     bool
+	lateName  int
+}
+
+// callName is the call's name. Without an id, the same part again is the name
+// sent again.
+func (t *capturedTool) callName() string {
+	name := t.name.String()
+	if t.id == "" && !t.split {
+		return name[:t.firstPart]
+	}
+	return name
+}
+
+// hasKnownType says whether the call is of the type that its parts have the form
+// of: a function's, or a custom tool's. A call without a type is of that one.
+func (t *capturedTool) hasKnownType() bool {
+	form := "function"
+	if t.custom {
+		form = models.ToolTypeCustom
+	}
+	return t.kind == "" || t.kind == form
+}
+
+// nameIsLate says whether a further part of the name came after the arguments
+// were whole. Such a part names a second call, which the stream does not tell
+// apart: no arguments follow it, or those of both are not one JSON value.
+func (t *capturedTool) nameIsLate() bool {
+	if t.lateName == 0 {
+		return false
+	}
+	arguments := t.arguments.String()
+	return strings.TrimSpace(arguments[t.lateName:]) == "" || !json.Valid([]byte(arguments))
 }
 
 func newStreamCapture(enabled bool) *streamCapture {
 	if !enabled {
 		return nil
 	}
-	return &streamCapture{}
+	return &streamCapture{texts: new(heldMemory)}
 }
 
 // observe is safe on nil so disabled capture costs no assembly.
@@ -58,12 +127,19 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, choice := range chunk.Choices {
 		d := choice.Delta
 		hasContent := d.Content != nil && *d.Content != ""
 		hasFinish := choice.FinishReason != nil && *choice.FinishReason != ""
-		if !hasContent && !hasFinish && len(d.ToolCalls) == 0 && d.Refusal == nil && d.Audio == nil {
+		hasNativeFinish := choice.NativeFinishReason != nil && *choice.NativeFinishReason != ""
+		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.FunctionCall == nil && d.Refusal == nil && d.Audio == nil {
 			continue
+		}
+		hasFunction := d.FunctionCall != nil && *d.FunctionCall != (models.FunctionCallDelta{})
+		if len(d.ToolCalls) > 0 || hasFunction || (d.Refusal != nil && *d.Refusal != "") || d.Audio != nil {
+			c.beyondText = true
 		}
 		cc := c.choice(choice.Index)
 		if cc == nil {
@@ -71,10 +147,19 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 			continue
 		}
 		if hasContent {
-			c.append(&cc.content, *d.Content)
+			if c.fits(*d.Content) {
+				hold(&cc.content, *d.Content)
+			}
 		}
 		for _, delta := range d.ToolCalls {
 			c.observeTool(cc, delta)
+		}
+		if f := d.FunctionCall; hasFunction {
+			if cc.function == nil {
+				cc.function = &capturedTool{}
+			}
+			c.appendName(cc.function, f.Name, f.Arguments != "")
+			c.append(&cc.function.arguments, f.Arguments)
 		}
 		if d.Refusal != nil {
 			cc.hasRefusal = true
@@ -95,19 +180,43 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		if hasFinish {
 			cc.finishReason = *choice.FinishReason
 		}
+		if hasNativeFinish {
+			cc.nativeFinishReason = *choice.NativeFinishReason
+		}
 	}
 }
 
 func (c *streamCapture) append(dst *strings.Builder, fragment string) {
-	if fragment == "" || c.truncated {
-		return
+	if c.fits(fragment) {
+		dst.WriteString(fragment)
 	}
-	if len(fragment) > c.maxBytes()-c.size {
+}
+
+// fits counts fragment, or says that the capture has no room for it.
+func (c *streamCapture) fits(fragment string) bool {
+	if c.truncated || len(fragment) > c.maxBytes()-c.size {
 		c.truncated = true
+		return false
+	}
+	c.size += len(fragment)
+	return true
+}
+
+// appendName adds a part of a call's name. Some providers send the whole name
+// in each chunk of the call. So the name so far, sent again once the arguments
+// have begun or beside arguments or the id it has (beside), is no further part.
+func (c *streamCapture) appendName(tool *capturedTool, part string, beside bool) {
+	begun, name := tool.arguments.Len() > 0, tool.name.String()
+	if part == "" || part == name && (beside || begun) {
 		return
 	}
-	dst.WriteString(fragment)
-	c.size += len(fragment)
+	if name != "" && (tool.split || part != name[:tool.firstPart]) {
+		tool.split, tool.lateName = true, tool.arguments.Len()
+	}
+	c.append(&tool.name, part)
+	if name == "" {
+		tool.firstPart = tool.name.Len()
+	}
 }
 
 // IDs and types are identities, not text fragments. Repeated identities are
@@ -128,25 +237,30 @@ func (c *streamCapture) observeTool(cc *capturedChoice, d models.ToolCallDelta) 
 	if c.truncated {
 		return
 	}
-	var tool *capturedTool
-	for _, candidate := range cc.tools {
-		if candidate.index == d.Index {
-			tool = candidate
-			break
-		}
-	}
+	tool := cc.toolAt[d.Index]
 	if tool == nil {
-		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools {
+		if d.Index < 0 || len(cc.tools) >= maxStreamCaptureTools && (c.limit == 0 || c.calls >= maxHeldStreamTools) {
 			c.truncated = true
 			return
 		}
+		c.calls++
 		tool = &capturedTool{index: d.Index}
 		cc.tools = append(cc.tools, tool)
+		if cc.toolAt == nil {
+			cc.toolAt = map[int]*capturedTool{}
+		}
+		cc.toolAt[d.Index] = tool
 	}
+	sameID := d.ID != "" && d.ID == tool.id
 	c.identity(&tool.id, d.ID)
 	c.identity(&tool.kind, d.Type)
 	if d.Function != nil {
-		c.append(&tool.name, d.Function.Name)
+		if tool.name.Len()+tool.arguments.Len() > 0 && tool.custom != d.Custom {
+			c.truncated = true // parts of two forms are not one call
+			return
+		}
+		tool.custom = d.Custom
+		c.appendName(tool, d.Function.Name, sameID || d.Function.Arguments != "")
 		c.append(&tool.arguments, d.Function.Arguments)
 	}
 }
@@ -160,7 +274,7 @@ func (c *streamCapture) choice(index int) *capturedChoice {
 	if index < 0 || len(c.choices) >= maxStreamCaptureChoices {
 		return nil
 	}
-	cc := &capturedChoice{index: index}
+	cc := &capturedChoice{index: index, content: heldBuffer{all: c.texts}}
 	c.choices = append(c.choices, cc)
 	return cc
 }
@@ -172,14 +286,36 @@ func (c *streamCapture) maxBytes() int {
 	return maxStreamCaptureBytes
 }
 
-func (c *streamCapture) holdAll() {
-	if c != nil {
-		c.limit = maxHeldStreamBytes
+// maxTools is how many calls the capture takes of an answer with one choice.
+func (c *streamCapture) maxTools() int {
+	if c.limit > 0 {
+		return maxHeldStreamTools
+	}
+	return maxStreamCaptureTools
+}
+
+// Its text counts in all like the rest of the stream, until rc is released at the latest.
+func (c *streamCapture) holdAll(rc *models.RequestContext, all *heldMemory) {
+	if c == nil {
+		return
+	}
+	c.limit, c.texts = maxHeldStreamBytes, all
+	rc.AddFinalizer(c.drop)
+}
+
+// drop lets go of the content, and nothing is kept after it. It can run again.
+func (c *streamCapture) drop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.truncated = true
+	for _, cc := range c.choices {
+		cc.content.drop()
 	}
 }
 
 // complete reports whether the existing text-only checks can read the whole
-// held answer. This differs from a faithful log capture of non-text output.
+// held answer. This differs from a faithful log capture of non-text output. applyTo comes
+// first: it finds out whether a part of the content is lost.
 func (c *streamCapture) complete() bool {
 	if c == nil {
 		return true
@@ -201,20 +337,49 @@ func (c *streamCapture) complete() bool {
 	return true
 }
 
+// toolsComplete says whether the checks can read each call: its name and its
+// whole arguments. They do not read its id, and a call without a type is a
+// function call. But only an id tells two calls with the same index apart. So
+// without one the name must come in one part. In every call no further part may
+// come after the whole arguments (nameIsLate). A function_call never has an id,
+// and its name may come in parts: a message holds only one.
 func (cc *capturedChoice) toolsComplete() bool {
-	if len(cc.tools) == 0 {
+	if !cc.hasCalls() {
 		return true
 	}
-	if cc.finishReason == "" || cc.finishReason == "length" || cc.finishReason == "content_filter" {
+	if cc.finishReason == "" || cc.finishReason == "content_filter" || cc.finishReason == "length" && !cc.callsAreWhole() {
 		return false
 	}
 	for _, tool := range cc.tools {
-		if tool.id == "" || tool.kind != "function" || tool.name.Len() == 0 {
+		if !tool.hasKnownType() || tool.name.Len() == 0 {
+			return false
+		}
+		if (tool.id == "" && tool.split) || tool.nameIsLate() {
 			return false
 		}
 	}
-	return true
+	return cc.function == nil || (cc.function.name.Len() > 0 && !cc.function.nameIsLate())
 }
+
+// callsAreWhole says whether the token limit, which cut the answer, cut no call:
+// the arguments of each are a whole JSON object. Gemini sends a call only whole. The
+// free text of a custom tool does not say whether it is whole.
+func (cc *capturedChoice) callsAreWhole() bool {
+	calls := cc.tools
+	if cc.function != nil {
+		calls = append(slices.Clip(calls), cc.function)
+	}
+	return !slices.ContainsFunc(calls, func(call *capturedTool) bool {
+		arguments := strings.TrimSpace(call.arguments.String())
+		return call.custom || !strings.HasPrefix(arguments, "{") || !json.Valid([]byte(arguments))
+	})
+}
+
+func (cc *capturedChoice) hasCalls() bool { return len(cc.tools) > 0 || cc.function != nil }
+
+// hasMoreThanText says whether the stream sent something the streaming checker
+// does not read: it reads the content only.
+func (c *streamCapture) hasMoreThanText() bool { return c != nil && c.beyondText }
 
 func (c *streamCapture) hasText() bool {
 	if c != nil {
@@ -225,6 +390,15 @@ func (c *streamCapture) hasText() bool {
 		}
 	}
 	return false
+}
+
+// giveTo is applyTo in a turn of the answer. ctx is that of the checks (checksContext).
+func (c *streamCapture) giveTo(ctx context.Context, resp *models.ChatCompletionResponse) {
+	if c == nil {
+		return
+	}
+	defer answer.CheckTurn(ctx, c.size)()
+	c.applyTo(resp)
 }
 
 // applyTo runs before post-plugins. Partial captures carry an explicit marker
@@ -243,12 +417,18 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		if cc.finishReason == "" || !cc.toolsComplete() {
 			incomplete = true
 		}
-		if cc.content.Len() == 0 && cc.finishReason == "" && len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil {
+		if cc.content.Len() == 0 && cc.finishReason == "" && !cc.hasCalls() && !cc.hasRefusal && cc.audio == nil {
 			continue
 		}
 		msg := models.Message{Role: "assistant"}
-		if cc.content.Len() > 0 || (len(cc.tools) == 0 && !cc.hasRefusal && cc.audio == nil) {
-			msg.Content, _ = json.Marshal(cc.content.String())
+		cutter := newMessageCutter(cc.pieces)
+		content, err := takeText(&cc.content, cutter)
+		messages := cutter.messages()
+		if err != nil {
+			c.truncated, incomplete, messages = true, true, nil
+		}
+		if cc.content.Len() > 0 || (!cc.hasCalls() && !cc.hasRefusal && cc.audio == nil) {
+			msg.Content = content
 		}
 		if cc.hasRefusal {
 			refusal := cc.refusal.String()
@@ -263,9 +443,24 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		tools := slices.Clone(cc.tools)
 		slices.SortFunc(tools, func(a, b *capturedTool) int { return cmp.Compare(a.index, b.index) })
 		for _, tool := range tools {
-			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.name.String(), Arguments: tool.arguments.String()}})
+			kind, arguments := tool.kind, tool.arguments.String()
+			if tool.custom {
+				kind = models.ToolTypeCustom
+			} else if c.closesCalls {
+				arguments = closedJSON(arguments)
+			}
+			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: kind, Function: models.FunctionCall{Name: tool.callName(), Arguments: arguments}})
 		}
-		choices = append(choices, models.Choice{Index: cc.index, Message: msg, FinishReason: cc.finishReason})
+		if f := cc.function; f != nil {
+			msg.FunctionCall = &models.FunctionCall{Name: f.callName(), Arguments: f.arguments.String()}
+		}
+		choices = append(choices, models.Choice{
+			Index:              cc.index,
+			Message:            msg,
+			FinishReason:       cc.finishReason,
+			NativeFinishReason: cc.nativeFinishReason,
+			MessageTexts:       messages,
+		})
 	}
 	if len(choices) > 0 {
 		resp.Choices = choices

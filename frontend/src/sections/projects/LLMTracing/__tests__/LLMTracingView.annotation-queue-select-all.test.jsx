@@ -9,6 +9,7 @@ import {
   FILTER_FOR_NON_ANNOTATED,
 } from "../common";
 import LLMTracingView from "../LLMTracingView";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 
 const harness = vi.hoisted(() => {
   const createStore = (initialState) => {
@@ -52,6 +53,7 @@ const harness = vi.hoisted(() => {
       setOpenReplaySessionDrawer: vi.fn(),
     },
     testDetailState: { setTestDetailDrawerOpen: vi.fn() },
+    bookmarkedOnly: false,
     selectedGraph: "primary",
     selectedTab: "trace",
     traceStore: createStore({
@@ -133,7 +135,9 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
           ? harness.selectedTab
           : key === "selectedGraph"
             ? harness.selectedGraph
-            : defaultValue,
+            : key === "bookmarked"
+              ? harness.bookmarkedOnly
+              : defaultValue,
       ),
   };
 });
@@ -347,6 +351,8 @@ vi.mock("src/api/project/saved-views", () => ({
   useUpdateSavedView: () => ({ mutate: vi.fn() }),
   useUpdateWorkspaceSavedView: () => ({ mutate: vi.fn() }),
   useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetWorkspaceSavedViews: () => ({ data: undefined }),
+  useRefreshSavedViews: () => vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -365,7 +371,28 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentPath", () => ({ default: () => null }));
-vi.mock("../SelectAllBanner", () => ({ default: () => null }));
+vi.mock("../SelectAllBanner", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const MockSelectAllBanner = ({ visible, noun, onSelectAll }) =>
+    visible ? (
+      <button
+        type="button"
+        data-testid="select-all-banner"
+        onClick={onSelectAll}
+      >
+        {`Select all matching ${noun}s`}
+      </button>
+    ) : null;
+  MockSelectAllBanner.propTypes = {
+    visible: PropTypes.bool,
+    noun: PropTypes.string,
+    onSelectAll: PropTypes.func,
+  };
+  return { default: MockSelectAllBanner };
+});
+vi.mock("src/sections/topics/explore/TopicFilterBar", () => ({
+  default: () => null,
+}));
 vi.mock("../FilterChips", () => ({ default: () => null }));
 vi.mock("../TracingControls", () => ({ default: () => null }));
 vi.mock("../CustomColumnDialog", () => ({ default: () => null }));
@@ -436,8 +463,13 @@ async function applyMixedFilters(user) {
   });
 }
 
-async function applyMixedFiltersAndOpenQueue(user) {
+async function applyMixedFiltersAndOpenQueue(user, selectAllLabel) {
   await applyMixedFilters(user);
+  if (selectAllLabel) {
+    await user.click(
+      await screen.findByRole("button", { name: selectAllLabel }),
+    );
+  }
   await user.click(screen.getByRole("button", { name: /add selected rows/i }));
   await user.click(await screen.findByText("Manager Queue"));
 }
@@ -463,6 +495,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
   beforeEach(() => {
     window.localStorage?.clear();
     harness.addItems.mockReset();
+    harness.bookmarkedOnly = false;
     harness.selectedGraph = "primary";
     harness.selectedTab = "trace";
     harness.validatedFilters = {
@@ -485,6 +518,12 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       }),
     );
     await applyMixedFilters(user);
+    expect(harness.addDatasetProps?.selectAll).toBe(false);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching traces",
+      }),
+    );
 
     await waitFor(() => {
       expect(harness.addDatasetProps).toEqual(
@@ -504,6 +543,72 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
     });
   });
 
+  it("hands Add to dataset the Trace list's topic under select-all", async () => {
+    const topic = "want:0b8f6c1e-2d3a-4f5b-9c7d-1e2f3a4b5c6d";
+    const previousUrl = window.location.href;
+    window.history.pushState({}, "", `?topic=${encodeURIComponent(topic)}`);
+    try {
+      const user = userEvent.setup();
+      await renderView();
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Header select all traces",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Select all matching traces",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(harness.addDatasetProps).toEqual(
+          expect.objectContaining({
+            currentTab: "trace",
+            selectAll: true,
+            // The same param the Trace grid reads for its list request.
+            selectAllTopic: topicParamOf(window.location.search),
+          }),
+        );
+      });
+      expect(harness.addDatasetProps.selectAllTopic).toBe(topic);
+    } finally {
+      window.history.pushState({}, "", previousUrl);
+    }
+  });
+
+  it("hands Add to dataset no topic on the Spans tab", async () => {
+    const topic = "want:0b8f6c1e-2d3a-4f5b-9c7d-1e2f3a4b5c6d";
+    const previousUrl = window.location.href;
+    window.history.pushState({}, "", `?topic=${encodeURIComponent(topic)}`);
+    harness.selectedTab = "spans";
+    try {
+      const user = userEvent.setup();
+      await renderView();
+
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Header select all spans",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Select all matching spans",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(harness.addDatasetProps).toEqual(
+          expect.objectContaining({ currentTab: "spans", selectAll: true }),
+        );
+      });
+      expect(harness.addDatasetProps.selectAllTopic).toBeUndefined();
+    } finally {
+      window.history.pushState({}, "", previousUrl);
+    }
+  });
+
   it("hands Add to dataset the span grid's filters under select-all", async () => {
     harness.selectedTab = "spans";
     const user = userEvent.setup();
@@ -515,6 +620,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       }),
     );
     await applyMixedFilters(user);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching spans",
+      }),
+    );
 
     await waitFor(() => {
       expect(harness.addDatasetProps).toEqual(
@@ -564,7 +674,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         name: "Header select all traces",
       }),
     );
-    await applyMixedFiltersAndOpenQueue(user);
+    await applyMixedFiltersAndOpenQueue(user, "Select all matching traces");
 
     await waitFor(() => {
       expect(harness.addItems).toHaveBeenCalledWith(
@@ -601,7 +711,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         name: "Header select all spans",
       }),
     );
-    await applyMixedFiltersAndOpenQueue(user);
+    await applyMixedFiltersAndOpenQueue(user, "Select all matching spans");
 
     await waitFor(() => {
       expect(harness.addItems).toHaveBeenCalledWith(
@@ -680,6 +790,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         toggledNodes: [crossProjectRowId("project-b", "trace-excluded")],
       }),
     );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching traces",
+      }),
+    );
 
     await user.click(
       await screen.findByRole("button", { name: /add selected rows/i }),
@@ -699,5 +814,79 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         expect.objectContaining({ onSuccess: expect.any(Function) }),
       );
     });
+  });
+
+  it("adds only the explicit bookmarked trace ID (never filter mode) to annotation queue and dataset when Bookmarked is active", async () => {
+    // Reproduces 1 bookmarked trace shown out of 2 total traces in range:
+    // header select-all under Bookmarked yields explicit toggledNodes with selectAll: false.
+    harness.bookmarkedOnly = true;
+    harness.traceStore.set({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+      totalRowCount: 1,
+      totalRowCountLowerBound: 1,
+      totalRowCountIsLowerBound: false,
+    });
+
+    const user = userEvent.setup();
+    await renderView();
+
+    // Add to dataset must NOT use filter-mode selectAll when Bookmarked is active.
+    await waitFor(() => {
+      expect(harness.addDatasetProps?.selectAll).toBe(false);
+      expect(harness.addDatasetProps?.selectedTraces).toEqual([
+        "trace-bookmarked-1",
+      ]);
+    });
+
+    // Add to annotation queue must send explicit items, never selection.mode="filter",
+    // so non-bookmarked trace-unbookmarked-2 is never added.
+    await user.click(
+      await screen.findByRole("button", { name: /add selected rows/i }),
+    );
+    await user.click(await screen.findByText("Manager Queue"));
+
+    await waitFor(() => {
+      expect(harness.addItems).toHaveBeenCalledWith(
+        {
+          queueId: "manager-queue",
+          project_id: "project-1",
+          items: [{ source_type: "trace", source_id: "trace-bookmarked-1" }],
+        },
+        expect.objectContaining({ onSuccess: expect.any(Function) }),
+      );
+    });
+    const sentPayload = harness.addItems.mock.calls[0][0];
+    expect(sentPayload.selection).toBeUndefined();
+    expect(JSON.stringify(sentPayload)).not.toContain("trace-unbookmarked-2");
+  });
+
+  it("blocks filter-mode select-all for annotation queue and dataset if selectAll is forced while Bookmarked is active", async () => {
+    harness.bookmarkedOnly = true;
+    const user = userEvent.setup();
+    await renderView();
+
+    // Even if store state somehow flips to inverted selectAll: true while Bookmarked is on,
+    // filter-mode select-all must stay disabled for both Add to dataset and Add to queue.
+    act(() =>
+      harness.traceStore.set({
+        selectAll: true,
+        toggledNodes: [],
+        totalRowCount: 1,
+        totalRowCountLowerBound: 1,
+        totalRowCountIsLowerBound: false,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(harness.addDatasetProps?.selectAll).toBe(false);
+    });
+    expect(screen.queryByTestId("select-all-banner")).not.toBeInTheDocument();
+
+    await user.click(
+      await screen.findByRole("button", { name: /add selected rows/i }),
+    );
+    expect(screen.queryByText("Manager Queue")).not.toBeInTheDocument();
+    expect(harness.addItems).not.toHaveBeenCalled();
   });
 });

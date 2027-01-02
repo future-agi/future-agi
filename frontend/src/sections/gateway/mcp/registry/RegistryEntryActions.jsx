@@ -36,7 +36,7 @@ export default function RegistryEntryActions({ entry, context }) {
       }}
     >
       <ListItemIcon>
-        <Iconify icon="solar:server-square-linear" width={16} />
+        <Iconify icon="solar:server-square-linear" width={14} />
       </ListItemIcon>
       Use this server
     </MenuItem>
@@ -70,7 +70,7 @@ export default function RegistryEntryActions({ entry, context }) {
           setAnchor(event.currentTarget);
         }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={cardMenuAnchor(anchor)}
@@ -94,13 +94,13 @@ export default function RegistryEntryActions({ entry, context }) {
         )}
         <MenuItem disabled={Boolean(reason)} onClick={run(context.onEdit)}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           Edit
         </MenuItem>
         <MenuItem disabled={Boolean(reason)} onClick={run(context.onRemove)}>
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
+            <Iconify icon="solar:trash-bin-minimalistic-linear" width={14} />
           </ListItemIcon>
           Remove
         </MenuItem>

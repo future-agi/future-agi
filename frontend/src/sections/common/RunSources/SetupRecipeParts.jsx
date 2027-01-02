@@ -14,7 +14,7 @@ import { CopyLabelButton } from "./PathTabs";
 
 const codeSx = {
   fontFamily: "monospace",
-  fontSize: 12,
+  fontSize: 11,
   px: 0.5,
   borderRadius: 0.5,
   bgcolor: "background.neutral",
@@ -53,7 +53,9 @@ export function TryNoKeysLine({ command, onCopied, onSampleRows, nRows }) {
         <Button
           size="small"
           onClick={onSampleRows}
-          startIcon={<Iconify icon="mdi:download-outline" width={14} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={13} />
+          }
           data-testid="download-sample-rows-top"
           sx={{ typography: "s2", px: 0.5, color: "text.secondary" }}
         >
@@ -108,15 +110,15 @@ export function CopyAllSetupBlock({ recipe, wrap, onCopied }) {
             placement="top"
           >
             <IconButton
+              size="small"
               onClick={() => setShown((v) => !v)}
               aria-label={shown ? "Hide the keys" : "Show the keys"}
               aria-pressed={shown}
               data-testid="copy-all-reveal-keys"
-              sx={{ width: 28, height: 28 }}
             >
               <Iconify
-                icon={shown ? "mdi:eye-off-outline" : "mdi:eye-outline"}
-                width={16}
+                icon={shown ? "solar:eye-closed-linear" : "solar:eye-linear"}
+                width={14}
               />
             </IconButton>
           </CustomTooltip>
@@ -172,7 +174,7 @@ export function AgentPointer({ diff, wrapper, fileName, envVar, wrap }) {
               py: 0.5,
               borderRadius: 0.5,
               bgcolor: "background.neutral",
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: wrap ? "pre-wrap" : "pre",
               overflowX: "auto",
             }}

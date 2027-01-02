@@ -137,8 +137,8 @@ it("matches the sibling search field, shared default rows, project ellipsis/tool
   // V2 rows use the shared two-line row: the value plus its returned interval,
   // or freshness plus recalculation progress, each held to one line.
   expect(name.closest('[role="row"]')).toHaveStyle({
-    minHeight: "48px",
-    maxHeight: "48px",
+    minHeight: "44px",
+    maxHeight: "44px",
   });
   const project = await screen.findByText(projectName);
   expect(project).toHaveStyle({

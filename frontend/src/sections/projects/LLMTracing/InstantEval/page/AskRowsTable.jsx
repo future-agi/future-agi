@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -15,15 +15,21 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { keyframes, useTheme } from "@mui/material/styles";
+import { keyframes } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
-import { facetLine } from "./askFormat";
+import { useAnswerColor } from "./viz/vizParts";
+import {
+  HUB_FIRST_ROWS,
+  HUB_MORE_ROWS,
+  answerReason,
+  facetLine,
+} from "./askFormat";
 
 // The table never holds more rows than this; past it, export them.
 const TABLE_MAX_ROWS = 1500;
@@ -62,12 +68,17 @@ function sessionsBehind(entry, answer) {
   };
 }
 
-function AnswerCell({ record, question, isUser }) {
-  const theme = useTheme();
+function AnswerCell({ record, question, isUser, showReason = false }) {
+  const colorOf = useAnswerColor();
   const { state, answer, unsure, confidence } = answerState(
     record,
     question.configId,
   );
+  // Inside the hub, hovering the answer gives Jev's reason for it.
+  const reason =
+    showReason && state === "answered"
+      ? answerReason(record, question.configId)
+      : "";
   const behind =
     isUser && state === "answered" && !isFailure(answer)
       ? sessionsBehind(record.answers?.[question.configId], answer)
@@ -104,19 +115,44 @@ function AnswerCell({ record, question, isUser }) {
           height: 8,
           borderRadius: "2px",
           flexShrink: 0,
-          bgcolor: answerColor(question, answer, theme),
+          bgcolor: colorOf(question, answer),
           opacity: unsure ? 0.5 : 1,
         }}
       />
-      <Typography
-        variant="body2"
-        fontWeight={600}
-        title={answerText(answer)}
-        color={state === "answered" ? "text.primary" : "text.secondary"}
-        sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
-      >
-        {answerText(answer)}
-      </Typography>
+      {reason ? (
+        <Tooltip
+          arrow
+          describeChild
+          placement="top-start"
+          title={`Why Jev answered this: ${reason}`}
+        >
+          <Typography
+            variant="body2"
+            fontWeight={600}
+            tabIndex={0}
+            color="text.primary"
+            sx={{
+              lineHeight: 1.3,
+              wordBreak: "break-word",
+              cursor: "help",
+              borderBottom: "1px dotted",
+              borderColor: "divider",
+            }}
+          >
+            {answerText(answer)}
+          </Typography>
+        </Tooltip>
+      ) : (
+        <Typography
+          variant="body2"
+          fontWeight={600}
+          title={answerText(answer)}
+          color={state === "answered" ? "text.primary" : "text.secondary"}
+          sx={{ lineHeight: 1.3, wordBreak: "break-word" }}
+        >
+          {answerText(answer)}
+        </Typography>
+      )}
       {behind && (
         <Typography
           variant="caption"
@@ -142,7 +178,7 @@ function AnswerCell({ record, question, isUser }) {
           <Box component="span" sx={{ display: "inline-flex" }}>
             <Iconify
               icon="solar:question-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "status.warning.solid" }}
               aria-label="Jev was unsure"
             />
@@ -157,6 +193,7 @@ AnswerCell.propTypes = {
   record: PropTypes.object.isRequired,
   question: PropTypes.object.isRequired,
   isUser: PropTypes.bool,
+  showReason: PropTypes.bool,
 };
 
 /**
@@ -177,6 +214,7 @@ export default function AskRowsTable({
   total,
   runTotal,
   loading,
+  counting = false,
   waiting = false,
   paused = false,
   error,
@@ -185,33 +223,95 @@ export default function AskRowsTable({
   loadingMore,
   onLoadMore,
   onExport,
+  sectionRef,
+  resetKey,
 }) {
   const meta = unitMeta(unit);
+  const { inHub } = useInsightsHub();
   const isUser = unit === "users";
   const answerColumns = questions.slice(0, MAX_ANSWER_COLUMNS);
   const count = total ?? records.length;
-  const heading =
-    filterLabel && runTotal != null
+  // While a new selection's rows are read, the count on screen is the last
+  // selection's: say it is being counted instead.
+  const heading = counting
+    ? `Counting ${meta.plural}…`
+    : filterLabel && runTotal != null
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
+  // Hub only: the first 10 rows, then 25 more a click (the server still
+  // sends its pages of 50 behind them), back to the first 10 on every change
+  // of selection (`resetKey`), clearing it included, in the same render.
+  const pageKey = resetKey ?? filterLabel;
+  const [shown, setShown] = useState({ key: pageKey, rows: HUB_FIRST_ROWS });
+  if (shown.key !== pageKey) setShown({ key: pageKey, rows: HUB_FIRST_ROWS });
+  const visible = shown.key === pageKey ? shown.rows : HUB_FIRST_ROWS;
+  const limit = inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS;
+  // The rows on screen: fewer than `limit` while (or after failing) to read
+  // the next page.
+  const onScreen = Math.min(limit, records.length);
+  const canShowMore =
+    inHub &&
+    onScreen < TABLE_MAX_ROWS &&
+    (onScreen < records.length || hasMore);
+  // "Show 25 more", or fewer when fewer are left.
+  const left =
+    (hasMore ? Math.max(count, records.length) : records.length) - onScreen;
+  const moreCount = Math.min(
+    HUB_MORE_ROWS,
+    TABLE_MAX_ROWS - onScreen,
+    left > 0 ? left : HUB_MORE_ROWS,
+  );
+  const showMore = () => {
+    const next = Math.min(onScreen + HUB_MORE_ROWS, TABLE_MAX_ROWS);
+    setShown({ key: pageKey, rows: next });
+    // Past the rows loaded so far, read the server's next page (again, if
+    // it failed).
+    if (next > records.length && hasMore) onLoadMore?.();
+  };
+  // Inside the hub the columns read as the design names them: Time, User,
+  // First message (the row's first user message) and Answer.
+  const firstColumn = inHub ? "Time" : "When";
+  const rowColumn = isUser
+    ? "User"
+    : inHub && unit !== "spans"
+      ? "First message"
+      : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`;
 
   return (
     // On the page with hairline rows, no card around it (design system ·
     // table container).
-    <Box component="section" aria-label={`${meta.title} asked about`}>
+    <Box
+      component="section"
+      ref={sectionRef}
+      aria-label={`${meta.title} asked about`}
+      sx={{ scrollMarginTop: 16 }}
+    >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.25 }}>
         <Typography variant="m3" component="h2" fontWeight={500}>
-          {meta.title}
+          {inHub ? "Answers" : meta.title}
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
+          noWrap
+          title={inHub && filterLabel ? filterLabel : undefined}
+          sx={{ fontVariantNumeric: "tabular-nums", minWidth: 0 }}
         >
           {heading}
+          {inHub && filterLabel ? ` · ${filterLabel}` : ""}
         </Typography>
-        {filterLabel && (
+        {inHub && filterLabel && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={onClearFilter}
+            sx={{ flexShrink: 0 }}
+          >
+            Show all
+          </Button>
+        )}
+        {filterLabel && !inHub && (
           <Chip
             size="small"
             label={filterLabel}
@@ -225,7 +325,7 @@ export default function AskRowsTable({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-linear" width={14} />}
             onClick={() => onExport()}
             disabled={!count}
             title={isUser ? "A line per user" : undefined}
@@ -237,7 +337,7 @@ export default function AskRowsTable({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-linear" width={14} />}
             onClick={() => onExport({ sessions: true })}
             disabled={!count}
             title="A line per session read, for these users"
@@ -250,13 +350,9 @@ export default function AskRowsTable({
         <Table size="small" sx={{ tableLayout: "fixed", minWidth: 760 }}>
           <TableHead>
             <TableRow>
-              <TableCell sx={{ width: 132 }}>When</TableCell>
+              <TableCell sx={{ width: 132 }}>{firstColumn}</TableCell>
               {!isUser && <TableCell sx={{ width: 150 }}>User</TableCell>}
-              <TableCell>
-                {isUser
-                  ? "User"
-                  : `${meta.noun[0].toUpperCase()}${meta.noun.slice(1)}`}
-              </TableCell>
+              <TableCell>{rowColumn}</TableCell>
               {answerColumns.map((question, index) => (
                 <TableCell
                   key={question.configId || index}
@@ -278,7 +374,7 @@ export default function AskRowsTable({
                   </TableCell>
                 </TableRow>
               ))}
-            {records.slice(0, TABLE_MAX_ROWS).map((record) => (
+            {records.slice(0, limit).map((record) => (
               <TableRow
                 key={record.id}
                 hover
@@ -311,6 +407,7 @@ export default function AskRowsTable({
                       WebkitBoxOrient: "vertical",
                       overflow: "hidden",
                       wordBreak: "break-word",
+                      minWidth: 0,
                     }}
                   >
                     {isUser
@@ -340,6 +437,7 @@ export default function AskRowsTable({
                       record={record}
                       question={question}
                       isUser={isUser}
+                      showReason={inHub}
                     />
                   </TableCell>
                 ))}
@@ -375,7 +473,27 @@ export default function AskRowsTable({
           onClearFilters={filterLabel ? onClearFilter : undefined}
         />
       )}
-      {hasMore && !full && (
+      {canShowMore && (
+        <Box sx={{ px: 0.5, py: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            disabled={loadingMore}
+            onClick={showMore}
+            startIcon={
+              loadingMore ? (
+                <CircularProgress size={14} color="inherit" />
+              ) : null
+            }
+          >
+            Show {moreCount} more
+            {left > 0 &&
+              ` · ${onScreen.toLocaleString()} of ${(onScreen + left).toLocaleString()} shown`}
+          </Button>
+        </Box>
+      )}
+      {!inHub && hasMore && !full && (
         <Box sx={{ px: 0.5, py: 1 }}>
           <Button
             size="small"
@@ -393,7 +511,7 @@ export default function AskRowsTable({
           </Button>
         </Box>
       )}
-      {hasMore && full && (
+      {hasMore && full && limit >= TABLE_MAX_ROWS && (
         <Typography
           variant="caption"
           color="text.secondary"
@@ -418,6 +536,8 @@ AskRowsTable.propTypes = {
   total: PropTypes.number,
   runTotal: PropTypes.number,
   loading: PropTypes.bool,
+  // A new selection's rows are being read: the count shown is not its own.
+  counting: PropTypes.bool,
   // The run hasn't finished: no rows yet means none read so far.
   waiting: PropTypes.bool,
   // With `waiting`: the run is paused or stalled, so nothing more is read
@@ -429,4 +549,9 @@ AskRowsTable.propTypes = {
   loadingMore: PropTypes.bool,
   onLoadMore: PropTypes.func,
   onExport: PropTypes.func,
+  // The table's section, for the page to scroll to.
+  sectionRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
+  // In the hub, a new value shows the first 10 rows again (the selection);
+  // by default `filterLabel`.
+  resetKey: PropTypes.any,
 };

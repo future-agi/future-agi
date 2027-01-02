@@ -1,9 +1,8 @@
 import { request, type APIResponse } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { newBackendRequest } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
-import { authInitScript } from '../../lib/auth';
 import { provisionActor } from '../../lib/provisioning';
 import {
   ADMIN_TOKEN,
@@ -13,14 +12,13 @@ import {
   CONFIGS,
   LOG_VISIBLE,
   POLICIES,
-  POLICIES_ROUTE,
   PROVIDER,
   PUSH_POLL,
   REQUEST_ID_HEADER,
   TRIGGERED_HEADER,
   UI_READY,
-  blockExternalTraffic,
   capturePolicyScreenshot,
+  openPoliciesPage,
   savePolicy,
   type Check,
   type CreatedKey,
@@ -56,6 +54,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       'correct malformed Prompt Injection JSON through Configure to instruction_override and HIGH with unknown metadata, save the intended key, reopen and send safe text',
       'reopen the existing Content Moderation policy, retain an unreachable count of 50 without writing, correct it to 3 and reopen the same metadata',
       'reject an active API alias collision including a disabled row, save it inactive, refuse activation through Save policy and save inactive without losing either raw check',
+      'in that Enforce policy dialog, read both pass-through route notes, each in light and in dark',
     ],
     backendChecks: [
       'the gateway admin config carries enabled caching and the UI-saved key policy mode, block action and key A gateway key ID during the cache phase',
@@ -65,7 +64,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       'an org-wide block wins over a key policy in monitor mode for the same check',
       'the documented request body is accepted verbatim, and an unknown key ID returns 400 without a new agentcc_guardrail_policy row',
       'keyword correction persists exact words and the intended key in PostgreSQL and the pushed gateway config; selected matching requests are blocked while clean and unselected requests pass',
-      'invalid keyword creates and updates return 400 without partial policy or assignment changes; the real server error retains the UI draft and a corrected retry saves it',
+      'invalid keyword creates and updates return 400 without partial policy or assignment changes; a duplicate-name UI edit returns a real server 400 that retains the UI draft and a corrected retry saves it',
       'six built-in invalid drafts make no policy write, and correction retains the exact authored configuration and intended key in the policy API and PostgreSQL',
       'all six corrected built-in policies reach the gateway with exact enabled checks, thresholds, configurations and selected gateway key IDs',
       'safe text on every corrected selected key returns the unique mock echo without a guardrail trigger or cache reuse',
@@ -83,16 +82,11 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
   // other specs on the worker's shared actor (as GW-E2E-004 does).
   const accounts = await request.newContext({ baseURL: E2E.apiUrl });
   const actor = await provisionActor(accounts, `gw-keypol-${testInfo.workerIndex}`);
-  const context = await browser.newContext({ baseURL: E2E.appUrl });
-  await context.addInitScript(authInitScript, {
-    access: actor.tokens.access,
-    refresh: actor.tokens.refresh,
-    organizationId: actor.organizationId,
-    workspaceId: actor.workspaceId,
-  });
-  const page = await context.newPage();
-  const blockedURLs = await blockExternalTraffic(context);
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+  await actor.api.post('/accounts/team/users/', { org_name: `e2e-gw7-org-${suffix}` });
+  const context = await browser.newContext({ baseURL: E2E.appUrl });
+  const page = await context.newPage();
+  await signInThroughPage(page, actor, { timeout: UI_READY });
   const policyName = `e2e-rollout-${suffix}`;
   const cacheNamespace = `e2e-gw7-cache-${suffix}`;
   // Bodies pinned from the provider credential, API key, and org-config serializers.
@@ -180,7 +174,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       }, PUSH_POLL).toEqual({ mode: expected.mode, key_ids: [keyA.gateway_key_id], action: 'block', cacheEnabled: expected.cacheEnabled });
     };
     const editMode = async (mode: 'Enforce' | 'Monitor (log only)') => {
-      await page.goto(POLICIES_ROUTE);
+      await openPoliciesPage(page);
       await page.getByRole('button', { name: `Actions for ${policyName}`, exact: true }).click({ timeout: UI_READY });
       await page.getByRole('menuitem', { name: 'Edit' }).click();
       const dialog = page.getByTestId('guardrail-policy-dialog');
@@ -189,7 +183,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
     };
 
     // 1. Create the policy from the UI: Secret Detection block, key A, Monitor.
-    await page.goto(POLICIES_ROUTE);
+    await openPoliciesPage(page);
     await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
     const dialog = page.getByTestId('guardrail-policy-dialog');
     await expect(dialog).toBeVisible({ timeout: UI_READY });
@@ -313,14 +307,17 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       const keywordDescription = `e2e-keyword-description-${suffix}`;
       const keywordConfig = { words: [keyword], max_matches: 1 };
       const keywordChecks = [{ name: 'keyword-blocklist', enabled: true, action: 'block', config: keywordConfig, threshold: 0.8 }];
-      await page.goto(POLICIES_ROUTE);
+      await openPoliciesPage(page);
       await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
       await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(keywordName);
       await dialog.getByRole('textbox', { name: 'Description', exact: true }).fill(keywordDescription);
       await picker.fill(keywordKey.name);
       await page.getByRole('option', { name: new RegExp(`^${keywordKey.name} \\(`) }).click({ timeout: UI_READY });
-      await dialog.getByRole('radio', { name: 'Enforce', exact: true }).check();
+      // The chosen key's chip moves the form down as it appears; a click in that
+      // moment lands beside the radio.
+      const enforce = dialog.getByRole('radio', { name: 'Enforce', exact: true });
+      await expect(async () => { await enforce.check({ timeout: 2_000 }); }).toPass({ timeout: UI_READY });
       await dialog.getByRole('checkbox', { name: 'Keyword Blocklist', exact: true }).check();
       const writes: string[] = [];
       const observeWrite = (req: import('@playwright/test').Request) => {
@@ -388,29 +385,24 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       expect(storedAfterInvalid[0].description).toBe(keywordDescription);
       expect(storedAfterInvalid).toEqual([expectedKeyword]);
 
-      await page.goto(POLICIES_ROUTE);
+      await openPoliciesPage(page);
       await page.getByRole('button', { name: `Actions for ${keywordName}`, exact: true }).click({ timeout: UI_READY });
       await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
       const draftDescription = `${keywordDescription}-corrected`;
       await dialog.getByRole('textbox', { name: 'Description', exact: true }).fill(draftDescription);
-      // Fault injection changes only the outgoing config. Django supplies the real
-      // 400; no API response, persisted state or client validation is stubbed.
+      // Submit a duplicate policy name (already owned by Check 1's rollout policy) so
+      // Django rejects the real PATCH with 400 (unique_agentcc_guardrail_policy_name)
+      // without any request interception, keeping the edited draft open for correction.
       const policyURL = `${E2E.apiUrl}${POLICIES}${keywordPolicy.id}/`;
-      await page.route(policyURL, route => {
-        if (route.request().method() !== 'PATCH') return route.continue();
-        return route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), checks: malformedChecks }) });
-      });
-      try {
-        const rejected = page.waitForResponse(res => res.url() === policyURL && res.request().method() === 'PATCH', { timeout: UI_READY });
-        await page.getByRole('button', { name: 'Save policy', exact: true }).click();
-        expect((await rejected).status()).toBe(400);
-        await expect(dialog.getByText('Check at index 0 (keyword-blocklist): words must be a non-empty array of non-blank strings', { exact: true })).toBeVisible({ timeout: UI_READY });
-        await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(draftDescription, { timeout: UI_READY });
-        expect(await storedKeyword()).toEqual([expectedKeyword]);
-        await screenshot('keyword-server-validation');
-      } finally {
-        await page.unroute(policyURL);
-      }
+      await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(policyName);
+      const rejected = page.waitForResponse(res => res.url() === policyURL && res.request().method() === 'PATCH', { timeout: UI_READY });
+      await page.getByRole('button', { name: 'Save policy', exact: true }).click();
+      expect((await rejected).status()).toBe(400);
+      await expect(dialog.getByText(/unique_agentcc_guardrail_policy_name|already exists/i)).toBeVisible({ timeout: UI_READY });
+      await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(draftDescription, { timeout: UI_READY });
+      expect(await storedKeyword()).toEqual([expectedKeyword]);
+      await screenshot('keyword-server-validation');
+      await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(keywordName);
       // The real validation toast can cover this footer and pause on hover.
       // Use normal keyboard activation, never force-click through the overlay.
       const retrySave = page.getByRole('button', { name: 'Save policy', exact: true });
@@ -503,7 +495,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
         await expectStoredR4(collisionStored, 15);
         r4Writes.length = 0;
         await test.step('check 15: open the inactive policy with both raw alias rows', async () => {
-          await page.goto(POLICIES_ROUTE);
+          await openPoliciesPage(page, { refresh: true });
           await page.getByRole('button', { name: `Actions for ${collisionName}`, exact: true }).click({ timeout: UI_READY });
           await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
           await expect(parentR4.getByRole('checkbox', { name: 'Active', exact: true })).not.toBeChecked({ timeout: UI_READY });
@@ -511,6 +503,24 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
           await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(collisionStored.description, { timeout: UI_READY });
           await expect(parentR4.getByText(new RegExp(`^${collisionKey.name} \\(`))).toBeVisible({ timeout: UI_READY });
         }, { timeout: UI_READY });
+        await test.step('both pass-through route notes read as written, in light and dark', async () => {
+          const notes = {
+            'note-redaction': parentR4.getByText('Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.', { exact: true }),
+            'note-block-refuses': parentR4.getByText('On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.', { exact: true }),
+          };
+          // The app's theme setting is "system", so the browser's colour scheme picks the theme.
+          for (const theme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme: theme });
+            await expect(page.locator('body')).toHaveAttribute('data-theme', theme, { timeout: UI_READY });
+            for (const [name, note] of Object.entries(notes)) {
+              await note.scrollIntoViewIfNeeded({ timeout: UI_READY });
+              await expect(note).toBeVisible({ timeout: UI_READY });
+              await testInfo.attach(`${name}-${theme}`, { body: await note.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+            }
+          }
+          await page.emulateMedia({ colorScheme: 'light' });
+          await expect(page.locator('body')).toHaveAttribute('data-theme', 'light', { timeout: UI_READY });
+        }, { timeout: 2 * UI_READY });
         await test.step('check 15: activation Save refuses duplicate canonical identities without PATCH', async () => {
           await parentR4.getByRole('checkbox', { name: 'Active', exact: true }).check();
           await parentR4.getByRole('button', { name: 'Save policy', exact: true }).click();
@@ -539,7 +549,6 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
   } finally {
     await Promise.allSettled([
       testInfo.attach('request-ids', { body: JSON.stringify({ cacheNamespace, requests: requestIds }), contentType: 'application/json' }),
-      testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' }),
       gateway.dispose(),
       context.close(),
       accounts.dispose(),

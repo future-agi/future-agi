@@ -14,6 +14,7 @@ const LIST_PATH = '/tracer/observation-span/list_spans_observe/';
 const TASK_PATH = '/tracer/eval-task/';
 const CONFIG_PATH = '/tracer/custom-eval-config/';
 const MOCK_USAGE = { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 };
+const UI_READY = 60_000;
 
 function assertLocalStack() {
   return inspectManagedMock({ evalBackground: true });
@@ -155,7 +156,10 @@ test('EVAL-E2E-005: browser task submit retains a custom attribute predicate and
       const window = new URLSearchParams({ startDate: new Date(Date.now() - 600_000).toISOString(),
         endDate: new Date(Date.now() + 600_000).toISOString() });
       await page.goto(`/dashboard/tasks/create?${window}`);
-      await page.getByPlaceholder('Enter task name').fill(taskName);
+      const nameInput = page.getByPlaceholder('Enter task name');
+      // First paint of the lazily loaded create page gets the UI budget, not the 15 s step default.
+      await expect(nameInput).toBeVisible({ timeout: UI_READY });
+      await nameInput.fill(taskName);
       await page.getByRole('combobox', { name: /^Project/ }).click();
       const unfilteredResponse = page.waitForResponse(response => response.url().endsWith(LIST_PATH));
       await page.getByRole('option', { name: projectName, exact: true }).click();

@@ -1,13 +1,28 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
+
+import { chartAxisColors, seriesColorList } from "src/theme/data-colors";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
+import { formatCount } from "../../utils/formatters";
+import { isolatedPointMarkers } from "../../utils/chartMarkers";
+import SectionTitle from "../components/SectionTitle";
+
+const NICE_STEPS = [1, 2, 5, 10];
+
+function wholeNumberScale(peak) {
+  const roughStep = Math.max(1, peak / 4);
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const step =
+    magnitude * NICE_STEPS.find((nice) => nice * magnitude >= roughStep);
+  const tickAmount = Math.max(1, Math.ceil(peak / step));
+  return { max: step * tickAmount, tickAmount };
+}
 
 export default function McpAnalyticsTrendChart({ buckets = [] }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
 
   const labels = useMemo(
     () => buckets.map((row) => row.label || ""),
@@ -21,14 +36,24 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
       },
       {
         name: "Errors & blocks",
-        data: buckets.map(
-          (row) => (Number(row.errors) || 0) + (Number(row.guardrail_blocks) || 0),
+        data: buckets.map((row) =>
+          Math.max(
+            0,
+            (Number(row.total_calls) || 0) - (Number(row.success_calls) || 0),
+          ),
         ),
       },
     ],
     [buckets],
   );
 
+  const scale = useMemo(
+    () => wholeNumberScale(Math.max(0, ...series.flatMap(({ data }) => data))),
+    [series],
+  );
+
+  const axis = useMemo(() => chartAxisColors(theme), [theme]);
+  const colors = useMemo(() => seriesColorList(theme, 2), [theme]);
   const options = useMemo(
     () => ({
       chart: {
@@ -38,22 +63,20 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         animations: { enabled: false },
         fontFamily: theme.typography.fontFamily,
         background: "transparent",
+        foreColor: axis.foreColor,
       },
-      theme: { mode: isDark ? "dark" : "light" },
-      colors: [theme.palette.primary.main, theme.palette.error.main],
+      theme: { mode: theme.palette.mode },
+      colors,
+      markers: isolatedPointMarkers(
+        series,
+        colors,
+        theme.palette.background.paper,
+      ),
       stroke: { curve: "smooth", width: 2 },
       dataLabels: { enabled: false },
-      fill: {
-        type: "gradient",
-        gradient: {
-          shadeIntensity: 1,
-          opacityFrom: isDark ? 0.28 : 0.2,
-          opacityTo: 0.02,
-          stops: [0, 95, 100],
-        },
-      },
+      fill: { type: "solid", opacity: 0.12 },
       grid: {
-        borderColor: alpha(theme.palette.text.primary, isDark ? 0.1 : 0.08),
+        borderColor: axis.gridColor,
         strokeDashArray: 3,
       },
       xaxis: {
@@ -61,61 +84,38 @@ export default function McpAnalyticsTrendChart({ buckets = [] }) {
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
+          style: { colors: axis.foreColor },
         },
       },
       yaxis: {
         min: 0,
-        forceNiceScale: true,
-        tickAmount: 4,
+        ...scale,
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-          formatter: (val) => Math.round(val).toLocaleString(),
+          style: { colors: axis.foreColor },
+          formatter: (val) => formatCount(Math.round(val)),
         },
       },
       legend: {
         position: "top",
         horizontalAlign: "right",
-        labels: { colors: theme.palette.text.secondary },
+        labels: { colors: axis.foreColor },
       },
       tooltip: {
-        theme: isDark ? "dark" : "light",
+        theme: theme.palette.mode,
         shared: true,
-        y: { formatter: (val) => `${Number(val).toLocaleString()} calls` },
+        x: escapedTooltip.x,
+        y: { formatter: (val) => `${formatCount(val ?? 0)} calls` },
       },
     }),
-    [theme, isDark, labels],
+    [theme, axis, labels, scale, colors, series],
   );
 
   return (
-    <Box
-      data-testid="mcp-analytics-trend-chart"
-      sx={{
-        p: 2,
-        borderRadius: 1.5,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
-        minWidth: 0,
-      }}
-    >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "baseline",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 1,
-          mb: 1,
-        }}
-      >
-        <Typography typography="s1" fontWeight={600} color="text.primary">
-          Tool Call Volume &amp; Errors
-        </Typography>
-        <Typography typography="s3" color="text.secondary">
-          Successful tool invocations vs. errors and guardrail blocks
-        </Typography>
-      </Box>
+    <Box data-testid="mcp-analytics-trend-chart" sx={{ minWidth: 0 }}>
+      <SectionTitle
+        title="Tool call volume and errors"
+        note="Successful tool invocations vs. errors and guardrail blocks"
+      />
       <Box sx={{ width: "100%", minWidth: 0 }}>
         <Chart type="area" height={250} options={options} series={series} />
       </Box>
@@ -127,9 +127,8 @@ McpAnalyticsTrendChart.propTypes = {
   buckets: PropTypes.arrayOf(
     PropTypes.shape({
       label: PropTypes.string,
+      total_calls: PropTypes.number,
       success_calls: PropTypes.number,
-      errors: PropTypes.number,
-      guardrail_blocks: PropTypes.number,
     }),
   ),
 };

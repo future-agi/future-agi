@@ -5,18 +5,42 @@ from django.conf import settings
 from django.core.exceptions import DisallowedHost
 from django.http import HttpResponseForbidden
 
+from tfc.utils.request_id import request_id_middleware
+
+# Forms another site has the browser post here: an identity provider's SAML
+# response and the sign-up tokens of the cloud marketplaces. Their Origin is that
+# site's, or "null". The views read no cookie; each checks a signed token or a
+# pending sign-in attempt instead.
+EXTERNAL_FORM_POST_PATHS = frozenset(
+    {
+        "/saml2_auth/acs/",
+        "/accounts/aws-marketplace/verify-token/",
+        "/accounts/aws-marketplace/launch-software/",
+        "/accounts/gcp-marketplace/verify-token/",
+    }
+)
+
+
+def _is_external_form_post(request) -> bool:
+    # Some proxies keep their /api prefix on the path.
+    path = request.path_info.removeprefix("/api")
+    return request.method == "POST" and path in EXTERNAL_FORM_POST_PATHS
+
 
 class OriginCheckMiddleware:
     """Enforce configured CORS origin allowlists on cross-origin requests.
 
-    When ``CORS_ALLOW_ALL_ORIGINS`` is True (the default for local installs
-    without explicit origins), requests pass through. When explicit origins or
+    When ``CORS_ALLOW_ALL_ORIGINS`` is True (the default without explicit
+    origins or ``CORS_RESTRICT_TO_UI``), requests pass through. When origins or
     regexes are configured (``CORS_ALLOW_ALL_ORIGINS`` is False), requests
-    carrying a disallowed cross-origin ``Origin`` header receive 403.
+    carrying a disallowed cross-origin ``Origin`` header receive 403, except the
+    form posts of ``EXTERNAL_FORM_POST_PATHS``.
     """
 
     def __init__(self, get_response):
-        self.get_response = get_response
+        # This layer wraps CommonMiddleware, which can replace an inner 404
+        # (including its headers) with an APPEND_SLASH redirect.
+        self.get_response = request_id_middleware(get_response)
 
     @staticmethod
     def _is_same_origin(request, origin: str) -> bool:
@@ -56,7 +80,11 @@ class OriginCheckMiddleware:
 
     def __call__(self, request):
         origin = request.headers.get("Origin")
-        if origin and request.method != "OPTIONS":
+        if (
+            origin
+            and request.method != "OPTIONS"
+            and not _is_external_form_post(request)
+        ):
             if not self._is_allowed_origin(request, origin):
                 return HttpResponseForbidden("Invalid origin")
 

@@ -46,7 +46,11 @@ import { readSummaryRefusal } from "./summaryRefusal";
 import { LINK_SX, LOW_SAMPLE_SX, METRIC_COLS, TABLE_SX } from "./summaryStyles";
 import { useRunColors } from "src/sections/common/Runs/runColors";
 import { resultsGridHref } from "src/sections/common/Analysis/analysisLinks";
-import { summaryEvaluationName, summaryRunName } from "./summaryNames";
+import {
+  resolveSavedRanking,
+  summaryEvaluationName,
+  summaryRunName,
+} from "./summaryNames";
 import {
   metricUnit,
   summaryFormatter,
@@ -321,7 +325,7 @@ function SummaryInfoLine({
     >
       <Iconify
         icon="solar:info-circle-linear"
-        width={18}
+        width={16}
         sx={{ mt: "2px", flexShrink: 0 }}
       />
       <Stack spacing={0.5} sx={{ minWidth: 0, flex: 1 }}>
@@ -567,23 +571,6 @@ function metricCaption(metric, analysis) {
   return VERSION_NOTES[versionState(metric)] ?? null;
 }
 
-// The ranks Choose winner saved, from the experiment stats read (rank 1 wins).
-function savedRanking(stats) {
-  const metadata = stats?.metadata;
-  if (!(metadata?.is_winner_chosen || metadata?.isWinnerChosen)) return [];
-  return (stats?.table_data || stats?.tableData || [])
-    .filter((row) => row?.rank != null && Number.isFinite(Number(row.rank)))
-    .map((row, index) => ({
-      key: String(row.dataset_id ?? row.datasetId ?? index),
-      rank: Number(row.rank),
-      name:
-        row.experiment_dataset_name ??
-        row.experimentDatasetName ??
-        "Unnamed run",
-    }))
-    .sort((a, b) => a.rank - b.rank);
-}
-
 // A run's status is said only when it is not the ordinary one.
 const showStatus = (run) => Boolean(run.status) && run.status !== "completed";
 
@@ -705,6 +692,8 @@ export default function ExperimentAnalysisView({
   datasetId,
   runIds = [],
   runs = [],
+  experimentRuns,
+  snapshotDatasetId = null,
   baselineId,
   mode = "compare",
   expectedColumnId = "",
@@ -773,15 +762,53 @@ export default function ExperimentAnalysisView({
     read?.baseline_run_id ?? null,
   );
   const colors = pageColors ?? ownColors;
-  // Keep the header, evaluation rows, and Ops cards in the same run order.
+  const catalogRuns = useMemo(
+    () => (experimentRuns?.length ? experimentRuns : runs) ?? [],
+    [experimentRuns, runs],
+  );
+  const catalogById = useMemo(
+    () =>
+      Object.fromEntries(
+        catalogRuns.filter((r) => r?.run_id).map((r) => [r.run_id, r]),
+      ),
+    [catalogRuns],
+  );
+  // Keep the header, evaluation rows, and Ops cards in the same run order,
+  // enriching analysis runs with recorded_target and native_variant_id from
+  // the catalog so prompt names and Choose winner ID matching agree.
   const analysis = useMemo(() => {
-    if (!read || !pageColors) return read;
-    const index = (run) => pageColors[run.run_id]?.index ?? Infinity;
-    return {
-      ...read,
-      runs: [...read.runs].sort((a, b) => index(a) - index(b)),
-    };
-  }, [read, pageColors]);
+    if (!read) return read;
+    const enriched = read.runs.map((run) => {
+      const cat = catalogById[run.run_id];
+      if (!cat) return run;
+      return {
+        ...run,
+        ...(run.recorded_target == null && cat.recorded_target != null
+          ? { recorded_target: cat.recorded_target }
+          : null),
+        ...(run.target == null && cat.target != null
+          ? { target: cat.target }
+          : null),
+        ...(run.target_type == null && cat.target_type != null
+          ? { target_type: cat.target_type }
+          : null),
+        ...(run.config == null && cat.config != null
+          ? { config: cat.config }
+          : null),
+        ...(run.native_variant_id == null && cat.native_variant_id != null
+          ? { native_variant_id: cat.native_variant_id }
+          : null),
+      };
+    });
+    const ordered = pageColors
+      ? [...enriched].sort(
+          (a, b) =>
+            (pageColors[a.run_id]?.index ?? Infinity) -
+            (pageColors[b.run_id]?.index ?? Infinity),
+        )
+      : enriched;
+    return { ...read, runs: ordered };
+  }, [read, catalogById, pageColors]);
   const compareConfidence =
     mode === "compare" && pageCompare
       ? pairSignificanceText({
@@ -852,18 +879,12 @@ export default function ExperimentAnalysisView({
     : winnerErrorShown
       ? winnerErrorId
       : undefined;
-  // Name ranked runs as the comparison tables do: the run label (#1, #2)
-  // joins the variant name the ranking stores.
-  const rankedName = (name) => {
-    const labels = (analysis?.runs ?? [])
-      .filter((run) => run.name === name && run.label !== run.run_id)
-      .map((run) => run.label);
-    return labels.length ? `${name} (${labels.join(", ")})` : name;
-  };
-  const ranking = savedRanking(statsData);
+  const ranking = resolveSavedRanking(statsData, analysis?.runs, catalogRuns, {
+    snapshotDatasetId,
+  });
   const winners = ranking
     .filter((row) => row.rank === 1)
-    .map((row) => rankedName(row.name));
+    .map((row) => row.displayName);
   // Runs (summaryRunName) and evaluations go by the names the Data tab
   // shows, never by an id.
   const metricName = (key) =>
@@ -967,7 +988,7 @@ export default function ExperimentAnalysisView({
                 {ranking.map((row) => (
                   <TableRow key={row.key}>
                     <TableCell>{row.rank}</TableCell>
-                    <TableCell>{rankedName(row.name)}</TableCell>
+                    <TableCell>{row.displayName}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -1173,7 +1194,7 @@ export default function ExperimentAnalysisView({
                       color="inherit"
                       size="small"
                       startIcon={
-                        <Iconify icon="solar:refresh-linear" width={16} />
+                        <Iconify icon="solar:refresh-linear" width={14} />
                       }
                       // One flight per panel: taps while it is in flight
                       // join it instead of restarting it.
@@ -1204,7 +1225,7 @@ export default function ExperimentAnalysisView({
               title={failure.title}
               icon={
                 <Box data-testid="summary-error-icon" sx={{ display: "flex" }}>
-                  <Iconify icon="solar:danger-triangle-linear" width={20} />
+                  <Iconify icon="solar:danger-triangle-linear" width={18} />
                 </Box>
               }
               detail={
@@ -1772,6 +1793,8 @@ ExperimentAnalysisView.propTypes = {
   datasetId: PropTypes.string,
   runIds: PropTypes.arrayOf(PropTypes.string),
   runs: PropTypes.arrayOf(PropTypes.object),
+  experimentRuns: PropTypes.arrayOf(PropTypes.object),
+  snapshotDatasetId: PropTypes.string,
   baselineId: PropTypes.string,
   expectedColumnId: PropTypes.string,
   experimentRunCount: PropTypes.number,

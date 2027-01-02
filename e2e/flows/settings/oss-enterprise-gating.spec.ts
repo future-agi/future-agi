@@ -26,11 +26,13 @@ const OSS_BASELINE = [
 
 const ENTERPRISE_LOCKED = [
   'error_feed',
+  'optimization',
   'falcon_ai',
   'turing_models',
   'protect',
   'instant_eval',
   'insights',
+  'topics',
   'fix_my_agent',
   'audit_logs',
   'scim',

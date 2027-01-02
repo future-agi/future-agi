@@ -17,19 +17,19 @@ import {
 
 const TONE = {
   fail: "accent.fail",
-  error: "error.main",
-  na: "info.main",
+  error: "status.danger.fg",
+  na: "status.info.fg",
   skipped: "text.disabled",
   not_reached: "text.disabled",
   pass: "accent.pass",
 };
 const ICON = {
-  fail: "mdi:close-circle-outline",
-  error: "mdi:alert-outline",
-  na: "mdi:minus-circle-outline",
-  skipped: "mdi:debug-step-over",
-  not_reached: "mdi:debug-step-over",
-  pass: "mdi:check-circle-outline",
+  fail: "solar:close-circle-linear",
+  error: "solar:danger-triangle-linear",
+  na: "solar:minus-circle-linear",
+  skipped: "solar:skip-next-linear",
+  not_reached: "solar:skip-next-linear",
+  pass: "solar:check-circle-linear",
 };
 
 function Detail({ label, children }) {
@@ -79,7 +79,7 @@ function EvalStepRow({ step, onOpenTrace }) {
       >
         <Iconify
           icon={ICON[step.kind]}
-          width={14}
+          width={13}
           sx={{ color: TONE[step.kind], flexShrink: 0 }}
         />
         <Typography
@@ -91,8 +91,8 @@ function EvalStepRow({ step, onOpenTrace }) {
           {evalStepLine(step)}
         </Typography>
         <Iconify
-          icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
-          width={16}
+          icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
+          width={14}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
       </Stack>
@@ -127,7 +127,7 @@ function EvalStepRow({ step, onOpenTrace }) {
                 size="small"
                 color="inherit"
                 onClick={() => onOpenTrace(step.evalTraceId)}
-                endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
                 sx={{ typography: "s2", px: 0.75 }}
                 data-testid="eval-step-open"
               >

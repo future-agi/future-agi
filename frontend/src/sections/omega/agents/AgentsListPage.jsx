@@ -69,7 +69,9 @@ export default function AgentsListPage() {
     localStatus(local),
   ].filter(Boolean);
   const retry = (source) => (source === "hosted" ? hosted : local).refetch();
-  const failed = statuses.some((entry) => entry.retry);
+  // The hosted list failing, for any reason, or a local list that can be
+  // retried: either way the page can't say there are no agents yet.
+  const failed = hosted.isError || statuses.some((entry) => entry.retry);
   const loading = hosted.isLoading || local.isLoading;
 
   const setFilter = (key, value) => {
@@ -124,7 +126,7 @@ export default function AgentsListPage() {
         <StatePanel
           testId="agents-empty"
           title="No agents yet."
-          description="Agents appear here when you deploy a project or run one with Omega."
+          description="Agents appear here when you deploy a project."
           action={
             <Button
               size="small"
@@ -149,7 +151,7 @@ export default function AgentsListPage() {
       testId="omega-tab-agents"
       title="Agents"
       badge={agents.length > 0 ? agents.length : null}
-      description="Every agent in this workspace, hosted and local, with its environments and the last day of runs."
+      description="The agents of this workspace, with their environments and the last day of runs."
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
         <AgentFilters

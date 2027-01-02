@@ -43,3 +43,17 @@ describe("trace chip step count matches Side by side", () => {
     ).toBe("Timed out · 600 s");
   });
 });
+
+describe("missing trace_id guard", () => {
+  it("shows No trace when trace_ids entry is null even if trace_summary status is completed", () => {
+    const props = cellTraceChipProps(
+      {
+        trace_ids: [null],
+        trace_summary: [{ status: "completed", steps: 0 }],
+      },
+      1,
+    );
+    expect(props.state).toBe("none");
+    expect(props.label).toBe("No trace");
+  });
+});

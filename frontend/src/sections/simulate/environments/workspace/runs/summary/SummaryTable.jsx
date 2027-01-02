@@ -3,7 +3,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import {
   Box,
-  Button,
+  Link,
   Stack,
   Typography,
   Checkbox,
@@ -28,12 +28,42 @@ import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
 import { VersionBadge } from "../../versions/VersionBadge";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
+import {
+  formatRunCreditsWithUnit,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
 import { format } from "../detail/analytics/DashboardCharts";
 import { baselineForRow, baselineRowIds } from "./summaryData";
 
 // The dashed cell a run with no value for a column shows.
 const DASH = "-";
+
+const TOKENS_FORMATTER = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 0,
+});
+
+function formatTokensCell(tokens) {
+  if (typeof tokens !== "number" || !Number.isFinite(tokens)) return null;
+  return TOKENS_FORMATTER.format(Math.round(tokens));
+}
+
+function costCreditsOf(cost) {
+  if (cost == null) return null;
+  if (typeof cost === "object") {
+    if (cost.reason === "billing_off") return null;
+    return parseCredits(cost.credits);
+  }
+  return parseCredits(cost);
+}
+
+function costTipOf(cost) {
+  if (!cost || typeof cost !== "object") return undefined;
+  if (cost.state === "final") return "Final · standard rates";
+  if (cost.state === "running") return "Running · provisional · standard rates";
+  if (cost.state === "provisional") return "Provisional · standard rates";
+  return undefined;
+}
 
 // A value's change from the baseline run: an arrow for the direction, green
 // when it got better and red when worse. Nothing when it didn't move.
@@ -61,7 +91,7 @@ function Change({ delta, unit = "", higherIsBetter = true, vs }) {
       >
         <Iconify
           icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-          width={12}
+          width={11}
           sx={{ alignSelf: "center" }}
         />
         <Typography
@@ -86,10 +116,10 @@ Change.propTypes = {
   vs: PropTypes.string,
 };
 
-// The run comparison table. Real columns (pass, avg duration) plus the derived
-// eval columns render live values; Tokens and Cost have no field on the runs
-// list and show a plain dashed cell. With `onToggleSelect`, each row leads with
-// a checkbox for picking runs to compare.
+// The run comparison table. Real columns (pass, avg duration, tokens, cost)
+// plus the derived eval columns render live values from the runs list, falling
+// back to a muted dashed cell only when a field is absent/null. With
+// `onToggleSelect`, each row leads with a checkbox for picking runs to compare.
 export default function SummaryTable({
   rows,
   baselineRun = null,
@@ -98,6 +128,7 @@ export default function SummaryTable({
   selectedIds = [],
   canSelect,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   // Scenario columns show once the server counts scenarios per run.
   const scenarioCols = rows.some((r) => r.scenarioCounts);
@@ -170,6 +201,7 @@ export default function SummaryTable({
                   selected={selectedIds.includes(r.executionId)}
                   selectable={!!canSelect?.(r)}
                   onToggleSelect={onToggleSelect}
+                  liveViewEnabled={liveViewEnabled}
                 />
               );
             })}
@@ -190,6 +222,7 @@ SummaryTable.propTypes = {
   selectedIds: PropTypes.arrayOf(PropTypes.string),
   canSelect: PropTypes.func,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function SummaryRow({
@@ -202,6 +235,7 @@ function SummaryRow({
   selected,
   selectable,
   onToggleSelect,
+  liveViewEnabled = false,
 }) {
   const clickable = !!(row.executionId || row.adaptationJobId);
   const open = () => clickable && onOpenRun?.(row);
@@ -245,6 +279,10 @@ function SummaryRow({
   ]
     .filter(Boolean)
     .join(" · ");
+
+  const formattedTokens = formatTokensCell(row.tokens);
+  const costCredits = costCreditsOf(row.cost);
+  const costTip = costCredits != null ? costTipOf(row.cost) : undefined;
 
   return (
     <TableRow
@@ -369,16 +407,17 @@ function SummaryRow({
             DASH
           )}
           {row.adaptationJobId && (
-            <Button
+            <Link
               component={RouterLink}
-              size="small"
+              underline="always"
+              typography="s2"
               to={paths.dashboard.simulate.environments.adaptation(
                 row.adaptationJobId,
               )}
               onClick={(event) => event.stopPropagation()}
             >
               View adaptation
-            </Button>
+            </Link>
           )}
           {row.adaptationJobId && row.runState === "failed" && (
             <Typography sx={{ typography: "s2", color: "error.main" }}>
@@ -388,9 +427,10 @@ function SummaryRow({
           {row.adaptationJobId &&
             row.compositionId &&
             row.runState === "failed" && (
-              <Button
+              <Link
                 component={RouterLink}
-                size="small"
+                underline="always"
+                typography="s2"
                 to={paths.dashboard.simulate.environments.workspaceTab(
                   row.compositionId,
                   "runs",
@@ -398,7 +438,7 @@ function SummaryRow({
                 onClick={(event) => event.stopPropagation()}
               >
                 Open environment runs
-              </Button>
+              </Link>
             )}
           <UnfinishedCallsFlag unfinished={row.unfinished} onOpen={open} />
           {row.adaptationJobId ? (
@@ -413,6 +453,7 @@ function SummaryRow({
             <StopRunControl
               executionId={row.executionId}
               stoppable={row.stoppable}
+              liveViewEnabled={liveViewEnabled}
             />
           )}
         </Stack>
@@ -453,6 +494,14 @@ function SummaryRow({
           row.passRate != null ? (
             <>
               <span>{format(row.passRate, "percent")}</span>
+              {row.passMeasured > 0 ? (
+                <Typography
+                  component="span"
+                  sx={{ typography: "s3", color: "text.secondary", ml: 0.5 }}
+                >
+                  {`${row.passPassed ?? 0}/${row.passMeasured}`}
+                </Typography>
+              ) : null}
               <Change delta={callPassDelta} unit=" pts" vs={againstLabel} />
             </>
           ) : row.status === "no_score" ? (
@@ -486,8 +535,28 @@ function SummaryRow({
       <NumCell
         value={row.durationS != null ? formatDuration(row.durationS) : DASH}
       />
-      <NumCell value={DASH} muted />
-      <NumCell value={DASH} muted />
+      <NumCell
+        value={formattedTokens ?? DASH}
+        muted={formattedTokens == null}
+      />
+      <NumCell
+        value={
+          costCredits != null ? (
+            costTip ? (
+              <CustomTooltip show title={costTip} placement="top" arrow>
+                <Box component="span" sx={{ cursor: "default" }}>
+                  {formatRunCreditsWithUnit(costCredits)}
+                </Box>
+              </CustomTooltip>
+            ) : (
+              formatRunCreditsWithUnit(costCredits)
+            )
+          ) : (
+            DASH
+          )
+        }
+        muted={costCredits == null}
+      />
       {evals.map((e) => {
         const v = row.scores?.[e.id];
         return (
@@ -512,6 +581,7 @@ SummaryRow.propTypes = {
   selected: PropTypes.bool,
   selectable: PropTypes.bool,
   onToggleSelect: PropTypes.func,
+  liveViewEnabled: PropTypes.bool,
 };
 
 function NumCell({ value, bold, muted }) {

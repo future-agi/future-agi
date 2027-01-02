@@ -1,4 +1,5 @@
 import { Alert, Box, Button } from "@mui/material";
+import { KB_ONBOARDING_FORMATS_COPY } from "./supportedFormats";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
 import EmptyState from "src/components/empty-state";
@@ -51,6 +52,7 @@ const KnowledgeBaseView = () => {
       )}
       <Box sx={{ display: hasData ? "block" : "none", flex: 1 }}>
         <KnowledgeBaseData
+          isVisible={hasData}
           setHasData={setHasData}
           setShowHelp={setShowHelp}
           setCreateKnowledgeBase={setCreateKnowledgeBase}
@@ -65,8 +67,7 @@ const KnowledgeBaseView = () => {
           steps={[
             {
               title: "Upload documents",
-              description:
-                "PDF, DOCX, TXT or RTF, here or with the SDK.",
+              description: KB_ONBOARDING_FORMATS_COPY,
             },
             {
               title: "Wait for processing",
@@ -83,7 +84,7 @@ const KnowledgeBaseView = () => {
               variant="contained"
               color="primary"
               size="small"
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               disabled={!canCreate}
               onClick={() => canCreate && setCreateKnowledgeBase(true)}
             >

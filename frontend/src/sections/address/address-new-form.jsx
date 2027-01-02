@@ -150,7 +150,7 @@ export default function AddressNewForm({ open, onClose, onCreate }) {
                     <Iconify
                       key={label}
                       icon={`circle-flags:${code.toLowerCase()}`}
-                      width={28}
+                      width={25}
                       sx={{ mr: 1 }}
                     />
                     {label} ({code}) +{phone}

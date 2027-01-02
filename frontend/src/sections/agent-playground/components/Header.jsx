@@ -1,4 +1,4 @@
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Skeleton, Stack, Typography } from "@mui/material";
 import React from "react";
 import BackButton from "../../develop-detail/Common/BackButton";
 import { useNavigate, useLocation } from "react-router";
@@ -13,6 +13,7 @@ import { ShowComponent } from "../../../components/show/ShowComponent";
 import useDraftConfirmation from "../hooks/useDraftConfirmation";
 import useCanEditAgent from "../hooks/useCanEditAgent";
 import { validateGraphForSave } from "../utils/workflowValidation";
+import { VERSION_STATUS } from "../utils/constants";
 import { enqueueSnackbar } from "notistack";
 
 export default function Header() {
@@ -111,7 +112,7 @@ export default function Header() {
           }}
         >
           <Typography
-            sx={{ fontSize: 11, lineHeight: "16px", fontWeight: 500 }}
+            sx={{ fontSize: 10, lineHeight: "14px", fontWeight: 500 }}
             color="text.secondary"
           >
             Agent
@@ -133,6 +134,22 @@ export default function Header() {
         )}
         <ShowComponent condition={currentAgent?.is_draft}>
           <DraftBadge>Draft</DraftBadge>
+        </ShowComponent>
+        <ShowComponent
+          condition={
+            !currentAgent?.is_draft &&
+            currentAgent?.version_status === VERSION_STATUS.INACTIVE
+          }
+        >
+          <CustomTooltip
+            show
+            type=""
+            size="small"
+            title="Another version of this agent is active. Runs use the active version."
+            arrow
+          >
+            <Chip size="small" variant="soft" label="Inactive version" />
+          </CustomTooltip>
         </ShowComponent>
       </Stack>
       <Stack

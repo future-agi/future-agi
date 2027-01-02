@@ -98,8 +98,8 @@ const Divider = ({
         >
           <SvgColor
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
               fontColor: "text.disabled",
               transform: isHorizontal ? "rotate(90deg)" : "rotate(0deg)",
             }}

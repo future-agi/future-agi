@@ -28,7 +28,9 @@ export default function InputOutputSearch({ value, onChange }) {
   return (
     <TextField
       size="small"
-      label="Search input or output"
+      // The icon says Search: the words left fit in the narrowest field.
+      placeholder="Input or output"
+      inputProps={{ "aria-label": "Search input or output" }}
       value={draft}
       onChange={(event) => {
         dirty.current = true;
@@ -37,20 +39,40 @@ export default function InputOutputSearch({ value, onChange }) {
       error={tooLong}
       helperText={tooLong ? "Use 1,024 UTF-8 bytes or fewer." : undefined}
       // On a phone (below sm) the search grows to fill its toolbar line from
-      // 160px, so it can sit beside Trace/Spans; from sm up it is unchanged.
+      // 160px, so it can sit beside Trace/Spans; from sm up it takes the room
+      // there is, from 120px (where the toolbar still fits beside the tabs)
+      // to 240px.
       sx={(theme) => ({
-        width: { xs: 240, md: 140, lg: 240 },
-        maxWidth: "100%",
-        minWidth: 140,
-        flexShrink: 1,
+        width: 120,
+        minWidth: 120,
+        maxWidth: 240,
+        flex: "1000 1 120px",
+        // As high as the buttons beside it, the icon close to its words.
+        [theme.breakpoints.up("sm")]: {
+          "&& .MuiInputBase-root": {
+            height: 26,
+            minHeight: 26,
+            pl: 1,
+            pr: 0.5,
+            fontSize: 11,
+          },
+          "& .MuiInputBase-input": { py: 0, pl: 0, pr: 0.5 },
+          "& .MuiInputAdornment-positionStart": { mr: 0.5 },
+        },
         [theme.breakpoints.down("sm")]: {
           width: "auto",
           minWidth: 160,
+          maxWidth: "100%",
           flexGrow: 1,
           flexBasis: "160px",
         },
       })}
       InputProps={{
+        startAdornment: (
+          <InputAdornment position="start">
+            <Iconify icon="solar:magnifer-linear" width={14} />
+          </InputAdornment>
+        ),
         endAdornment: draft ? (
           <InputAdornment position="end">
             <IconButton
@@ -62,7 +84,7 @@ export default function InputOutputSearch({ value, onChange }) {
                 onChange("");
               }}
             >
-              <Iconify icon="mingcute:close-line" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </InputAdornment>
         ) : undefined,

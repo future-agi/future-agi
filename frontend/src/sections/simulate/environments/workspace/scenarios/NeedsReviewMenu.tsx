@@ -319,7 +319,7 @@ export default function NeedsReviewMenu({
             >
               <Iconify
                 icon={notice.icon}
-                width={16}
+                width={14}
                 sx={{
                   color: "text.tertiary",
                   flexShrink: 0,

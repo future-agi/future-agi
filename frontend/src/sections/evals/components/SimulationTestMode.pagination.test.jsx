@@ -308,6 +308,65 @@ describe("SimulationTestMode exact snapshot pagination", () => {
     expect(ready).toHaveBeenLastCalledWith(true, { output: selectedId });
   });
 
+  it("keeps a cleared variable empty when the next call loads", async () => {
+    const variable = `scenario.columns.${columnName}`;
+    const column = (name, id) => ({
+      [name]: { column_name: name, dataset_column_id: id, value: name },
+    });
+    const columnsByCall = {
+      "call-1": column(columnName, selectedId),
+      "call-2": {
+        ...column(columnName, selectedId),
+        ...column("Second call only", otherId),
+      },
+    };
+    const original = mocks.get.getMockImplementation();
+    mocks.get.mockImplementation((url, config) => {
+      const id = Object.keys(columnsByCall).find(
+        (callId) => url === endpoints.runTests.callExecutionDetail(callId),
+      );
+      return id
+        ? Promise.resolve({
+            data: { ...call(id), scenario_columns: columnsByCall[id] },
+          })
+        : original(url, config);
+    });
+    const ready = vi.fn();
+    render(
+      <SimulationTestMode
+        initialRunTestId="run-1"
+        variables={[variable]}
+        onReadyChange={ready}
+      />,
+    );
+    await waitFor(() =>
+      expect(ready).toHaveBeenLastCalledWith(true, { [variable]: selectedId }),
+    );
+
+    fireEvent.change(screen.getByPlaceholderText("Search field..."), {
+      target: { value: "" },
+    });
+    expect(ready).toHaveBeenLastCalledWith(false, { [variable]: "" });
+
+    await goToSecondCall();
+    await waitFor(() =>
+      expect(
+        mocks.get.mock.calls.some(
+          ([url]) => url === endpoints.runTests.callExecutionDetail("call-2"),
+        ),
+      ).toBe(true),
+    );
+    const input = await screen.findByPlaceholderText("Search field...");
+    fireEvent.mouseDown(input);
+    expect(
+      await screen.findByRole("option", {
+        name: "scenario.columns.Second call only",
+      }),
+    ).toBeVisible();
+    expect(input).toHaveValue("");
+    expect(ready).toHaveBeenLastCalledWith(false, { [variable]: "" });
+  });
+
   const dottedPath = "scenario.columns.profile.name";
 
   function mockDottedScenarioColumns({ firstMissing = false } = {}) {
@@ -876,5 +935,54 @@ describe("SimulationTestMode exact snapshot pagination", () => {
     expect(
       screen.getByRole("button", { name: "Load more calls" }),
     ).toBeEnabled();
+  });
+});
+
+describe("SimulationTestMode transcript values", () => {
+  beforeEach(() => {
+    mocks.get.mockReset();
+    mocks.post.mockReset();
+    installInitialResponses();
+    const original = mocks.get.getMockImplementation();
+    mocks.get.mockImplementation((url, config) =>
+      url === endpoints.runTests.callExecutionDetail("call-1")
+        ? Promise.resolve({
+            data: {
+              ...call("call-1"),
+              simulation_call_type: "text",
+              transcript: [
+                {
+                  role: "user",
+                  content: "Where is order 2?\nIt was due Monday.",
+                },
+                { role: "assistant", content: "Order 2 ships today." },
+                { role: "user", content: "Thanks." },
+              ],
+            },
+          })
+        : original(url, config),
+    );
+  });
+
+  it("keeps the joined value, and shows each message on its own with no tooltip when expanded", async () => {
+    render(
+      <SimulationTestMode initialRunTestId="run-1" variables={["output"]} />,
+    );
+    const row = (await screen.findByText("call.user_chat_transcript"))
+      .parentElement;
+    const cell = within(row).getByText(
+      '"Where is order 2? It was due Monday. Thanks."',
+    );
+
+    fireEvent.click(cell);
+
+    expect(
+      within(row).getByText("Where is order 2? It was due Monday."),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("Thanks.")).toBeInTheDocument();
+
+    fireEvent.mouseOver(cell);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });

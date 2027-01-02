@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "linkedin"
-version: "1.0.0"
+version: "1.2.0"
 name: "LinkedIn"
-description: "Retrieve OIDC profile, publish posts, read organization pages, and comment via LinkedIn."
+description: "Read the authenticated LinkedIn member profile through OpenID Connect."
 vendor:
   name: "LinkedIn"
   domains:
@@ -15,16 +15,16 @@ categories:
 tags:
   - "marketing"
   - "social-media"
-docsUrl: "https://learn.microsoft.com/en-us/linkedin/"
+docsUrl: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
 defaultProvider: "futureagi-rest"
 lifecycle:
   status: "active"
 sources:
   - fact: "vendor.domains"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
   - fact: "docsUrl"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
 x-omega:
   ee: "exclude"

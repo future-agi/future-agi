@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hr
+version: 1.0.0
+name: 'hr.harnsy.dev: AI employees catalog'
+description: Find AI employees on hr.harnsy.dev and install one in Claude Code, Codex, OpenClaw or Hermes Agent.
+vendor:
+  name: 'hr.harnsy.dev: AI employees catalog'
+  domains:
+  - harnsy.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://harnsy.dev/hire-ai-employees-openclaw-hermes-mcp?utm_source=directory&utm_medium=listing&utm_campaign=2026-11-30-directory-1&utm_content=mcp-registry
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://harnsy.dev/hire-ai-employees-openclaw-hermes-mcp?utm_source=directory&utm_medium=listing&utm_campaign=2026-11-30-directory-1&utm_content=mcp-registry
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

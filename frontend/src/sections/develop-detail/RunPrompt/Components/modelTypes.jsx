@@ -19,7 +19,7 @@ export const MODEL_TYPES = [
         LLM{" "}
         <CustomTooltip size="small" title={MODEL_TYPE_TOOLTIPS.llm} show>
           <SvgColor
-            sx={{ height: 12, width: 12 }}
+            sx={{ height: 11, width: 11 }}
             src="/assets/icons/ic_info.svg"
           />
         </CustomTooltip>
@@ -33,7 +33,7 @@ export const MODEL_TYPES = [
         Text-to-Speech{" "}
         <CustomTooltip size="small" title={MODEL_TYPE_TOOLTIPS.tts} show>
           <SvgColor
-            sx={{ height: 12, width: 12 }}
+            sx={{ height: 11, width: 11 }}
             src="/assets/icons/ic_info.svg"
           />
         </CustomTooltip>
@@ -47,7 +47,7 @@ export const MODEL_TYPES = [
         Speech-to-Text{" "}
         <CustomTooltip size="small" title={MODEL_TYPE_TOOLTIPS.stt} show>
           <SvgColor
-            sx={{ height: 12, width: 12 }}
+            sx={{ height: 11, width: 11 }}
             src="/assets/icons/ic_info.svg"
           />
         </CustomTooltip>
@@ -61,7 +61,7 @@ export const MODEL_TYPES = [
         Image Generation{" "}
         <CustomTooltip size="small" title={MODEL_TYPE_TOOLTIPS.image} show>
           <SvgColor
-            sx={{ height: 12, width: 12 }}
+            sx={{ height: 11, width: 11 }}
             src="/assets/icons/ic_info.svg"
           />
         </CustomTooltip>

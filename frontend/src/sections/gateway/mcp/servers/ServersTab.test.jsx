@@ -13,6 +13,10 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -451,6 +455,20 @@ describe("ServersTab catalog", () => {
     expect(screen.getByLabelText(/Server ID/)).toHaveValue("");
     expect(screen.getByLabelText(/URL/)).toHaveValue("");
     expect(screen.queryByText(/Filled in from the registry/)).toBeNull();
+  });
+
+  it("does not add a server under an ID that is in the list", async () => {
+    renderMcp(<ServersTab gatewayId="gw-1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Add server" }));
+    const id = await screen.findByLabelText(/Server ID/);
+    fireEvent.change(id, { target: { value: "github" } });
+    fireEvent.change(screen.getByLabelText(/URL/), {
+      target: { value: "https://other.example.com/mcp" },
+    });
+    expect(id).toHaveAccessibleDescription(/exists already/);
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add server" }));
+    expect(mockUpdateMutate).not.toHaveBeenCalled();
   });
 
   it("starts an org with no servers at the add flow", () => {

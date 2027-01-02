@@ -305,8 +305,11 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         """
         return query, params
 
-    def build_session_navigation_query(self) -> tuple[str, dict[str, Any]]:
+    def build_session_navigation_query(
+        self, *, message_refs: bool = True
+    ) -> tuple[str, dict[str, Any]]:
         """Return latest-live session aggregates and root messages in one read."""
+        del message_refs
 
         params = dict(self.params)
         time_scope = self._time_scope(params)
@@ -320,6 +323,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         if self.end_user_ids:
             params["end_user_ids"] = self.end_user_ids
             user_predicate = f"AND {resolved_user} IN %(end_user_ids)s"
+        message_value = "input"
 
         query = f"""
         WITH
@@ -342,7 +346,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
                     AS latest_trace_session_id,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
-                argMax(tuple(input), _version).1 AS latest_input,{usage_state},
+                argMax(tuple({message_value}), _version).1 AS latest_input,{usage_state},
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}{time_scope}

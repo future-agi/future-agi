@@ -220,12 +220,12 @@ const TraceChip = ({
               className="trace-chip__icon"
               icon={
                 state === "error"
-                  ? "mdi:alert-circle-outline"
+                  ? "solar:danger-circle-linear"
                   : state === "infra"
-                    ? "mdi:server-off"
-                    : "mdi:transit-connection-variant"
+                    ? "solar:server-linear"
+                    : "solar:routing-2-linear"
               }
-              width={12}
+              width={11}
               sx={{ flexShrink: 0 }}
             />
           )}
@@ -237,7 +237,7 @@ const TraceChip = ({
               minWidth: 0,
               color: "inherit",
               fontWeight: 500,
-              lineHeight: "18px",
+              lineHeight: "16px",
               fontVariantNumeric: "tabular-nums",
             }}
           >
@@ -253,8 +253,8 @@ const TraceChip = ({
                 borderColor: "divider",
                 borderRadius: "3px",
                 typography: "s3",
-                fontSize: 11,
-                lineHeight: "14px",
+                fontSize: 10,
+                lineHeight: "13px",
                 color: "text.secondary",
               }}
             >
@@ -272,7 +272,7 @@ const TraceChip = ({
               sx={{ p: 0, ml: 0.25, color: "text.secondary" }}
               tabIndex={-1}
             >
-              <Iconify icon="mdi:dots-horizontal" width={14} />
+              <Iconify icon="solar:menu-dots-linear" width={13} />
             </IconButton>
           ) : null}
         </Box>
@@ -302,7 +302,7 @@ const TraceChip = ({
             >
               {item.icon ? (
                 <ListItemIcon>
-                  <Iconify icon={item.icon} width={16} />
+                  <Iconify icon={item.icon} width={14} />
                 </ListItemIcon>
               ) : null}
               <ListItemText primaryTypographyProps={{ typography: "s1" }}>

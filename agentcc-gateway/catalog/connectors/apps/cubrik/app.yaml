@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: cubrik
+version: 1.0.0
+name: cubrik
+description: AI trading agents, backtests, portfolio, Analytics and your brokers, with OAuth sign-in
+vendor:
+  name: cubrik
+  domains:
+  - cubrik.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://cubrik.ai/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://cubrik.ai/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -44,18 +44,14 @@ const sd = (xs) => {
 };
 
 const Title = ({ children }) => (
-  <Typography
-    typography="s3"
-    color="text.disabled"
-    
-  >
+  <Typography typography="s3" color="text.disabled">
     {children}
   </Typography>
 );
 Title.propTypes = { children: PropTypes.node };
 
 /** One trial value chip in the `Mean | 1 | 2 | 3` row. */
-const TrialValue = ({ label, def, value, active, onClick }) => (
+const TrialValue = ({ label, def, value, display, active, onClick }) => (
   <Box
     role="button"
     tabIndex={0}
@@ -79,7 +75,10 @@ const TrialValue = ({ label, def, value, active, onClick }) => (
       fontWeight={600}
       sx={{ fontVariantNumeric: "tabular-nums" }}
     >
-      {formatValue(def, value, { agg: label === "Mean" ? "avg" : "value" })}
+      {display ||
+        (label === "Mean"
+          ? formatValue(def, value, { agg: "avg" })
+          : formatValue(def, value, { agg: "value", tries: 1 }))}
     </Typography>
   </Box>
 );
@@ -87,6 +86,7 @@ TrialValue.propTypes = {
   label: PropTypes.string,
   def: PropTypes.object,
   value: PropTypes.number,
+  display: PropTypes.string,
   active: PropTypes.bool,
   onClick: PropTypes.func,
 };
@@ -203,14 +203,21 @@ const ScoreCard = ({
   const failedExplanation =
     trialScore?.status === "error"
       ? trialScore.explanation
-      : score?.error_trials > 0
+      : trialScore?.status !== "assessed" && score?.error_trials > 0
         ? score.explanation
         : null;
   const failedText = isUnexpectedFailure(failedExplanation)
     ? UNEXPECTED_FAILURE_NOTE
     : failedEvalSentence(failedExplanation);
-  const reason = trialScore?.reason ?? score?.reason ?? failedText;
-  const evalVersion = trialScore?.evaluator_version ?? score?.evaluator_version;
+  // With several tries each has its own reason: never another try's.
+  const reason =
+    trialScore?.reason ??
+    (trials.length > 1 ? null : score?.reason) ??
+    failedText;
+  const evalVersion =
+    trialScore?.evaluator_version ??
+    score?.evaluator_version ??
+    def.version_labels?.[run.run_id];
   const valueShown = override?.value ?? score?.value;
   const judgeModel =
     shown?.judge_model ?? score?.judge_model ?? def.judge_model ?? null;
@@ -243,7 +250,7 @@ const ScoreCard = ({
           aria-label="Close score card"
           onClick={onClose}
         >
-          <Iconify icon="mdi:close" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
 
@@ -289,26 +296,30 @@ const ScoreCard = ({
                   ? score.display
                   : formatValue(def, valueShown, {
                       agg: values.length > 1 ? "avg" : "value",
+                      tries: values.length,
                     }))}
             </Typography>
           </CustomTooltip>
         </Box>
-        {threshold != null && (
+        {/* Without a declared direction a score neither passes nor fails. */}
+        {threshold != null && (passFail || def.higher_is_better != null) && (
           <Box>
             <Title>Pass mark</Title>
             <Typography typography="s1">
-              {passFail ? "Pass" : `≥ ${threshold}`}
+              {passFail
+                ? "Pass"
+                : `${def.higher_is_better ? "≥" : "≤"} ${threshold}`}
             </Typography>
           </Box>
         )}
-        <Box>
-          <Title>Direction</Title>
-          <Typography typography="s1">
-            {def.higher_is_better === false
-              ? "Lower is better"
-              : "Higher is better"}
-          </Typography>
-        </Box>
+        {def.higher_is_better != null && (
+          <Box>
+            <Title>Direction</Title>
+            <Typography typography="s1">
+              {def.higher_is_better ? "Higher is better" : "Lower is better"}
+            </Typography>
+          </Box>
+        )}
         <Box>
           <Title>Eval</Title>
           <Typography typography="s1">
@@ -343,8 +354,8 @@ const ScoreCard = ({
           }}
         >
           <Iconify
-            icon="mdi:account-outline"
-            width={16}
+            icon="solar:user-linear"
+            width={14}
             sx={{ color: "text.secondary" }}
           />
           <Box sx={{ minWidth: 0 }}>
@@ -376,6 +387,7 @@ const ScoreCard = ({
                 label={`${t.trial}`}
                 def={def}
                 value={t.scores[def.key].value}
+                display={t.scores[def.key].display}
                 active={i + 1 === trial}
                 onClick={() => onTrialChange?.(i + 1)}
               />
@@ -401,7 +413,7 @@ const ScoreCard = ({
               }}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="basil:copy-outline" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
           </Stack>
           <ReasonText text={reason} />
@@ -411,6 +423,11 @@ const ScoreCard = ({
             </Typography>
           )}
         </Box>
+      )}
+      {!reason && !skipped && trialScore?.status === "assessed" && (
+        <Typography typography="s2" color="text.secondary" sx={{ mb: 1.25 }}>
+          No reason was saved for this score.
+        </Typography>
       )}
 
       {inputsUsedLines(readInputs).length > 0 && (
@@ -430,27 +447,19 @@ const ScoreCard = ({
       )}
 
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <CustomTooltip
-          show={!evalTraceId}
-          size="small"
-          placement="top"
-          arrow
-          title="No eval trace was recorded for this score"
-        >
-          <span>
-            <Button
-              size="small"
-              variant="text"
-              disabled={!evalTraceId}
-              onClick={() => setEvalTraceOpen(true)}
-              data-testid="score-card-eval-trace"
-              endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
-              sx={{ typography: "s2" }}
-            >
-              Eval trace
-            </Button>
-          </span>
-        </CustomTooltip>
+        {/* Only a score that recorded its evaluator's trace has one to open. */}
+        {evalTraceId && (
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => setEvalTraceOpen(true)}
+            data-testid="score-card-eval-trace"
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
+            sx={{ typography: "s2" }}
+          >
+            Eval trace
+          </Button>
+        )}
         <OpenInEvalsLink
           datasetId={run?.dataset_id}
           metricKey={def.key}
@@ -463,7 +472,7 @@ const ScoreCard = ({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="mdi:pencil-outline" width={14} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={13} />}
             onClick={() => setEditing(true)}
             disabled={!canOverride}
           >

@@ -19,7 +19,7 @@ const ExperimentResponseTimeCellRenderer = ({ value }) => {
       <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
         {/* <Iconify
           icon="solar:clock-circle-linear"
-          sx={{ width: "14px", height: "14px", color: "text.primary" }}
+          sx={{ width: "13px", height: "13px", color: "text.primary" }}
         /> */}
         {value}
       </Box>

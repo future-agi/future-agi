@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "deepseek"
-version: "1.0.0"
+version: "1.0.1"
 name: "DeepSeek"
 description: "Run DeepSeek chat/reasoning completions, inspect available models, and query account balance."
 vendor:
@@ -17,7 +17,8 @@ tags:
 docsUrl: "https://api-docs.deepseek.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.deepseek.com/"

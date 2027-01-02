@@ -33,8 +33,8 @@ describe("modelLinks and DuplicateModelNotice", () => {
       />,
     );
     expect(
-      screen.getByText("1 model is served by multiple providers"),
+      screen.getByText("Models listed by more than one provider"),
     ).toBeInTheDocument();
-    expect(screen.getByText(/gpt-4o \(openai, azure\)/)).toBeInTheDocument();
+    expect(screen.getByText(/"gpt-4o" is listed by azure and openai/)).toBeInTheDocument();
   });
 });

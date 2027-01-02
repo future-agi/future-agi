@@ -24,7 +24,7 @@ const EvaluationPresetCard = React.forwardRef(
       >
         <Typography
           variant="body2"
-          fontSize={12}
+          fontSize={11}
           color={"text.primary"}
           fontWeight={500}
         >
@@ -32,7 +32,7 @@ const EvaluationPresetCard = React.forwardRef(
         </Typography>
         <Typography
           variant="caption"
-          fontSize={12}
+          fontSize={11}
           fontWeight={400}
           color="text.secondary"
         >

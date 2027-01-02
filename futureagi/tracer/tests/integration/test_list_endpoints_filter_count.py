@@ -59,6 +59,23 @@ def _observe_usage_rows(seeded: list[SeededRow]) -> list[SeededRow]:
     ]
 
 
+def _effective_trace_status_rows(seeded: list[SeededRow]) -> list[SeededRow]:
+    """Derive one root row per trace with effective trace status.
+
+    Effective trace status is ``ERROR`` when any span in the trace has
+    ``ERROR`` status, and otherwise the root span's status.
+    """
+    groups: dict[str, list[SeededRow]] = {}
+    for row in seeded:
+        groups.setdefault(row.trace_id, []).append(row)
+    result: list[SeededRow] = []
+    for rows in groups.values():
+        root = next(row for row in rows if row.parent_span_id is None)
+        has_error = any((row.status or "").upper() == "ERROR" for row in rows)
+        result.append(replace(root, status="ERROR") if has_error else root)
+    return result
+
+
 def _expected_count(case, seeded: list[SeededRow]) -> int:
     """Aggregate per-span predicate to the case's target unit."""
     if _is_observe_usage_case(case):
@@ -103,11 +120,18 @@ def _expected_count(case, seeded: list[SeededRow]) -> int:
     if case.target_type in ("spans", "voiceCalls"):
         return sum(1 for r in seeded if case.expected_predicate(r))
     if case.target_type == "traces":
+        if case.col_type == "SYSTEM_METRIC" and case.column_id == "status":
+            # Trace status filters use effective trace status: ERROR when any
+            # span in the trace has ERROR status, otherwise the root span's
+            # status.
+            return sum(
+                1
+                for row in _effective_trace_status_rows(seeded)
+                if case.expected_predicate(row)
+            )
         if case.col_type == "SYSTEM_METRIC" and case.filter_type == "datetime":
-            # Trace datetime filters bind to the displayed root timestamp,
-            # not to any child span in the trace.  Counting every matching
-            # child and then de-duplicating trace ids would incorrectly include
-            # a trace whose root is exactly on a strict greater-than boundary.
+            # Trace datetime filters bind to the displayed root span, not to
+            # any child span in the trace.
             return sum(
                 1
                 for r in seeded

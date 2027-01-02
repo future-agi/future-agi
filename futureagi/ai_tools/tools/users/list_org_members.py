@@ -33,7 +33,12 @@ class ListOrgMembersTool(BaseTool):
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
             org_role_expression,
+            require_org_roster_access,
         )
+
+        refused = require_org_roster_access(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
 

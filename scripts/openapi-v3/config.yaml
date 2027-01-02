@@ -1,0 +1,10 @@
+package: client
+generate:
+  models: true
+  client: true
+compatibility:
+  always-prefix-enum-values: true
+output-options:
+  response-type-suffix: HTTPResponse
+  overlay:
+    path: overlay.yaml

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "channable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Channable"
 description: "Ecommerce feed management and marketplace order sync platform automating catalog rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.channable.com/v1/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.channable.com/v1/docs"

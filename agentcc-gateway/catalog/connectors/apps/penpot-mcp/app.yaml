@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "penpot-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Penpot MCP"
 description: "Inspect open-source Penpot UI design files, components, and CSS tokens via remote MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.penpot.app/technical-guide/developer/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.penpot.app/technical-guide/developer/"

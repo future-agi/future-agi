@@ -20,9 +20,15 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+import math
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+from itertools import islice
+
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.functions import Length
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
@@ -36,6 +42,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
+from tracer import ee_boundary
 from tracer.models.insights import (
     InsightConfig,
     InsightLens,
@@ -43,7 +50,8 @@ from tracer.models.insights import (
     InsightUnit,
     InsightUnitType,
 )
-from tracer.serializers.filters import SessionFilterListField
+from tracer.serializers.filters import FilterListField, SessionFilterListField
+from tracer.services import insights_compare, insights_split
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_users as users_service
 from tracer.services.insight_lost_runs import settle_lost_runs
@@ -76,6 +84,8 @@ MAX_SAMPLE = 1000
 # Units an estimate names from the start of a run's sample.
 ESTIMATE_SAMPLE_IDS = 20
 UNITS_PAGE = 50
+REPORT_HISTORY_LIMIT = 50
+REPORT_LIST_BATCH = 100
 MAX_CONTENT_UNITS = 20
 ASKS_PER_HOUR = 120
 # Each cited image shown rebuilds its unit from ClickHouse (the browser keeps
@@ -83,6 +93,11 @@ ASKS_PER_HOUR = 120
 MEDIA_VIEWS_PER_HOUR = 600
 # Units of the last reports whose measured size sizes a new estimate.
 TYPICAL_UNITS = 200
+
+
+# Observe's own units. A report on the calls of a simulation run is made only
+# through that run's routes, so Observe never takes or lists it.
+OBSERVE_UNITS = [c for c in InsightUnitType.choices if c[0] != InsightUnitType.CALLS]
 
 
 # ─── Request serializers ─────────────────────────────────────────────────────
@@ -97,7 +112,7 @@ class InsightAttributeSerializer(serializers.Serializer):
 
 class InsightConfigInputSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=255)
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS)
     lens = serializers.ChoiceField(choices=InsightLens.choices)
     question = serializers.CharField(max_length=500)
     agent_description = serializers.CharField(
@@ -147,9 +162,87 @@ def normalize_scope(scope) -> dict:
     return scope
 
 
+def _group_time(value):
+    """An ISO time as an aware datetime (UTC when it names no zone), or
+    None when it can't be read."""
+    from datetime import UTC
+
+    from django.utils.dateparse import parse_datetime
+
+    try:
+        moment = parse_datetime(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return moment if timezone.is_aware(moment) else moment.replace(tzinfo=UTC)
+
+
+class InsightCompareGroupSerializer(serializers.Serializer):
+    # "Prompt v2.4", "earlier versions", "After the change"… The API field is
+    # named label, as Field's own.
+    label = serializers.CharField(max_length=80)  # type: ignore[assignment]
+    # The group's [start, end) as ISO times: a unit belongs to it by when it
+    # started. Optional when the compare has a split.
+    window = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        min_length=2,
+        max_length=2,
+        required=False,
+    )
+
+    def validate_window(self, value):
+        start, end = (_group_time(item) for item in value)
+        if start is None or end is None:
+            raise serializers.ValidationError("Use ISO times for a group's days.")
+        if start >= end:
+            raise serializers.ValidationError("A group's days end before they start.")
+        return [start.isoformat(), end.isoformat()]
+
+
+class InsightCompareSplitSerializer(serializers.Serializer):
+    """What splits the groups (tracer/services/insights_split.py): group a
+    ran ``value``, a prompt version (its id) or a model ("provider/model");
+    group b ran another version of its template, or another model."""
+
+    lane = serializers.ChoiceField(choices=insights_split.LANES)
+    value = serializers.CharField(max_length=255)
+    # The [start, end) the split reads each unit's spans in, as ISO times:
+    # rows handed over by id carry no window of their own.
+    window = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        min_length=2,
+        max_length=2,
+        required=False,
+    )
+
+    def validate_window(self, value):
+        return InsightCompareGroupSerializer().validate_window(value)
+
+
+class InsightCompareSerializer(serializers.Serializer):
+    """Two groups of a report's units it compares (a change explanation's
+    before/after report): split by the prompt version or model each unit
+    ran, or by the days after the change and the days before."""
+
+    a = InsightCompareGroupSerializer()
+    b = InsightCompareGroupSerializer()
+    split = InsightCompareSplitSerializer(required=False)
+
+    def validate(self, attrs):
+        if not attrs.get("split") and not (
+            attrs["a"].get("window") and attrs["b"].get("window")
+        ):
+            raise serializers.ValidationError(
+                "Give both groups their days, or the split that tells them apart."
+            )
+        return attrs
+
+
 class InsightScopeSerializer(serializers.Serializer):
     filters = serializers.ListField(child=serializers.JSONField(), required=False)
-    label = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(max_length=300, required=False, allow_blank=True)  # type: ignore[assignment]
     # A preset window is re-anchored to now on rerun; a custom one stays.
     preset = serializers.CharField(max_length=16, required=False, allow_blank=True)
     window = serializers.ListField(
@@ -157,6 +250,9 @@ class InsightScopeSerializer(serializers.Serializer):
     )
     # The Users view's search text, for a report on users.
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # The two groups a before/after report compares; its page shows each
+    # category's share in either group.
+    compare = InsightCompareSerializer(required=False)
 
     def validate_preset(self, value):
         value = LEGACY_PRESETS.get(value, value)
@@ -212,7 +308,7 @@ class InsightEstimateRequestSerializer(serializers.Serializer):
     action = serializers.ChoiceField(
         choices=["run", "ask", "draft", "preview"], required=False, default="run"
     )
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices, required=False)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS, required=False)
     # A scope the server counts, or how many rows are handed over by id (a
     # selection, or a run again on the same rows), which need no count.
     scope = InsightScopeSerializer(required=False)
@@ -233,7 +329,7 @@ class InsightEstimateRequestSerializer(serializers.Serializer):
 
 class InsightDraftSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
-    unit = serializers.ChoiceField(choices=InsightUnitType.choices)
+    unit = serializers.ChoiceField(choices=OBSERVE_UNITS)
     lens = serializers.ChoiceField(choices=InsightLens.choices)
     goal = serializers.CharField(max_length=500, required=False, allow_blank=True)
     agent_description = serializers.CharField(
@@ -341,6 +437,7 @@ class InsightConfigItemSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     latest_run = InsightRunSummarySerializer(allow_null=True)
     runs = InsightRunSummarySerializer(many=True, required=False)
+    run_count = serializers.IntegerField(required=False)
 
 
 class InsightConfigListResultSerializer(serializers.Serializer):
@@ -384,6 +481,8 @@ class InsightRunDetailSerializer(serializers.Serializer):
     finished_at = serializers.DateTimeField(allow_null=True)
     previous_run_id = serializers.UUIDField(allow_null=True)
     next_run_id = serializers.UUIDField(allow_null=True)
+    run_number = serializers.IntegerField()
+    run_count = serializers.IntegerField()
 
 
 class InsightRunResponseSerializer(serializers.Serializer):
@@ -415,7 +514,8 @@ class InsightRunStopResponseSerializer(serializers.Serializer):
 
 class InsightUnitItemSerializer(serializers.Serializer):
     unit_id = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     user_id = serializers.CharField(allow_blank=True)
     session_id = serializers.CharField(allow_blank=True)
     time = serializers.DateTimeField(allow_null=True)
@@ -453,6 +553,11 @@ class InsightDraftResponseSerializer(serializers.Serializer):
     result = InsightDraftResultSerializer()
 
 
+class InsightSetupProblemSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
+
+
 class InsightEstimateResultSerializer(serializers.Serializer):
     population = serializers.IntegerField()
     population_is_lower_bound = serializers.BooleanField()
@@ -476,6 +581,10 @@ class InsightEstimateResultSerializer(serializers.Serializer):
     # The largest sample (10 or more) the credits left pay for.
     credit_max_sample = serializers.IntegerField(allow_null=True)
     credit_message = serializers.CharField(allow_null=True)
+    # Why no report can run here until an administrator changes the setup
+    # (code "license" or "model_setup", and the reason); null when a run can
+    # start. A run started anyway is refused with the same reason.
+    setup_problem = InsightSetupProblemSerializer(allow_null=True, required=False)
 
 
 class InsightEstimateResponseSerializer(serializers.Serializer):
@@ -526,6 +635,33 @@ def _runs(request):
         request,
         organization=getattr(request, "organization", None),
         organization_lookup="organization",
+    )
+
+
+def observe_config(request, config_id):
+    """Observe's saved report with this id: never a simulation run's. Every
+    Observe view that starts from a config id in the address finds it here,
+    among the reports the caller's workspace may read."""
+    return _configs(request).filter(id=config_id, test_execution__isnull=True).first()
+
+
+def observe_project_configs(project):
+    """Observe's saved reports of a project: never a simulation run's. Observe's
+    report list and its launch by report id read here."""
+    return InsightConfig.objects.filter(
+        project=project, deleted=False, test_execution__isnull=True
+    )
+
+
+def observe_report(request, run_id, *, related=(), **extra):
+    """Observe's report run with this id: never a simulation run's. Every
+    Observe view that starts from a run id in the address finds it here,
+    among the runs the caller's workspace may read."""
+    return (
+        _runs(request)
+        .filter(id=run_id, test_execution__isnull=True, **extra)
+        .select_related(*related)
+        .first()
     )
 
 
@@ -608,22 +744,88 @@ def _run_summary(run) -> dict:
     }
 
 
-def _config_item(config, *, with_runs=False) -> dict:
-    runs = list(
-        config.runs.filter(deleted=False)
-        .annotate(
-            skipped_count=Count("units", filter=Q(units__status="skipped")),
-            read_count=Count(
-                "units", filter=Q(units__status="done", units__included=True)
-            ),
-            # Read, but left out by the lens; read, but failed.
-            excluded_count=Count(
-                "units", filter=Q(units__status="done", units__included=False)
-            ),
-            failed_count=Count("units", filter=Q(units__status="failed")),
-        )
-        .order_by("-created_at")
+def _summary_runs(runs):
+    """Count units only after the caller has restricted the run IDs."""
+    return runs.only(
+        "id",
+        "config_id",
+        "status",
+        "stage",
+        "created_at",
+        "finished_at",
+        "population_size",
+        "sample_size",
+        "analysed_count",
+        "taxonomy_mode",
+        "result",
+        "progress",
+        "error",
+        "scope",
+    ).annotate(
+        skipped_count=Count("units", filter=Q(units__status="skipped")),
+        read_count=Count("units", filter=Q(units__status="done", units__included=True)),
+        excluded_count=Count(
+            "units", filter=Q(units__status="done", units__included=False)
+        ),
+        failed_count=Count("units", filter=Q(units__status="failed")),
     )
+
+
+def _config_list(project, configs=None) -> list[dict]:
+    # One indexed lookup per config in SQL. Only the latest visible run's
+    # units contribute to a card, regardless of the length of its history.
+    runs = InsightRun.objects.filter(
+        project=project, organization_id=project.organization_id, deleted=False
+    )
+    latest = runs.filter(config_id=OuterRef("pk")).order_by("-created_at", "-pk")
+    if configs is None:
+        configs = observe_project_configs(project).filter(
+            organization_id=project.organization_id
+        )
+    configs = (
+        configs.annotate(latest_id=Subquery(latest.values("pk")[:1]))
+        .order_by("-created_at", "-pk")
+        .iterator(chunk_size=REPORT_LIST_BATCH)
+    )
+    # The API returns all configs. Bound both the IN list and the number of
+    # full result documents held in memory while building the summaries.
+    items = []
+    while batch := list(islice(configs, REPORT_LIST_BATCH)):
+        ids = [c.latest_id for c in batch if c.latest_id is not None]
+        by_id = {
+            run.pk: run for run in _summary_runs(runs.filter(pk__in=ids).order_by())
+        }
+        for config in batch:
+            current = by_id.get(config.latest_id)
+            # A run may have been removed between the two reads.
+            selected = [current] if current and current.config_id == config.pk else []
+            items.append(_config_item(config, runs=selected))
+    return items
+
+
+def _report_runs(config):
+    return config.runs.filter(
+        project_id=config.project_id,
+        organization_id=config.organization_id,
+        deleted=False,
+    )
+
+
+def _config_item(config, *, with_runs=False, runs=None, runs_of=None) -> dict:
+    """A saved report as the list shows it. ``runs_of``: the reports that may
+    be shown for it (a simulation run leaves out those that read a deleted
+    call); Observe shows all of the config's."""
+    run_count = None
+    if runs is None:
+        base = _report_runs(config) if runs_of is None else runs_of
+        history = base.order_by("-created_at", "-pk")
+        # Slicing after the unit join aggregates the entire history first.
+        limit = REPORT_HISTORY_LIMIT if with_runs else 1
+        ids = history.values("pk")[:limit]
+        runs = list(_summary_runs(history.filter(pk__in=Subquery(ids))))
+        if with_runs:
+            run_count = base.count()
+    summaries = [_run_summary(run) for run in runs]
     item = {
         "id": config.id,
         "name": config.name,
@@ -638,10 +840,12 @@ def _config_item(config, *, with_runs=False) -> dict:
         "has_taxonomy": bool((config.taxonomy or {}).get("subs")),
         "taxonomy": config.taxonomy or {},
         "created_at": config.created_at,
-        "latest_run": _run_summary(runs[0]) if runs else None,
+        "latest_run": summaries[0] if summaries else None,
     }
     if with_runs:
-        item["runs"] = [_run_summary(r) for r in runs[:50]]
+        item["runs"] = summaries
+        if run_count is not None:
+            item["run_count"] = run_count
     return item
 
 
@@ -680,6 +884,16 @@ def _start(run) -> None:
         run.save(update_fields=["status", "error", "updated_at"])
 
 
+def builtin_engine() -> dict | None:
+    """The engine a simulation run's report runs on: the built-in one, whether
+    or not an agent is configured. The server sets it; no request does. None
+    where the enterprise package is absent."""
+    version = ee_boundary.insights_builtin_engine_version()
+    if version is None:
+        return None
+    return {"kind": "builtin", "version": version}
+
+
 def _pipeline():
     try:
         from ee.agenthub.insights import draft, pipeline
@@ -687,6 +901,17 @@ def _pipeline():
     except ImportError:
         return None
     return draft, pipeline, InsightModelError
+
+
+def _setup_problem() -> dict | None:
+    """Why no report can run on this install until an administrator changes
+    its setup (``ee_boundary.insights_setup_refusal``), or None. Never blocks
+    on its own failure: a preflight that can't tell lets the run try."""
+    try:
+        return ee_boundary.insights_setup_refusal()
+    except Exception:  # noqa: BLE001 - a preflight that can't tell lets the run try
+        logger.warning("insight_setup_preflight_failed", exc_info=True)
+        return None
 
 
 def _billing():
@@ -700,7 +925,15 @@ def _billing():
 
 
 def _charge(
-    org, cost_usd, source: str, source_id, *, unpriced=False, spend=None, models=None
+    org,
+    cost_usd,
+    source: str,
+    source_id,
+    *,
+    unpriced=False,
+    spend=None,
+    models=None,
+    workspace_id=None,
 ) -> None:
     """Charge a step's model spend as AI credits (a no-op without billing).
     ``spend`` puts its calls and tokens on the usage event, and its flag for
@@ -716,6 +949,7 @@ def _charge(
             spend=spend,
             unpriced=unpriced,
             models=models,
+            workspace_id=workspace_id,
         )
 
 
@@ -751,16 +985,49 @@ CREDIT_MESSAGES = {
 }
 
 
-def _credit_amount(credits: float) -> str:
-    """Credits as the Ask page prints them: whole from 10 up, else to a tenth."""
-    if credits >= 10:
-        return f"{credits:,.0f}"
-    return f"{credits:.1f}".rstrip("0").rstrip(".")
+def _usd_amount(credits: float) -> str:
+    """Server credits ($0.01 each) formatted in US dollars, matching frontend
+    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = max(0.0, value)
+    if 0 < safe < 1:
+        return "<$0.01"
+    whole = math.trunc(safe)
+    cents = whole + (1 if safe - whole >= 0.5 else 0)
+    usd = Decimal(str(float(cents) / 100))
+    with localcontext() as ctx:
+        exp = usd.as_tuple().exponent
+        extra = abs(exp) if isinstance(exp, int) else 0
+        ctx.prec = max(ctx.prec, len(usd.as_tuple().digits) + extra + 10)
+        quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"${quantized:,.2f}"
 
 
-def _credit_count(credits: float) -> str:
-    amount = _credit_amount(credits)
-    return f"{amount} credit{'' if amount == '1' else 's'}"
+def _credit_amount(credits: float, unit: str | None = None) -> str:
+    """Display amount for refusal prose: US dollars on Observe/Insights Hub,
+    and $1 credits on a simulation run's ``calls``."""
+    if unit == "calls":
+        dollars = credits / 100
+        text = f"{dollars:,.2f}" if dollars >= 0.01 else f"{dollars:.4f}"
+        return text.rstrip("0").rstrip(".")
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else amount
+
+
+def _credit_count(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        amount = _credit_amount(credits, unit)
+        return f"{amount} credit{'' if amount == '1' else 's'}"
+    return _usd_amount(credits)
+
+
+def _credit_words(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        return f"about {_credit_count(credits, unit)}"
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else f"about {amount}"
 
 
 def _credit_verdict(
@@ -771,32 +1038,49 @@ def _credit_verdict(
     what: str,
     unit: str | None = None,
     sizing: dict | None = None,
+    cap: float | None = None,
+    used: float = 0.0,
 ):
     """The organization's credit cap against a step costing about
     ``cost_usd``: None when it may run, else why not, what is left and, for a
     report, the largest sample that fits."""
-    refused = billing.check(org, cost_usd)
+    if cap is None:
+        refused = billing.check(org, cost_usd)
+    else:
+        refused = billing.check(org, cost_usd, cap=cap, used=used)
     if refused is None:
         return None
-    needed = billing.credits(cost_usd)
+    needed = billing.credits(cost_usd, org.id)
     left = fits = None
     # The free tier's credits, or a pause budget the step would cross: what
     # is left, and the largest report sample it pays for.
-    if refused.error_code in ("FREE_TIER_LIMIT", "BUDGET_LIMIT"):
+    if refused.error_code in (
+        "FREE_TIER_LIMIT",
+        "DEVELOPER_CREDITS_EXHAUSTED",
+        "BUDGET_LIMIT",
+    ):
         budget = refused.error_code == "BUDGET_LIMIT"
         left = max(0.0, float(refused.limit or 0) - float(refused.current_usage or 0))
-        if unit is not None:
+        # A report on a run's calls reads every call: no smaller sample fits.
+        if unit is not None and unit != "calls":
             fits = billing.largest_sample(
-                left, MIN_SAMPLE, MAX_SAMPLE, **(sizing or {})
+                left, MIN_SAMPLE, MAX_SAMPLE, org_id=org.id, **(sizing or {})
             )
         some = left >= 0.05
         if budget:
-            amount = _credit_amount(left) if some else "no"
+            amount = _credit_amount(left, unit) if some else "no"
             have = f"your budget limit allows {amount} more"
         else:
-            have = f"you have {_credit_amount(left) if some else 'none'} left"
-        message = f"{what} needs about {_credit_count(needed)}; {have} this month."
-        if fits:
+            have = f"you have {_credit_amount(left, unit) if some else 'none'} left"
+        needs = f"{what} needs {_credit_words(needed, unit)}"
+        message = f"{needs}; {have} this month."
+        if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
+            # Sign-up and added credits: none of them come back next month.
+            message = (
+                f"{needs}; your credits are used up. Add credits or upgrade your "
+                "plan in billing to run it."
+            )
+        elif fits:
             message += f" A sample of up to {fits:,} {unit} fits."
         elif budget:
             message += " Raise or remove it in billing to run this."
@@ -824,35 +1108,43 @@ _STEPS = {
 }
 
 
-def _typical_unit_chars(project, unit: str) -> int | None:
-    """How large a unit of this project reads, in rendered characters: the
-    mean the agent measured on the units of its last completed reports on
-    the same kind of unit (insights-agent/v2 runs record it), or None."""
+def _typical_unit_chars(project, unit: str | None, *, text=False) -> int | None:
+    """How large a unit of this project reads, in characters: the mean over
+    the units of its last completed reports on the same kind of unit, or None.
+    An insights-agent/v2 run records what it rendered of each; the other
+    engines are given the text that is kept with the unit (``text``)."""
     if project is None:
         return None
-    rows = (
-        InsightUnit.objects.filter(
-            run__project=project,
-            run__unit=unit,
-            run__status="completed",
-            run__deleted=False,
-            status="done",
-        )
-        .order_by("-run__created_at", "-id")
-        .values_list("metrics", flat=True)[:TYPICAL_UNITS]
-    )
+    last = InsightUnit.objects.filter(
+        run__project=project,
+        run__unit=unit,
+        run__status="completed",
+        run__deleted=False,
+        status="done",
+    ).order_by("-run__created_at", "-id")
     sizes = []
-    for metrics in rows:
-        chars = ((metrics or {}).get("coverage") or {}).get("chars_total")
-        if isinstance(chars, int) and not isinstance(chars, bool) and chars > 0:
-            sizes.append(chars)
+    if text:
+        # Chosen first, so that no other unit's text is read to be measured.
+        chosen = list(last.values_list("pk", flat=True)[:TYPICAL_UNITS])
+        kept = InsightUnit.objects.filter(pk__in=chosen).annotate(n=Length("content"))
+        sizes = [chars for chars in kept.values_list("n", flat=True) if chars]
+    else:
+        for metrics in last.values_list("metrics", flat=True)[:TYPICAL_UNITS]:
+            chars = ((metrics or {}).get("coverage") or {}).get("chars_total")
+            if isinstance(chars, int) and not isinstance(chars, bool) and chars > 0:
+                sizes.append(chars)
     return sum(sizes) // len(sizes) if sizes else None
 
 
-def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
+def _sizing(
+    unit: str | None, project=None, engine: dict | None = None, *, step="run"
+) -> dict:
     """What a step's cost depends on: the engine the run is pinned to
     (``engine``), else the one it would likely start on, the models that
-    engine runs on, the kind of unit and how large one typically reads."""
+    engine runs on, the kind of unit and how large one typically reads. The
+    texts of the last reports are measured for a report only: no other step's
+    price depends on them. A report made while at most 9,000 characters of a
+    conversation were read says no more than that of a long one."""
     try:
         from ee.agenthub.insights.agent import (
             CONTRACT_V2,
@@ -868,11 +1160,13 @@ def _sizing(unit: str | None, project=None, engine: dict | None = None) -> dict:
     else:
         contract = engine.get("contract") if is_omega(engine) else None
         models = (engine.get("models") or expected_models()) if contract else None
-    sizing = {"contract": contract, "unit": unit}
+    sizing: dict = {"contract": contract, "unit": unit}
     if models:
         sizing["models"] = models
     if contract == CONTRACT_V2:
         sizing["unit_chars"] = _typical_unit_chars(project, unit)
+    elif step == "run" and (chars := _typical_unit_chars(project, unit, text=True)):
+        sizing["unit_chars"] = chars
     return sizing
 
 
@@ -883,7 +1177,9 @@ def _step_cost(
     if step == "run":
         return billing.run_cost(sample_size or DEFAULT_SAMPLE, **sizing)
     if step == "preview":
-        return billing.preview_cost(sizing.get("models"))
+        return billing.preview_cost(
+            sizing.get("models"), units=sample_size if sample_size else None
+        )
     if step == "ask":
         return billing.ask_cost(
             agent=bool(sizing.get("contract")), models=sizing.get("models")
@@ -892,7 +1188,13 @@ def _step_cost(
 
 
 def _credit_estimate(
-    org, sample_size: int, unit: str | None, project=None, *, step="run"
+    org,
+    sample_size: int,
+    unit: str | None,
+    project=None,
+    *,
+    step="run",
+    engine: dict | None = None,
 ) -> dict:
     """A step's cost and whether the credit cap lets it start; null off Cloud.
     Reports are sized for the engine and units they would read. Other actions
@@ -913,9 +1215,9 @@ def _credit_estimate(
         return out
     # A draft is the built-in engine's; the other steps run on the agent's
     # models when there is one.
-    sizing = _sizing(unit, project) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
-    out["credits_estimate"] = billing.credits(cost)
+    out["credits_estimate"] = billing.credits(cost, getattr(org, "id", None))
     try:
         verdict = _credit_verdict(
             billing,
@@ -957,6 +1259,8 @@ def _credits_refused(
     project=None,
     engine=None,
     saved_categories=False,
+    project_cap: float | None = None,
+    project_used: float = 0.0,
 ):
     """A 402/403 when billing refuses a step: why, what it needs, what is
     left and, for a report, the largest sample that fits on ``engine`` (into
@@ -964,7 +1268,7 @@ def _credits_refused(
     billing = _billing()
     if billing is None:
         return None
-    sizing = _sizing(unit, project, engine) if step != "draft" else {}
+    sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     if saved_categories:
         sizing["saved_categories"] = True
     try:
@@ -975,6 +1279,8 @@ def _credits_refused(
             what=_STEPS[step],
             unit=unit,
             sizing=sizing,
+            cap=project_cap,
+            used=project_used,
         )
     except billing.CreditCheckUnavailable:
         # Fail closed: reports run on Future AGI's model keys, so an outage
@@ -987,7 +1293,7 @@ def _credits_refused(
         return None
     refused = verdict["refused"]
     return gm.custom_error_response(
-        402 if refused.error_code == "PAYMENT_REQUIRED" else 403,
+        402 if refused.error_code in ("PAYMENT_REQUIRED", "PROJECT_CAP") else 403,
         {
             "message": verdict["message"],
             "error_code": refused.error_code or "INSIGHTS_CREDITS",
@@ -1006,7 +1312,7 @@ def _is_date_item(item) -> bool:
     ) in ("datetime", "date")
 
 
-def _scope_filters(scope: dict) -> list[dict]:
+def _scope_filters(scope: dict, *, unit: str) -> list[dict]:
     """The scope's filters, its window among them as their created_at item.
     A scope without a window can't be read on the server."""
     filters = [dict(item) for item in scope.get("filters") or [] if item]
@@ -1015,7 +1321,20 @@ def _scope_filters(scope: dict) -> list[dict]:
         if len(window) != 2:
             raise serializers.ValidationError("Choose a date range for the report.")
         filters.append(_window_item(window))
-    return SessionFilterListField().run_validation(filters)
+    field = FilterListField() if unit == "users" else SessionFilterListField()
+    return field.run_validation(filters)
+
+
+def _scope_days(scope: dict, unit: str) -> tuple[datetime, datetime] | None:
+    """The [start, end] a run over ``scope`` reads, or None when unknown."""
+    try:
+        _, start, end = rows_service._frozen_filters(
+            _scope_filters(scope, unit=unit), rows_service.ROW_TYPE[unit]
+        )
+    # PopulationUnavailable is a ValueError; TypeError covers non-dict items.
+    except (serializers.ValidationError, ValueError, TypeError):
+        return None
+    return start, end
 
 
 def _scope_population(request, project, unit: str, scope: dict, *, finish=False):
@@ -1025,7 +1344,7 @@ def _scope_population(request, project, unit: str, scope: dict, *, finish=False)
         bind_request_my_annotations_principal,
     )
 
-    filters = _scope_filters(scope)
+    filters = _scope_filters(scope, unit=unit)
     search = (scope.get("search") or "").strip()
     if unit == "users":
         validate_users_filter_capabilities(filters)
@@ -1062,6 +1381,53 @@ def _population_error(gm, exc):
     )
 
 
+def _split_window(split, scope):
+    """The [start, end) a split reads its units' spans in: its own days, else
+    the scope's; (None, None) when neither reads as ISO times."""
+    window = (split or {}).get("window") or scope.get("window") or []
+    if len(window) != 2:
+        return None, None
+    start, end = (_group_time(item) for item in window)
+    if start is None or end is None or start >= end:
+        return None, None
+    return start, end
+
+
+def _split_population(
+    gm, project, unit, scope, ids, found, window, wanted, entries=None, carried=False
+):
+    """The sample of a split report from ``ids`` (in the order to keep them),
+    each unit with its group ("a" ran the candidate, "b" another version or
+    model), half from each group, read over ``window``; each keeps its
+    handed-over entry (``entries``). Or the response refusing it: the units'
+    spans can't be read (503), or a group has no unit (400). A split carried
+    from the saved report (``carried``) with an empty group gives None, to
+    run without it."""
+    entries = entries or {}
+    try:
+        groups = insights_split.classify(project.id, unit, ids, found, *window)
+    except insights_split.SplitUnavailable:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"The {unit} can't be split by version or model right now. Please retry.",
+        )
+    chosen = insights_split.balanced(ids, groups, wanted)
+    held = {group for _, group in chosen}
+    compare = scope.get("compare") or {}
+    for group in insights_split.GROUPS:
+        if group not in held and carried:
+            return None
+        if group not in held:
+            label = (compare.get(group) or {}).get("label") or found.get("label")
+            return gm.bad_request(
+                f"No {unit} in this scope are in {label}, so there is nothing "
+                "to compare. Widen the date range."
+            )
+    return [
+        {**entries.get(rid, {}), "id": rid, "group": group} for rid, group in chosen
+    ]
+
+
 def _window(population) -> dict:
     return {
         "from": population.date_from.isoformat() if population.date_from else None,
@@ -1091,12 +1457,10 @@ class InsightConfigListView(InsightsLicenseRequired, APIView):
         project = _project(request, request.validated_query_data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        configs = InsightConfig.objects.filter(project=project, deleted=False).order_by(
-            "-created_at"
+        configs = observe_project_configs(project).filter(
+            organization_id=project.organization_id
         )
-        return self._gm.success_response(
-            {"configs": [_config_item(c) for c in configs]}
-        )
+        return self._gm.success_response({"configs": _config_list(project, configs)})
 
 
 class InsightConfigDetailView(InsightsLicenseRequired, APIView):
@@ -1104,13 +1468,13 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
     _gm = GeneralMethods()
 
     def _config(self, request, config_id):
-        return _configs(request).filter(id=config_id).first()
+        return observe_config(request, config_id)
 
     @validated_request(
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
     )
     def get(self, request, config_id):
-        """One saved report with every run, for the trend chart and run pager."""
+        """One saved report with its latest 50 runs for the chart and pager."""
         config = self._config(request, config_id)
         if config is None:
             return self._gm.not_found("Report not found")
@@ -1158,6 +1522,9 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
                 )
                 if refused:
                     return self._gm.bad_request(refused)
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, config.unit), config.project
+            )
             config.scope = scope
             fields.add("scope")
         if reset and (config.taxonomy or {}).get("subs"):
@@ -1170,12 +1537,29 @@ class InsightConfigDetailView(InsightsLicenseRequired, APIView):
         responses={200: InsightConfigResponseSerializer, **ERROR_RESPONSES}
     )
     def delete(self, request, config_id):
-        """Delete a saved report and hide its runs."""
+        """Delete a saved report, stop active runs, and hide its runs."""
         config = self._config(request, config_id)
         if config is None:
             return self._gm.not_found("Report not found")
         item = _config_item(config)
         config.delete()
+        active_runs = list(
+            InsightRun.objects.filter(
+                config=config,
+                status__in=["pending", "running"],
+            ).only("id", "workflow_id")
+        )
+        if active_runs:
+            modules = _pipeline()
+            pipeline = modules[1] if modules is not None else None
+            user = request.user
+            stop_message = f"Stopped by {user.name or user.email}."
+            for run in active_runs:
+                if pipeline is not None:
+                    if pipeline.stop(run.id, stop_message):
+                        _cancel_workflow(run)
+                else:
+                    _cancel_workflow(run)
         InsightRun.objects.filter(config=config).update(
             deleted=True, deleted_at=timezone.now()
         )
@@ -1198,7 +1582,8 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
         draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
-        if _project(request, data["project_id"]) is None:
+        project = _project(request, data["project_id"])
+        if project is None:
             return self._gm.not_found("Project not found")
         denied = _gate(self._gm, org)
         if denied:
@@ -1227,7 +1612,13 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
                 str(exc),
                 code="insight_unavailable",
             )
-        _charge(org, result.pop("cost_usd", 0), "insights_draft", data["project_id"])
+        _charge(
+            org,
+            result.pop("cost_usd", 0),
+            "insights_draft",
+            data["project_id"],
+            workspace_id=project.workspace_id,
+        )
         return self._gm.success_response(result)
 
 
@@ -1244,60 +1635,98 @@ class InsightPreviewView(InsightsLicenseRequired, APIView):
         modules = _pipeline()
         if modules is None:
             return _unavailable(self._gm)
-        draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
         project = _project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        denied = _gate(self._gm, org)
-        if denied:
-            return denied
-        if not _spend("draft", org.id, DRAFTS_PER_HOUR):
-            return self._gm.custom_error_response(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                "Too many previews this hour. Try again later.",
-                code="rate_limited",
-            )
-        refused = _credits_refused(
-            self._gm, org, "preview", unit=data["config"].get("unit"), project=project
-        )
-        if refused:
-            return refused
-        try:
-            from ee.agenthub.insights.llm import Spend
-        except ImportError:
-            return _unavailable(self._gm)
-
-        config = data["config"]
-        spend = Spend()
-        try:
-            units = draft.preview(
-                project_id=str(data["project_id"]),
-                unit=config["unit"],
-                lens_key=config["lens"],
-                question=config["question"],
-                agent_description=config.get("agent_description") or "",
-                instructions=config.get("instructions") or "",
-                attributes=config.get("attributes") or [],
-                unit_ids=data["unit_ids"],
-                spend=spend,
-            )
-        except InsightModelError as exc:
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                str(exc),
-                code="insight_unavailable",
-            )
-        _charge(
+        return preview_report(
+            self._gm,
             org,
-            spend.cost_usd,
-            "insights_preview",
-            data["project_id"],
-            spend=spend,
-            models=_ran_on(),
+            data["config"],
+            unit=data["config"]["unit"],
+            unit_ids=data["unit_ids"],
+            source_id=data["project_id"],
+            project=project,
+            project_id=str(data["project_id"]),
+            workspace_id=project.workspace_id,
         )
-        return self._gm.success_response({"units": units})
+
+
+def preview_report(
+    gm,
+    org,
+    config,
+    *,
+    unit,
+    unit_ids,
+    source_id,
+    project=None,
+    project_id="",
+    engine=None,
+    read_options=None,
+    workspace_id=None,
+):
+    """What a report would read from a few units: the gate, the rate limit,
+    the credit check, the preview, and its charge. One sequence for Observe's
+    preview and a simulation run's, called after each finds its units.
+    ``engine`` and ``read_options`` are the run's; Observe passes neither."""
+    modules = _pipeline()
+    if modules is None:
+        return _unavailable(gm)
+    draft, _, InsightModelError = modules
+    denied = _gate(gm, org)
+    if denied:
+        return denied
+    if not _spend("draft", org.id, DRAFTS_PER_HOUR):
+        return _rate_limited(gm, "Too many previews this hour. Try again later.")
+    refused = _credits_refused(
+        gm,
+        org,
+        "preview",
+        sample_size=len(unit_ids),
+        unit=unit,
+        project=project,
+        engine=engine,
+    )
+    if refused:
+        return refused
+    Spend = ee_boundary.insights_spend_type()
+    if Spend is None:
+        return _unavailable(gm)
+    spend = Spend()
+    chosen = {}
+    if engine is not None:
+        chosen = {"engine": engine, "read_options": read_options}
+    try:
+        units = draft.preview(
+            project_id=project_id,
+            unit=unit,
+            lens_key=config["lens"],
+            question=config["question"],
+            agent_description=config.get("agent_description") or "",
+            instructions=config.get("instructions") or "",
+            attributes=config.get("attributes") or [],
+            unit_ids=unit_ids,
+            spend=spend,
+            **chosen,
+        )
+    except InsightModelError as exc:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            str(exc),
+            code="insight_unavailable",
+        )
+    _charge(
+        org,
+        spend.cost_usd,
+        "insights_preview",
+        source_id,
+        spend=spend,
+        models=_ran_on(engine),
+        workspace_id=workspace_id,
+    )
+    return gm.success_response({"units": units})
 
 
 # A count and a price, open to Viewers: nothing is written or spent.
@@ -1322,6 +1751,9 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         if data["action"] != "run":
+            # A follow-up, draft or preview reads the same built-in models
+            # as a run: one the install can't answer says why before it is
+            # asked, as a run does.
             return self._gm.success_response(
                 {
                     "population": 0,
@@ -1336,9 +1768,12 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                         project,
                         step=data["action"],
                     ),
+                    "setup_problem": _setup_problem(),
                 }
             )
         unit = data["unit"]
+        # A run that can't start here says why before it is offered.
+        setup = {"setup_problem": _setup_problem()}
         if "population_size" in data:
             handed = data["population_size"]
             reads = min(data.get("sample_size") or DEFAULT_SAMPLE, handed)
@@ -1350,6 +1785,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                     "window": None,
                     "sample_ids": [],
                     **_credit_estimate(_org(request), reads, unit, project),
+                    **setup,
                 }
             )
         scope = normalize_scope(data["scope"])
@@ -1382,6 +1818,7 @@ class InsightEstimateView(InsightsLicenseRequired, APIView):
                 "window": _window(population),
                 "sample_ids": [rid for rid, _ in first],
                 **_credit_estimate(_org(request), reads, unit, project),
+                **setup,
             }
         )
 
@@ -1409,12 +1846,23 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
         denied = _gate(self._gm, org)
         if denied:
             return denied
+        # A run the install can't complete is refused before anything is
+        # saved, with the reason the run would have failed with.
+        setup = _setup_problem()
+        if setup is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                setup["message"],
+                code=setup["code"],
+            )
         scope = normalize_scope(data.get("scope"))
+        # Groups the request names itself, not ones carried from the report.
+        sent_compare = "compare" in scope
         config = None
         if data.get("config_id"):
-            config = InsightConfig.objects.filter(
-                id=data["config_id"], project=project, deleted=False
-            ).first()
+            config = (
+                observe_project_configs(project).filter(id=data["config_id"]).first()
+            )
             if config is None:
                 return self._gm.not_found("Report not found")
             active = active_report_run(config)
@@ -1427,6 +1875,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 )
             unit = config.unit
             size = data.get("sample_size") or config.sample_size
+            scope = insights_compare.keep_compare(
+                scope, config.scope, _scope_days(scope, unit), project
+            )
         else:
             spec = data["config"]
             unit = spec["unit"]
@@ -1439,16 +1890,75 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
             )
         population = data.get("population")
         resolved = None
+        # A report that compares the units that ran a prompt version or a
+        # model with the ones that ran another: its candidate, as the change
+        # explanations compare it.
+        split = (scope.get("compare") or {}).get("split")
+        found = None
+        if split:
+            if unit not in insights_split.SPLIT_UNITS:
+                return self._gm.bad_request(
+                    "A report split by version or model reads traces or sessions."
+                )
+            found = insights_split.candidate(project, split)
+            if found is None:
+                return self._gm.bad_request(
+                    "This prompt version isn't one this project can see."
+                )
+        # A carried split these units can't fill both groups of: this run
+        # goes without it, and the report keeps it.
+        unsplit = None
+        # How many rows were handed over, for a split that keeps a sample.
+        handed = None
+        if population and split and found is not None:
+            # Rows handed over (a topic's sessions) are put in their groups
+            # over the split's days, in a uniform order, half from each. They
+            # carry no days of their own, so a split sent or carried needs its
+            # own or the scope's.
+            if not (split.get("window") or scope.get("window")):
+                return self._gm.bad_request(
+                    "A report split by version or model needs the days its rows ran in."
+                )
+            start, end = _split_window(split, scope)
+            if start is None:
+                return self._gm.bad_request("Use ISO times for the split's days.")
+            entries = {str(entry["id"]): entry for entry in population}
+            grouped = _split_population(
+                self._gm,
+                project,
+                unit,
+                scope,
+                insights_split.hash_order(entries)[: insights_split.MAX_PICK],
+                found,
+                (start, end),
+                min(int(data.get("sample_size") or size), len(entries)),
+                entries=entries,
+                carried=not sent_compare,
+            )
+            if grouped is None:
+                unsplit = scope.pop("compare")
+            elif not isinstance(grouped, list):
+                return grouped
+            else:
+                handed = len(entries)
+                population = grouped
         if not population:
             # The scope's own rows: every unit of it counted, and a sample of
             # them read in hash order (a uniform sample, the same every time).
+            # A split picks more, to put each in its group and keep half of
+            # the sample from each.
             try:
                 resolved = _scope_population(request, project, unit, scope, finish=True)
+                wanted = min(int(data.get("sample_size") or size), resolved.count)
                 picked = users_service.pick_view(
                     str(project.id),
                     unit,
                     resolved.filters,
-                    n=min(int(data.get("sample_size") or size), resolved.count),
+                    n=(
+                        min(insights_split.MAX_PICK, resolved.count)
+                        if found is not None
+                        else wanted
+                    ),
                     after=None,
                     search=(scope.get("search") or "").strip(),
                     budget_s=users_service.run_budget_s(),
@@ -1464,7 +1974,27 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 return self._gm.bad_request(
                     f"There are no {unit} in this scope to analyse."
                 )
-            population = [{"id": rid} for rid, _ in picked]
+            if found is not None:
+                grouped = _split_population(
+                    self._gm,
+                    project,
+                    unit,
+                    scope,
+                    [str(rid) for rid, _ in picked],
+                    found,
+                    (resolved.date_from, resolved.date_to),
+                    wanted,
+                    carried=not sent_compare,
+                )
+                if grouped is None:
+                    unsplit = scope.pop("compare")
+                    population = [{"id": rid} for rid, _ in picked[:wanted]]
+                elif not isinstance(grouped, list):
+                    return grouped
+                else:
+                    population = grouped
+            else:
+                population = [{"id": rid} for rid, _ in picked]
             scope["window"] = [
                 resolved.date_from.isoformat(),
                 resolved.date_to.isoformat(),
@@ -1518,7 +2048,9 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
 
         def create(locked: InsightConfig) -> InsightRun:
             if scope:
-                locked.scope = scope
+                locked.scope = (
+                    scope if unsplit is None else {**scope, "compare": unsplit}
+                )
                 locked.save(update_fields=["scope", "updated_at"])
             return pipeline.create_run(
                 config=locked,
@@ -1526,7 +2058,7 @@ class InsightRunCreateView(InsightsLicenseRequired, APIView):
                 population=population,
                 sample_size=data.get("sample_size") or locked.sample_size,
                 user=request.user,
-                population_size=resolved.count if resolved is not None else None,
+                population_size=resolved.count if resolved is not None else handed,
                 discover=bool(data.get("reset_taxonomy")),
                 engine=engine,
                 retention_cutoff=retention_cutoff,
@@ -1556,56 +2088,58 @@ class InsightRunDetailView(InsightsLicenseRequired, APIView):
     @validated_request(responses={200: InsightRunResponseSerializer, **ERROR_RESPONSES})
     def get(self, request, run_id):
         """A run's progress while it works, and its full report once complete."""
-        run = _runs(request).filter(id=run_id).select_related("config").first()
+        run = observe_report(request, run_id, related=("config",))
         if run is None:
             return self._gm.not_found("Report run not found")
-        siblings = InsightRun.objects.filter(config_id=run.config_id, deleted=False)
-        previous = (
-            siblings.filter(created_at__lt=run.created_at)
-            .order_by("-created_at")
-            .first()
-        )
-        following = (
-            siblings.filter(created_at__gt=run.created_at)
-            .order_by("created_at")
-            .first()
-        )
-        return self._gm.success_response(
-            {
-                "id": run.id,
-                "config_id": run.config_id,
-                "project_id": run.project_id,
-                "status": run.status,
-                "stage": run.stage,
-                "progress": run.progress or {},
-                "unit": run.unit,
-                "scope": normalize_scope(run.scope),
-                "settings": _public_settings(run.settings),
-                "population_size": run.population_size,
-                "sample_size": run.sample_size,
-                "analysed_count": (
-                    run.units.filter(status="done", included=True).count()
-                    if run.status == "failed"
-                    else run.analysed_count
-                ),
-                "excluded_count": run.units.filter(
-                    status="done", included=False
-                ).count(),
-                "failed_count": run.units.filter(status="failed").count(),
-                "skipped_count": run.units.filter(status="skipped").count(),
-                "taxonomy_mode": run.taxonomy_mode,
-                "result": run.result or {},
-                "models_used": run.models_used or {},
-                "cost_usd": run.cost_usd,
-                "error": run.error,
-                "error_code": _error_code(run),
-                "created_at": run.created_at,
-                "started_at": run.started_at,
-                "finished_at": run.finished_at,
-                "previous_run_id": previous.id if previous else None,
-                "next_run_id": following.id if following else None,
-            }
-        )
+        siblings = _report_runs(run.config)
+        return self._gm.success_response(report_detail(run, siblings))
+
+
+def report_detail(run, siblings) -> dict:
+    """A report as its page reads it. ``siblings``: the reports of its config
+    that may be shown, for the links to the one before and the one after."""
+    earlier = siblings.filter(
+        Q(created_at__lt=run.created_at) | Q(created_at=run.created_at, pk__lt=run.pk)
+    )
+    later = siblings.filter(
+        Q(created_at__gt=run.created_at) | Q(created_at=run.created_at, pk__gt=run.pk)
+    )
+    previous = earlier.order_by("-created_at", "-pk").first()
+    following = later.order_by("created_at", "pk").first()
+    return {
+        "id": run.id,
+        "config_id": run.config_id,
+        "project_id": run.project_id,
+        "status": run.status,
+        "stage": run.stage,
+        "progress": run.progress or {},
+        "unit": run.unit,
+        "scope": normalize_scope(run.scope),
+        "settings": _public_settings(run.settings),
+        "population_size": run.population_size,
+        "sample_size": run.sample_size,
+        "analysed_count": (
+            run.units.filter(status="done", included=True).count()
+            if run.status == "failed"
+            else run.analysed_count
+        ),
+        "excluded_count": run.units.filter(status="done", included=False).count(),
+        "failed_count": run.units.filter(status="failed").count(),
+        "skipped_count": run.units.filter(status="skipped").count(),
+        "taxonomy_mode": run.taxonomy_mode,
+        "result": run.result or {},
+        "models_used": run.models_used or {},
+        "cost_usd": run.cost_usd,
+        "error": run.error,
+        "error_code": _error_code(run),
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+        "previous_run_id": previous.id if previous else None,
+        "next_run_id": following.id if following else None,
+        "run_number": earlier.count() + 1,
+        "run_count": siblings.count(),
+    }
 
 
 class InsightRunStopView(InsightsLicenseRequired, APIView):
@@ -1625,7 +2159,7 @@ class InsightRunStopView(InsightsLicenseRequired, APIView):
         if modules is None:
             return _unavailable(self._gm)
         _, pipeline, _ = modules
-        run = _runs(request).filter(id=run_id).first()
+        run = observe_report(request, run_id)
         if run is None:
             return self._gm.not_found("Report run not found")
         user = request.user
@@ -1667,48 +2201,55 @@ class InsightRunUnitsView(InsightsLicenseRequired, APIView):
     )
     def get(self, request, run_id):
         """Analysed units of a run, optionally one category's, oldest first."""
-        run = _runs(request).filter(id=run_id).first()
+        run = observe_report(request, run_id)
         if run is None:
             return self._gm.not_found("Report run not found")
-        params = request.validated_query_data
-        units = InsightUnit.objects.filter(run=run, status="done", included=True)
-        if params.get("sub_category_id"):
-            units = units.filter(sub_category_id=params["sub_category_id"])
-        elif params.get("category_id"):
-            units = units.filter(
-                Q(category_id=params["category_id"])
-                | Q(sub_category_id=params["category_id"])
-            )
-        if params.get("unit_ids"):
-            wanted = [u for u in params["unit_ids"].split(",") if u][:100]
-            units = units.filter(unit_id__in=wanted)
-        total = units.count()
-        offset, limit = params.get("offset", 0), params.get("limit", UNITS_PAGE)
-        with_content = params.get("include_content") and limit <= MAX_CONTENT_UNITS
-        page = units.order_by("time", "id")[offset : offset + limit]
-        return self._gm.success_response(
-            {
-                "units": [
-                    {
-                        "unit_id": u.unit_id,
-                        "label": u.label,
-                        "user_id": u.user_id,
-                        "session_id": u.session_id,
-                        "time": u.time,
-                        "excerpt": u.excerpt,
-                        "summary": u.summary,
-                        "lens_answer": u.lens_answer,
-                        "facets": u.facets or {},
-                        "metrics": u.metrics or {},
-                        "category_id": u.category_id,
-                        "sub_category_id": u.sub_category_id,
-                        **({"content": u.content} if with_content else {}),
-                    }
-                    for u in page
-                ],
-                "total": total,
-            }
+        return report_units(self._gm, run, request.validated_query_data)
+
+
+def report_units(gm, run, params):
+    """A report's analysed units, one category's if asked: the same page for
+    Observe's reports and a simulation run's."""
+    units = InsightUnit.objects.filter(run=run, status="done", included=True)
+    if params.get("sub_category_id"):
+        units = units.filter(sub_category_id=params["sub_category_id"])
+    elif params.get("category_id"):
+        units = units.filter(
+            Q(category_id=params["category_id"])
+            | Q(sub_category_id=params["category_id"])
         )
+    if params.get("unit_ids"):
+        wanted = [u for u in params["unit_ids"].split(",") if u][:100]
+        units = units.filter(unit_id__in=wanted)
+    total = units.count()
+    offset, limit = params.get("offset", 0), params.get("limit", UNITS_PAGE)
+    with_content = params.get("include_content") and limit <= MAX_CONTENT_UNITS
+    if not with_content:
+        units = units.defer("content")
+    page = units.order_by("time", "id")[offset : offset + limit]
+    return gm.success_response(
+        {
+            "units": [
+                {
+                    "unit_id": u.unit_id,
+                    "label": u.label,
+                    "user_id": u.user_id,
+                    "session_id": u.session_id,
+                    "time": u.time,
+                    "excerpt": u.excerpt,
+                    "summary": u.summary,
+                    "lens_answer": u.lens_answer,
+                    "facets": u.facets or {},
+                    "metrics": u.metrics or {},
+                    "category_id": u.category_id,
+                    "sub_category_id": u.sub_category_id,
+                    **({"content": u.content} if with_content else {}),
+                }
+                for u in page
+            ],
+            "total": total,
+        }
+    )
 
 
 class InsightRunMediaView(InsightsLicenseRequired, APIView):
@@ -1735,7 +2276,7 @@ class InsightRunMediaView(InsightsLicenseRequired, APIView):
         except ImportError:
             return _unavailable(self._gm)
 
-        run = _runs(request).filter(id=run_id, project__deleted=False).first()
+        run = observe_report(request, run_id, project__deleted=False)
         if run is None:
             return self._gm.not_found("Report run not found")
         params = request.validated_query_data
@@ -1803,57 +2344,82 @@ class InsightRunAskView(InsightsLicenseRequired, APIView):
     )
     def post(self, request, run_id):
         """Answer a follow-up question about a completed report, citing its examples."""
-        try:
-            from ee.agenthub.insights import report
-            from ee.agenthub.insights.agent import pinned
-            from ee.agenthub.insights.llm import InsightModelError, Spend
-            from ee.agenthub.insights.pipeline import _unit_dict, add_spend
-        except ImportError:
+        if _ask_modules() is None:
             return _unavailable(self._gm)
 
         org = getattr(request, "organization", None)
-        run = _runs(request).filter(id=run_id).first()
+        run = observe_report(request, run_id)
         if org is None or run is None:
             return self._gm.not_found("Report run not found")
-        if run.status != "completed" or not (run.result or {}).get("categories"):
-            return self._gm.bad_request("The report is not ready yet.")
-        denied = _gate(self._gm, org)
-        if denied:
-            return denied
-        if not _spend("ask", org.id, ASKS_PER_HOUR):
-            return _rate_limited(self._gm)
-        # Asked on the engine that wrote the report.
-        refused = _credits_refused(self._gm, org, "ask", engine=pinned(run.settings))
-        if refused:
-            return refused
-        data = request.validated_data
-        rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))
-        units = [_unit_dict(u) for u in rows]
-        contents = {str(u.pk): u.content or "" for u in rows}
-        spend = Spend()
-        try:
-            answer = report.answer(
-                run,
-                run.result,
-                units,
-                contents,
-                data["question"],
-                [dict(m) for m in data.get("history") or []],
-                spend,
-            )
-        except InsightModelError as exc:
-            # What the agent reported for the failed call is spend too.
-            add_spend(run.id, spend)
-            return self._gm.custom_error_response(
-                status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), code="model_unavailable"
-            )
-        add_spend(run.id, spend)
-        _charge(
-            org,
-            spend.cost_usd,
-            "insights_ask",
-            run.id,
-            spend=spend,
-            models=_ran_on(pinned(run.settings)),
+        return answer_report_question(self._gm, org, run, request.validated_data)
+
+
+def _ask_modules():
+    try:
+        from ee.agenthub.insights import report
+        from ee.agenthub.insights.agent import pinned
+        from ee.agenthub.insights.llm import InsightModelError, Spend
+        from ee.agenthub.insights.pipeline import _unit_dict, add_spend
+    except ImportError:
+        return None
+    return report, pinned, InsightModelError, Spend, _unit_dict, add_spend
+
+
+def answer_report_question(gm, org, run, data):
+    """A follow-up question about a completed report: the gate, the rate
+    limit, the credit check, the answer, its spend and its charge. One
+    sequence for Observe's reports and a simulation run's, called after each
+    finds its report."""
+    modules = _ask_modules()
+    if modules is None:
+        return _unavailable(gm)
+    report, pinned, InsightModelError, Spend, _unit_dict, add_spend = modules
+    if run.status != "completed" or not (run.result or {}).get("categories"):
+        return gm.bad_request("The report is not ready yet.")
+    denied = _gate(gm, org)
+    if denied:
+        return denied
+    if not _spend("ask", org.id, ASKS_PER_HOUR):
+        return _rate_limited(gm)
+    # Asked on the engine that wrote the report.
+    refused = _credits_refused(
+        gm,
+        org,
+        "ask",
+        # A simulation run's page counts credits in dollars (_credit_amount).
+        unit="calls" if run.unit == "calls" else None,
+        engine=pinned(run.settings),
+    )
+    if refused:
+        return refused
+    rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))
+    units = [_unit_dict(u) for u in rows]
+    contents = {str(u.pk): u.content or "" for u in rows}
+    spend = Spend()
+    try:
+        answer = report.answer(
+            run,
+            run.result,
+            units,
+            contents,
+            data["question"],
+            [dict(m) for m in data.get("history") or []],
+            spend,
         )
-        return self._gm.success_response(answer)
+    except InsightModelError as exc:
+        # What the agent reported for the failed call is spend too.
+        add_spend(run.id, spend)
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE, str(exc), code="model_unavailable"
+        )
+    add_spend(run.id, spend)
+    _charge(
+        org,
+        spend.cost_usd,
+        "insights_ask",
+        run.id,
+        spend=spend,
+        models=_ran_on(pinned(run.settings)),
+        workspace_id=getattr(run, "workspace_id", None),
+    )
+    return gm.success_response(answer)

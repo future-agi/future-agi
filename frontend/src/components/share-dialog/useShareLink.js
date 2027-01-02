@@ -18,9 +18,13 @@ import {
   isActiveLinkConflict,
   isIssuanceSuperseded,
   isLinkActive,
+  isPermissionError,
+  NEEDS_EDIT_ACCESS,
   readToken,
   readTokenRevision,
 } from "./shareLinkHelpers";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 
 // The share link for one resource: reads the server on every open, creates a
 // restricted link only after a fresh empty read, and offers Retry/Recheck.
@@ -28,8 +32,13 @@ export default function useShareLink({
   open,
   resourceType,
   resourceId,
+  projectId,
   generation,
 }) {
+  // The server refuses a Viewer every new link, so none is asked for; a link
+  // they made earlier still shows.
+  const { role } = useAuthContext();
+  const canCreate = !READ_ONLY_ROLES.includes(role);
   // Reopen/resource switch rereads the server before enabling actions.
   const [verifying, setVerifying] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -44,7 +53,8 @@ export default function useShareLink({
   const autoCreated = useRef(false);
   const loadingSeenGen = useRef(-1);
   const verifiedGen = useRef(-1);
-  const contextKey = `${resourceType}|${resourceId}`;
+  const scopedProjectId = resourceType === "trace" ? projectId : undefined;
+  const contextKey = createGuardKey(resourceType, resourceId, scopedProjectId);
   // Bearers live only in this mounted dialog, never in browser storage.
   const [issued, setIssued] = useState(null);
   const [revokedIds, setRevokedIds] = useState(() => new Map());
@@ -75,6 +85,8 @@ export default function useShareLink({
   }, []);
   const lifecycleMutation = useUpdateSharedLink();
 
+  // Only the caller's own links: a member can't change a colleague's link, so
+  // the dialog uses (or creates) the caller's own.
   const {
     data: links,
     isLoading: linksLoading,
@@ -83,7 +95,10 @@ export default function useShareLink({
     dataUpdatedAt: linksUpdatedAt,
     isFetching: linksFetching,
     refetch: refetchLinks,
-  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null);
+  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null, {
+    mine: true,
+    projectId: scopedProjectId,
+  });
   const createMutation = useCreateSharedLink();
   // Explicit creation uses the lifecycle ticket below, not the auto-create
   // observer's data: a late response must never expose a bearer on reopen.
@@ -138,6 +153,10 @@ export default function useShareLink({
     activeLink || (createdLink && !createdSuperseded ? createdLink : null);
   const createError = Boolean(createMutation.isError);
   const creating = Boolean(createMutation.isPending);
+  const permissionDenied =
+    (linksError && isPermissionError(linksErrorDetail)) ||
+    (createError && isPermissionError(createMutation.error)) ||
+    Boolean(lifecycleError?.permissionDenied);
 
   const refetch = useCallback(async () => {
     if (typeof refetchLinks !== "function") return null;
@@ -160,34 +179,55 @@ export default function useShareLink({
     }
   }, [refetchLinks, generation, contextKey]);
 
+  // An automatic create whose response (success or error) reached this mounted
+  // dialog settles its resource's record; one that lands after unmount stays
+  // uncertain until a later read.
+  const autoCreateData = createMutation.data;
+  const autoCreateError = createMutation.isError;
+  const autoCreateVariables = createMutation.variables;
+  const autoCreateObservedHere =
+    Boolean(autoCreateData || autoCreateError) &&
+    Boolean(autoCreateVariables) &&
+    createGuardKey(
+      autoCreateVariables.resource_type,
+      autoCreateVariables.resource_id,
+      autoCreateVariables.project_id,
+    ) === contextKey;
+  useEffect(() => {
+    if ((!autoCreateData && !autoCreateError) || !autoCreateVariables) return;
+    if (autoCreateError) autoCreated.current = true;
+    markCreateSettled(
+      createGuardKey(
+        autoCreateVariables.resource_type,
+        autoCreateVariables.resource_id,
+        autoCreateVariables.project_id,
+      ),
+      true,
+    );
+  }, [autoCreateData, autoCreateError, autoCreateVariables]);
+
   // An uncertain create that settled is rechecked once by a read that starts
   // after it settled, in whichever open session shows that resource.
   useEffect(() => {
     if (!open || !resourceType || !resourceId) return;
     if (createSettledSeq === null) return;
+    if (autoCreateObservedHere) return;
     if (recheckedFor.current.get(contextKey) === createSettledSeq) return;
     recheckedFor.current.set(contextKey, createSettledSeq);
     refetch();
-  }, [open, resourceType, resourceId, contextKey, createSettledSeq, refetch]);
+  }, [
+    open,
+    resourceType,
+    resourceId,
+    contextKey,
+    createSettledSeq,
+    autoCreateObservedHere,
+    refetch,
+  ]);
 
   useEffect(() => {
     setCreatedSeenAt(createdLink ? Date.now() : null);
   }, [createdLink]);
-
-  // An automatic create whose response reached this mounted dialog settles
-  // its resource's record; one that lands after unmount stays uncertain.
-  const autoCreateData = createMutation.data;
-  const autoCreateVariables = createMutation.variables;
-  useEffect(() => {
-    if (!autoCreateData || !autoCreateVariables) return;
-    markCreateSettled(
-      createGuardKey(
-        autoCreateVariables.resource_type,
-        autoCreateVariables.resource_id,
-      ),
-      true,
-    );
-  }, [autoCreateData, autoCreateVariables]);
 
   useGenerationReset(generation, ({ contextChanged }) => {
     autoCreated.current = false;
@@ -260,7 +300,8 @@ export default function useShareLink({
   // Only after a successful empty discovery in this generation; never from
   // an error state or a cached list left over from an earlier open.
   useEffect(() => {
-    if (!open || !resourceType || !resourceId) return;
+    if (!open || !resourceType || !resourceId || !canCreate) return;
+    if (permissionDenied) return;
     if (discovery.gen !== generation.current || !discovery.empty) return;
     if (noAutoCreate.current.has(contextKey)) return;
     if (createState) return;
@@ -279,16 +320,20 @@ export default function useShareLink({
         resource_type: resourceType,
         resource_id: resourceId,
         access_type: "restricted",
+        ...(scopedProjectId && { project_id: scopedProjectId }),
       });
     }
   }, [
     open,
+    canCreate,
     links,
     linksLoading,
     linksFetching,
     linksError,
+    permissionDenied,
     resourceType,
     resourceId,
+    scopedProjectId,
     createMutation,
     retryNonce,
     revokedIds,
@@ -322,12 +367,32 @@ export default function useShareLink({
     [retryBusy, createMutation, refetch, generation],
   );
 
-  const loading = linksLoading || creating || verifying;
+  const allLinksExpired = useMemo(() => {
+    if (!Array.isArray(links) || links.length === 0) return false;
+    return links.every((l) => {
+      if (!l?.is_active || l?.revoked_at || !l?.expires_at) return false;
+      const parsed = Date.parse(l.expires_at);
+      return Number.isFinite(parsed) && parsed <= Date.now();
+    });
+  }, [links]);
+
+  const loading = !permissionDenied && (linksLoading || creating || verifying);
+  const generating =
+    !permissionDenied &&
+    !linksError &&
+    !createError &&
+    (linksLoading || creating);
   const blocked =
-    loading || linksError || createError || retryBusy || lifecycleBusy;
+    loading ||
+    linksError ||
+    createError ||
+    permissionDenied ||
+    retryBusy ||
+    lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
-      resourceType === "trace" &&
+      canCreate &&
+      (resourceType === "trace" || allLinksExpired) &&
       resourceId &&
       !shareLink &&
       !blocked &&
@@ -341,8 +406,9 @@ export default function useShareLink({
   const lifecycle = async (operation) => {
     if (
       !open ||
-      resourceType !== "trace" ||
-      (operation === "create" ? !canCreateFresh : !shareLink) ||
+      (operation === "create"
+        ? !canCreateFresh
+        : resourceType !== "trace" || !shareLink) ||
       operationRef.current.has(contextKey)
     )
       return;
@@ -373,6 +439,7 @@ export default function useShareLink({
             resource_type: resourceType,
             resource_id: resourceId,
             access_type: "restricted",
+            ...(scopedProjectId && { project_id: scopedProjectId }),
           })
         : lifecycleMutation.mutateAsync({ id: shareLink.id, operation }));
       settleCreate(current());
@@ -398,17 +465,29 @@ export default function useShareLink({
         });
       }
       refetch();
-    } catch {
-      settleCreate(false);
+    } catch (error) {
+      const forbidden = isPermissionError(error);
+      settleCreate(forbidden);
       if (!current()) return;
       // DELETE may have committed despite a lost response. Hide its bearer
       // until the next explicit action; don't infer rollback from an error.
       setIssued({ ...ticket, token: null });
       setLifecycleError(
-        "Couldn't confirm the change. Recheck the link before trying again.",
+        forbidden
+          ? {
+              message: describeLinkError(error, "create"),
+              action: null,
+              permissionDenied: true,
+            }
+          : {
+              message:
+                "Couldn't confirm the change. Recheck the link before trying again.",
+              action: "Recheck",
+              permissionDenied: false,
+            },
       );
       // An uncertain create is rechecked by the effect above.
-      if (operation !== "create") refetch();
+      if (operation !== "create" && !forbidden) refetch();
     } finally {
       if (operationRef.current.get(contextKey) === ticket) {
         operationRef.current.delete(contextKey);
@@ -443,17 +522,36 @@ export default function useShareLink({
 
   let notice = null;
   if (lifecycleError) {
-    notice = { message: lifecycleError, action: "Recheck" };
+    notice = {
+      message: lifecycleError.message,
+      action: lifecycleError.action,
+      ...(lifecycleError.permissionDenied && { severity: "error" }),
+    };
   } else if (linksError) {
+    const forbidden = isPermissionError(linksErrorDetail);
     notice = {
       message: describeLinkError(linksErrorDetail, "load"),
-      action: "Retry",
+      action: forbidden ? null : "Retry",
+      ...(forbidden && { severity: "error" }),
     };
   } else if (createError) {
+    const forbidden = isPermissionError(createMutation.error);
     // A 409 means the resource already has an active link: reread, not retry.
+    // A 403 means the caller lacks permission: retrying only fires another 403.
+    const retryAction = isActiveLinkConflict(createMutation.error)
+      ? "Recheck"
+      : "Retry";
     notice = {
       message: describeLinkError(createMutation.error, "create"),
-      action: isActiveLinkConflict(createMutation.error) ? "Recheck" : "Retry",
+      action: forbidden ? null : retryAction,
+      ...(forbidden && { severity: "error" }),
+    };
+  } else if (!canCreate && !loading) {
+    notice = {
+      message: shareLink
+        ? "Changing this link needs edit access to this workspace. Ask a workspace admin for Member access."
+        : NEEDS_EDIT_ACCESS,
+      action: null,
     };
   } else if (createSettledSeq !== null) {
     notice = {
@@ -463,8 +561,9 @@ export default function useShareLink({
     };
   } else if (linkUnavailable) {
     notice = {
-      message:
-        "This share link is no longer active. Recheck to see the current state.",
+      message: allLinksExpired
+        ? "This share link has expired. Create a new link to share again."
+        : "This share link is no longer active. Recheck to see the current state.",
       action: "Recheck",
     };
   }
@@ -475,13 +574,15 @@ export default function useShareLink({
     linksUpdatedAt,
     // Still reading or creating: nothing about the link is settled yet.
     loading,
-    generating: linksLoading || creating,
-    verifying,
+    generating,
+    permissionDenied,
+    verifying: !permissionDenied && verifying,
     retryBusy,
     // The link can't be used until a read or create succeeds.
     blocked,
     lifecycleBusy,
     canCreateFresh,
+    canWrite: canCreate,
     createFresh: () => lifecycle("create"),
     rotate: () => lifecycle("rotate"),
     revoke: () => lifecycle("revoke"),

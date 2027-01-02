@@ -18,6 +18,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ type Config struct {
 	internalBackendKey     string
 	hostedOneKeyActivation bool
 	mcpEnabledSet          bool
+	authEnabledSet         bool
 	// Hosted qualification inputs (qualification.go); operator env only.
 	hostedMCPQualification, hostedToolsQualification, deploymentEnvironment string
 	// internalAPIKey is AGENTCC_INTERNAL_API_KEY as the environment gives it,
@@ -58,6 +60,7 @@ type Config struct {
 	Routing       RoutingConfig             `yaml:"routing" json:"routing"`
 	RBAC          RBACConfig                `yaml:"rbac" json:"rbac"`
 	Budgets       BudgetsConfig             `yaml:"budgets" json:"budgets"`
+	Batches       BatchesConfig             `yaml:"batches" json:"batches"`
 	Audit         AuditConfig               `yaml:"audit" json:"audit"`
 	OTel          OTelConfig                `yaml:"otel" json:"otel"`
 	Prometheus    PrometheusConfig          `yaml:"prometheus" json:"prometheus"`
@@ -77,6 +80,7 @@ type Config struct {
 	MCP           MCPConfig                 `yaml:"mcp" json:"mcp"`
 	A2A           A2AConfig                 `yaml:"a2a" json:"a2a"`
 	Redis         RedisStateConfig          `yaml:"redis" json:"redis"`
+	StateDir      StateDirConfig            `yaml:"state_dir" json:"state_dir"`
 	Managed       ManagedConfig             `yaml:"managed" json:"managed"`
 	Catalog       CatalogConfig             `yaml:"catalog" json:"catalog"`
 	Generations   GenerationsConfig         `yaml:"generations" json:"generations"`
@@ -197,18 +201,31 @@ type ManagedConfig struct {
 	RequireRedis bool `yaml:"require_redis" json:"require_redis"`
 	// HoldTTL is how long a credit hold lives before RESERVE sweeps it.
 	HoldTTL time.Duration `yaml:"hold_ttl" json:"hold_ttl"`
-	// ReserveDefaultOutputTokens is the output a hold assumes when the
-	// request sets no max_tokens.
+	// DefaultMaxOutputTokens is the output limit a call on Future AGI credits
+	// that sets none is held for and sent with, at most the model's own
+	// maximum. When its hold is more than a quarter of the free balance, the
+	// call steps down to 16,384 tokens and then to ReserveDefaultOutputTokens.
+	// 0 sends no limit and holds for ReserveDefaultOutputTokens, as does a
+	// prompt that leaves too little of the context.
+	DefaultMaxOutputTokens int `yaml:"default_max_output_tokens" json:"default_max_output_tokens"`
+	// ReserveDefaultOutputTokens is the output a budget's hold and the spend
+	// guard assume when the request sets no max_tokens, and the least a credit
+	// hold does.
 	ReserveDefaultOutputTokens int `yaml:"reserve_default_output_tokens" json:"reserve_default_output_tokens"`
 	// UnpricedReserveUSD is held for a managed model with no price.
 	UnpricedReserveUSD float64 `yaml:"unpriced_reserve_usd" json:"unpriced_reserve_usd"`
-	// MaxOverdraftUSD is how far below zero settlement may take a balance.
+	// MaxOverdraftUSD is how far below zero a new hold may take a balance. A
+	// call that has run is charged its full cost, also below that.
 	MaxOverdraftUSD float64 `yaml:"max_overdraft_usd" json:"max_overdraft_usd"`
 	// SpendGuard is the gateway-wide spend guard; an org's own
 	// managed_models.spend_guard can only tighten it (the stricter non-zero
 	// value of each cap wins). DefaultConfig caps it, so one stolen card
 	// cannot run up unbounded managed spend.
 	SpendGuard SpendGuardConfig `yaml:"spend_guard" json:"spend_guard"`
+
+	// StoppedStreams is how a stream on credits that ended before the provider
+	// reported its cost waits for that cost.
+	StoppedStreams StoppedStreamsConfig `yaml:"stopped_streams" json:"stopped_streams"`
 
 	// UpstreamKeyMode chooses the upstream credential for managed traffic:
 	// "shared" (the provider's own key), "per_org" (the org's pushed key; a
@@ -225,6 +242,41 @@ type ManagedConfig struct {
 	// revenue, for landed cost: 2.9% + $0.30 on a $105 top-up
 	// is about 3.19%.
 	ProcessingFeeBps int `yaml:"processing_fee_bps" json:"processing_fee_bps"`
+}
+
+// StoppedStreamsConfig is managed.stopped_streams.
+type StoppedStreamsConfig struct {
+	// CostLookups are the times after the end of the stream at which the gateway asks
+	// the provider for the cost. The last one is the time after which the last lookup
+	// is made. That lookup is later when many streams wait or when the provider asks
+	// for fewer lookups. An empty list charges the stream at once, without the
+	// provider's cost.
+	CostLookups []time.Duration `yaml:"cost_lookups" json:"cost_lookups"`
+	// MaxPending is how many streams may wait, over all replicas. One more is charged
+	// at once.
+	MaxPending int `yaml:"max_pending" json:"max_pending"`
+	// MaxPendingPerOrg is how many streams of one organization may wait.
+	MaxPendingPerOrg int `yaml:"max_pending_per_org" json:"max_pending_per_org"`
+	// MaxLookups is how many costs one replica asks for at the same time.
+	MaxLookups int `yaml:"max_lookups" json:"max_lookups"`
+}
+
+// MaxStoppedStreamWait is the most that the last of CostLookups can be: the stream
+// keeps its credit hold until then.
+const MaxStoppedStreamWait = time.Hour
+
+func (s StoppedStreamsConfig) validate() error {
+	var last time.Duration
+	for _, after := range s.CostLookups {
+		if after <= last || after > MaxStoppedStreamWait {
+			return fmt.Errorf("managed.stopped_streams.cost_lookups must be positive, in rising order and at most %s; got %v", MaxStoppedStreamWait, s.CostLookups)
+		}
+		last = after
+	}
+	if last > 0 && (s.MaxPending < 1 || s.MaxPendingPerOrg < 1 || s.MaxLookups < 1) {
+		return fmt.Errorf("managed.stopped_streams: max_pending, max_pending_per_org and max_lookups must be at least 1; empty cost_lookups to wait for no cost")
+	}
+	return nil
 }
 
 // Managed upstream key modes (ManagedConfig.UpstreamKeyMode).
@@ -352,7 +404,7 @@ type RunsConfig struct {
 }
 
 // RunEnvelopesConfig is the run-shape guard: tree depth, tool-call loops and
-// fan-out.
+// fan-out. Nothing applies it yet (see unapplied.go).
 type RunEnvelopesConfig struct {
 	MaxTreeDepth  int `yaml:"max_tree_depth" json:"max_tree_depth"`
 	LoopWindow    int `yaml:"loop_window" json:"loop_window"`
@@ -360,7 +412,8 @@ type RunEnvelopesConfig struct {
 	FanoutWindowS int `yaml:"fanout_window_s" json:"fanout_window_s"`
 }
 
-// IdentityConfig bounds delegated identity chains.
+// IdentityConfig bounds delegated identity chains. Nothing applies it yet (see
+// unapplied.go).
 type IdentityConfig struct {
 	ChainMaxHops  int           `yaml:"chain_max_hops" json:"chain_max_hops"`
 	GrantCacheTTL time.Duration `yaml:"grant_cache_ttl" json:"grant_cache_ttl"`
@@ -372,8 +425,9 @@ type SecurityConfig struct {
 	// disables service credentials; it is operator-only and requires restart.
 	InternalListenAddr string `yaml:"internal_listen_addr" json:"internal_listen_addr"`
 
-	// AdminListenAddr moves the admin routes to their own host:port; empty
-	// keeps them on the main listener.
+	// Nothing reads the four below (see unapplied.go): there is no host check,
+	// no header scrubbing and no request shield, and admin.listen_addr is what
+	// moves the admin routes.
 	AdminListenAddr      string     `yaml:"admin_listen_addr" json:"admin_listen_addr"`
 	TrustedHosts         []string   `yaml:"trusted_hosts" json:"trusted_hosts"`
 	ScrubResponseHeaders bool       `yaml:"scrub_response_headers" json:"scrub_response_headers"`
@@ -417,12 +471,14 @@ type HollowConfig struct {
 
 // TelemetryConfig governs telemetry the gateway returns to callers.
 type TelemetryConfig struct {
-	// OverheadHeader returns the gateway's own overhead on each response.
+	// OverheadHeader is to return the gateway's own overhead on each response.
+	// Nothing sends it yet (see unapplied.go).
 	OverheadHeader bool `yaml:"overhead_header" json:"overhead_header"`
 }
 
-// RuntimeTokensConfig lets the gateway accept signed short-lived tokens from
-// the Future AGI managed runtime in place of a virtual key.
+// RuntimeTokensConfig is to let the gateway accept signed short-lived tokens
+// from the Future AGI managed runtime in place of a virtual key. Nothing
+// accepts them yet, so enabling it does nothing (see unapplied.go).
 type RuntimeTokensConfig struct {
 	Enabled    bool              `yaml:"enabled" json:"enabled"`
 	Issuer     string            `yaml:"issuer" json:"issuer"`
@@ -455,6 +511,10 @@ type RedisStateConfig struct {
 	Prefix         string        `yaml:"prefix" json:"prefix"`     // global key prefix, default "agentcc:"
 	FileTTL        time.Duration `yaml:"file_ttl" json:"file_ttl"` // retention TTL for Redis-backed Files API; default 168h (7d)
 	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
+	// QuotaURL is the platform backend's Redis (redis:// or rediss://, with its
+	// database), when that is not the one above: usage pauses, free limits and
+	// their counters are written there. Empty reads them from the one above.
+	QuotaURL string `yaml:"quota_url" json:"-"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -501,9 +561,11 @@ type AssistantsConfig struct {
 
 // MCPConfig controls the MCP (Model Context Protocol) gateway.
 type MCPConfig struct {
-	Enabled         bool                         `yaml:"enabled" json:"enabled"`
-	Endpoint        string                       `yaml:"endpoint" json:"endpoint"`
-	MaxAgentDepth   int                          `yaml:"max_agent_depth" json:"max_agent_depth"`
+	Enabled       bool   `yaml:"enabled" json:"enabled"`
+	Endpoint      string `yaml:"endpoint" json:"endpoint"`
+	MaxAgentDepth int    `yaml:"max_agent_depth" json:"max_agent_depth"`
+	// ToolCallTimeout bounds a tool call whose server sets no timeout_ms. 0, the default,
+	// is 30 seconds, and up to 290 while there is a place (ServerConfig.LongToolCalls).
 	ToolCallTimeout time.Duration                `yaml:"tool_call_timeout" json:"tool_call_timeout"`
 	SessionTTL      time.Duration                `yaml:"session_ttl" json:"session_ttl"`
 	Separator       string                       `yaml:"separator" json:"separator"`
@@ -560,7 +622,8 @@ type MCPConfig struct {
 	InstanceID string `yaml:"instance_id" json:"instance_id"`
 	// PublicURL is the gateway's address as upstream model providers reach it.
 	PublicURL string `yaml:"public_url" json:"public_url"`
-	// CallbackMaxCalls caps the tool calls one callback token allows.
+	// CallbackMaxCalls is to cap the tool calls one callback token allows. No
+	// callback token is issued yet (see unapplied.go).
 	CallbackMaxCalls     int                           `yaml:"callback_max_calls" json:"callback_max_calls"`
 	ResponsesPassthrough MCPResponsesPassthroughConfig `yaml:"responses_passthrough" json:"responses_passthrough"`
 	Shaping              MCPShapingConfig              `yaml:"shaping" json:"shaping"`
@@ -646,11 +709,17 @@ type MCPEgressConfig struct {
 	ConnectorsRuntime string `yaml:"connectors_runtime" json:"connectors_runtime"`
 }
 
-// MCPFairUseConfig caps a free gateway so it is not an open proxy. Orgs may
-// lower these limits in their own rules but never raise them.
+// MCPFairUseConfig limits the tool calls of every organization, so that one
+// key or organization cannot flood the tool servers. 0, the default, is no
+// limit. An organization may lower these limits in its own rules but never
+// raise them. The counters are shared by the replicas over Redis; without
+// Redis each replica counts for itself.
 type MCPFairUseConfig struct {
-	OrgRPM        int `yaml:"org_rpm" json:"org_rpm"`
-	KeyRPM        int `yaml:"key_rpm" json:"key_rpm"`
+	// OrgRPM is an organization's calls a minute, every key together.
+	OrgRPM int `yaml:"org_rpm" json:"org_rpm"`
+	// KeyRPM is one key's calls a minute.
+	KeyRPM int `yaml:"key_rpm" json:"key_rpm"`
+	// MaxConcurrent is an organization's calls running at once.
 	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
 }
 
@@ -732,19 +801,27 @@ type MCPStaticConfig struct {
 
 // MCPRateLimitConfig governs tool rate limits without Redis.
 type MCPRateLimitConfig struct {
-	// Replicas divides each limit when it is kept per process.
+	// Replicas is how many gateways run. Without Redis each counts for itself,
+	// so each applies its share of the fair use limits.
 	Replicas int `yaml:"replicas" json:"replicas"`
+	// Local says that this is the only gateway of the install. Without Redis
+	// it then counts the tool calls of runs and virtual servers in its own
+	// memory. Without Redis and without Local such a limit refuses every call:
+	// several gateways that each count for themselves would let through more
+	// than the limit. With Redis it changes nothing.
+	Local bool `yaml:"local" json:"local"`
 }
 
 // MCPResponsesPassthroughConfig says whether a /v1/responses request may
 // name an MCP server the gateway does not govern: "allow" or "deny", per
-// billing mode.
+// billing mode. Nothing applies it yet (see unapplied.go).
 type MCPResponsesPassthroughConfig struct {
 	Managed string `yaml:"managed" json:"managed"`
 	BYOK    string `yaml:"byok" json:"byok"`
 }
 
-// MCPShapingConfig shapes tool results below MCPConfig.MaxResultBytes.
+// MCPShapingConfig is to shape tool results below MCPConfig.MaxResultBytes.
+// Nothing applies it yet (see unapplied.go).
 type MCPShapingConfig struct {
 	DefaultBudgetBytes int64         `yaml:"default_budget_bytes" json:"default_budget_bytes"`
 	PreviewBytes       int64         `yaml:"preview_bytes" json:"preview_bytes"`
@@ -868,6 +945,19 @@ type ModelDatabaseConfig struct {
 	Overrides             map[string]ModelOverrideConfig `yaml:"overrides" json:"overrides"`
 	CatalogueURL          string                         `yaml:"catalogue_url" json:"catalogue_url"`
 	CatalogueSyncInterval time.Duration                  `yaml:"catalogue_sync_interval" json:"catalogue_sync_interval"`
+	// FallbackCatalogueURL is a second price list, fetched on the same
+	// interval and read only for a BYOK call the first has no price for.
+	// Empty (the default) is off. Read it through FallbackURL.
+	FallbackCatalogueURL string `yaml:"fallback_catalogue_url" json:"fallback_catalogue_url"`
+}
+
+// FallbackURL is the fallback catalogue to fetch, or "" for none: a URL equal
+// to catalogue_url would fetch the same prices twice.
+func (c *ModelDatabaseConfig) FallbackURL() string {
+	if c.FallbackCatalogueURL == c.CatalogueURL {
+		return ""
+	}
+	return c.FallbackCatalogueURL
 }
 
 // IsValidationEnabled returns whether model validation is enabled (default true).
@@ -1023,11 +1113,61 @@ type ServerConfig struct {
 	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
 	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
 	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
-	// MaxInFlight caps concurrent data-plane requests; past it the gateway
-	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// MaxInFlight caps concurrent data-plane requests. Past MaxInFlightCeiling
+	// the gateway answers 503 with Retry-After: 1 before any auth or quota
+	// Redis work; the ceiling is MaxInFlight itself when an operator set it.
 	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
 	// AGENTCC_MAX_IN_FLIGHT overrides it.
-	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
+	MaxInFlight int `yaml:"max_in_flight" json:"max_in_flight"`
+	// maxInFlightSet: the file or the environment gave MaxInFlight, also when
+	// it gave the default's number.
+	maxInFlightSet bool
+	// MaxInFlightPerOrg is the number of slots a single authenticated
+	// organization (or orgless key) keeps when the gateway is full, so one
+	// tenant's slow or retrying provider cannot shut the others out: at the
+	// default MaxInFlight, organizations below it still get slots, up to
+	// MaxInFlightCeiling. When 0 (the default), it is a quarter of the default
+	// MaxInFlight and limits nobody below MaxInFlight, so an organization alone
+	// may use every slot. With a MaxInFlight an operator set, 0 means no share:
+	// one organization can hold every slot. A positive value is also a cap that
+	// holds at any time, on an empty gateway too, except for each internal
+	// key without an organization in auth.keys, which can still fill the
+	// gateway. A negative value turns it and the extra slots off.
+	// AGENTCC_MAX_IN_FLIGHT_PER_ORG overrides it.
+	MaxInFlightPerOrg int `yaml:"max_in_flight_per_org" json:"max_in_flight_per_org"`
+	// MaxInFlightBodyBytes caps total request body bytes currently in progress
+	// across all data-plane requests; past it the gateway answers 503 with
+	// Retry-After: 1, except to an org inside MaxOrgInFlightBodyBytes, which may
+	// use a quarter more. One body larger than the cap counts as the whole
+	// cap, so it runs when nothing else does. Long lists of short entries count for
+	// the memory they take (middleware.RoomForEntries), and a batch counts until it ends
+	// (middleware.BatchRoom). A request waits for room first, for up to half of its
+	// time. Defaults to DefaultMaxInFlightBodyBytes(); 0 or less turns the total
+	// body-byte gate off, and the per-org one with it unless that is set.
+	// AGENTCC_MAX_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxInFlightBodyBytes int64 `yaml:"max_in_flight_body_bytes" json:"max_in_flight_body_bytes"`
+	// maxInFlightBodyBytesSet: the file or the environment gave it, also when it
+	// gave the default's number.
+	maxInFlightBodyBytesSet bool
+	// MaxOrgInFlightBodyBytes is the most request body bytes a single
+	// authenticated org has in progress, and what it keeps when
+	// MaxInFlightBodyBytes is reached; past it that org's excess requests get 503
+	// with Retry-After: 1 without affecting other orgs. An org with no other body
+	// in progress may send one larger body. Unset, an org keeps
+	// defaultOrgBodyBytes and may hold more; see MaxBodyBytesOfOneOrg. 0 or less
+	// turns the per-org body-byte gate off.
+	// AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES overrides it.
+	MaxOrgInFlightBodyBytes int64 `yaml:"max_org_in_flight_body_bytes" json:"max_org_in_flight_body_bytes"`
+	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
+	maxOrgInFlightBodyBytesSet bool
+	// MaxWaitingBodies is how many large request bodies of model calls wait for
+	// their turn to be decoded, for up to half of their time, and at most half of
+	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
+	// once, so that the checks of the other calls stay fast. The next one gets 503
+	// with Retry-After: 1, or takes the place of an organization that has more
+	// there. Defaults to DefaultMaxWaitingBodies; 0 or less decodes every body at
+	// once. AGENTCC_MAX_WAITING_BODIES overrides it.
+	MaxWaitingBodies      int           `yaml:"max_waiting_bodies" json:"max_waiting_bodies"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
 	// MaxRequestTimeout is the longest a request may run, whatever a client
@@ -1070,20 +1210,23 @@ type ServerConfig struct {
 	// Twilio (twilio-sha1), are verified against it plus the path and query
 	// exactly as received; it must match the URL registered with the vendor
 	// character for character. Unset, those trigger endpoints answer 503 and
-	// other vendors are unaffected. Read at start-up.
+	// other vendors are unaffected. It is also the base of the webhook
+	// addresses that webhook setup shows. Read at start-up.
 	ConnectorTriggerPublicURL string `yaml:"connector_trigger_public_url" json:"connector_trigger_public_url"`
 }
 
 type ProviderConfig struct {
 	AllowAmbientGoogleAuth bool   `yaml:"-" json:"-"`
+	OAuthBearer            bool   `yaml:"-" json:"-"`
 	BaseURL                string `yaml:"base_url" json:"base_url"`
 	APIKey                 string `yaml:"api_key" json:"-"`
 	APIFormat              string `yaml:"api_format" json:"api_format"`
 
 	// APIPathPrefix is the version segment placed between base_url and each
 	// endpoint — "/v1" unless the provider says otherwise. Set it to "" for an
-	// upstream that serves /chat/completions with no version (Perplexity's
-	// Sonar API), or to something else entirely (DeepInfra uses /v1/openai).
+	// upstream that serves /chat/completions with no version, or to something
+	// else entirely (DeepInfra uses /v1/openai). It does not count on
+	// api.perplexity.ai, whose APIs differ in it.
 	//
 	// nil takes the preset's value, or "/v1". A pointer because "" is a
 	// meaningful setting distinct from unset. openai-format providers only.
@@ -1097,6 +1240,10 @@ type ProviderConfig struct {
 	// ConnPoolSize is how many idle upstream connections the instance keeps
 	// per host. Unset (0): 1024 remote, 10 local. A value set here wins.
 	ConnPoolSize int `yaml:"conn_pool_size" json:"conn_pool_size"`
+	// RateLimit sets optional operator-wide distributed rate limits (shared via
+	// Redis across replicas) for this provider entry. Separate from the per-pod
+	// MaxConcurrent transport bulkhead above.
+	RateLimit *ProviderRateLimitConfig `yaml:"rate_limit" json:"rate_limit,omitempty"`
 	// QueueTimeout is the longest a call waits for one of the MaxConcurrent
 	// slots. Past it the call is refused before it is sent upstream: 503
 	// provider_busy with Retry-After, charged nothing. Unset (0):
@@ -1111,6 +1258,12 @@ type ProviderConfig struct {
 	// opt in to managed models may use it; it is billed with the managed
 	// markup. Any other global provider stays reserved for internal keys.
 	Managed bool `yaml:"managed" json:"managed"`
+
+	// PassUnknownOptions sends the fields of a picture or sound call that the gateway
+	// does not know to this provider as they came, for a proxy or a server of one's own.
+	// Without it such a call carries what the provider's own pages name. The provider's
+	// answer is the answer, also when it refuses such a field.
+	PassUnknownOptions bool `yaml:"pass_unknown_options" json:"pass_unknown_options"`
 
 	// UpstreamFeeBps is what the upstream adds on top of model prices, for
 	// landed cost. Unset means 550 for an openrouter catalog
@@ -1143,6 +1296,13 @@ type ProviderConfig struct {
 	// what the request cost (OpenRouter, Perplexity and xAI at their official
 	// hosts). An org instance built from this entry inherits it.
 	IgnoreProviderCost bool `yaml:"ignore_provider_cost" json:"ignore_provider_cost"`
+
+	// ZDRAttested and DataRegion describe the operator's own contract with
+	// this provider. They judge calls served on the operator's credentials;
+	// an organization's own provider attestations apply only to calls that
+	// use the organization's credentials.
+	ZDRAttested bool   `yaml:"zdr_attested" json:"zdr_attested,omitempty"`
+	DataRegion  string `yaml:"data_region" json:"data_region,omitempty"`
 
 	// AWS Bedrock credentials (per-provider, overrides env vars).
 	AWSAccessKeyID     string `yaml:"aws_access_key_id" json:"-"`
@@ -1202,6 +1362,15 @@ type CustomPricing struct {
 	OutputPerMTok float64 `yaml:"output_per_mtok" json:"output_per_mtok"`
 }
 
+// ProviderRateLimitConfig holds optional operator-wide distributed rate limits
+// for a single gateway provider entry (shared via Redis across replicas).
+type ProviderRateLimitConfig struct {
+	RPM           int `yaml:"rpm" json:"rpm"`
+	TPM           int `yaml:"tpm" json:"tpm"`
+	RPS           int `yaml:"rps" json:"rps"`
+	MaxConcurrent int `yaml:"max_concurrent" json:"max_concurrent"`
+}
+
 // RateLimitConfig controls request rate limiting.
 type RateLimitConfig struct {
 	Enabled   bool `yaml:"enabled" json:"enabled"`
@@ -1230,18 +1399,31 @@ type CacheConfig struct {
 	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
 	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
 	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
+
+	// MaxSizeBytes caps the memory the replies in the memory backend hold,
+	// beside MaxEntries: the least recently used go first, and a reply larger
+	// than the cap is not stored. 0 = the default, a quarter of the Go memory
+	// limit (80% of the container's memory unless GOMEMLIMIT is set) and at
+	// least 64 MiB; negative = no cap. AGENTCC_CACHE_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
-// SemanticCacheConfig controls semantic similarity caching.
+// SemanticCacheConfig controls the text-match (L2) cache, which answers a
+// prompt from a stored one with the same words in the same order.
 type SemanticCacheConfig struct {
 	Enabled    bool           `yaml:"enabled" json:"enabled"`
 	Backend    string         `yaml:"backend" json:"backend"`     // "memory" (default), "qdrant", "weaviate", "pinecone"
-	Threshold  float64        `yaml:"threshold" json:"threshold"` // 0.0-1.0 cosine similarity
+	Threshold  float64        `yaml:"threshold" json:"threshold"` // accepted, has no effect
 	Dimensions int            `yaml:"dimensions" json:"dimensions"`
 	MaxEntries int            `yaml:"max_entries" json:"max_entries"`
 	Qdrant     QdrantConfig   `yaml:"qdrant" json:"qdrant"`
 	Weaviate   WeaviateConfig `yaml:"weaviate" json:"weaviate"`
 	Pinecone   PineconeConfig `yaml:"pinecone" json:"pinecone"`
+
+	// MaxSizeBytes is CacheConfig.MaxSizeBytes for the semantic memory
+	// backend, which has a cap of its own: the two add up.
+	// AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES.
+	MaxSizeBytes int `yaml:"max_size_bytes" json:"max_size_bytes"`
 }
 
 // DiskCacheConfig configures the local file-based cache backend.
@@ -1346,7 +1528,7 @@ type GuardrailsConfig struct {
 type StreamingGuardrailConfig struct {
 	Enabled       bool   `yaml:"enabled" json:"enabled"`
 	CheckInterval int    `yaml:"check_interval" json:"check_interval"` // chars between checks
-	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop" or "disclaimer"
+	FailureAction string `yaml:"failure_action" json:"failure_action"` // "stop", "disclaimer" or "redact"
 }
 
 // GuardrailRuleConfig defines a single guardrail rule.
@@ -1377,6 +1559,104 @@ type RoutingConfig struct {
 	Adaptive          AdaptiveConfig                   `yaml:"adaptive" json:"adaptive"`
 	ProviderLock      ProviderLockConfig               `yaml:"provider_lock" json:"provider_lock"`
 	AccessGroups      AccessGroupsConfig               `yaml:"access_groups" json:"access_groups"`
+	OSSBundle         OSSBundleConfig                  `yaml:"oss_bundle" json:"oss_bundle"`
+}
+
+// OSSBundleConfig configures dual-mode OSS routing (serverless default vs
+// hybrid dedicated SGLang + serverless spillover) and config-driven bundle
+// tier policies and campaign guardrails. All commercial limits must be supplied
+// explicitly via deployment configuration; unset values fail closed.
+type OSSBundleConfig struct {
+	Enabled                bool                             `yaml:"enabled" json:"enabled"`
+	Mode                   string                           `yaml:"mode" json:"mode"` // "serverless" (default), "hybrid", "dedicated_primary"
+	OffPeakStartHourUTC    int                              `yaml:"off_peak_start_hour_utc" json:"off_peak_start_hour_utc"`
+	OffPeakEndHourUTC      int                              `yaml:"off_peak_end_hour_utc" json:"off_peak_end_hour_utc"`
+	FlashFlipMonthlyUSD    float64                          `yaml:"flash_flip_monthly_usd" json:"flash_flip_monthly_usd"`
+	FlagshipFlipMonthlyUSD float64                          `yaml:"flagship_flip_monthly_usd" json:"flagship_flip_monthly_usd"`
+	DedicatedTargets       map[string][]OSSTargetConfig     `yaml:"dedicated_targets" json:"dedicated_targets"`
+	ServerlessTargets      map[string][]OSSTargetConfig     `yaml:"serverless_targets" json:"serverless_targets"`
+	PromoCampaignCapUSD    float64                          `yaml:"promo_campaign_cap_usd" json:"promo_campaign_cap_usd"`
+	TasteCampaignCapUSD    float64                          `yaml:"taste_campaign_cap_usd" json:"taste_campaign_cap_usd"`
+	TasteDailyCapUSD       float64                          `yaml:"taste_daily_cap_usd" json:"taste_daily_cap_usd"`
+	PromoExpiresAt         string                           `yaml:"promo_expires_at" json:"promo_expires_at"`
+	PromoTranches          []BundlePromoTrancheConfig       `yaml:"promo_tranches,omitempty" json:"promo_tranches,omitempty"`
+	TUIJWTSecret           string                           `yaml:"tui_jwt_secret,omitempty" json:"-"`
+	DatacenterCIDRs        []string                         `yaml:"datacenter_cidrs" json:"datacenter_cidrs"`
+	ModelRates             map[string]BundleModelRateConfig `yaml:"model_rates,omitempty" json:"model_rates,omitempty"`
+	Tiers                  map[string]BundleTierConfig      `yaml:"tiers" json:"tiers"`
+}
+
+// BundlePromoTrancheConfig configures one non-carryover promotional budget
+// window [Start, End) in RFC3339 UTC format.
+type BundlePromoTrancheConfig struct {
+	ID    string `yaml:"id" json:"id"`
+	Start string `yaml:"start" json:"start"`
+	End   string `yaml:"end" json:"end"`
+}
+
+// BundleModelRateConfig allows deployment config to override reference per-token
+// decimal USD pricing for any canonical bundle model without code changes.
+type BundleModelRateConfig struct {
+	PromptRateUSD     string `yaml:"prompt_rate_usd" json:"prompt_rate_usd"`
+	CompletionRateUSD string `yaml:"completion_rate_usd" json:"completion_rate_usd"`
+	CacheReadRateUSD  string `yaml:"cache_read_rate_usd" json:"cache_read_rate_usd"`
+	CacheWriteRateUSD string `yaml:"cache_write_rate_usd" json:"cache_write_rate_usd"`
+	ReasoningRateUSD  string `yaml:"reasoning_rate_usd" json:"reasoning_rate_usd"`
+}
+
+// BundleTierConfig defines one config-driven model bundle tier policy.
+type BundleTierConfig struct {
+	DisplayName                    string             `yaml:"display_name" json:"display_name"`
+	PriceUSD                       float64            `yaml:"price_usd" json:"price_usd"`
+	IsTasteTier                    bool               `yaml:"is_taste_tier" json:"is_taste_tier"`
+	AllowStaticAPIKey              bool               `yaml:"allow_static_api_key" json:"allow_static_api_key"`
+	AllowSlowLane                  bool               `yaml:"allow_slow_lane" json:"allow_slow_lane"`
+	SlowLaneWeeklyCapUSD           float64            `yaml:"slow_lane_weekly_cap_usd,omitempty" json:"slow_lane_weekly_cap_usd,omitempty"`
+	SlowLaneWeeklyUncapped         bool               `yaml:"slow_lane_weekly_uncapped,omitempty" json:"slow_lane_weekly_uncapped,omitempty"`
+	MaxContextTokens               int                `yaml:"max_context_tokens" json:"max_context_tokens"`
+	MaxOutputTokens                int                `yaml:"max_output_tokens" json:"max_output_tokens"`
+	SlowFallbackMaxOutput          int                `yaml:"slow_fallback_max_output" json:"slow_fallback_max_output"`
+	DailyRequestLimit              int64              `yaml:"daily_request_limit" json:"daily_request_limit"`
+	Window5hRequestLimit           int64              `yaml:"window_5h_request_limit" json:"window_5h_request_limit"`
+	Window5hBps                    int64              `yaml:"window_5h_bps" json:"window_5h_bps"`
+	Window5hUncapped               bool               `yaml:"window_5h_uncapped,omitempty" json:"window_5h_uncapped,omitempty"`
+	WindowWeeklyBps                int64              `yaml:"window_weekly_bps" json:"window_weekly_bps"`
+	WeeklyCOGSCapUSD               float64            `yaml:"weekly_cogs_cap_usd,omitempty" json:"weekly_cogs_cap_usd,omitempty"`
+	WeeklyCOGSUncapped             bool               `yaml:"weekly_cogs_uncapped,omitempty" json:"weekly_cogs_uncapped,omitempty"`
+	Concurrency                    int64              `yaml:"concurrency" json:"concurrency"`
+	FrontierPoolMonthlyUSD         float64            `yaml:"frontier_pool_monthly_usd" json:"frontier_pool_monthly_usd"`
+	FrontierWindow5hBps            int64              `yaml:"frontier_window_5h_bps" json:"frontier_window_5h_bps"`
+	FrontierWindow5hUncapped       bool               `yaml:"frontier_window_5h_uncapped,omitempty" json:"frontier_window_5h_uncapped,omitempty"`
+	FrontierWindowWeeklyBps        int64              `yaml:"frontier_window_weekly_bps" json:"frontier_window_weekly_bps"`
+	FrontierConcurrency            int64              `yaml:"frontier_concurrency" json:"frontier_concurrency"`
+	FrontierRampDays               int                `yaml:"frontier_ramp_days" json:"frontier_ramp_days"`
+	RampedConcurrency              int64              `yaml:"ramped_concurrency" json:"ramped_concurrency"`
+	RampedFrontierWindow5hBps      int64              `yaml:"ramped_frontier_window_5h_bps" json:"ramped_frontier_window_5h_bps"`
+	RampedFrontierWindow5hUncapped bool               `yaml:"ramped_frontier_window_5h_uncapped,omitempty" json:"ramped_frontier_window_5h_uncapped,omitempty"`
+	ModelMonthlyCapsUSD            map[string]float64 `yaml:"model_monthly_caps_usd" json:"model_monthly_caps_usd"`
+	AllowedClasses                 []string           `yaml:"allowed_classes" json:"allowed_classes"`
+	PromoAllowStaticAPIKey         *bool              `yaml:"promo_allow_static_api_key,omitempty" json:"promo_allow_static_api_key,omitempty"`
+	PromoAllowSlowLane             *bool              `yaml:"promo_allow_slow_lane,omitempty" json:"promo_allow_slow_lane,omitempty"`
+	PromoMaxContextTokens          int                `yaml:"promo_max_context_tokens,omitempty" json:"promo_max_context_tokens,omitempty"`
+	PromoWindow5hBps               int64              `yaml:"promo_window_5h_bps,omitempty" json:"promo_window_5h_bps,omitempty"`
+	PromoWindowWeeklyBps           int64              `yaml:"promo_window_weekly_bps,omitempty" json:"promo_window_weekly_bps,omitempty"`
+	PromoWeeklyCOGSCapUSD          float64            `yaml:"promo_weekly_cogs_cap_usd,omitempty" json:"promo_weekly_cogs_cap_usd,omitempty"`
+	PromoWeeklyCOGSUncapped        bool               `yaml:"promo_weekly_cogs_uncapped,omitempty" json:"promo_weekly_cogs_uncapped,omitempty"`
+	PromoConcurrency               int64              `yaml:"promo_concurrency,omitempty" json:"promo_concurrency,omitempty"`
+	PromoLabel                     string             `yaml:"promo_label,omitempty" json:"promo_label,omitempty"`
+	AutoChargeAfterPromo           *bool              `yaml:"auto_charge_after_promo,omitempty" json:"auto_charge_after_promo,omitempty"`
+}
+
+// OSSTargetConfig defines one dedicated or ZDR serverless target for OSS routing.
+type OSSTargetConfig struct {
+	Provider        string  `yaml:"provider" json:"provider"`
+	ModelOverride   string  `yaml:"model_override" json:"model_override"`
+	Priority        int     `yaml:"priority" json:"priority"`
+	Weight          int     `yaml:"weight" json:"weight"`
+	MaxConcurrent   int     `yaml:"max_concurrent" json:"max_concurrent"`
+	SaturationRatio float64 `yaml:"saturation_ratio" json:"saturation_ratio"`
+	ZDRVerified     bool    `yaml:"zdr_verified" json:"zdr_verified"`
+	EvalBatchFill   bool    `yaml:"eval_batch_fill" json:"eval_batch_fill"`
 }
 
 // ComplexityConfig controls complexity-based prompt routing.
@@ -1394,7 +1674,8 @@ type ComplexityTierConfig struct {
 	Provider string `yaml:"provider" json:"provider"`
 }
 
-// FastestConfig controls fastest-response (race) mode.
+// FastestConfig is the settings of fastest-response (race) mode, which is
+// accepted and does not run.
 type FastestConfig struct {
 	MaxConcurrent     int           `yaml:"max_concurrent" json:"max_concurrent"`
 	CancelDelay       time.Duration `yaml:"cancel_delay" json:"cancel_delay"`
@@ -1572,7 +1853,28 @@ type BudgetsConfig struct {
 	Keys          map[string]BudgetLevelConfig `yaml:"keys" json:"keys,omitempty"`
 	Tags          map[string]BudgetLevelConfig `yaml:"tags" json:"tags,omitempty"`
 	Hold          BudgetHoldConfig             `yaml:"hold" json:"hold"`
+	// DefaultHoldUSD is what a call holds of an org's blocking budgets while
+	// it is in flight when it has a price but its cost cannot be estimated
+	// before it is sent (a transcription, a page count). A call to a trusted
+	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
+	// too, as the answer states the cost. A model with no price at any other
+	// provider holds nothing, also when the answer states a cost. On a route
+	// other than chat it is the most such a call holds: once the budget has
+	// recorded a cost, the dearest call since the gateway's start counts instead
+	// when that is less.
+	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
+
+// DefaultReserveOutputTokens is managed.reserve_default_output_tokens when it
+// is not set.
+const DefaultReserveOutputTokens = 4096
+
+// DefaultMaxOutputTokens is managed.default_max_output_tokens when it is not
+// set.
+const DefaultMaxOutputTokens = 65536
+
+// DefaultBudgetHoldUSD is budgets.default_hold_usd when it is not set.
+const DefaultBudgetHoldUSD = 0.10
 
 // Budget hold policies for an unpriced call (BudgetHoldConfig.Unpriced).
 const (
@@ -1693,6 +1995,15 @@ type OTelConfig struct {
 	// someone passes service-account JSON through extra_body — is never
 	// exported. Values are redacted with the privacy config. nil = default true.
 	BodyAttributes *bool `yaml:"body_attributes" json:"body_attributes"`
+
+	// RefusalSpansPerSecond caps the SERVER spans exported for requests
+	// refused before tracing (the key gate, IP ACL, auth and RBAC refusals),
+	// after sampling. Their callers are often unauthenticated, so a
+	// key-scanning burst would otherwise fill the export queue and push out
+	// spans for real traffic. 0 = the default, 10 per second with a burst of
+	// 20; negative = no cap. Refusals past the cap are still counted in the
+	// request log and metrics, they only get no span.
+	RefusalSpansPerSecond float64 `yaml:"refusal_spans_per_second" json:"refusal_spans_per_second"`
 }
 
 // PrometheusConfig controls the Prometheus metrics endpoint.
@@ -1721,10 +2032,12 @@ type AlertRuleConfig struct {
 
 // AlertChannelConfig defines an alert delivery channel.
 type AlertChannelConfig struct {
-	Name    string            `yaml:"name" json:"name"`
-	Type    string            `yaml:"type" json:"type"` // webhook, slack, log
-	URL     string            `yaml:"url" json:"url,omitempty"`
-	Headers map[string]string `yaml:"headers" json:"headers,omitempty"`
+	Name          string            `yaml:"name" json:"name"`
+	Type          string            `yaml:"type" json:"type"` // webhook, slack, teams, google_chat, pagerduty or log
+	URL           string            `yaml:"url" json:"url,omitempty"`
+	Headers       map[string]string `yaml:"headers" json:"headers,omitempty"`
+	SigningSecret string            `yaml:"signing_secret" json:"-"`
+	RoutingKey    string            `yaml:"routing_key" json:"-"`
 }
 
 type AdminConfig struct {
@@ -1785,6 +2098,14 @@ type ControlPlaneConfig struct {
 	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
 	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
 
+	// LogsWebhookURL optionally sends request logs to a dedicated backend
+	// (for example a separate logs-webhook deployment) instead of URL, so a
+	// burst of request logs cannot starve the API pods that serve key sync
+	// and org configs. Empty means URL. It receives the webhook secret, so it
+	// must be an operator-owned http(s) URL without credentials, query or
+	// fragment. The /agentcc/webhook/logs/ path is added when missing.
+	LogsWebhookURL string `yaml:"logs_webhook_url" json:"logs_webhook_url"`
+
 	// KeySyncGrace is how long after a key is created through the admin API
 	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app
 	// creates a key on the gateway first and stores its own row when its
@@ -1795,6 +2116,22 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+
+	// OrgSyncMaxBytes is the most bytes of org configs the gateway reads in
+	// one load. A load above it fails as a whole: the gateway keeps the
+	// configs it has, and one that has just started does not get ready. Raise
+	// it, with the gateway's memory, before the configs of all orgs together
+	// reach it. 0 or less means DefaultOrgSyncMaxBytes.
+	OrgSyncMaxBytes int `yaml:"org_sync_max_bytes" json:"org_sync_max_bytes"`
+}
+
+// LogsWebhookBase is the base URL request logs are posted to: the dedicated
+// LogsWebhookURL when set, otherwise the control plane URL.
+func (c ControlPlaneConfig) LogsWebhookBase() string {
+	if v := strings.TrimSpace(c.LogsWebhookURL); v != "" {
+		return v
+	}
+	return c.URL
 }
 
 // SyncsKeys reports whether the gateway has a control plane. In that mode
@@ -1829,6 +2166,19 @@ func (c ControlPlaneConfig) EffectiveKeySyncGrace() time.Duration {
 		return c.KeySyncGrace
 	}
 	return DefaultKeySyncGrace
+}
+
+// DefaultOrgSyncMaxBytes is the most bytes of one org config load when none is
+// configured: 50 full pages, five times the size that logs a warning.
+const DefaultOrgSyncMaxBytes = 500 << 20
+
+// EffectiveOrgSyncMaxBytes returns OrgSyncMaxBytes when set, else
+// DefaultOrgSyncMaxBytes.
+func (c ControlPlaneConfig) EffectiveOrgSyncMaxBytes() int {
+	if c.OrgSyncMaxBytes > 0 {
+		return c.OrgSyncMaxBytes
+	}
+	return DefaultOrgSyncMaxBytes
 }
 
 // EnvAllowPrivateProviderURLs names the env var behind
@@ -1903,8 +2253,255 @@ func DefaultConfig() *Config {
 // per usable CPU, and never fewer than 512. Without a gate, a burst past a few
 // thousand concurrent requests piles up on the Redis pool, and the auth and
 // quota lookups that time out there fail requests for valid keys.
+// DefaultRedisPoolSize scales the Redis connection pool with available CPUs
+// (at least 64) so high-concurrency standalone nodes avoid pool starvation.
+func DefaultRedisPoolSize() int {
+	return max(runtime.GOMAXPROCS(0)*16, 64)
+}
+
+// DefaultMaxWaitingBodies is the default of server.max_waiting_bodies. The
+// room in memory allows fewer of the larger ones.
+const DefaultMaxWaitingBodies = 512
+
 func DefaultMaxInFlight() int {
 	return max(runtime.GOMAXPROCS(0)*64, 512)
+}
+
+// DefaultMaxInFlightBodyBytes is the default of server.max_in_flight_body_bytes:
+// what fits the Go memory limit, which the gateway sets at start from its
+// container's memory. It plans 160 MiB for the live heap of an idle gateway,
+// whose process shows more because Go keeps free heap, 80 MiB for the sockets
+// of a flood of refused connections, and five times its body for a chat request
+// in progress. Five times the limit and the quarter that organizations may use
+// past it leave a tenth of the rest free. caches is the memory the response
+// caches may fill. The answers get their part first, see allAnswerBytes. It stops at
+// maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
+func DefaultMaxInFlightBodyBytes(caches int64) int64 {
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0
+	}
+	return min(max((free-allAnswerBytes(free))/memoryPerBodyByte, 16<<20), maxDefaultInFlightBodyBytes)
+}
+
+// freeMemory is what the Go memory limit leaves for requests, ok is false without one.
+func freeMemory(caches int64) (free int64, ok bool) {
+	limit := debug.SetMemoryLimit(-1)
+	return limit - idleMemory - caches, limit != math.MaxInt64
+}
+
+// answerBytes is a fifth of free for the large answers, and enough for one whole answer of
+// the largest size beside others.
+func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
+
+// smallAnswerBytes is a tenth of free, beside answerBytes: small is for answers that are
+// not large, and begun for what has arrived of the large ones before they get their place.
+func smallAnswerBytes(free int64) (small, begun int64) {
+	free = max(free, 0)
+	return free / 35, free / 14
+}
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the smallest answers, which
+// are not counted, and smallAnswerBytes.
+func allAnswerBytes(free int64) int64 {
+	small, begun := smallAnswerBytes(free)
+	return answerBytes(free)/4*5 + small + begun
+}
+
+// AnswerBytes is the memory that the answers of models may take together while the
+// gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
+// that the default budget for request bodies stands for, of which they may borrow.
+func (c *Config) AnswerBytes() (own, bodies int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0, 0
+	}
+	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
+}
+
+// SmallAnswerBytes is the memory that AnswerBytes leaves out, see smallAnswerBytes.
+func (c *Config) SmallAnswerBytes() (small, begun int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0
+	}
+	return smallAnswerBytes(free)
+}
+
+// HeldStreamBytes is what the streams that are held for a check may take together before
+// the gateway packs more of them, 0 for no limit. With a quarter of what is free, as
+// measured, streams of the usual length are not packed, and many long ones fit at once.
+func (c *Config) HeldStreamBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return max(free/4, 16<<20)
+}
+
+// What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
+// byte of its limit.
+const (
+	idleMemory        = 240 << 20
+	memoryPerBodyByte = 7
+)
+
+// BatchResultsBytes is what the results that batches keep in memory may use on top of
+// what they borrow from the request bodies: the memory that no other limit plans for, and
+// never less than least. most is the limit of both: a quarter of what requests and results
+// share beside the answers of models stays free for calls. whole is the limit of one batch
+// that is alone with its results: what fits beside its running calls, and never more than
+// nine tenths of the limit. All are 0 without a Go memory limit: then nothing limits the
+// results.
+func (c *Config) BatchResultsBytes() (room, least, most, whole int64) {
+	caches := c.Cache.memoryBytes()
+	free, ok := freeMemory(caches)
+	if !ok {
+		return 0, 0, 0, 0
+	}
+	limit := free + idleMemory
+	whole = min(limit-besideResults, limit/10*9)
+	least = max(debug.SetMemoryLimit(-1)/32, 24<<20)
+	free -= allAnswerBytes(free)
+	return roomForBatchResults(free-memoryPerBodyByte*c.Server.MaxInFlightBodyBytes, least), least, free - free/4, whole
+}
+
+// besideResults is what a gateway needs beside the results of one large batch, as
+// measured.
+const besideResults = 185 << 20
+
+// maxBatchResults: a gateway that keeps more than this for an hour needs Redis.
+const maxBatchResults = 2 << 30
+
+// roomForBatchResults is the room for results when the other limits leave rest of the
+// Go memory limit.
+func roomForBatchResults(rest, least int64) int64 { return min(max(rest, least), maxBatchResults) }
+
+// maxDefaultInFlightBodyBytes: with more memory than this needs, the CPU and not
+// the memory decides how many large bodies end in time, and more of them at once
+// slow down every small request.
+const maxDefaultInFlightBodyBytes = 256 << 20
+
+// What one org gets of a limit for request bodies, in sixteenths, unless an
+// operator sets it. Two orgs that send as much as they can leave a quarter of the
+// limit to the others. A small limit goes to one org alone up to
+// minMaxOrgBodyBytes.
+const (
+	maxOrgBodySixteenths  = 6 // the most it holds at any time
+	keptOrgBodySixteenths = 5 // what it keeps when the limit is full
+	minMaxOrgBodyBytes    = 64 << 20
+)
+
+// defaultOrgBodyBytes is the default of server.max_org_in_flight_body_bytes for
+// a limit of total bytes.
+func defaultOrgBodyBytes(total int64) int64 {
+	return max(total, 0) / 16 * keptOrgBodySixteenths
+}
+
+// MaxBodyBytesOfOneOrg is the most request body bytes that one org holds at any
+// time: a MaxOrgInFlightBodyBytes that an operator set, else more than it keeps
+// when the limit is full. 0 is no maximum.
+func (s ServerConfig) MaxBodyBytesOfOneOrg() int64 {
+	if s.maxOrgInFlightBodyBytesSet || s.MaxOrgInFlightBodyBytes <= 0 {
+		return max(s.MaxOrgInFlightBodyBytes, 0)
+	}
+	return max(s.MaxInFlightBodyBytes/16*maxOrgBodySixteenths, minMaxOrgBodyBytes)
+}
+
+// minDefaultCacheBytes is the default limit of a memory cache when the process
+// has no Go memory limit to take a share of, and the least that share may be.
+const minDefaultCacheBytes = 64 << 20
+
+// CacheMaxBytes turns a cache's max_size_bytes setting into its limit, where 0
+// is no limit. Unset (0) is a quarter of the Go memory limit, which the gateway
+// sets at start from its container's memory: a fixed default would be too much
+// for a small gateway or too little for a large one. Negative is no limit.
+func CacheMaxBytes(configured int, goMemLimit int64) int64 {
+	switch {
+	case configured > 0:
+		return int64(configured)
+	case configured < 0:
+		return 0
+	case goMemLimit == math.MaxInt64:
+		return minDefaultCacheBytes
+	default:
+		return max(goMemLimit/4, minDefaultCacheBytes)
+	}
+}
+
+// memoryBytes is what the caches that run in this process's memory may fill.
+func (c CacheConfig) memoryBytes() int64 {
+	var n int64
+	if c.Enabled && (c.Backend == "" || c.Backend == "memory") {
+		n = CacheMaxBytes(c.MaxSizeBytes, debug.SetMemoryLimit(-1))
+	}
+	if s := c.Semantic; c.Enabled && s.Enabled && (s.Backend == "" || s.Backend == "memory") {
+		n += CacheMaxBytes(s.MaxSizeBytes, debug.SetMemoryLimit(-1))
+	}
+	return n
+}
+
+// MaxInFlightCeiling is the number of requests past which every caller is
+// refused: the default MaxInFlight and half as much again, which only
+// organizations below their share may use. A MaxInFlight an operator set is
+// never exceeded, and without a per-org share it is MaxInFlight too.
+func (s ServerConfig) MaxInFlightCeiling() int {
+	if s.maxInFlightSet || s.MaxInFlight <= 0 || s.EffectiveMaxInFlightPerOrg() <= 0 {
+		return s.MaxInFlight
+	}
+	return s.MaxInFlight + s.MaxInFlight/2
+}
+
+// MaxBatchItemsInFlight is how many items of batches run at once: half of MaxInFlight,
+// and of one organization half of a MaxInFlightPerOrg that is set, but at least one.
+// 0 is no limit.
+func (s ServerConfig) MaxBatchItemsInFlight() (all, ofOrg int) {
+	if s.MaxInFlight <= 0 {
+		return 0, 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = max(s.EffectiveMaxInFlightPerOrg()/2, 1)
+	}
+	return max(s.MaxInFlight/2, 1), ofOrg
+}
+
+// LongToolCalls is how many tool calls may go on past the 30 seconds that a call has
+// when nobody set its time: a quarter of MaxInFlight, and of one organization a 32nd,
+// or a quarter of a smaller MaxInFlightPerOrg that is set. Tools that hang so leave the
+// requests of everybody else their places.
+func (s ServerConfig) LongToolCalls() (all, ofOrg int) {
+	inFlight := s.MaxInFlight
+	if inFlight <= 0 {
+		inFlight = DefaultMaxInFlight()
+	}
+	all = inFlight / 4
+	ofOrg = min(max(inFlight/32, 1), all)
+	if s.MaxInFlightPerOrg > 0 {
+		ofOrg = min(ofOrg, s.EffectiveMaxInFlightPerOrg()/4)
+	}
+	return all, ofOrg
+}
+
+// EffectiveMaxInFlightPerOrg returns the active per-organization in-flight
+// request share: an explicit positive MaxInFlightPerOrg (capped at MaxInFlight
+// when MaxInFlight > 0), 0 when disabled by a negative value, or, when unset
+// (0), a quarter of the default MaxInFlight and 0 for a MaxInFlight an operator
+// set.
+func (s ServerConfig) EffectiveMaxInFlightPerOrg() int {
+	if s.MaxInFlightPerOrg < 0 {
+		return 0
+	}
+	if s.MaxInFlightPerOrg > 0 {
+		if s.MaxInFlight > 0 && s.MaxInFlightPerOrg > s.MaxInFlight {
+			return s.MaxInFlight
+		}
+		return s.MaxInFlightPerOrg
+	}
+	if s.maxInFlightSet {
+		return 0
+	}
+	return s.MaxInFlight / 4
 }
 
 // loadDefaults contains only defaults compatible with an existing deployment.
@@ -1912,17 +2509,20 @@ func loadDefaults() *Config {
 	return &Config{
 		Video: defaultVideoConfig(),
 		Server: ServerConfig{
-			Port:                  8080,
-			Host:                  "0.0.0.0",
-			ReadHeaderTimeout:     5 * time.Second,
-			ReadTimeout:           60 * time.Second,
-			WriteTimeout:          300 * time.Second,
-			IdleTimeout:           120 * time.Second,
-			ShutdownTimeout:       30 * time.Second,
-			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
-			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
-			MaxInFlight:           DefaultMaxInFlight(),
-			DefaultRequestTimeout: 60 * time.Second,
+			Port:                    8080,
+			Host:                    "0.0.0.0",
+			ReadHeaderTimeout:       5 * time.Second,
+			ReadTimeout:             60 * time.Second,
+			WriteTimeout:            300 * time.Second,
+			IdleTimeout:             120 * time.Second,
+			ShutdownTimeout:         30 * time.Second,
+			MaxRequestBodySize:      50 * 1024 * 1024, // 50MB
+			MaxHeaderBytes:          1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:             DefaultMaxInFlight(),
+			MaxInFlightBodyBytes:    DefaultMaxInFlightBodyBytes(0),
+			MaxOrgInFlightBodyBytes: defaultOrgBodyBytes(DefaultMaxInFlightBodyBytes(0)),
+			MaxWaitingBodies:        DefaultMaxWaitingBodies,
+			DefaultRequestTimeout:   60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
 			TLS: ServerTLSConfig{
@@ -1956,12 +2556,20 @@ func loadDefaults() *Config {
 			CatalogRefresh:             6 * time.Hour,
 			RequireRedis:               true,
 			HoldTTL:                    15 * time.Minute,
-			ReserveDefaultOutputTokens: 4096,
+			ReserveDefaultOutputTokens: DefaultReserveOutputTokens,
+			DefaultMaxOutputTokens:     DefaultMaxOutputTokens,
 			UnpricedReserveUSD:         0.10,
 			UpstreamKeyMode:            UpstreamKeyModeShared,
 			AccountMissingRetryAfter:   30 * time.Second,
 			ProcessingFeeBps:           320,
 			SpendGuard:                 DefaultSpendGuard(),
+			StoppedStreams: StoppedStreamsConfig{
+				CostLookups: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+					time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+				MaxPending:       2000,
+				MaxPendingPerOrg: 500,
+				MaxLookups:       16,
+			},
 		},
 		Catalog: CatalogConfig{
 			HistorySize:      50,
@@ -2011,7 +2619,6 @@ func loadDefaults() *Config {
 			Enabled:               false,
 			Endpoint:              "/mcp",
 			MaxAgentDepth:         10,
-			ToolCallTimeout:       30 * time.Second,
 			SessionTTL:            30 * time.Minute,
 			Separator:             "_",
 			MaxBodyBytes:          4 << 20,
@@ -2029,7 +2636,6 @@ func loadDefaults() *Config {
 				MaxMessageBytes:    16 << 20,
 				StderrMaxLineBytes: 1024,
 			},
-			FairUse:              MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32},
 			OAuthAdapters:        MCPOAuthAdaptersConfig{RefreshSkew: 120 * time.Second, RetryOnceOn401: true},
 			Approvals:            MCPApprovalsConfig{DefaultTTL: 15 * time.Minute},
 			RateLimit:            MCPRateLimitConfig{Replicas: 1},
@@ -2043,7 +2649,8 @@ func loadDefaults() *Config {
 			},
 		},
 		Budgets: BudgetsConfig{
-			Hold: BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			Hold:           BudgetHoldConfig{Enabled: true, Unpriced: BudgetUnpricedReserveDefault, UnpricedReserveUSD: 0.10},
+			DefaultHoldUSD: DefaultBudgetHoldUSD,
 		},
 		Tools: ToolsConfig{ReserveDefaultUSD: 0.10},
 		Runs: RunsConfig{
@@ -2083,6 +2690,14 @@ func Load(path string) (*Config, error) {
 	}
 
 	loadFromEnv(cfg)
+	if !cfg.authEnabledSet {
+		cfg.Auth.Enabled = true
+		if !cfg.IsHosted() {
+			slog.Warn(
+				"authentication enabled by default; configure auth.keys or control_plane, or set auth.enabled=false (AGENTCC_AUTH_ENABLED=false) to disable",
+			)
+		}
+	}
 	// Choose the implicit self-hosted default only after effective keys resolve.
 	if !cfg.IsHosted() {
 		keys := cfg.MCP.StateKeys[:0]
@@ -2186,8 +2801,17 @@ func loadFromFile(cfg *Config, path string) error {
 			return err
 		}
 	}
-	// A pointer distinguishes an explicit false from an omitted setting.
+	// A pointer distinguishes an explicit false, or the default's own number,
+	// from an omitted setting.
 	var presence struct {
+		Server struct {
+			MaxInFlight             *int   `yaml:"max_in_flight"`
+			MaxInFlightBodyBytes    *int64 `yaml:"max_in_flight_body_bytes"`
+			MaxOrgInFlightBodyBytes *int64 `yaml:"max_org_in_flight_body_bytes"`
+		} `yaml:"server"`
+		Auth struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"auth"`
 		MCP struct {
 			Enabled *bool `yaml:"enabled"`
 		} `yaml:"mcp"`
@@ -2195,7 +2819,11 @@ func loadFromFile(cfg *Config, path string) error {
 	if err := yaml.Unmarshal([]byte(expanded), &presence); err != nil {
 		return err
 	}
+	cfg.authEnabledSet = presence.Auth.Enabled != nil
 	cfg.mcpEnabledSet = presence.MCP.Enabled != nil
+	cfg.Server.maxInFlightSet = presence.Server.MaxInFlight != nil
+	cfg.Server.maxInFlightBodyBytesSet = presence.Server.MaxInFlightBodyBytes != nil
+	cfg.Server.maxOrgInFlightBodyBytesSet = presence.Server.MaxOrgInFlightBodyBytes != nil
 	return nil
 }
 
@@ -2404,19 +3032,36 @@ func envDuration(name string, dst *time.Duration) {
 	*dst = d
 }
 
-// envInt is envDuration for a plain integer.
-func envInt(name string, dst *int) {
+// envInt is envDuration for a plain integer. It reports whether it set dst.
+func envInt(name string, dst *int) bool {
 	v := os.Getenv(name)
 	if v == "" {
-		return
+		return false
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil {
 		slog.Warn("ignoring environment variable: not a whole number",
 			"env", name, "value", v)
-		return
+		return false
 	}
 	*dst = n
+	return true
+}
+
+// envInt64 is envInt for a 64-bit integer.
+func envInt64(name string, dst *int64) bool {
+	v := os.Getenv(name)
+	if v == "" {
+		return false
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		slog.Warn("ignoring environment variable: not a whole number",
+			"env", name, "value", v)
+		return false
+	}
+	*dst = n
+	return true
 }
 
 func loadFromEnv(cfg *Config) {
@@ -2427,6 +3072,7 @@ func loadFromEnv(cfg *Config) {
 		"AGENTCC_MCP_K2_APPS_ENABLED":         &cfg.MCP.K2AppsEnabled,
 		"AGENTCC_MCP_CATALOG_ENABLED":         &cfg.MCP.CatalogEnabled,
 		"AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED": &cfg.MCP.VirtualServersEnabled,
+		"AGENTCC_MCP_LOCAL_LIMITS":            &cfg.MCP.RateLimit.Local,
 	} {
 		if value, present := os.LookupEnv(name); present {
 			value = strings.ToLower(strings.TrimSpace(value))
@@ -2445,7 +3091,21 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
-	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
+	if cfg.Redis.Enabled && cfg.Redis.PoolSize == 0 {
+		cfg.Redis.PoolSize = DefaultRedisPoolSize()
+	}
+	envInt("AGENTCC_REDIS_POOL_SIZE", &cfg.Redis.PoolSize)
+	if envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight) {
+		cfg.Server.maxInFlightSet = true
+	}
+	envInt("AGENTCC_MAX_IN_FLIGHT_PER_ORG", &cfg.Server.MaxInFlightPerOrg)
+	if envInt64("AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxInFlightBodyBytes) {
+		cfg.Server.maxInFlightBodyBytesSet = true
+	}
+	if envInt64("AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES", &cfg.Server.MaxOrgInFlightBodyBytes) {
+		cfg.Server.maxOrgInFlightBodyBytesSet = true
+	}
+	envInt("AGENTCC_MAX_WAITING_BODIES", &cfg.Server.MaxWaitingBodies)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2487,6 +3147,9 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
 		cfg.ControlPlane.URL = v
 	}
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_LOGS_WEBHOOK_URL")); v != "" {
+		cfg.ControlPlane.LogsWebhookURL = v
+	}
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_TOKEN"); v != "" {
 		cfg.ControlPlane.AdminToken = v
 	}
@@ -2501,6 +3164,7 @@ func loadFromEnv(cfg *Config) {
 			cfg.ControlPlane.KeySyncGrace = d
 		}
 	}
+	envInt("AGENTCC_ORG_SYNC_MAX_BYTES", &cfg.ControlPlane.OrgSyncMaxBytes)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
 	}
@@ -2521,6 +3185,7 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_AUTH_ENABLED"); v != "" {
 		if enabled, err := strconv.ParseBool(v); err == nil {
 			cfg.Auth.Enabled = enabled
+			cfg.authEnabledSet = true
 		} else {
 			slog.Warn("ignoring environment variable: not true or false",
 				"env", "AGENTCC_AUTH_ENABLED", "value", v)
@@ -2529,6 +3194,7 @@ func loadFromEnv(cfg *Config) {
 	cfg.internalAPIKey, cfg.internalAPIKeySet = os.LookupEnv(EnvInternalAPIKey)
 	if v := cfg.internalAPIKey; v != "" {
 		cfg.Auth.Enabled = true
+		cfg.authEnabledSet = true
 		// Seed as an "internal" key: byok (the keystore's default type) is barred
 		// from the global, FutureAGI-credentialed providers, so a mistyped seed
 		// authenticates and then 403s the backend's own LLM route.
@@ -2567,6 +3233,9 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_QUOTA_REDIS_URL")); v != "" {
+		cfg.Redis.QuotaURL = v
+	}
 	envDuration("AGENTCC_REDIS_FILE_TTL", &cfg.Redis.FileTTL)
 	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
 		switch strings.ToLower(v) {
@@ -2577,7 +3246,12 @@ func loadFromEnv(cfg *Config) {
 		}
 	}
 
+	cfg.StateDir.loadEnv()
+	envInt("AGENTCC_CACHE_MAX_SIZE_BYTES", &cfg.Cache.MaxSizeBytes)
+	envInt("AGENTCC_CACHE_SEMANTIC_MAX_SIZE_BYTES", &cfg.Cache.Semantic.MaxSizeBytes)
+
 	loadCatalogueFamiliesEnv(cfg)
+	cfg.Batches.loadEnv()
 	if v := os.Getenv("AGENTCC_MANAGED_USER_HASH_KEY"); v != "" {
 		cfg.Managed.UpstreamUserHashKey = v
 	}
@@ -2616,9 +3290,9 @@ func splitStateKeys(v string) []string {
 
 // resolveDependentDefaults fills the defaults that depend on other keys or
 // sit inside map entries, which DefaultConfig cannot set: the MCP session
-// store (redis when Redis is configured) and each managed tool server's kind
-// and billing. Validate also accepts the empty values, for a Config built in
-// code.
+// store (redis when Redis is configured), each managed tool server's kind and
+// billing, and the body limits (less when a memory cache is on). Validate also
+// accepts the empty values, for a Config built in code.
 func (c *Config) resolveDependentDefaults() {
 	if c.MCP.SessionStore == "" {
 		c.MCP.SessionStore = MCPSessionStoreMemory
@@ -2634,6 +3308,14 @@ func (c *Config) resolveDependentDefaults() {
 			s.Billing = ManagedServerBillingReserve
 		}
 		c.MCP.ManagedServers[id] = s
+	}
+	// A body limit still at its default leaves room for the caches that are on,
+	// and an organization's share follows the limit.
+	if !c.Server.maxInFlightBodyBytesSet {
+		c.Server.MaxInFlightBodyBytes = DefaultMaxInFlightBodyBytes(c.Cache.memoryBytes())
+	}
+	if !c.Server.maxOrgInFlightBodyBytesSet {
+		c.Server.MaxOrgInFlightBodyBytes = defaultOrgBodyBytes(c.Server.MaxInFlightBodyBytes)
 	}
 }
 
@@ -2652,6 +3334,24 @@ var managedAPIFormats = map[string]bool{
 	"openai": true, "azure": true, "anthropic": true, "gemini": true, "google": true, "cohere": true, "bedrock": true,
 }
 
+func validateAlertingChannels(alerting AlertingConfig) error {
+	if !alerting.Enabled {
+		return nil
+	}
+	for i, channel := range alerting.Channels {
+		secure := channel.Type == "google_chat" || channel.Type == "pagerduty" ||
+			(channel.Type == "webhook" && channel.SigningSecret != "")
+		if !secure {
+			continue
+		}
+		u, err := url.Parse(channel.URL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return fmt.Errorf("alerting.channels[%d].url must be an https URL without credentials", i)
+		}
+	}
+	return nil
+}
+
 // Validate resolves provider preset defaults and checks that the config is valid.
 func (c *Config) Validate() error {
 	// Resolve presets before any check, so the hosted transport policy and the
@@ -2663,11 +3363,20 @@ func (c *Config) Validate() error {
 	if err := validateConditionalRoutes(c.Routing.ConditionalRoutes); err != nil {
 		return err
 	}
+	if v := strings.TrimSpace(c.ControlPlane.LogsWebhookURL); v != "" && !validServiceURL(v) {
+		return fmt.Errorf("control_plane.logs_webhook_url must be an http(s) URL with a host and no credentials, query or fragment")
+	}
+	if err := validateAlertingChannels(c.Alerting); err != nil {
+		return err
+	}
 	// Delegated batch membership/revocation snapshots must refresh within
 	// the release's bound, including a configured "disabled" interval.
 	if c.ControlPlane.URL != "" && (c.ControlPlane.SyncInterval <= 0 || c.ControlPlane.SyncInterval > time.Minute) {
 		slog.Warn("control-plane sync_interval clamped to 60s for revocation freshness")
 		c.ControlPlane.SyncInterval = time.Minute
+	}
+	if err := c.Batches.validate(); err != nil {
+		return err
 	}
 	if err := validateCatalogueFamilies(c.Managed.CatalogueFamilies); err != nil {
 		return err
@@ -2681,6 +3390,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.StateDir.validate(); err != nil {
 		return err
 	}
 	if err := c.validateAdmin(); err != nil {
@@ -2729,6 +3441,9 @@ func (c *Config) Validate() error {
 		if p.MaxConcurrent < 0 || p.ConnPoolSize < 0 || p.QueueTimeout < 0 {
 			return fmt.Errorf("provider %q: max_concurrent, conn_pool_size and queue_timeout must not be negative (0 takes the default)", name)
 		}
+		if p.RateLimit != nil && (p.RateLimit.RPM < 0 || p.RateLimit.TPM < 0 || p.RateLimit.RPS < 0 || p.RateLimit.MaxConcurrent < 0) {
+			return fmt.Errorf("provider %q: rate_limit.rpm, tpm, rps and max_concurrent must not be negative", name)
+		}
 	}
 	if c.ProviderDefaults.QueueTimeout < 0 {
 		return fmt.Errorf("provider_defaults.queue_timeout must not be negative (0 takes the 5s default)")
@@ -2748,6 +3463,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateAliasTargets(); err != nil {
+		return err
+	}
+	if err := c.validateOSSBundle(); err != nil {
 		return err
 	}
 
@@ -2778,6 +3496,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateShippedShellRefusals(); err != nil {
+		return err
+	}
+	if err := c.validateUnapplied(); err != nil {
 		return err
 	}
 
@@ -2873,9 +3594,12 @@ func (c *Config) validateV2Keys() error {
 	default:
 		return fmt.Errorf("privacy.default_content_mode must be full, metadata or none; got %q", c.Privacy.DefaultContentMode)
 	}
-	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 ||
+	if c.Managed.HoldTTL < 0 || c.Managed.AccountMissingRetryAfter < 0 || c.Managed.ReserveDefaultOutputTokens < 0 || c.Managed.DefaultMaxOutputTokens < 0 ||
 		c.Managed.UnpricedReserveUSD < 0 || c.Managed.MaxOverdraftUSD < 0 || c.Managed.ProcessingFeeBps < 0 {
-		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+		return fmt.Errorf("managed: hold_ttl, account_missing_retry_after, reserve_default_output_tokens, default_max_output_tokens, unpriced_reserve_usd, max_overdraft_usd and processing_fee_bps must not be negative")
+	}
+	if err := c.Managed.StoppedStreams.validate(); err != nil {
+		return err
 	}
 	if sg := c.Managed.SpendGuard; !(sg.MaxUSDPerMinute >= 0) || !(sg.MaxUSDPerHour >= 0) || !(sg.AlertUSDPerHour >= 0) || !(sg.NewOrgDailyCapUSD >= 0) {
 		return fmt.Errorf("managed.spend_guard: max_usd_per_minute, max_usd_per_hour, alert_usd_per_hour and new_org_daily_cap_usd must be nonnegative and not NaN (0 is no cap)")
@@ -3052,6 +3776,9 @@ func (c *Config) validateMCPKeys() error {
 	}
 	if m.RateLimit.Replicas < 1 {
 		return fmt.Errorf("mcp.ratelimit.replicas must be at least 1; got %d", m.RateLimit.Replicas)
+	}
+	if m.RateLimit.Local && m.RateLimit.Replicas > 1 && !c.redisConfigured() {
+		return fmt.Errorf("mcp.ratelimit.local (AGENTCC_MCP_LOCAL_LIMITS) is for the only gateway of an install, but mcp.ratelimit.replicas is %d; set redis.address to share limits between gateways", m.RateLimit.Replicas)
 	}
 	for _, p := range [][2]string{{"managed", m.ResponsesPassthrough.Managed}, {"byok", m.ResponsesPassthrough.BYOK}} {
 		if p[1] != "" && p[1] != "allow" && p[1] != "deny" {
@@ -3296,6 +4023,9 @@ func checkPrivateAllowEntry(entry string) error {
 // validateRunAndToolKeys checks the global run, identity, security, response,
 // telemetry and tool keys the splice added.
 func (c *Config) validateRunAndToolKeys() error {
+	if d := c.Budgets.DefaultHoldUSD; !(d >= 0) || math.IsInf(d, 1) {
+		return fmt.Errorf("budgets.default_hold_usd must be a number that is not negative; got %v", d)
+	}
 	h := c.Budgets.Hold
 	switch h.Unpriced {
 	case "", BudgetUnpricedReserveDefault, BudgetUnpricedRefuse:
@@ -3350,11 +4080,28 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
+		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
+			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
 		}
 		if field := missingFutureAGIField(rule.Config); field != "" {
 			return fmt.Errorf("guardrails.rules[%d] %q (provider futureagi) is missing %s; a ${VAR} that is not set counts as missing", i, rule.Name, field)
+		}
+	}
+	for i, k := range c.Auth.Keys {
+		if k.Guardrails == nil {
+			continue
+		}
+		for j, ov := range k.Guardrails.Overrides {
+			if ov.Threshold == nil {
+				continue
+			}
+			t := *ov.Threshold
+			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			}
 		}
 	}
 	return nil
@@ -3568,6 +4315,12 @@ func (c *ProviderConfig) EndpointURL(path string) string {
 // config — the registry builds probe URLs before any provider exists.
 func JoinEndpoint(baseURL, prefix, path string) string {
 	base := strings.TrimRight(baseURL, "/")
+	if onPerplexity(base) {
+		prefix = DefaultAPIPathPrefix
+		if path == "/v1/chat/completions" {
+			base, prefix = strings.TrimSuffix(base, DefaultAPIPathPrefix), ""
+		}
+	}
 	path = trimDefaultPrefix(path)
 	if prefix == "" {
 		return base + path
@@ -3576,6 +4329,26 @@ func JoinEndpoint(baseURL, prefix, path string) string {
 		return base + path
 	}
 	return base + prefix + path
+}
+
+// onPerplexity reports whether baseURL is the root of Perplexity's own host,
+// with or without /v1; under a path of its own there, the prefix counts. Chat
+// completions have no version segment at the root: POST /chat/completions, the
+// same as POST /v1/sonar (its pages on the OpenAI SDK and on the move from
+// Sonar, read on 25 December 2026). The host answers 404 at
+// /v1/chat/completions, and at /responses, /models and /embeddings without the
+// segment. No api_path_prefix is right for both, so none counts there.
+func onPerplexity(baseURL string) bool {
+	const host = "api.perplexity.ai"
+	if !strings.Contains(strings.ToLower(baseURL), host) {
+		return false
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil || strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") != host {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	return path == "" || path == DefaultAPIPathPrefix
 }
 
 // trimDefaultPrefix removes the "/v1" the call sites hardcode, but only when it

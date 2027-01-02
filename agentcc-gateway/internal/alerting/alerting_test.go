@@ -1,9 +1,12 @@
 package alerting
 
 import (
+	"maps"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/config"
 )
 
 // captureChannel records alerts for test assertions.
@@ -106,6 +109,25 @@ func TestManager_RecordAndEvaluate_Fires(t *testing.T) {
 	}
 	if alerts[0].Service != "agentcc-gateway" {
 		t.Fatalf("service = %q, want agentcc-gateway", alerts[0].Service)
+	}
+}
+
+func TestOrganizationAlertPayloadIncludesScopeAndDashboard(t *testing.T) {
+	t.Setenv("AGENTCC_CONSOLE_URL", "https://console.example.test")
+	ch := &captureChannel{}
+	rule := NewRule("org-errors", "error_count", ">=", 1, time.Minute, 0, []string{"test"})
+	mgr := NewManagerWithChannels([]*Rule{rule}, map[string]Channel{"test": ch}, "org-a")
+	mgr.Record("error_count", 1)
+	mgr.Evaluate()
+	alerts := ch.Alerts()
+	if len(alerts) != 1 {
+		t.Fatalf("alerts = %d, want 1", len(alerts))
+	}
+	if alerts[0].Org != "org-a" || alerts[0].Scope != "organization" {
+		t.Fatalf("org/scope = %q/%q, want org-a/organization", alerts[0].Org, alerts[0].Scope)
+	}
+	if alerts[0].Dashboard != "https://console.example.test/dashboard/gateway/monitoring" {
+		t.Fatalf("dashboard_url = %q", alerts[0].Dashboard)
 	}
 }
 
@@ -314,5 +336,41 @@ func TestWindowCounter_Concurrent(t *testing.T) {
 	sum := wc.Sum()
 	if sum != 100 {
 		t.Fatalf("Sum() = %f, want 100 after concurrent writes", sum)
+	}
+}
+
+// A rule whose window the gateway cannot count over does not run, and does not
+// stop the rules beside it.
+func TestNewManager_SkipsRulesWithAnUnusableWindow(t *testing.T) {
+	rule := func(name string, window time.Duration) config.AlertRuleConfig {
+		return config.AlertRuleConfig{Name: name, Metric: "request_count", Condition: ">=", Threshold: 1, Window: window}
+	}
+	m := NewManager(config.AlertingConfig{Rules: []config.AlertRuleConfig{
+		rule("1ns", time.Nanosecond),
+		rule("59ns", 59*time.Nanosecond),
+		rule("999ms", 999*time.Millisecond),
+		rule("negative", -5*time.Minute),
+		rule("unset", 0),
+		rule("1s", time.Second),
+	}})
+	m.Record("request_count", 1)
+	m.Evaluate()
+
+	got := map[string]time.Duration{}
+	for _, r := range m.rules {
+		got[r.Name] = r.Window
+	}
+	want := map[string]time.Duration{"unset": time.Minute, "1s": time.Second}
+	if !maps.Equal(got, want) {
+		t.Fatalf("rules that run = %v, want %v", got, want)
+	}
+}
+
+func TestWindowCounter_WindowShorterThanItsBuckets(t *testing.T) {
+	for _, window := range []time.Duration{1, 59, 60} {
+		w := NewWindowCounter(window, 60)
+		w.Record(1)
+		w.Sum()
+		w.Mean()
 	}
 }

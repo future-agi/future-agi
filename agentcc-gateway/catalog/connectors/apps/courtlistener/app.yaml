@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "courtlistener"
-version: "1.0.0"
+version: "1.0.1"
 name: "CourtListener"
 description: "Search federal and state court opinions, PACER/RECAP dockets, judges, and alerts via CourtListener."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.courtlistener.com/help/api/rest/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.courtlistener.com/help/api/rest/"

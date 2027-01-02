@@ -49,8 +49,9 @@ def test_saved_expiry_invalidates_committed_credentials(
         None: None,
     }[new_expiry]
     digest = hashlib.sha256(f"{key.api_key}:{key.secret_key}".encode()).hexdigest()
+    api_token = f"apikey:{hashlib.sha256(key.api_key.encode()).hexdigest()}"
     with patch("redis.Redis.from_url") as factory:
-        publisher = factory.return_value.__enter__.return_value.publish
+        conn = factory.return_value.__enter__.return_value
         with django_capture_on_commit_callbacks(execute=True):
             if save_path == "admin":
                 OrgApiKeyAdmin(OrgApiKey, AdminSite()).save_model(
@@ -68,8 +69,19 @@ def test_saved_expiry_invalidates_committed_credentials(
                     )
                 )
             # The DB transaction is still open; no old-row refill is possible.
-            publisher.assert_not_called()
-        publisher.assert_called_once_with("fi:auth:revoke", digest)
+            assert not conn.publish.call_args_list
+            assert not conn.pipeline.return_value.publish.call_args_list
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", api_token),
+            ("fi:auth:revoke", digest),
+        }
     key.refresh_from_db()
     assert (
         key.expires_at
@@ -129,14 +141,23 @@ def test_detached_force_update_invalidates(key, django_capture_on_commit_callbac
     )
     assert detached._state.adding is True
     digest = hashlib.sha256(f"{key.api_key}:{key.secret_key}".encode()).hexdigest()
+    api_token = f"apikey:{hashlib.sha256(key.api_key.encode()).hexdigest()}"
     with patch("redis.Redis.from_url") as factory:
         with django_capture_on_commit_callbacks(execute=True):
             detached.save(force_update=True, update_fields=["expires_at"])
             factory.assert_not_called()
-        factory.return_value.__enter__.return_value.publish.assert_called_once_with(
-            "fi:auth:revoke",
-            digest,
-        )
+        conn = factory.return_value.__enter__.return_value
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", api_token),
+            ("fi:auth:revoke", digest),
+        }
     key.refresh_from_db()
     assert key.expires_at == expiry
 
@@ -163,6 +184,7 @@ def test_partial_expiry_invalidates_persisted_credentials(
             "persisted-credential-edit"
         )
     digest = hashlib.sha256(":".join(persisted_pair).encode()).hexdigest()
+    api_token = f"apikey:{hashlib.sha256(persisted_pair[0].encode()).hexdigest()}"
     with patch("redis.Redis.from_url") as factory:
         with django_capture_on_commit_callbacks(execute=True):
             instance.save(force_update=True, update_fields=iter(fields))
@@ -170,9 +192,18 @@ def test_partial_expiry_invalidates_persisted_credentials(
             # Later in-memory edits must not change the callback's identity.
             instance.api_key = "later-api-key"
             instance.secret_key = "later-secret-key"
-        factory.return_value.__enter__.return_value.publish.assert_called_once_with(
-            "fi:auth:revoke", digest
-        )
+        conn = factory.return_value.__enter__.return_value
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", api_token),
+            ("fi:auth:revoke", digest),
+        }
     key.refresh_from_db()
     assert key.expires_at == expiry
     assert [key.api_key, key.secret_key] == persisted_pair
@@ -196,10 +227,19 @@ def test_create_invalidates_a_preexisting_negative_cache(
         digest = hashlib.sha256(
             f"{created.api_key}:{created.secret_key}".encode()
         ).hexdigest()
-        factory.return_value.__enter__.return_value.publish.assert_called_once_with(
-            "fi:auth:revoke",
-            digest,
-        )
+        api_token = f"apikey:{hashlib.sha256(created.api_key.encode()).hexdigest()}"
+        conn = factory.return_value.__enter__.return_value
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", api_token),
+            ("fi:auth:revoke", digest),
+        }
 
 
 @pytest.mark.parametrize("positional", [False, True])
@@ -217,20 +257,32 @@ def test_iterable_update_fields_preserves_the_expiry_write(
                 key.save(False, False, None, fields)
             else:
                 key.save(update_fields=fields)
-        factory.return_value.__enter__.return_value.publish.assert_called_once()
+        conn = factory.return_value.__enter__.return_value
+        assert (
+            conn.publish.call_count + conn.pipeline.return_value.publish.call_count >= 1
+        )
     key.refresh_from_db()
     assert key.expires_at == expiry
 
 
 def test_callback_captures_credentials_at_save(key, django_capture_on_commit_callbacks):
     digest = hashlib.sha256(f"{key.api_key}:{key.secret_key}".encode()).hexdigest()
+    api_token = f"apikey:{hashlib.sha256(key.api_key.encode()).hexdigest()}"
     with patch("redis.Redis.from_url") as factory:
         with django_capture_on_commit_callbacks(execute=True):
             key.expires_at = timezone.now() - timedelta(seconds=1)
             key.save(update_fields=["expires_at"])
             key.api_key = "not-persisted"
             key.secret_key = "not-persisted"
-        factory.return_value.__enter__.return_value.publish.assert_called_once_with(
-            "fi:auth:revoke",
-            digest,
-        )
+        conn = factory.return_value.__enter__.return_value
+        published = {
+            tuple(c.args)
+            for c in (
+                list(conn.publish.call_args_list)
+                + list(conn.pipeline.return_value.publish.call_args_list)
+            )
+        }
+        assert published == {
+            ("fi:auth:revoke", api_token),
+            ("fi:auth:revoke", digest),
+        }

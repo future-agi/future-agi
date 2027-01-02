@@ -2,14 +2,26 @@ import { createContext, useContext } from "react";
 
 // What a page inside the Insights hub can read about it. Outside the hub the
 // default says so (`inHub: false`), so a component shared with the Observe
-// pages can tell where it is mounted.
+// pages can tell where it is mounted. `hasReports` says whether the project
+// has a Reports tab (every project in the hub has one; outside it, none).
 export const InsightsHubContext = createContext({
   inHub: false,
   projectId: null,
+  hasReports: false,
   setProject: () => {},
+  // What one of the project's units is called in the hub: "session", "run"
+  // (an agent) or "call" (voice), and whether that word is settled (false
+  // while the project list that names it is still read).
+  unitWord: "session",
+  unitKnown: true,
 });
 
-/** `{ inHub, projectId, setProject }` */
+// The width every hub date pill takes at least, live ("Past 30D") or inert
+// ("Date range", the widest at 116 px), so the project picker beside it
+// keeps one place from page to page.
+export const HUB_DATE_PILL_WIDTH = 116;
+
+/** `{ inHub, projectId, hasReports, setProject, unitWord }` */
 export function useInsightsHub() {
   return useContext(InsightsHubContext);
 }

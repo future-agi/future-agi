@@ -89,7 +89,8 @@ func TestCheckIngestBytesReadsOnlyCurrentPeriodKey(t *testing.T) {
 	orgID := "org-rollover"
 	mr, _, m := newEdgeMetering(t, orgID, "free")
 	now := time.Now().UTC()
-	prev := now.AddDate(0, -1, 0)
+	// Step back from day 1: AddDate turns Nov 31 into Dec 1, the same month.
+	prev := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
 	if ObserveIngestKey(orgID, prev) == ObserveIngestKey(orgID, now) {
 		t.Fatalf("period keys must differ across months")
 	}
@@ -104,6 +105,34 @@ func TestCheckIngestBytesReadsOnlyCurrentPeriodKey(t *testing.T) {
 	}
 	if res := m.CheckIngestBytes(context.Background(), orgID, 1); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Fatalf("a spent current period must block, got %+v", res)
+	}
+}
+
+// The key carries the UTC month on dates whose day does not exist in the month
+// before, and across a year boundary.
+func TestObserveIngestKeyAtEndOfMonth(t *testing.T) {
+	for _, tc := range []struct{ at, current, previous string }{
+		{"2026-01-31T12:00:00Z", "obsbytes:org:2026-01", "obsbytes:org:2025-12"},
+		{"2026-03-29T12:00:00Z", "obsbytes:org:2026-03", "obsbytes:org:2026-02"},
+		{"2026-03-31T12:00:00Z", "obsbytes:org:2026-03", "obsbytes:org:2026-02"},
+		{"2028-03-30T12:00:00Z", "obsbytes:org:2028-03", "obsbytes:org:2028-02"},
+		{"2026-12-31T23:59:59Z", "obsbytes:org:2026-12", "obsbytes:org:2026-11"},
+		{"2027-01-01T03:00:00+05:30", "obsbytes:org:2026-12", "obsbytes:org:2026-11"},
+	} {
+		t.Run(tc.at, func(t *testing.T) {
+			at, err := time.Parse(time.RFC3339, tc.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ObserveIngestKey("org", at); got != tc.current {
+				t.Errorf("current key = %q, want %q", got, tc.current)
+			}
+			utc := at.UTC()
+			prev := time.Date(utc.Year(), utc.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+			if got := ObserveIngestKey("org", prev); got != tc.previous {
+				t.Errorf("previous key = %q, want %q", got, tc.previous)
+			}
+		})
 	}
 }
 
@@ -134,8 +163,9 @@ func TestCheckUsageExplicitZeroAllowanceRefusesAndUnsetDoesNotCap(t *testing.T) 
 	}
 }
 
-// An unreadable total_spend flag must not admit spend, and a set flag must
-// refuse even when the byte counter is far below the allowance.
+// An unreadable total_spend flag admits unchecked (fail open, every plan), and
+// a set flag that can be read refuses even when the byte counter is far below
+// the allowance.
 func TestCheckIngestBytesTotalSpendFlagUnreadableAndSet(t *testing.T) {
 	orgID := "org-total-spend"
 	mr, rdb, m := newEdgeMetering(t, orgID, "free")
@@ -147,17 +177,17 @@ func TestCheckIngestBytesTotalSpendFlagUnreadableAndSet(t *testing.T) {
 
 	rdb.AddHook(failGetHook{key: "pause:" + orgID + ":total_spend"})
 	res := m.CheckIngestBytes(ctx, orgID, 100)
-	if res.Allowed || !res.Unavailable || res.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("unreadable total_spend flag must refuse as QUOTA_UNAVAILABLE, got %+v", res)
+	if !res.Allowed || !res.Unchecked || res.Unavailable {
+		t.Fatalf("unreadable total_spend flag must admit unchecked (fail open), got %+v", res)
 	}
 
-	// A paid plan is not byte-capped, but the same unreadable flag still refuses.
+	// A paid plan is not byte-capped; the same unreadable flag admits unchecked too.
 	if err := mr.Set("plan:"+orgID, "team"); err != nil {
 		t.Fatal(err)
 	}
 	m2 := NewMetering(rdb, nil, slog.Default())
-	if res := m2.CheckIngestBytes(ctx, orgID, 100); res.Allowed || !res.Unavailable {
-		t.Fatalf("unreadable total_spend flag must refuse on a paid plan, got %+v", res)
+	if res := m2.CheckIngestBytes(ctx, orgID, 100); !res.Allowed || !res.Unchecked {
+		t.Fatalf("unreadable total_spend flag must admit unchecked on a paid plan, got %+v", res)
 	}
 }
 

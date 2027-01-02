@@ -47,7 +47,7 @@ export default function WidgetDescriptionPopover({
     >
       <Typography
         sx={{
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 600,
           color: "text.secondary",
           mb: 1,
@@ -66,9 +66,9 @@ export default function WidgetDescriptionPopover({
         fullWidth
         autoFocus
         sx={{
-          "& .MuiOutlinedInput-root": { p: 1.25 },
           "& .MuiOutlinedInput-input": {
-            fontSize: "12px",
+            p: 1.25,
+            fontSize: "11px",
             lineHeight: 1.6,
           },
         }}

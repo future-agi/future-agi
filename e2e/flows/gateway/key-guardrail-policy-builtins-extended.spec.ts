@@ -1,12 +1,11 @@
-import { test, expect } from '../../lib/fresh-actor';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import {
   BUILTIN_CASES,
   POLICIES,
-  POLICIES_ROUTE,
   PROVIDER,
   UI_READY,
-  blockExternalTraffic,
   capturePolicyScreenshot,
+  openPoliciesPage,
   savePolicy,
   type CreatedKey,
   type Envelope,
@@ -22,9 +21,9 @@ import {
 // Companion of GW-E2E-007 (key-guardrail-policy.spec.ts): split from
 // key-guardrail-policy-builtins.spec.ts so the two independent fresh-org
 // builtin suites run in parallel on separate shards/workers.
-test('GW-E2E-007: built-in Language, Topic, Input Validation, and Prompt Injection policies', async ({ page, context, actor, probe }, testInfo) => {
+test('GW-E2E-007: built-in Language, Topic, Input Validation, and Prompt Injection policies', async ({ page, actor, probe }, testInfo) => {
   test.setTimeout(1_200_000);
-  const blockedURLs = await blockExternalTraffic(context);
+  await signInThroughPage(page, actor, { timeout: UI_READY });
   const suffix = `${testInfo.workerIndex}-b-${Date.now().toString(36)}`;
   const cases = BUILTIN_CASES.slice(3);
   const requestIds: Record<string, string> = {};
@@ -63,7 +62,7 @@ test('GW-E2E-007: built-in Language, Topic, Input Validation, and Prompt Injecti
       page.on('request', observeR4Write);
       try {
         await test.step('check 13: open Prompt Injection and retain malformed JSON', async () => {
-          await page.goto(POLICIES_ROUTE);
+          await openPoliciesPage(page);
           await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
           await expect(parentR4).toBeVisible({ timeout: UI_READY });
           await parentR4.getByRole('textbox', { name: 'Name', exact: true }).fill(injectionName);
@@ -151,6 +150,5 @@ test('GW-E2E-007: built-in Language, Topic, Input Validation, and Prompt Injecti
     });
   } finally {
     await testInfo.attach('request-ids', { body: JSON.stringify({ requests: requestIds }), contentType: 'application/json' });
-    await testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' });
   }
 });

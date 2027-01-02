@@ -343,7 +343,7 @@ export function Proposals({
       variant: "success",
       ...(onReviewChanges && {
         action: (key) => (
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             onClick={() => {

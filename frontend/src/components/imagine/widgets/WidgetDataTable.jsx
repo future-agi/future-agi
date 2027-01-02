@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgTheme } from "src/hooks/use-ag-theme";
 import { ROW_HEIGHT } from "src/theme/sizes";
@@ -44,8 +44,8 @@ export default function WidgetDataTable({ config }) {
       sx={{
         height: "100%",
         width: "100%",
-        "& .ag-header": { fontSize: 12, fontWeight: 600 },
-        "& .ag-cell": { fontSize: 12 },
+        "& .ag-header": { fontSize: 11, fontWeight: 600 },
+        "& .ag-cell": { fontSize: 11 },
         "& .ag-root-wrapper": { border: "none" },
       }}
     >

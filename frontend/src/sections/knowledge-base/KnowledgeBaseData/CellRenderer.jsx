@@ -27,6 +27,13 @@ export const ProcessingStatusCell = ({
   retrying = false,
 }) => {
   const status = value === "PartialCompleted" ? "Failed" : value;
+  // A knowledge base made from a dataset has rows and no files (only the
+  // list sends the count). Retry reads failed files only: none to offer.
+  const noFiles = data?.files_uploaded === 0;
+  let label = kbStatusLabel(value);
+  if (noFiles && value === "PartialCompleted") label = "Some rows failed";
+  // Created without files (the SDK can), which are added later.
+  if (noFiles && value === "NotStarted") label = "No files yet";
 
   return (
     <Box
@@ -42,7 +49,7 @@ export const ProcessingStatusCell = ({
       <StatusBadge
         status={STATUS_KEY[status] || "queued"}
         role={STATUS_ROLE[status]}
-        label={kbStatusLabel(value)}
+        label={label}
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>
@@ -55,13 +62,13 @@ export const ProcessingStatusCell = ({
             <Iconify
               icon="solar:info-circle-linear"
               color="text.secondary"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
             />
           </IconButton>
         </CustomTooltip>
       )}
-      {status === "Failed" && typeof onRetry === "function" && (
+      {status === "Failed" && !noFiles && typeof onRetry === "function" && (
         <CustomTooltip show={true} title="Retry indexing" arrow>
           <IconButton
             size="small"
@@ -77,8 +84,8 @@ export const ProcessingStatusCell = ({
             <Iconify
               icon="solar:restart-linear"
               color="text.secondary"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
             />
           </IconButton>
         </CustomTooltip>

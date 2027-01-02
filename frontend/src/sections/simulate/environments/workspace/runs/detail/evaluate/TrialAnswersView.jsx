@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -48,6 +48,7 @@ import {
   tallyOf,
   trialOfCallName,
   whenOf,
+  whyOfUnreadRow,
 } from "./askModel";
 import ResultIdentity from "./ResultIdentity";
 import StopAnswerDialog from "./StopAnswerDialog";
@@ -108,11 +109,22 @@ function trialsOf(ask, question, calls) {
     .filter((row) => row.question_key === question.key)
     .map((row) => {
       const call = calls.byId.get(row.call_execution_id) || null;
+      const mark = markOfRow(row);
+      const notRead = mark === SKIPPED_ANSWER || leftUnreadRow(row);
+      const cannotOpen =
+        row.cause === "calls_gone" ||
+        row.cause === "not_found" ||
+        (!call &&
+          Boolean(calls?.complete) &&
+          !calls?.isLoading &&
+          !calls?.error);
       return {
         id: row.call_execution_id,
         row,
         call,
-        mark: markOfRow(row),
+        mark,
+        notRead,
+        cannotOpen,
         scenario: call?.sourceScenario || scenarioOfCallName(row.call_name),
         trial:
           trialOfCallName(row.call_name) ||
@@ -153,9 +165,21 @@ export default function TrialAnswersView({
   const [focus, setFocus] = useState(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [rowsShown, setRowsShown] = useState(ROWS_STEP);
+  const [unreadNotice, setUnreadNotice] = useState(null);
+  useEffect(() => {
+    setUnreadNotice(null);
+  }, [qi, focus]);
   const questions = ask.questions || [];
   const q = questions[Math.min(qi, questions.length - 1)];
   const toggle = (mark) => setFocus((f) => (f === mark ? null : mark));
+  const handleOpenTrial = (one) => {
+    if (one.cannotOpen) {
+      setUnreadNotice(one);
+      return;
+    }
+    setUnreadNotice(null);
+    onOpenCall?.(one.id);
+  };
 
   const trials = useMemo(
     () => (q ? trialsOf(ask, q, calls) : []),
@@ -239,7 +263,7 @@ export default function TrialAnswersView({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:restart-linear" width={14} />}
+          startIcon={<Iconify icon="solar:restart-linear" width={13} />}
           onClick={onAskAgain}
           disabled={answering || !onAskAgain}
         >
@@ -404,7 +428,8 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
-                      onClick={() => onOpenCall?.(one.id)}
+                      aria-disabled={one.cannotOpen || undefined}
+                      onClick={() => handleOpenTrial(one)}
                       aria-label={`${g.name}, ${label || "waiting"}`}
                       data-failed={one.failed ? "true" : undefined}
                       sx={{
@@ -416,7 +441,7 @@ export default function TrialAnswersView({
                         borderBottom: one.failed ? "3px solid" : 0,
                         borderColor: "status.danger.solid",
                         borderRadius: "2px",
-                        cursor: "pointer",
+                        cursor: one.cannotOpen ? "default" : "pointer",
                         bgcolor: one.mark ? colorOf(one.mark) : "action.hover",
                         opacity: dim ? 0.2 : 1,
                         transition: "opacity 120ms",
@@ -576,6 +601,26 @@ export default function TrialAnswersView({
             )
           }
         />
+        {unreadNotice && (
+          <Alert
+            severity="info"
+            onClose={() => setUnreadNotice(null)}
+            data-testid="not-read-trial-notice"
+            sx={{ mb: 1.5 }}
+          >
+            {(() => {
+              const reason = unreadNotice.notRead
+                ? unreadNotice.row?.reason ||
+                  whyOfUnreadRow(unreadNotice.row) ||
+                  "No transcript for this trial."
+                : "This call is no longer available to open.";
+              const trialLabel = [unreadNotice.scenario, unreadNotice.trial]
+                .filter(Boolean)
+                .join(" · ");
+              return trialLabel ? `${reason} (${trialLabel})` : reason;
+            })()}
+          </Alert>
+        )}
         {!rows.length ? (
           <EmptyState
             variant="no-results"
@@ -607,13 +652,18 @@ export default function TrialAnswersView({
               <TableBody>
                 {rows.slice(0, rowsShown).map((one) => {
                   const label = one.mark ? labelOfMark(one.mark) : null;
-                  const why = one.row.reason || "";
+                  const why =
+                    one.row.reason ||
+                    (one.notRead ? whyOfUnreadRow(one.row) : "");
                   return (
                     <TableRow
                       key={one.id}
-                      hover
-                      onClick={() => onOpenCall?.(one.id)}
-                      sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+                      hover={!one.cannotOpen}
+                      onClick={() => handleOpenTrial(one)}
+                      sx={{
+                        height: ROW_HEIGHT.default,
+                        cursor: one.cannotOpen ? "default" : "pointer",
+                      }}
                     >
                       <TableCell sx={cellSx}>
                         <Typography noWrap sx={{ typography: "s1" }}>
@@ -686,6 +736,7 @@ export default function TrialAnswersView({
             </Table>
             {rows.length > rowsShown && (
               <Button
+                variant="outlined"
                 size="small"
                 onClick={() => setRowsShown((n) => n + ROWS_STEP)}
                 sx={{ mt: 1 }}

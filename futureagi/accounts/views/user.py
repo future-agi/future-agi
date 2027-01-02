@@ -1,6 +1,7 @@
 # views.py
 import time
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -21,11 +22,13 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
+    access_token_cache_digest,
     decrypt_message,
     generate_encrypted_message,
     login_service_unavailable_result,
 )
 from accounts.middleware.refresh_cookie import cookie_refresh_token
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -58,9 +61,18 @@ from accounts.services.auth_security_rate import (
     release_account_attempt,
     reserve_account_attempt,
 )
+from accounts.services.organization_access import (
+    select_login_membership as _select_login_membership,
+)
+from accounts.services.signin_unlock import (
+    consume_owner_signin_pass,
+    has_owner_signin_pass,
+    request_signin_unlock,
+)
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
     CredentialStateChanged,
+    invalidate_password_reset_tokens,
     issue_tokens,
     lock_current_user,
 )
@@ -70,7 +82,6 @@ from accounts.throttles import TokenRefreshRateThrottle
 from accounts.utils import record_hubspot_login
 from accounts.views.signup import verify_recaptcha
 from accounts.waitlist import services as waitlist_services
-from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -119,7 +130,8 @@ def _finish_password_step(user, remember_me):
             "methods": methods,
         }
     else:
-        result = issue_tokens(user)
+        # The password was checked by the caller of this step.
+        result = issue_tokens(user, interactive=True)
     from accounts.views.signup import record_confirmed_signup_domain
 
     record_confirmed_signup_domain(user)
@@ -129,46 +141,6 @@ def _finish_password_step(user, remember_me):
     except Exception:
         logger.exception("login_config_save_failed", user_id=str(user.pk))
     return result
-
-
-def _select_login_membership(user):
-    """Pick the active organization membership to land in on password login.
-
-    Precedence:
-    1. The user's last selected organization (``selected_organization_id`` or
-       ``currentOrganizationId`` in ``user.config``), if they still hold an
-       active membership in it.
-    2. Otherwise, the active membership with the highest organization role
-       level (``level_or_legacy``: Owner > Admin > Member > Viewer), breaking
-       ties by oldest ``created_at`` and ``pk``.
-    """
-    from accounts.models.organization_membership import OrganizationMembership
-
-    memberships = list(
-        OrganizationMembership.no_workspace_objects.filter(user=user, is_active=True)
-        .select_related("organization")
-        .order_by("created_at", "pk")
-    )
-    if not memberships:
-        return None
-
-    if waitlist_env_enabled():
-        # The gate is per org: prefer an org this user can work in.
-        ungated = [m for m in memberships if not org_is_gated(m.organization)]
-        if ungated:
-            memberships = ungated
-
-    config = user.config if isinstance(user.config, dict) else {}
-    preferred_org_id = config.get("selected_organization_id") or config.get(
-        "currentOrganizationId"
-    )
-    if preferred_org_id:
-        preferred_str = str(preferred_org_id)
-        for membership in memberships:
-            if str(membership.organization_id) == preferred_str:
-                return membership
-
-    return max(memberships, key=lambda m: m.level_or_legacy)
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -210,6 +182,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if account_blocked:
                 _, account_block_key = account_attempt_keys(email)
                 cache.set(account_block_key, block, timeout)
+                try:
+                    request_signin_unlock(email)
+                except Exception:
+                    logger.exception("signin_unlock_email_failed")
             return self._gm.bad_request(
                 {
                     "error": (
@@ -249,16 +225,18 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
-            # Check if user is blocked: for this peer, or for every peer
+            # Check if user is blocked: for this peer, or for every peer.
+            # A verified mailbox owner who redeemed a one-time unlock link gets
+            # a single-use pass for this peer while the account-wide block
+            # remains in force for all other peers. Peek before reCAPTCHA so a
+            # failed reCAPTCHA check never burns the single-use pass.
             attempts_key, block_key = login_attempt_keys(email, client_ip)
             account_attempts_key, account_block_key = account_attempt_keys(email)
             blocks = [cache.get(key) for key in (block_key, account_block_key)]
             block_expiry = max((b.get("expiry", 0) for b in blocks if b), default=0)
-            if block_expiry:
-                current_time = time.time()
-
-                if current_time < block_expiry:
-                    return self._account_blocked(block_expiry - current_time)
+            block_active = bool(block_expiry and time.time() < block_expiry)
+            if block_active and not has_owner_signin_pass(email, client_ip):
+                return self._account_blocked(block_expiry - time.time())
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -271,14 +249,32 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
+            used_owner_pass = False
+            if block_active:
+                if consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
+                else:
+                    return self._account_blocked(block_expiry - time.time())
+
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
             # Past the account's limit the sign-in is answered as blocked and
-            # no password is checked.
+            # no password is checked (unless this peer claimed an owner pass).
             account_failures = reserve_account_attempt(email)
             if account_failures is None:
-                return self._account_blocked(django_settings.FAILED_ATTEMPTS_TIMEOUT)
-            reserved_for = email
+                if used_owner_pass or consume_owner_signin_pass(email, client_ip):
+                    used_owner_pass = True
+                    account_failures = account_failure_limit()
+                else:
+                    try:
+                        request_signin_unlock(email)
+                    except Exception:
+                        logger.exception("signin_unlock_email_failed")
+                    return self._account_blocked(
+                        django_settings.FAILED_ATTEMPTS_TIMEOUT
+                    )
+            else:
+                reserved_for = email
 
             try:
                 # Query without an is_active filter: a deactivated account is
@@ -360,6 +356,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
+            invalidate_password_reset_tokens(user)
+
             _first_active_membership = _select_login_membership(user)
 
             # If user has no active org membership, signal frontend for org setup
@@ -406,6 +404,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.
             record_hubspot_login(user)
+            from accounts.utils import retry_pending_invite_acceptance_reporting
+
+            retry_pending_invite_acceptance_reporting(user)
 
             properties = get_mixpanel_properties(
                 user=user, mode=MixpanelModes.EMAIL.value
@@ -482,11 +483,8 @@ class CustomTokenRefreshView(APIView):
     def post(self, request, *args, **kwargs):
         try:
             validated_data = request.validated_data
-            # Recaptcha verification
-            recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not verify_recaptcha(recaptcha_token, action="refresh"):
-                logger.warning("refresh_recaptcha_failed")
-                return self._gm.bad_request("Verification failed.")
+            # Refresh is authenticated by the refresh token itself; legacy
+            # recaptcha_response fields are accepted by the serializer and ignored.
 
             # The web app's refresh token is in the fi_refresh cookie, which
             # accounts/middleware/refresh_cookie.py reads; other clients send it.
@@ -575,7 +573,12 @@ class CustomTokenRefreshView(APIView):
             )
             cache.set(
                 f"access_token_{str(new_access_token.id)}",
-                {"token": new_access_token_encrypted, "user": user},
+                {
+                    "token_digest": access_token_cache_digest(
+                        new_access_token_encrypted
+                    ),
+                    "user": user,
+                },
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
@@ -615,6 +618,14 @@ def _profile_membership(request, user):
     return memberships.order_by("created_at", "pk").first()
 
 
+def _user_info_response(data: dict) -> Response:
+    from tfc.middleware.jwt_auth import WS_AUTH_UID_CAPABILITY_HEADER
+
+    response = Response(data)
+    response[WS_AUTH_UID_CAPABILITY_HEADER] = "1"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserInfoResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -639,7 +650,16 @@ def get_user_info(request):
     # Serialize the resolved profile, not the historical foreign key. This
     # instance is local to this read; neither field is written back.
     user.organization = current_org
-    user.organization_role = membership.role if membership else None
+    if membership is None:
+        user.organization_role = None
+    elif membership.level is not None:
+        from tfc.constants.levels import Level
+
+        user.organization_role = Level.LEVEL_TO_ORG_STRING.get(
+            membership.level_or_legacy, membership.role
+        )
+    else:
+        user.organization_role = membership.role
     user_serializer = UserSerializer(user)
     get_started_completed = bool(membership) and (
         user.invited_by_id is not None
@@ -679,7 +699,7 @@ def get_user_info(request):
         data["ws_level"] = None
         data["effective_level"] = None
         data["restrict_simulate_to_environments"] = False
-        return Response(data)
+        return _user_info_response(data)
 
     # Override the serialized organization with the resolved current org
     # (UserSerializer always serializes user.organization FK which may differ
@@ -896,15 +916,11 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
-    return Response(data)
+    return _user_info_response(data)
 
 
 def _workspace_scope_q(workspace, *, relation_prefix="", organization_id=None):
@@ -949,6 +965,125 @@ def _workspace_scope_queryset(
 _CHECK_NAMES = ("keys", "dataset", "evaluation", "experiment", "observe", "invite")
 
 
+def _is_usable_provider_api_key(row) -> bool:
+    if row.auth_failed_at is not None or (row.auth_error_class or "").strip():
+        return False
+    provider = (row.provider or "").strip().lower()
+    if not provider:
+        return False
+    from model_hub.utils.custom_model_credentials import (
+        custom_model_credential_error,
+        disallowed_credential_fields,
+        plain_key_credential_error,
+    )
+
+    try:
+        if row.key:
+            actual_key = row.actual_key
+            return (
+                isinstance(actual_key, str)
+                and plain_key_credential_error(provider, actual_key) is None
+            )
+        actual_json = row.actual_json
+        if isinstance(actual_json, dict) and actual_json:
+            if disallowed_credential_fields(actual_json):
+                return False
+            return custom_model_credential_error(provider, actual_json) is None
+    except (ValueError, TypeError, RuntimeError):
+        return False
+    return False
+
+
+def _effective_provider_api_keys(rows, workspace) -> dict[str, Any]:
+    """Resolve one effective ApiKey per provider with workspace rows shadowing org rows."""
+    workspace_pk = getattr(workspace, "pk", None)
+
+    def _scope_rank(row) -> int:
+        if workspace_pk is not None and row.workspace_id == workspace_pk:
+            return 0
+        if row.workspace_id is not None:
+            return 1
+        return 2
+
+    effective: dict[str, Any] = {}
+    for row in sorted(rows, key=_scope_rank):
+        provider = (row.provider or "").strip().lower()
+        if provider and provider not in effective:
+            effective[provider] = row
+    return effective
+
+
+def _is_usable_gateway_credential(
+    cred, shadowed_providers: frozenset[str] = frozenset()
+) -> bool:
+    raw = getattr(cred, "encrypted_credentials", None)
+    if not raw:
+        return False
+    raw_bytes = bytes(raw)
+    if not raw_bytes.strip():
+        return False
+    extra = cred.extra_config if isinstance(cred.extra_config, dict) else {}
+    if (
+        extra.get("auth_rejected")
+        or extra.get("auth_failed_at")
+        or (
+            isinstance(extra.get("auth_error_class"), str)
+            and extra["auth_error_class"].strip()
+        )
+    ):
+        return False
+    try:
+        from integrations.services.credentials import CredentialManager
+
+        decrypted = CredentialManager.decrypt(raw_bytes)
+    except (ImportError, ValueError, TypeError, RuntimeError):
+        return False
+    if not isinstance(decrypted, dict) or not decrypted:
+        return False
+    from model_hub.services.gateway_provider_keys import (
+        _GATEWAY_TO_MODEL_HUB_PROVIDERS,
+        _canonical_gateway_name,
+        _usable_model_hub_credential,
+    )
+
+    gw_name = _canonical_gateway_name(getattr(cred, "provider_name", ""))
+    if not gw_name:
+        return False
+    for mh_provider in _GATEWAY_TO_MODEL_HUB_PROVIDERS.get(gw_name, (gw_name,)):
+        if mh_provider in shadowed_providers:
+            continue
+        try:
+            plain_key, config_json = _usable_model_hub_credential(
+                mh_provider, cred, decrypted
+            )
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if plain_key or config_json:
+            return True
+    return False
+
+
+def _effective_gateway_credentials(rows, workspace) -> dict[str, Any]:
+    """Resolve one effective gateway credential per provider (workspace wins over org)."""
+    from model_hub.services.gateway_provider_keys import _canonical_gateway_name
+
+    workspace_pk = getattr(workspace, "pk", None)
+
+    def _scope_rank(cred) -> int:
+        if workspace_pk is not None and cred.workspace_id == workspace_pk:
+            return 0
+        if cred.workspace_id is not None:
+            return 1
+        return 2
+
+    effective: dict[str, Any] = {}
+    for cred in sorted(rows, key=_scope_rank):
+        gw_name = _canonical_gateway_name(getattr(cred, "provider_name", ""))
+        if gw_name and gw_name not in effective:
+            effective[gw_name] = cred
+    return effective
+
+
 def get_user_checks(user, *, organization=None, workspace=None):
     if (
         organization is None
@@ -965,31 +1100,63 @@ def get_user_checks(user, *, organization=None, workspace=None):
         return dict.fromkeys(_CHECK_NAMES, False)
     organization_id = organization.pk
 
-    keys_qs = ApiKey.no_workspace_objects.filter(user=user)
+    # Provider keys are organization/workspace credentials (matching
+    # GetProviderStatusView's workspace visibility), not per-user records.
+    # Resolve the effective credential per provider first (workspace rows
+    # shadow org rows), then require that effective credential to be usable
+    # and not auth-rejected.
+    key_order = ("-updated_at", "-created_at", "-id")
+    keys_qs = _workspace_scope_queryset(
+        ApiKey.no_workspace_objects.filter(organization_id=organization_id),
+        workspace,
+        organization_id=organization_id,
+    ).order_by(*key_order)
     datasets_qs = Dataset.no_workspace_objects.filter(user=user)
     evaluations_qs = UserEvalMetric.no_workspace_objects.filter(user=user)
     experiments_qs = ExperimentsTable.no_workspace_objects.filter(user=user)
     observe_qs = Project.no_workspace_objects.filter(trace_type="observe", user=user)
 
     if organization_id:
-        keys_qs = keys_qs.filter(organization_id=organization_id)
         datasets_qs = datasets_qs.filter(organization_id=organization_id)
         evaluations_qs = evaluations_qs.filter(organization_id=organization_id)
         experiments_qs = experiments_qs.filter(dataset__organization_id=organization_id)
         observe_qs = observe_qs.filter(organization_id=organization_id)
 
-    keys_qs = _workspace_scope_queryset(
-        keys_qs, workspace, organization_id=organization_id
+    effective_keys = _effective_provider_api_keys(list(keys_qs), workspace)
+    has_provider_key = any(
+        _is_usable_provider_api_key(row) for row in effective_keys.values()
     )
-    has_provider_key = keys_qs.exists()
     if not has_provider_key and organization_id:
         from agentcc.models.provider_credential import AgentccProviderCredential
 
-        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+        gateway_qs = AgentccProviderCredential.no_workspace_objects.filter(
             organization_id=organization_id,
             is_active=True,
             deleted=False,
-        ).exists()
+        )
+        if workspace is not None:
+            gateway_qs = gateway_qs.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+        else:
+            gateway_qs = gateway_qs.filter(workspace__isnull=True)
+        effective_gateway = _effective_gateway_credentials(
+            list(gateway_qs.order_by(*key_order)), workspace
+        )
+        shadowed_set = set(effective_keys.keys())
+        if workspace is not None:
+            org_level_providers = ApiKey.no_workspace_objects.filter(
+                organization_id=organization_id,
+                workspace__isnull=True,
+            ).values_list("provider", flat=True)
+            shadowed_set.update(
+                (p or "").strip().lower() for p in org_level_providers if p
+            )
+        shadowed_providers = frozenset(shadowed_set)
+        has_provider_key = any(
+            _is_usable_gateway_credential(cred, shadowed_providers=shadowed_providers)
+            for cred in effective_gateway.values()
+        )
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "felt-maps"
-version: "1.0.0"
+version: "1.0.1"
 name: "Felt"
 description: "Create collaborative browser-based GIS maps, styled GeoJSON layers, and spatial comments in Felt."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://feltmaps.notion.site/Felt-Public-API"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://feltmaps.notion.site/Felt-Public-API"

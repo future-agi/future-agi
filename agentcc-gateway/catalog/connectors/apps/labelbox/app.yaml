@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "labelbox"
-version: "1.0.0"
+version: "1.0.1"
 name: "Labelbox"
 description: "Data-centric AI factory for multimodal labeling, ontologies, and model evals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.labelbox.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.labelbox.com"

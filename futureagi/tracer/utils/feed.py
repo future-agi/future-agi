@@ -7,6 +7,7 @@ Returns typed dataclasses from tracer.types.feed_types.
 """
 
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 import structlog
 
@@ -89,6 +90,13 @@ def get_feed_detail(
     return feed_queries.get_cluster_detail(cluster_id, project_ids, organization)
 
 
+def get_rca_trace(
+    cluster_id: str, project_ids: list[str] | None = None
+) -> list[dict] | None:
+    """Lazy read of the persisted RCA investigation trail for a cluster."""
+    return feed_queries.get_cluster_rca_trace(cluster_id, project_ids)
+
+
 def update_feed_issue(
     cluster_id: str,
     project_ids: list[str] | None,
@@ -135,22 +143,33 @@ def get_traces_tab(
     limit: int = 50,
     offset: int = 0,
     organization: Any = None,
+    search: str = "",
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list.
+    """Traces tab: aggregates + paginated trace list, narrowed by ``search``
+    (blank: every linked trace).
 
     Each row's input is served under the recording gate of its trace in
     ``organization``; where it is ``None``, with no URL at all.
     """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
+        cluster_id,
+        project_ids,
+        limit=limit,
+        offset=offset,
+        organization=organization,
+        search=search,
     )
 
 
 def get_trends_tab(
-    cluster_id: str, project_ids: list[str] | None = None, *, days: int = 14
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    days: int = 14,
+    tz: ZoneInfo | None = None,
 ) -> TrendsTabResponse | None:
     """Trends tab: KPI metrics, daily events, score trends, heatmap."""
-    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days)
+    return feed_queries.get_trends_tab(cluster_id, project_ids, days=days, tz=tz)
 
 
 def get_sidebar(
@@ -238,50 +257,61 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
         _linear_connection_in_scope,
     )
 
-    cluster = (
-        TraceErrorGroup.objects.filter(id=cluster_pk).select_related("project").first()
-    )
-    if cluster is None or not cluster.external_issue_id or not cluster.rca_synthesis:
-        return False
-
-    project = cluster.project
-    workspace = project.workspace
-    organization_id = str(project.organization_id)
-    if workspace is None or str(workspace.organization_id) != organization_id:
-        return False
-    # Bind the cluster's own workspace for the lookup so a context left on
-    # this thread cannot widen or move the scope.
-    with restored_workspace_context(
-        workspace=workspace, organization=project.organization
-    ):
-        connection = _linear_connection_in_scope(project.organization, workspace)
-    if connection is None:
-        return False
-
-    synthesis = (strict_text(cluster.rca_synthesis) or "").strip()
-    fix = (strict_text(cluster.rca_fix) or "").strip() if cluster.rca_fix else None
-    if not synthesis and not fix:
-        return False
-
-    parts = [f"**RCA completed** (confidence: {cluster.rca_confidence or '—'})"]
-    url = _cluster_url(cluster.cluster_id)
-    if url:
-        parts[0] += f" — [view cluster]({url})"
-    if synthesis:
-        parts.append(synthesis)
-    if fix:
-        parts.append(f"**Recommended fix**\n\n{fix}")
-
+    cluster_id: str | None = None
+    issue_id: str | None = None
     try:
+        cluster = (
+            TraceErrorGroup.objects.filter(id=cluster_pk)
+            .select_related("project", "project__workspace", "project__organization")
+            .first()
+        )
+        if (
+            cluster is None
+            or not cluster.external_issue_id
+            or not cluster.rca_synthesis
+        ):
+            return False
+        cluster_id = cluster.cluster_id
+        issue_id = cluster.external_issue_id
+
+        project = cluster.project
+        workspace = project.workspace
+        organization_id = str(project.organization_id)
+        if workspace is None or str(workspace.organization_id) != organization_id:
+            return False
+        # Bind the cluster's own workspace for the lookup so a context left on
+        # this thread cannot widen or move the scope.
+        with restored_workspace_context(
+            workspace=workspace, organization=project.organization
+        ):
+            connection = _linear_connection_in_scope(project.organization, workspace)
+        if connection is None:
+            return False
+
+        synthesis = (strict_text(cluster.rca_synthesis) or "").strip()
+        fix = (strict_text(cluster.rca_fix) or "").strip() if cluster.rca_fix else None
+        if not synthesis and not fix:
+            return False
+
+        parts = [f"**RCA completed** (confidence: {cluster.rca_confidence or '—'})"]
+        url = _cluster_url(cluster.cluster_id)
+        if url:
+            parts[0] += f" — [view cluster]({url})"
+        if synthesis:
+            parts.append(synthesis)
+        if fix:
+            parts.append(f"**Recommended fix**\n\n{fix}")
+
         credentials = CredentialManager.decrypt(connection.encrypted_credentials)
         LinearService().create_comment(
             credentials, cluster.external_issue_id, "\n\n".join(parts)
         )
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.exception(
             "linear_rca_comment_failed",
-            cluster_id=cluster.cluster_id,
-            issue_id=cluster.external_issue_id,
+            cluster_pk=cluster_pk,
+            cluster_id=cluster_id,
+            issue_id=issue_id,
         )
         return False
 

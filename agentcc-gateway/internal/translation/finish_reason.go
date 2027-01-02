@@ -21,16 +21,31 @@ var googleFinishReasons = map[string]string{
 	"MAX_TOKENS": "length",
 
 	// Safety / content-policy reasons all map to content_filter.
-	"SAFETY":             "content_filter",
-	"RECITATION":         "content_filter",
-	"BLOCKLIST":          "content_filter",
-	"PROHIBITED_CONTENT": "content_filter",
-	"SPII":               "content_filter",
+	"SAFETY":                   "content_filter",
+	"RECITATION":               "content_filter",
+	"BLOCKLIST":                "content_filter",
+	"PROHIBITED_CONTENT":       "content_filter",
+	"SPII":                     "content_filter",
+	"IMAGE_SAFETY":             "content_filter",
+	"IMAGE_PROHIBITED_CONTENT": "content_filter",
+	"IMAGE_RECITATION":         "content_filter",
+	"LANGUAGE":                 "content_filter",
+	"MODEL_ARMOR":              "content_filter",
+	"ESCALATION":               "content_filter",
+	"PUP_LIMITED_DISABLED":     "content_filter",
 
-	// Degenerate / unspecified reasons fall back to "stop".
-	"MALFORMED_FUNCTION_CALL":   "stop",
+	// The answer is not whole, and no finish reason of OpenAI says why.
+	"MALFORMED_FUNCTION_CALL":   "length",
+	"UNEXPECTED_TOOL_CALL":      "length",
+	"TOO_MANY_TOOL_CALLS":       "length",
+	"MALFORMED_RESPONSE":        "length",
+	"CONTINUATION":              "length",
+	"MISSING_THOUGHT_SIGNATURE": "length",
+	"NO_IMAGE":                  "length",
+	"IMAGE_OTHER":               "length",
+	"OTHER":                     "length",
+
 	"FINISH_REASON_UNSPECIFIED": "stop",
-	"OTHER":                     "stop",
 }
 
 // cohereFinishReasons maps Cohere-native finish reasons for future use.
@@ -42,7 +57,8 @@ var cohereFinishReasons = map[string]string{
 	"TOOL_CALL":   "tool_calls",
 	"ERROR":       "stop",
 	"ERROR_TOXIC": "content_filter",
-	"USER_CANCEL": "stop",
+	"ERROR_LIMIT": "length",
+	"USER_CANCEL": "length",
 }
 
 // MapFinishReason converts a provider-native finish reason string into the

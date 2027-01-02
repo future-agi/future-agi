@@ -2,11 +2,11 @@ package validation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -98,6 +98,12 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 func (g *ValidationGuardrail) Name() string            { return "input-validation" }
 func (g *ValidationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ValidationGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ValidationGuardrail) ComputesOnly() bool { return true }
+
 // JudgesShape marks the check as one that judges the answer's shape: its
 // length limits and the patterns the whole text must match are structural
 // rules (guardrails.ShapeCheck), so they do not apply to a model's refusal.
@@ -156,10 +162,10 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// the patterns read the arguments of the request's tool calls too
 	// (patternText), where a value a deny pattern names is as much the
 	// request's text as a message is.
-	texts := extractAllTexts(input)
+	texts, options := extractAllTexts(input)
 	combined := patternText(ctx, input, texts)
 	noText := len(texts) == 0 && combined == ""
-	if noText && len(input.Refusals) == 0 {
+	if noText && len(input.Refusals) == 0 && len(options) == 0 {
 		return &guardrails.CheckResult{Pass: true}
 	}
 
@@ -197,9 +203,18 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// Check deny patterns. They judge what the text says, so they also read
 	// a model's refusal, which the shape rules (lengths, require patterns)
 	// do not (guardrails.CheckInput.Refusals).
+	// The texts of a call's options (models.Message.Option) are read for them too, and
+	// for no other rule, and so is each message of an answer that has several
+	// (models.Choice.MessageTexts).
+	var messages []string
+	if input.Response != nil {
+		for _, c := range input.Response.Choices {
+			messages = append(messages, c.MessageTexts...)
+		}
+	}
 	denyText := combined
-	if len(input.Refusals) > 0 {
-		denyText = strings.Join(append([]string{combined}, input.Refusals...), "\n")
+	if len(input.Refusals)+len(options)+len(messages) > 0 {
+		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals, messages), "\n")
 	}
 	for _, re := range g.denyPatterns {
 		if re.MatchString(denyText) {
@@ -237,8 +252,8 @@ func patternText(ctx context.Context, input *guardrails.CheckInput, texts []stri
 	lines := texts
 	if input.Request != nil {
 		for i := range input.Request.Messages {
-			for _, tc := range input.Request.Messages[i].ToolCalls {
-				if args := guardrails.ArgumentsText(ctx, tc.Function.Arguments); args != "" {
+			for _, call := range input.Request.Messages[i].FunctionCalls() {
+				if args := guardrails.ArgumentsText(ctx, call.Arguments); args != "" {
 					if len(lines) == len(texts) {
 						lines = append([]string(nil), texts...)
 					}
@@ -250,49 +265,26 @@ func patternText(ctx context.Context, input *guardrails.CheckInput, texts []stri
 	return strings.Join(lines, "\n")
 }
 
-func extractAllTexts(input *guardrails.CheckInput) []string {
-	var texts []string
+// extractAllTexts is the text of each message, and apart from them those of a call's
+// options.
+func extractAllTexts(input *guardrails.CheckInput) (texts, options []string) {
 	if input.Request != nil {
 		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+			if t, ok := guardrails.ContentText(m.Content); ok && m.Option {
+				options = append(options, t)
+			} else if ok {
 				texts = append(texts, t)
 			}
 		}
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.ContentText(c.Message.Content); ok {
 				texts = append(texts, t)
 			}
 		}
 	}
-	return texts
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
+	return texts, options
 }
 
 func parseIntConfig(cfg map[string]interface{}, key string) int {

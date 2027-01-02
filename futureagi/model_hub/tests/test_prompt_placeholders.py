@@ -243,6 +243,8 @@ def test_valid_versioned_sdk_run_keeps_bindings_and_nested_name_list(
     monkeypatch.setattr(prompt_views, "get_mixpanel_properties", Mock(return_value={}))
     monkeypatch.setattr(prompt_views, "track_mixpanel_event", Mock())
     template = prompt_version.original_template
+    versions = PromptVersion.no_workspace_objects.filter(original_template=template)
+    original = versions.values().get(pk=prompt_version.pk)
     bindings = {
         "notes": [
             {"type": "text", "message": "  one  ", "ui_id": 1},
@@ -266,12 +268,16 @@ def test_valid_versioned_sdk_run_keeps_bindings_and_nested_name_list(
         format="json",
     )
     assert response.status_code == 200
+    assert versions.values().get(pk=prompt_version.pk) == original
+    created = versions.get(
+        template_version=response.json()["result"]["created_version"]
+    )
+    assert created.pk != prompt_version.pk
     submit.assert_called_once()
-    assert submit.call_args.args[2:4] == (template, prompt_version)
-    prompt_version.refresh_from_db()
+    assert submit.call_args.args[2:4] == (template, created)
     template.refresh_from_db()
-    assert prompt_version.placeholders == template.placeholders == bindings
-    assert prompt_version.prompt_config_snapshot == config
+    assert created.placeholders == template.placeholders == bindings
+    assert created.prompt_config_snapshot == config
 
 
 _EMPTY_REQUESTS = [

@@ -22,6 +22,7 @@ import {
 
 const REMOVAL = PropTypes.shape({
   onRemove: PropTypes.func.isRequired,
+  onEdit: PropTypes.func.isRequired,
   blockedReason: PropTypes.string,
 });
 
@@ -62,20 +63,36 @@ function ToolChip({ tool, changes, open, onOpen, removal }) {
           {tool.tool}
         </Typography>
         {!onOpen && removal && (
-          <ViewerLock
-            locked={Boolean(removal.blockedReason)}
-            title={removal.blockedReason || D.remove}
-          >
-            <IconButton
-              size="small"
-              aria-label={D.removeNamed(tool.tool)}
-              disabled={Boolean(removal.blockedReason)}
-              onClick={() => removal.onRemove(tool)}
-              sx={{ p: 0.25, mr: -0.5, color: "text.tertiary" }}
+          <>
+            <ViewerLock
+              locked={Boolean(removal.blockedReason)}
+              title={removal.blockedReason || D.edit}
             >
-              <Iconify icon="solar:close-circle-linear" width={14} />
-            </IconButton>
-          </ViewerLock>
+              <IconButton
+                size="small"
+                aria-label={D.editNamed(tool.tool)}
+                disabled={Boolean(removal.blockedReason)}
+                onClick={() => removal.onEdit(tool)}
+                sx={{ p: 0.25, color: "text.tertiary" }}
+              >
+                <Iconify icon="solar:pen-linear" width={13} />
+              </IconButton>
+            </ViewerLock>
+            <ViewerLock
+              locked={Boolean(removal.blockedReason)}
+              title={removal.blockedReason || D.remove}
+            >
+              <IconButton
+                size="small"
+                aria-label={D.removeNamed(tool.tool)}
+                disabled={Boolean(removal.blockedReason)}
+                onClick={() => removal.onRemove(tool)}
+                sx={{ p: 0.25, mr: -0.5, color: "text.tertiary" }}
+              >
+                <Iconify icon="solar:close-circle-linear" width={13} />
+              </IconButton>
+            </ViewerLock>
+          </>
         )}
       </Base>
     </Tooltip>
@@ -135,11 +152,17 @@ function TierStrip({ tools }) {
   });
 }
 
-function Chips({ entries, openTool, onOpenTool, removal }) {
+function Chips({
+  entries,
+  openTool,
+  onOpenTool,
+  removal,
+  emptyLabel = C.noToolUsesIt,
+}) {
   if (!entries.length)
     return (
       <Typography sx={{ typography: "s3", color: "text.tertiary", pt: 0.25 }}>
-        {C.noToolUsesIt}
+        {emptyLabel}
       </Typography>
     );
   return (
@@ -163,9 +186,17 @@ Chips.propTypes = {
   openTool: PropTypes.string,
   onOpenTool: PropTypes.func,
   removal: REMOVAL,
+  emptyLabel: PropTypes.string,
 };
 
-function TableRow({ table, entries, openTool, onOpenTool, removal }) {
+function TableRow({
+  table,
+  entries,
+  openTool,
+  onOpenTool,
+  removal,
+  emptyLabel,
+}) {
   const [open, setOpen] = useState(false);
   const fields = table.fields || [];
   return (
@@ -199,7 +230,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={12}
+          width={11}
           sx={{ color: "text.tertiary", mt: 0.5 }}
         />
         <Box minWidth={0}>
@@ -243,6 +274,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
             openTool={openTool}
             onOpenTool={onOpenTool}
             removal={removal}
+            emptyLabel={emptyLabel}
           />
         </Box>
       </Box>
@@ -269,7 +301,7 @@ function TableRow({ table, entries, openTool, onOpenTool, removal }) {
                     <Box component="span" sx={{ display: "inline-flex" }}>
                       <Iconify
                         icon="solar:key-minimalistic-linear"
-                        width={12}
+                        width={11}
                         sx={{ color: "status.warning.fg" }}
                       />
                     </Box>
@@ -313,6 +345,7 @@ TableRow.propTypes = {
   openTool: PropTypes.string,
   onOpenTool: PropTypes.func,
   removal: REMOVAL,
+  emptyLabel: PropTypes.string,
 };
 
 export default function WorldCard({
@@ -327,6 +360,9 @@ export default function WorldCard({
   const { byTable, none } = placeTools(tables, tools);
   const rows =
     totalRows ?? tables.reduce((total, t) => total + (Number(t.rows) || 0), 0);
+  // A ready release names its tools without the tables they use.
+  const notRecorded =
+    tools.length > 0 && !tools.some((tool) => tool.tables?.recorded);
   return (
     <SectionCard
       roomy
@@ -361,6 +397,7 @@ export default function WorldCard({
           openTool={openTool}
           onOpenTool={onOpenTool}
           removal={removal}
+          emptyLabel={notRecorded ? C.notRecorded : undefined}
         />
       ))}
       {none.length > 0 && (
@@ -378,7 +415,7 @@ export default function WorldCard({
         >
           <Box />
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {C.noTable}
+            {notRecorded ? C.notRecorded : C.noTable}
           </Typography>
           <Box />
           <Box />

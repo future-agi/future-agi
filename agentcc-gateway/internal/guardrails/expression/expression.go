@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -20,6 +22,9 @@ type ExpressionGuardrail struct {
 	expr    string
 	message string
 	parsed  node
+
+	once sync.Once // for rule
+	rule part      // parsed, for checkRoute
 }
 
 // New creates an ExpressionGuardrail from config.
@@ -37,6 +42,9 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 		parsed, err := parse(g.expr)
 		if err == nil {
 			g.parsed = parsed
+		} else {
+			// Not the rule itself: it can name customers' models and teams.
+			slog.Warn("guardrail expression cannot be read, the check passes everything", "guardrail", name)
 		}
 	}
 	if g.message == "" {
@@ -47,6 +55,12 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 
 func (g *ExpressionGuardrail) Name() string            { return g.name }
 func (g *ExpressionGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
+
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ExpressionGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ExpressionGuardrail) ComputesOnly() bool { return true }
 
 // RealtimeReady rejects the legacy invalid-expression sentinel before a speech
 // provider is dialed. HTTP callers retain their existing Check behavior.
@@ -63,14 +77,22 @@ func (g *ExpressionGuardrail) Check(ctx context.Context, input *guardrails.Check
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	env := buildEnv(input)
-	result := eval(g.parsed, env)
-
-	triggered, _ := toBool(result)
-	if !triggered {
-		return &guardrails.CheckResult{Pass: true, Score: 0.0}
+	env := buildEnv(input) // its own copy of the request
+	if request, ok := env["request"].(map[string]interface{}); ok && len(input.Route.Names) > 0 && g.split().readsModel {
+		return g.checkRoute(ctx, env, request, input.Route)
 	}
+	if triggers(g.parsed, env) {
+		return g.refusal()
+	}
+	return &guardrails.CheckResult{Pass: true, Score: 0.0}
+}
 
+func triggers(n node, e env) bool {
+	triggered, _ := toBool(eval(n, e))
+	return triggered
+}
+
+func (g *ExpressionGuardrail) refusal() *guardrails.CheckResult {
 	return &guardrails.CheckResult{
 		Pass:    false,
 		Score:   1.0,
@@ -126,8 +148,7 @@ func buildEnv(input *guardrails.CheckInput) env {
 	return e
 }
 
-func resolveField(e env, path string) interface{} {
-	parts := splitFieldPath(path)
+func resolveField(e env, parts []string) interface{} {
 	var current interface{} = map[string]interface{}(e)
 	for _, p := range parts {
 		switch v := current.(type) {
@@ -183,24 +204,70 @@ type node interface {
 }
 
 type literalNode struct {
-	value interface{}
+	value  interface{}
+	isText bool // a string that is no number, so that compare compares it as text
 }
 
 func (n *literalNode) nodeType() string { return "literal" }
 
+// textNode is not put into parsePrimary, as chained.
+//
+//go:noinline
+func textNode(text string) node {
+	_, isNumber := toFloat(text)
+	return &literalNode{value: text, isText: !isNumber}
+}
+
 type fieldNode struct {
-	path string
+	path  string
+	parts []string // of path
 }
 
 func (n *fieldNode) nodeType() string { return "field" }
 
 type binaryNode struct {
-	op    string
-	left  node
-	right node
+	op      string
+	left    node
+	right   node
+	pattern *pattern // for matches, when its pattern stands in the rule
 }
 
 func (n *binaryNode) nodeType() string { return "binary" }
+
+// newBinary is not put into parseComparison, as chained.
+//
+//go:noinline
+func newBinary(op string, left, right node) node {
+	n := &binaryNode{op: op, left: left, right: right}
+	if literal, ok := right.(*literalNode); ok && op == "matches" {
+		if _, ok := literal.value.(string); ok {
+			n.pattern = new(pattern)
+		}
+	}
+	return n
+}
+
+// chainNode is two or more parts that are joined by && or by ||. It is one node, so that a
+// long chain takes no more of the stack than a short one.
+type chainNode struct {
+	op    string
+	parts []node
+}
+
+func (n *chainNode) nodeType() string { return "chain" }
+
+// chained is left op right, and left with one part more when it is a chain with op itself.
+// It is not put into parseOr and parseAnd, which are called again for brackets in brackets:
+// they stay small on the stack.
+//
+//go:noinline
+func chained(left node, op string, right node) node {
+	if chain, ok := left.(*chainNode); ok && chain.op == op {
+		chain.parts = append(chain.parts, right)
+		return chain
+	}
+	return &chainNode{op: op, parts: []node{left, right}}
+}
 
 type unaryNode struct {
 	op      string
@@ -218,6 +285,7 @@ func (n *callNode) nodeType() string { return "call" }
 
 type listNode struct {
 	items []node
+	fixed []interface{} // the values of items when all are literals
 }
 
 func (n *listNode) nodeType() string { return "list" }
@@ -445,8 +513,7 @@ func (p *parser) parseOr() node {
 	left := p.parseAnd()
 	for p.current().kind == tokOp && p.current().val == "||" {
 		p.advance()
-		right := p.parseAnd()
-		left = &binaryNode{op: "||", left: left, right: right}
+		left = chained(left, "||", p.parseAnd())
 	}
 	return left
 }
@@ -455,8 +522,7 @@ func (p *parser) parseAnd() node {
 	left := p.parseComparison()
 	for p.current().kind == tokOp && p.current().val == "&&" {
 		p.advance()
-		right := p.parseComparison()
-		left = &binaryNode{op: "&&", left: left, right: right}
+		left = chained(left, "&&", p.parseComparison())
 	}
 	return left
 }
@@ -472,7 +538,7 @@ func (p *parser) parseComparison() node {
 			op := cur.val
 			p.advance()
 			right := p.parseUnary()
-			left = &binaryNode{op: op, left: left, right: right}
+			left = newBinary(op, left, right)
 			continue
 		}
 		if cur.kind == tokIdent {
@@ -481,7 +547,7 @@ func (p *parser) parseComparison() node {
 				op := cur.val
 				p.advance()
 				right := p.parseUnary()
-				left = &binaryNode{op: op, left: left, right: right}
+				left = newBinary(op, left, right)
 				continue
 			}
 		}
@@ -523,7 +589,7 @@ func (p *parser) parsePrimary() node {
 	// String literal.
 	if cur.kind == tokString {
 		p.advance()
-		return &literalNode{value: cur.val}
+		return textNode(cur.val)
 	}
 
 	// Number literal.
@@ -613,7 +679,7 @@ func (p *parser) parseFieldPath() node {
 		}
 	}
 
-	return &fieldNode{path: path.String()}
+	return &fieldNode{path: path.String(), parts: splitFieldPath(path.String())}
 }
 
 func (p *parser) parseList() node {
@@ -632,7 +698,16 @@ func (p *parser) parseList() node {
 	} else if p.strict {
 		p.err = fmt.Errorf("missing closing bracket")
 	}
-	return &listNode{items: items}
+	list := &listNode{items: items, fixed: make([]interface{}, 0, len(items))}
+	for _, item := range items {
+		literal, ok := item.(*literalNode)
+		if !ok {
+			list.fixed = nil
+			break
+		}
+		list.fixed = append(list.fixed, literal.value)
+	}
+	return list
 }
 
 func (p *parser) peek() token {
@@ -669,6 +744,12 @@ func validateRealtimeNode(n node) error {
 			return fmt.Errorf("unsupported expression function")
 		}
 		return validateRealtimeNode(v.arg)
+	case *chainNode:
+		for _, item := range v.parts {
+			if err := validateRealtimeNode(item); err != nil {
+				return err
+			}
+		}
 	case *binaryNode:
 		if err := validateRealtimeNode(v.left); err != nil {
 			return err
@@ -702,26 +783,39 @@ func eval(n node, e env) interface{} {
 	case *literalNode:
 		return v.value
 	case *fieldNode:
-		return resolveField(e, v.path)
+		return resolveField(e, v.parts)
 	case *listNode:
+		if v.fixed != nil {
+			return v.fixed
+		}
 		items := make([]interface{}, len(v.items))
 		for i, item := range v.items {
 			items[i] = eval(item, e)
 		}
 		return items
 	case *callNode:
-		return evalCall(v, e)
+		return call(v.fn, eval(v.arg, e))
 	case *unaryNode:
-		return evalUnary(v, e)
+		return not(eval(v.operand, e))
+	case *chainNode:
+		for _, item := range v.parts {
+			if holds := triggers(item, e); holds != (v.op == "&&") {
+				return holds
+			}
+		}
+		return v.op == "&&"
 	case *binaryNode:
-		return evalBinary(v, e)
+		left := eval(v.left, e)
+		if text, ok := v.right.(*literalNode); ok && text.isText && (v.op == "==" || v.op == "!=") {
+			return (toString(left) == text.value) == (v.op == "==")
+		}
+		return v.compute(left, eval(v.right, e))
 	}
 	return nil
 }
 
-func evalCall(n *callNode, e env) interface{} {
-	arg := eval(n.arg, e)
-	switch n.fn {
+func call(fn string, arg interface{}) interface{} {
+	switch fn {
 	case "len":
 		switch v := arg.(type) {
 		case string:
@@ -742,28 +836,14 @@ func evalCall(n *callNode, e env) interface{} {
 	return nil
 }
 
-func evalUnary(n *unaryNode, e env) interface{} {
-	val := eval(n.operand, e)
-	if n.op == "!" {
-		b, _ := toBool(val)
-		return !b
-	}
-	return nil
+func not(value interface{}) bool {
+	holds, _ := toBool(value)
+	return !holds
 }
 
-func evalBinary(n *binaryNode, e env) interface{} {
-	left := eval(n.left, e)
-	right := eval(n.right, e)
-
+// compute is the value of n for these two sides of it.
+func (n *binaryNode) compute(left, right interface{}) interface{} {
 	switch n.op {
-	case "&&":
-		lb, _ := toBool(left)
-		rb, _ := toBool(right)
-		return lb && rb
-	case "||":
-		lb, _ := toBool(left)
-		rb, _ := toBool(right)
-		return lb || rb
 	case "==":
 		return compare(left, right) == 0
 	case "!=":
@@ -783,11 +863,7 @@ func evalBinary(n *binaryNode, e env) interface{} {
 	case "endsWith":
 		return strings.HasSuffix(toString(left), toString(right))
 	case "matches":
-		re, err := regexp.Compile(toString(right))
-		if err != nil {
-			return false
-		}
-		return re.MatchString(toString(left))
+		return matches(left, n.compiled(right))
 	case "in":
 		if list, ok := right.([]interface{}); ok {
 			for _, item := range list {
@@ -799,6 +875,19 @@ func evalBinary(n *binaryNode, e env) interface{} {
 		return false
 	}
 	return nil
+}
+
+// compiled is the pattern on the right of matches, and nil for one that cannot be compiled.
+func (n *binaryNode) compiled(right interface{}) *regexp.Regexp {
+	if n.pattern != nil {
+		return n.pattern.compile(toString(right))
+	}
+	re, _ := regexp.Compile(toString(right))
+	return re
+}
+
+func matches(value interface{}, re *regexp.Regexp) bool {
+	return re != nil && re.MatchString(toString(value))
 }
 
 // --- Helpers ---
@@ -824,6 +913,11 @@ func toFloat(v interface{}) (float64, bool) {
 	case int:
 		return float64(n), true
 	case string:
+		// Most strings are no number, and it is dear to have that found out: a number
+		// begins with a digit, a sign, a point, Inf or NaN.
+		if n == "" || !strings.Contains("0123456789+-.iInN", n[:1]) {
+			return 0, false
+		}
 		f, err := strconv.ParseFloat(n, 64)
 		return f, err == nil
 	}

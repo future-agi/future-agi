@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "prometheus-api"
-version: "1.0.1"
+version: "1.0.4"
 name: "Prometheus"
 description: "Query Prometheus PromQL time-series metrics, active scrape targets, alerting rules, and TSDB status."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://prometheus.io/docs/prometheus/latest/querying/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "vendor.domains"
     url: "https://prometheus.io/docs/prometheus/latest/querying/api/"

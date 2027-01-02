@@ -39,7 +39,8 @@ type KeyACL struct {
 	// AllowedModels and AllowedProviders are comma lists; empty allows any.
 	AllowedModels    string
 	AllowedProviders string
-	// Internal service keys are exempt from AllowedProviders, as on chat.
+	// Internal marks an internal service key; AllowedProviders still applies
+	// whenever explicitly configured on the key.
 	Internal bool
 	// Groups are the key's access groups, checked by GroupCheck when both
 	// are set.
@@ -69,10 +70,19 @@ type Input struct {
 	// a customer key on FutureAGI's managed provider, without the org's own
 	// credentials for it.
 	Managed bool
+	// UnpinnedNativePassThrough is set for native pass-through dispatches
+	// (such as native /v1/responses where rc.Request == nil) that bypass
+	// rewriteUpstreamRouting and cannot pin per-request no-training options
+	// on the wire.
+	UnpinnedNativePassThrough bool
 	// Aggregator marks an OpenRouter-type upstream, which the gateway sends a
 	// provider object: on a managed attempt the pinned one, carrying the
 	// effective data policy; on a BYOK attempt the caller's own.
 	Aggregator bool
+	// SupportsThoughtSignatureFallback marks a native Gemini/Vertex adapter
+	// that synthesizes Google's skip_thought_signature_validator sentinel when
+	// an explicit request replays unsigned earlier assistant tool calls.
+	SupportsThoughtSignatureFallback bool
 	// Entry is the provider's catalog entry for the model, nil when none.
 	Entry *catalog.Model
 	// ZDRAttested and DataRegion are the org's attestations for its own
@@ -93,9 +103,10 @@ type Input struct {
 	// means Gemini generation ThoughtSignatureFromGeneration and later.
 	ThoughtSignatureModels []string
 	// Shutdowns is the model shutdown calendar (catalog/deprecations.json),
-	// nil for none; Host is the serving provider's type
-	// (modeldb.DeprecationHost), never its gateway ID. Rule 4 refuses a model
-	// past its calendar shutdown date with model_expired.
+	// nil for none; Host is the serving provider's host in it
+	// (providers.DeprecationHost), never its gateway ID. Rule 4 refuses a model
+	// past its calendar shutdown date with model_expired, unless the calendar
+	// leaves the refusal to the vendor.
 	Shutdowns *modeldb.Deprecations
 	Host      string
 	// Now is the clock the expiration date is judged on; zero is time.Now.

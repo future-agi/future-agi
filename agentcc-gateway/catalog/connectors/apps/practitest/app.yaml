@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "practitest"
-version: "1.0.0"
+version: "1.0.1"
 name: "PractiTest"
 description: "Automate PractiTest QA test libraries, test sets, execution runs, and requirement traceability."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.practitest.com/api-v2/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.practitest.com/api-v2/"

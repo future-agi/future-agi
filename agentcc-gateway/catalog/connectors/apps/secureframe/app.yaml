@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "secureframe"
-version: "1.0.0"
+version: "1.0.1"
 name: "Secureframe"
 description: "Automated security compliance and GRC platform for SOC 2, ISO 27001, FedRAMP, and vendor risk."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.secureframe.com/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.secureframe.com/api"

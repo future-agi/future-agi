@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: omdo
+version: 1.0.0
+name: OMDO SEC Financial Facts & Audit
+description: Point-in-time SEC EDGAR financials, ADR ratios, N-PORT holdings & Decimal claim audit.
+vendor:
+  name: OMDO SEC Financial Facts & Audit
+  domains:
+  - omdo.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://omdo.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://omdo.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -18,6 +18,7 @@ from typing import Any
 from tracer.utils.attribute_suggestion_contract import (
     TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES as TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES,
 )
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 
 @lru_cache(maxsize=1)
@@ -229,6 +230,11 @@ def validate_json_map_filter_value(value: object) -> dict[str, object]:
             )
         if any(unicodedata.category(character) in {"Cc", "Cf"} for character in key):
             raise ValueError("JSON map member keys contain control characters")
+        # A member is a key nested below the filtered one: one named for skill
+        # file-read evidence, or for a container that holds it, would compare
+        # the evidence a read of that key no longer serves.
+        if reserved_value_key(key):
+            raise ValueError(RESERVED_KEY_MESSAGE)
 
         if member_value is None:
             raise ValueError("JSON map members must be non-null JSON scalars")

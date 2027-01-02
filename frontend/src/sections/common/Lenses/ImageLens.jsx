@@ -692,7 +692,9 @@ export default function ImageLens({
         outline: "none",
         bgcolor: "background.paper",
         "&:focus-visible": {
-          boxShadow: (t) => `inset 0 0 0 2px ${t.palette.primary.main}`,
+          outline: (t) =>
+            `2px solid ${t.palette.border?.focus ?? t.palette.primary.main}`,
+          outlineOffset: -2,
         },
       }}
     >
@@ -798,7 +800,7 @@ export default function ImageLens({
                 disabled={zoom <= 1}
                 onClick={() => zoomBy(-1)}
               >
-                <Iconify icon="mdi:magnify-minus-outline" width={18} />
+                <Iconify icon="solar:magnifier-zoom-out-linear" width={16} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -821,7 +823,7 @@ export default function ImageLens({
                 disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
                 onClick={() => zoomBy(1)}
               >
-                <Iconify icon="mdi:magnify-plus-outline" width={18} />
+                <Iconify icon="solar:magnifier-zoom-in-linear" width={16} />
               </IconButton>
             </span>
           </KeyHintTooltip>
@@ -830,7 +832,7 @@ export default function ImageLens({
             aria-label="More image options"
             onClick={(e) => setMoreAnchor(e.currentTarget)}
           >
-            <Iconify icon="mdi:dots-horizontal" width={18} />
+            <Iconify icon="solar:menu-dots-bold" width={16} />
           </IconButton>
         </Stack>
         <Menu
@@ -853,7 +855,7 @@ export default function ImageLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText primaryTypographyProps={{ typography: "s2" }}>
@@ -871,7 +873,7 @@ export default function ImageLens({
                     ? "solar:check-circle-bold"
                     : "solar:circle-linear"
                 }
-                width={18}
+                width={16}
               />
             </ListItemIcon>
             <ListItemText
@@ -904,8 +906,8 @@ export default function ImageLens({
             onClick={() => setInputOpen((v) => !v)}
             startIcon={
               <Iconify
-                icon={inputOpen ? "mdi:chevron-down" : "mdi:chevron-right"}
-                width={16}
+                icon={inputOpen ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+                width={14}
               />
             }
             sx={{ typography: "s3", color: "text.secondary" }}
@@ -958,10 +960,18 @@ export default function ImageLens({
             >
               <Button
                 size="small"
-                variant={voted === v.id ? "contained" : "outlined"}
-                color={voted === v.id ? "primary" : "inherit"}
+                variant="outlined"
+                color="inherit"
+                aria-pressed={voted === v.id}
                 onClick={() => vote(v.id)}
-                sx={{ typography: "s2", borderColor: "divider" }}
+                sx={{
+                  typography: "s2",
+                  borderColor: voted === v.id ? "text.primary" : "divider",
+                  ...(voted === v.id && {
+                    bgcolor: "action.selected",
+                    color: "text.primary",
+                  }),
+                }}
                 data-vote={v.id}
               >
                 {v.label}

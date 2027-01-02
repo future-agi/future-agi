@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "recharge"
-version: "1.0.0"
+version: "1.0.1"
 name: "Recharge"
 description: "Ecommerce subscription management platform powering recurring DTC orders, bundles, and portals."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.rechargepayments.com/2021-11"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.rechargepayments.com/2021-11"

@@ -17,6 +17,7 @@ class AgentccEmailAlert(BaseModel):
 
     EVENT_CHOICES = [
         ("budget.exceeded", "Budget Exceeded"),
+        ("budget.warning", "Budget Warning"),
         ("error.occurred", "Error Occurred"),
         ("error.rate_spike", "Error Rate Spike"),
         ("guardrail.triggered", "Guardrail Triggered"),
@@ -40,7 +41,21 @@ class AgentccEmailAlert(BaseModel):
     encrypted_config = models.BinaryField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     cooldown_minutes = models.IntegerField(default=5)
+    # Which requests' events the alert emails about: api_keys, metadata and
+    # status_classes (agentcc.services.notification_filters). Empty: all.
+    filters = models.JSONField(default=dict, db_default={}, blank=True)
+    # The last real send (agentcc.services.alert_dispatcher); Send test never sets it.
     last_triggered_at = models.DateTimeField(null=True, blank=True)
+    # Dispatcher state, never shown: the events waiting for the next send
+    # ({"pending": {event: {count, first_at, last_at, context}}}), the
+    # budget.exceeded keys already recorded ({"budget_keys": {key: expires_at}}),
+    # the wait after a failed send ({"retry": {failures, at}}) and the events of
+    # the last email ({"last_sent": [event]}).
+    dispatch_state = models.JSONField(default=dict, blank=True, db_default={})
+    # Why the last event email was not sent (it could not be queued, or the
+    # provider refused it), cleared when one is sent. Never holds credentials.
+    last_error = models.TextField(null=True, blank=True)
+    last_error_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "agentcc_email_alert"

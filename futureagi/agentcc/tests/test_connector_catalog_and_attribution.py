@@ -8,6 +8,8 @@ import time
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agentcc.services.attribution_enrichment import (
     api_key_info_for,
     format_iso_utc,
@@ -439,6 +441,7 @@ def test_filter_and_summarize_honest_oauth_readiness_counts():
     assert counts["oauth_not_built"] == 1
 
 
+@pytest.mark.django_db
 def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     from types import SimpleNamespace
 
@@ -457,10 +460,10 @@ def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
         "unique_api_keys": 62,
     }
 
-    # Bounded latency sample slice (1..100 ms -> nearest-rank p95 = 96.0)
-    latency_slice_qs = MagicMock()
-    latency_slice_qs.__getitem__.return_value = list(range(1, 101))
-    qs.order_by.return_value.values_list.return_value = latency_slice_qs
+    # Requests per latency value: one each at 1..100 ms, so p95 = 95
+    qs.values_list.return_value.annotate.return_value.order_by.return_value = [
+        (ms, 1) for ms in range(1, 101)
+    ]
 
     # SQL time-series buckets
     qs.annotate.return_value.values.return_value.annotate.return_value.order_by.return_value = [
@@ -514,7 +517,7 @@ def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     assert payload["summary"]["total_requests"] == 200
     assert payload["summary"]["unique_users"] == 75
     assert payload["summary"]["unique_api_keys"] == 62
-    assert payload["summary"]["p95_latency_ms"] == 96.0
+    assert payload["summary"]["p95_latency_ms"] == 95.0
     assert payload["buckets"] == [
         {
             "timestamp": "2026-12-11T10:00:00Z",
@@ -527,3 +530,67 @@ def test_attribution_view_uses_sql_aggregates_buckets_p95_and_gateway_filter():
     filter_kwargs = [call.kwargs for call in qs.filter.call_args_list]
     assert {"metadata__account_pool_id": "pool-1"} in filter_kwargs
     assert {"metadata__gateway_id": "gw-prod-1"} in filter_kwargs
+
+
+def test_unreachable_hosts_match_committed_dead_hosts_and_filter_marks_coming_soon():
+    import json
+    from pathlib import Path
+
+    from agentcc.services.connector_catalog_filter import (
+        UNREACHABLE_CONNECTOR_HOSTS as FILTER_HOSTS,
+    )
+    from agentcc.services.unreachable_hosts import (
+        UNREACHABLE_CONNECTOR_HOSTS as LIST_HOSTS,
+    )
+
+    assert FILTER_HOSTS == LIST_HOSTS
+    for dead_host in (
+        "mcp.yokoy.io",
+        "mcp.wolframalpha.com",
+        "mcp.dashlane.com",
+        "mcp.bugcrowd.com",
+        "api.alation.com",
+    ):
+        assert dead_host in FILTER_HOSTS
+    for live_host in ("admin.googleapis.com", "api.github.com"):
+        assert live_host not in FILTER_HOSTS
+
+    dead_hosts_file = (
+        Path(__file__).resolve().parents[3]
+        / "agentcc-gateway"
+        / "catalog"
+        / "connectors"
+        / "dead-hosts.json"
+    )
+    if dead_hosts_file.is_file():
+        recorded = json.loads(dead_hosts_file.read_text(encoding="utf-8"))
+        assert set(recorded["hosts"]) <= FILTER_HOSTS
+
+    multi = {
+        "id": "multi-app",
+        "name": "Multi App",
+        "default_provider": "dead-mcp",
+        "providers": [
+            {"id": "dead-mcp", "url_template": "https://mcp.yokoy.io/mcp"},
+            {
+                "id": "live-oauth",
+                "url_template": "https://api.github.com/v1",
+                "credential": {"kind": "oauth2"},
+            },
+        ],
+    }
+    pruned = filter_app_providers(multi)
+    assert pruned.get("status") != "coming_soon"
+    assert pruned["default_provider"] == "live-oauth"
+    assert [p["id"] for p in pruned["providers"]] == ["live-oauth"]
+
+    dead_only = {
+        "id": "yokoy",
+        "name": "Yokoy",
+        "default_provider": "vendor-mcp",
+        "providers": [{"id": "vendor-mcp", "url_template": "https://mcp.yokoy.io/mcp"}],
+    }
+    held = filter_app_providers(dead_only)
+    assert held["status"] == "coming_soon"
+    assert held["default_provider"] is None
+    assert held["unavailable_reason"] == ENDPOINT_UNREACHABLE_REASON

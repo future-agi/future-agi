@@ -104,6 +104,33 @@ beforeEach(() => {
 });
 
 describe("EvaluateTab", () => {
+  it("hides New while a blank form is already open, and shows it while a result is open", async () => {
+    const user = userEvent.setup();
+    listed.mockReturnValueOnce({
+      ...asksOf([]),
+      data: undefined,
+      isLoading: true,
+    });
+    const loading = renderTab("tab-run-new-loading");
+    expect(screen.queryByRole("tab", { name: "Ask a question" })).toBeNull();
+    loading.unmount();
+
+    const { unmount } = renderTab("tab-run-new-empty");
+    expect(
+      screen.getByRole("tab", { name: "Ask a question" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
+    unmount();
+
+    listed.mockReturnValue(asksOf([EARLIER]));
+    renderTab("tab-run-new-saved");
+    await user.click(screen.getByRole("button", { name: "New" }));
+    expect(
+      screen.getByRole("textbox", { name: "Question 1" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
+  });
+
   it("reads the run's results again when a launch gets no answer, and stops doubting once the started ask is listed", async () => {
     launchAsk.mockRejectedValueOnce({ message: "Network Error" });
     const user = userEvent.setup();

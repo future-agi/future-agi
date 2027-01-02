@@ -6,6 +6,7 @@ import {
   keptLine,
   landedOf,
   phaseRows,
+  spentLine,
   stepOfStage,
   stopCase,
   stopSentence,
@@ -309,6 +310,36 @@ describe("a design build", () => {
 });
 
 describe("the stopped build's words", () => {
+  it.each(["validating_environment", "building_environment"])(
+    "names the blocked website and setting during %s",
+    (stage) => {
+      const step = stepOfStage(stage);
+      const failure = {
+        domain: "agent",
+        stage,
+        code: "egress_blocked",
+        details: { blocked_hosts: ["API.Example.com.", "not a host"] },
+      };
+      expect(stopSentence({ stage: "failed", failure }, step)).toBe(
+        "The environment blocked the request to api.example.com. Only approved websites are allowed. To allow access, add this website to Additional egress domains (security.allowed_egress_domains).",
+      );
+      const message = "Access to api.example.com was blocked.";
+      const status = { failure: { ...failure, person_message: message } };
+      expect(stopSentence(status, step)).toBe(message);
+    },
+  );
+
+  it("recognizes a blocked website from the validation cause alone", () => {
+    const failure = {
+      code: "authoring_runtime_validation_failed",
+      cause: "egress_blocked",
+    };
+    const step = stepOfStage("validating_environment");
+    expect(stopSentence({ failure }, step)).toContain(
+      "Additional egress domains",
+    );
+  });
+
   it("names the tool that failed certification", () => {
     const status = {
       stage: "failed",
@@ -437,6 +468,21 @@ describe("the stopped build's words", () => {
     ).toBe("Your design is kept.");
     expect(keptLine(step, counts, { retryFrom: "start" })).toBe("");
     expect(keptLine(stepOfStage("generating_environment"))).toBe("");
+  });
+});
+
+// consumption.ai_credits is in cents (harness_usage.rated_run_cost takes 100 a dollar).
+describe("spentLine", () => {
+  it("says what a stopped build cost in $1 credits, as the run dialog counts them", () => {
+    expect(spentLine(130)).toBe("Spent 1.3 credits before it stopped.");
+    expect(spentLine(100)).toBe("Spent 1 credit before it stopped.");
+    expect(spentLine(0.4)).toBe("Spent 0.004 credits before it stopped.");
+  });
+
+  it("says nothing without a cost", () => {
+    expect(spentLine(0)).toBe("");
+    expect(spentLine(null)).toBe("");
+    expect(spentLine(undefined)).toBe("");
   });
 });
 

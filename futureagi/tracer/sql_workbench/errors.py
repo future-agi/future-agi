@@ -9,6 +9,7 @@ as a whole token, in the SQL the user typed.
 """
 
 import re
+from difflib import get_close_matches
 
 GENERIC = "Query failed. Check the query and try again."
 NARROW = "Narrow the window or simplify the query."
@@ -24,12 +25,16 @@ COLUMN_NOT_AVAILABLE = (
     "The query uses a column that is not available at that point. Select it in the subquery or CTE it comes from.",
 )
 UNKNOWN_FUNCTION = (
-    "Unknown function `{name}`. Use a function listed in the catalog.",
-    "The query uses an unknown function. Use a function listed in the catalog.",
+    "Unknown function `{name}`. Function names are case-sensitive, for example uniqExact, toDate and mapContains.",
+    "The query uses an unknown function. Function names are case-sensitive, for example uniqExact, toDate and mapContains.",
 )
 NOT_AN_AGGREGATE = (
     "`{name}` must be in GROUP BY or inside an aggregate function such as count(), sum() or avg().",
     "Every selected column must be in GROUP BY or inside an aggregate function such as count(), sum() or avg().",
+)
+TYPE_MISMATCH = (
+    None,
+    "The query compares or combines values of incompatible types. Convert one side so both have the same type, for example with toString() or toFloat64().",
 )
 USER_ERRORS = {
     62: (  # SYNTAX_ERROR
@@ -53,11 +58,12 @@ USER_ERRORS = {
         None,
         "Aggregate functions cannot be nested or used in WHERE. Filter aggregates in HAVING, or compute the inner aggregate in a subquery.",
     ),
-    53: (  # TYPE_MISMATCH
-        None,
-        "The query compares or combines values of incompatible types. Convert one side so both have the same type, for example with toString() or toFloat64().",
-    ),
+    53: TYPE_MISMATCH,  # TYPE_MISMATCH
+    386: TYPE_MISMATCH,  # NO_COMMON_TYPE
 }
+MIXED_ID_JOIN = " trace_id is a String in spans and a UUID in the other datasets: select toString(trace_id) in a CTE and join on that."
+# The size of the stored error text (SQLExecution.error).
+MAX_MESSAGE = 300
 
 # Real resource limits enforced by the locked profile and request settings.
 _RESOURCE_ERRORS = {
@@ -97,6 +103,10 @@ MAX_CHAIN = 16
 # subject of these errors (for example: Unknown expression identifier `x`,
 # Missing columns: 'x', Column `x` is not under aggregate function).
 QUOTED_NAME = re.compile(r"[`']([A-Za-z_][A-Za-z_0-9.]{0,127})[`']")
+# ClickHouse 25 writes this one name without quotes.
+UNGROUPED_NAME = re.compile(
+    r"Column ([A-Za-z_][A-Za-z_0-9.]{0,127}) is not under aggregate"
+)
 NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]{0,63}\Z")
 
 
@@ -132,7 +142,7 @@ def _user_name(server, user_sql):
     text = getattr(server, "message", None)
     if not isinstance(text, str):
         return None
-    match = QUOTED_NAME.search(text)
+    match = UNGROUPED_NAME.search(text) or QUOTED_NAME.search(text)
     if match is None or not isinstance(user_sql, str):
         return None
     name = match.group(1).rsplit(".", 1)[-1]
@@ -140,6 +150,65 @@ def _user_name(server, user_sql):
         return None
     pattern = rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
     return name if re.search(pattern, user_sql) else None
+
+
+def _query(user_sql):
+    """The user's parsed query and the datasets it reads; names only, no data."""
+    from .compiler import UnsafeQuery, validate
+
+    try:
+        tree, references = validate(user_sql)
+    except UnsafeQuery:
+        return None, []
+    return tree, sorted({table.name for table in references})
+
+
+def _unknown_column(name, user_sql):
+    """The error for a name no column has, with names that do exist there."""
+    from .catalog import COLUMNS
+
+    _, datasets = _query(user_sql)
+    columns = sorted({column for item in datasets for column in COLUMNS[item]})
+    if name in columns:
+        # A wrong table alias, or a CTE that did not select the column.
+        return COLUMN_NOT_AVAILABLE[0].format(name=name)
+    message = UNKNOWN_IDENTIFIER[0].format(name=name)
+    close = get_close_matches(name.lower(), columns)
+    others = [item for item, known in COLUMNS.items() if name in known]
+    if close:
+        message += f" Closest valid columns: {', '.join(close)}."
+    elif not others and datasets:
+        listed = ", ".join(c for c in columns if not c.startswith("raw_"))
+        listed = f" Columns of {', '.join(datasets)}: {listed}."
+        if len(message + listed) <= MAX_MESSAGE:
+            message += listed
+        elif len(f"Unknown column or alias `{name}`.{listed}") <= MAX_MESSAGE:
+            message = f"Unknown column or alias `{name}`.{listed}"
+    if others:
+        message += f" `{name}` is a column of {', '.join(others)}."
+    return message
+
+
+def _ungrouped_column(name, user_sql):
+    from sqlglot import exp
+
+    tree, _ = _query(user_sql)
+    if tree is not None and any(
+        item.alias == name and not isinstance(item.this, exp.Column)
+        for item in tree.find_all(exp.Alias)
+    ):
+        # ORDER BY and HAVING read the column, not the aggregate named like it.
+        return (
+            f"`{name}` is both a column and the name given to a result, and "
+            "ORDER BY, HAVING and other expressions read the column. Give the "
+            f"result another name, for example total_{name}."
+        )
+    return NOT_AN_AGGREGATE[0].format(name=name)
+
+
+def _joins_mixed_ids(user_sql):
+    _, datasets = _query(user_sql)
+    return "spans" in datasets and len(datasets) > 1 and "trace_id" in user_sql
 
 
 def user_message(exc, user_sql):
@@ -159,5 +228,11 @@ def user_message(exc, user_sql):
     if named is not None:
         name = _user_name(server, user_sql)
         if name is not None:
+            if code == 47:
+                return _unknown_column(name, user_sql)
+            if code == 215:
+                return _ungrouped_column(name, user_sql)
             return named.format(name=name)
+    if code == 386 and _joins_mixed_ids(user_sql):
+        return category + MIXED_ID_JOIN
     return category

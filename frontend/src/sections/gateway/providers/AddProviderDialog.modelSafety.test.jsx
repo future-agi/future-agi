@@ -158,7 +158,9 @@ describe("server-admitted model lists", () => {
     expect(
       await screen.findByText("6 model IDs were omitted for safety."),
     ).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Select all \d+$/ }),
+    );
     for (const value of unsafe)
       expect(document.body.textContent).not.toContain(value);
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -208,6 +210,7 @@ describe("server-admitted model lists", () => {
       });
       renderSaved(["sk-test-not-a-real-provider-key", "gpt-4o"]);
       await screen.findByText("1 model IDs were omitted for safety.");
+      await userEvent.click(screen.getByRole("button", { name: "Update key" }));
       await userEvent.type(
         screen.getByLabelText(/^API Key/i),
         "replacement-fixture-only",
@@ -233,6 +236,10 @@ describe("server-admitted model lists", () => {
       );
       await userEvent.click(
         screen.getByRole("button", { name: "Save changes" }),
+      );
+      expect(updateMutate).not.toHaveBeenCalled();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save this key anyway" }),
       );
       expect(updateMutate.mock.calls[0][0].config.models).toContain(
         "org/model:tag",

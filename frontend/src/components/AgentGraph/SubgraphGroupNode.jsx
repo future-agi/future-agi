@@ -1,8 +1,7 @@
 import React, { memo } from "react";
 import { Box, Stack, Typography, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
-import SvgColor from "src/components/svg-color";
-import { NODE_TYPE_CONFIG } from "src/sections/agent-playground/utils/constants";
+import NodeTypeIcon from "src/sections/agent-playground/nodeKit/NodeTypeIcon";
 import { EXECUTION_STATUS } from "src/sections/agent-playground/utils/workflowExecution";
 import {
   getStatusBorderColor,
@@ -22,9 +21,6 @@ const SubgraphGroupNode = ({ data }) => {
   const { label, frontendNodeType, selected, nodeExecution, ports = [] } = data;
   const nodeStatus = nodeExecution?.status;
   const isRunning = nodeStatus?.toLowerCase() === EXECUTION_STATUS.RUNNING;
-
-  const config =
-    NODE_TYPE_CONFIG[frontendNodeType] || NODE_TYPE_CONFIG.agent || {};
 
   const statusBorderColor = getStatusBorderColor(
     nodeStatus,
@@ -113,14 +109,7 @@ const SubgraphGroupNode = ({ data }) => {
             flexShrink: 0,
           }}
         >
-          <SvgColor
-            src={config.iconSrc ?? "/assets/icons/navbar/ic_agents.svg"}
-            sx={{
-              width: 14,
-              height: 14,
-              bgcolor: config.color ?? "status.info.solid",
-            }}
-          />
+          <NodeTypeIcon type={frontendNodeType} size={14} />
         </Box>
         <Typography
           typography="s2_1"

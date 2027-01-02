@@ -84,6 +84,33 @@ describe("Model request links", () => {
     });
   });
 
+  it("opens only requests with a stored log, and says how many of the row they are", () => {
+    mockUseAnalyticsModels.mockReturnValue({
+      data: {
+        models: [
+          row({ model: "all", request_count: 4, stored_requests: 4 }),
+          row({ model: "some", request_count: 4, stored_requests: 1 }),
+          row({ model: "none", request_count: 4, stored_requests: 0 }),
+        ],
+      },
+    });
+    render(<ModelComparison start={start} end={end} />);
+    expect(
+      screen
+        .getAllByRole("link", { name: /^View requests for/ })
+        .map((link) => [link.getAttribute("aria-label"), link.title]),
+    ).toEqual([
+      [
+        "View requests for all",
+        "Open all requests contributing to this row in Logs",
+      ],
+      [
+        "View requests for some",
+        "Open the 1 request of this row with a stored log",
+      ],
+    ]);
+  });
+
   it("adds billing mode only when it is an aggregation key, never the dominant provider", () => {
     mockUseAnalyticsModels.mockReturnValue({
       data: { group_by: "billing_mode", models: [MODELS[1]] },
@@ -166,10 +193,11 @@ describe("Model comparison: Provider follows the billing mode", () => {
     const [managed, ownKey, plain] = bodyRows();
     expect(managed).toHaveTextContent("Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
+    expect(managed).not.toHaveTextContent("OpenRouter");
     // The org's own OpenRouter key is a provider of its own.
-    expect(ownKey).toHaveTextContent("openrouter");
+    expect(ownKey).toHaveTextContent("OpenRouter");
     expect(ownKey).not.toHaveTextContent("Future AGI");
-    expect(plain).toHaveTextContent("openai");
+    expect(plain).toHaveTextContent("OpenAI");
   });
 
   it("filters on the provider the column shows", async () => {
@@ -193,7 +221,7 @@ describe("Model comparison: Provider follows the billing mode", () => {
       (c) => c.headerName === "Provider",
     );
     expect(provider.valueGetter({ data: MODELS[0] })).toBe("Future AGI");
-    expect(provider.valueGetter({ data: MODELS[1] })).toBe("openrouter");
+    expect(provider.valueGetter({ data: MODELS[1] })).toBe("OpenRouter");
   });
 
   // A row per model and billing mode (group_by=billing_mode) can repeat a
@@ -318,6 +346,37 @@ describe("Model comparison: unpriced cost is never free", () => {
     expect(each.valueFormatter({ value: avg, data: UNPRICED[1] })).toBe(
       "≥ $0.0025",
     );
+  });
+});
+
+// The API divides exact decimals (agentcc/services/analytics.py,
+// _format_priced_avg), so an average arrives with up to 28 digits.
+describe("Model comparison: Cost / request is an average", () => {
+  const LONG = row({
+    model: "gpt-4o-mini",
+    provider: "openai",
+    request_count: 69,
+    total_cost: "0.000335",
+    avg_cost_per_request: "0.000004855072463768115942028985507",
+    unpriced_requests: 0,
+  });
+
+  it("shows three significant digits beside the exact total", () => {
+    mockUseAnalyticsModels.mockReset();
+    mockUseAnalyticsModels.mockReturnValue({
+      isLoading: false,
+      error: null,
+      data: { group_by: "model", models: [LONG] },
+      refetch: vi.fn(),
+    });
+    render(<ModelComparison start="2026-10-01" end="2026-10-22" />);
+    const each = grid.props.columnDefs.find(
+      (c) => c.headerName === "Cost / request",
+    );
+    const value = each.valueGetter({ data: LONG });
+    expect(each.valueFormatter({ value, data: LONG })).toBe("$0.00000486");
+    expect(bodyRows()[0]).toHaveTextContent("$0.000335");
+    expect(bodyRows()[0]).not.toHaveTextContent("0.0000048550");
   });
 });
 

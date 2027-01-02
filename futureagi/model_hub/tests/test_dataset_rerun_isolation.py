@@ -3,9 +3,10 @@
 import inspect
 import json
 import sys
+import uuid
 from threading import Barrier, Event, Lock, Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import OperationalError, connection
@@ -13,6 +14,7 @@ from django.db import OperationalError, connection
 import model_hub.utils.eval_cell_status as eval_cell_status
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from evaluations.tests.activity_usage_support import given_ids, ids_by_run, in_activity
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.develop_optimisation import OptimizationDataset
@@ -968,3 +970,113 @@ def test_failed_row_whose_terminal_write_fails_twice_still_fails_the_metric(
         (str(rerun.metric.id), 0, 2),
         (str(healthy.id), 2, 0),
     ]
+
+
+@pytest.fixture
+def usage_events():
+    """The usage events of the evaluated cells. Only the evaluator is replaced."""
+    events = []
+
+    def evaluate(self, row, mappings):
+        evaluator = SimpleNamespace(cost={"total_cost": 0.01}, token_usage={})
+        self._emit_cell_usage(evaluator, None, row)
+        return result_for_row(self, row, mappings)
+
+    with (
+        patch.object(EvaluationRunner, "_process_eval_result", evaluate),
+        patch("model_hub.views.eval_runner.get_mixpanel_properties", return_value={}),
+        patch("model_hub.views.eval_runner.track_mixpanel_event"),
+        patch("ee.usage.services.emitter.emit", events.append),
+    ):
+        yield events
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("how", ["selected rows", "the whole column"])
+def test_a_cell_keeps_its_usage_event_id_when_its_task_runs_again(
+    rerun, usage_events, how
+):
+    """The rows run in threads that do not see the activity."""
+
+    def work():
+        if how == "selected rows":
+            run_selected(rerun, rows=rerun.rows)
+            return
+        runner = EvaluationRunner(
+            user_eval_metric_id=rerun.metric.id,
+            is_only_eval=True,
+            source="dataset_evaluation",
+            source_id=rerun.metric.template.id,
+        )
+        runner.run_prompt()
+
+    ids = ids_by_run(work, usage_events)
+    assert ids.first_try == ids.second_try
+    every = ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert None not in every and len(every) == 3 * len(rerun.rows)
+    assert ids.outside == {None}
+
+
+@pytest.mark.requires_ee
+def test_other_cells_of_one_activity_never_share_a_usage_event_id(rerun, usage_events):
+    """The same rows, evaluated by two metrics and on two columns: a shared id
+    would bill several cells as one."""
+    healthy, _ = add_healthy_metric(rerun)
+    answers = [
+        Column.objects.create(
+            name=f"Answer {name}",
+            dataset=rerun.dataset,
+            source=SourceChoices.RUN_PROMPT.value,
+            data_type="text",
+        )
+        for name in "ab"
+    ]
+    variant = SimpleNamespace(
+        id=uuid.uuid4(), columns=MagicMock(), legacy_prompt_config=None, experiment=None
+    )
+
+    def work():
+        run_selected(rerun, metrics=[rerun.metric, healthy], rows=rerun.rows)
+        for answer in answers:
+            runner = EvaluationRunner(
+                user_eval_metric_id=rerun.metric.id,
+                experiment_dataset=variant,
+                column=answer,
+                source="experiment",
+                source_id=rerun.metric.template.id,
+            )
+            runner.run_prompt()
+
+    in_activity(work)
+    ids = given_ids(usage_events)
+    assert None not in ids
+    assert len(ids) == len(usage_events) == 4 * len(rerun.rows)
+
+
+@pytest.mark.requires_ee
+def test_a_cell_of_a_first_run_keeps_its_usage_event_id(rerun, usage_events):
+    """The first try makes the column of the results and the second one finds it."""
+    columns = Column.objects.filter(
+        source=SourceChoices.EVALUATION.value, source_id=str(rerun.metric.id)
+    )
+
+    def work():
+        runner = EvaluationRunner(
+            user_eval_metric_id=rerun.metric.id,
+            is_only_eval=True,
+            source="dataset_evaluation",
+            source_id=rerun.metric.template.id,
+        )
+        runner.run_prompt()
+
+    def ids(**how):
+        usage_events.clear()
+        in_activity(work, **how)
+        return given_ids(usage_events)
+
+    columns.update(deleted=True)
+    first_try = ids()
+    assert columns.filter(deleted=False).count() == 1
+    assert None not in first_try and len(first_try) == len(rerun.rows)
+    assert ids(attempt=2) == first_try
+    assert ids(run="run-2").isdisjoint(first_try)

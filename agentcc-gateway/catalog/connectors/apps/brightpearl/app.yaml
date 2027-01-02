@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "brightpearl"
-version: "1.0.0"
+version: "1.0.1"
 name: "Brightpearl"
 description: "Retail operating platform automating post-purchase ecommerce orders, inventory, and fulfillment."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-docs.brightpearl.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.brightpearl.com/"

@@ -14,13 +14,19 @@ import {
  * Hook for fetching the dataset linked to a graph.
  * @param {string} graphId
  * @param {string} versionId - used for cache separation per version
- * @param {object} options - Additional react-query options
+ * @param {object} options - Additional react-query options, plus `params`:
+ *   page_number / page_size of the rows (the server's first page if omitted)
  */
-export const useGetGraphDataset = (graphId, versionId, options = {}) =>
+export const useGetGraphDataset = (
+  graphId,
+  versionId,
+  { params, ...options } = {},
+) =>
   useQuery({
-    queryKey: ["agent-playground", "graph-dataset", graphId, versionId],
+    queryKey: ["agent-playground", "graph-dataset", graphId, versionId, params],
     queryFn: ({ signal }) =>
       axios.get(endpoints.agentPlayground.graphDataset(graphId, versionId), {
+        params,
         signal,
       }),
     select: (res) => res.data?.result,
@@ -32,10 +38,13 @@ export const useGetGraphDataset = (graphId, versionId, options = {}) =>
  * Standalone async function for fetching dataset imperatively (bypasses React Query cache).
  * Used in useWorkflowExecution for fresh variable validation before run.
  * @param {string} graphId
+ * @param {string} versionId
+ * @param {object} [params] - page_number / page_size of the rows
  */
-export const fetchGraphDataset = async (graphId, versionId) => {
+export const fetchGraphDataset = async (graphId, versionId, params) => {
   const res = await axios.get(
     endpoints.agentPlayground.graphDataset(graphId, versionId),
+    { params },
   );
   return res.data?.result;
 };
@@ -46,7 +55,10 @@ export const fetchGraphDataset = async (graphId, versionId) => {
  */
 export const useUpdateDatasetCell = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onSuccess, ...restOptions } = options;
+
   return useMutation({
+    ...restOptions,
     mutationFn: ({ graphId, cellId, value }) =>
       axios.put(endpoints.agentPlayground.datasetCell(graphId, cellId), {
         value,
@@ -55,9 +67,8 @@ export const useUpdateDatasetCell = (options = {}) => {
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graph-dataset", variables.graphId],
       });
-      options.onSuccess?.(res, variables, context);
+      return onSuccess?.(res, variables, context);
     },
-    ...options,
   });
 };
 
@@ -68,9 +79,14 @@ export const useUpdateDatasetCell = (options = {}) => {
  */
 export const useExecuteDataset = (options = {}) =>
   useMutation({
-    mutationFn: ({ graphId }) =>
-      axios.post(endpoints.agentPlayground.executeDataset(graphId), {}),
     ...options,
+    mutationFn: ({ graphId, maxConcurrentNodes }) =>
+      axios.post(
+        endpoints.agentPlayground.executeDataset(graphId),
+        maxConcurrentNodes != null
+          ? { max_concurrent_nodes: maxConcurrentNodes }
+          : {},
+      ),
   });
 
 /**

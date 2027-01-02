@@ -240,13 +240,17 @@ const showSearched = (value, cellData) => {
 export const CustomCellRender = (props) => {
   const dataType = props?.column?.colDef?.data_type;
   const originType = props?.column?.colDef?.origin_type;
-  const outputType = props?.column?.colDef?.col?.output_type;
+  const outputType = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.output_type;
   const value = props?.value;
   const cellData = props?.data?.[props?.column?.colId] || {};
   const status = cellData?.status?.toLowerCase();
   const valueReason = value?.reason?.toString();
   const rowData = props?.data;
-  const headerName = props?.column?.colDef?.col?.name || "";
+  const headerName =
+    (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)?.name ||
+    "";
   const cellType = rowData?.input_data_types?.[headerName];
 
   const { setImageUrl } = useSingleImageViewContext();
@@ -277,7 +281,7 @@ export const CustomCellRender = (props) => {
     if (cellType === "image") {
       return <ImageRenderer value={value} setImageUrl={setImageUrl} />;
     } else if (cellType === "audio") {
-      const cacheKey = `wavesurfer-${rowData?.logId}-${props?.column?.colDef?.col?.id}-${value}`;
+      const cacheKey = `wavesurfer-${rowData?.logId}-${(props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)?.id}-${value}`;
       return (
         <Box
           className="audio-control-btn"
@@ -557,7 +561,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "16px", height: "16px" }}
+          sx={{ width: "14px", height: "14px" }}
         />
       );
     } else if (col.data_type === "array") {
@@ -578,7 +582,7 @@ export const CustomDevelopDetailColumn = (props) => {
       return (
         <SvgColor
           src="/assets/icons/navbar/ic_new_text.svg"
-          sx={{ width: "16px", height: "16px" }}
+          sx={{ width: "14px", height: "14px" }}
         />
       );
     }
@@ -615,7 +619,7 @@ export const CustomDevelopDetailColumn = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={500} fontSize="11px" color={"text.secondary"}>
+        <Typography fontWeight={500} fontSize="10px" color={"text.secondary"}>
           {displayName}
         </Typography>
         <CustomHeaderAgGridSort

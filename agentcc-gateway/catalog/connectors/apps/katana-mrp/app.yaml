@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "katana-mrp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Katana MRP"
 description: "Schedule make-to-order manufacturing runs, BOM recipes, raw materials, and batches in Katana MRP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.katanamrp.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.katanamrp.com/reference"

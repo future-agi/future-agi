@@ -80,7 +80,7 @@ const RunSourceBlock = ({ run, onHowToRun }) => {
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
             icon="svg-spinners:180-ring"
-            width={12}
+            width={11}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
           <FactLine text={harnessLiveLine(full)} />
@@ -91,7 +91,7 @@ const RunSourceBlock = ({ run, onHowToRun }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="basil:copy-outline" width={14} />}
+          startIcon={<Iconify icon="basil:copy-outline" width={13} />}
           onClick={() => {
             copyToClipboard(full.run_id);
             enqueueSnackbar("Run id copied", { variant: "success" });

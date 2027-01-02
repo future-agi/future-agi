@@ -190,7 +190,7 @@ export default function InviteAcceptedPage() {
         variant="secondary"
         onClick={() => navigate(paths.auth.jwt["forget-password"])}
       >
-        Go to forgot password
+        Request a new link
       </Button>
       <div className="sg-row">
         <LinkBtn to={paths.auth.jwt.login}>Back to log in</LinkBtn>

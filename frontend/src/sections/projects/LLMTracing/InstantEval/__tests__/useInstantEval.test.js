@@ -7,6 +7,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TracerEvalTaskCreateBody } from "src/generated/api-contracts/api.zod";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), read: vi.fn() }));
 
@@ -21,6 +22,7 @@ vi.mock("src/utils/axios", () => ({
       getEvalTaskList: () => "/tasks",
       instantEvalRuns: () => "/runs",
       instantEvalStart: () => "/start",
+      instantEvalEstimate: () => "/estimate",
     },
     develop: { eval: { createEvalTemplateV2: "/template" } },
   },
@@ -32,6 +34,7 @@ import {
   askError,
   buildAnswerFilter,
   createContinuousTask,
+  estimateAsk,
   findContinuousTask,
   historyRefetchMs,
   historyRun,
@@ -122,6 +125,18 @@ describe("startAskRun", () => {
   };
   const ask = (args) =>
     startAskRun({ projectId: "p1", questions: [QUESTION], ...args });
+
+  it("lists a question by the short name its asker gives it", async () => {
+    serve();
+    await ask({
+      unit: "sessions",
+      questions: [{ ...QUESTION, name: "Refunds: handled right" }],
+    });
+    const config = postBody("/config");
+    expect(config.name).toBe("Refunds: handled right");
+    // What it asks, and is found again by, is the question.
+    expect(config.config.instant_eval.question).toBe(QUESTION.question);
+  });
 
   it("saves a new question as a Jev evaluator and starts a sample of the view", async () => {
     serve();
@@ -296,6 +311,68 @@ describe("startAskRun", () => {
     expect(postBody("/start").config_ids).toEqual(["c-new"]);
   });
 
+  describe("a question handed over with its bad answer", () => {
+    const SHOWS = "Does this session show “Tool failed”?";
+    const OTHER = "Did the agent hallucinate?";
+    const AVOIDS =
+      "Did the agent avoid “Tool failed” in this session? It passes when: No tool call fails.";
+    const saved = (id, question, more) => ({
+      id,
+      name: question,
+      eval_template: `t-${id}`,
+      config: {
+        instant_eval: {
+          question,
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+          reads: "transcript",
+          unit: "sessions",
+          ...more,
+        },
+      },
+    });
+    const asked = (question, problemAnswer) => ({
+      ...QUESTION,
+      question,
+      ...(problemAnswer ? { problemAnswer } : {}),
+    });
+    const start = (configs, questions) => {
+      serve({ configs });
+      return ask({ unit: "sessions", reads: "transcript", questions });
+    };
+
+    // A second evaluator is a second question to the grid and to a live task
+    // answering the first: the bad answer goes with the run's origin instead.
+    it.each([
+      [
+        "that names no answer",
+        [saved("c8", OTHER), saved("c7", SHOWS)],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "that names the other answer",
+        [saved("c7", SHOWS, { problem_answer: "No" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "saved last, whichever of two names the answer",
+        [saved("c7", SHOWS), saved("c6", SHOWS, { problem_answer: "Yes" })],
+        asked(SHOWS, "Yes"),
+      ],
+      [
+        "of a topic's eval",
+        [saved("c7", AVOIDS)],
+        { ...asked(AVOIDS, "No"), name: "Tool failed", forTopic: true },
+      ],
+      ["when no answer is named", [saved("c7", SHOWS)], asked(SHOWS)],
+    ])("reuses the evaluator %s", async (_, configs, question) => {
+      await start(configs, [question]);
+      expect(postBody("/template")).toBeUndefined();
+      expect(postBody("/config")).toBeUndefined();
+      expect(postBody("/start").config_ids).toEqual(["c7"]);
+    });
+  });
+
   it("asks a saved question again without saving it twice", async () => {
     serve();
     await startAskRun({
@@ -386,6 +463,97 @@ describe("startAskRun", () => {
   });
 });
 
+describe("asking about a topic", () => {
+  // A topic's scope, as the page keeps it.
+  const TOPIC = {
+    lens: "want",
+    topic_id: "topic-1",
+    name: "Refund status",
+    total: 12480,
+  };
+  const SAVED = {
+    configId: "c9",
+    question: QUESTION.question,
+    answerType: "yes_no",
+    labels: ["Yes", "No"],
+    reads: "transcript",
+  };
+
+  it("estimates every unit of the topic in the window, by its topic", async () => {
+    http.post.mockResolvedValue(ok({ population: 12480 }));
+    await estimateAsk({
+      projectId: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: TOPIC,
+      datePreset: "7D",
+      label: "Refund status",
+      sampleSize: 1000,
+    });
+    expect(postBody("/estimate")).toEqual({
+      project_id: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: { lens: "want", topic_id: "topic-1" },
+      date_preset: "7D",
+      label: "Refund status",
+      sample_size: 1000,
+      questions: 1,
+    });
+  });
+
+  it("starts a sample of the topic, never its rows by id", async () => {
+    http.post.mockImplementation((url) =>
+      url === "/start"
+        ? Promise.resolve(
+            ok({
+              task_id: "task-2",
+              rows_requested: 1000,
+              population: 12480,
+              is_sample: true,
+            }),
+          )
+        : Promise.reject(new Error(`unexpected POST ${url}`)),
+    );
+    const started = await startAskRun({
+      projectId: "p1",
+      unit: "sessions",
+      existingItems: [SAVED],
+      filters: [DATE_ITEM],
+      // Ids a page might still hold are not sent with a topic.
+      ids: ["s1", "s2"],
+      topic: TOPIC,
+      sampleSize: 1000,
+      datePreset: "7D",
+      label: "Refund status",
+    });
+    expect(postBody("/start")).toEqual({
+      project_id: "p1",
+      unit: "sessions",
+      filters: [DATE_ITEM],
+      topic: { lens: "want", topic_id: "topic-1" },
+      sample_size: 1000,
+      config_ids: ["c9"],
+      confirm: false,
+      date_preset: "7D",
+      label: "Refund status",
+    });
+    expect(started).toMatchObject({
+      taskId: "task-2",
+      rows: 1000,
+      population: 12480,
+      isSample: true,
+    });
+  });
+
+  it("sends no topic for a view or rows handed over", async () => {
+    http.post.mockResolvedValue(ok({ population: 3 }));
+    await estimateAsk({ projectId: "p1", unit: "sessions", ids: ["s1"] });
+    expect(postBody("/estimate")).not.toHaveProperty("topic");
+    expect(postBody("/estimate").ids).toEqual(["s1"]);
+  });
+});
+
 describe("the Ask page against a backend without `fresh`", () => {
   // The app's error envelope (src/utils/axios) for the 400 a backend released
   // before `fresh` answers: its strict query serializer names the field.
@@ -443,6 +611,30 @@ describe("the Ask page against a backend without `fresh`", () => {
     ]);
     expect(postBody("/config")).toBeUndefined();
     expect(postBody("/start").config_ids).toEqual(["c7"]);
+  });
+
+  it("keeps with a new question which answer is bad, and that a topic's eval asked it", async () => {
+    serve({ refuseFresh: null });
+    const question = "Did the agent avoid “the tool failed” in this session?";
+    await startAskRun({
+      projectId: "p1",
+      questions: [
+        { ...QUESTION, question, problemAnswer: "No", forTopic: true },
+      ],
+      unit: "sessions",
+      reads: "transcript",
+      confirm: true,
+    });
+    const saved = postBody("/config");
+    expect(saved.config.instant_eval).toMatchObject({
+      question,
+      problem_answer: "No",
+      for_topic: true,
+    });
+    expect(itemFromConfig({ id: "c1", ...saved })).toMatchObject({
+      problemAnswer: "No",
+      forTopic: true,
+    });
   });
 
   it("asks an older backend again without it, and still reuses the evaluator", async () => {
@@ -605,6 +797,53 @@ describe("Keep answering", () => {
     });
   });
 
+  it("finds the live task of a question asked again with its bad answer", async () => {
+    serveTasks([[taskRow("live-1")]]);
+    http.post.mockResolvedValueOnce(ok({ task_id: "task-2" }));
+    const { questions } = await startAskRun({
+      projectId: "p1",
+      unit: "traces",
+      reads: "input_output",
+      questions: [
+        {
+          question: "Did the user get help?",
+          answerType: "yes_no",
+          categories: [],
+          problemAnswer: "No",
+        },
+      ],
+    });
+    // Only the run was started: no second evaluator to answer live.
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual(["/start"]);
+    expect((await find({ items: questions }))?.id).toBe("live-1");
+  });
+
+  it("finds the live task on another evaluator of the same question", async () => {
+    const [help, why] = CONFIGS;
+    const again = { ...help, id: "c3", name: "Did the user get help? (2)" };
+    // The same words over other inputs are another question.
+    const whole = {
+      ...help,
+      id: "c4",
+      name: "Did the user get help? (3)",
+      config: {
+        instant_eval: { ...help.config.instant_eval, reads: "trace_tree" },
+      },
+    };
+    const configs = [whole, again, help, why];
+    const ask = (...ids) =>
+      find({ items: ids.map((configId) => ({ configId })) });
+    serveTasks([[taskRow("live-1")]], configs);
+    expect((await ask("c3"))?.id).toBe("live-1");
+    expect(await ask("c4")).toBeUndefined();
+    // Every question of the task, and no other.
+    expect(await ask("c3", "c2")).toBeUndefined();
+    const both = ["Why did they call?", "Did the user get help?"];
+    serveTasks([[taskRow("live-2", { evals_applied: both })]], configs);
+    expect((await ask("c3", "c2"))?.id).toBe("live-2");
+    expect(await ask("c3")).toBeUndefined();
+  });
+
   it("reads past the first page, and finds none when the list ends", async () => {
     const other = (n) =>
       taskRow(`other-${n}`, { evals_applied: ["Why did they call?"] });
@@ -730,6 +969,20 @@ describe("Keep answering", () => {
     expect((await find({ unit: "spans" })).id).toBe("spans-1");
   });
 
+  it("matches a session question only to a session task", async () => {
+    // Trace and span tasks over the same questions and view.
+    serveTasks([
+      [taskRow("traces-1"), taskRow("spans-1", { row_type: "spans" })],
+    ]);
+    expect(await find({ unit: "sessions" })).toBeUndefined();
+
+    // A session task answers neither a trace nor a span question.
+    serveTasks([[taskRow("sessions-1", { row_type: "sessions" })]]);
+    expect(await find()).toBeUndefined();
+    expect(await find({ unit: "spans" })).toBeUndefined();
+    expect((await find({ unit: "sessions" })).id).toBe("sessions-1");
+  });
+
   it("matches My annotations only to the same user's task", async () => {
     const MINE = {
       column_id: "my_annotations",
@@ -761,6 +1014,141 @@ describe("Keep answering", () => {
     ).rejects.toBeInstanceOf(LiveTaskUnchecked);
   });
 
+  it("doesn't take a task restricted beyond its filters for the whole view", async () => {
+    const SESSION_A = "0b6a5c1e-9a4e-4a3f-8f2a-1c2d3e4f5a6b";
+    // As the task editor saves them: one session as a top-level restriction,
+    // and a filter kept among the span attribute filters.
+    serveTasks([
+      [
+        taskRow("one-session", {
+          row_type: "sessions",
+          filters_applied: { project_id: "p1", session_id: [SESSION_A] },
+        }),
+        taskRow("attribute-filtered", {
+          row_type: "sessions",
+          filters_applied: {
+            project_id: "p1",
+            filters: [],
+            span_attributes_filters: [STATUS_ITEM],
+          },
+        }),
+      ],
+    ]);
+    expect(
+      await find({ unit: "sessions", scopeFilters: [DATE_ITEM] }),
+    ).toBeUndefined();
+
+    // Empty restrictions are no restriction.
+    serveTasks([
+      [
+        taskRow("whole-view", {
+          row_type: "sessions",
+          filters_applied: {
+            project_id: "p1",
+            session_id: [],
+            span_attributes_filters: [],
+          },
+        }),
+      ],
+    ]);
+    expect(
+      (await find({ unit: "sessions", scopeFilters: [DATE_ITEM] })).id,
+    ).toBe("whole-view");
+  });
+
+  it("still finds the live task once the task editor has saved it", async () => {
+    // The editor saves its window with every edit; a live task doesn't read it.
+    const edited = (id, extra = {}) =>
+      taskRow(id, {
+        row_type: "sessions",
+        filters_applied: {
+          project_id: "p1",
+          date_range: RANGE,
+          date_preset: "7d",
+          filters: [STATUS_ITEM],
+          ...extra,
+        },
+      });
+    serveTasks([[edited("edited")]]);
+    expect((await find({ unit: "sessions" })).id).toBe("edited");
+
+    // A real restriction saved beside the window still keeps it apart.
+    serveTasks([[edited("one-session", { session_id: ["s1"] })]]);
+    expect(await find({ unit: "sessions" })).toBeUndefined();
+  });
+
+  describe("a run read back with My annotations", () => {
+    // As the server keeps a run's filters: bound to the user who ran it.
+    const bound = (userId) => ({
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+        user_id: userId,
+      },
+    });
+    const UNBOUND = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        filter_value: true,
+      },
+    };
+
+    it("saves the live task without the stored user, for the server to bind", async () => {
+      http.post.mockResolvedValue(ok({ id: "live-6" }));
+      expect(
+        await createContinuousTask({
+          projectId: "p1",
+          items: QUESTIONS,
+          scopeFilters: [bound("u1"), DATE_ITEM],
+          unit: "sessions",
+          userId: "u1",
+        }),
+      ).toEqual({ id: "live-6" });
+      expect(postBody("/task").filters).toEqual({ filters: [UNBOUND] });
+    });
+
+    it("still finds this user's task over it", async () => {
+      serveTasks([
+        [
+          taskRow("mine", {
+            row_type: "sessions",
+            filters_applied: { project_id: "p1", filters: [bound("u1")] },
+          }),
+        ],
+      ]);
+      expect(
+        (
+          await find({
+            unit: "sessions",
+            scopeFilters: [bound("u1"), DATE_ITEM],
+            userId: "u1",
+          })
+        ).id,
+      ).toBe("mine");
+    });
+
+    it("refuses another person's annotations instead of swapping in this user's", async () => {
+      serveTasks([[]]);
+      const theirs = { scopeFilters: [bound("u2"), DATE_ITEM], userId: "u1" };
+      await expect(find({ unit: "sessions", ...theirs })).rejects.toThrow(
+        /another person's annotations/,
+      );
+      await expect(
+        createContinuousTask({
+          projectId: "p1",
+          items: QUESTIONS,
+          unit: "sessions",
+          ...theirs,
+        }),
+      ).rejects.toBeInstanceOf(LiveTaskUnchecked);
+      expect(http.post).not.toHaveBeenCalled();
+    });
+  });
+
   it("matches a saved run's My annotations to whoever started it", async () => {
     const MINE = {
       column_id: "my_annotations",
@@ -781,8 +1169,11 @@ describe("Keep answering", () => {
     expect(
       (await find({ scopeFilters: [THEIRS, DATE_ITEM], bound: true })).id,
     ).toBe("theirs");
-    // Bound again to the reader, they are u1's view, which has none.
-    expect(await find({ scopeFilters: [THEIRS, DATE_ITEM] })).toBeUndefined();
+    // Read as this user's own view, another person's annotations are refused
+    // rather than swapped for this user's (liveViewFilters).
+    await expect(
+      find({ scopeFilters: [THEIRS, DATE_ITEM] }),
+    ).rejects.toBeInstanceOf(LiveTaskUnchecked);
     // A saved run's filter that names no one can't be matched.
     await expect(
       find({ scopeFilters: [MINE, DATE_ITEM], bound: true }),
@@ -807,7 +1198,7 @@ describe("Keep answering", () => {
         scopeFilters: [STATUS_ITEM, DATE_ITEM],
         unit: "spans",
       }),
-    ).toBe("live-3");
+    ).toEqual({ id: "live-3" });
     expect(http.post).toHaveBeenCalledWith("/task", {
       name: "Instant eval (live) · Did the user get help?",
       project: "p1",
@@ -817,6 +1208,73 @@ describe("Keep answering", () => {
       row_type: "spans",
       sampling_rate: 100,
     });
+  });
+
+  it("starts a session question's live task over sessions", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-4" }));
+    expect(
+      await createContinuousTask({
+        projectId: "p1",
+        items: QUESTIONS,
+        scopeFilters: [STATUS_ITEM, DATE_ITEM],
+        unit: "sessions",
+      }),
+    ).toEqual({ id: "live-4" });
+    expect(http.post).toHaveBeenCalledWith("/task", {
+      name: "Instant eval (live) · Did the user get help?",
+      project: "p1",
+      evals: ["c1"],
+      filters: { filters: [STATUS_ITEM] },
+      run_type: "continuous",
+      row_type: "sessions",
+      sampling_rate: 100,
+      // Two starts at once are settled on the server: it hands back the
+      // matching live task rather than saving a second.
+      reuse_existing: true,
+    });
+  });
+
+  it("passes on the status of a live task the server hands back", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-7", matched_status: "paused" }));
+    expect(
+      await createContinuousTask({
+        projectId: "p1",
+        items: QUESTIONS,
+        scopeFilters: [STATUS_ITEM],
+        unit: "sessions",
+      }),
+    ).toEqual({ id: "live-7", matchedStatus: "paused" });
+  });
+
+  it("sends a session start the generated create contract keeps whole", async () => {
+    const project = "0b6a5c1e-9a4e-4a3f-8f2a-1c2d3e4f5a6b";
+    const config = "1c7b6d2f-0b5f-4b40-9a3b-2d3e4f5a6b7c";
+    http.post.mockResolvedValue(ok({ id: "live-8" }));
+    await createContinuousTask({
+      projectId: project,
+      items: [{ ...QUESTIONS[0], configId: config }],
+      scopeFilters: [],
+      unit: "sessions",
+    });
+    const parsed = TracerEvalTaskCreateBody.parse(postBody("/task"));
+    expect(parsed).toMatchObject({
+      project,
+      evals: [config],
+      run_type: "continuous",
+      row_type: "sessions",
+      reuse_existing: true,
+    });
+  });
+
+  it("still answers per trace for any other view", async () => {
+    http.post.mockResolvedValue(ok({ id: "live-5" }));
+    await createContinuousTask({
+      projectId: "p1",
+      items: QUESTIONS,
+      scopeFilters: [],
+      unit: "users",
+    });
+    expect(postBody("/task").row_type).toBe("traces");
   });
 });
 
@@ -872,7 +1330,17 @@ describe("History", () => {
       pending: 0,
       // When it last moved, for telling a live run that has stopped moving.
       lastActivityAt: "2026-10-15T10:01:00Z",
+      // A random sample says so on its card: "Random 1,000 · just now".
+      isSample: false,
+      population: null,
+      // The days it read, which the explainer asks its answers over.
+      window: null,
     });
+    expect(
+      historyRun(run("k3", { is_sample: true, population: 184230 }), {}),
+    ).toMatchObject({ isSample: true, population: 184230 });
+    const days = { from: "2026-12-05T00:00:00Z", to: "2026-12-19T00:00:00Z" };
+    expect(historyRun(run("k4", { window: days }), {}).window).toEqual(days);
     // An evaluator that is gone still reads from what the run counted.
     expect(
       historyRun(

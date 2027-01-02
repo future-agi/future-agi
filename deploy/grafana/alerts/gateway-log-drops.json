@@ -1,0 +1,141 @@
+{
+  "_comment": "Grafana alert rules for LLM gateway request-log webhook and spool drops. Apply each rule with POST /api/v1/provisioning/alert-rules (folderUID and Prometheus datasourceUid filled in at apply time). Routed by alert_group=gateway-logs to #critical (see notification_policy_route).",
+  "rules": [
+    {
+      "uid": "gateway-log-flusher-drops",
+      "title": "Gateway request-log flusher dropping records",
+      "ruleGroup": "gateway-logs",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "1m",
+      "labels": {
+        "alert_group": "gateway-logs",
+        "severity": "critical",
+        "kind": "flusher_drops"
+      },
+      "annotations": {
+        "summary": "Gateway log flusher dropped {{ $values.B.Value }} request-log records in the last 5m on {{ $labels.instance }}",
+        "description": "agentcc_log_flusher_dropped_records_total increased over the last 5 minutes. Request logs are being lost due to buffer overflow, non-retryable webhook 4xx responses, or exhausted delivery retries. Check dedicated backend-logs-webhook pod health, latency, and gateway logs."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (instance) (increase(agentcc_log_flusher_dropped_records_total[5m]))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "uid": "gateway-logspool-drops",
+      "title": "Gateway request-log spool dropping batches",
+      "ruleGroup": "gateway-logs",
+      "folderUID": "__FOLDER_UID__",
+      "condition": "C",
+      "noDataState": "OK",
+      "execErrState": "Error",
+      "for": "1m",
+      "labels": {
+        "alert_group": "gateway-logs",
+        "severity": "critical",
+        "kind": "spool_drops"
+      },
+      "annotations": {
+        "summary": "Gateway log spool dropped {{ $values.B.Value }} batches (reason={{ $labels.reason }}) in the last 5m on {{ $labels.instance }}",
+        "description": "agentcc_logspool_dropped_batches_total increased over the last 5 minutes. Spooled request-log batches are being evicted or dropped undelivered. Check backend-logs-webhook capacity, spool disk budget, and webhook auth/status errors."
+      },
+      "data": [
+        {
+          "refId": "A",
+          "datasourceUid": "__PROMETHEUS_DATASOURCE_UID__",
+          "relativeTimeRange": {
+            "from": 600,
+            "to": 0
+          },
+          "model": {
+            "refId": "A",
+            "editorMode": "code",
+            "expr": "sum by (instance, reason) (increase(agentcc_logspool_dropped_batches_total[5m]))",
+            "instant": true,
+            "range": false
+          }
+        },
+        {
+          "refId": "B",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "B",
+            "type": "reduce",
+            "expression": "A",
+            "reducer": "last"
+          }
+        },
+        {
+          "refId": "C",
+          "datasourceUid": "__expr__",
+          "model": {
+            "refId": "C",
+            "type": "threshold",
+            "expression": "B",
+            "conditions": [
+              {
+                "evaluator": {
+                  "type": "gt",
+                  "params": [0]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "rule_group_interval_seconds": 60,
+  "notification_policy_route": {
+    "_comment": "Child route added under the root of GET/PUT /api/v1/provisioning/policies. receiver is the existing #critical contact point's name, filled in at apply time.",
+    "receiver": "__CRITICAL_CONTACT_POINT__",
+    "object_matchers": [["alert_group", "=", "gateway-logs"]],
+    "group_by": ["alertname", "instance", "reason"],
+    "group_wait": "30s",
+    "group_interval": "5m",
+    "repeat_interval": "1h"
+  }
+}

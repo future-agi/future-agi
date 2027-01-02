@@ -229,6 +229,20 @@ before writing spans. Set `off` only on an operator's explicit decision: it
 turns redaction off for every project. Without authentication there is no
 project setting to enforce; the collector binary requires authentication to start.
 
+`FI_PII_PHONE_MATCHER=superset|parity` chooses how redaction finds phone
+numbers, once for the whole process. The default, `superset` (also when the
+variable is unset), masks every 7–15 digit phone shape without checking that
+the number exists anywhere. It masks more than the Python scrubber, never
+less, and is what production runs. `parity` ports python-phonenumbers' matcher
+onto `github.com/nyaruka/phonenumbers` v1.5.0, so a number that the Python
+scrubber would not mask is stored as sent; the collector logs a warning at
+start-up when it is selected. Its metadata comes from that library (last
+updated in its v1.4.4) and is older than the Python scrubber's phonenumbers
+9.0.26, its parser differs in places, and the national-prefix check is the
+collector's own port because the library's never fails; see
+[pkg/piiscrub/DIVERGENCES.md](pkg/piiscrub/DIVERGENCES.md). Any other value
+stops the collector at start-up, like an unknown `FI_PII_SCRUB` value.
+
 Settings are read from the **Postgres primary** (`auth.pg_write`), not a read
 replica. A setting becomes stale at `auth.pii_max_age` (default 30 seconds),
 measured from the start of the last successful read. Active projects refresh
@@ -239,7 +253,7 @@ restart the age clock.
 
 | Project setting at the time of the decision | What the collector does in `enforce` mode |
 | --- | --- |
-| The last known setting is on. | Redact, regardless of its age or a failed refresh. |
+| The last known setting is on. | Redact in the last known mode, regardless of its age or a failed refresh. |
 | The setting is fresh and off. | Store the content as sent. |
 | An off setting went stale during this request, without a read failure. | Store as sent if its age is less than `auth.pii_max_age` plus the 2-second read timeout. |
 | A refresh failed after a known off setting. | Store as sent and count a grace pass while the last successful read is at most `auth.cache_ttl` old (default 5 minutes). |
@@ -247,18 +261,47 @@ restart the age clock.
 | No setting has been read successfully. | If a setting is unresolved and no project can be accepted, store nothing and return HTTP 503 with `Retry-After: 5` or gRPC `Unavailable` with a 5-second `RetryInfo` delay. Otherwise report the unresolved or deleted spans as OTLP partial success and accept the rest. |
 | The project is no longer in the caller's authentication scope. | Restart authentication rather than use a setting from the old scope. |
 
+A skipped or failed settings refresh keeps end-user identity resolution intact rather than omitting end-user identities, so raw `user.id` stays as sent within the grace window and redacted values in `user.id` are replaced with tokens past the grace window.
+
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
+
+**Redaction mode.** While redaction is on, `pii_redaction_mode` in the project's
+metadata selects what happens to content:
+
+- `mask_pii`, or no value, scans content and replaces the personal data found in
+  it, as described under Scope.
+- `hide_io` replaces content with `[hidden: io]`, the text that the backend's
+  shared trace view uses. It covers the attributes that hold inputs, outputs,
+  messages, prompts, transcripts and tool payloads, span metadata and request
+  parameters, status messages, and the text of event attributes. The same names
+  nested in any other attribute, including one that holds JSON text, are hidden
+  too. JSON text that cannot be decoded and names one of them is hidden whole.
+
+`hide_io` keeps what describes a span: ids, roles, tool names, the model and
+provider, tags, token counts, cost and timings, numbers in event attributes, and
+short text under names such as `.id` or `.type`. Span and event names, end-user
+IDs, `user.metadata` and the kept attributes follow the same scan rules as
+`mask_pii`. Text that an application stores under a name of its own that
+does not say it is content stays as sent.
+
+When several projects decide one setting (projects that share a name, or the
+sources of a hidden simulation project), `hide_io` applies if any of them that
+has redaction on selects it. A known off setting that is too old is scanned, not
+hidden. So is a hidden simulation project whose source settings cannot be
+checked.
 
 **Redaction work limits.** The default 16 MiB body cap bounds the bytes to
 search, not the number of distinct strings. Separately, the collector admits
 up to 80,000 candidate findings per export attempt and 10,000 per text value, before
 deduplication. At 16 MiB that is about one candidate per 210 bytes. The
 near-limit coding-batch regression fixture needs 65,536 candidates just for
-namespace separators and phone-shaped numeric log fields, before any contact
+namespace separators and phone numbers in log fields, before any contact
 details. Denser batches can still hit the limit even without personal data.
-Only candidates submitted for validation or anonymization cost a unit. A
-candidate-free scan costs nothing. A cache hit reuses the result at no cost,
+Only candidates submitted for validation or anonymization cost a unit. With
+the default phone matcher each phone range left after other entities costs a
+unit; with `parity` a phone candidate costs one unit however many default
+regions parse it. A candidate-free scan costs nothing. A cache hit reuses the result at no cost,
 even after exhaustion. This includes a cached marker for an identical value
 that exceeded the per-value cap; each occurrence still counts as masked.
 Across all projects, an attempt caches at most 65,536 entries and 16 MiB of
@@ -450,13 +493,19 @@ previously accepted batch still fits, nor acceptance of burst-delivery loss.
 
 Quota refusals are HTTP 429 without Retry-After and gRPC RESOURCE_EXHAUSTED
 without RetryInfo. The Go SDK and Collector otlp exporter do not retry that
-gRPC status; some other SDKs do. When Redis is configured but the quota check
-gets no answer from it, or the org's plan cannot be read (from the Redis cache
-or, on a cache miss, PostgreSQL), the request is not admitted unchecked: it is
-refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
+gRPC status; some other SDKs do. Usage caps (such as the Developer 1 GB/month
+ingest cap) are enforced only while the Redis usage counters can be read. When
+Redis is configured but does not answer the quota check (cached plan, billing
+mode or allowance, the counter, or a budget pause flag), the request is
+admitted without the check, whatever the plan (fail open), and counted in
+`fi_collector_quota_checks_failed_open_total`; the collector logs at most one
+line a minute about it. A pause flag that is read and set still refuses. When
+the org's plan or allowance cannot be read from PostgreSQL on a cache miss,
+the request is refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
 `quota_unavailable`), and exporters retry it. A failed plan read is not cached,
 so the next request reads it again; an org without a subscription row is on
-the free plan. Temporary project resolution failures are
+the free plan. A free org from before Pricing V2 keeps its earlier monthly
+allowances (50 GiB of storage, 50,000 events) where the plan has lower ones. Temporary project resolution failures are
 503 + Retry-After: 1 / UNAVAILABLE and are not negatively cached. This includes
 an authentication-cache entry expired, evicted or replaced before or during
 project lookup/create, even a same-workspace replacement. The old lookup cannot merge
@@ -516,7 +565,7 @@ load at minimum Standalone resources has not been measured, so leave headroom.
 | `FI_INGEST_MAX_WAIT` (`server.ingest_max_wait`) | 2s | longest a request waits, both leases together, before 503 + Retry-After: 1 / UNAVAILABLE. A Go duration (`1500ms`, `3s`); keep it well under your exporters' export timeout |
 | `FI_INSERT_CONCURRENCY` (`server.insert_concurrency`) | 3 from a 512 MiB Go memory limit up (and with none), 2 from 384 MiB, else 1 | ClickHouse inserts of pending rows that run at once. Each takes two insert buffers out of the budget's fixed allowance |
 | `FI_INGEST_BATCH_SIZE` (`server.batch_max_rows`) | 5000 | maximum pending span rows before a batch flushes to ClickHouse (also flushed by `FI_BATCH_MAX_AGE`, default `5s`) |
-| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on). The 5s default fits the 10s default stop grace of Docker Compose and supervisord; raise it only together with the grace |
+| `FI_SHUTDOWN_DRAIN_TIMEOUT` (`server.shutdown_drain_timeout`) | 5s | how long, from the start of shutdown, the drains at shutdown wait. The listeners get the first half of it: gRPC calls not answered by then are cut (their clients retry) and the HTTP listener stops waiting on open requests (one WARN, event `shutdown_listener_deadline`), so the final drain always has at least the second half; then the rows not stored are dead-lettered (one WARN, event `shutdown_drain_deadline`, gives the rows dead-lettered or lost since shutdown began). A Go duration. Dead-letter writes and usage reports usually finish within a few seconds past it, and Error Feed notifications can add up to 10s more, so keep it at least 5s under the stop grace period after any preStop sleep (15s with Error Feed on); the 5s default fits the 10s default stop grace of Docker Compose and supervisord, so raise it only together with the grace |
 
 Per request, a body may also hold at most 65,536 spans, 10,000 ResourceSpans,
 1,048,576 attributes (array entries included), 64 KiB of resource attributes
@@ -563,7 +612,10 @@ with the same message as the gRPC status, so exporters can log why; 415 and
 Successful OTLP responses acknowledge in-memory enqueue before ClickHouse insertion.
 The byte budget bounds accounted ingestion ownership, not hard RSS, crash loss or
 exactly-once storage. Graceful shutdown closes enqueue before the final drain.
-The admin `/healthz` retains `ingest` and adds build/runtime/writer/limits and
+Unauthenticated `/healthz` requests return only minimal `{"status":...}` (preserving
+the `200`/`503` readiness status code so container and Kubernetes probes work without
+credentials). With `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`, the admin
+`/healthz` retains `ingest` and adds build/runtime/writer/limits and
 observational pending-plus-in-flight row counts (`admission`). These counts include
 synchronous sidecars; some counted rows may already be query-visible.
 `limits.admission_model` is `byte-leases-v1`; `max_pending_rows: 0` is a legacy
@@ -573,18 +625,27 @@ remains disabled because its decompression cannot be covered by the wire leases;
 HTTP gzip is supported and budgeted.
 
 The admin listener (`:9464` by default) also serves `/metrics` in the
-Prometheus text format, always with HTTP 200, even while `/healthz` answers
-503. The following process-wide series have no labels:
+Prometheus text format when authorized with `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>`,
+returning `401 Unauthorized` when `FI_COLLECTOR_ADMIN_TOKEN` is unset, blank, or
+mismatched, and `200` when authorized even while `/healthz` answers `503`. The
+following process-wide series have no labels:
 
 | Series | Type | When |
 |---|---|---|
 | `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
 | `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_quota_checks_failed_open_total` | counter | always: quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer |
 | `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
 | `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
 | `fi_collector_writer_rows_accepted_total` | counter | always: span rows acknowledged to clients and parked for the writer; rows not drained yet are in no other counter |
 | `fi_collector_writer_rows_inserted_total` | counter | always: span rows whose insert ClickHouse answered with success |
 | `fi_collector_writer_rows_dead_lettered_total` | counter | always: span rows written to the dead-letter file |
+| `fi_collector_writer_batches_inserted_total` | counter | always: span batches whose insert completed successfully |
+| `fi_collector_writer_batches_retried_total` | counter | always: span batch retry attempts |
+| `fi_collector_writer_batches_failed_total` | counter | always: span batches that ended without a confirmed insert, including dead-letter write failures |
+| `fi_collector_writer_queue_depth` | gauge | always: span rows accepted and still waiting in the server's pending batch |
+| `fi_collector_writer_last_batch_flush_duration_seconds` | gauge | always: duration of the most recent span batch flush |
+| `fi_collector_writer_ingest_lag_seconds` | gauge | always: age in seconds of the oldest pending span row while rows are queued, or the age captured when the most recent non-empty flush began; 0 when idle or empty |
 | `fi_collector_auth_enabled` | gauge | always: 1 when the collector checks API keys, 0 when auth is disabled (the refusal counters below then stay 0) |
 | `fi_collector_auth_http_refused_invalid_key_total` | counter | always: HTTP requests refused with 401 at initial authentication because the presented key pair was not accepted for collector ingestion (unknown key, wrong secret, deleted or disabled key, or disallowed key type such as `coding_agent`). Expiry refusals are counted separately |
 | `fi_collector_auth_http_refused_expired_key_total` | counter | always: HTTP requests refused with 401 because the API key has expired |
@@ -592,8 +653,9 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 | `fi_collector_auth_grpc_refused_invalid_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED, as for HTTP |
 | `fi_collector_auth_grpc_refused_expired_key_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key has expired |
 | `fi_collector_auth_grpc_refused_missing_credentials_total` | counter | always: gRPC calls refused with UNAUTHENTICATED because the API key or the secret is missing, whether the call was refused before it was accepted or by the auth interceptor |
-| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
-| `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
+| `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, 10,000 events already waiting, wait deadline passed, or shutting down) |
+| `fi_collector_usage_events_failed_total` | counter | usage events enabled: lost after a Redis write that failed: given up at shutdown, given up because Redis refused the event three times while it took others, no room among the 10,000 that wait, or a write that is not tried again |
+| `fi_collector_usage_events_kept` | gauge | usage events enabled: not taken by Redis, waiting in memory to be sent again. At most 10,000; beyond that new ones are dropped, and a collector that is killed loses them |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
 | `fi_collector_usage_queue_depth` | gauge | usage events enabled: events waiting to be written |
 
@@ -633,9 +695,13 @@ end-to-end ingestion capacity measurement.
 While usage events are enabled, the collector also checks those counters every
 60 seconds and, only when the dropped or failed totals grew, logs one warning
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
-`dropped_delta`, `failed_delta` and `interval_seconds`.
+`dropped_delta`, `failed_delta` and `interval_seconds`. On shutdown the
+collector takes one final reading after the usage worker drains, so a loss
+during the drain is logged too.
 
-`/healthz` reports the two writer counters under `stats` too, as
+`/healthz` reports the two writer loss counters from the table above
+(`fi_collector_writer_dead_letter_write_failures_total` and
+`fi_collector_writer_rows_lost_total`) under `stats` too, as
 `DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
 either is non-zero, the `/healthz` body also carries `"degraded": true` and
 `degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
@@ -643,11 +709,12 @@ without loss both keys are absent. The counters are totals since the process
 started, so the body stays degraded until the collector restarts.
 
 Lost rows never change the `/healthz` status code, which stays 200 unless more
-than half of over 100 span batches failed. A 503 for lost rows would take the
-pod out of service while ClickHouse is down, the time rows are most likely to
-be lost, and the remaining pods would refuse more data, not less. Alert on the
-counters instead, with one rule per counter (the expressions are separate
-rules, not one query):
+than half of over 100 span batches failed. `stats.BatchesFailed` includes batches
+whose dead-letter writes failed, while readiness excludes those batches through
+the writer health snapshot. A 503 for lost rows would take the pod out of service
+while ClickHouse is down, the time rows are most likely to be lost, and the
+remaining pods would refuse more data, not less. Alert on the counters instead,
+with one rule per counter (the expressions are separate rules, not one query):
 
 ```yaml
 - alert: FiCollectorRowsLost
@@ -696,19 +763,22 @@ threshold above your current baseline (the value below is an example only):
       + sum(increase(fi_collector_auth_grpc_refused_invalid_key_total[1h])) > 100
 ```
 
-When initial authentication rejects an invalid or expired key, it logs a warning
-for each refused request: `http auth failed` or `grpc auth failed`, with
-`transport`, `reason` (`invalid_key` or `expired_key`), `key_fp` and
-`has_project_header`. For missing credentials, the middleware and interceptor
-use `reason=missing_credentials` and include `key_fp` only if a key was
-presented. Only these missing-credentials warnings are sampled, at most once a
-second per transport; `suppressed` counts the lines held back since the last
-one. The gRPC tap logs missing credentials as a sampled
-`OTLP request refused` with `reason=no_credentials` and the same correlation
-fields. None of these logs include the User-Agent, raw API key, secret or
-project header value. `has_project_header` indicates whether `X-Project-Name`
-or `FI-Project-Name` was sent; project resource attributes are not read before
-authentication.
+When initial authentication refuses a request, the middleware and interceptor
+log a warning: `http auth failed` or `grpc auth failed`, with `transport`,
+`reason` (`invalid_key`, `expired_key`, or `missing_credentials`), `key_fp`
+(included for `missing_credentials` only if a key was presented), and
+`has_project_header`. Invalid-key, expired-key, and missing-credentials
+warnings are each sampled at most once a second per transport and reason;
+`suppressed` counts the lines held back for that transport and reason since the
+last line. Because sampling is per `(transport, reason)` rather than per key, a
+noisy key can hide other keys' `key_fp` lines during the same window; the
+`fi_collector_auth_*_refused_*_total` counters still count every refusal, so
+the absence of a `key_fp` line does not mean that key was not refused. The gRPC
+tap logs missing credentials as a sampled `OTLP request refused` with
+`reason=no_credentials` and the same correlation fields. None of these logs
+include the User-Agent, raw API key, secret or project header value.
+`has_project_header` indicates whether `X-Project-Name` or `FI-Project-Name`
+was sent; project resource attributes are not read before authentication.
 
 `key_fp` is the first 12 hex characters of the SHA-256 of the presented API
 key. It does not depend on the secret and can be logged when no secret was
@@ -725,20 +795,93 @@ FROM accounts_orgapikey
 WHERE left(encode(sha256(convert_to(api_key, 'UTF8')), 'hex'), 12) = '<key_fp>';
 ```
 
+### Spans of a deleted trace
+
+Spans still in flight when their trace is deleted are not stored, so a late
+span or an exporter's retry does not bring the trace back. This holds for spans
+that started before the deletion, ended less than ten minutes before it or later,
+and arrive within ten minutes of it. A span without an end time counts as still
+in flight. The collector counts these spans in the log line
+`late spans of deleted traces not stored` (at most one a minute, with the total
+since the process started); their request is still answered with success.
+
+A trace id can be used again after a deletion. From the first batch with a span
+that started after the deletion on, everything of the trace is stored, also spans
+that started before it. Spans that started before the deletion and arrived in an
+earlier batch are not. An import repeated on purpose is stored as well: at once
+when its spans ended more than ten minutes before the deletion, otherwise when it
+is sent more than ten minutes after it. Spans are also stored when the check
+cannot read ClickHouse within two seconds.
+
 ### Replaying the dead-letter file
 
 Span rows ClickHouse did not take are appended to the dead-letter file
-(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
-replay command; replay with `clickhouse-client`, setting both input settings
-explicitly rather than relying on the server's or the user profile's
-defaults:
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row; curated rows go to the
+`curated_` file beside it, each line naming its table in `_dead_letter_table`.
+Replay both with `fi-dead-letter-replay`, shipped in the collector image:
+
+```bash
+# 1. Snapshot the live file. The collector starts a new file on its next
+#    dead-letter write; the tool waits --settle (10s) for an in-flight one.
+fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl --rotate
+# 2. Preview (the default writes nothing), then apply on the snapshot.
+fi-dead-letter-replay --file /var/lib/fi-collector/dead_letter.jsonl.replay-<UTC time> --apply
+```
+
+It reads `FI_CH_URL`, `FI_CH_DATABASE`, `FI_CH_USERNAME` and `FI_CH_PASSWORD`
+like the collector, and:
+
+- reads only a `.replay-<UTC time>` snapshot, never the live file;
+- before inserting, looks each span up by project, trace id and span id, in
+  any version (no `FINAL`, tombstones included), and inserts only the absent
+  ones: the rollup views on `spans` would count a re-inserted row twice.
+  Span inserts are sent once, never retried: a failed batch goes to the
+  remainder, whose replay checks again;
+- stamps each span it inserts with a new `_version`, the time of the replay.
+  Continuous evaluation tasks and live sampling policies find new spans by
+  that clock and have passed the time of the failed insert, so the replayed
+  spans are evaluated like newly arrived ones. Curated rows keep theirs;
+- keeps in the remainder (`trace_deleted`) the spans and `traces` rows of a
+  trace whose stored spans are all tombstoned (no live span identity remains),
+  so a trace a user deleted is not brought back while a trace with a moved
+  span or one sent again stays live;
+- refuses rows older than `--max-age` (120 days by default), which retention
+  may have deleted on purpose, unless `--include-older-than-retention` is
+  passed. Retention is set per organization (14 days and up): pass a lower
+  `--max-age` when the rows' organizations keep spans for less;
+- writes every line it did not insert (too old, malformed, refused) unchanged
+  to `SNAPSHOT.remainder`, keeps its progress in `SNAPSHOT.replayed` so a
+  rerun resumes, and renames a fully read snapshot `SNAPSHOT.done`. A
+  snapshot that grew during the run (a collector older than this command
+  still appends to the renamed file) or ends in a partial line is kept;
+- never reports usage (the rows were billed when the collector drained
+  them) and logs counts and line numbers only, never row content;
+- batches (`--batch-rows` 1000, `--batch-bytes` 4 MiB), paces itself
+  (`--rate` 1000 rows/s) and sets `GOMEMLIMIT=64MiB`.
+
+Run it in a one-off pod that mounts the volume of a stopped collector pod, or
+with `kubectl exec` in a collector pod that is not under load: it shares the
+pod's memory limit. On replicated ClickHouse, point `FI_CH_URL` at one
+replica, not a load balancer, so the existence check sees the run's own
+inserts.
+
+By hand, use `clickhouse-client`, passing all three settings explicitly
+rather than relying on the server's or the user profile's defaults, and
+reconcile the file against the table first (see below). Spans inserted this
+way keep their old `_version`, so continuous evaluation tasks do not pick them
+up; use the tool when they should be evaluated:
 
 ```bash
 clickhouse-client --database "$FI_CH_DATABASE" \
   --input_format_skip_unknown_fields=1 \
   --input_format_null_as_default=1 \
+  --type_json_skip_duplicated_paths=1 \
   -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
 ```
+
+`type_json_skip_duplicated_paths=1` stores the first value of a path that a row
+repeats in a JSON column (`resource_attrs`); without it, ClickHouse refuses the
+whole insert.
 
 A row that could not be JSON-encoded (a NaN or infinite number, an
 unsupported value) is written with those values as null and an extra

@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
 import { escapeHtml } from "src/sections/dashboards/widgetUtils";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 import { generateAllColors } from "src/sections/projects/ChartsView/common";
 import { palette } from "src/theme/palette";
 import CompareDatasetSummaryIcon from "../CompareDatasetSummaryIcon";
@@ -20,7 +21,10 @@ const getDefaultOptions = (isDark, axis) => ({
     foreColor: axis.foreColor,
   },
   theme: { mode: isDark ? "dark" : "light" },
-  tooltip: { theme: isDark ? "dark" : "light" },
+  tooltip: {
+    theme: isDark ? "dark" : "light",
+    y: { title: escapedTooltip.y.title },
+  },
   colors: generateAllColors(palette, ["blue"]),
   dataLabels: {
     enabled: false,
@@ -39,7 +43,7 @@ const getDefaultOptions = (isDark, axis) => ({
       const color = opts.w.globals.colors[opts.seriesIndex];
       const value = opts.w.globals.seriesPercent[opts.seriesIndex];
       const percentage = value?.[0]?.toFixed(0);
-      return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
+      return `<span style="font-size: 14px;display:flex;gap:8px;align-items: center;"><span style="width: 16px; height: 16px; background-color: ${escapeHtml(color)}"></span> <span>${escapeHtml(seriesName)}</span><span>${escapeHtml(percentage)}%</span></span>`;
     },
   },
 });
@@ -178,6 +182,15 @@ const DonutChart = ({
           labels: (graphLabels || []).map(cleanChoiceLabel),
           ...(plotOptions && { plotOptions }),
           ...options,
+          tooltip: {
+            ...defaultOptions.tooltip,
+            ...options?.tooltip,
+            y: {
+              ...defaultOptions.tooltip?.y,
+              ...options?.tooltip?.y,
+              title: escapedTooltip.y.title,
+            },
+          },
         }}
         series={seriesData?.value || []}
         type="donut"

@@ -5,8 +5,11 @@ Tests for trace error analysis endpoints.
 """
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
+from django.db import connections
 from django.utils import timezone
 from rest_framework import status
 
@@ -31,6 +34,7 @@ from tracer.models.trace_error_analysis_task import (
     TraceErrorAnalysisTask,
     TraceErrorTaskStatus,
 )
+from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -525,3 +529,110 @@ class TestTraceErrorTaskAPI:
             status.HTTP_400_BAD_REQUEST,
             status.HTTP_404_NOT_FOUND,
         ]
+
+
+def _lose_first_lookup(monkeypatch):
+    """Make the pre-read miss once, as when another request inserts right after."""
+    real = TraceErrorAnalysisDB._task_row_for_project
+    calls = []
+
+    def lookup(project):
+        calls.append(project.id)
+        return None if len(calls) == 1 else real(project)
+
+    monkeypatch.setattr(
+        TraceErrorAnalysisDB, "_task_row_for_project", staticmethod(lookup)
+    )
+    return calls
+
+
+@pytest.mark.integration
+class TestTraceErrorTaskCreateRace:
+    """A lost insert race returns the row the winner made, never None."""
+
+    def test_lost_race_returns_existing_task(self, monkeypatch, project):
+        existing = TraceErrorAnalysisTask.objects.create(
+            project=project,
+            sampling_rate=0.3,
+            status=TraceErrorTaskStatus.PAUSED,
+        )
+        calls = _lose_first_lookup(monkeypatch)
+
+        task, created = TraceErrorAnalysisDB().get_or_create_task_for_project(project)
+
+        assert len(calls) == 2
+        assert task is not None and task.id == existing.id
+        assert created is False
+        assert task.sampling_rate == 0.3
+        assert TraceErrorAnalysisTask.all_objects.filter(project=project).count() == 1
+
+    def test_lost_race_to_soft_deleted_row_restores_it(self, monkeypatch, project):
+        existing = TraceErrorAnalysisTask.objects.create(
+            project=project,
+            sampling_rate=0.3,
+            status=TraceErrorTaskStatus.PAUSED,
+        )
+        existing.delete()
+        _lose_first_lookup(monkeypatch)
+
+        task, created = TraceErrorAnalysisDB().get_or_create_task_for_project(project)
+
+        assert task is not None and task.id == existing.id
+        assert created is True
+        task.refresh_from_db()
+        assert task.deleted is False
+        assert task.sampling_rate == 0.01
+        assert task.status == TraceErrorTaskStatus.WAITING
+
+    @pytest.mark.api
+    def test_get_and_post_return_200_when_lookup_loses_race(
+        self, monkeypatch, auth_client, project
+    ):
+        TraceErrorAnalysisTask.objects.create(
+            project=project,
+            sampling_rate=0.3,
+            status=TraceErrorTaskStatus.WAITING,
+        )
+        _lose_first_lookup(monkeypatch)
+        response = auth_client.get(f"/tracer/trace-error-task/{project.id}/")
+        assert response.status_code == status.HTTP_200_OK
+        result = get_result(response)
+        assert result["sampling_rate"] == 0.3
+        assert result["created"] is False
+
+        _lose_first_lookup(monkeypatch)
+        response = auth_client.post(
+            f"/tracer/trace-error-task/{project.id}/",
+            {"sampling_rate": 0.5},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved = TraceErrorAnalysisTask.all_objects.get(project=project)
+        assert saved.sampling_rate == 0.5
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_get_or_create_makes_one_task(project):
+    """Concurrent first calls for a project all get the same single row."""
+    workers = 8
+    barrier = Barrier(workers)
+
+    def call():
+        try:
+            barrier.wait(timeout=10)
+            task, _created = TraceErrorAnalysisDB().get_or_create_task_for_project(
+                project
+            )
+            return task.id if task is not None else None
+        finally:
+            connections["default"].close()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        ids = [
+            f.result(timeout=30) for f in [pool.submit(call) for _ in range(workers)]
+        ]
+
+    assert None not in ids
+    assert len(set(ids)) == 1
+    assert TraceErrorAnalysisTask.all_objects.filter(project=project).count() == 1

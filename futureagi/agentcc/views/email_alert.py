@@ -1,9 +1,11 @@
 import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.email_alert import (
@@ -11,7 +13,10 @@ from agentcc.serializers.email_alert import (
     AgentccEmailAlertTestSerializer,
     AgentccEmailAlertWriteSerializer,
 )
-from agentcc.services.email_sender import send_alert_email
+from agentcc.services.email_sender import (
+    alert_email_worker_available,
+    send_test_email,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
@@ -29,10 +34,27 @@ class AgentccEmailAlertViewSet(
     queryset = AgentccEmailAlert.no_workspace_objects.all()
     _gm = GeneralMethods()
 
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if getattr(getattr(self, "request", None), "method", "") not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
-            serializer = AgentccEmailAlertSerializer(queryset, many=True)
+            # Asked only when an alert could email: with no worker on the
+            # queue, events are queued but never sent, and the page warns.
+            worker_available = (
+                alert_email_worker_available()
+                if queryset.filter(is_active=True).exists()
+                else None
+            )
+            serializer = AgentccEmailAlertSerializer(
+                queryset,
+                many=True,
+                context={"delivery_worker_available": worker_available},
+            )
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("email_alert_list_error", error=str(e))
@@ -66,7 +88,9 @@ class AgentccEmailAlertViewSet(
         )
 
         try:
-            serializer = AgentccEmailAlertWriteSerializer(data=request.data)
+            serializer = AgentccEmailAlertWriteSerializer(
+                data=request.data, context={"organization": org}
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
             alert = serializer.save(organization=org)
@@ -85,6 +109,8 @@ class AgentccEmailAlertViewSet(
                 return self._gm.bad_request(serializer.errors)
             alert = serializer.save()
             return self._gm.success_response(AgentccEmailAlertSerializer(alert).data)
+        except ValidationError as e:  # the alert changed since it was read
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("email_alert_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -114,13 +140,17 @@ class AgentccEmailAlertViewSet(
                 return self._gm.bad_request(serializer.errors)
 
             recipient_override = serializer.validated_data.get("recipient_override")
-            result = send_alert_email(
-                alert=instance,
-                event_type="test.email",
-                context={"message": "This is a test email from Agentcc Gateway."},
-                recipient_override=recipient_override,
-            )
+            result = send_test_email(instance, recipient_override)
 
+            if result.get("unconfirmed"):
+                who = "mail server" if instance.provider == "smtp" else "email provider"
+                return self._gm.success_response(
+                    {
+                        "message": f"The {who} took the test email and has not confirmed "
+                        "it yet. Check the inbox.",
+                        "unconfirmed": True,
+                    }
+                )
             if result.get("success"):
                 return self._gm.success_response(
                     {"message": "Test email sent successfully."}

@@ -41,7 +41,7 @@ export default function WorldActorAction({
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={12}
+              width={11}
             />
           </ButtonBase>
         )}

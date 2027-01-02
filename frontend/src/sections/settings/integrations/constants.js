@@ -196,9 +196,36 @@ export const PLATFORMS = [
   },
 ];
 
-// Destinations withheld from the Add Integration flow. All native observability,
-// archival, queue, and alerting integrations above are active and configurable.
-export const UNLISTED_DESTINATIONS = [];
+// Destinations withheld from the Add Integration flow, because the server can't
+// deliver to them yet. PagerDuty: no export or alert path sends to a PagerDuty
+// connection (the request-log export skips the platform). Azure Blob: the server
+// does not install azure-storage-blob, so connecting one always fails. Add an ID
+// back to the flow once the backend supports it.
+export const UNLISTED_DESTINATIONS = ["pagerduty", "cloud_storage/azure_blob"];
+
+export const LANGFUSE_IMPORT_CAPABILITY = "langfuse_import";
+
+export const LANGFUSE_UNSUPPORTED_NOTICE =
+  "Langfuse trace import is not enabled on this deployment. Send traces directly with the OpenTelemetry / Future AGI SDK exporter instead.";
+
+export const isLangfuseImportSupported = (runtimeCapability) => {
+  if (typeof runtimeCapability === "boolean") {
+    return runtimeCapability;
+  }
+  const feature =
+    runtimeCapability?.features?.[LANGFUSE_IMPORT_CAPABILITY] ??
+    runtimeCapability?.[LANGFUSE_IMPORT_CAPABILITY];
+  if (typeof feature?.allowed === "boolean") {
+    return feature.allowed;
+  }
+  if (typeof runtimeCapability?.allowed === "boolean") {
+    return runtimeCapability.allowed;
+  }
+  if (typeof runtimeCapability?.supported === "boolean") {
+    return runtimeCapability.supported;
+  }
+  return false;
+};
 
 export const isDestinationListed = (platform, subPlatform) =>
   !UNLISTED_DESTINATIONS.includes(platform) &&

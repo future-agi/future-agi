@@ -29,6 +29,7 @@ import DraggableColResizer from "src/components/draggable-col-resizer";
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -47,8 +48,9 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 
 import {
   InlineAudio,
@@ -79,6 +81,7 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
 import {
@@ -88,6 +91,7 @@ import {
 } from "../utils/rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import {
   getAttributeLookupMessage,
   getQueryReadMessage,
@@ -108,7 +112,7 @@ import {
 import ContentSkeleton from "src/components/content-skeleton";
 
 const MappingOption = styled("li")(({ theme }) => ({
-  fontSize: "12px",
+  fontSize: "11px",
   fontFamily: "monospace",
   whiteSpace: "nowrap",
   overflow: "hidden",
@@ -299,12 +303,15 @@ const normalizeRowType = (value) => {
 export const buildTracingPreviewListParams = ({
   selectedProjectId,
   effectiveFilters,
+  rowType,
 }) => ({
   project_id: selectedProjectId,
   page_number: 0,
   page_size: 50,
   filters: JSON.stringify(effectiveFilters || []),
   cursor_mode: true,
+  // Span attributes come from the span detail, not the list row.
+  ...(rowType === "Span" ? { attribute_keys: "[]" } : {}),
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -349,6 +356,7 @@ const MappingRow = React.memo(function MappingRow({
   onSelect,
   onType,
   onOpen,
+  onClose,
 }) {
   const [inputValue, setInputValue] = useState(value || "");
   const commitTimer = useRef(null);
@@ -371,6 +379,7 @@ const MappingRow = React.memo(function MappingRow({
       options={options}
       value={value || null}
       onOpen={() => onOpen(variable, value)}
+      onClose={() => onClose?.(variable)}
       onChange={(_, val) => {
         const next = val || "";
         clearTimeout(commitTimer.current);
@@ -413,7 +422,7 @@ const MappingRow = React.memo(function MappingRow({
             errorMessage ? <span role="alert">{errorMessage}</span> : undefined
           }
           placeholder={
-            isFetchingColumns
+            disabled
               ? "Loading columns..."
               : allowCustomFieldPath
                 ? "Search or type a path (e.g. attributes.input.value)"
@@ -423,7 +432,7 @@ const MappingRow = React.memo(function MappingRow({
             ...params.InputProps,
             sx: {
               ...params.InputProps.sx,
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "monospace",
               height: 28,
               py: 0,
@@ -459,20 +468,20 @@ const MappingRow = React.memo(function MappingRow({
       >
         <Iconify
           icon="solar:code-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
         <Typography
           variant="caption"
           fontWeight={600}
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {variable}{optional ? " (optional)" : ""}
         </Typography>
       </Box>
       <Iconify
         icon="solar:arrow-right-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {disabled ? (
@@ -507,6 +516,7 @@ MappingRow.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onType: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
+  onClose: PropTypes.func,
 };
 
 const TracingTestMode = React.forwardRef(
@@ -536,6 +546,14 @@ const TracingTestMode = React.forwardRef(
       // Optional: seed the variable→field mapping (used when editing an
       // already-configured eval so the user's previous mapping is preserved).
       initialMapping = null,
+      // Optional: preselect a project and row type that the user can still
+      // change (unlike initialProjectId / initialRowType, which lock them).
+      // Eval Detail seeds these from the viewed version's saved test inputs.
+      seedProjectId = null,
+      seedRowType = null,
+      // Called with { mapping, projectId, rowType } whenever they change, so
+      // Save Version can keep them with the version.
+      onTestMappingChange,
       errorLocalizerEnabled = false,
       isComposite = false,
       compositeAdhocConfig = null,
@@ -554,7 +572,14 @@ const TracingTestMode = React.forwardRef(
       // one's resolver is audited.
       allowCustomFieldPath = false,
       taskMapping = false,
+      autoMapVariables = true,
       useWorkingCopy = false,
+      unsavedDefinition = null,
+      // The eval's type (agent / llm / code) and the evaluator the template
+      // runs (config.eval_type_id). An agent or custom-code eval reads a Span
+      // row's span_context whole, not only the mapped values.
+      evalType = null,
+      evalTypeId = null,
     },
     ref,
   ) => {
@@ -566,13 +591,14 @@ const TracingTestMode = React.forwardRef(
     const [projects, setProjects] = useState([]);
     const [loadingProjects, setLoadingProjects] = useState(false);
     const [selectedProjectId, setSelectedProjectId] = useState(
-      initialProjectId || "",
+      initialProjectId || seedProjectId || "",
     );
 
     // Row type
-    const [rowType, setRowType] = useState(
-      initialRowType ? normalizeRowType(initialRowType) : "Span",
-    );
+    const [rowType, setRowType] = useState(() => {
+      if (initialRowType) return normalizeRowType(initialRowType);
+      return seedRowType ? normalizeRowType(seedRowType) : "Span";
+    });
 
     const internalFilterForm = useForm({ defaultValues: { filters: [] } });
     const internalFormFilters = useWatch({
@@ -724,6 +750,7 @@ const TracingTestMode = React.forwardRef(
       [taskMapping, isComposite, variables, draftMapping],
     );
     const [mappingSearch, setMappingSearch] = useState("");
+    const [activeMappingVariable, setActiveMappingVariable] = useState(null);
     const {
       data: exactAttributeFields,
       queryReadState: exactAttributeReadState,
@@ -742,7 +769,18 @@ const TracingTestMode = React.forwardRef(
       enabled: allowCustomFieldPath,
     });
 
+    const onTestMappingChangeRef = useRef(onTestMappingChange);
+    onTestMappingChangeRef.current = onTestMappingChange;
+    useEffect(() => {
+      onTestMappingChangeRef.current?.({
+        mapping,
+        projectId: selectedProjectId || null,
+        rowType,
+      });
+    }, [mapping, selectedProjectId, rowType]);
+
     const handleMappingSelect = useCallback((variable, path) => {
+      setActiveMappingVariable((prev) => (prev === variable ? null : prev));
       setMapping((prev) => ({ ...prev, [variable]: path }));
       onMappingEdit?.(variable, path);
     }, [onMappingEdit]);
@@ -942,7 +980,11 @@ const TracingTestMode = React.forwardRef(
           ) =>
             requestListWithLegacyCursorFallback({
               request: (nextParams) =>
-                readQuery(endpoint, { params: nextParams, signal }),
+                requestListWithLegacyAttributeKeysFallback({
+                  request: (legacyParams) =>
+                    readQuery(endpoint, { params: legacyParams, signal }),
+                  params: nextParams,
+                }),
               params,
               pageParam: voice ? "page" : "page_number",
               firstPage: voice ? 1 : 0,
@@ -1039,6 +1081,7 @@ const TracingTestMode = React.forwardRef(
           const params = buildTracingPreviewListParams({
             selectedProjectId,
             effectiveFilters,
+            rowType,
           });
           const initialParams = startingCursor
             ? listContinuationParams(params, startingCursor)
@@ -1223,7 +1266,7 @@ const TracingTestMode = React.forwardRef(
           endpoints.project.getTrace(sessionFirstTraceId),
           { params: { project_id: selectedProjectId } },
         );
-        const r = resp.data?.result || {};
+        const r = requireAllSpans(resp.data?.result) || {};
         return {
           trace: r.trace,
           spans: sortSpansForMapping(
@@ -1318,7 +1361,7 @@ const TracingTestMode = React.forwardRef(
                 signal: controller.signal,
               },
             );
-            const traceResult = data?.result;
+            const traceResult = requireAllSpans(data?.result);
 
             const spans = traceResult?.observation_spans;
             const traceInfo = traceResult?.trace || {};
@@ -1593,17 +1636,23 @@ const TracingTestMode = React.forwardRef(
 
     const handleMappingType = useCallback(
       (variable, val) => {
+        setActiveMappingVariable(variable);
         handleMappingInputChange(null, val);
-        handleMappingSelect(variable, val);
+        setMapping((prev) => ({ ...prev, [variable]: val }));
+        onMappingEdit?.(variable, val);
       },
-      [handleMappingInputChange, handleMappingSelect],
+      [handleMappingInputChange, onMappingEdit],
     );
     const handleMappingOpen = useCallback(
       (variable, val) => {
+        setActiveMappingVariable(variable);
         if (allowCustomFieldPath) setMappingSearch(val || variable);
       },
       [allowCustomFieldPath],
     );
+    const handleMappingClose = useCallback((variable) => {
+      setActiveMappingVariable((prev) => (prev === variable ? null : prev));
+    }, []);
 
     // Notify parent of available fields for autocomplete
     useEffect(() => {
@@ -1628,7 +1677,7 @@ const TracingTestMode = React.forwardRef(
           // Do not override an optional input merely because a sample
           // field happens to have the same name.
           if (requiredVariables && !requiredVariables.includes(v)) return;
-          if (requiredVariables && next[v] === "") return;
+          if (next[v] === "") return;
           // Normalize legacy `span_attributes.X` values to the soft-flattened
           // form when X now exists in the dropdown — otherwise the Select
           // renders blank because the stored value has no matching MenuItem.
@@ -1644,7 +1693,7 @@ const TracingTestMode = React.forwardRef(
               return;
             }
           }
-          if (next[v]) return;
+          if (next[v] || !autoMapVariables) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&
@@ -1657,7 +1706,7 @@ const TracingTestMode = React.forwardRef(
         });
         return changed ? next : prev;
       });
-    }, [variables, fieldNames, requiredVariables]);
+    }, [variables, fieldNames, requiredVariables, autoMapVariables]);
 
     // Keep data availability separate from mapping completeness. In particular,
     // entering an exact attribute cannot recover a failed sample-row request.
@@ -1802,11 +1851,16 @@ const TracingTestMode = React.forwardRef(
         for (const variable of variables) {
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
         }
+
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
           rowFields,
         );
+        // Configured field paths for non-session rows; session values are
+        // resolved by the server from `session_id`, so no paths are sent.
+        const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
+        const hasPaths = Object.keys(paths).length > 0;
 
         const autoCtx = buildAutoCtx({ rowType, currentRow, spanDetail });
         const compositeCtx = buildCompositeCtx({
@@ -1818,6 +1872,9 @@ const TracingTestMode = React.forwardRef(
         const compositeConfig = buildCompositeRuntimeConfig({
           codeParams,
         });
+        // The server pops `mapping_paths` out of the config before the
+        // children run.
+        if (hasPaths) compositeConfig.mapping_paths = paths;
 
         const { data } = isComposite
           ? compositeAdhocConfig
@@ -1852,9 +1909,11 @@ const TracingTestMode = React.forwardRef(
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
                 mapping: evalMapping,
+                ...(hasPaths ? { mapping_paths: paths } : {}),
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
+                ...unsavedDefinitionConfig(unsavedDefinition),
               },
               ...autoCtx,
             });
@@ -1912,6 +1971,9 @@ const TracingTestMode = React.forwardRef(
       runConfig,
       model,
       useWorkingCopy,
+      unsavedDefinition,
+      evalType,
+      evalTypeId,
     ]);
 
     useImperativeHandle(
@@ -1925,13 +1987,13 @@ const TracingTestMode = React.forwardRef(
       [handleRunTest],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Project selector — hidden when pre-selected (e.g. task flow) */}
@@ -1961,7 +2023,7 @@ const TracingTestMode = React.forwardRef(
                   placeholder="Search projects..."
                   InputProps={{
                     ...params.InputProps,
-                    sx: { ...params.InputProps.sx, fontSize: "12px" },
+                    sx: { ...params.InputProps.sx, fontSize: "11px" },
                     endAdornment: loadingProjects ? (
                       <InputAdornment position="end">
                         <CircularProgress size={14} />
@@ -1979,7 +2041,7 @@ const TracingTestMode = React.forwardRef(
                     component="li"
                     key={key}
                     {...rest}
-                    sx={{ ...rest.sx, fontSize: "12px" }}
+                    sx={{ ...rest.sx, fontSize: "11px" }}
                   >
                     {option.name || option.id}
                   </Box>
@@ -2012,7 +2074,7 @@ const TracingTestMode = React.forwardRef(
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+              sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
             >
               Run evaluations on
             </Typography>
@@ -2032,7 +2094,7 @@ const TracingTestMode = React.forwardRef(
                     <Box
                       sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
                     >
-                      <Iconify icon={t.icon} width={14} />
+                      <Iconify icon={t.icon} width={13} />
                       {t.label}
                     </Box>
                   }
@@ -2047,7 +2109,7 @@ const TracingTestMode = React.forwardRef(
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+              sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
             >
               Narrow down which{" "}
               {rowType === "Trace"
@@ -2069,7 +2131,7 @@ const TracingTestMode = React.forwardRef(
                 <DateRangePill
                   dateFilter={previewDateFilter}
                   setDateFilter={setPreviewDateFilter}
-                  sx={{ height: 30, fontSize: 12 }}
+                  sx={{ height: 30, fontSize: 11 }}
                 />
               }
             />
@@ -2132,7 +2194,7 @@ const TracingTestMode = React.forwardRef(
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 Row {Math.min(currentRowIndex + 1, rows?.length ?? 0)} of{" "}
                 {rows?.length ?? 0}
@@ -2140,7 +2202,7 @@ const TracingTestMode = React.forwardRef(
                   <Typography
                     component="span"
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       ml: 0.5,
                     }}
@@ -2162,7 +2224,7 @@ const TracingTestMode = React.forwardRef(
                     onClearResult?.();
                   }}
                 >
-                  <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-left-linear" width={14} />
                 </IconButton>
                 <IconButton
                   size="small"
@@ -2177,7 +2239,7 @@ const TracingTestMode = React.forwardRef(
                     onClearResult?.();
                   }}
                 >
-                  <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-right-linear" width={14} />
                 </IconButton>
               </Box>
             </Box>
@@ -2225,12 +2287,12 @@ const TracingTestMode = React.forwardRef(
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
                   ),
-                  sx: { fontSize: "12px", height: 28 },
+                  sx: { fontSize: "11px", height: 28 },
                 }}
               />
             </Box>
@@ -2386,7 +2448,7 @@ const TracingTestMode = React.forwardRef(
                                   whiteSpace: "pre-wrap",
                                   wordBreak: "break-all",
                                   fontFamily: "monospace",
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   maxWidth: 520,
                                 }}
                               >
@@ -2401,7 +2463,7 @@ const TracingTestMode = React.forwardRef(
                               variant="caption"
                               color="primary.main"
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 wordBreak: "break-all",
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
@@ -2515,7 +2577,7 @@ const TracingTestMode = React.forwardRef(
             >
               <Iconify
                 icon="solar:table-linear"
-                width={28}
+                width={25}
                 sx={{ color: "text.disabled" }}
               />
               <Typography
@@ -2562,10 +2624,10 @@ const TracingTestMode = React.forwardRef(
               !!selectedProjectId &&
               (loading || isPendingNewFetch || loadingDetail);
             // The exact lookup refetches per keystroke; disabling the control
-            // would close its popup, so it only drives the spinner.
-            const isFetchingColumns =
-              isLoadingRowColumns ||
-              (!!selectedProjectId && isFetchingExactAttributes);
+            // would close its popup, so it only drives the spinner on the
+            // actively edited row.
+            const isFetchingExactForProject =
+              !!selectedProjectId && isFetchingExactAttributes;
             const mappingDisabledTooltip = isLoadingRowColumns
               ? "Columns are being fetched"
               : "";
@@ -2573,7 +2635,28 @@ const TracingTestMode = React.forwardRef(
               exactAttributeReadState,
             );
             return (
-              <Box>
+              <Box
+                data-testid={
+                  taskMapping ? "task-variable-mapping-section" : undefined
+                }
+                sx={
+                  taskMapping
+                    ? {
+                        position: "sticky",
+                        bottom: 0,
+                        zIndex: 2,
+                        bgcolor: "background.paper",
+                        borderTop: "1px solid",
+                        borderColor: "divider",
+                        pt: 1.5,
+                        pb: 1,
+                        mt: 1,
+                        maxHeight: 260,
+                        overflowY: "auto",
+                      }
+                    : undefined
+                }
+              >
                 <Typography
                   variant="caption"
                   fontWeight={600}
@@ -2639,11 +2722,16 @@ const TracingTestMode = React.forwardRef(
                       }
                       allowCustomFieldPath={allowCustomFieldPath}
                       disabled={isLoadingRowColumns}
-                      isFetchingColumns={isFetchingColumns}
+                      isFetchingColumns={
+                        isLoadingRowColumns ||
+                        (isFetchingExactForProject &&
+                          activeMappingVariable === variable)
+                      }
                       disabledTooltip={mappingDisabledTooltip}
                       onSelect={handleMappingSelect}
                       onType={handleMappingType}
                       onOpen={handleMappingOpen}
+                      onClose={handleMappingClose}
                     />
                   ))}
                 </Box>
@@ -2718,12 +2806,19 @@ TracingTestMode.propTypes = {
   initialProjectId: PropTypes.string,
   initialRowType: PropTypes.string,
   initialMapping: PropTypes.object,
+  seedProjectId: PropTypes.string,
+  seedRowType: PropTypes.string,
+  onTestMappingChange: PropTypes.func,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   localFilters: PropTypes.array,
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
+  autoMapVariables: PropTypes.bool,
   useWorkingCopy: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
+  evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
 };
 
 export default TracingTestMode;

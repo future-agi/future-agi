@@ -1,18 +1,10 @@
 # Harness rebuild — phase seam contracts
 
-The input/output formats at every phase boundary, frozen before the Phase 2/3/4
-handoffs so the pieces fit without negotiation. Phase 2 (builder, Khushal),
-Phase 3 (world service, Jayasurya) and Phase 4 (hosted runs, Azain) implement
-against THIS document; a change to any shape here is a cross-team conversation,
-not a local edit.
+The builder, world service and hosted runs share these input and output
+formats. Changes require coordination across all three components.
+See `frontend-contract.md` for the frontend and backend interface.
 
-Companion documents: `frontend-contract.md` (FE ↔ backend) and the Rebuild Plan
-artifact (design rationale, decisions D1–D11). The "already implemented"
-references below live on branch `feat/harness-phase1-foundations` (PR #2256)
-and its amendment commits — read that branch, not main.
-
-Revision note: v3 after two adversarial review rounds (44 + 29 findings folded
-in). The Phase-1 code amendments this document assumes, all on the branch:
+Version 3 assumes the following Phase 1 behavior.
 `world_checks`/`checks` are dict columns and `solution` is a list column (with
 the create views' defaults matching); `max_turns` defaults 10; `GET
 worlds/<id>/`, `GET world-copies/?call_execution_id=` and sqlite-refusal at
@@ -373,7 +365,7 @@ the scenario; already-stamped copies are dropped (B4) before returning.
 ### C2. Room binding (Contract 1, platform side)
 
 - Room template: `hosted-{run_id}-i{index}-{test_case_id}` — the `-i{index}-`
-  insertion is the one ALK-side change; Azain owns/vetoes it. Parser
+  insertion is the one ALK-side change. Parser
   constraints: index ≤ 5 digits, test_case_id ≤ 128 chars of
   `[A-Za-z0-9_.\-]`, whole room ≤ 255.
 - `GET /simulate/harness-hook/room-config/<room>`: parse `index` → the run's
@@ -420,7 +412,7 @@ the scenario; already-stamped copies are dropped (B4) before returning.
 
 ---
 
-## Build-efficiency observability (Phase 2, for the Khushal + Rishav track)
+## Build-efficiency observability (Phase 2)
 
 Frozen shapes the metrics depend on:
 
@@ -454,5 +446,5 @@ Formulas (normative — the regression tooling compares these numbers):
 
 Phase 2's obligations: the two shapes, the endpoint, its test, and the
 attempts-preservation amendment to the scenario upsert. The comparison
-tooling (same agent built N times, turn-count regression) is Rishav-track
-work on top of this endpoint, not a phase deliverable.
+tooling for repeated builds and turn-count regressions uses this endpoint
+separately.

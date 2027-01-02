@@ -1,3 +1,4 @@
+import { useOptimizationAccess } from "src/hooks/useOptimizationAccess";
 import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
@@ -20,10 +21,8 @@ import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { ShowComponent } from "src/components/show";
 import SvgColor from "src/components/svg-color";
 import CallStatus from "src/sections/test/CallLogs/CallStatus";
-import {
-  KeyOptimizerMapping,
-  mapConfigurationToForm,
-} from "../CreateEditOptimization/common";
+import { mapConfigurationToForm } from "../CreateEditOptimization/common";
+import { KeyOptimizerMapping } from "src/api/simulate-environments/optimizerLabels";
 import RerunOptimizationModal from "../CreateEditOptimization/RerunOptimizationModal";
 import OptimizeAgentHeaderComponentSkeleton from "./OptimizeAgentHeaderComponentSkeleton";
 import { AgentPromptOptimizerRerunStatus } from "../FixMyAgentDrawer/common";
@@ -41,6 +40,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
     provider_logo: providerLogo,
     start_time: startTime,
   } = optimization || {};
+  const runAccess = useOptimizationAccess();
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [createEditOptimizationModalOpen, setCreateEditOptimizationModalOpen] =
     useState(null);
@@ -104,7 +104,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
             }}
             icon={
               <SvgColor
-                sx={{ width: 16 }}
+                sx={{ width: 14 }}
                 src="/assets/icons/navbar/ic_optimize.svg"
               />
             }
@@ -139,7 +139,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
               size="small"
               startIcon={
                 <SvgColor
-                  width={16}
+                  width={14}
                   src="/assets/prompt/slider-options.svg"
                   sx={{ color: "text.primary" }}
                 />
@@ -159,6 +159,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
             <Button
               variant="outlined"
               size="small"
+              disabled={runAccess.blocked}
               sx={{ borderColor: "divider" }}
               startIcon={
                 <SvgColor src={"/assets/icons/navbar/ic_evaluate.svg"} />
@@ -169,7 +170,7 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
                 )
               }
             >
-              Rerun Optimization
+              {runAccess.label("Rerun Optimization")}
             </Button>
 
             {/* <Button
@@ -265,10 +266,10 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
               target="_blank"
               rel="noopener noreferrer"
               fontWeight="fontWeightMedium"
-              fontSize="12px"
+              fontSize="11px"
               sx={{
                 textDecoration: "underline",
-                fontSize: "12px",
+                fontSize: "11px",
                 alignSelf: "center",
                 marginBottom: 1,
               }}
@@ -312,8 +313,8 @@ const OptimizeAgentHeaderComponent = ({ optimization, isLoading }) => {
                         >
                           <SvgColor
                             sx={{
-                              width: "12px",
-                              height: "12px",
+                              width: "11px",
+                              height: "11px",
                               marginTop: "4px",
                             }}
                             src="/assets/icons/ic_info.svg"

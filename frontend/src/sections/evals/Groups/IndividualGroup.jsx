@@ -19,7 +19,7 @@ import Iconify from "src/components/iconify";
 import { format, isValid, parseISO } from "date-fns";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -94,12 +94,12 @@ const IndividualGroup = ({ groupId, onReset }) => {
           justifyContent="center"
         >
           <Typography
-            sx={{ fontSize: "12px", fontWeight: 500, color: "text.primary" }}
+            sx={{ fontSize: "11px", fontWeight: 500, color: "text.primary" }}
           >
             {data?.name}
           </Typography>
           <Typography
-            sx={{ fontSize: "12px", fontWeight: 400, color: "text.disabled" }}
+            sx={{ fontSize: "11px", fontWeight: 400, color: "text.disabled" }}
           >
             {data?.description}
           </Typography>
@@ -126,7 +126,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
               sx={{
                 width: (theme) => theme.spacing(3),
                 height: (theme) => theme.spacing(3),
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             />
             <Typography typography="s2" fontWeight={"fontWeightRegular"}>
@@ -181,8 +181,8 @@ const IndividualGroup = ({ groupId, onReset }) => {
                 <SvgColor
                   src="/assets/icons/ic_delete.svg"
                   sx={{
-                    width: 19,
-                    height: 19,
+                    width: 17,
+                    height: 17,
                     color: evalGroupBasicData?.evalGroup?.is_sample
                       ? "divider"
                       : "text.disabled",
@@ -371,7 +371,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
           ) : (
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 500,
                 display: "flex",
                 alignItems: "center",
@@ -385,7 +385,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
           <Skeleton width={"200px"} height={"16px"} />
         ) : (
           <Typography
-            sx={{ fontSize: "12px", fontWeight: 400, color: "text.primary" }}
+            sx={{ fontSize: "11px", fontWeight: 400, color: "text.primary" }}
           >
             {formatted}
           </Typography>
@@ -394,7 +394,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
 
       <Stack display={"flex"} gap={1} paddingY={0.5}>
         <Box sx={{ display: "flex", gap: 1 }}>
-          <Typography sx={{ fontSize: "16px", fontWeight: "600" }}>
+          <Typography sx={{ fontSize: "14px", fontWeight: "600" }}>
             {isLoadingBasicData ? (
               <Skeleton width={200} />
             ) : (
@@ -422,8 +422,8 @@ const IndividualGroup = ({ groupId, onReset }) => {
                 <SvgColor
                   src="/assets/icons/ic_edit_pencil.svg"
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: evalGroupBasicData?.evalGroup?.is_sample
                       ? "text.disabled"
                       : "text.disabled",
@@ -475,7 +475,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
                 startIcon={
                   <SvgColor
                     src="/assets/icons/ic_edit_pencil.svg"
-                    width={16}
+                    width={14}
                     sx={{ color: "primary.main" }}
                   />
                 }
@@ -500,7 +500,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
                 <SvgColor
                   src="/assets/icons/ic_create-and-run.svg"
                   color="primary.main"
-                  width="16px"
+                  width="14px"
                 />
               }
               onClick={handleeRunEvaluations}
@@ -513,7 +513,7 @@ const IndividualGroup = ({ groupId, onReset }) => {
         </Box>
       </ListToolbar>
 
-      <Typography sx={{ fontSize: "12px", fontWeight: 500 }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: 500 }}>
         {`All (${currentRowCount || 0})`}
       </Typography>
 

@@ -4,7 +4,30 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import LogViewer from "./LogViewer";
 
-/** A sandbox's full log in a side drawer (960 wide). */
+/**
+ * @typedef {object} LogsDrawerProps
+ * @property {boolean} [open]
+ * @property {() => void} [onClose]
+ * @property {object | null} [log]
+ * @property {string} [title]
+ * @property {string} [subtitle]
+ * @property {string} [backLabel]
+ * @property {string | null} [focusLineId]
+ * @property {boolean} [loading]
+ * @property {Error | object | string | null} [error]
+ * @property {string | null} [emptyText]
+ * @property {((log?: object) => void) | null} [onDownload]
+ * @property {(() => void) | null} [onLoadMore]
+ * @property {boolean} [loadingMore]
+ * @property {(() => void) | null} [onRetry]
+ * @property {boolean} [retrying]
+ */
+
+/**
+ * A sandbox's full log in a side drawer (960 wide).
+ *
+ * @param {LogsDrawerProps} props
+ */
 export default function LogsDrawer({
   open,
   onClose,
@@ -46,7 +69,7 @@ export default function LogsDrawer({
             aria-label={backLabel}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
           </IconButton>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m3", fontWeight: 600 }}>
@@ -64,7 +87,7 @@ export default function LogsDrawer({
             aria-label="Close logs"
             sx={{ color: "text.secondary", flexShrink: 0 }}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>

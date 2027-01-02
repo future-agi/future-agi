@@ -37,7 +37,7 @@ jobs:
 
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine
         ports:
           - 6379:6379
         options: >-
@@ -67,8 +67,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
+      - uses: docker/setup-buildx-action@v3
+        with:
+          # The pinned BuildKit image, from the local tag the step above set.
+          # docker.io base images try mirror.gcr.io first, then Docker Hub, so
+          # the build needs no Docker Hub login.
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
       - name: Build omega-gateway Docker image
-        run: docker build -f services/omega-gateway/Dockerfile -t omega-gateway:ci services/omega-gateway
+        run: docker buildx build --load -f services/omega-gateway/Dockerfile -t omega-gateway:ci services/omega-gateway
 
   pass:
     name: Omega Gateway Pass

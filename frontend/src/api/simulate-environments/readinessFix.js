@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { refreshReadiness } from "./readiness";
 import {
   draftsKey,
@@ -12,6 +13,11 @@ import {
   retryServerFailures,
   versionPickFields,
 } from "./versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The builder chat's fix run for an environment: the run plan starts it with
@@ -19,7 +25,7 @@ import {
  * state.
  */
 
-const POLL_MS = 5000;
+const POLL_MS = MIN_FALLBACK_POLL_MS;
 
 const fixPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/capabilities/fix/", {
@@ -29,8 +35,8 @@ const fixPath = (envId) =>
 // The server says whether a run is still working.
 export const fixIsActive = (run) => Boolean(run?.active);
 
-export const getFixRun = async (envId) => {
-  return (await axios.get(fixPath(envId))).data?.fix ?? null;
+export const getFixRun = async (envId, { signal } = {}) => {
+  return (await axios.get(fixPath(envId), { signal })).data?.fix ?? null;
 };
 
 export const startGroupFix = async (envId, vars) => {
@@ -45,15 +51,33 @@ export const startGroupFix = async (envId, vars) => {
   ).data;
 };
 
-// The environment's latest fix run. Polls every 5 s while it is active.
 export function useFixRun(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: readinessFixKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: readinessFixKey(envId),
-    queryFn: () => getFixRun(envId),
-    enabled: Boolean(envId) && enabled,
+    queryFn: ({ signal }) => getFixRun(envId, { signal }),
+    enabled: isEnabled,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      fixIsActive(query.state.data) ? POLL_MS : false,
+      fallbackRefetchInterval(query, {
+        active: fixIsActive(query.state.data),
+        baseMs: POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
@@ -70,7 +94,7 @@ export function useStartGroupFix(envId) {
       }),
     onSuccess: (data) => {
       queryClient.setQueryData(readinessFixKey(envId), data.fix);
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       refreshReadiness(queryClient, envId);
     },
     onError: (error) => {
@@ -108,7 +132,7 @@ export function useFollowFixRun(envId, fixRun) {
       refreshReadiness(queryClient, envId);
       // The server posts the fix's turn after the POST returns; an idle
       // chat isn't polling, so read it again as the run moves.
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     }
     if (saved !== was.saved && saved !== "|") {
       refreshFollowers(queryClient, envId);

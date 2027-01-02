@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "d-id"
-version: "1.0.0"
+version: "1.0.1"
 name: "D-ID"
 description: "Create photorealistic presenter clips, WebRTC avatar streams, and interactive AI agents on D-ID."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.d-id.com/reference/api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.d-id.com/reference/api-overview"

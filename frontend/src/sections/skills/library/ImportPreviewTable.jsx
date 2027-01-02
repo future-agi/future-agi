@@ -23,6 +23,9 @@ export default function ImportPreviewTable({ bundles, selected, onToggle, disabl
       <Stack sx={{ minWidth: 0 }}>
         <Typography variant="s1" noWrap sx={{ fontFamily: "monospace" }}>{bundle.name}</Typography>
         <Typography variant="s3" color="text.secondary" noWrap>{bundle.root || "Root folder"}</Typography>
+        {bundle.lockNote && (
+          <Typography variant="s3">{bundle.lockNote}</Typography>
+        )}
       </Stack>
     ) },
     { accessorKey: "fileCount", header: "Files", size: 64 },

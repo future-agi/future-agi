@@ -44,6 +44,7 @@ Dot.propTypes = {
  * @property {"md" | "sm"} [size]
  * @property {import("react").ReactNode} [icon]
  * @property {boolean} [dot]
+ * @property {boolean} [disabled]
  * @property {import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>} [sx]
  */
 /**
@@ -121,8 +122,8 @@ export default function StatusBadge({
         noWrap
         sx={{
           ...(dotOnly ? dsTypography.body_sm : dsTypography.label_sm),
-          fontSize: 12,
-          lineHeight: "16px",
+          fontSize: 11,
+          lineHeight: "14px",
           fontWeight: dotOnly ? 400 : 500,
           color: "inherit",
         }}

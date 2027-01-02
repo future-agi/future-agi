@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 
 const mocks = vi.hoisted(() => ({
   auth: {
@@ -26,6 +27,8 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/utils/recaptchaService", () => ({
   getRecaptchaToken: vi.fn(),
 }));
+
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("src/utils/logger", () => ({
   default: {
@@ -74,9 +77,9 @@ class FakeWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
   }
 
-  emitClose(code: number) {
+  emitClose(code: number, reason = "") {
     this.readyState = FakeWebSocket.CLOSED;
-    this.onclose?.({ code } as CloseEvent);
+    this.onclose?.({ code, reason } as CloseEvent);
   }
 }
 
@@ -96,7 +99,9 @@ describe("useEpochSocket", () => {
     sessionStorage.clear();
     // The signed-in tab knows its account, so its socket opens at once.
     sessionStorage.setItem("currentUserId", "u1");
+    sessionStorage.setItem("wsAuthUidSupported", "1");
     mocks.get.mockReset();
+    vi.mocked(enqueueSnackbar).mockClear();
     mocks.auth = {
       user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },
       authenticated: true,
@@ -150,6 +155,21 @@ describe("useEpochSocket", () => {
     act(() => ws.emitMessage(frame));
     expect(onEventA).toHaveBeenCalledWith(frame);
     expect(onEventB).toHaveBeenCalledWith(frame);
+
+    const envFrame = {
+      type: "environment_update",
+      data: {
+        resource: "harness_job",
+        organization_id: "org-1",
+        job_id: "job-1",
+        environment_id: "job-1",
+        workspace_id: "ws-1",
+        state: "completed",
+      },
+    };
+    act(() => ws.emitMessage(envFrame));
+    expect(onEventA).toHaveBeenCalledWith(envFrame);
+    expect(onEventB).toHaveBeenCalledWith(envFrame);
 
     // Keepalive ping every 30s
     act(() => vi.advanceTimersByTime(30_000));
@@ -259,5 +279,59 @@ describe("useEpochSocket", () => {
       });
     }
     expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it("scopes socket query and connection pool by environmentId and fixRunId when provided", () => {
+    sessionStorage.setItem("workspaceId", "ws-1");
+    const envA = renderHook(() =>
+      useEpochSocket({ environmentId: "env-a", onEvent: vi.fn() }),
+    );
+    const envB = renderHook(() =>
+      useEpochSocket({
+        environmentId: "env-b",
+        fixRunId: "fix-2",
+        onEvent: vi.fn(),
+      }),
+    );
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[0].url).toBe(
+      "wss://api.example.test/ws/simulation-updates/?scope=epochs&workspace_id=ws-1&organization_id=org-1&environment_id=env-a",
+    );
+    expect(FakeWebSocket.instances[1].url).toBe(
+      "wss://api.example.test/ws/simulation-updates/?scope=epochs&workspace_id=ws-1&organization_id=org-1&environment_id=env-b&fix_run_id=fix-2",
+    );
+
+    envA.unmount();
+    envB.unmount();
+  });
+
+  it("shows the reload message on a 4001 account_switched close and stays silent on plain 4001", () => {
+    const { unmount } = renderHook(() => useEpochSocket());
+    const ws = FakeWebSocket.instances[0];
+
+    act(() => {
+      ws.emitClose(4001, "account_switched");
+    });
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Another account signed in from a different tab. Reload this page to continue.",
+      {
+        variant: "error",
+        key: "account_switched",
+        preventDuplicate: true,
+      },
+    );
+    unmount();
+    __resetEpochSocketForTests();
+    vi.mocked(enqueueSnackbar).mockClear();
+
+    const second = renderHook(() => useEpochSocket());
+    act(() => {
+      FakeWebSocket.instances[1].emitClose(4001);
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    second.unmount();
   });
 });

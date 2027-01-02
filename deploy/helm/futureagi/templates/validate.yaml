@@ -41,6 +41,9 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.temporal.mode "external") (not $v.temporal.external.address) -}}
 {{- $errors = append $errors "temporal.external.address is required: the Temporal frontend host:port (or set temporal.mode=bundled)" -}}
 {{- end -}}
+{{- if and $v.objectStorage.privateBucket (eq (lower ($v.objectStorage.privateBucket | toString | trim)) (lower ($v.objectStorage.bucket | toString | trim))) -}}
+{{- $errors = append $errors "objectStorage.privateBucket must differ from objectStorage.bucket" -}}
+{{- end -}}
 {{- if eq $v.objectStorage.mode "external" -}}
 {{- if not (has $v.objectStorage.backend (list "s3" "gcs" "minio")) -}}
 {{- $errors = append $errors (printf "objectStorage.backend must be s3, gcs or minio (got %q)" $v.objectStorage.backend) -}}
@@ -50,6 +53,14 @@ Renders nothing when the values are consistent.
 {{- end -}}
 {{- if and (eq $v.objectStorage.backend "minio") (not $v.objectStorage.external.endpoint) -}}
 {{- $errors = append $errors "objectStorage.external.endpoint is required with objectStorage.backend=minio" -}}
+{{- end -}}
+{{- /* Only a first install is asked for the private bucket. An install that
+runs on one bucket upgrades as it is, and NOTES.txt says what to do. A render
+without cluster access (helm template, as Argo CD runs it) is always marked as
+an install, so the list of the namespace's Secrets tells the two apart, as for
+FI_API_SECRET_PEPPER below. */ -}}
+{{- if and $.Release.IsInstall (eq $v.objectStorage.backend "gcs") (not ($v.objectStorage.privateBucket | toString | trim)) (not (has (lower (trim (toString (dig "extraEnv" "ALLOW_INSECURE_GCS_SINGLE_BUCKET" "" $v.config)))) (list "1" "true" "yes" "on"))) (lookup "v1" "Secret" $.Release.Namespace "") -}}
+{{- $errors = append $errors "objectStorage.privateBucket is required for a first install with objectStorage.backend=gcs: GCS cannot deny anonymous reads by prefix on a public upload bucket; provision a private bucket or set config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET=true only as a temporary break-glass override" -}}
 {{- end -}}
 {{- end -}}
 {{- if not (has $v.config.envType (list "production" "local")) -}}
@@ -151,6 +162,9 @@ Renders nothing when the values are consistent.
 {{- if and $v.frontend.tls.enabled (hasPrefix "http://" (lower $appUrl)) (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $errors = append $errors "frontend.tls.enabled needs an HTTPS urls.app: CORS and CSRF allow only that origin, so the API would refuse the HTTPS dashboard. While frontend.tls.httpEnabled=true, add the http:// origin to config.extraCsrfOrigins for users still on the HTTP listener" -}}
 {{- end -}}
+{{- /* No wildcard Host or origin once the URLs are public, and a production
+install on an external database states where it is reached: without a public
+URL it would only answer localhost and the in-cluster names. */ -}}
 {{- $apiIsPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
 {{- $appIsPublic := and (ne $appUrl "") (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
 {{- $allowedHostsVal := trim (toString ($v.config.allowedHosts | default "")) -}}
@@ -196,6 +210,40 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own, and it cannot use redis.external over TLS (the gateway has no Redis TLS): set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv to a Redis without TLS, or run one replica with agentccGateway.redis.enabled=false" -}}
 {{- else -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
+{{- end -}}
+{{- end -}}
+{{- /* The admin tokens come from the app Secret only: an extraEnv entry would
+put a token in the pod spec as a plain value. Names are compared trimmed, as
+the rendered env name is (YAML drops a plain scalar's outer spaces). */ -}}
+{{- $appSecretName := include "futureagi.appSecretName" . -}}
+{{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
+{{- range $name, $value := $source.extraEnv | default dict -}}
+{{- $key := trim (toString $name) -}}
+{{- if has $key (list "AGENTCC_ADMIN_TOKEN" "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors (printf "put %s in the app Secret %s, not in extraEnv" $key $appSecretName) -}}
+{{- else if eq $key "AGENTCC_CONTROL_PLANE_TOKEN" -}}
+{{- $errors = append $errors (printf "remove AGENTCC_CONTROL_PLANE_TOKEN from extraEnv: with agentccGateway.controlPlaneSync the gateway reads it from AGENTCC_ADMIN_TOKEN in the app Secret %s, and otherwise it belongs in a Secret listed in agentccGateway.extraEnvFrom" $appSecretName) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN" -}}
+{{- end -}}
+{{- /* FI_API_SECRET_PEPPER keys every stored API key hash, so it must never
+change. Without secrets.existingSecret or an inline value, secret.yaml
+generates one once and reads it back with `lookup` on every later render. A
+render that cannot read the cluster (helm template, as Argo CD runs it, or a
+client-side dry run) would generate a new one each time, and every stored API
+key would then stop authenticating: refuse it instead. A list of the release
+namespace's Secrets tells the two apart: on a cluster it is always an object
+(empty when the namespace does not exist yet), without one it is empty. */ -}}
+{{- if and (not $v.secrets.existingSecret) (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) -}}
+{{- $storedApp := lookup "v1" "Secret" $.Release.Namespace (include "futureagi.secretName" $) -}}
+{{- if and (not $storedApp) (not (lookup "v1" "Secret" $.Release.Namespace "")) -}}
+{{- $errors = append $errors "secrets.apiSecretPepper or secrets.existingSecret is required when the chart is rendered without cluster access (helm template, Argo CD, --dry-run=client): FI_API_SECRET_PEPPER cannot be read back there, so a new one would be generated on every render and every stored API key would stop authenticating. Put FI_API_SECRET_PEPPER (at least 32 characters, e.g. openssl rand -hex 32) in the Secret named by secrets.existingSecret (with the other application keys: \"Secrets\" in the chart README), or set secrets.apiSecretPepper. On an install that already runs, copy the current value out of the chart's Secret first. To only inspect the output, render with --dry-run=server" -}}
 {{- end -}}
 {{- end -}}
 {{- if and $v.config.recaptcha (not (hasKey $v.secrets.extra "RECAPTCHA_SECRET_KEY")) (not (hasKey $v.config.extraEnv "RECAPTCHA_SECRET_KEY")) (not $v.config.extraEnvFrom) -}}
@@ -252,8 +300,8 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "global.compatibility.openshift.adaptSecurityContext must be auto, force or disabled (got %q)" $adapt) -}}
 {{- end -}}
 {{- $proxy := $v.global.proxy | default dict -}}
-{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy)) -}}
-{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy or httpsProxy" -}}
+{{- if and $proxy.noProxy (not (or $proxy.httpProxy $proxy.httpsProxy $proxy.existingSecret)) -}}
+{{- $errors = append $errors "global.proxy.noProxy is set without global.proxy.httpProxy, httpsProxy, or existingSecret" -}}
 {{- end -}}
 {{- range $name := list "httpProxy" "httpsProxy" -}}
 {{- with get $proxy $name -}}
@@ -268,6 +316,21 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- if and (eq (toString $v.global.airgap) "true") $v.serving.enabled (not $v.serving.persistence.enabled) -}}
 {{- $errors = append $errors "global.airgap with serving.enabled needs serving.persistence.enabled=true and the models pre-seeded on that volume (serving cannot download them offline; see examples/airgap.yaml), or serving.enabled=false" -}}
+{{- end -}}
+{{- /* Up to v1.68 localFallback ran code evals in the worker pods. An upgrade
+would otherwise succeed and leave them failing. The backend and the workers
+both call the sandbox, so both need the address of the operator's own one;
+merged as futureagi.env.python does. */ -}}
+{{- if and $v.codeExecutor.localFallback (not $v.codeExecutor.enabled) -}}
+{{- $shared := $v.config.extraEnv | default dict -}}
+{{- $backendUrl := get (merge (dict) ($v.backend.extraEnv | default dict) $shared) "CODE_EXECUTOR_URL" | toString | trim -}}
+{{- $workerUrl := get (merge (dict) ($v.worker.extraEnv | default dict) $shared) "CODE_EXECUTOR_URL" | toString | trim -}}
+{{- range $v.worker.queues -}}
+{{- $workerUrl = $workerUrl | default (get (.extraEnv | default dict) "CODE_EXECUTOR_URL" | toString | trim) -}}
+{{- end -}}
+{{- if not (and $backendUrl $workerUrl) -}}
+{{- $errors = append $errors "codeExecutor.localFallback=true no longer runs code evals in the worker pods: set codeExecutor.enabled=true (with codeExecutor.confinement=relaxed where you cannot place node files; the cluster must allow NET_ADMIN and unprivileged user namespaces), or name a sandbox of your own as CODE_EXECUTOR_URL in config.extraEnv (or in both backend.extraEnv and worker.extraEnv), or set codeExecutor.localFallback=false and accept that code evals fail, including built-in ones such as is_json, equals and regex" -}}
+{{- end -}}
 {{- end -}}
 {{- range $provider, $_ := include "futureagi.sso.envNames" . | fromYaml -}}
 {{- $p := dig $provider dict ($v.auth | default dict) -}}
@@ -304,7 +367,20 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $gw -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- if $poolMounted -}}
+{{- $poolMode := $poolPv.accessMode | default "ReadWriteOnce" -}}
+{{- if not (has $poolMode (list "ReadWriteOnce" "ReadWriteMany")) -}}
+{{- $errors = append $errors (printf "agentccGateway.poolStore.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $poolMode) -}}
+{{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
+{{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
+{{- end -}}
+{{- end -}}
 {{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
+{{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
+{{- end -}}
 {{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
 {{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
 {{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
@@ -323,6 +399,7 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $errors = concat $errors (include "futureagi.omega.errors" . | fromJsonArray) -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

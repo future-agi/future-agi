@@ -23,7 +23,7 @@ func TestStreamSplitToolIdentity(t *testing.T) {
 				chunks = append(chunks, models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: []models.ToolCallDelta{d}}}}})
 			}
 			chunks = append(chunks, models.StreamChunk{Choices: []models.StreamChoice{{FinishReason: strPtr("tool_calls")}}, Usage: &models.Usage{CompletionTokens: 2}})
-			events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+			events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 			got := collectEvents(t, events, errs)
 			starts, deltas, stops := 0, 0, 0
 			for _, e := range got {

@@ -9,6 +9,8 @@ from django.db.models.functions import Round
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
 from model_hub.utils.not_measured import is_not_measured, merge_not_measured_rows
 from simulate.utils.llm import get_credentials_for_model
+from tfc.ee_loader import is_missing_ee
+from tfc.utils.optimiser_limits import count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
 from simulate.constants.agent_prompt_optimiser import (
@@ -325,20 +327,33 @@ def store_optimization_results(
 def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
     """
     Runs the agent prompt optimiser and stores the results.
+
+    Raises:
+        OptimiserSettingsError: the stored settings are outside the limits. The
+            Temporal task turns it into a non-retryable error.
+        ImportError: a package the optimiser needs is not installed. Without
+            the ee package itself the run is skipped instead.
     """
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+    from tfc.capabilities.optimization import check_self_hosted_optimization
+
+    prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
+    # Checked before any data is read.
+    count_optimiser_trials(
+        prompt_optimiser_run.optimiser_type, prompt_optimiser_run.configuration or {}
+    )
+    check_self_hosted_optimization(activity=True)
     try:
         from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
-    except ImportError:
+    except ImportError as exc:
+        if not is_missing_ee(exc):
+            raise
         if settings.DEBUG:
             logger.warning(
                 "Could not import ee.agenthub.fix_your_agent.fix_your_agent",
                 exc_info=True,
             )
         return
-
-    prompt_optimiser_run = AgentPromptOptimiserRun.objects.get(
-        id=prompt_optimiser_run_id
-    )
     optimiser_run = prompt_optimiser_run.agent_optimiser_run
     test_execution = prompt_optimiser_run.test_execution
 

@@ -13,7 +13,7 @@ import {
   InputLabel,
   Select,
 } from "@mui/material";
-import _ from "lodash";
+import get from "lodash/get";
 import PropTypes from "prop-types";
 import { Controller } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -85,7 +85,7 @@ const LanguageMultiSelect = ({
   return (
     <Controller
       render={({ field: { onChange, value }, formState: { errors } }) => {
-        const errorMessage = _.get(errors, `${fieldName}.message`);
+        const errorMessage = get(errors, `${fieldName}.message`);
         const isError = !!errorMessage;
         const data = Array.isArray(value) ? value : [];
 
@@ -133,8 +133,8 @@ const LanguageMultiSelect = ({
                 <Iconify
                   icon="solar:alt-arrow-up-linear"
                   sx={{
-                    width: 25,
-                    height: 25,
+                    width: 23,
+                    height: 23,
                     mr: 1.4,
                     color: "text.primary",
                     cursor: rest?.disabled ? "not-allowed" : "pointer",
@@ -197,6 +197,9 @@ const LanguageMultiSelect = ({
                           deleteIcon={
                             <IconButton
                               size="small"
+                              aria-label={`Remove ${selectedOption.label}`}
+                              // Enter and Space would open the list instead.
+                              onKeyDown={(e) => e.stopPropagation()}
                               sx={{
                                 display: "flex",
                                 alignItems: "center",
@@ -214,8 +217,8 @@ const LanguageMultiSelect = ({
                             >
                               <Iconify
                                 icon="solar:close-linear"
-                                height={20}
-                                width={20}
+                                height={18}
+                                width={18}
                                 color="text.primary"
                               />
                             </IconButton>
@@ -267,19 +270,16 @@ const LanguageMultiSelect = ({
                     backgroundColor: "background.paper",
                   }}
                 >
-                  <IconButton
-                    size="small"
-                    sx={{ color: "text.disabled", p: 0 }}
-                  >
-                    <Iconify
-                      icon="solar:magnifier-linear"
-                      height={20}
-                      width={16}
-                    />
-                  </IconButton>
+                  <Iconify
+                    icon="solar:magnifier-linear"
+                    height={18}
+                    width={14}
+                    sx={{ color: "text.disabled" }}
+                  />
 
                   <Input
                     placeholder="Search"
+                    inputProps={{ "aria-label": "Search languages" }}
                     disableUnderline
                     value={searchQuery}
                     onChange={handleSearchChange}
@@ -337,6 +337,7 @@ const LanguageMultiSelect = ({
                       >
                         <Checkbox
                           checked={data.includes(id)}
+                          inputProps={{ "aria-label": optionLabel }}
                           sx={{
                             color: "divider",
                           }}

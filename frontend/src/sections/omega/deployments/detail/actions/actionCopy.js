@@ -1,23 +1,9 @@
-import { relativeTime } from "../../lib/format";
+import { isBusy, relativeTime } from "../../lib/format";
 
 export const REASON_MAX = 500;
 
 export const isStopped = (d) =>
   Boolean(d) && (d.status === "stopped" || Boolean(d.stopped));
-
-const STATUS_LABELS = {
-  live: "Live",
-  stopped: "Stopped",
-  deploying: "Deploying",
-  building: "Building",
-  queued: "Queued",
-  failed: "Failed",
-  none: "Not deployed",
-};
-
-/** The status word for any answer status, "Unknown" for one it does not list. */
-export const actionStatusLabel = (status) =>
-  Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : "Unknown";
 
 export function stoppedBy(stopped) {
   const by = stopped?.by;
@@ -44,8 +30,33 @@ export function stoppedLine(stopped, when = relativeTime) {
 export const isRetryable = (error) =>
   !error?.status || error.status >= 500 || error.status === 429;
 
+/**
+ * The deployment is no longer the one on screen, so only reading it again
+ * helps. Any other 409 is a refusal with a reason of its own (a change is
+ * running, it is paused, a limit is reached) and is shown in those words.
+ */
 export const isConflict = (error, kind) =>
-  error?.status === 409 &&
-  (kind === "restart" || kind === "redeploy" || kind === "rollback");
+  error?.code === "scale_conflict" ||
+  error?.code === "revision_conflict" ||
+  (error?.status === 409 &&
+    !error.code &&
+    ["pause", "start", "restart", "redeploy", "rollback", "scaling"].includes(
+      kind,
+    ));
+
+/**
+ * What became of a roll back or redeploy whose answer never came, once the
+ * deployment shows it. `words`: { going, done }.
+ */
+export function switchNews(operation, words) {
+  if (isBusy(operation.status)) return [words.going, "info"];
+  return operation.status === "live"
+    ? [words.done, "success"]
+    : [`${words.going} failed`, "error"];
+}
 
 export const CONFLICT_COPY = "This deployment changed; refresh and try again";
+/** Another change began while a question was open. */
+export const OVERTAKEN = Object.freeze({ code: "revision_conflict" });
+export const SCALE_CONFLICT_COPY =
+  "Scaling settings changed; refresh and try again";

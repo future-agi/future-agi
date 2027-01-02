@@ -16,7 +16,7 @@ import (
 var presetBaseURLs = map[string]string{
 	"groq":        "https://api.groq.com/openai",
 	"mistral":     "https://api.mistral.ai",
-	"together":    "https://api.together.xyz",
+	"together":    "https://api.together.ai",
 	"fireworks":   "https://api.fireworks.ai/inference",
 	"deepinfra":   "https://api.deepinfra.com",
 	"perplexity":  "https://api.perplexity.ai",
@@ -64,8 +64,17 @@ func TestProviderPresetLoadBeforeValidation(t *testing.T) {
 				if p.APIPathPrefix != nil {
 					t.Error("azure must not acquire an OpenAI path prefix")
 				}
-			} else if p.APIPathPrefix == nil || *p.APIPathPrefix != "/v1" {
-				t.Error("OpenAI preset must retain its existing /v1 prefix")
+			} else {
+				wantPrefix := "/v1"
+				switch kind {
+				case "deepinfra":
+					wantPrefix = "/v1/openai"
+				case "perplexity":
+					wantPrefix = ""
+				}
+				if p.APIPathPrefix == nil || *p.APIPathPrefix != wantPrefix {
+					t.Errorf("OpenAI preset %q path prefix = %v, want %q", kind, p.APIPathPrefix, wantPrefix)
+				}
 			}
 			if err := cfg.Validate(); err != nil || !reflect.DeepEqual(p, cfg.Providers["alias"]) {
 				t.Errorf("revalidation must be idempotent: %v", err)

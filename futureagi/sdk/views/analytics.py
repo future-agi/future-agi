@@ -2,12 +2,14 @@ from typing import Any
 
 import structlog
 from django.db import connection
-from rest_framework.parsers import JSONParser
+from django.db.models import Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
+from model_hub.models.evals_metric import EvalTemplate
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.serializers.analytics import (
     AnalyticsResponseSerializer,
     CallMetricsSerializer,
@@ -26,7 +28,7 @@ from sdk.serializers.contracts import (
     SDKSimulationRunsResponseSerializer,
 )
 from sdk.utils.api_errors import sdk_validation_error_response
-from simulate.models import CallExecution, TestExecution
+from simulate.models import CallExecution, Scenarios, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.selectors.runs import user_executions
@@ -40,7 +42,10 @@ from simulate.utils.eval_summary import (
 )
 from simulate.utils.numeric_scores import finite_float
 from simulate.utils.sql_query import get_kpi_metrics_query
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import workspace_read_allowed
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -93,12 +98,13 @@ def _compute_latency_percentiles_sql(execution_id):
     }
 
 
-def _get_user_execution(execution_id, organization):
-    """Return one user-visible, non-deleted execution in ``organization``."""
+def _get_scoped_execution(request, execution_id, organization):
+    """Return one user-visible, non-deleted execution in the request's organization and workspace."""
     return (
         user_executions()
         .select_related("run_test")
         .get(
+            run_test_workspace_filter(request, "run_test"),
             id=execution_id,
             run_test__organization=organization,
             run_test__deleted=False,
@@ -106,14 +112,16 @@ def _get_user_execution(execution_id, organization):
     )
 
 
-def _get_user_call_execution(
+def _get_scoped_call_execution(
+    request,
     call_execution_id,
     organization,
     *,
     select_related=("test_execution__run_test",),
 ):
-    """Return one call of a visible, non-deleted execution in ``organization``."""
+    """Return one call of a visible, non-deleted execution in the request's organization and workspace."""
     visible_executions = user_executions().filter(
+        run_test_workspace_filter(request, "run_test"),
         run_test__organization=organization,
         run_test__deleted=False,
     )
@@ -121,6 +129,50 @@ def _get_user_call_execution(
         id=call_execution_id,
         test_execution__in=visible_executions,
     )
+
+
+def _named_run_tests(request, run_test_name, organization):
+    """The runs with this name in the request's organization and workspace."""
+    return RunTest.objects.filter(
+        run_test_workspace_filter(request),
+        name=run_test_name,
+        organization=organization,
+    )
+
+
+def _readable_scenario_ids(request, organization, calls):
+    """The ids of the calls' scenarios in the request's organization and workspace.
+
+    A deleted scenario stays readable, as the calls that ran it do. The base
+    manager is Django's plain one: it adds no workspace or deleted filter, so the
+    filters here are the whole scope.
+    """
+    return set(
+        Scenarios._base_manager.filter(
+            run_test_workspace_filter(request),
+            organization=organization,
+            id__in={call.scenario_id for call in calls},
+        ).values_list("id", flat=True)
+    )
+
+
+def _readable_template_filter(request, organization):
+    """Limit eval configs to those whose eval template the request may read.
+
+    Those are the built-in templates and the templates of the request's
+    workspace. The default workspace also reads the organization's templates
+    saved with no workspace. A deleted template keeps its results. The base
+    manager is Django's plain one: it adds no workspace or deleted filter, which
+    would drop the built-in and the deleted templates.
+    """
+    templates = EvalTemplate._base_manager.filter(
+        visible_eval_template_q(
+            organization.id,
+            getattr(request, "workspace", None),
+            has_global_workspace_access=workspace_read_allowed(request, organization),
+        )
+    )
+    return Q(eval_template_id__in=templates.values("pk"))
 
 
 class SimulationMetricsView(APIView):
@@ -169,10 +221,12 @@ class SimulationMetricsView(APIView):
             call_execution_id = data.get("call_execution_id")
 
             if call_execution_id:
-                return self._handle_call_execution(call_execution_id, organization)
+                return self._handle_call_execution(
+                    request, call_execution_id, organization
+                )
 
             if execution_id:
-                return self._handle_execution(execution_id, organization)
+                return self._handle_execution(request, execution_id, organization)
 
             return self._handle_run_test(request, run_test_name, organization)
 
@@ -182,9 +236,9 @@ class SimulationMetricsView(APIView):
                 get_error_message("ANALYTICS_METRICS_ERROR")
             )
 
-    def _handle_call_execution(self, call_execution_id, organization):
+    def _handle_call_execution(self, request, call_execution_id, organization):
         try:
-            call = _get_user_call_execution(call_execution_id, organization)
+            call = _get_scoped_call_execution(request, call_execution_id, organization)
         except CallExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
@@ -193,9 +247,9 @@ class SimulationMetricsView(APIView):
         output = CallMetricsSerializer(call).data
         return self._gm.success_response(output)
 
-    def _handle_execution(self, execution_id, organization):
+    def _handle_execution(self, request, execution_id, organization):
         try:
-            execution = _get_user_execution(execution_id, organization)
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -208,9 +262,7 @@ class SimulationMetricsView(APIView):
         return self._gm.success_response(output)
 
     def _handle_run_test(self, request, run_test_name, organization):
-        run_tests = RunTest.objects.filter(
-            name=run_test_name, organization=organization
-        )
+        run_tests = _named_run_tests(request, run_test_name, organization)
         if not run_tests.exists():
             return self._gm.not_found(get_error_message("ANALYTICS_RUN_TEST_NOT_FOUND"))
 
@@ -351,7 +403,7 @@ class SimulationRunsView(APIView):
 
             if call_execution_id:
                 return self._handle_call_execution(
-                    call_execution_id, organization, eval_names
+                    request, call_execution_id, organization, eval_names
                 )
 
             if execution_id:
@@ -369,9 +421,12 @@ class SimulationRunsView(APIView):
                 get_error_message("ANALYTICS_RUNS_ERROR")
             )
 
-    def _handle_call_execution(self, call_execution_id, organization, eval_names):
+    def _handle_call_execution(
+        self, request, call_execution_id, organization, eval_names
+    ):
         try:
-            call = _get_user_call_execution(
+            call = _get_scoped_call_execution(
+                request,
                 call_execution_id,
                 organization,
                 select_related=("test_execution__run_test", "scenario"),
@@ -381,14 +436,22 @@ class SimulationRunsView(APIView):
                 get_error_message("ANALYTICS_CALL_EXECUTION_NOT_FOUND")
             )
 
-        output = CallRunDetailSerializer(call, context={"eval_names": eval_names}).data
+        output = CallRunDetailSerializer(
+            call,
+            context={
+                "eval_names": eval_names,
+                "readable_scenario_ids": _readable_scenario_ids(
+                    request, organization, [call]
+                ),
+            },
+        ).data
         return self._gm.success_response(output)
 
     def _handle_execution_detail(
         self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = _get_user_execution(execution_id, organization)
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
@@ -397,7 +460,9 @@ class SimulationRunsView(APIView):
         run_test = execution.run_test
 
         # Compute eval summary
-        eval_configs = _get_eval_configs_with_template(run_test)
+        eval_configs = _get_eval_configs_with_template(
+            run_test, _readable_template_filter(request, organization)
+        )
         if eval_names:
             eval_configs = eval_configs.filter(name__in=eval_names)
 
@@ -416,7 +481,14 @@ class SimulationRunsView(APIView):
         paginated_calls = paginator.paginate_queryset(call_executions, request)
 
         call_results_output = CallRunSummarySerializer(
-            paginated_calls, many=True, context={"eval_names": eval_names}
+            paginated_calls,
+            many=True,
+            context={
+                "eval_names": eval_names,
+                "readable_scenario_ids": _readable_scenario_ids(
+                    request, organization, paginated_calls or []
+                ),
+            },
         ).data
 
         paginated_response = paginator.get_paginated_response(call_results_output)
@@ -442,9 +514,7 @@ class SimulationRunsView(APIView):
     def _handle_run_test_executions(
         self, request, run_test_name, organization, eval_names
     ):
-        run_tests = RunTest.objects.filter(
-            name=run_test_name, organization=organization
-        )
+        run_tests = _named_run_tests(request, run_test_name, organization)
         if not run_tests.exists():
             return self._gm.not_found(get_error_message("ANALYTICS_RUN_TEST_NOT_FOUND"))
 
@@ -460,9 +530,10 @@ class SimulationRunsView(APIView):
 
         # Pre-compute eval results for all executions in the page
         eval_results_map = {}
+        readable_templates = _readable_template_filter(request, organization)
         for execution in paginated_executions:
             run_test = execution.run_test
-            eval_configs = _get_eval_configs_with_template(run_test)
+            eval_configs = _get_eval_configs_with_template(run_test, readable_templates)
             if eval_names:
                 eval_configs = eval_configs.filter(name__in=eval_names)
 
@@ -494,23 +565,21 @@ class SimulationRunsView(APIView):
 
 
 def _filter_eval_rows(eval_rows, eval_names, all_eval_configs, eval_configs):
-    """Keep only eval aggregate rows of the requested evals.
+    """Keep only eval aggregate rows of the evals this response covers.
 
     A row whose metric id is an eval config of the run is kept when that config
     is in ``eval_configs``, the configs behind ``eval_results``, so both parts
     of one response cover the same evals even after an eval is renamed. A row
     with no config row (for example a harness result) matches by the name
-    stored with it.
+    stored with it, or always when no eval is asked for by name.
     """
-    if not eval_names:
-        return eval_rows
     wanted_ids = {str(config.id) for config in eval_configs}
     known_ids = {str(pk) for pk in all_eval_configs.values_list("id", flat=True)}
-    wanted_names = set(eval_names)
     return [
         row
         for row in eval_rows
-        if row[0] in wanted_ids or (row[0] not in known_ids and row[1] in wanted_names)
+        if row[0] in wanted_ids
+        or (row[0] not in known_ids and (not eval_names or row[1] in eval_names))
     ]
 
 
@@ -563,11 +632,11 @@ class SimulationAnalyticsView(APIView):
 
             if execution_id:
                 return self._handle_execution(
-                    execution_id, organization, eval_names, include_summary
+                    request, execution_id, organization, eval_names, include_summary
                 )
 
             return self._handle_run_test(
-                run_test_name, organization, eval_names, include_summary
+                request, run_test_name, organization, eval_names, include_summary
             )
 
         except Exception:
@@ -577,23 +646,23 @@ class SimulationAnalyticsView(APIView):
             )
 
     def _handle_execution(
-        self, execution_id, organization, eval_names, include_summary
+        self, request, execution_id, organization, eval_names, include_summary
     ):
         try:
-            execution = _get_user_execution(execution_id, organization)
+            execution = _get_scoped_execution(request, execution_id, organization)
         except TestExecution.DoesNotExist:
             return self._gm.not_found(
                 get_error_message("ANALYTICS_EXECUTION_NOT_FOUND")
             )
 
-        return self._build_analytics_response(execution, eval_names, include_summary)
+        return self._build_analytics_response(
+            request, execution, organization, eval_names, include_summary
+        )
 
     def _handle_run_test(
-        self, run_test_name, organization, eval_names, include_summary
+        self, request, run_test_name, organization, eval_names, include_summary
     ):
-        run_tests = RunTest.objects.filter(
-            name=run_test_name, organization=organization
-        )
+        run_tests = _named_run_tests(request, run_test_name, organization)
         if not run_tests.exists():
             return self._gm.not_found(get_error_message("ANALYTICS_RUN_TEST_NOT_FOUND"))
 
@@ -617,19 +686,23 @@ class SimulationAnalyticsView(APIView):
             )
 
         return self._build_analytics_response(
-            latest_execution, eval_names, include_summary
+            request, latest_execution, organization, eval_names, include_summary
         )
 
-    def _build_analytics_response(self, execution, eval_names, include_summary):
+    def _build_analytics_response(
+        self, request, execution, organization, eval_names, include_summary
+    ):
         """Build the analytics response for a given execution instance."""
         run_test = execution.run_test
         execution_id_str = str(execution.id)
 
         # Eval summary (radar chart data)
         all_eval_configs = _get_eval_configs_with_template(run_test)
-        eval_configs = all_eval_configs
+        eval_configs = _get_eval_configs_with_template(
+            run_test, _readable_template_filter(request, organization)
+        )
         if eval_names:
-            eval_configs = all_eval_configs.filter(name__in=eval_names)
+            eval_configs = eval_configs.filter(name__in=eval_names)
 
         completed_calls = _get_completed_call_executions(run_test, execution_id_str)
         template_stats = _build_template_statistics(eval_configs, completed_calls)

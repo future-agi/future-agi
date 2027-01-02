@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "prismatic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Prismatic"
 description: "Embedded B2B SaaS iPaaS managing customer integration instances and components."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://prismatic.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://prismatic.io/docs"

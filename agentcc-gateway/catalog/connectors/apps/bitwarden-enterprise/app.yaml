@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bitwarden-enterprise"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bitwarden Enterprise"
 description: "Open-source enterprise password and secrets manager with organization collections and audit logs."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://bitwarden.com/help/public-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://bitwarden.com/help/public-api/"

@@ -125,7 +125,7 @@ export default function useChart(options) {
     // Legend
     legend: {
       show: true,
-      fontSize: 12,
+      fontSize: 11,
       position: "top",
       horizontalAlign: "right",
       markers: {

@@ -530,6 +530,36 @@ def test_redaction_off_stores_the_spans_as_sent(auth_client, project, trace):
         assert getattr(span, field) == sent[field], field
 
 
+def test_bulk_rows_apply_each_project_redaction_setting(
+    auth_client, project, trace, organization, workspace
+):
+    other_project = Project.objects.create(
+        name="Test Project Secondary",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="experiment",
+        metadata={"key": "value"},
+    )
+    _redaction(project, True)
+    _redaction(other_project, False)
+    other_trace = Trace.objects.create(project=other_project, name="other-trace")
+    redacted = _span(project, trace, "bulk-mixed-redacted")
+    kept = _span(other_project, other_trace, "bulk-mixed-kept")
+    sent_kept = copy.deepcopy(kept)
+
+    response = _post(auth_client, [redacted, kept])
+
+    assert response.status_code == 200, response.content
+    _assert_redacted(_stored("bulk-mixed-redacted"))
+    stored = _stored("bulk-mixed-kept")
+    assert stored.input == sent_kept["input"]
+    assert stored.output == sent_kept["output"]
+    assert stored.metadata == sent_kept["metadata"]
+    assert EMAIL in _stored_text(stored)
+    assert CARD in _stored_text(stored)
+
+
 def _otel_failure_response(auth_client, project, trace):
     """What ``create_otel_span`` returns when its scrub fails."""
     with mock.patch(
@@ -1487,8 +1517,11 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     assert unkeyed not in text
     # The miss is cached for the span's workspace, under the digest only.
     scope = f"{organization_id}:{project.workspace_id}"
-    cached = cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}")
-    assert cached == {"not_found": True}
+    cached = cache.get(f"custom_model_pricing:v4:{scope}:{model_hash}")
+    generation = cache.get(f"custom_model_pricing:v4:{organization_id}:pattern_gen")
+    assert generation
+    assert cached == {"not_found": True, "gen": generation}
+    assert cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}") is None
     assert cache.get(f"custom_model_pricing:v2:{scope}:{model}") is None
     assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None
@@ -1640,6 +1673,413 @@ def test_malformed_events_and_extra_event_keys_are_redacted(
 
     assert response.status_code == 200, response.content
     assert _stored("bulk-pii-malformed").span_events == stored
+
+
+# File-read evidence the bulk path takes out before redaction.
+FILE_PATH = "/home/synthetic/private/notes.md"
+FILE_EVIDENCE = {"fi.skill.files_read.path": FILE_PATH}
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("evidence", [False, True])
+def test_text_attribute_fields_are_redacted_whole_without_file_evidence(
+    auth_client, project, trace, redaction, evidence
+):
+    """Attribute and event fields sent as JSON text are scrubbed whole, as any
+    text field is, so a value under a key that is not a content key is redacted
+    too. File evidence is taken out first, and the field stays text."""
+    _redaction(project, redaction)
+    extra = FILE_EVIDENCE if evidence else {}
+    attributes = {"app.note": f"to {EMAIL}", **extra}
+    events = [{"name": "read", "attributes": {"app.note": f"to {EMAIL}", **extra}}]
+    sent = {
+        **_span(project, trace, "bulk-pii-text"),
+        "span_attributes": json.dumps(attributes),
+        "eval_attributes": json.dumps(attributes),
+        "resource_attributes": json.dumps(attributes),
+        "span_events": json.dumps(events),
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-text")
+    note = {"app.note": f"to {EMAIL_TOKEN if redaction else EMAIL}"}
+    expected = json.dumps(note)
+    assert span.span_attributes == expected
+    assert span.eval_attributes == expected
+    assert span.resource_attributes == expected
+    assert span.span_events == json.dumps([{"name": "read", "attributes": note}])
+    stored = _stored_text(span) + json.dumps(span.eval_attributes)
+    assert FILE_PATH not in stored
+    if redaction:
+        assert EMAIL not in stored
+
+
+def test_text_event_attributes_are_redacted_whole_without_file_evidence(
+    auth_client, project, trace
+):
+    """An event whose attributes are JSON text holding file evidence keeps them
+    as text without it, and is redacted as an event with text attributes is."""
+    _redaction(project, True)
+    attributes = json.dumps({"note": CARD, **FILE_EVIDENCE})
+    sent = {
+        **_span(project, trace, "bulk-pii-event-text"),
+        "span_events": [{"name": "x", "attributes": attributes}],
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    assert _stored("bulk-pii-event-text").span_events == [
+        {"name": "x", "attributes": json.dumps({"note": CARD_TOKEN})}
+    ]
+
+
+# JSON text cut short: it reads as no container, and it names the namespace.
+CUT_SHORT_ATTRIBUTES = '{"fi.skill.files_read.path": "' + FILE_PATH
+CUT_SHORT_EVENTS = '[{"name": "read", "attributes": ' + CUT_SHORT_ATTRIBUTES
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize(
+    "events,kept",
+    [
+        (CUT_SHORT_EVENTS, []),
+        (
+            [{"name": "read", "attributes": CUT_SHORT_ATTRIBUTES}],
+            [{"name": "read", "attributes": {}}],
+        ),
+    ],
+)
+def test_unreadable_text_naming_file_evidence_is_stored_empty(
+    auth_client, project, trace, redaction, events, kept
+):
+    """Text that does not read as its field's container is kept as sent unless
+    it names the file-read namespace; then it is stored empty, as the readers
+    read it."""
+    _redaction(project, redaction)
+    sent = {
+        **_span(project, trace, "bulk-pii-cut-short"),
+        "span_attributes": CUT_SHORT_ATTRIBUTES,
+        "eval_attributes": CUT_SHORT_ATTRIBUTES,
+        "resource_attributes": CUT_SHORT_ATTRIBUTES,
+        "span_events": events,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-cut-short")
+    assert span.span_attributes == span.eval_attributes == {}
+    assert span.resource_attributes == {}
+    assert span.span_events == kept
+
+
+# The reserved key written with a JSON escape, so no text below holds the mark.
+ESCAPED_DOTTED_KEY = '"fi.skill.files\\u005fread.path"'
+ESCAPED_REPEATED = (
+    '{"fi": {"skill": {"files\\u005fread": {"path": "' + FILE_PATH + '"}}}, "fi": 1}'
+)
+ESCAPED_CUT_SHORT = "{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH
+ESCAPED_OVER_ENCODED = json.dumps(
+    json.dumps("{" + ESCAPED_DOTTED_KEY + ': "' + FILE_PATH + '"}')
+)
+# The mark's first letter escaped two layers down, with that escape's own "u"
+# escaped by the layer above it.
+ESCAPED_ESCAPE_KEY = '"fi.skill.\\\\\\u00750066iles_read.path"'
+ESCAPED_ESCAPE_CUT_SHORT = "{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH
+ESCAPED_ESCAPE_OVER_ENCODED = json.dumps(
+    json.dumps("{" + ESCAPED_ESCAPE_KEY + ': "' + FILE_PATH + '"}')
+)
+EVENT_HEAD = '[{"name": "read", "attributes": '
+
+
+@pytest.mark.parametrize(
+    "attributes,events,kept_attributes,kept_events",
+    [
+        (
+            ESCAPED_REPEATED,
+            [{"name": "read", "attributes": ESCAPED_REPEATED}],
+            '{"fi": 1}',
+            [{"name": "read", "attributes": '{"fi": 1}'}],
+        ),
+        (ESCAPED_CUT_SHORT, EVENT_HEAD + ESCAPED_CUT_SHORT, {}, []),
+        (
+            ESCAPED_CUT_SHORT,
+            [{"name": "read", "attributes": ESCAPED_CUT_SHORT}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+        (
+            ESCAPED_OVER_ENCODED,
+            [{"name": "read", "attributes": ESCAPED_OVER_ENCODED}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_OVER_ENCODED, ESCAPED_OVER_ENCODED, {}, []),
+        (ESCAPED_ESCAPE_CUT_SHORT, EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, {}, []),
+        (
+            ESCAPED_ESCAPE_OVER_ENCODED,
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_OVER_ENCODED}],
+            {},
+            [{"name": "read", "attributes": {}}],
+        ),
+    ],
+)
+def test_an_escaped_file_evidence_key_is_not_stored_when_not_redacting(
+    auth_client, project, trace, attributes, events, kept_attributes, kept_events
+):
+    """A reserved key written with a JSON escape is found as the plain key is:
+    repeated-key copies are written out, and text that does not read as its
+    container is stored empty. The project keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        **_span(project, trace, "bulk-pii-escaped"),
+        "span_attributes": attributes,
+        "span_events": events,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-escaped")
+    assert span.span_attributes == kept_attributes
+    assert span.span_events == kept_events
+    assert FILE_PATH not in _stored_text(span)
+
+
+def test_a_doubly_escaped_file_evidence_key_is_not_stored_when_redacting(
+    auth_client, project, trace
+):
+    """Text that does not read as its container is checked before the scrub,
+    so a project that redacts stores it empty as one that does not."""
+    _redaction(project, True)
+    sent = {
+        **_span(project, trace, "bulk-pii-escaped-escape"),
+        "span_attributes": ESCAPED_ESCAPE_CUT_SHORT,
+        "span_events": EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT,
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-escaped-escape")
+    assert span.span_attributes == {}
+    assert span.span_events == []
+    assert FILE_PATH not in _stored_text(span)
+
+
+# A ``fi`` container held as text that repeats a key: the first copy holds the
+# evidence, and the last value, which is what the text reads as, hides it.
+HIDDEN_FI_TEXT = (
+    '{"skill": {"files_read": {"path": "' + FILE_PATH + '"}}, "skill": {"n": 1}}'
+)
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_bulk_container_text_repeating_a_key_is_written_again(
+    auth_client, project, trace, redaction
+):
+    """A ``fi`` value held as text that repeats a key is stored as what it
+    reads as, in attributes and in events, so the hidden copy is not kept."""
+    _redaction(project, redaction)
+    sent = {
+        **_span(project, trace, "bulk-pii-hidden-fi"),
+        "span_attributes": {"fi": HIDDEN_FI_TEXT, "llm.model_name": "gpt-4o"},
+        "span_events": [{"name": "read", "attributes": {"fi": HIDDEN_FI_TEXT}}],
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-hidden-fi")
+    assert FILE_PATH not in _stored_text(span)
+    assert json.loads(span.span_attributes["fi"]) == {"skill": {"n": 1}}
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+    event_fi = span.span_events[0]["attributes"]["fi"]
+    assert json.loads(event_fi) == {"skill": {"n": 1}}
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_bulk_container_text_that_does_not_read_as_an_object_is_dropped(
+    auth_client, project, trace, redaction
+):
+    """A ``fi`` value held as text cut short cannot be shown free of the
+    evidence it holds, so the key is dropped and the rest is kept."""
+    _redaction(project, redaction)
+    cut = HIDDEN_FI_TEXT[: HIDDEN_FI_TEXT.index(FILE_PATH) + len(FILE_PATH)]
+    sent = {
+        **_span(project, trace, "bulk-pii-cut-fi"),
+        "span_attributes": {"fi": cut, "llm.model_name": "gpt-4o"},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-cut-fi")
+    assert FILE_PATH not in _stored_text(span)
+    assert "fi" not in span.span_attributes
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+
+
+def test_rest_container_text_repeating_a_key_is_written_again(
+    trace_write_client, project, trace
+):
+    """The single-span create writes a repeating ``fi`` text again as bulk
+    does, on a project that keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        "id": "rest-hidden-fi",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": [{"name": "read", "attributes": {"fi": HIDDEN_FI_TEXT}}],
+    }
+
+    response = trace_write_client.post("/tracer/observation-span/", sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-hidden-fi")
+    assert FILE_PATH not in _stored_text(span)
+    event_fi = span.span_events[0]["attributes"]["fi"]
+    assert json.loads(event_fi) == {"skill": {"n": 1}}
+
+
+def test_a_text_eval_attributes_in_span_attributes_is_cleaned_then_redacted(
+    auth_client, project, trace
+):
+    """File evidence goes from text held in a dict's eval_attributes, and a
+    value under a content key inside that text is redacted."""
+    _redaction(project, True)
+    inner = json.dumps({"input.value": f"to {EMAIL}", **FILE_EVIDENCE})
+    sent = {
+        **_span(project, trace, "bulk-pii-eval-text"),
+        "span_attributes": {"llm.model_name": "gpt-4o", "eval_attributes": inner},
+    }
+
+    response = _post(auth_client, [sent])
+
+    assert response.status_code == 200, response.content
+    span = _stored("bulk-pii-eval-text")
+    stored = _stored_text(span)
+    assert FILE_PATH not in stored
+    assert EMAIL not in stored
+    assert span.span_attributes["llm.model_name"] == "gpt-4o"
+    assert json.loads(span.span_attributes["eval_attributes"]) == {
+        "input.value": f"to {EMAIL_TOKEN}"
+    }
+
+
+def _keyed_events(value, extra):
+    """One event with *value* as a key of the event and of its attributes."""
+    return [{"name": "read", value: "key", "attributes": {value: "key", **extra}}]
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+@pytest.mark.parametrize("evidence", [False, True])
+def test_rest_span_text_events_are_redacted_whole(
+    trace_write_client, project, trace, redaction, evidence
+):
+    """Create and update keep events sent as JSON text as text, without any
+    file evidence, so redaction scrubs them whole: keys as well as values."""
+    _redaction(project, redaction)
+    extra = FILE_EVIDENCE if evidence else {}
+    url = "/tracer/observation-span/"
+    sent = {
+        "id": "rest-text-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": json.dumps(_keyed_events(EMAIL, extra)),
+    }
+
+    response = trace_write_client.post(url, sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-text-events")
+    value = EMAIL_TOKEN if redaction else EMAIL
+    assert span.span_events == json.dumps(_keyed_events(value, {}))
+
+    changes = {"span_events": json.dumps(_keyed_events(EMAIL_2, extra))}
+    response = trace_write_client.patch(f"{url}{span.pk}/", changes, format="json")
+
+    assert response.status_code == 200, response.content
+    span.refresh_from_db()
+    value = EMAIL_TOKEN if redaction else EMAIL_2
+    assert span.span_events == json.dumps(_keyed_events(value, {}))
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_rest_span_unreadable_events_naming_file_evidence_are_stored_empty(
+    trace_write_client, project, trace, redaction
+):
+    _redaction(project, redaction)
+    url = "/tracer/observation-span/"
+    sent = {
+        "id": "rest-cut-short-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": CUT_SHORT_EVENTS,
+    }
+
+    response = trace_write_client.post(url, sent, format="json")
+
+    assert response.status_code == 201, response.content
+    assert _stored("rest-cut-short-events").span_events == []
+
+
+@pytest.mark.parametrize(
+    "events,kept",
+    [
+        (
+            [{"name": "read", "attributes": ESCAPED_REPEATED}],
+            [{"name": "read", "attributes": '{"fi": 1}'}],
+        ),
+        (EVENT_HEAD + ESCAPED_CUT_SHORT, []),
+        (
+            [{"name": "read", "attributes": ESCAPED_CUT_SHORT}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (
+            [{"name": "read", "attributes": ESCAPED_OVER_ENCODED}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_OVER_ENCODED, []),
+        (EVENT_HEAD + ESCAPED_ESCAPE_CUT_SHORT, []),
+        (
+            [{"name": "read", "attributes": ESCAPED_ESCAPE_CUT_SHORT}],
+            [{"name": "read", "attributes": {}}],
+        ),
+        (ESCAPED_ESCAPE_OVER_ENCODED, []),
+    ],
+)
+def test_rest_span_events_with_an_escaped_file_evidence_key_are_not_stored(
+    trace_write_client, project, trace, events, kept
+):
+    """The single-span create checks events as bulk does: a reserved key written
+    with a JSON escape is found in repeated-key, cut-short and over-encoded
+    text, on a project that keeps everything else as sent."""
+    _redaction(project, False)
+    sent = {
+        "id": "rest-escaped-events",
+        "project": str(project.pk),
+        "trace": str(trace.pk),
+        "name": "read",
+        "observation_type": "tool",
+        "span_events": events,
+    }
+
+    response = trace_write_client.post("/tracer/observation-span/", sent, format="json")
+
+    assert response.status_code == 201, response.content
+    span = _stored("rest-escaped-events")
+    assert span.span_events == kept
+    assert FILE_PATH not in _stored_text(span)
 
 
 # A content key nested in an attribute's value, with this many dicts on the way;
@@ -1805,3 +2245,70 @@ def test_each_column_and_the_attribute_it_is_read_from_agree(
             assert EMAIL not in json.dumps(stored), column
         else:
             assert stored == sent, column
+
+
+@pytest.mark.parametrize(
+    "case_id,links_value",
+    [
+        (
+            "json-list",
+            lambda trace_hex: json.dumps(
+                [
+                    {"trace_id": trace_hex, "span_id": EMAIL},
+                    {"trace_id": trace_hex, "span_id": "0123456789abcdef"},
+                ]
+            ),
+        ),
+        (
+            "json-dict",
+            lambda trace_hex: json.dumps({"trace_id": trace_hex, "span_id": EMAIL}),
+        ),
+        (
+            "bare-dict",
+            lambda trace_hex: {"trace_id": trace_hex, "span_id": EMAIL},
+        ),
+        (
+            "opaque-string",
+            lambda _trace_hex: f"link-{EMAIL}",
+        ),
+        (
+            "malformed-json-string",
+            lambda _trace_hex: f'[{{"span_id": "{EMAIL}"',
+        ),
+        (
+            "list-with-non-dict-entries",
+            lambda trace_hex: [
+                EMAIL,
+                json.dumps({"trace_id": trace_hex, "span_id": EMAIL}),
+            ],
+        ),
+    ],
+)
+def test_bulk_non_list_and_non_dict_link_attributes_are_scrubbed(
+    auth_client, project, trace, case_id, links_value
+):
+    """Bulk span create scrubs fi.otel.links even when sent as JSON text, a
+    bare dict, an opaque string, or a list containing non-dict entries."""
+    _redaction(project, True)
+    raw_links = links_value(trace.pk.hex)
+    sent_span = {
+        **_span(project, trace, f"bulk-links-{case_id}"),
+        "span_attributes": {"fi.otel.links": raw_links},
+        "eval_attributes": {"fi.otel.links": raw_links},
+    }
+
+    response = _post(auth_client, [sent_span])
+
+    assert response.status_code == 200, response.content
+    stored = _stored(f"bulk-links-{case_id}")
+    expected_token = _id_token(project, "EMAIL_ADDRESS", EMAIL)
+    for attr_field in ("span_attributes", "eval_attributes"):
+        stored_links = getattr(stored, attr_field)["fi.otel.links"]
+        assert EMAIL not in json.dumps(stored_links), (case_id, attr_field)
+        assert expected_token in json.dumps(stored_links), (case_id, attr_field)
+        if case_id == "json-list":
+            parsed = json.loads(stored_links)
+            assert parsed == [
+                {"trace_id": trace.pk.hex, "span_id": expected_token},
+                {"trace_id": trace.pk.hex, "span_id": "0123456789abcdef"},
+            ]

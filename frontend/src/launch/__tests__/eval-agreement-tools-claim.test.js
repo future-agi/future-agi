@@ -12,9 +12,9 @@ describe("evals.agreementTools improve endpoint", () => {
     expect(MADE_REAL_PATHS.EVAL).toContain(IMPROVE);
   });
 
-  it("limits the existing tools contract to served judge improvement", () => {
+  it("claims improvement, comparison and training, which the server serves", () => {
     expect(SURFACE_BY_ID["evals.agreementTools"]).toMatchObject({
-      label: "Improve judge instructions against human labels",
+      label: "Improve, compare and train a judge against human labels",
       madeRealBy: "EVAL",
       ships: "shown",
       parent: "evals.agreement",
@@ -22,7 +22,7 @@ describe("evals.agreementTools improve endpoint", () => {
       options: [],
     });
     expect(SURFACE_BY_ID["evals.agreementTools"].why).toMatch(
-      /does not claim compare, training or confidence/i,
+      /stored scores .* charged evaluation/i,
     );
   });
 

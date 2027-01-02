@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: listen-notes
+version: 1.1.0
+name: Listen Notes
+description: Search podcasts, episodes, genres, and audio transcripts via Listen Notes API.
+vendor:
+  name: Listen Notes
+  domains:
+  - listennotes.com
+eeCategory: research
+group: other
+categories:
+- research
+- media
+- search
+tags:
+- podcasts
+- audio
+- search
+docsUrl: https://www.listennotes.com/api/docs/
+defaultProvider: managed
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.listennotes.com/api/docs/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

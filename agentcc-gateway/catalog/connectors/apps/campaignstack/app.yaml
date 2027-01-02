@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: campaignstack
+version: 1.0.0
+name: Campaignstack
+description: 'Run B2B outreach from your AI agent: 250+ tools for campaigns, leads, LinkedIn and email workflows.'
+vendor:
+  name: Campaignstack
+  domains:
+  - campaignstack.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://campaignstack.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://campaignstack.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

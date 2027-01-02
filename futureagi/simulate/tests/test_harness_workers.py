@@ -1689,6 +1689,88 @@ def test_a_recorded_timeline_places_the_call_s_messages_on_the_tool_calls_clock(
     assert said["Refund issued"] == "2024-11-01T09:50:11.200000+00:00"
 
 
+def test_a_tool_call_shown_at_a_text_call_s_end_keeps_the_clock_it_ran_on():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    started = datetime(2024, 11, 1, 9, 50, tzinfo=UTC)
+    start = started.timestamp()
+    call = SimpleNamespace(started_at=started)
+    # Ran 12 s in, after the 10 s call ended: shown at its end, kept as observed.
+    bounded = [
+        {
+            "name": "lookup",
+            "at": start + 12,
+            "start_time_ms": 10000,
+            "observed_start_time_ms": 12000,
+        },
+    ]
+    assert harness_workers._clock_start(call, bounded) == start
+    # A row that was never bounded reads as it always did.
+    unbounded = [{"name": "lookup", "at": start + 12, "start_time_ms": 12000}]
+    assert harness_workers._clock_start(call, unbounded) == start
+
+
+@pytest.mark.django_db
+def test_a_text_call_s_messages_keep_when_they_were_said_in_receipt_order(
+    user, workspace, storage, settings
+):
+    from django.utils import timezone
+
+    from simulate.models import CallExecution
+    from simulate.models.chat_message import ChatMessageModel
+    from simulate.tests.test_harness_versioning_picks import _create, _environment
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    run = _create(_environment(user, workspace, "workers-bounded", storage), key="b")
+    call = CallExecution.objects.filter(test_execution_id=run.test_execution_id).first()
+    # Written out of receipt order; the reply was said after the call ended.
+    for ordinal, role, text, offset, observed in (
+        (1, "assistant", "Refund issued", 10000, 12000),
+        (0, "user", "Refund order 1043", 4300, None),
+    ):
+        item = {"role": role, "content": text, "start_time_ms": offset}
+        if observed is not None:
+            item["observed_start_time_ms"] = observed
+        ChatMessageModel.objects.create(
+            call_execution=call,
+            role=role,
+            messages=[text],
+            content=[item],
+            session_id=f"alk-chat-{call.id}",
+            tool_calls=[],
+            receipt_ordinal=ordinal,
+            organization=call.test_execution.run_test.organization,
+            workspace=call.test_execution.run_test.workspace,
+        )
+    # A zero-span receipt stores every row at one instant.
+    ChatMessageModel.objects.filter(call_execution=call).update(
+        created_at=timezone.now()
+    )
+
+    # A rerun snapshot keeps the bounded time it displays, and when it was said.
+    kept = harness_workers.timed_messages(call)
+    assert kept == [
+        {
+            "speaker_role": "user",
+            "content": "Refund order 1043",
+            "start_time_ms": 4300,
+        },
+        {
+            "speaker_role": "assistant",
+            "content": "Refund issued",
+            "start_time_ms": 10000,
+            "observed_start_time_ms": 12000,
+        },
+    ]
+    # The worker record places each message on the clock it was said on.
+    assert harness_workers._transcript_said(kept) == [
+        (4300, "user", "Refund order 1043"),
+        (12000, "agent", "Refund issued"),
+    ]
+
+
 @pytest.mark.django_db
 def test_a_requester_with_no_organization_is_refused_before_any_call_is_read(
     django_assert_num_queries,
@@ -3084,6 +3166,7 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     for failure in (
         {"domain": "simulator", "code": "worker_limits_not_enforced"},
         {"domain": "simulator", "code": "evidence_missing"},
+        {"domain": "artifact", "code": "evidence_missing"},
         {"domain": "environment"},
         {"domain": "grading", "code": "check_broken"},
     ):
@@ -3103,6 +3186,41 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     )
     # A call the job closed without a receipt ended the way the job did.
     assert trial_ending(call(CallExecution.CallStatus.FAILED), lost) == "infrastructure"
+
+
+def test_an_unmeasured_trial_ends_like_one_with_missing_evidence_whatever_domain_was_stored():
+    from types import SimpleNamespace
+
+    from simulate.constants.hosted_harness import FAILURE_DOMAIN_BY_CODE
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_worker_states import (
+        _ENDED_FAILURE_CODES,
+        trial_ending,
+    )
+
+    job = SimpleNamespace(state=HostedHarnessJob.State.RUNNING, failure=None)
+
+    def ending(code, domain):
+        receipt = {"failure": {"domain": domain, "code": code}}
+        return trial_ending(
+            SimpleNamespace(
+                status="completed", call_metadata={"hosted_harness_receipt": receipt}
+            ),
+            job,
+        )
+
+    # New receipts store "artifact"; rows ingested before the domain moved still hold "simulator".
+    for domain in ("artifact", "simulator"):
+        assert ending("evidence_unmeasured", domain) == "ended"
+        assert ending("evidence_unmeasured", domain) == ending(
+            "evidence_missing", domain
+        )
+    # Every code the shared map settles counts as ended, so the two cannot drift.
+    assert frozenset(FAILURE_DOMAIN_BY_CODE) <= _ENDED_FAILURE_CODES
+    for code, domain in FAILURE_DOMAIN_BY_CODE.items():
+        assert ending(code, domain) == "ended"
+    # An artifact failure the map does not settle is still an infrastructure ending.
+    assert ending("bundle_unreadable", "artifact") == "infrastructure"
 
 
 @pytest.mark.django_db

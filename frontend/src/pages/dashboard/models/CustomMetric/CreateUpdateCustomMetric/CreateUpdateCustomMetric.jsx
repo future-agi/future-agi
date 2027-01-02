@@ -213,11 +213,11 @@ const CustomMetricForm = React.forwardRef(({ onClose, updateData }, ref) => {
               label="Name"
               sx={{
                 "& .MuiInputBase-input": {
-                  // fontSize: "24px",
+                  // fontSize: "22px",
                   fontWeight: 600,
                 },
                 "& .MuiInputLabel-root": {
-                  // fontSize: "24px", // Default font size
+                  // fontSize: "22px", // Default font size
                 },
               }}
               autoFocus
@@ -256,7 +256,7 @@ const CustomMetricForm = React.forwardRef(({ onClose, updateData }, ref) => {
                       onClick={() => setSuggestedPrompt(null)}
                       size="small"
                     >
-                      <Iconify icon="solar:close-linear" width={16} />
+                      <Iconify icon="solar:close-linear" width={14} />
                     </IconButton>
                   </Box>
                   <Box
@@ -329,12 +329,12 @@ const CustomMetricForm = React.forwardRef(({ onClose, updateData }, ref) => {
                         >
                           <Typography
                             color="text.disabled"
-                            fontSize={12}
+                            fontSize={11}
                             fontWeight={600}
                           >
                             Define your metric in Natural Language
                           </Typography>
-                          <Typography color="text.disabled" fontSize={12}>
+                          <Typography color="text.disabled" fontSize={11}>
                             Eg:
                             <br />
                             1. Create metric to measure hallucination in the

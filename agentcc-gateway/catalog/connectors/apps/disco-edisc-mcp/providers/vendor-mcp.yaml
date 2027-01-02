@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "disco-edisc-mcp"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "1.0.1"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -33,7 +33,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "transport.url"
     url: "https://www.csdisco.com/platform"

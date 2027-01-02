@@ -45,6 +45,9 @@ from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
 
+# After a failed connection, wait this long until the next attempt.
+RECONNECT_COOLDOWN_SECONDS = 5.0
+
 
 @dataclass
 class RunningTaskInfo:
@@ -92,6 +95,8 @@ class DistributedStateManager:
         self._redis_client: Optional[redis.Redis] = None
         self._pubsub: Optional[redis.client.PubSub] = None
         self._redis_available = False
+        self._connect_failed_at: float | None = None  # time.monotonic()
+        self._reconnect_lock = threading.Lock()
         self._subscribers: Dict[str, List[Callable]] = {}
         self._listener_thread: Optional[threading.Thread] = None
         self._stop_listener = threading.Event()
@@ -109,10 +114,36 @@ class DistributedStateManager:
             )
             self._redis_client.ping()
             self._redis_available = True
+            self._connect_failed_at = None
             logger.info(f"Distributed state manager connected to Redis")
         except RedisError as e:
             logger.warning(f"Failed to connect to Redis for state management: {e}")
             self._redis_available = False
+            self._connect_failed_at = time.monotonic()
+
+    def _ready(self) -> bool:
+        """True if Redis is connected, after a reconnect attempt when one is due."""
+        return self._redis_available or self._reconnect()
+
+    def _reconnect(self) -> bool:
+        """
+        Retry a failed connection, at most once per cooldown.
+
+        One thread makes the attempt; the others do not wait for it and see Redis
+        as unavailable.
+        """
+        if not self._reconnect_lock.acquire(blocking=False):
+            return self._redis_available
+        try:
+            failed_at = self._connect_failed_at
+            if (
+                failed_at is not None
+                and time.monotonic() - failed_at >= RECONNECT_COOLDOWN_SECONDS
+            ):
+                self._connect_redis()
+            return self._redis_available
+        finally:
+            self._reconnect_lock.release()
 
     def _get_key(self, name: str) -> str:
         """Generate the full Redis key."""
@@ -133,7 +164,7 @@ class DistributedStateManager:
         Returns:
             True if set successfully.
         """
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -151,7 +182,7 @@ class DistributedStateManager:
             logger.error(f"Failed to set key {key}: {e}")
             return False
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: Any = None, *, strict: bool = False) -> Any:
         """
         Get a value from distributed state.
 
@@ -162,7 +193,9 @@ class DistributedStateManager:
         Returns:
             The stored value or default.
         """
-        if not self._redis_available:
+        if not self._ready():
+            if strict:
+                raise RedisError("Distributed state is unavailable")
             return default
 
         full_key = self._get_key(key)
@@ -177,11 +210,13 @@ class DistributedStateManager:
                 return value
         except RedisError as e:
             logger.error(f"Failed to get key {key}: {e}")
+            if strict:
+                raise
             return default
 
     def delete(self, key: str) -> bool:
         """Delete a key from distributed state."""
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -193,7 +228,7 @@ class DistributedStateManager:
 
     def exists(self, key: str) -> bool:
         """Check if a key exists."""
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -214,7 +249,7 @@ class DistributedStateManager:
         Returns:
             Number of subscribers that received the message.
         """
-        if not self._redis_available:
+        if not self._ready():
             return 0
 
         try:
@@ -334,12 +369,14 @@ class DistributedEvaluationTracker(DistributedStateManager):
             )
             return False
 
-    def mark_completed(self, eval_id: int) -> bool:
+    def mark_completed(self, eval_id: int, run_token: str | None = None) -> bool:
         """
         Mark an evaluation as completed and remove from tracking.
 
         Args:
             eval_id: The evaluation ID.
+            run_token: When set, delete only if the entry still carries this
+                token, so a run that lost ownership cannot remove its successor.
 
         Returns:
             True if successfully removed.
@@ -348,6 +385,8 @@ class DistributedEvaluationTracker(DistributedStateManager):
         self._local_running.discard(key)
 
         try:
+            if run_token is not None:
+                return self._delete_if_token(key, run_token)
             result = self.delete(key)
             if result:
                 logger.info(
@@ -365,6 +404,74 @@ class DistributedEvaluationTracker(DistributedStateManager):
                 f"Error marking evaluation {eval_id} as completed: {e}",
                 extra={"eval_id": str(eval_id), "error": str(e)},
             )
+            return False
+
+    def _delete_if_token(self, key: str, run_token: str) -> bool:
+        """Owner-only delete: WATCH/MULTI so a successor's freshly published entry is never removed."""
+        client = self._redis_client if self._ready() else None
+        if client is None:
+            return False
+        full_key = self._get_key(key)
+
+        def _release(pipe: redis.client.Pipeline) -> bool:
+            raw: Any = pipe.get(full_key)
+            if raw is None:
+                return False
+            info = RunningTaskInfo.from_dict(json.loads(raw))
+            if (info.metadata or {}).get("run_token") != run_token:
+                logger.info(
+                    "Not releasing %s: entry now belongs to another run",
+                    key,
+                    extra={"key": key},
+                )
+                return False
+            pipe.multi()
+            pipe.delete(full_key)
+            return True
+
+        return bool(client.transaction(_release, full_key, value_from_callable=True))
+
+    def is_reachable(self) -> bool:
+        """True if Redis answers right now; is_available is only the last connect."""
+        client = self._redis_client if self._ready() else None
+        if client is None:
+            return False
+        try:
+            return bool(client.ping())
+        except Exception:  # noqa: BLE001 - Redis health probe; any failure means unreachable
+            return False
+
+    def refresh_running(
+        self, eval_id: int, ttl: int | None = None, run_token: str | None = None
+    ) -> bool:
+        """Owner-only lease renewal: re-sets the entry with a fresh TTL and stamps metadata["renewed_at"]."""
+        client = self._redis_client if self._ready() else None
+        if client is None:
+            return False
+        full_key = self._get_key(str(eval_id))
+        ttl = ttl or self.default_ttl
+
+        def _renew(pipe: redis.client.Pipeline) -> bool:
+            raw: Any = pipe.get(full_key)
+            if raw is None:
+                return False
+            info = RunningTaskInfo.from_dict(json.loads(raw))
+            if info.instance_id != self._instance_id or (
+                run_token is not None
+                and (info.metadata or {}).get("run_token") != run_token
+            ):
+                return False
+            info.metadata = dict(info.metadata or {})
+            info.metadata["renewed_at"] = datetime.utcnow().isoformat()
+            pipe.multi()
+            pipe.set(full_key, json.dumps(info.to_dict()), ex=ttl)
+            return True
+
+        try:
+            # WATCH aborts the write if the entry changed (e.g. mark_completed deleted it) between GET and SET.
+            return bool(client.transaction(_renew, full_key, value_from_callable=True))
+        except Exception as e:  # noqa: BLE001 - Redis call; a failed renewal reports False and the owner fences
+            logger.warning("Failed to refresh running entry %s: %s", eval_id, e)
             return False
 
     def is_running(self, eval_id: int) -> bool:
@@ -391,7 +498,9 @@ class DistributedEvaluationTracker(DistributedStateManager):
         """
         return str(eval_id) in self._local_running
 
-    def get_running_info(self, eval_id: int) -> Optional[RunningTaskInfo]:
+    def get_running_info(
+        self, eval_id: int, *, strict: bool = False
+    ) -> RunningTaskInfo | None:
         """
         Get information about a running evaluation.
 
@@ -401,12 +510,25 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Returns:
             RunningTaskInfo if running, None otherwise.
         """
-        data = self.get(str(eval_id))
+        data = self.get(str(eval_id), strict=strict)
         if data:
-            return RunningTaskInfo.from_dict(data)
+            info = RunningTaskInfo.from_dict(data)
+            info.cancel_requested = (
+                self.get_cancel_request(
+                    eval_id, (info.metadata or {}).get("run_token"), strict=strict
+                )
+                is not None
+            )
+            return info
         return None
 
-    def request_cancel(self, eval_id: int, reason: str = "") -> bool:
+    def request_cancel(
+        self,
+        eval_id: int,
+        reason: str = "",
+        target: str | None = None,
+        replacement: bool = False,
+    ) -> bool:
         """
         Request cancellation of an evaluation.
 
@@ -415,6 +537,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Args:
             eval_id: The evaluation ID to cancel.
             reason: Optional reason for cancellation.
+            target: Optional run token; when set only that run honours the flag.
 
         Returns:
             True if cancel request was sent.
@@ -424,34 +547,21 @@ class DistributedEvaluationTracker(DistributedStateManager):
 
         try:
             # Set cancel flag
-            cancel_info = {
+            cancel_info: dict[str, Any] = {
                 "eval_id": str(eval_id),
                 "requested_at": datetime.utcnow().isoformat(),
                 "requested_by": self._instance_id,
                 "reason": reason,
             }
-            self.set(cancel_key, cancel_info, ttl=3600)
+            if target:
+                cancel_info["target"] = target
+            if replacement:
+                cancel_info["replacement"] = True
+            if not self.set(cancel_key, cancel_info, ttl=3600):
+                return False
 
-            # Update the running info to mark cancel requested
-            info = self.get_running_info(eval_id)
-            if info:
-                info.cancel_requested = True
-                self.set(key, info.to_dict())
-                logger.info(
-                    f"Requested cancellation for evaluation {eval_id}",
-                    extra={
-                        "eval_id": str(eval_id),
-                        "reason": reason,
-                        "running_on": info.instance_id,
-                        "requested_by": self._instance_id,
-                    },
-                )
-            else:
-                logger.warning(
-                    f"Cancellation requested for evaluation {eval_id} but it is not currently running",
-                    extra={"eval_id": str(eval_id), "reason": reason},
-                )
-
+            # The cancel key is authoritative. Rewriting the lease here would
+            # race a renewal/reclaim and could restore a previous owner's token.
             # Publish cancel message for immediate notification
             self.publish(f"cancel:{eval_id}", cancel_info)
 
@@ -463,20 +573,27 @@ class DistributedEvaluationTracker(DistributedStateManager):
             )
             return False
 
-    def should_cancel(self, eval_id: int) -> bool:
-        """
-        Check if an evaluation should be cancelled.
+    def get_cancel_request(
+        self,
+        eval_id: int | str | uuid.UUID,
+        run_token: str | None = None,
+        *,
+        strict: bool = False,
+    ) -> dict | None:
+        """Read a cancellation only when it applies to this run."""
+        info = self.get(f"cancel:{eval_id}", strict=strict)
+        if not isinstance(info, dict):
+            return None
+        target = info.get("target")
+        if run_token is not None and target and target != run_token:
+            return None
+        return info
 
-        Call this periodically in long-running evaluation loops.
-
-        Args:
-            eval_id: The evaluation ID.
-
-        Returns:
-            True if cancellation was requested.
-        """
-        cancel_key = f"cancel:{str(eval_id)}"
-        return self.exists(cancel_key)
+    def should_cancel(
+        self, eval_id: int | str | uuid.UUID, run_token: str | None = None
+    ) -> bool:
+        """Whether an untargeted cancellation or one for this run exists."""
+        return self.get_cancel_request(eval_id, run_token) is not None
 
     def clear_cancel_flag(self, eval_id: int) -> bool:
         """Clear the cancel flag after handling cancellation."""
@@ -490,7 +607,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Returns:
             List of RunningTaskInfo for all running evaluations.
         """
-        if not self._redis_available:
+        if not self._ready():
             return []
 
         try:
@@ -507,6 +624,9 @@ class DistributedEvaluationTracker(DistributedStateManager):
                 if data:
                     try:
                         info = RunningTaskInfo.from_dict(json.loads(data))
+                        info.cancel_requested = self.should_cancel(
+                            info.task_id, (info.metadata or {}).get("run_token")
+                        )
                         running.append(info)
                     except (json.JSONDecodeError, TypeError):
                         pass
@@ -538,7 +658,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Returns:
             Number of entries cleaned up.
         """
-        if not self._redis_available:
+        if not self._ready():
             return 0
 
         cleaned = 0

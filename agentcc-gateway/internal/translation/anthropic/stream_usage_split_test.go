@@ -35,7 +35,7 @@ func TestStreamSplitUsageAtFinish(t *testing.T) {
 					chunks = append(chunks, models.StreamChunk{ID: "split", Model: "acme/token"})
 				}
 				chunks = append(chunks, models.StreamChunk{ID: "split", Model: "acme/token", Usage: &output})
-				events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+				events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 				seen := collectEvents(t, events, errs)
 				starts, stops, deltas := 0, 0, 0
 				for _, event := range seen {

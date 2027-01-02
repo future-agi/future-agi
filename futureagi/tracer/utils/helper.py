@@ -1,7 +1,7 @@
 import json
 from collections.abc import MutableMapping
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypedDict
 
 import pandas as pd
@@ -10,6 +10,7 @@ from rest_framework import serializers
 from model_hub.models.choices import AnnotationTypeChoices, DataTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -247,8 +248,17 @@ def ensure_project_session_property_identities(config: list[dict]) -> list[dict]
     identities were added. Preserve any explicit non-system identity and stamp
     only legacy entries that do not have one.
     """
+    from tracer.services.clickhouse.query_builders.session_list import (
+        SessionListQueryBuilder,
+    )
 
-    copied_config = [dict(item) for item in config]
+    copied_config = [
+        {
+            **item,
+            "sortable": SessionListQueryBuilder.is_sortable_column(item.get("id")),
+        }
+        for item in config
+    ]
     return _attach_system_property_identity(
         copied_config,
         definition_source="sessions",
@@ -620,13 +630,19 @@ def get_project_eval_configs(
     project_id,
 ) -> tuple[list[CustomEvalConfig], list[str]]:
     """Non-deleted eval configs for a project, read from PG (no ClickHouse).
+    A Why re-score's own pinned copies (configs holding the re-score key) are
+    left out.
 
     Replaces the CH ``dictGet('trace_dict',...)`` discovery scan on the voice
     endpoints. Uses the ``(project, created_at)`` index. Returns
     ``(eval_configs, eval_config_ids)``.
     """
+    from django.db.models import Q
+
     qs = CustomEvalConfig.objects.filter(
-        project_id=project_id, deleted=False
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY),
+        project_id=project_id,
+        deleted=False,
     ).select_related("eval_template")
     configs = list(qs)
     return configs, [str(c.id) for c in configs]
@@ -831,6 +847,32 @@ def get_annotation_labels_for_project(project_id, organization=None, project_ids
     ).distinct()
 
 
+def get_session_annotation_labels_for_project(project_id, *, label_model=None):
+    """Find annotation labels that belong to a project's session grid.
+
+    A label belongs to a project's session grid when it has the project FK,
+    or it has at least one live Score on a session of that project
+    (``trace_session_id`` not null and ``tracer_project_id`` = *project_id*).
+    """
+    import inspect
+
+    from django.db.models import Q
+
+    from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
+
+    model = AnnotationsLabels if label_model is None else label_model
+    label_filter = model.objects.filter
+    if not inspect.ismethod(label_filter):
+        return label_filter(project_id=project_id, deleted=False)
+
+    source = AnnotationLabelScoresProjectPG()
+    score_label_ids = source.label_ids_for_project_sessions(project_id)
+    return label_filter(
+        Q(project_id=project_id) | Q(id__in=score_label_ids),
+        deleted=False,
+    ).distinct()
+
+
 def get_annotation_labels_by_project(
     project_ids: list[str], organization=None
 ) -> dict[str, list[AnnotationsLabels]]:
@@ -884,32 +926,64 @@ def get_annotation_labels_by_project(
 
 
 def update_span_column_config_based_on_annotations(
-    column_config: list[FieldConfig], annotation_labels: list[AnnotationsLabels]
+    column_config: list[FieldConfig],
+    annotation_labels: list[AnnotationsLabels],
+    *,
+    project_id=None,
+    project_ids=None,
 ):
+    from django.db.models import Q
+
     from model_hub.models.score import Score
 
     if not column_config:
         column_config = []
 
-    # Batch-fetch distinct annotators for all labels in one query
+    # Batch-fetch distinct annotators for all labels in one query.
+    # Scope to the requested tracer project(s) and trace/span scores so
+    # org-level labels never leak annotators from other projects or datasets.
     label_ids = [label.id for label in annotation_labels]
-    annotator_rows = (
-        Score.objects.filter(label_id__in=label_ids, deleted=False)
-        .values("label_id", "annotator_id", "annotator__name", "annotator__email")
-        .distinct()
-    )
-
-    # Build a map: label_id → {user_id: {userId, userName}}
     label_annotators_map: dict[str, dict] = {}
-    for row in annotator_rows:
-        lid = str(row["label_id"])
-        uid = str(row["annotator_id"])
-        if lid not in label_annotators_map:
-            label_annotators_map[lid] = {}
-        label_annotators_map[lid][uid] = {
-            "user_id": uid,
-            "user_name": row["annotator__name"] or row["annotator__email"] or "Unknown",
-        }
+    if label_ids:
+        score_qs = Score.no_workspace_objects.filter(
+            label_id__in=label_ids,
+            annotator_id__isnull=False,
+        )
+        if project_id is not None:
+            score_qs = score_qs.filter(
+                Q(trace_id__isnull=False) | Q(observation_span_id__isnull=False),
+                tracer_project_id=project_id,
+            )
+        elif project_ids is not None:
+            normalized_project_ids = tuple(
+                dict.fromkeys(str(pid) for pid in project_ids if pid)
+            )
+            if normalized_project_ids:
+                score_qs = score_qs.filter(
+                    Q(trace_id__isnull=False) | Q(observation_span_id__isnull=False),
+                    tracer_project_id__in=normalized_project_ids,
+                )
+            else:
+                score_qs = score_qs.none()
+
+        annotator_rows = (
+            score_qs.order_by()
+            .values("label_id", "annotator_id", "annotator__name", "annotator__email")
+            .distinct()
+        )
+
+        # Build a map: label_id -> {user_id: {user_id, user_name}}
+        for row in annotator_rows:
+            lid = str(row["label_id"])
+            uid = str(row["annotator_id"])
+            if lid not in label_annotators_map:
+                label_annotators_map[lid] = {}
+            label_annotators_map[lid][uid] = {
+                "user_id": uid,
+                "user_name": (
+                    row["annotator__name"] or row["annotator__email"] or "Unknown"
+                ),
+            }
 
     for label in annotation_labels:
         choices = []
@@ -1037,6 +1111,8 @@ def format_datetime_to_iso(val):
     """Convert a single datetime value to an ISO 8601 UTC string with 'Z' suffix."""
     if not val:
         return None
+    if getattr(val, "tzinfo", None) is not None:
+        val = val.astimezone(UTC)
     # Use strftime to produce a consistent UTC format, avoiding double-offset
     # when val is already timezone-aware (e.g. "2024-01-01T00:00:00+00:00Z").
     return val.strftime("%Y-%m-%dT%H:%M:%S.%fZ")

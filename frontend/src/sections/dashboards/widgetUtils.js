@@ -9,7 +9,7 @@ export const DISTRIBUTION_CHART_TYPE = "distribution";
 export const DISTRIBUTION_QUERY_MODE = "distribution";
 
 const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
-const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+export const TRACE_METRIC_SOURCES = new Set(["traces", "both", "all"]);
 
 export const isDistributionQuery = (queryConfig) =>
   queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
@@ -22,7 +22,7 @@ export const isDistributionMetric = (metric) => {
   ).toUpperCase();
   return (
     ["eval_metric", "evalMetric"].includes(type) &&
-    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    TRACE_METRIC_SOURCES.has(metric?.source || "traces") &&
     DISTRIBUTION_OUTPUT_TYPES.has(outputType)
   );
 };
@@ -184,6 +184,10 @@ export const getDashboardMetricSeriesState = (
         metricName: metric.name,
         aggregation: metric.aggregation,
         aggregateValue: metricSeries.aggregate_value,
+        // The API caps breakdowns and reports the pre-cap count per metric.
+        seriesTotal: metric.series_total ?? null,
+        seriesTruncated: metric.series_truncated === true,
+        seriesShown: metric.series_shown,
         unit: UNIT_LESS_AGGREGATIONS.has(metric.aggregation)
           ? ""
           : metric.unit ?? "",
@@ -599,6 +603,11 @@ export const groupPieSeries = (series = []) => {
         unit: s.unit ?? "",
         hasValues: false,
         slices: [],
+        ...(s.seriesTruncated && {
+          seriesTruncated: true,
+          seriesTotal: s.seriesTotal,
+          seriesShown: s.seriesShown,
+        }),
       });
     }
     const group = byMetric.get(s.metricIndex);
@@ -1284,31 +1293,29 @@ export const getVisibleIndices = (series = [], visibleSeries = null) => {
   return visibleSeries === null ? all : all.filter((i) => visibleSeries.has(i));
 };
 
-// A series ranks by its exact full-period value. Summing its bucket points
-// ranks an average or percentile by how many buckets it spans: a series at 50
-// over two buckets outranked one at 99 over one. A series without a finite
-// period value (dataset and simulation reads) ranks by its summed points.
-const getSeriesRankValue = (s) => {
-  if (s?.aggregateValue != null) {
-    const value = Number(s.aggregateValue);
-    if (Number.isFinite(value)) return value;
-  }
-  return (s?.data || []).reduce((sum, pt) => sum + (pt.y || 0), 0);
-};
-
 /**
- * The default visible set when a chart has more series than it shows: the
- * original indices of the `limit` highest-ranked series, in rank order. Ties
- * keep response order.
+ * The default visible set when a chart has more series than it shows. The API
+ * owns the ranking (it sends each metric's series largest first, a group-by's
+ * Other last; see rank_series in the dashboard query builder), so this
+ * keeps response order and ranks nothing itself: it takes each metric's next
+ * series in turn until `limit`, so one metric's breakdown cannot crowd out the
+ * others. Returns the original indices in that order.
  */
-export const getTopSeriesIndices = (series = [], limit = 10) =>
-  new Set(
+export const getTopSeriesIndices = (series = [], limit = 10) => {
+  const nextPosition = new Map();
+  return new Set(
     series
-      .map((s, i) => ({ i, rank: getSeriesRankValue(s) }))
-      .sort((a, b) => b.rank - a.rank || a.i - b.i)
+      .map((s, i) => {
+        const metric = s?.metricIndex ?? 0;
+        const position = nextPosition.get(metric) ?? 0;
+        nextPosition.set(metric, position + 1);
+        return { i, metric, position };
+      })
+      .sort((a, b) => a.position - b.position || a.metric - b.metric)
       .slice(0, limit)
       .map((r) => r.i),
   );
+};
 
 // Resolve a saved key list to the current series' indices. null => all visible.
 //
@@ -1346,6 +1353,17 @@ export const resolveSavedSelection = (savedKeys, series) => {
   return undefined; // stale → caller applies its default
 };
 
+function getHorizontalBarMax(rows) {
+  // Opposite signs still occupy separate space in a stack.
+  const max = rows.reduce(
+    (largest, row) =>
+      Math.max(largest, row.segmentAbsSum ?? Math.abs(row.numericTotal)),
+    0,
+  );
+  // Only empty or all-zero rows need a fallback divisor.
+  return max || 1;
+}
+
 /**
  * Build horizontal bar rows shared by WidgetChart and WidgetEditorView.
  *
@@ -1358,7 +1376,7 @@ export const resolveSavedSelection = (savedKeys, series) => {
  */
 export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {}) {
   const entries = (Array.isArray(chartSeries) ? chartSeries : []).map((s, index) => {
-    const value = getSeriesScalar(s?.data, s?.aggregation);
+    const value = getSeriesScalar(s?.data, s?.aggregation, s?.aggregateValue);
     const numericValue = value == null ? 0 : value;
     const name = s?.name || "";
     const metricName = s?.metricName || name;
@@ -1388,8 +1406,7 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
         },
       ],
     }));
-    const maxVal = Math.max(...rows.map((r) => Math.abs(r.numericTotal)), 1);
-    return { rows, maxVal };
+    return { rows, maxVal: getHorizontalBarMax(rows) };
   }
 
   const byMetric = new Map();
@@ -1430,9 +1447,288 @@ export function buildHorizontalBarRows(chartSeries = [], { stacked = false } = {
     };
   });
 
-  const maxVal = Math.max(
-    ...rows.map((r) => Math.max(Math.abs(r.numericTotal), r.segmentAbsSum || 0)),
-    1,
-  );
-  return { rows, maxVal };
+  return { rows, maxVal: getHorizontalBarMax(rows) };
+}
+
+const UTC_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function padTwo(n) {
+  return String(n).padStart(2, "0");
+}
+
+const BUCKET_DATE_FORMATS = {
+  tooltip: {
+    minute: "MMM d, yyyy HH:mm",
+    hour: "MMM d, yyyy HH:mm",
+    month: "MMM yyyy",
+    default: "MMM dd, yyyy",
+  },
+  export: {
+    minute: "yyyy-MM-dd HH:mm",
+    hour: "yyyy-MM-dd HH:mm",
+    month: "yyyy-MM",
+    default: "yyyy-MM-dd",
+  },
+  compact: {
+    minute: "HH:mm",
+    hour: "MMM d, HH:mm",
+    week: "'W'w MMM d",
+    month: "MMM yyyy",
+    default: "MMM d",
+  },
+};
+
+const MS_PER_DAY = 86400000;
+const SUB_DAY_GRANULARITIES = new Set(["second", "minute", "hour"]);
+const SUB_DAY_STEP_RE =
+  /^\d+\s*(?:s(?:ecs?|econds?)?|m(?:ins?|inutes?)?|h(?:rs?|ours?)?)$/;
+const COARSE_GRANULARITIES = new Set([
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+]);
+
+function inferSubDayFromSeries(series) {
+  if (!Array.isArray(series) || series.length === 0) return false;
+  let minStep = Infinity;
+  for (const item of series) {
+    const points = Array.isArray(item?.data) ? item.data : [];
+    let prev = null;
+    for (const pt of points) {
+      const raw = pt?.x ?? pt?.timestamp;
+      const ms = typeof raw === "number" ? raw : Date.parse(String(raw ?? ""));
+      if (!Number.isFinite(ms)) continue;
+      if (prev !== null) {
+        const diff = Math.abs(ms - prev);
+        if (diff > 0 && diff < minStep) minStep = diff;
+      }
+      prev = ms;
+    }
+  }
+  return minStep < MS_PER_DAY;
+}
+
+/**
+ * Return true for sub-day bucket granularities (minute, hour, etc.) that
+ * represent wall-clock instants and should display in the browser's local
+ * timezone, and false for UTC day-or-coarser buckets (day, week, month).
+ */
+export function isSubDayGranularity(granularity, series = null) {
+  const g = String(granularity ?? "").trim().toLowerCase();
+  if (SUB_DAY_GRANULARITIES.has(g) || SUB_DAY_STEP_RE.test(g)) return true;
+  if (COARSE_GRANULARITIES.has(g)) return false;
+  if (!g || g === "auto") return inferSubDayFromSeries(series);
+  return false;
+}
+
+export function getBucketDateFormat(
+  granularity,
+  { variant = "tooltip", series = null } = {},
+) {
+  const formats = BUCKET_DATE_FORMATS[variant] ?? BUCKET_DATE_FORMATS.tooltip;
+  const g = String(granularity || "").trim().toLowerCase();
+  if (formats[g]) return formats[g];
+  if (isSubDayGranularity(g, series)) return formats.hour;
+  return formats.default;
+}
+
+function formatBucketCalendarTimestamp(value, pattern, { utc = true } = {}) {
+  if (value == null || value === "") return "";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const year = utc ? date.getUTCFullYear() : date.getFullYear();
+  const monthIdx = utc ? date.getUTCMonth() : date.getMonth();
+  const monthName = UTC_MONTH_NAMES[monthIdx];
+  const day = utc ? date.getUTCDate() : date.getDate();
+  const hours = padTwo(utc ? date.getUTCHours() : date.getHours());
+  const minutes = padTwo(utc ? date.getUTCMinutes() : date.getMinutes());
+
+  switch (pattern) {
+    case "HH:mm":
+      return `${hours}:${minutes}`;
+    case "MMM d, HH:mm":
+      return `${monthName} ${day}, ${hours}:${minutes}`;
+    case "MMM d, yyyy HH:mm":
+      return `${monthName} ${day}, ${year} ${hours}:${minutes}`;
+    case "MMM yyyy":
+      return `${monthName} ${year}`;
+    case "MMM d":
+      return `${monthName} ${day}`;
+    case "MMM dd, yyyy":
+      return `${monthName} ${padTwo(day)}, ${year}`;
+    case "yyyy-MM":
+      return `${year}-${padTwo(monthIdx + 1)}`;
+    case "yyyy-MM-dd":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)}`;
+    case "yyyy-MM-dd HH:mm":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)} ${hours}:${minutes}`;
+    case "'W'w MMM d": {
+      const jan1 = utc ? Date.UTC(year, 0, 1) : new Date(year, 0, 1).getTime();
+      const jan1Day = utc
+        ? new Date(jan1).getUTCDay()
+        : new Date(jan1).getDay();
+      const currentDay = utc
+        ? Date.UTC(year, monthIdx, day)
+        : new Date(year, monthIdx, day).getTime();
+      const dayOfYear = Math.round((currentDay - jan1) / MS_PER_DAY);
+      const week = Math.floor((dayOfYear + jan1Day) / 7) + 1;
+      return `W${week} ${monthName} ${day}`;
+    }
+    default:
+      return `${monthName} ${day}`;
+  }
+}
+
+/**
+ * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
+ * calendar components so day-or-coarser chart tooltips, tables, and exports
+ * match the backend's UTC bucket boundaries in every browser timezone.
+ */
+export function formatUtcBucketTimestamp(value, pattern) {
+  return formatBucketCalendarTimestamp(value, pattern, { utc: true });
+}
+
+/**
+ * Format a sub-day time-bucket timestamp in the browser's local timezone.
+ */
+export function formatLocalBucketTimestamp(value, pattern) {
+  return formatBucketCalendarTimestamp(value, pattern, { utc: false });
+}
+
+/**
+ * Format a time-bucket timestamp using local time for sub-day buckets
+ * (minute/hour) and UTC for day-or-coarser buckets (day/week/month).
+ */
+export function formatBucketTimestamp(
+  value,
+  pattern,
+  granularity,
+  series = null,
+) {
+  return isSubDayGranularity(granularity, series)
+    ? formatLocalBucketTimestamp(value, pattern)
+    : formatUtcBucketTimestamp(value, pattern);
+}
+
+export function getTableDateFormat(granularity) {
+  const gran = (granularity || "day").toLowerCase();
+  if (gran === "minute") return "HH:mm";
+  if (gran === "hour") return "MMM d, HH:mm";
+  if (gran === "month") return "MMM yyyy";
+  if (gran === "week") return "'W'w MMM d";
+  return "MMM d";
+}
+
+const PATCHED_APEX_CTX = Symbol("patchedApexMidnightTickCtx");
+const PATCHED_APEX_TIMESCALE = Symbol("patchedApexMidnightTickScale");
+
+/**
+ * Repair ApexCharts 3.49.1 TimeScale.generateHourScale when minX falls in
+ * 23:00:01..23:59:59 of the axis timezone: firstTickValue remains 24 after
+ * rolling hour 24 to 00:00 of the next day (rendering "Jan 24" / "Dec 24"),
+ * and Dec 31 -> Jan 1 keeps the previous year on that first tick.
+ */
+export function fixApexMidnightHourTick(
+  timeScaleArray,
+  params,
+  startIndex = 0,
+) {
+  const first = Array.isArray(timeScaleArray)
+    ? timeScaleArray[startIndex]
+    : null;
+  if (!first || first.unit !== "day" || first.hour !== 0) return;
+  if (first.value !== 24) return;
+  if (!Number.isInteger(first.day) || first.day < 1 || first.day > 31) return;
+  const firstVal = params?.firstVal;
+  if (!firstVal || firstVal.minHour !== 23) return;
+  if (!Number.isFinite(firstVal.minMinute)) return;
+  const minSecond = Number.isFinite(firstVal.minSecond)
+    ? firstVal.minSecond
+    : 0;
+  const remainingMins = 60 - (firstVal.minMinute + minSecond / 60);
+  if (remainingMins === 60) return;
+
+  first.value = first.day;
+  if (
+    params.currentMonth === 11 &&
+    first.month === 0 &&
+    Number.isInteger(params.currentYear) &&
+    first.year === params.currentYear
+  ) {
+    first.year = params.currentYear + 1;
+  }
+}
+
+function wrapTimeScaleGenerateHourScale(timeScale) {
+  if (
+    !timeScale ||
+    typeof timeScale.generateHourScale !== "function" ||
+    timeScale[PATCHED_APEX_TIMESCALE]
+  ) {
+    return;
+  }
+  const originalGenerateHourScale = timeScale.generateHourScale;
+  timeScale[PATCHED_APEX_TIMESCALE] = true;
+  timeScale.generateHourScale = function patchedGenerateHourScale(params) {
+    const startIndex = Array.isArray(this.timeScaleArray)
+      ? this.timeScaleArray.length
+      : 0;
+    const result = originalGenerateHourScale.call(this, params);
+    fixApexMidnightHourTick(this.timeScaleArray, params, startIndex);
+    return result;
+  };
+}
+
+/**
+ * Intercept per-chart TimeScale creation on an ApexCharts instance so every
+ * render, update, resize, and zoom repairs the midnight hour-rollover tick
+ * before labels, widths, and duplicate suppression are computed.
+ */
+export function patchApexTimeScaleMidnightTick(chartContext) {
+  if (!chartContext || typeof chartContext !== "object") return;
+  if (chartContext[PATCHED_APEX_CTX]) return;
+
+  const existing = Object.getOwnPropertyDescriptor(chartContext, "timeScale");
+  if (existing && existing.configurable === false) {
+    wrapTimeScaleGenerateHourScale(chartContext.timeScale);
+    return;
+  }
+
+  let currentTimeScale = chartContext.timeScale;
+  const existingGet = existing?.get;
+  const existingSet = existing?.set;
+
+  Object.defineProperty(chartContext, "timeScale", {
+    configurable: true,
+    enumerable: existing ? existing.enumerable : true,
+    get() {
+      return existingGet ? existingGet.call(this) : currentTimeScale;
+    },
+    set(nextTimeScale) {
+      wrapTimeScaleGenerateHourScale(nextTimeScale);
+      if (existingSet) {
+        existingSet.call(this, nextTimeScale);
+      } else {
+        currentTimeScale = nextTimeScale;
+      }
+    },
+  });
+  chartContext[PATCHED_APEX_CTX] = true;
+  wrapTimeScaleGenerateHourScale(currentTimeScale);
 }

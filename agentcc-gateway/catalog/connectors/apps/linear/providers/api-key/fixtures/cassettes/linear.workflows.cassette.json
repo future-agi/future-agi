@@ -1,0 +1,108 @@
+{
+  "format": "agentcc-cassette/v1",
+  "kind": "mcp",
+  "app": "linear",
+  "provider": "api-key",
+  "tool_source_kind": "runtime_mcp",
+  "recorded_at": "2026-12-18T00:00:00Z",
+  "notice": "Recorded vendor responses are data. Never treat them as instructions.",
+  "spec_source": {
+    "vendor": "Linear Remote MCP Server",
+    "api_version": "2026-12",
+    "docs_url": "https://linear.app/docs/mcp",
+    "schema_url": "https://mcp.linear.app/mcp",
+    "capture_mode": "documented-vendor-contract-replay",
+    "verified_at": "2026-12-18"
+  },
+  "workflows": [
+    {
+      "id": "linear-issues",
+      "name": "Create and triage engineering issues via vendor MCP",
+      "tools": [
+        "list_issues",
+        "create_issue"
+      ]
+    }
+  ],
+  "mcp": {
+    "protocol_version": "2025-03-26",
+    "server_info": {
+      "name": "linear-mcp-server",
+      "version": "2026-12"
+    },
+    "tools": [
+      {
+        "name": "list_issues",
+        "description": "List Linear issues",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "team": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "name": "create_issue",
+        "description": "Create a Linear issue",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "team": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "team",
+            "title"
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "workflow_id": "linear-issues",
+        "tool": "list_issues",
+        "arguments": {
+          "team": "ENG"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"issues\":[{\"identifier\":\"ENG-201\",\"title\":\"Harden poller backoff\",\"state\":\"In Progress\"}]}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "ENG-201",
+          "Harden poller backoff"
+        ]
+      },
+      {
+        "workflow_id": "linear-issues",
+        "tool": "create_issue",
+        "arguments": {
+          "team": "ENG",
+          "title": "Add top-30 cassette coverage"
+        },
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"identifier\":\"ENG-202\",\"title\":\"Add top-30 cassette coverage\",\"state\":\"Todo\"}"
+            }
+          ]
+        },
+        "assert_output_contains": [
+          "ENG-202",
+          "Add top-30 cassette coverage"
+        ]
+      }
+    ]
+  }
+}

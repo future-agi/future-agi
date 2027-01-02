@@ -21,6 +21,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
 )
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
+EVAL_CONFIG_ID = "22222222-2222-4222-8222-222222222222"
 
 
 def _raise(exc):
@@ -266,11 +267,12 @@ def test_list_boundaries_preserve_typed_timeout_response(monkeypatch, call_bound
 @pytest.mark.parametrize(
     "call_boundary",
     [
+        _trace_version_list_call,
         _trace_list_call,
         _span_list_call,
         _session_list_call,
     ],
-    ids=["traces", "spans", "sessions"],
+    ids=["version-traces", "traces", "spans", "sessions"],
 )
 @pytest.mark.parametrize(
     "exc",
@@ -292,8 +294,8 @@ def test_observe_list_boundaries_return_sanitized_500_for_query_defects(
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "call_boundary",
-    [_trace_list_call, _span_list_call, _session_list_call],
-    ids=["traces", "spans", "sessions"],
+    [_trace_version_list_call, _trace_list_call, _span_list_call, _session_list_call],
+    ids=["version-traces", "traces", "spans", "sessions"],
 )
 @pytest.mark.parametrize(
     "exc",
@@ -363,7 +365,9 @@ def test_observe_list_boundaries_return_typed_sanitized_cursor_400(
     assert "BadSignature" not in str(response.data)
 
 
-def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
+def _graph_call(
+    monkeypatch, view_kind, outcome, *, allow_sampled=False, metric_type="SYSTEM_METRIC"
+):
     if view_kind == "trace":
         from tracer.views import trace as graph_view
 
@@ -407,7 +411,15 @@ def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
         if isinstance(outcome, BaseException)
         else lambda **_kwargs: outcome
     )
-    monkeypatch.setattr(graph_view, "fetch_system_metric_graph_ch", graph_fetch)
+    if metric_type == "EVAL":
+        config_manager = MagicMock()
+        config_manager.filter.return_value.exists.return_value = True
+        monkeypatch.setattr(graph_view.CustomEvalConfig, "objects", config_manager)
+        monkeypatch.setattr(graph_view, "fetch_eval_graph_ch", graph_fetch)
+        req_data_config = {"id": EVAL_CONFIG_ID, "type": "EVAL"}
+    else:
+        monkeypatch.setattr(graph_view, "fetch_system_metric_graph_ch", graph_fetch)
+        req_data_config = {"id": "latency", "type": "SYSTEM_METRIC"}
     request = SimpleNamespace(
         validated_query_data={"allow_sampled": allow_sampled},
         validated_data={
@@ -415,7 +427,7 @@ def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
             "filters": [],
             "property": "average",
             "interval": "day",
-            "req_data_config": {"id": "latency", "type": "SYSTEM_METRIC"},
+            "req_data_config": req_data_config,
         },
     )
     view = view_cls()
@@ -705,7 +717,7 @@ def test_detail_boundaries_return_not_found(monkeypatch, call_boundary, exc):
     ("call_boundary", "assert_response"),
     [
         (_trace_detail_call, _assert_sanitized_500),
-        (_span_detail_call, _assert_sanitized_400),
+        (_span_detail_call, _assert_sanitized_500),
     ],
     ids=["trace", "span"],
 )
@@ -836,11 +848,11 @@ def _eval_name_call(monkeypatch, exc):
     analytics = MagicMock()
     analytics.get_eval_config_ids_with_data_ch.side_effect = exc
     monkeypatch.setattr(
-        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+        trace_view, "_eval_catalog_projects", lambda _request: project_scope
     )
     monkeypatch.setattr(trace_view.CustomEvalConfig, "objects", config_manager)
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", lambda: analytics)
-    request = SimpleNamespace(query_params={"project_id": PROJECT_ID})
+    request = SimpleNamespace(validated_query_data={"project_id": PROJECT_ID})
     view = trace_view.TraceView()
     view.request = request
     return unwrap(trace_view.TraceView.get_eval_names)(view, request)
@@ -998,12 +1010,12 @@ def test_eval_name_picker_uses_direct_write_v2_service(monkeypatch):
         side_effect=AssertionError("legacy ClickHouse service must not be used")
     )
     monkeypatch.setattr(
-        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+        trace_view, "_eval_catalog_projects", lambda _request: project_scope
     )
     monkeypatch.setattr(trace_view.CustomEvalConfig, "objects", config_manager)
     monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", v2_factory)
     monkeypatch.setattr(trace_view, "AnalyticsQueryService", legacy_factory)
-    request = SimpleNamespace(query_params={"project_id": PROJECT_ID})
+    request = SimpleNamespace(validated_query_data={"project_id": PROJECT_ID})
     view = trace_view.TraceView()
     view.request = request
 

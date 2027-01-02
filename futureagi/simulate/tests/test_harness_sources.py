@@ -1823,9 +1823,21 @@ def test_missing_world_snapshot_stops_before_sandbox_launch(monkeypatch):
     assert exc.value.code == "source_world_snapshot_missing"
 
 
+def _writer_model_route(settings, monkeypatch, writer):
+    """The writer's model calls go through the platform's endpoint on a run token."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "harness-model"},
+    )
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
-def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exit):
+def test_writer_cleanup_preserves_result_or_writer_error(
+    monkeypatch, settings, organization, writer_exit
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1840,10 +1852,12 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
-        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="test",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     if writer_exit:
         with pytest.raises(HostedHarnessError) as exc:
@@ -1854,7 +1868,9 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     sandbox.delete.assert_called_once()
 
 
-def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
+def test_writer_stops_reading_additions_past_the_size_limit(
+    monkeypatch, settings, organization
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1881,10 +1897,12 @@ def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
-        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="test",
+        organization_id=organization.id,
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
 
@@ -2284,6 +2302,15 @@ def test_sources_are_refused_up_front_without_a_world_snapshot(
         str(environment.environment_version_id),
         {"id": None, "revision": 0},
     )
+    # A ready release never had a snapshot; it is not an old build.
+    environment.payload = {
+        **(environment.payload or {}),
+        "metadata": {"release_composition": {"environment": []}},
+    }
+    caps = harness_sources.source_capabilities(environment)
+    assert caps["upload"]["enabled"] is False
+    assert "ready release" in caps["upload"]["reason"]
+    assert "built before" not in caps["upload"]["reason"]
 
 
 @pytest.mark.django_db

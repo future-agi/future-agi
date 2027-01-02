@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "smartsuite"
-version: "1.0.0"
+version: "1.0.1"
 name: "SmartSuite"
 description: "Collaborative work management platform organizing solutions, tables, and records."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.smartsuite.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.smartsuite.com"

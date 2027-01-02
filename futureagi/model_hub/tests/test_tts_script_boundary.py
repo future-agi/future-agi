@@ -16,8 +16,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+import requests
+from urllib3.exceptions import ReadTimeoutError
 
+from agentic_eval.core_evals.run_prompt.error_handler import AUTH_ERROR_USER_MESSAGE
+from agentic_eval.core_evals.run_prompt.other_services.cartesia_response import (
+    validate_cartesia_voice,
+)
+from agentic_eval.core_evals.run_prompt.other_services.neuphonic_response import (
+    neuphonic_speech_response,
+)
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
+    TIMEOUT_ERROR_PATTERNS,
     HandlerResponse,
     ModelHandlerContext,
 )
@@ -43,6 +53,9 @@ SCRIPT = "Hello, welcome."
 EMPTY_SCRIPT_ERROR = "Enter text to synthesize speech."
 CONTROL_TEXTS = [PHRASE, "developer instruction", "assistant aside", "tool payload"]
 AUDIO_URL = "https://audio.example/tts.mp3"
+BASE_HANDLER_SLEEP_PATCH = (
+    "agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler.time.sleep"
+)
 
 
 def control_and_user(user_content=SCRIPT):
@@ -348,7 +361,7 @@ class TestStandardSpeechBoundary:
         with patch("litellm.speech", side_effect=Exception("401 invalid api key")):
             result = TTSHandler(context).execute_sync()
 
-        assert result.failure and "401" in result.failure
+        assert result.failure == AUTH_ERROR_USER_MESSAGE
         assert result.response is None
         upload.assert_not_called()
 
@@ -605,6 +618,14 @@ class FakeProviderResponse:
     text = "ok"
     content = b"ID3 fake provider audio"
 
+    def __enter__(self):
+        self.closed = False
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.closed = True
+        return False
+
     def raise_for_status(self):
         return None
 
@@ -701,6 +722,7 @@ def provider_io():
     def fake_post(url, *args, **kwargs):
         body = dict(kwargs.get("json") or {})
         body["_url"] = url
+        body["_timeout"] = kwargs.get("timeout")
         captured.append(body)
         return FakeProviderResponse()
 
@@ -799,3 +821,143 @@ class TestCustomAdapterBoundary:
 
         assert result.failure is None, result.failure
         assert provider_io[0]["text"] == user_text[:2000]
+
+
+TTS_TIMEOUT_PROVIDERS = (
+    "cartesia",
+    "hume",
+    "inworld",
+    "lmnt",
+    "neuphonic",
+    "rime",
+)
+
+
+@pytest.mark.parametrize("provider", TTS_TIMEOUT_PROVIDERS)
+def test_tts_provider_requests_use_connect_and_read_timeouts(
+    provider, provider_io, upload
+):
+    spec = CUSTOM_PROVIDERS[provider]
+    context = tts_context(
+        spec["model"],
+        control_and_user(),
+        provider=provider,
+        run_prompt_config=spec["config"],
+    )
+
+    result = TTSHandler(context).execute_sync()
+
+    assert result.failure is None, result.failure
+    assert provider_io[0]["_timeout"] == (10, 120)
+
+
+def test_cartesia_voice_validation_uses_tts_timeout():
+    response = MagicMock(status_code=200)
+
+    with patch("requests.get", return_value=response) as get:
+        assert validate_cartesia_voice("voice-id", "test-key") is True
+
+    assert get.call_args.kwargs["timeout"] == (10, 120)
+
+
+@pytest.mark.parametrize("provider", TTS_TIMEOUT_PROVIDERS)
+def test_read_timeout_is_not_retried_or_exposed_as_retryable(provider, upload):
+    spec = CUSTOM_PROVIDERS[provider]
+    context = tts_context(
+        spec["model"],
+        control_and_user(),
+        provider=provider,
+        run_prompt_config=spec["config"],
+    )
+
+    with (
+        patch(
+            "requests.post",
+            side_effect=requests.exceptions.ReadTimeout("body stalled"),
+        ) as post,
+        patch(BASE_HANDLER_SLEEP_PATCH) as sleep,
+    ):
+        result = TTSHandler(context).execute_sync()
+
+    assert post.call_count == 1
+    assert result.response is None
+    assert result.failure and "did not answer" in result.failure
+    assert not any(
+        pattern in result.failure.lower() for pattern in TIMEOUT_ERROR_PATTERNS
+    )
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("provider", TTS_TIMEOUT_PROVIDERS)
+def test_wrapped_read_timeout_is_not_retried(provider, upload):
+    spec = CUSTOM_PROVIDERS[provider]
+    context = tts_context(
+        spec["model"],
+        control_and_user(),
+        provider=provider,
+        run_prompt_config=spec["config"],
+    )
+    read_timeout = ReadTimeoutError(None, "https://provider.example", "read stalled")
+
+    with patch(
+        "requests.post",
+        side_effect=requests.exceptions.ConnectionError(read_timeout),
+    ) as post:
+        result = TTSHandler(context).execute_sync()
+
+    assert post.call_count == 1
+    assert result.response is None
+    assert result.failure and "did not answer" in result.failure
+    assert not any(
+        pattern in result.failure.lower() for pattern in TIMEOUT_ERROR_PATTERNS
+    )
+
+
+@pytest.mark.parametrize("provider", TTS_TIMEOUT_PROVIDERS)
+def test_connect_timeout_remains_retryable(provider, upload):
+    spec = CUSTOM_PROVIDERS[provider]
+    context = tts_context(
+        spec["model"],
+        control_and_user(),
+        provider=provider,
+        run_prompt_config=spec["config"],
+    )
+
+    with (
+        patch(
+            "requests.post",
+            side_effect=[
+                requests.exceptions.ConnectTimeout(
+                    "Connection to provider timed out. (connect timeout=10)"
+                ),
+                FakeProviderResponse(),
+            ],
+        ) as post,
+        patch(BASE_HANDLER_SLEEP_PATCH) as sleep,
+    ):
+        result = TTSHandler(context).execute_sync()
+
+    assert result.failure is None, result.failure
+    assert post.call_count == 2
+    sleep.assert_called_once()
+
+
+class MidStreamReadTimeoutResponse(FakeProviderResponse):
+    def iter_lines(self):
+        audio = base64.b64encode(b"partial pcm").decode()
+        yield ("data: " + json.dumps({"data": {"audio": audio}})).encode()
+        raise requests.exceptions.ReadTimeout("stream stalled")
+
+
+def test_neuphonic_read_timeout_closes_response_and_discards_partial_audio():
+    response = MidStreamReadTimeoutResponse()
+    instance = MagicMock()
+    instance._get_input_text_from_messages.return_value = SCRIPT
+    instance.run_prompt_config = {}
+
+    with patch("requests.post", return_value=response):
+        with pytest.raises(RuntimeError, match="did not answer"):
+            neuphonic_speech_response(instance, 0.0, "test-key")
+
+    assert response.closed is True
+    instance._format_audio_output.assert_not_called()

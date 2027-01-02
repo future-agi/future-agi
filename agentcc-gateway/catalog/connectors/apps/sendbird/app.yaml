@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sendbird"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sendbird"
 description: "Enterprise in-app chat, voice, video, and notification SDK API for mobile and web apps."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://sendbird.com/docs/chat/platform-api/v3/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://sendbird.com/docs/chat/platform-api/v3/overview"

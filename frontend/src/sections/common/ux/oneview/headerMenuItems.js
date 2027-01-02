@@ -20,7 +20,7 @@
 export function headerMenuItems(layout, columnId, opts = {}) {
   const col = layout?.columns?.find((c) => c.id === columnId);
   if (!col) return [];
-  const { sort, onSort, group, onGroup, onColumns } = opts;
+  const { sort, onSort, group, onGroup, onColumns, canFreeze = true } = opts;
   const items = [];
   const sortable = col.sortable !== false;
   if (onSort) {
@@ -79,23 +79,27 @@ export function headerMenuItems(layout, columnId, opts = {}) {
   const left = layout.canMoveBy(columnId, -1);
   const right = layout.canMoveBy(columnId, 1);
   items.push(
-    {
-      id: "freeze",
-      label: pinned ? "Unfreeze column" : "Freeze column",
-      icon: pinned ? "solar:pin-linear" : "solar:pin-linear",
-      disabled: !col.pinnable,
-      reason: col.pinnable ? undefined : `${col.label} can't be frozen`,
-      run: () => layout.pin(columnId, pinned ? null : "left"),
-    },
-    // IT-R5 G3 (S3): Excel's `Freeze up to here`.
-    ...(layout.pinThrough && col.pinnable
+    ...(canFreeze
       ? [
           {
-            id: "freezeThrough",
-            label: "Freeze up to here",
-            icon: "solar:columns-2-linear",
-            run: () => layout.pinThrough(columnId),
+            id: "freeze",
+            label: pinned ? "Unfreeze column" : "Freeze column",
+            icon: pinned ? "solar:pin-linear" : "solar:pin-linear",
+            disabled: !col.pinnable,
+            reason: col.pinnable ? undefined : `${col.label} can't be frozen`,
+            run: () => layout.pin(columnId, pinned ? null : "left"),
           },
+          // IT-R5 G3 (S3): Excel's `Freeze up to here`.
+          ...(layout.pinThrough && col.pinnable
+            ? [
+                {
+                  id: "freezeThrough",
+                  label: "Freeze up to here",
+                  icon: "solar:columns-2-linear",
+                  run: () => layout.pinThrough(columnId),
+                },
+              ]
+            : []),
         ]
       : []),
     {

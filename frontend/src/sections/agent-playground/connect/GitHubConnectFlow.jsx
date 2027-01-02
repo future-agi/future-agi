@@ -21,8 +21,8 @@ import {
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { useAuthContext } from "src/auth/hooks";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { paths } from "src/routes/paths";
 import { useDebounce } from "src/hooks/use-debounce";
 import { fToNow } from "src/utils/format-time";
@@ -34,16 +34,19 @@ import {
 } from "src/api/integrations";
 import {
   useAgentScan,
-  useStopReplacedScan,
   useConnectAgent,
+  useConnectAvailability,
   useStartScan,
+  useStopReplacedScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
+import { parseGitHubInput } from "src/utils/githubRepository";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
-import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
+import RunWithAlk from "src/sections/simulate/environments/buildDrawer/forms/shared/RunWithAlk";
+import { alkRepoPath } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
 import {
   FormFooter,
   PreflightRow,
@@ -58,19 +61,23 @@ import KeysNotChecked from "src/sections/simulate/environments/components/KeysNo
 import {
   DISABLED_FALLBACK,
   NAME_FIRST_REASON,
-} from "src/sections/simulate/environments/panels/preflightCopy";
+} from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
-import EntryPicker from "./EntryPicker";
+import EntryPicker from "src/sections/common/agents/EntryPicker";
 import {
   REPO_ENTRY_HELP,
   entryError,
   entryOptionsOf,
   pickedEntry,
-} from "./entryFile";
+} from "src/sections/common/agents/entryFile";
 import useSoleAgentPick from "./useSoleAgentPick";
 import { githubSource } from "./githubSource";
-import { choiceNames, choicesPayload, mergeChoices } from "./envChoices";
+import {
+  choiceNames,
+  choicesPayload,
+  mergeChoices,
+} from "src/sections/common/agents/envChoices";
 import {
   clearConnectDraft,
   credentialFileRefs,
@@ -78,6 +85,8 @@ import {
   draftHasProgress,
   preflightMissingFileNames,
   preflightMissingNames,
+  mergeEnvSources,
+  preflightEnvSources,
   preflightRejectedNames,
   preflightChoiceGroups,
   preflightRequiredNames,
@@ -97,6 +106,8 @@ import {
 } from "../connected/detail/autoTracerCatalog";
 
 const keepAll = (options) => options;
+const VIEWER_CONNECT_LOCK = "You don't have permission to connect agents.";
+const VIEWER_GITHUB_LOCK = "You don't have permission to connect GitHub.";
 
 const requirementNames = (result) => [
   ...new Set(
@@ -217,35 +228,48 @@ function InstallApp({ onInstall, onPaste, canInstall, waiting, requestedAt }) {
               : "Read only. We find the agents in the repositories you choose."}
           </Typography>
         </Box>
-        <CustomTooltip
-          show={!canInstall || requested}
-          title={
-            requested
-              ? "A GitHub organization owner needs to approve the request first."
-              : "You don't have permission to connect GitHub."
-          }
-          placement="top"
-          arrow
-          size="small"
-        >
-          <span>
+        {!canInstall ? (
+          <ViewerLock locked title={VIEWER_GITHUB_LOCK}>
             <Button
               size="small"
               variant="outlined"
               color="inherit"
-              disabled={!canInstall || waiting || requested}
-              onClick={onInstall}
-              startIcon={<Iconify icon="simple-icons:github" width={14} />}
+              disabled
+              startIcon={<Iconify icon="simple-icons:github" width={13} />}
               sx={{ flexShrink: 0, borderColor: "divider" }}
             >
               Install GitHub App
             </Button>
-          </span>
-        </CustomTooltip>
+          </ViewerLock>
+        ) : (
+          <CustomTooltip
+            show={requested}
+            title="A GitHub organization owner needs to approve the request first."
+            placement="top"
+            arrow
+            size="small"
+          >
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={waiting || requested}
+                onClick={onInstall}
+                startIcon={<Iconify icon="simple-icons:github" width={13} />}
+                sx={{ flexShrink: 0, borderColor: "divider" }}
+              >
+                Install GitHub App
+              </Button>
+            </span>
+          </CustomTooltip>
+        )}
       </Stack>
-      <TextLink onClick={onPaste} sx={{ mt: 0.75 }}>
-        Can&apos;t install the app? Paste the repository link instead
-      </TextLink>
+      {canInstall && (
+        <TextLink onClick={onPaste} sx={{ mt: 0.75 }}>
+          Can&apos;t install the app? Paste the repository link instead
+        </TextLink>
+      )}
     </Box>
   );
 }
@@ -364,7 +388,14 @@ function PickFromGitHub({
             )}
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-branch-picker"
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
+        >
           <Stack
             direction="row"
             alignItems="center"
@@ -387,11 +418,13 @@ function PickFromGitHub({
               value ? (
                 <Box
                   component="span"
+                  title={value}
                   sx={{
                     fontFamily: MONO,
                     display: "block",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {value}
@@ -488,21 +521,34 @@ PickFromGitHub.propTypes = {
   onInstall: PropTypes.func,
 };
 
-function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
+function PasteLink({
+  link,
+  onLink,
+  branch,
+  onBranch,
+  onCommit,
+  onPick,
+  showPick = true,
+  disabled = false,
+}) {
   const pasted = useRef(null);
   const typed = (field, onValue) => (value) => {
+    if (disabled) return;
     onValue(value);
     if (pasted.current !== field) return;
     pasted.current = null;
     onCommit({ [field]: value });
   };
   const commitOn = (field, value) => ({
+    disabled,
     onPaste: () => {
       pasted.current = field;
     },
-    onBlur: () => onCommit({ [field]: value }),
+    onBlur: () => {
+      if (!disabled) onCommit({ [field]: value });
+    },
     onKeyDown: (event) => {
-      if (event.key !== "Enter") return;
+      if (disabled || event.key !== "Enter") return;
       event.preventDefault();
       onCommit({ [field]: value });
     },
@@ -532,7 +578,14 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
             helper="Public repositories only. Private ones need the GitHub App. Paste the link, press Enter or leave the field to find its agents."
           />
         </Box>
-        <Box sx={{ width: { xs: "100%", sm: 220 }, flexShrink: 0 }}>
+        <Box
+          data-testid="github-link-branch-picker"
+          sx={{
+            width: { xs: "100%", sm: 280, md: 320 },
+            minWidth: 0,
+            flexShrink: 0,
+          }}
+        >
           <Field
             label="Branch or tag"
             mono
@@ -543,9 +596,11 @@ function PasteLink({ link, onLink, branch, onBranch, onCommit, onPick }) {
           />
         </Box>
       </Stack>
-      <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
-        Pick from GitHub instead
-      </TextLink>
+      {showPick && !disabled && (
+        <TextLink onClick={onPick} sx={{ alignSelf: "flex-start" }}>
+          Pick from GitHub instead
+        </TextLink>
+      )}
     </Stack>
   );
 }
@@ -556,6 +611,8 @@ PasteLink.propTypes = {
   onBranch: PropTypes.func.isRequired,
   onCommit: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
+  showPick: PropTypes.bool,
+  disabled: PropTypes.bool,
 };
 
 const NO_REQUIRED = { key: "", names: [] };
@@ -597,6 +654,7 @@ export default function GitHubConnectFlow({
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
+  showLocalAlk = false,
 }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -605,10 +663,15 @@ export default function GitHubConnectFlow({
   const prefillProjectName =
     prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
-  const github = useGitHubConnection({ refetchOnWindowFocus: true });
-  const connection = github.data;
+  const availability = useConnectAvailability();
+  const githubAppConfigured = availability?.data?.githubAppConfigured !== false;
+  const github = useGitHubConnection({
+    enabled: githubAppConfigured,
+    refetchOnWindowFocus: true,
+  });
+  const connection = githubAppConfigured ? github.data : null;
   const { data: installRequest } = useGitHubInstallRequest({
-    enabled: github.isSuccess && !connection,
+    enabled: githubAppConfigured && github.isSuccess && !connection,
   });
   const requestedAt = installRequest?.requested
     ? installRequest.requested_at
@@ -623,7 +686,14 @@ export default function GitHubConnectFlow({
   const [draft] = useState(
     () => (keepsDraft && readConnectDraft(undefined, draftKey)) || {},
   );
-  const [mode, setMode] = useState(draft.mode || "app");
+  const [mode, setMode] = useState(
+    githubAppConfigured ? draft.mode || "app" : "link",
+  );
+  useEffect(() => {
+    if (!githubAppConfigured && mode === "app") {
+      setMode("link");
+    }
+  }, [githubAppConfigured, mode]);
   const [repository, setRepository] = useState(draft.repository || null);
   const [branch, setBranch] = useState(draft.branch || "");
   const [link, setLink] = useState(draft.link || "");
@@ -726,12 +796,12 @@ export default function GitHubConnectFlow({
     onFinished: setInstallOutcome,
   });
   const message = GITHUB_INSTALL_OUTCOMES[installOutcome || outcome];
-  const { role } = useAuthContext();
-  const canInstall =
-    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const canConnect = canInstall;
+  const { canEdit } = useSimulationAccess();
+  const canInstall = canEdit;
+  const canConnect = canEdit;
   const [connectedAtInstall, setConnectedAtInstall] = useState(false);
   const install = () => {
+    if (!canInstall) return;
     setInstallOutcome(null);
     setConnectedAtInstall(connection?.status === "active");
     installWindow.open();
@@ -956,6 +1026,7 @@ export default function GitHubConnectFlow({
   });
 
   const toDetails = () => {
+    if (!canConnect) return;
     if (onComplete) {
       onComplete({
         source: {
@@ -987,9 +1058,10 @@ export default function GitHubConnectFlow({
   const projectMissing =
     tracingProject?.mode === "existing" && !tracingProject.projectId;
   const connectable = check.keys ? check.keys.proceed : check.ready;
+  const readyToConnect = check.ready && connectable;
 
   const connectAgent = (confirmMove = false) => {
-    if (connecting.current) return;
+    if (!canConnect || connecting.current) return;
     connecting.current = true;
     setProjectConflict(null);
     const files = credentialFileRefs(credentials.secretFiles);
@@ -1159,32 +1231,51 @@ export default function GitHubConnectFlow({
     body = (
       <>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          Connect GitHub to pick from your repositories, or paste a repository
-          link and start. We list the agents in it as soon as you pick one.
+          {githubAppConfigured
+            ? "Connect GitHub to pick from your repositories, or paste a repository link and start. We list the agents in it as soon as you pick one."
+            : "Paste a public repository link to start. We list the agents in it as soon as you enter one."}
         </Typography>
-        <Box
-          sx={{
-            display: "grid",
-            gap: 1,
-            gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-          }}
-        >
-          <OptionCard
-            icon="simple-icons:github"
-            label="Connect GitHub"
-            short="Pick from a list · private repositories · fixes as pull requests"
-            selected={mode === "app"}
-            onSelect={() => setMode("app")}
-          />
-          <OptionCard
-            icon="solar:link-linear"
-            label="Paste a repo link"
-            short="Start building now · public repositories"
-            selected={mode === "link"}
-            onSelect={() => setMode("link")}
-          />
-        </Box>
-        {mode === "app" && (
+        {githubAppConfigured ? (
+          <Box
+            sx={{
+              display: "grid",
+              gap: 1,
+              gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
+            }}
+          >
+            <ViewerLock locked={!canConnect} title={VIEWER_GITHUB_LOCK}>
+              <OptionCard
+                icon="simple-icons:github"
+                label="Connect GitHub"
+                short="Pick from a list · private repositories · fixes as pull requests"
+                selected={mode === "app"}
+                disabled={!canConnect}
+                onSelect={() => {
+                  if (canConnect) setMode("app");
+                }}
+              />
+            </ViewerLock>
+            <ViewerLock locked={!canConnect} title={VIEWER_CONNECT_LOCK}>
+              <OptionCard
+                icon="solar:link-linear"
+                label="Paste a repo link"
+                short="Start building now · public repositories"
+                selected={mode === "link"}
+                disabled={!canConnect}
+                onSelect={() => {
+                  if (canConnect) setMode("link");
+                }}
+              />
+            </ViewerLock>
+          </Box>
+        ) : (
+          <Alert severity="info">
+            This installation has no GitHub App configured. An admin can
+            configure one (GITHUB_APP_* settings) to connect private
+            repositories.
+          </Alert>
+        )}
+        {githubAppConfigured && mode === "app" && (
           <InstallWindowNote
             installWindow={installWindow}
             onInstall={install}
@@ -1192,7 +1283,7 @@ export default function GitHubConnectFlow({
             connectedBefore={connectedAtInstall}
           />
         )}
-        {mode === "app" ? (
+        {githubAppConfigured && mode === "app" ? (
           appBody
         ) : (
           <PasteLink
@@ -1202,9 +1293,12 @@ export default function GitHubConnectFlow({
             onBranch={setLinkBranch}
             onCommit={commitLink}
             onPick={() => setMode("app")}
+            showPick={githubAppConfigured}
+            disabled={!canConnect}
           />
         )}
         {found}
+        {showLocalAlk && <RunWithAlk path={alkRepoPath(source?.repository)} />}
       </>
     );
     const ready =
@@ -1227,17 +1321,19 @@ export default function GitHubConnectFlow({
         : "Next: name it and add its values";
     }
     action = (
-      <Button
-        size="medium"
-        variant="contained"
-        color="primary"
-        disabled={actionDisabled}
-        onClick={toDetails}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={{ ...BTN_SX, ...ACTION_SX }}
-      >
-        Continue
-      </Button>
+      <ViewerLock locked={!canConnect} title={VIEWER_CONNECT_LOCK}>
+        <Button
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={actionDisabled}
+          onClick={toDetails}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
+          sx={{ ...BTN_SX, ...ACTION_SX }}
+        >
+          Continue
+        </Button>
+      </ViewerLock>
     );
   } else {
     body = (
@@ -1262,6 +1358,11 @@ export default function GitHubConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          envSources={mergeEnvSources(
+            picked?.envSources,
+            picked?.env_sources,
+            preflightEnvSources(checkResult),
+          )}
           choiceGroups={preflightChoiceGroups(checkResult)}
           requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}
@@ -1319,7 +1420,7 @@ export default function GitHubConnectFlow({
               status: check.status,
               result: check.result,
               error: check.error,
-              readyToSubmit: check.ready,
+              readyToSubmit: readyToConnect,
             }}
             canRun={!!name.trim() && !entryProblem && canConnect}
             blockedReason={
@@ -1334,7 +1435,7 @@ export default function GitHubConnectFlow({
             }}
             readyTitle="Ready to connect"
           />
-          {!check.ready &&
+          {!readyToConnect &&
             check.keys?.proceed &&
             check.keys.unchecked.length > 0 && (
               <KeysNotChecked names={check.keys.unchecked} />
@@ -1363,28 +1464,29 @@ export default function GitHubConnectFlow({
       connect.isPending ||
       Boolean(projectConflict?.activePoller);
     actionDisabled = connectDisabled;
-    action = (
+    const connectButton = (
+      <Button
+        size="medium"
+        variant="contained"
+        color="primary"
+        disabled={connectDisabled}
+        onClick={() => connectAgent(false)}
+        startIcon={<Iconify icon="solar:link-circle-linear" width={13} />}
+        sx={{ ...BTN_SX, flexShrink: 0 }}
+      >
+        Connect agent
+      </Button>
+    );
+    action = !canConnect ? (
+      <ViewerLock locked title={VIEWER_CONNECT_LOCK}>
+        {connectButton}
+      </ViewerLock>
+    ) : (
       <DisabledReason
         disabled={connectDisabled && !connect.isPending}
-        reason={
-          !canConnect
-            ? "You don't have permission to connect agents"
-            : connectBlocked
-              ? hint
-              : DISABLED_FALLBACK
-        }
+        reason={connectBlocked ? hint : DISABLED_FALLBACK}
       >
-        <Button
-          size="medium"
-          variant="contained"
-          color="primary"
-          disabled={connectDisabled}
-          onClick={() => connectAgent(false)}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
-          sx={{ ...BTN_SX, flexShrink: 0 }}
-        >
-          Connect agent
-        </Button>
+        {connectButton}
       </DisabledReason>
     );
   }
@@ -1404,7 +1506,7 @@ export default function GitHubConnectFlow({
               color="inherit"
               onClick={backToPick}
               startIcon={
-                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={13} />
               }
               sx={{ flexShrink: 0, color: "text.secondary" }}
             >
@@ -1429,4 +1531,5 @@ GitHubConnectFlow.propTypes = {
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
+  showLocalAlk: PropTypes.bool,
 };

@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud:
+
 ```bash
 fi-instrument python app.py      # uvicorn, celery 등 다른 명령에서도 작동
+```
+
+자체 호스팅에서는 `fi-instrument`, `init()`, `FI_AUTO_INSTRUMENT` 대신 `app.py`에서 `register()`로 추적을 설정한 다음 `python app.py`를 실행합니다.
+
+```python
+# app.py: 같은 OpenAI 호출을 register()로 추적
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 사이드바에서 <b>Tracing</b>을 열고 `my-agent`를 선택하면 호출의 입력, 출력, 토큰 수, 소요 시간을 볼 수 있습니다. 다음으로 [평가를 실행해 점수를 매기거나](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) 에이전트의 [테스트 환경을 만들어 보세요](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next).
 
 <details>
 <summary><b>코드 한 줄로 설정하려면?</b></summary>
+
+아래 방법은 Future AGI Cloud용입니다. 자체 호스팅에서는 이 방법들이 `FI_TRACES_URL`을 지원할 때까지 3단계의 `register()`를 사용하세요.
 
 ```python
 import fi_instrumentation
@@ -253,7 +277,7 @@ await provider.shutdown(); // 스크립트가 종료되기 전에 트레이스 �
 실패 원인을 해결하는 변경 사항을 찾아 배포 전에 검증합니다.
 
 - <b>[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)</b>\*: 실패한 실행에서 출발해 기존 통과 사례를 깨뜨리지 않으면서 실패 사례를 해결하는 에이전트 버전을 찾습니다. 변경을 허용할 대상(지침, 도구, 설정, 코드)과 비용 및 응답 시간 한도를 직접 정합니다. 탐색 과정에서 보지 않은 사례로 결과를 검증합니다. 변경 내역을 검토한 뒤 배포 여부를 결정하면 됩니다.
-- <b>[프롬프트 최적화](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>: 데이터셋을 대상으로 GEPA, ProTeGi, PromptWizard, 베이지안 탐색, 메타 프롬프팅 또는 무작위 탐색을 사용해 프롬프트를 개선하고 시도별 변경 내역을 비교합니다.
+- <b>[프롬프트 최적화](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)</b>\*: 데이터셋을 대상으로 GEPA, ProTeGi, PromptWizard, 베이지안 탐색, 메타 프롬프팅 또는 무작위 탐색을 사용해 프롬프트를 개선하고 시도별 변경 내역을 비교합니다.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -345,13 +369,13 @@ Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워�
 
 ## 오픈 소스와 데이터
 
-핵심 기능에는 Apache 2.0 라이선스가 적용됩니다. 이름이 `ee/`인 디렉터리의 코드에는 [Future AGI Enterprise 라이선스](../../LICENSE-EE)가 적용됩니다. 자체 호스팅 환경에서 Error Feed, Insights, Instant eval, Turing models, Protect models, Epoch를 사용하려면 해당 기능이 명시된 Enterprise 라이선스 키가 필요합니다. Falcon AI에는 Enterprise 요금제가 필요합니다. 자세한 내용은 [Enterprise Edition 참조 문서](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)를 확인하세요. Jev 평가는 자체 TypeSafe 또는 OpenRouter 키로 모든 에디션에서 사용할 수 있습니다. [NOTICE](../../NOTICE)도 참고하세요.
+핵심 기능에는 Apache 2.0 라이선스가 적용됩니다. 이름이 `ee/`인 디렉터리의 코드에는 [Future AGI Enterprise 라이선스](../../LICENSE-EE)가 적용됩니다. 자체 호스팅 환경에서 Error Feed, Insights, Instant eval, 프롬프트 최적화, Turing models, Protect models, Epoch를 사용하려면 해당 기능이 명시된 Enterprise 라이선스 키가 필요합니다. Falcon AI에는 Enterprise 요금제가 필요합니다. 자세한 내용은 [Enterprise Edition 참조 문서](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition)를 확인하세요. Jev 평가는 자체 TypeSafe 또는 OpenRouter 키로 모든 에디션에서 사용할 수 있습니다. [NOTICE](../../NOTICE)도 참고하세요.
 
 <a id="telemetry"></a>
 
 ### 텔레메트리
 
-자체 호스팅 인스턴스에서는 배포 텔레메트리 전송이 <b>기본적으로 켜져 있습니다</b>. 처음 한 번은 <b>인스턴스 소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>을 포함한 등록 정보를 보내고, 이후에는 정해진 주기로 사용 횟수를 보냅니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> 전송을 끄려면 `./bin/install --no-telemetry`로 설치하거나 `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true`를 설정하세요(Helm에서는 `config.telemetry=false`). 전송을 꺼도 이메일 주소를 제외한 등록 정보는 한 번 보냅니다. 아무것도 보내지 않으려면 `api.futureagi.com`을 차단하세요. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
+배포 텔레메트리는 <b>기본적으로 꺼져 있습니다</b>. 자체 호스팅 인스턴스는 아무것도 보내지 않으며 등록 정보도 보내지 않습니다. 켜려면 `.env`에 `FUTURE_AGI_ANALYTICS=true`와 `FUTURE_AGI_TELEMETRY_DISABLED=false`를 설정하세요(Helm에서는 `config.telemetry=true`). 켜면 인스턴스 ID, 버전, 배포 유형을 담은 등록 정보를 한 번 보내고, 이후 정해진 주기로 사용 횟수와 내용이 없는 사용 이벤트(로그인, API 키 생성, 경로·메서드·상태 코드·소요 시간이 담긴 API 요청 등)를 가명 처리된 ID로 보냅니다. <b>소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>은 별도로 `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`(Helm에서는 `config.telemetryShareAdminEmails=true`)를 설정할 때만 추가됩니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> 끄려면 `./bin/install --no-telemetry`로 설치하거나 `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true` 또는 `DO_NOT_TRACK=1`을 설정하세요(Helm에서는 `config.telemetry=false`). 그러면 아무것도 보내지 않습니다. 라이선스는 이 설정과 별개입니다. 관리형 모델(Turing, Falcon AI, Protect)을 사용하면 라이선스 활성화를 위해 인스턴스 ID와 버전을 보내고, Enterprise 라이선스 키가 있는 설치는 `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`가 아니면 매일 라이선스 하트비트를 보냅니다. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
 
 ## 지원
 

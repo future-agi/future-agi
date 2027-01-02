@@ -40,6 +40,9 @@ FOLDED = (
     CHART / "files" / "clickhouse" / "config.d" / "storage-policy.xml",
 )
 SERVER_IMAGE = "clickhouse/clickhouse-server"
+# CI pulls Docker Hub images through Google's Docker Hub mirror under the same
+# repository path, so a mirror.gcr.io/ name is the same server image.
+DOCKER_HUB_MIRROR = "mirror.gcr.io/"
 SETTINGS = (
     "users_without_row_policies_can_read_rows",
     "on_cluster_queries_require_cluster_grant",
@@ -57,6 +60,32 @@ NOT_A_SERVER = {
         "runs clickhouse-keeper (entrypoint), not the server"
     ),
 }
+
+# E2E overlay stanzas that set image: only to pull their base service's image
+# through DOCKER_HUB_MIRROR. Compose merges each over the base service, which
+# this test checks (its pin mount or folded file is what the merged service
+# runs), so the overlay is checked against its base instead: it must name the
+# same image and must not mount anything else at the pin's target.
+MIRROR_IMAGE_OVERLAYS = {
+    ("e2e/stack/docker-compose.e2e.yml", "clickhouse"): (
+        "docker-compose.distributed.yml",
+        "clickhouse",
+    ),
+    ("e2e/stack/docker-compose.e2e.yml", "property-catalog-clickhouse-bootstrap"): (
+        "docker-compose.distributed.yml",
+        "property-catalog-clickhouse-bootstrap",
+    ),
+    ("e2e/stack/docker-compose.standalone-e2e.yml", "clickhouse"): (
+        "docker-compose.yml",
+        "clickhouse",
+    ),
+}
+
+
+def _image(service: dict) -> str:
+    """The service's image name, with a leading DOCKER_HUB_MIRROR removed."""
+    image = str(service.get("image") or "")
+    return image.removeprefix(DOCKER_HUB_MIRROR)
 
 
 class _ComposeLoader(yaml.SafeLoader):
@@ -105,7 +134,7 @@ def _server_services() -> dict[tuple[str, str], tuple[Path, dict]]:
         for name, service in services.items():
             if not isinstance(service, dict):
                 continue
-            if str(service.get("image") or "").startswith(SERVER_IMAGE):
+            if _image(service).startswith(SERVER_IMAGE):
                 relative = path.relative_to(ROOT).as_posix()
                 servers[(relative, name)] = (path, service)
     return servers
@@ -253,16 +282,25 @@ def test_every_bundled_clickhouse_server_mounts_the_pin() -> None:
         ("docker-compose.yml", "clickhouse"),
         ("docker-compose.distributed.yml", "clickhouse"),
         ("futureagi/docker-compose.test.yml", "test-clickhouse"),
+        ("fi-collector/benchmark/ci-compose.yml", "clickhouse"),
         ("fi-collector/test/observed-catalog/replicated.yml", "replica1"),
     ):
         assert expected in servers, expected
+    for overlay, base in MIRROR_IMAGE_OVERLAYS.items():
+        assert overlay in servers, f"stale MIRROR_IMAGE_OVERLAYS entry {overlay}"
+        assert base in servers, (overlay, base)
+        overlay_path, overlay_service = servers[overlay]
+        assert _image(overlay_service) == _image(servers[base][1]), overlay
+        mount = _pin_mount(overlay_path, overlay_service)
+        if mount is not None:
+            assert mount == (PIN.resolve(), True), (overlay, str(mount[0]))
     for key in NOT_A_SERVER:
         assert key in servers, f"stale NOT_A_SERVER entry {key}"
         service = servers[key][1]
         assert service.get("entrypoint"), f"{key} runs the image's server"
     missing = []
     for key, (path, service) in sorted(servers.items()):
-        if key in NOT_A_SERVER:
+        if key in NOT_A_SERVER or key in MIRROR_IMAGE_OVERLAYS:
             continue
         mount = _pin_mount(path, service)
         if mount is None:

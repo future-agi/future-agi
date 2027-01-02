@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hashicorp-vault"
-version: "1.0.0"
+version: "1.0.1"
 name: "HashiCorp Vault"
 description: "Secrets management, encryption-as-a-service, and dynamic identity-based access control."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.hashicorp.com/vault/api-docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.hashicorp.com/vault/api-docs"

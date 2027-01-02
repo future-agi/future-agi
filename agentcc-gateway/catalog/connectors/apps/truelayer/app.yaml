@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "truelayer"
-version: "1.0.0"
+version: "1.0.1"
 name: "TrueLayer"
 description: "European open banking payments and financial data network supporting Faster Payments, SEPA, and VRP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.truelayer.com/reference/welcome-to-the-truelayer-api"

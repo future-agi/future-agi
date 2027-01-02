@@ -251,6 +251,7 @@ def test_caller_without_a_workspace_cannot_use_another_organizations_template(
     """With no current workspace the organization's templates and the
     built-in ones are visible, never another organization's."""
     from rest_framework.test import APIClient
+    from rest_framework.views import APIView
 
     client = APIClient()
     client.force_authenticate(user=user)
@@ -259,13 +260,66 @@ def test_caller_without_a_workspace_cannot_use_another_organizations_template(
         organization=other_org_workspace.organization,
         workspace=other_org_workspace,
     )
+    original_initial = APIView.initial
 
-    response = client.post(
-        CREATE_URL, create_payload("no-workspace-copy", source.id), format="json"
-    )
+    def bind_org_without_workspace(view_self, request, *args, **kwargs):
+        request.organization = organization
+        request.workspace = None
+        request._authenticated_request_scope = (organization, None)
+        return original_initial(view_self, request, *args, **kwargs)
+
+    with patch.object(APIView, "initial", bind_org_without_workspace):
+        response = client.post(
+            CREATE_URL, create_payload("no-workspace-copy", source.id), format="json"
+        )
 
     assert_not_found(response, source)
     assert not EvalTemplate.no_workspace_objects.filter(
         name="no-workspace-copy"
     ).exists()
     assert stored_with(marker) == [source.id]
+
+
+@pytest.mark.parametrize("saved_in", ["own workspace", "other organization"])
+def test_a_saved_row_with_the_default_owner_is_not_a_built_in_function(
+    auth_client, organization, workspace, other_org_workspace, saved_in
+):
+    """ "system" is also the default owner, so a saved row can carry it by accident.
+
+    Without a template_id only the built-in may supply the function's rules, also
+    when a saved row with the same engine is newer.
+    """
+    _, built_in = system_function_template("system-contains-fixture")
+    target = workspace if saved_in == "own workspace" else other_org_workspace
+    _, saved = function_template(
+        "saved-with-the-default-owner",
+        organization=target.organization,
+        workspace=target,
+        owner=OwnerChoices.SYSTEM.value,
+    )
+    payload = {
+        "name": "built-in-run",
+        "template_type": "Function",
+        "eval_type_id": "Contains",
+        "model": "",
+        "output_type": "Pass/Fail",
+        "required_keys": ["text"],
+        "input_data_types": {"text": "text"},
+        "config": {
+            "mapping": {"text": "hello"},
+            "config": {"keywords": ["hello"]},
+        },
+    }
+
+    with (
+        patch("model_hub.views.separate_evals.run_eval_func", return_value={}),
+        patch(
+            "model_hub.views.separate_evals.has_function_params_schema",
+            return_value=False,
+        ) as rules,
+    ):
+        auth_client.post(TEST_URL, payload, format="json")
+
+    markers = {call.args[0].get("fixture_marker") for call in rules.call_args_list}
+    assert built_in in markers
+    assert saved not in markers

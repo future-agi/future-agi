@@ -22,6 +22,128 @@ var englishDoubleWords = map[string]bool{
 	"to":   true,
 }
 
+// handCuratedDocsSpecAllowlist lists the explicitly reviewed legacy active REST
+// providers that do not publish a single public machine-readable OpenAPI URL
+// (or carry a pinned GraphQL introspection fixture) and are therefore permitted
+// to cite vendor HTML API documentation in upstream.spec.url.
+//
+// Do not add unreviewed or template REST connectors here: new active REST
+// providers must point upstream.spec.url at a machine-readable specification
+// rather than pairing a mirrored tools.yaml overlay with an HTML docs page.
+var handCuratedDocsSpecAllowlist = map[string]bool{
+	"auth0/futureagi-rest":        true,
+	"azure-devops/futureagi-rest": true,
+	"brave-search/futureagi-rest": true,
+	"brave-search/managed":        true,
+	"confluence/futureagi-rest":   true,
+	"ghost-cms/futureagi-rest":    true,
+	"jira/futureagi-rest":         true,
+	"linkedin/futureagi-rest":     true, // LinkedIn publishes OIDC docs, not a machine-readable REST spec.
+	"metabase/futureagi-rest":     true,
+	"okta/futureagi-rest":         true,
+	"serper/futureagi-rest":       true,
+	"serper/managed":              true,
+	"shopify/futureagi-rest":      true,
+	"twilio/futureagi-rest":       true,
+	"woocommerce/futureagi-rest":  true,
+	"outreach/futureagi-rest":     true,
+	"quickbooks/futureagi-rest":   true,
+	"reddit/futureagi-rest":       true,
+	"salesloft/futureagi-rest":    true,
+	"zoho-crm/futureagi-rest":     true,
+	"zoho-desk/futureagi-rest":    true,
+}
+
+// IsHandCuratedDocsSpecAllowed reports whether appID/providerID is one of the
+// explicitly reviewed active REST providers permitted to cite a human-facing
+// API docs URL in upstream.spec.url.
+func IsHandCuratedDocsSpecAllowed(appID, providerID string) bool {
+	return handCuratedDocsSpecAllowlist[appID+"/"+providerID]
+}
+
+// HasDisallowedHTMLDocsSpecURL reports whether raw is a human-facing HTML docs
+// URL for a provider that is not on the explicit hand-curated docs allowlist.
+func HasDisallowedHTMLDocsSpecURL(appID, providerID, raw string) bool {
+	return IsLikelyHTMLDocsURL(raw) && !IsHandCuratedDocsSpecAllowed(appID, providerID)
+}
+
+var machineSpecSuffixes = []string{
+	".json",
+	".yaml",
+	".yml",
+	".json.gz",
+	".yaml.gz",
+	".yml.gz",
+	".raml",
+	".wadl",
+	".wsdl",
+	".graphql",
+	".gql",
+}
+
+var htmlDocsSuffixes = []string{
+	".html",
+	".htm",
+	".shtml",
+	".xhtml",
+	".php",
+	".asp",
+	".aspx",
+	".jsp",
+	".md",
+	".mdx",
+}
+
+var htmlDocsPathSegments = map[string]bool{
+	"docs":            true,
+	"doc":             true,
+	"documentation":   true,
+	"guide":           true,
+	"guides":          true,
+	"reference":       true,
+	"references":      true,
+	"intro":           true,
+	"introduction":    true,
+	"getting-started": true,
+	"get-started":     true,
+	"playground":      true,
+	"tutorial":        true,
+	"tutorials":       true,
+	"manual":          true,
+	"wiki":            true,
+	"help":            true,
+	"learn":           true,
+	"overview":        true,
+	"dev":             true,
+	"en-us":           true,
+}
+
+var machineSpecPathSegments = map[string]bool{
+	"openapi":  true,
+	"swagger":  true,
+	"api-docs": true,
+	"spec":     true,
+	"schema":   true,
+}
+
+func hasAnySuffix(s string, suffixes []string) bool {
+	for _, suf := range suffixes {
+		if strings.HasSuffix(s, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLikelyDocsHost(host string) bool {
+	return strings.HasPrefix(host, "docs.") ||
+		strings.HasPrefix(host, "learn.") ||
+		strings.HasSuffix(host, ".github.io") ||
+		strings.HasSuffix(host, ".readthedocs.io") ||
+		strings.HasSuffix(host, ".gitbook.io") ||
+		strings.HasSuffix(host, ".readme.io")
+}
+
 // IsLikelyHTMLDocsURL reports whether raw looks like a human-facing docs root
 // or HTML page rather than a machine-readable OpenAPI, Swagger, Postman, or
 // Google Discovery specification document.
@@ -31,10 +153,36 @@ func IsLikelyHTMLDocsURL(raw string) bool {
 		return false
 	}
 	path := strings.ToLower(strings.TrimSpace(u.Path))
-	if strings.HasSuffix(path, ".html") || strings.HasSuffix(path, ".htm") {
+	if hasAnySuffix(path, machineSpecSuffixes) || strings.Contains(path, "$discovery") {
+		return false
+	}
+	if hasAnySuffix(path, htmlDocsSuffixes) {
 		return true
 	}
 	if (path == "" || path == "/") && u.RawQuery == "" {
+		return true
+	}
+	hasMachineSpecSeg := false
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" {
+			continue
+		}
+		if htmlDocsPathSegments[seg] {
+			return true
+		}
+		if seg != "api-docs" && (strings.HasSuffix(seg, "-docs") ||
+			strings.HasSuffix(seg, "-documentation") ||
+			strings.HasSuffix(seg, "-guide") ||
+			strings.HasSuffix(seg, "-guides") ||
+			strings.HasSuffix(seg, "-reference")) {
+			return true
+		}
+		if machineSpecPathSegments[seg] {
+			hasMachineSpecSeg = true
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	if isLikelyDocsHost(host) && !hasMachineSpecSeg {
 		return true
 	}
 	return false
@@ -43,40 +191,40 @@ func IsLikelyHTMLDocsURL(raw string) bool {
 // FindDoubledWord detects consecutive duplicate word tokens in s
 // (case-insensitive, e.g. "List Abacum abacum datasets" -> "abacum").
 func FindDoubledWord(s string) (string, bool) {
-	tokens := splitWords(s)
-	for i := 1; i < len(tokens); i++ {
-		prev := strings.ToLower(tokens[i-1])
-		cur := strings.ToLower(tokens[i])
-		if len(cur) < 2 || cur != prev || englishDoubleWords[cur] {
-			continue
-		}
-		// Ignore purely numeric sequences like "10 10".
-		if isAllDigits(cur) {
-			continue
-		}
-		return cur, true
-	}
-	return "", false
-}
-
-func splitWords(s string) []string {
-	var out []string
+	// Check consecutive word tokens within the same clause (separated only by
+	// whitespace or hyphens), so sentence/JSON punctuation such as
+	// `{"type":"text","text":"Hello"}` or `date. date is` does not false-positive.
+	var prev string
 	var cur strings.Builder
-	flush := func() {
+	flush := func(resetPrev bool) (string, bool) {
 		if cur.Len() > 0 {
-			out = append(out, cur.String())
+			w := strings.ToLower(cur.String())
 			cur.Reset()
+			if len(w) >= 2 && w == prev && !englishDoubleWords[w] && !isAllDigits(w) {
+				return w, true
+			}
+			prev = w
 		}
+		if resetPrev {
+			prev = ""
+		}
+		return "", false
 	}
 	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
 			cur.WriteRune(r)
-		} else {
-			flush()
+		case unicode.IsSpace(r) || r == '-':
+			if w, ok := flush(false); ok {
+				return w, true
+			}
+		default:
+			if w, ok := flush(true); ok {
+				return w, true
+			}
 		}
 	}
-	flush()
-	return out
+	return flush(false)
 }
 
 func isAllDigits(s string) bool {
@@ -92,17 +240,35 @@ func isAllDigits(s string) bool {
 // REST providers:
 //  1. upstream.spec.url must point to a machine-readable spec path, not a bare
 //     docs site root or .html page.
-//  2. REST tool titles and descriptions must not contain template doubled words
+//  2. When loaded from a source catalog directory, an active REST provider must
+//     be backed by a tools.yaml overlay or a pinned spec under fixtures/spec/,
+//     and any provider declaring tools.generated must carry a tools.yaml overlay
+//     so its generated tool definitions can be regenerated from the pinned spec.
+//  3. REST tool titles and descriptions must not contain template doubled words
 //     (e.g. "List Abacum abacum datasets").
 func checkRestSpecQuality(p *Provider, tools []Tool) []error {
-	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
 		return nil
 	}
 	var errs []error
 	if p.Upstream != nil && p.Upstream.Spec != nil {
-		if IsLikelyHTMLDocsURL(p.Upstream.Spec.URL) {
-			errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
-				p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+		if HasDisallowedHTMLDocsSpecURL(p.App, p.ID, p.Upstream.Spec.URL) {
+			if p.loadedFromDir && p.hasToolsOverlay && !p.hasSpecFixture {
+				errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification (a mirrored tools.yaml overlay alone does not satisfy the spec requirement)",
+					p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+			} else {
+				errs = append(errs, fmt.Errorf("%s: upstream.spec.url %s points to a site root or HTML docs page rather than a machine-readable %s specification",
+					p.path, p.Upstream.Spec.URL, p.Upstream.Spec.Format))
+			}
+		}
+	}
+	if p.loadedFromDir {
+		if !p.hasToolsOverlay && !p.hasSpecFixture && !IsHandCuratedDocsSpecAllowed(p.App, p.ID) {
+			errs = append(errs, fmt.Errorf("%s: active REST provider has no tools.yaml overlay or fixtures/spec/ spec fixture backing its upstream.spec",
+				p.path))
+		} else if p.Tools.Generated != "" && !p.hasToolsOverlay {
+			errs = append(errs, fmt.Errorf("%s: active REST provider declares tools.generated (%s) without a tools.yaml overlay",
+				p.path, p.Tools.Generated))
 		}
 	}
 	for i, t := range tools {

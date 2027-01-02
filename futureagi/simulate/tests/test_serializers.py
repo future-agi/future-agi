@@ -47,6 +47,8 @@ def mock_request(request_factory, user):
     # Then set the user on the DRF request (not the Django request)
     drf_request._user = user
     drf_request._request.user = user
+    drf_request.organization = user.organization
+    drf_request._request.organization = user.organization
     return drf_request
 
 

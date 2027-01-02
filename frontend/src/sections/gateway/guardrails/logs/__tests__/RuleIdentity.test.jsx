@@ -57,8 +57,7 @@ describe("Copy rule ID feedback", () => {
     render(<CopyRuleId id="pii-detection" touch />);
     const copy = screen.getByRole("button", { name: "Copy rule ID" });
     const status = screen.getByRole("status");
-    const findCheck = () =>
-      copy.querySelector(".svg-color:not([data-gateway-icon])");
+    const findCheck = () => copy.querySelector("[data-copied-check]");
 
     fireEvent.click(copy);
     await act(async () => fireEvent.click(copy));

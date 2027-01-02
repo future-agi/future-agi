@@ -10,6 +10,13 @@ import SessionExplorer from "./SessionExplorer";
 const mockUseSessions = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-query", () => ({ useQuery: vi.fn() }));
 vi.mock("./hooks/useSessions", () => ({ default: mockUseSessions }));
+// SessionExplorer reads the gateway's config for the request-logging banner.
+vi.mock("../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "gw-1" }),
+}));
+vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
+}));
 
 const NOW = new Date(2026, 10, 24, 12, 0, 0);
 const FIRST = new Date(2026, 10, 20, 10, 0, 12);

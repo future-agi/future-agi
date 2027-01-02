@@ -53,7 +53,7 @@ func TestTranslateRequest_ToolChoiceShapes(t *testing.T) {
 			if err := validateToolPolicy(req); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			gr, _ := translateRequest(req)
+			gr, _, _ := translateRequest(req)
 			if gr.ToolConfig == nil || gr.ToolConfig.FunctionCallingConfig == nil {
 				t.Fatal("tool_choice was dropped")
 			}
@@ -79,7 +79,7 @@ func TestToolChoice_UnsetAndNullSendNoConfig(t *testing.T) {
 		if err := validateToolPolicy(req); err != nil {
 			t.Fatalf("%q: %v", choice, err)
 		}
-		if gr, _ := translateRequest(req); gr.ToolConfig != nil {
+		if gr, _, _ := translateRequest(req); gr.ToolConfig != nil {
 			t.Errorf("%q: toolConfig = %+v, want none", choice, gr.ToolConfig)
 		}
 	}

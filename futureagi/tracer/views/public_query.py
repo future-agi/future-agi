@@ -38,13 +38,13 @@ from rest_framework.views import APIView
 from accounts.authentication import APIKeyAuthentication
 from accounts.key_scopes import SCOPE_FULL, SCOPE_OBSERVE_READ, RequiresKeyScope
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from accounts.models.organization import Organization
 from accounts.omega_rate_window import (
     AtomicRateThrottle,
     Window,
     parse_rate,
     window_key,
 )
+from accounts.permissions import refuse_support_session
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -88,8 +88,10 @@ from tracer.serializers.public_query import (
 )
 from tracer.services.clickhouse.list_cursor import ListCursorError
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
+from tracer.services.clickhouse.v2.saved_tags_writer import InvalidTagsError
 from tracer.services.public_query.comments import comment_record, list_comments
 from tracer.services.public_query.expression import PublicQueryError
 from tracer.services.public_query.fields import RUNS, THREADS, TRACES
@@ -118,6 +120,7 @@ from tracer.services.trace_delete import (  # noqa: F401 - names kept for caller
     _retire_ch_only_dependents,
     audit_deletion,
     delete_traces,
+    retire_thread_results,
 )
 from tracer.services.trace_tags import audit_tagging, tag_traces
 from tracer.views.observation_span import _project_workspace_scope_q
@@ -151,6 +154,10 @@ EXPORT_THROTTLE_SCOPE = "tracer_public_export"
 # OrgApiKey.scope that may delete; "observe:read" keys may not.
 # Only a full-access key may delete (row 54 key scopes).
 WRITE_KEY_SCOPE = SCOPE_FULL
+# A read over too many runs stops at the same limit every time it is retried.
+READ_TOO_LONG_MESSAGE = (
+    "Observe data could not be read in time. Retry, or use a shorter time range."
+)
 
 
 def _rate(name: str, default: str) -> tuple[int, int]:
@@ -199,15 +206,17 @@ class PublicQueryThrottle(AtomicRateThrottle):
 
 
 class PublicApiWriteScope(BasePermission):
-    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``).
+    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``)
+    and sessions support started for the user (``support_session``).
 
     Reads ``OrgApiKey.scope``. A base without that attribute has only full
-    keys, and a JWT caller has no key, so both pass.
+    keys, and the person's own sign-in has no key, so both pass.
     """
 
     message = "This API key does not have write access."
 
     def has_permission(self, request, view):
+        refuse_support_session(request)
         api_key = getattr(request, "org_api_key", None)
         scope = getattr(api_key, "scope", None)
         if scope is None:
@@ -293,7 +302,11 @@ class _PublicQueryView(APIView):
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Observe data is temporarily unavailable. Please retry.",
+                (
+                    READ_TOO_LONG_MESSAGE
+                    if isinstance(exc, ReadDeadlineExceeded)
+                    else "Observe data is temporarily unavailable. Please retry."
+                ),
                 code="service_unavailable",
             )
         logger.exception(
@@ -1105,8 +1118,8 @@ class PublicTraceTagsView(_PublicQueryView):
 
     @classmethod
     def as_view(cls, **initkwargs):
-        # The Postgres edit commits before ClickHouse is touched, and the
-        # project lock is held for the ClickHouse edit alone, even where
+        # The Postgres edit commits before the ``traces`` rows are touched, and
+        # the project lock is held for the ClickHouse edit alone, even where
         # ATOMIC_REQUESTS is on.
         return transaction.non_atomic_requests(super().as_view(**initkwargs))
 
@@ -1148,9 +1161,19 @@ class PublicTraceTagsView(_PublicQueryView):
                 api_key=getattr(request, "org_api_key", None),
             )
 
-        result = tag_traces(
-            project, valid, add=data["add"], remove=data["remove"], on_done=audit
-        )
+        try:
+            result = tag_traces(
+                project,
+                valid,
+                add=data["add"],
+                remove=data["remove"],
+                on_done=audit,
+                updated_by=getattr(request.user, "id", None),
+            )
+        except InvalidTagsError as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST, str(exc), code="invalid"
+            )
         done = {*result.updated, *result.unchanged, *result.failed}
         body = {
             "updated": result.updated,
@@ -1171,18 +1194,6 @@ class PublicTraceTagsView(_PublicQueryView):
 # bulk trace export (start and poll)
 # ---------------------------------------------------------------------------
 
-# Queued or running one-shot exports to the default storage (started here or in
-# the app) that one project, and one organization across all its projects, may
-# have at once.
-MAX_CONCURRENT_EXPORTS = 3
-MAX_ORG_CONCURRENT_EXPORTS = 10
-EXPORT_CAP_MESSAGE = (
-    "This project already has the most exports running at once. Wait for one to finish."
-)
-EXPORT_ORG_CAP_MESSAGE = (
-    "This organization already has the most exports running at once. "
-    "Wait for one to finish."
-)
 EXPORT_FAILED_MESSAGE = "Export could not be completed. Please retry."
 EXPORT_UNAVAILABLE_MESSAGE = "Export file is unavailable; start a new export."
 EXPORT_INVALID_MESSAGE = "The export window could not be applied."
@@ -1209,24 +1220,6 @@ def _window_filter(start, end) -> dict:
             }
         ]
     }
-
-
-def _default_storage_exports(organization_id):
-    """The organization's one-shot exports to the default storage.
-
-    These are the only jobs the public routes read or count. A scheduled job
-    or one bound for a customer destination is never one, so a key never
-    reaches a customer's bucket or its credentials. One-shot jobs started in
-    the app hold the same project's traces on the same storage, so they are
-    read and counted too.
-    """
-    from tracer.models.bulk_export import BulkExportJob
-
-    return BulkExportJob.objects.filter(
-        project__organization_id=organization_id,
-        schedule__isnull=True,
-        destination={},
-    )
 
 
 def _first_message(detail) -> str:
@@ -1281,14 +1274,25 @@ class PublicExportStartView(_PublicQueryView):
             validate_export_query,
         )
         from tracer.services.bulk_export import (
-            JOB_TIMEOUT_SECONDS,
-            QUEUED_JOB_TIMEOUT_SECONDS,
-            expire_queued_export,
+            EXPORT_CAP_CODE,
+            enforce_one_shot_export_cap,
             fail_export,
+        )
+        from tracer.services.export_storage import (
+            EXPORT_STORAGE_UNAVAILABLE_CODE,
+            private_export_storage_refusal,
         )
         from tracer.tasks.bulk_export import process_bulk_export
 
         project = request.public_project
+        # The app's rule: no job when its file could not be stored at the end.
+        refusal = private_export_storage_refusal()
+        if refusal is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_400_BAD_REQUEST,
+                refusal,
+                code=EXPORT_STORAGE_UNAVAILABLE_CODE,
+            )
         data = request.validated_data
         filters = _window_filter(data["from"], data["to"])
         # The standard 400 body, with no internal field names in it.
@@ -1302,38 +1306,9 @@ class PublicExportStartView(_PublicQueryView):
             return self._invalid(_first_message(exc.detail))
         organization_id = project.organization_id
         with transaction.atomic():
-            # One count-and-create at a time per organization, so the
-            # project and the organization caps hold under concurrent starts.
-            Organization.objects.select_for_update(no_key=True).only("pk").get(
-                pk=organization_id
-            )
-            now = timezone.now()
-            horizon = now - timedelta(
-                seconds=JOB_TIMEOUT_SECONDS + QUEUED_JOB_TIMEOUT_SECONDS
-            )
-            jobs = _default_storage_exports(organization_id)
-            recent = jobs.filter(created_at__gte=horizon)
-            # A queued job past its queue wait is failed first, as a poll
-            # would, so a lost enqueue does not hold the cap.
-            stale = recent.filter(
-                status="queued",
-                created_at__lte=now - timedelta(seconds=QUEUED_JOB_TIMEOUT_SECONDS),
-            )
-            for job_id in stale.values_list("pk", flat=True):
-                expire_queued_export(job_id, now=now)
-            running = recent.filter(status__in=("queued", "running"))
-            active = list(running.values_list("project_id", flat=True))
-            if active.count(project.pk) >= MAX_CONCURRENT_EXPORTS:
+            if msg := enforce_one_shot_export_cap(project):
                 return self._gm.custom_error_response(
-                    status.HTTP_429_TOO_MANY_REQUESTS,
-                    EXPORT_CAP_MESSAGE,
-                    code="export_limit",
-                )
-            if len(active) >= MAX_ORG_CONCURRENT_EXPORTS:
-                return self._gm.custom_error_response(
-                    status.HTTP_429_TOO_MANY_REQUESTS,
-                    EXPORT_ORG_CAP_MESSAGE,
-                    code="export_limit",
+                    status.HTTP_429_TOO_MANY_REQUESTS, msg, code=EXPORT_CAP_CODE
                 )
             job = BulkExportJob.objects.create(
                 project=project,
@@ -1406,14 +1381,16 @@ class PublicExportDetailView(_PublicQueryView):
     )
     def get(self, request, project_id, export_id):
         from tracer.services.bulk_export import (
+            EXPORT_LIMIT_MESSAGES,
             JOB_TIMEOUT_SECONDS,
+            default_storage_exports,
             expire_queued_export,
             fail_export,
         )
-        from tracer.services.export_destination import get_export_destination
+        from tracer.services.export_storage import get_export_destination
 
         project = request.public_project
-        jobs = _default_storage_exports(project.organization_id)
+        jobs = default_storage_exports(project.organization_id)
         job = jobs.filter(project=project, pk=export_id).first()
         if job is None:
             return self._not_found("Export")
@@ -1431,7 +1408,14 @@ class PublicExportDetailView(_PublicQueryView):
             fail_export(job.id, "Export timed out. Please retry.")
             job.refresh_from_db()
         download_url = None
-        error = EXPORT_FAILED_MESSAGE if job.status == "failed" else None
+        error = None
+        if job.status == "failed":
+            # A limit's own fixed text says what to change; a retry alone fails.
+            error = (
+                job.error
+                if job.error in EXPORT_LIMIT_MESSAGES
+                else EXPORT_FAILED_MESSAGE
+            )
         if job.status == "completed":
             if job.file_location:
                 try:
@@ -1593,6 +1577,8 @@ class PublicSessionDeleteView(_PublicQueryView):
         body = {"deleted": deleted, "failed": failed}
         if failed:
             return Response(body, status=status.HTTP_207_MULTI_STATUS)
+        # The traces' own results went with them.
+        retire_thread_results(project, session_id)
         return Response(body)
 
     def _read_failed(self, exc: Exception):

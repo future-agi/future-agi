@@ -12,7 +12,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import {
@@ -21,13 +21,18 @@ import {
   useDeleteAutomationRule,
   useEvaluateRule,
 } from "src/api/annotation-queues/annotation-queues";
+import { useRuleRunProblem } from "src/api/annotation-queues/rule-run-problem";
 import { fDateTime } from "src/utils/format-time";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
 import CreateRuleDialog from "./create-rule-dialog";
-import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import {
+  SOURCE_OPTIONS,
+  TRIGGER_FREQUENCY_OPTIONS,
+  isPairwiseQueue,
+} from "../constants";
 import EditRuleDialog from "./edit-rule-dialog";
 
 // ---------------------------------------------------------------------------
@@ -133,13 +138,35 @@ function RoutedCountCellRenderer({ data }) {
 }
 
 function LastTriggeredCellRenderer({ data }) {
+  const problem = useRuleRunProblem(data?.id);
   if (!data) return null;
+  // The server dates completed runs only: a failed one leaves no trace here.
   const date = data.last_triggered_at;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
+    >
       <Typography variant="body2" color="text.secondary">
-        {date ? fDateTime(date) : "Never"}
+        {date ? fDateTime(date) : "No completed run yet"}
       </Typography>
+      {problem && (
+        <Tooltip title={`Run Now: ${problem.short}`} placement="top">
+          <Box
+            component="span"
+            role="img"
+            aria-label={`Run Now: ${problem.short}`}
+            sx={{
+              display: "inline-flex",
+              color:
+                problem.variant === "warning"
+                  ? "status.warning.fg"
+                  : "text.secondary",
+            }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+          </Box>
+        </Tooltip>
+      )}
     </Box>
   );
 }
@@ -165,7 +192,7 @@ function ActionsCellRenderer({ data, context }) {
             startIcon={
               <Iconify
                 icon={isRunning ? "svg-spinners:180-ring" : "solar:play-linear"}
-                width={16}
+                width={14}
               />
             }
             onClick={(e) => {
@@ -178,6 +205,7 @@ function ActionsCellRenderer({ data, context }) {
                   destination: data?.destination,
                   dataset: data?.dataset,
                   queue: data?.queue ?? context?.queueId,
+                  action_config: data?.action_config,
                 },
               });
             }}
@@ -205,7 +233,7 @@ function ActionsCellRenderer({ data, context }) {
           context?.onDeleteConfirm(data);
         }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Box>
   );
@@ -217,6 +245,7 @@ function ActionsCellRenderer({ data, context }) {
 export default function AutomationRulesTab({ queueId, queue }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const gridRef = useRef(null);
+  const isPairwise = isPairwiseQueue(queue);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -341,10 +370,14 @@ export default function AutomationRulesTab({ queueId, queue }) {
     () => (
       <EmptyContent
         title="No automation rules configured."
-        description="Create a rule to automatically add items to this queue."
+        description={
+          isPairwise
+            ? "Create a rule to copy matches to a dataset, tag them or call a webhook."
+            : "Create a rule to automatically add items to this queue."
+        }
       />
     ),
-    [],
+    [isPairwise],
   );
 
   return (
@@ -366,7 +399,7 @@ export default function AutomationRulesTab({ queueId, queue }) {
         <Button
           variant="contained"
           color="primary"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setCreateOpen(true)}
         >
           Add Rule

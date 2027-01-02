@@ -26,6 +26,11 @@ describe("analyticsUrl", () => {
       "/auth/jwt/invitation/set-password/:uuid/:token",
     ],
     [`/shared/${CODE}`, "/shared/:token"],
+    [`/review/${CODE}?item=i1`, "/review/:token?item=i1"],
+    [
+      "/dashboard/develop/dataset-id/review/queue-id",
+      "/dashboard/develop/dataset-id/review/queue-id",
+    ],
   ])("reports the link %s by its route pattern", (href, expected) => {
     expect(analyticsUrl(href)).toBe(expected);
   });
@@ -278,6 +283,30 @@ describe("analyticsUrl", () => {
     );
   });
 
+  it("removes the token from the sign-in unlock page address", () => {
+    expect(
+      analyticsUrl(
+        `https://app.example.test/auth/jwt/unlock-account?token=${CODE}&lang=en`,
+      ),
+    ).toBe("https://app.example.test/auth/jwt/unlock-account?lang=en");
+    expect(analyticsUrl(`/auth/jwt/unlock-account/?token=${CODE}`)).toBe(
+      "/auth/jwt/unlock-account/",
+    );
+  });
+
+  it("removes a two-factor challenge token from the query and the fragment", () => {
+    expect(
+      analyticsUrl(
+        `https://app.example.test/dashboard/develop?challenge_token=${CODE}&tab=runs`,
+      ),
+    ).toBe("https://app.example.test/dashboard/develop?tab=runs");
+    expect(
+      analyticsUrl(
+        `https://app.example.test/dashboard/develop#requires_two_factor=true&challenge_token=${CODE}`,
+      ),
+    ).toBe("https://app.example.test/dashboard/develop");
+  });
+
   it("reports a link carried in another parameter's value the same way", () => {
     const inner = encodeURIComponent(`/auth/jwt/verify/${USER}/${CODE}`);
     const result = analyticsUrl(`/auth/jwt/login?returnTo=${inner}`);
@@ -351,6 +380,8 @@ describe("pageViewPath", () => {
 describe("pageParamEntries", () => {
   it.each([
     ["/sos", ["support-sign-in"]],
+    ["/auth/jwt/unlock-account", ["signin-unlock"]],
+    ["/auth/jwt/unlock-account/x", []],
     ["/api/mcp/oauth/consent/", ["mcp-authorization"]],
     ["/Backend/SAML2_AUTH/complete/", ["sso-callback"]],
     ["/integrations/slack/callback/", ["connector-callback"]],
@@ -403,7 +434,13 @@ describe("ONE_TIME_SECRET_PARAMS", () => {
 
   it("names the sign-in token parameters, the ID token included", () => {
     expect(
-      ["sso_token", "access_token", "refresh_token", "id_token"].filter(
+      [
+        "sso_token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "challenge_token",
+      ].filter(
         (name) => !ONE_TIME_SECRET_PARAMS.has(name),
       ),
     ).toEqual([]);

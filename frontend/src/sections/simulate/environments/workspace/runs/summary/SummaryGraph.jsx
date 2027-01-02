@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { alpha, useTheme } from "@mui/material/styles";
 import { dataColor } from "../runs.constants";
+import { scoreLabel, summaryTooltip } from "./summaryTooltip";
 import { Box } from "@mui/material";
 import ReactApexChart from "react-apexcharts";
 
@@ -9,7 +10,6 @@ const DASH_PX = 8;
 const COLUMN_PX = 84;
 const MAX_TIGHT_COLUMNS = 7;
 const UNSCORED_CLASS = "summary-run-unscored";
-const scoreLabel = (v) => (v == null ? "-" : `${v}%`);
 
 // Lines with identical scores across every run sit exactly on top of each
 // other, so only the last-drawn colour shows. Interleave them instead: in a
@@ -72,7 +72,7 @@ export default function SummaryGraph({
   const dashes = overlapDashes(series);
   const axisLabelStyle = {
     colors: theme.palette.text.secondary,
-    fontSize: "12px",
+    fontSize: "11px",
   };
 
   const base = {
@@ -130,7 +130,7 @@ export default function SummaryGraph({
             enabled: true,
             formatter: scoreLabel,
             offsetY: -18,
-            style: { fontSize: "12px", colors: [theme.palette.text.primary] },
+            style: { fontSize: "11px", colors: [theme.palette.text.primary] },
           },
           xaxis: {
             categories,
@@ -139,11 +139,7 @@ export default function SummaryGraph({
             labels: { style: axisLabelStyle },
             tooltip: { enabled: false },
           },
-          tooltip: {
-            shared: true,
-            intersect: false,
-            y: { formatter: scoreLabel },
-          },
+          tooltip: summaryTooltip(categories),
         },
       }
     : {
@@ -213,11 +209,7 @@ export default function SummaryGraph({
             },
             tooltip: { enabled: false },
           },
-          tooltip: {
-            shared: true,
-            intersect: false,
-            y: { formatter: scoreLabel },
-          },
+          tooltip: summaryTooltip(categories),
         },
       };
 

@@ -81,9 +81,11 @@ class TestValidateVersionForActivation:
         """A version with valid nodes and ports passes without errors."""
         validate_version_for_activation(graph_version)
 
-    def test_empty_version_passes(self, db, graph_version):
-        """A version with no nodes/ports passes (nothing to validate)."""
-        validate_version_for_activation(graph_version)
+    def test_empty_version_is_refused(self, db, graph_version):
+        """A version with no nodes has nothing to run."""
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+        assert exc_info.value.messages == ["Graph must contain at least one node"]
 
     def test_node_reserved_chars_in_name(self, db, graph_version, node_template):
         """Node with reserved characters in name is caught."""
@@ -473,3 +475,22 @@ class TestActivationReferenceScope:
             "Node 'Direct': Referenced graph version not found",
             "Node 'Nested': Referenced graph version not found",
         ]
+
+    def test_missing_required_config_key_fails_activation(
+        self, db, graph_version, required_config_template
+    ):
+        """Atomic node missing a required config key fails activation validation."""
+        _create_node_no_validation(
+            graph_version=graph_version,
+            node_template=required_config_template,
+            type=NodeType.ATOMIC,
+            name="Req",
+            config={"mode": "fast"},
+        )
+        with pytest.raises(ValidationError) as exc_info:
+            validate_version_for_activation(graph_version)
+        messages = exc_info.value.messages
+        assert any(
+            "Invalid config" in str(m) and "'limits' is a required property" in str(m)
+            for m in messages
+        )

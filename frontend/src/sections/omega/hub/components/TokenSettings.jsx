@@ -11,6 +11,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import { useCreateToken, useMyTokens, useRevokeToken } from "../api/queries";
 import { formatDate, timeAgo } from "../lib/format";
@@ -73,7 +74,7 @@ function Code({ children }) {
   return (
     <Box
       component="code"
-      sx={{ fontFamily: "monospace", fontSize: 12, color: "text.primary" }}
+      sx={{ fontFamily: "monospace", fontSize: 11, color: "text.primary" }}
     >
       {children}
     </Box>
@@ -161,7 +162,7 @@ function PrefixCopy({ token }) {
         component="code"
         sx={{
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           overflowWrap: "anywhere",
         }}
@@ -492,7 +493,7 @@ export default function TokenSettings({ publishers }) {
           sx={{ "& .MuiAlert-message": { minWidth: 0, flex: 1 } }}
         >
           {`Token ${create.data.name || ""} created. Copy it now; it is shown once. Then sign in with the command above and paste it when asked.`}
-          <Box sx={{ mt: 1 }}>
+          <Box {...replayBlockProps()} sx={{ mt: 1 }}>
             <CopyCommand
               text={create.data.token}
               prompt=""

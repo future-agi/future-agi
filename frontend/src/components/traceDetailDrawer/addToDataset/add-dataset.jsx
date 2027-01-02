@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import {
   Typography,
   Box,
-  Drawer,
   IconButton,
   useTheme,
   FormControl,
@@ -10,7 +9,7 @@ import {
   FormControlLabel,
   Radio,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "../../iconify";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
@@ -34,7 +33,10 @@ const AddDataset = ({
   currentTab,
   selectAll,
   selectAllFilters,
+  selectAllTopic,
   onSuccess,
+  overlay = false,
+  about = "Move this span to a dataset or create one",
 }) => {
   const [selectedOptionDataset, setSelectedOptionDataset] =
     useState("existing");
@@ -79,23 +81,20 @@ const AddDataset = ({
     return [...matchedFields, ...VIRTUAL_FIELDS];
   }, [observationFields]);
 
-  const covered = useDrawerCovered(Boolean(actionToDataset));
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={actionToDataset}
       onClose={handleClose}
-      sx={coveredDrawerSx(covered)}
+      overlay={overlay}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           overflowY: "hidden",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
-          width: "45vw",
+          // Over a wide drawer it leaves the first column of that free.
+          width: { xs: "100vw", md: overlay ? 592 : "45vw" },
           p: 2,
         },
       }}
@@ -118,7 +117,7 @@ const AddDataset = ({
 
       {/* Dataset Select */}
       <Typography variant="body2" mb={1} color={theme.palette.text.secondary}>
-        Move this span to a dataset or create one
+        {about}
       </Typography>
       {/* options */}
 
@@ -140,7 +139,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}
@@ -157,7 +156,7 @@ const AddDataset = ({
               <Typography
                 sx={{
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   paddingLeft: "5px",
                 }}
@@ -179,6 +178,7 @@ const AddDataset = ({
           selectedSpans={selectedSpans}
           selectAll={selectAll}
           selectAllFilters={selectAllFilters}
+          selectAllTopic={selectAllTopic}
           currentTab={currentTab}
           onSuccess={onSuccess}
         />
@@ -191,11 +191,12 @@ const AddDataset = ({
           selectedSpans={selectedSpans}
           selectAll={selectAll}
           selectAllFilters={selectAllFilters}
+          selectAllTopic={selectAllTopic}
           currentTab={currentTab}
           onSuccess={onSuccess}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -208,7 +209,13 @@ AddDataset.propTypes = {
   currentTab: PropTypes.string,
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
+  // The Trace list's topic param; narrows select-all to the topic.
+  selectAllTopic: PropTypes.string,
   onSuccess: PropTypes.func,
+  // Opened from a drawer that stays in sight beside it.
+  overlay: PropTypes.bool,
+  // What is added, in a sentence.
+  about: PropTypes.string,
 };
 
 export default AddDataset;

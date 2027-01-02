@@ -12,11 +12,13 @@ from django.utils import timezone
 from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
 from sdk.tests import test_evaluations as evaluation_fixtures
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 
 api_key = evaluation_fixtures.api_key
 eval_template = evaluation_fixtures.eval_template
 sdk_client = evaluation_fixtures.sdk_client
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -425,32 +427,25 @@ def test_async_denial_survives_polling(
     ],
 )
 def test_poll_failed_evaluation_preserves_metadata_shapes(
-    sdk_client, user, eval_template, metadata
+    sdk_client, user, organization, workspace, eval_template, metadata
 ):
-    from sdk.utils.evaluations import _create_evaluation
+    from model_hub.models.evaluation import Evaluation, StatusChoices
 
     # CustomPromptEvaluator uses JSON-string metadata for ordinary Fail verdicts.
     # The JSONField also accepts other shapes; only dictionaries carry denials.
-    evaluation = _create_evaluation(
-        eval_template=eval_template,
-        inputs={"input": "hello", "output": "world"},
+    evaluation = Evaluation.objects.create(
         user=user,
-        eval_config={},
-        result={
-            "failure": True,
-            "data": {"result": "Fail"},
-            "value": "Fail",
-            "output": "choices",
-            "reason": "Fail verdict",
-            "metadata": metadata,
-        },
-        error_localizer_enabled=False,
-        trace_eval=False,
-        custom_eval_name=None,
-        span_id=None,
+        organization=organization,
+        workspace=workspace,
+        eval_template=eval_template,
+        input_data={"input": "hello", "output": "world"},
+        status=StatusChoices.FAILED,
+        metadata=metadata,
+        value="Fail",
+        reason="Fail verdict",
+        error_message="boom",
     )
     evaluation.refresh_from_db()
-    assert evaluation.status == "failed"
     assert evaluation.metadata == metadata
     response = sdk_client.get("/sdk/api/v1/new-eval/", {"eval_id": str(evaluation.id)})
     assert response.status_code == 200, response.data
@@ -458,7 +453,124 @@ def test_poll_failed_evaluation_preserves_metadata_shapes(
     result = response.data["result"]["result"]
     assert result["value"] == "Fail"
     assert result["reason"] == "Fail verdict"
+    assert result["error_message"] == "boom"
     assert "denial" not in result
+    assert "error_code" not in result
+
+
+def _sync_evaluation(eval_template, user, workspace, result):
+    from sdk.utils.evaluations import _create_evaluation
+
+    return _create_evaluation(
+        eval_template=eval_template,
+        inputs={"input": "hello", "output": "world"},
+        user=user,
+        eval_config={},
+        result=result,
+        error_localizer_enabled=False,
+        trace_eval=False,
+        custom_eval_name=None,
+        span_id=None,
+        workspace=workspace,
+    )
+
+
+@pytest.mark.django_db
+def test_sync_fail_verdict_is_a_completed_run(
+    sdk_client, user, workspace, eval_template
+):
+    evaluation = _sync_evaluation(
+        eval_template,
+        user,
+        workspace,
+        {
+            "failure": True,
+            "data": {"result": "Fail"},
+            "value": "Fail",
+            "output": "choices",
+            "reason": "Fail verdict",
+        },
+    )
+    evaluation.refresh_from_db()
+    assert evaluation.status == "completed"
+    assert evaluation.error_message is None
+    response = sdk_client.get("/sdk/api/v1/new-eval/", {"eval_id": str(evaluation.id)})
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["eval_status"] == "completed"
+    result = response.data["result"]["result"]
+    assert result["value"] == "Fail"
+    assert "error_message" not in result
+
+
+COMPOSITE_ALL_FAILED_RESULT = {
+    "failure": True,
+    "execution_error": True,
+    "data": {"children": []},
+    "value": "",
+    "output": "text",
+    "reason": "",
+    "runtime": 5,
+}
+
+
+@pytest.mark.parametrize(
+    "result, failed",
+    [
+        (COMPOSITE_ALL_FAILED_RESULT, True),
+        ({"failure": True, "value": "Fail", "output": "choices"}, False),
+        ({"failure": True, "execution_error": False, "value": "Fail"}, False),
+        ({"value": "Pass"}, False),
+    ],
+)
+def test_evaluation_status_for_result_maps_only_execution_error_to_failed(
+    result, failed
+):
+    from model_hub.models.evaluation import StatusChoices
+    from sdk.utils.evaluations import (
+        COMPOSITE_ALL_CHILDREN_FAILED,
+        evaluation_status_for_result,
+    )
+
+    expected = (
+        (StatusChoices.FAILED, COMPOSITE_ALL_CHILDREN_FAILED)
+        if failed
+        else (StatusChoices.COMPLETED, None)
+    )
+    assert evaluation_status_for_result(result) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", ["sync", "async"])
+def test_composite_with_every_child_failed_is_a_failed_run_on_both_paths(
+    user, organization, workspace, eval_template, path
+):
+    from model_hub.models.evaluation import Evaluation
+    from sdk.utils.evaluations import COMPOSITE_ALL_CHILDREN_FAILED
+    from tfc.temporal.evaluations.activities import _run_single_evaluation_sync
+
+    if path == "sync":
+        evaluation = _sync_evaluation(
+            eval_template, user, workspace, COMPOSITE_ALL_FAILED_RESULT
+        )
+    else:
+        evaluation = Evaluation.objects.create(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            eval_template=eval_template,
+            input_data={"input": "hello"},
+        )
+        with (
+            patch("tfc.temporal.evaluations.activities.close_old_connections"),
+            patch(
+                "sdk.utils.evaluations._run_eval",
+                return_value=COMPOSITE_ALL_FAILED_RESULT,
+            ),
+        ):
+            _run_single_evaluation_sync(str(evaluation.id))
+    evaluation.refresh_from_db()
+    assert evaluation.status == "failed"
+    assert evaluation.error_message == COMPOSITE_ALL_CHILDREN_FAILED
 
 
 @pytest.mark.parametrize(
@@ -675,6 +787,7 @@ def test_legacy_logging_does_not_swallow_typed_denial():
     )
     with (
         patch.object(usage_entries, "check_audio_in_mappings", return_value=(False, 0)),
+        patch.object(usage_entries, "_connect_usage_databases"),
         patch.object(
             usage_entries.APICallType.objects, "get", return_value=SimpleNamespace()
         ),
@@ -815,3 +928,117 @@ def test_sdk_legacy_eval_gates_turing_off_cloud(
         eng.assert_not_called()
     else:
         assert response.status_code != 402, response.data
+
+
+@pytest.mark.django_db
+def test_new_eval_over_the_free_limit_keeps_its_402_and_is_reported(
+    sdk_client, eval_template, organization, metering, usage_refusals
+):
+    metering.return_value = CheckResult(
+        allowed=False,
+        error_code="FREE_TIER_LIMIT",
+        reason="Free tier AI credits limit reached",
+        dimension="ai_credits",
+        current_usage=2000,
+        limit=2000,
+    )
+    with patch("tfc.ee_gates.turing_oss_gate_response", return_value=None):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": "hello", "output": "world"},
+            },
+            format="json",
+        )
+
+    assert response.status_code == 402, response.data
+    assert {
+        key: response.data[key]
+        for key in ("error_code", "dimension", "current_usage", "limit")
+    } == {
+        "error_code": "FREE_TIER_LIMIT",
+        "dimension": "ai_credits",
+        "current_usage": 2000,
+        "limit": 2000,
+    }
+    usage_refusals.assert_one_warning(
+        organization.id, "FREE_TIER_LIMIT", current_usage=2000, limit=2000
+    )
+
+
+# The check runs again when the logged call type is another one than the caller's.
+@pytest.mark.parametrize("refused_at", ["first_check", "logged_call_type"])
+@pytest.mark.parametrize("path", ["sdk", "run_eval_func"])
+def test_every_usage_refusal_of_an_evaluation_is_reported_once(
+    metering, usage_refusals, path, refused_at
+):
+    from model_hub.views.utils import evals as evals_module
+    from sdk.utils import evaluations
+
+    paused = CheckResult(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+    )
+    first = refused_at == "first_check"
+    metering.side_effect = [paused] if first else [CheckResult(allowed=True), paused]
+    row = SimpleNamespace(
+        status="processing",
+        config="{}",
+        api_call_type=SimpleNamespace(name="another_call_type"),
+        save=MagicMock(),
+    )
+    org = SimpleNamespace(id="org-1")
+    template = SimpleNamespace(
+        id="template-1", name="t", eval_type="llm", model=None, config={}
+    )
+    runner = MagicMock()
+    runner.map_fields.return_value = {"input": "hello"}
+
+    with (
+        patch.object(
+            evaluations, "log_and_deduct_cost_for_api_request", return_value=row
+        ),
+        patch.object(
+            evals_module, "log_and_deduct_cost_for_api_request", return_value=row
+        ),
+        patch.object(
+            evals_module,
+            "_prepare_eval_template_for_call",
+            return_value=(template, None, False),
+        ),
+        patch.object(
+            evals_module,
+            "_build_eval_setup",
+            return_value=(runner, MagicMock(), "CustomPromptEvaluator", False),
+        ),
+        pytest.raises(UsageLimitExceeded) as refused,
+    ):
+        if path == "sdk":
+            evaluations._log_and_deduct_cost_for_standalone_eval(
+                SimpleNamespace(id="user-1"),
+                template,
+                False,
+                {"input": "hello"},
+                model="turing_flash",
+                organization=org,
+            )
+        else:
+            evals_module.run_eval_func(
+                config={},
+                mappings={"input": "hello"},
+                template=template,
+                org=org,
+                model="turing_flash",
+                with_examples=False,
+            )
+
+    assert refused.value.check_result is paused
+    if first:
+        row.save.assert_not_called()
+    else:
+        assert row.status == "error"
+        row.save.assert_called_once_with(update_fields=["status"])
+    usage_refusals.assert_one_warning("org-1")

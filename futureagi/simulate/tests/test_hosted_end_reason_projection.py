@@ -33,6 +33,10 @@ def projected_call(monkeypatch):
     monkeypatch.setattr(
         alk_simulate_ingestion, "_apply_harness_evaluation_outputs", lambda _: None
     )
+    # The stand-in call has no transcript tables to count agent messages in.
+    monkeypatch.setattr(
+        alk_simulate_ingestion, "_skip_harness_evals_without_agent", lambda _: False
+    )
     monkeypatch.setattr(
         hosted_harness_ingestion.transaction, "on_commit", lambda *_, **__: None
     )
@@ -167,6 +171,31 @@ def test_ungraded_trial_explains_its_ending(projected_call, code, ending):
     assert projected_call.call_metadata["hosted_harness_receipt"]["failure"] == failure
 
 
+def test_a_trial_that_lost_its_vapi_setup_says_so_on_the_call_and_in_its_grading_error(
+    projected_call, settings
+):
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    from simulate.services.harness_failure_attribution import (
+        public_sentence_for_code,
+        receipt_failure_copy,
+    )
+
+    said = receipt_failure_copy("vapi_target_id_unavailable")
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {
+            "domain": "environment",
+            "code": "vapi_target_id_unavailable",
+            "message": "connector is vapi but no assistant_id is configured",
+        },
+    )
+
+    # Its own sentence, not the one an unknown code reads as.
+    assert said and said != public_sentence_for_code("new_engine_code")
+    assert projected_call.error_message == said
+    assert message.endswith(said)
+
+
 def test_a_completed_trial_with_missing_verdicts_is_a_grading_failure(
     projected_call,
 ):
@@ -258,4 +287,53 @@ def test_check_broken_receipt_normalizes_domain_to_grading_and_sets_copy(
     assert (
         projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
         == "grading"
+    )
+
+
+def test_evidence_missing_receipt_normalizes_domain_to_artifact_and_sets_copy(
+    projected_call,
+):
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {
+            "domain": "simulator",
+            "code": "evidence_missing",
+            "message": "tool capture failed for this scenario's call",
+        },
+    )
+
+    assert (
+        "This trial couldn't be scored because required tool evidence wasn't captured."
+        in message
+    )
+    assert "simulator" not in message.lower()
+    assert projected_call.call_metadata["harness_grading_status"] == "failed"
+    assert (
+        projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
+        == "artifact"
+    )
+
+
+def test_evidence_unmeasured_receipt_normalizes_domain_to_artifact_and_sets_copy(
+    projected_call, settings
+):
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    message = _apply_ungraded_receipt(
+        projected_call,
+        {
+            "domain": "simulator",
+            "code": "evidence_unmeasured",
+            "message": "the trial's evidence could not be read",
+        },
+    )
+
+    assert (
+        projected_call.error_message
+        == "This trial couldn't be scored because required evidence wasn't recorded."
+    )
+    assert "simulator" not in message.lower()
+    assert projected_call.call_metadata["harness_grading_status"] == "failed"
+    assert (
+        projected_call.call_metadata["hosted_harness_receipt"]["failure"]["domain"]
+        == "artifact"
     )

@@ -725,3 +725,50 @@ describe("Customize panel — connector OAuth errors", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+
+describe("Customize panel — connector advanced settings form", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listSkills.mockResolvedValue({ results: [] });
+    mocks.fetchConnectors.mockResolvedValue({ results: [OAUTH_ROW] });
+    mocks.getConnector.mockResolvedValue(OAUTH_DETAIL);
+    mocks.createConnector.mockResolvedValue({ result: NEW_DETAIL });
+    mocks.updateConnector.mockResolvedValue({ result: OAUTH_DETAIL });
+  });
+
+  it("takes an OAuth client of the person's own on the Add connector form", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("Connectors"));
+    fireEvent.click(await screen.findByTitle("Add connector"));
+    fireEvent.click(await screen.findByText("Advanced settings"));
+
+    expect(
+      await screen.findByPlaceholderText("API Key / Bearer Token (optional)"),
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/OAuth Client ID/i)).toHaveValue("");
+    expect(screen.getByPlaceholderText(/OAuth Client Secret/i)).toHaveAttribute(
+      "type",
+      "password",
+    );
+  });
+
+  it("shows the saved OAuth client ID and no secret on the Edit connector form", async () => {
+    mocks.getConnector.mockResolvedValue({
+      ...OAUTH_DETAIL,
+      oauth_client_id: "client-123",
+      has_oauth_client_secret: true,
+    });
+    await openOAuthConnector();
+    fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+
+    // Advanced settings are open when a client ID is saved.
+    expect(await screen.findByPlaceholderText(/OAuth Client ID/i)).toHaveValue(
+      "client-123",
+    );
+    expect(screen.getByPlaceholderText(/OAuth Client Secret/i)).toHaveValue("");
+    expect(
+      screen.getByPlaceholderText("API Key / Bearer Token (optional)"),
+    ).toBeInTheDocument();
+  });
+});

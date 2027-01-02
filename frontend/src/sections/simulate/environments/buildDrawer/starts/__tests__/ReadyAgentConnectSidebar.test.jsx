@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 const mockAvailability = vi.fn();
 vi.mock("src/api/agents/agentConnect", () => ({
@@ -33,7 +33,7 @@ describe("ReadyAgentConnectSidebar (OME-1981)", () => {
     mockAvailability.mockReset();
   });
 
-  it("names HARNESS_AGENT_READING_ENABLED=true + INSTALLATION.md when code reading is disabled and does not offer Chat endpoint yet", () => {
+  it("names HARNESS_AGENT_READING_ENABLED=true + INSTALLATION.md when code reading is disabled and offers Chat endpoint under Other ways for text", () => {
     mockAvailability.mockReturnValue({
       data: { readingEnabled: false },
       isPending: false,
@@ -56,8 +56,10 @@ describe("ReadyAgentConnectSidebar (OME-1981)", () => {
       screen.getByText(/HARNESS_AGENT_READING_ENABLED=true/),
     ).toBeInTheDocument();
     expect(screen.getByText(/INSTALLATION\.md/)).toBeInTheDocument();
-    expect(screen.queryByText(/Chat endpoint/)).not.toBeInTheDocument();
     expect(screen.getByText("Retell AI")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways/i }));
+    expect(screen.getByText("Chat endpoint")).toBeInTheDocument();
   });
 
   it("does not offer Chat endpoint for voice modality", () => {
@@ -79,7 +81,8 @@ describe("ReadyAgentConnectSidebar (OME-1981)", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.queryByText("Chat endpoint")).not.toBeInTheDocument();
     expect(screen.getByText("Vapi")).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Other ways/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Chat endpoint")).not.toBeInTheDocument();
   });
 });

@@ -7,6 +7,7 @@ a Django view, so counting and the approved-only rule cannot be skipped.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -140,6 +141,11 @@ class FilesystemStore:
         return 0
 
 
+# The minio client's smallest part size; a part_size of at least the object's length sends it in
+# one PUT.
+SINGLE_PUT_MIN_PART = 5 * 1024 * 1024
+
+
 class ObjectStore:
     """Private object storage. Object operations only: the bucket itself is provisioned and
     verified by `storage_provision` (bootstrap, the operations check, or an operator job), so Hub
@@ -172,6 +178,7 @@ class ObjectStore:
         _verify(data, sha256)
         object_name = _check_key(key)
         retention = None
+        metadata: dict[str, str | list[str] | tuple[str]] | None = None
         if (
             object_name.startswith("bundles/")
             and storage_provision.object_lock_supported()
@@ -182,13 +189,24 @@ class ObjectStore:
                 GOVERNANCE,
                 datetime.now(UTC) + timedelta(days=self.BUNDLE_RETENTION_DAYS),
             )
+            # S3 refuses a put with object lock parameters that carries no Content-MD5 or
+            # x-amz-checksum-* header (the bundled VersityGW enforces it; MinIO did not). The
+            # minio client sends neither and would rename Content-MD5 to user metadata. The
+            # checksum is the whole object's, so the put stays one request (part_size below).
+            metadata = {
+                "x-amz-checksum-sha256": base64.b64encode(
+                    hashlib.sha256(data).digest()
+                ).decode("ascii")
+            }
         try:
             result = self.client.put_object(
                 self.bucket,
                 object_name,
                 io.BytesIO(data),
                 len(data),
+                metadata=metadata,
                 retention=retention,
+                part_size=max(len(data), SINGLE_PUT_MIN_PART) if metadata else 0,
             )
         except S3Error as exc:
             raise _storage_error(exc, self.bucket) from exc

@@ -5,14 +5,27 @@ import Button from "@mui/material/Button";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
+import EmptyContent from "src/components/empty-content";
 import EmptyState from "src/components/empty-state";
+import Iconify from "src/components/iconify";
+import { statusColors } from "src/utils/runStatus";
 
 import { GATEWAY_ICON_NAMES, GatewayIcon } from "../shell/gateway-icons";
 
 // The one empty state of the AI Gateway, following the Design System
 // EmptyState layout with at most one action. The presets keep the wording
 // the gateway pages already use.
+//
+// variant="error" is a page or panel that failed to load: the DS error state
+// (ErrorState's layout, danger icon square) with an outlined "Try again"
+// from onAction / actionLabel / actionDisabled. ErrorState itself is not
+// used because its button is fixed to "Retry".
 const VARIANTS = {
+  error: {
+    title: "Couldn't load this page",
+    description: "Try again in a moment.",
+    ctaLabel: "Try again",
+  },
   "no-gateway": {
     icon: "gateway",
     title: "Gateway page unavailable",
@@ -46,7 +59,8 @@ const GatewayEmptyState = ({
   errorMessage,
   sx,
 }) => {
-  const preset = VARIANTS[variant] || VARIANTS["no-data"];
+  const preset =
+    VARIANTS[variant === "empty" ? "no-data" : variant] || VARIANTS["no-data"];
   const buttonLabel = actionLabel || preset.ctaLabel;
   const iconNode = <GatewayIcon name={icon || preset.icon} size={20} />;
   const resolvedTitle = title || preset.title;
@@ -65,6 +79,41 @@ const GatewayEmptyState = ({
       )}
     </>
   );
+  if (variant === "error") {
+    const Title = titleComponent;
+    return (
+      <EmptyContent
+        icon="solar:danger-triangle-linear"
+        tone={(theme) => statusColors(theme, "danger")}
+        title={
+          titleComponent === "div" ? (
+            resolvedTitle
+          ) : (
+            <Title style={{ margin: 0, font: "inherit" }}>
+              {resolvedTitle}
+            </Title>
+          )
+        }
+        description={resolvedDescription}
+        action={
+          onAction && buttonLabel ? (
+            <Button
+              variant="outlined"
+              color="inherit"
+              size="small"
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              onClick={onAction}
+              disabled={actionDisabled}
+            >
+              {buttonLabel}
+            </Button>
+          ) : undefined
+        }
+        sx={{ height: "auto", flexGrow: 0, py: { xs: 6, sm: 8 }, ...sx }}
+      />
+    );
+  }
+
   const actionButton =
     onAction && buttonLabel ? (
       <Button
@@ -122,18 +171,13 @@ const GatewayEmptyState = ({
         <Stack spacing={0.5} alignItems="center">
           <Typography
             component={titleComponent}
-            sx={{
-              fontSize: 13,
-              lineHeight: "20px",
-              fontWeight: 600,
-              color: "text.primary",
-            }}
+            typography="s1"
+            fontWeight="fontWeightSemiBold"
+            color="text.primary"
           >
             {resolvedTitle}
           </Typography>
-          <Typography
-            sx={{ fontSize: 12, lineHeight: "18px", color: "text.tertiary" }}
-          >
+          <Typography typography="s2" color="text.tertiary">
             {resolvedDescription}
           </Typography>
         </Stack>
@@ -153,7 +197,14 @@ const GatewayEmptyState = ({
 };
 
 GatewayEmptyState.propTypes = {
-  variant: PropTypes.oneOf(["no-gateway", "no-data", "no-results"]),
+  // "empty" is an alias of the default "no-data".
+  variant: PropTypes.oneOf([
+    "no-gateway",
+    "no-data",
+    "no-results",
+    "empty",
+    "error",
+  ]),
   icon: PropTypes.oneOf(GATEWAY_ICON_NAMES),
   onAction: PropTypes.func,
   actionLabel: PropTypes.string,

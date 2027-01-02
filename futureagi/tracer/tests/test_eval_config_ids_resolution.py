@@ -261,6 +261,7 @@ class TestEvalReadFailurePropagates:
 @pytest.mark.unit
 def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     """A shared customer trace ID cannot import another project's eval config."""
+    from tracer.models.why import NOT_A_RESCORE_COPY
     from tracer.views.trace_session import TraceSessionView
 
     project_id = "00000000-0000-4000-8000-000000000001"
@@ -280,7 +281,8 @@ def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     metadata_qs.select_related.return_value = [own_config]
     config_manager = mock.Mock()
 
-    def scoped_configs(**filters):
+    def scoped_configs(*args, **filters):
+        assert args == (NOT_A_RESCORE_COPY,)
         assert filters["project_id"] == project_id
         assert filters["deleted"] is False
         if "id__in" in filters:
@@ -390,6 +392,830 @@ def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     assert set(metrics) == {own_config_id}
     assert metrics[own_config_id]["name"] == "Owned eval"
     assert foreign_config_id not in metrics
+
+
+def _eval_template(output: str):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        name="Template",
+        template_type="single",
+        output_type_normalized=None,
+        config={"output": output},
+        choices=[],
+    )
+
+
+def _session_detail_eval_metrics(
+    config_id: str, score_row: dict, output: str = "choices"
+) -> dict:
+    """Run session detail for one trace and one config; return its evals_metrics."""
+    from tracer.views.trace_session import TraceSessionView
+
+    trace_id = "trace-1"
+    config = mock.Mock()
+    config.id = config_id
+    config.name = "Sentiment"
+    config.eval_template = _eval_template(output)
+    candidate_qs = mock.Mock()
+    candidate_qs.values_list.return_value = [config_id]
+    metadata_qs = mock.Mock()
+    metadata_qs.select_related.return_value = [config]
+    config_manager = mock.Mock()
+    config_manager.filter.side_effect = lambda *_, **f: (
+        metadata_qs if "id__in" in f else candidate_qs
+    )
+
+    class _FakeAnalytics:
+        def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None):
+            if "count(DISTINCT trace_id)" in query:
+                return _Result(
+                    [
+                        {
+                            "session_start": None,
+                            "session_end": None,
+                            "total_cost": 0,
+                            "total_tokens": 0,
+                            "total_traces": 1,
+                            "end_user_id": "",
+                        }
+                    ]
+                )
+            if "GROUP BY trace_id" in query:
+                return _Result(
+                    [
+                        {
+                            "trace_id": trace_id,
+                            "input": None,
+                            "output": None,
+                            "root_latency_ms": 0,
+                            "total_cost": 0,
+                            "trace_min_start_time": None,
+                            "total_tokens": 0,
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                        }
+                    ]
+                )
+            raise AssertionError(f"unexpected ClickHouse query: {query}")
+
+        def get_eval_config_ids_for_traces_ch(self, *args, **kwargs):
+            return [config_id]
+
+        def get_trace_eval_scores_ch(self, *args, **kwargs):
+            return [{"trace_id": trace_id, "config_id": config_id, **score_row}]
+
+    with (
+        mock.patch(
+            "tracer.views.trace_session._resolve_session_ids_to_canonical",
+            return_value={"session-1": "session-1"},
+        ),
+        mock.patch(
+            "tracer.views.trace_session._expand_session_group",
+            return_value=("session-1",),
+        ),
+        mock.patch(
+            "tracer.views.trace_session.CustomEvalConfig.objects",
+            config_manager,
+        ),
+        mock.patch(
+            "tracer.views.trace_session.get_session_navigation",
+            return_value=(None, None),
+        ),
+    ):
+        response = TraceSessionView()._retrieve_clickhouse(
+            request=mock.Mock(),
+            trace_session_id="session-1",
+            project_id="project-1",
+            analytics=_FakeAnalytics(),
+            query_data={"page_number": 0, "page_size": 25},
+        )
+    assert response.status_code == 200
+    return response.data["result"]["response"][0]["evals_metrics"]
+
+
+@pytest.mark.unit
+def test_session_detail_emits_completed_choices_eval():
+    metrics = _session_detail_eval_metrics(
+        "cfg-choices",
+        {
+            "str_lists": ['["positive"]', '["positive","neutral"]', "[]"],
+            "float_count": 0,
+            "bool_count": 0,
+            "error_count": 0,
+        },
+    )
+    assert metrics["cfg-choices"] == {
+        "score": ["positive", "neutral"],
+        "name": "Sentiment",
+        "explanation": None,
+    }
+
+
+@pytest.mark.unit
+def test_session_detail_choices_win_over_coerced_bool():
+    metrics = _session_detail_eval_metrics(
+        "cfg-choices",
+        {
+            "str_lists": ['["positive"]'],
+            "bool_count": 1,
+            "bool_score": 0.0,
+            "float_count": 0,
+            "error_count": 0,
+        },
+    )
+    assert metrics["cfg-choices"]["score"] == ["positive"]
+
+
+@pytest.mark.unit
+def test_session_detail_empty_str_lists_keeps_float_score():
+    metrics = _session_detail_eval_metrics(
+        "cfg-score",
+        {"str_lists": ["[]"], "float_count": 1, "float_score": 75.0},
+    )
+    assert metrics["cfg-score"]["score"] == 75.0
+
+
+@pytest.mark.unit
+def test_choice_labels_orders_by_share_then_label():
+    from tracer.services.clickhouse.query_builders.trace_list import choice_labels
+
+    assert choice_labels({"c": 50.0, "z": 0.0, "b": 75.0, "a": 50.0}) == [
+        "b",
+        "a",
+        "c",
+    ]
+    assert choice_labels({}) == []
+
+
+def _call_drawer_eval_output(
+    monkeypatch, config_id: str, output: str, eval_values: list[dict]
+) -> dict:
+    """Run the call detail drawer for one config; return its eval_outputs entry."""
+    from types import SimpleNamespace
+
+    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+    from tracer.views.trace import TraceView
+
+    project_id, trace_id = "project-1", "trace-1"
+    monkeypatch.setattr(
+        "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
+    )
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
+    )
+    root = {
+        "id": "0123456789abcdef",
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "parent_span_id": None,
+        "observation_type": "conversation",
+    }
+    evals = tuple(
+        {
+            "span_id": f"span-{i}",
+            "eval_config_id": config_id,
+            "status": "completed",
+            "error": 0,
+            "created_at": "2026-10-01T12:00:00",
+            "log_id": f"log-{i}",
+            **values,
+        }
+        for i, values in enumerate(eval_values)
+    )
+    detail = TraceDetailRead(project_id, (root,), (config_id,), evals, (), 2, 1.0)
+    org_id = "org-1"
+    request = SimpleNamespace(
+        validated_query_data={"project_id": project_id},
+        organization=SimpleNamespace(id=org_id, pk=org_id),
+        user=None,
+    )
+    config = SimpleNamespace(
+        id=config_id, name="Sentiment", eval_template=_eval_template(output)
+    )
+    response = TraceView()._voice_call_detail_clickhouse(
+        request, trace_id, detail, [config]
+    )
+    assert response.status_code == 200, response.data
+    return response.data["result"]["eval_outputs"][config_id]
+
+
+@pytest.mark.unit
+def test_session_detail_and_call_drawer_show_the_same_choice_labels(monkeypatch):
+    """The same completed CHOICES rows give the same labels, in the same order
+    (highest share first, ties by label), in session detail and in the call
+    detail drawer."""
+    # Lowest share first, so insertion order would not pass.
+    str_lists = ['["c"]', '["b","a"]', '["b","a"]', '["b"]']
+    session = _session_detail_eval_metrics(
+        "cfg-choices",
+        {"str_lists": str_lists, "float_count": 0, "bool_count": 0},
+    )
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-choices",
+        "choices",
+        [{"output_str_list": sl} for sl in str_lists],
+    )
+
+    assert session["cfg-choices"]["score"] == ["b", "a", "c"]
+    assert drawer["output"] == session["cfg-choices"]["score"]
+
+
+@pytest.mark.unit
+def test_pass_fail_list_output_is_not_read_as_choices(monkeypatch):
+    """A Pass/Fail evaluator that also wrote output_str_list keeps its pass
+    rate in session detail, as the call detail drawer does."""
+    session = _session_detail_eval_metrics(
+        "cfg-pf",
+        {
+            "str_lists": ['["looks grounded"]'],
+            "bool_count": 1,
+            "bool_score": 100.0,
+            "float_count": 0,
+            "error_count": 0,
+        },
+        output="Pass/Fail",
+    )
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-pf",
+        "Pass/Fail",
+        [{"output_str_list": '["looks grounded"]', "output_bool": True}],
+    )
+
+    assert session["cfg-pf"]["score"] == 100.0
+    assert drawer["output"] == "Pass"
+
+
+@pytest.mark.unit
+def test_call_drawer_counts_a_rescored_span_once_by_its_newest_result(monkeypatch):
+    """A span re-scored into a new eval row counts once, by its newest result,
+    in the call detail drawer. Session detail's query keeps the same newest row
+    per span (proven against ClickHouse in test_eval_status_reads_ch25), so it
+    hands only that row's list to the shared helper."""
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-choices",
+        "choices",
+        [
+            {
+                "span_id": "span-a",
+                "created_at": "2026-10-01T12:00:00",
+                "output_str_list": '["negative"]',
+            },
+            {
+                "span_id": "span-a",
+                "created_at": "2026-10-01T13:00:00",
+                "output_str_list": '["positive"]',
+            },
+        ],
+    )
+    session = _session_detail_eval_metrics(
+        "cfg-choices",
+        {"str_lists": ['["positive"]'], "float_count": 0, "bool_count": 0},
+    )
+
+    assert drawer["output"] == ["positive"]
+    assert session["cfg-choices"]["score"] == drawer["output"]
+
+
+@pytest.mark.unit
+def test_per_choice_drops_empty_labels_and_non_choice_types():
+    from tracer.services.clickhouse.query_builders.trace_list import (
+        per_choice_from_str_lists,
+    )
+
+    assert per_choice_from_str_lists(['[""]', "[null]", "[]"], "choices") == {}
+    assert per_choice_from_str_lists(['["a", ""]', ["b", None]], "choices") == {
+        "a": 50.0,
+        "b": 50.0,
+    }
+    assert per_choice_from_str_lists(['["looks grounded"]'], "Pass/Fail") == {}
+    assert per_choice_from_str_lists(['["looks grounded"]'], "pass_fail") == {}
+    # Unknown type keeps reading lists as choices.
+    assert per_choice_from_str_lists(['["x"]'], None) == {"x": 100.0}
+
+
+@pytest.mark.unit
+def test_trace_and_span_list_do_not_read_pass_fail_lists_as_choices():
+    """The list pivots classify a Pass/Fail eval that wrote output_str_list as
+    session detail does: by its pass rate, not as choices."""
+    from tracer.services.clickhouse.query_builders.span_list import (
+        SpanListQueryBuilder,
+    )
+    from tracer.services.clickhouse.query_builders.trace_list import (
+        TraceListQueryBuilder,
+    )
+
+    row = {
+        "trace_id": "t",
+        "observation_span_id": "s",
+        "eval_config_id": "c",
+        "avg_score": None,
+        "pass_rate": 100.0,
+        "success_count": 1,
+        "error_count": 0,
+        "eval_count": 1,
+        "str_lists": ['["looks grounded"]'],
+    }
+
+    trace_cells = TraceListQueryBuilder.pivot_eval_results(
+        [row], [], output_types={"c": "Pass/Fail"}
+    )
+    span_cells = SpanListQueryBuilder.pivot_eval_results(
+        [row], output_types={"c": "Pass/Fail"}
+    )
+    assert trace_cells["t"]["c"]["pass_rate"] == 100.0
+    assert "per_choice" not in trace_cells["t"]["c"]
+    assert span_cells["s"]["c"] == 100.0
+
+    # Without a known type the lists still read as choices.
+    untyped_trace = TraceListQueryBuilder.pivot_eval_results([row], [])
+    untyped_span = SpanListQueryBuilder.pivot_eval_results([row])
+    assert untyped_trace["t"]["c"] == {"per_choice": {"looks grounded": 100.0}}
+    assert untyped_span["s"]["c"] == {"looks grounded": 100.0}
+
+
+def _list_eval_configs():
+    """A Pass/Fail config and a choices config, both writing output_str_list."""
+    import uuid
+    from types import SimpleNamespace
+
+    def config(output):
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            eval_template=SimpleNamespace(
+                template_type="single",
+                output_type_normalized=None,
+                config={"output": output},
+                choices=None,
+            ),
+        )
+
+    return config("Pass/Fail"), config("choices")
+
+
+def _list_eval_row(config, *, trace_id, span_id, str_list, pass_rate):
+    return {
+        "trace_id": trace_id,
+        "observation_span_id": span_id,
+        "eval_config_id": str(config.id),
+        "avg_score": None,
+        "pass_rate": pass_rate,
+        "success_count": 1,
+        "error_count": 0,
+        "eval_count": 1,
+        "str_lists": [str_list],
+        "skipped_count": 0,
+        "running_count": 0,
+        "pending_count": 0,
+        "skipped_reason": None,
+    }
+
+
+@pytest.mark.unit
+def test_non_observe_trace_list_shows_pass_fail_lists_as_pass_rate():
+    """The task/prompt-version trace list types each config by its template:
+    a Pass/Fail eval that wrote output_str_list shows its pass rate, and a
+    choices eval still shows choice columns."""
+    import uuid
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from tracer.tests.test_traces_of_session_pagination import (
+        TestTracesOfSessionPagination,
+    )
+    from tracer.views import trace as trace_view
+
+    pass_fail, choices = _list_eval_configs()
+    project_id = str(uuid.uuid4())
+    project_version_id = str(uuid.uuid4())
+    trace_id = str(uuid.uuid4())
+    span_id = str(uuid.uuid4())
+    now = datetime(2026, 12, 14, tzinfo=UTC)
+    row = {
+        "trace_id": trace_id,
+        "root_span_id": span_id,
+        "project_id": project_id,
+        "project_version_id": project_version_id,
+        "start_time": now,
+        "end_time": now,
+        "start_hour": now,
+        "status": "OK",
+        "name": "root",
+        "observation_type": "llm",
+        "session_id": "",
+        "user_id": "",
+        "metadata_json": "{}",
+        "span_attributes": "{}",
+        "attrs_string": {},
+        "attrs_number": {},
+        "attrs_bool": {},
+        "service_name": "svc",
+        "_root_version": 1,
+    }
+    content_row = {
+        "trace_id": trace_id,
+        "root_span_id": span_id,
+        "id": span_id,
+        "project_id": project_id,
+        "project_version_id": project_version_id,
+        "start_time": now,
+        "start_hour": now,
+        "service_name": "svc",
+        "_root_version": 1,
+        "_version": 1,
+        "input": "hello",
+        "output": "world",
+        "span_attributes": "{}",
+        "attrs_string": {},
+        "attrs_number": {},
+        "attrs_bool": {},
+    }
+    eval_rows = [
+        _list_eval_row(
+            pass_fail,
+            trace_id=trace_id,
+            span_id=span_id,
+            str_list='["looks grounded"]',
+            pass_rate=100.0,
+        ),
+        _list_eval_row(
+            choices,
+            trace_id=trace_id,
+            span_id=span_id,
+            str_list='["positive"]',
+            pass_rate=None,
+        ),
+    ]
+
+    def execute(query, params, **_kwargs):
+        if query == "EVAL_QUERY":
+            return SimpleNamespace(data=eval_rows)
+        if (params or {}).get("content_physical_keys"):
+            return SimpleNamespace(data=[content_row])
+        return SimpleNamespace(data=[])
+
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.side_effect = execute
+    view = trace_view.TraceView()
+    view._gm = SimpleNamespace(
+        success_response=lambda payload: ("ok", payload),
+        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+    )
+    request = SimpleNamespace(
+        user=SimpleNamespace(id=uuid.uuid4(), is_authenticated=True),
+        organization=SimpleNamespace(id=uuid.uuid4()),
+        workspace=SimpleNamespace(id=uuid.uuid4()),
+        query_params={},
+        data={},
+        META={},
+    )
+    view.request = request
+    noop_gate = SimpleNamespace(
+        attributes=lambda span_attributes, _page_trace: span_attributes,
+        payload=lambda _entry, _span_attributes, _page_trace: None,
+    )
+    v2_builder = "tracer.services.clickhouse.v2.query_builders.trace_list"
+
+    with (
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
+        mock.patch("tracer.views.trace.CustomEvalConfig") as configs,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.views.trace.update_column_config_based_on_eval_config",
+            side_effect=lambda config, _evals: config,
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=TestTracesOfSessionPagination()._bounded_page([row], total=1),
+        ),
+        mock.patch("tracer.views.trace._trace_row_gate", return_value=noop_gate),
+        mock.patch(
+            f"{v2_builder}.TraceListQueryBuilderV2.content_root_rows_match",
+            return_value=True,
+        ),
+        mock.patch(
+            f"{v2_builder}.TraceListQueryBuilderV2.build_eval_query",
+            return_value=("EVAL_QUERY", {}),
+        ),
+    ):
+        scope.return_value.get.return_value = SimpleNamespace(project_id=project_id)
+        configs.objects.filter.return_value.select_related.return_value = [
+            pass_fail,
+            choices,
+        ]
+        status_label, payload = view._list_traces_clickhouse(
+            request,
+            project_version_id=project_version_id,
+            analytics=analytics,
+            query_params={
+                "filters": [],
+                "sort_params": [],
+                "page_number": 0,
+                "page_size": 10,
+            },
+        )
+
+    assert status_label == "ok", payload
+    (entry,) = payload["table"]
+    assert entry[str(pass_fail.id)] == 100.0
+    assert not any(key.startswith(f"{pass_fail.id}**") for key in entry)
+    assert entry[f"{choices.id}**positive"] == 100.0
+
+
+@pytest.mark.unit
+def test_non_observe_span_list_shows_pass_fail_lists_as_pass_rate(monkeypatch):
+    """The task/prompt-version span list types each config as the trace list
+    does: a Pass/Fail eval that wrote output_str_list shows its pass rate, and
+    a choices eval still shows choice columns."""
+    import contextlib
+    import uuid
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from simulate.utils import recording_visibility
+    from tracer.selectors.trace_filter_reads import BoundedFilterPage
+    from tracer.services import simulation_recordings
+    from tracer.views import observation_span as observation_span_view
+
+    pass_fail, choices = _list_eval_configs()
+    project_id = str(uuid.uuid4())
+    trace_id = str(uuid.uuid4())
+    span_id = str(uuid.uuid4())
+    span_row = {
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "id": span_id,
+        "start_time": datetime(2026, 12, 14, tzinfo=UTC),
+        "observation_type": "llm",
+        "name": "root",
+        "status": "OK",
+        "attrs_string": {},
+        "attrs_number": {},
+        "attrs_bool": {},
+        "attributes_extra": "{}",
+    }
+    eval_rows = [
+        _list_eval_row(
+            pass_fail,
+            trace_id=trace_id,
+            span_id=span_id,
+            str_list='["looks grounded"]',
+            pass_rate=100.0,
+        ),
+        _list_eval_row(
+            choices,
+            trace_id=trace_id,
+            span_id=span_id,
+            str_list='["positive"]',
+            pass_rate=None,
+        ),
+    ]
+
+    class _Builder:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        @staticmethod
+        def window_days_covering(_filters):
+            return 30
+
+        def bounded_filter_degraded_error_code(self):
+            return None
+
+        def supports_bounded_filter_scan(self):
+            return True
+
+        def build_content_query(self, *_args, **_kwargs):
+            return "", {}
+
+        def build_eval_query(self, *_args, **_kwargs):
+            return "EVAL_QUERY", {}
+
+    class _ConfigQuery:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def select_related(self, *args):
+            return [pass_fail, choices]
+
+    class _Gate:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def payload(self, *_args):
+            return None
+
+    page = BoundedFilterPage(
+        rows=[span_row],
+        has_more=False,
+        complete=True,
+        status="complete",
+        error_code=None,
+        total_rows_lower_bound=1,
+        elapsed_ms=1.0,
+        query_count=1,
+        rows_returned=1,
+        result_payload_bytes=0,
+        attempts=(),
+    )
+    analytics = mock.MagicMock()
+    analytics.get_eval_config_ids_with_data_ch.return_value = [
+        str(pass_fail.id),
+        str(choices.id),
+    ]
+    analytics.execute_ch_query.side_effect = lambda query, *_a, **_k: SimpleNamespace(
+        data=eval_rows if query == "EVAL_QUERY" else []
+    )
+
+    monkeypatch.setattr(observation_span_view, "SpanListQueryBuilderV2", _Builder)
+    monkeypatch.setattr(
+        "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+        lambda **_kwargs: page,
+    )
+    monkeypatch.setattr(
+        observation_span_view,
+        "CustomEvalConfig",
+        SimpleNamespace(objects=_ConfigQuery()),
+    )
+    monkeypatch.setattr(
+        observation_span_view, "get_annotation_labels_for_project", lambda _id: []
+    )
+    monkeypatch.setattr(observation_span_view, "get_default_span_config", lambda: [])
+    monkeypatch.setattr(
+        observation_span_view,
+        "update_column_config_based_on_eval_config",
+        lambda config, _evals: config,
+    )
+    monkeypatch.setattr(
+        observation_span_view,
+        "update_span_column_config_based_on_annotations",
+        lambda config, _labels, **_kwargs: config,
+    )
+    monkeypatch.setattr(
+        recording_visibility, "organization_has_calls", lambda *_args: False
+    )
+    monkeypatch.setattr(
+        simulation_recordings, "spans_name_a_link", lambda *_a, **_k: False
+    )
+    monkeypatch.setattr(simulation_recordings, "request_recording_memo", lambda _r: {})
+    monkeypatch.setattr(simulation_recordings, "request_organization", lambda _r: None)
+    monkeypatch.setattr(
+        simulation_recordings, "recording_lookups", contextlib.nullcontext
+    )
+    monkeypatch.setattr(simulation_recordings, "TracePageRecordingGate", _Gate)
+
+    view = observation_span_view.ObservationSpanView()
+    response = view._list_spans_non_observe_clickhouse(
+        request=SimpleNamespace(),
+        project_version_id=str(uuid.uuid4()),
+        project_version=SimpleNamespace(project_id=project_id),
+        analytics=analytics,
+        validated_data={"filters": [], "page_number": 0, "page_size": 25},
+    )
+
+    assert response.status_code == 200, response.data
+    (entry,) = response.data["result"]["table"]
+    assert entry[str(pass_fail.id)] == 100.0
+    assert not any(key.startswith(f"{pass_fail.id}**") for key in entry)
+    assert entry[f"{choices.id}**positive"] == 100.0
+
+
+@pytest.mark.django_db
+def test_session_detail_eval_candidates_leave_out_a_rescore_copy(
+    organization, workspace
+):
+    """Session detail eval discovery and metadata exclude pinned rescore copies."""
+    import uuid
+
+    from model_hub.models.ai_model import AIModel
+    from model_hub.models.evals_metric import EvalTemplate
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.project import Project
+    from tracer.models.why import RESCORE_CONFIG_KEY
+    from tracer.views.trace_session import TraceSessionView
+
+    project = Project.objects.create(
+        name=f"SessRescore-{uuid.uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+        config=[],
+    )
+    template = EvalTemplate.objects.create(
+        name=f"sess-tmpl-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        config={"type": "score"},
+    )
+    normal_cfg = CustomEvalConfig.objects.create(
+        name="Project eval",
+        project=project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+    rescore_cfg = CustomEvalConfig.objects.create(
+        name="Pinned rescore copy",
+        project=project,
+        eval_template=template,
+        config={RESCORE_CONFIG_KEY: True},
+        mapping={},
+        filters={},
+    )
+
+    trace_id = str(uuid.uuid4())
+    captured_candidates: list[str] = []
+
+    class _FakeAnalytics:
+        def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None):
+            if "count(DISTINCT trace_id)" in query:
+                return _Result(
+                    [
+                        {
+                            "session_start": None,
+                            "session_end": None,
+                            "total_cost": 0,
+                            "total_tokens": 0,
+                            "total_traces": 1,
+                            "end_user_id": "",
+                        }
+                    ]
+                )
+            if "GROUP BY trace_id" in query:
+                return _Result(
+                    [
+                        {
+                            "trace_id": trace_id,
+                            "input": None,
+                            "output": None,
+                            "root_latency_ms": 0,
+                            "total_cost": 0,
+                            "trace_min_start_time": None,
+                            "total_tokens": 0,
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                        }
+                    ]
+                )
+            raise AssertionError(f"unexpected ClickHouse query: {query}")
+
+        def get_eval_config_ids_for_traces_ch(
+            self,
+            trace_ids,
+            candidate_config_ids,
+            timeout_ms=3000,
+        ):
+            captured_candidates.extend(candidate_config_ids)
+            return [str(normal_cfg.id), str(rescore_cfg.id)]
+
+        def get_trace_eval_scores_ch(self, trace_ids, config_ids, timeout_ms=5000):
+            return [
+                {
+                    "trace_id": trace_id,
+                    "config_id": str(normal_cfg.id),
+                    "float_count": 1,
+                    "float_score": 88.0,
+                }
+            ]
+
+    with (
+        mock.patch(
+            "tracer.views.trace_session._resolve_session_ids_to_canonical",
+            return_value={"session-1": "session-1"},
+        ),
+        mock.patch(
+            "tracer.views.trace_session._expand_session_group",
+            return_value=("session-1",),
+        ),
+        mock.patch(
+            "tracer.views.trace_session.get_session_navigation",
+            return_value=(None, None),
+        ),
+    ):
+        response = TraceSessionView()._retrieve_clickhouse(
+            request=mock.Mock(),
+            trace_session_id="session-1",
+            project_id=str(project.id),
+            analytics=_FakeAnalytics(),
+            query_data={"page_number": 0, "page_size": 25},
+        )
+
+    assert response.status_code == 200
+    assert captured_candidates == [str(normal_cfg.id)]
+    metrics = response.data["result"]["response"][0]["evals_metrics"]
+    assert str(normal_cfg.id) in metrics
+    assert str(rescore_cfg.id) not in metrics
 
 
 @pytest.mark.unit
@@ -544,6 +1370,17 @@ class TestEvalReadSelectors:
         assert "trace_id IN %(trace_ids)s" in query
         assert "custom_eval_config_id IN %(config_ids)s" in query
         assert captured["params"] == {"trace_ids": ["t1"], "config_ids": ["c1"]}
+
+    def test_trace_eval_scores_collects_completed_choice_lists(self):
+        svc, captured = _capturing_service([{"trace_id": "t", "config_id": "c"}])
+        svc.get_trace_eval_scores_ch(["t1"], ["c1"])
+        query = " ".join(captured["query"].split())
+        assert "eval_scan.output_str_list," in query
+        assert (
+            "groupArrayIf(output_str_list, error = 0 AND ifNull(output_str, '') "
+            "!= 'ERROR' AND status NOT IN ('pending', 'running', 'skipped', "
+            "'errored')) AS str_lists"
+        ) in query
 
     @override_settings(CH25_EVAL_LOGGER_TABLE="tracer_eval_logger_v2")
     def test_trace_eval_scores_null_safe_output_str(self):

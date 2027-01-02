@@ -2,10 +2,12 @@
 package anthropic
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -20,8 +22,9 @@ import (
 //   - tool_use assistant blocks → message.tool_calls[]
 //   - base64 images            → data: URLs
 //   - thinking config          → Extra["anthropic_thinking_config"]
+//   - output_config.format     → response_format (json_schema)
 //   - top_k                    → dropped, recorded in drops
-//   - tool names > 64 chars    → truncated, mapping stored in Extra["tool_name_mapping"]
+//   - tool names > 64 chars    → shortened, mapping stored in Extra["tool_name_mapping"]
 func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequest, []string, error) {
 	var req MessagesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -55,36 +58,28 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 		out.Stop = stopJSON
 	}
 
-	// ── Tools + tool name truncation ───────────────────────────────────────────
-	toolNameMapping := map[string]string{} // short → original
+	out.ResponseFormat = req.responseFormat()
+	if out.ResponseFormat == nil && req.answerFormat() != nil {
+		drops = append(drops, "output_format_unsupported")
+	}
+
+	// ── Tools ──────────────────────────────────────────────────────────────────
 	if len(req.Tools) > 0 {
 		oaiTools := make([]models.Tool, 0, len(req.Tools))
 		for _, at := range req.Tools {
-			name := at.Name
-			if len(name) > 64 {
-				short := name[:64]
-				toolNameMapping[short] = name
-				name = short
-			}
 			oaiTools = append(oaiTools, models.Tool{
 				Type:           "function",
 				AllowedCallers: at.AllowedCallers,
 				Function: models.ToolFunction{
-					Name:        name,
+					Name:        at.Name,
 					Description: at.Description,
 					Parameters:  at.InputSchema,
 					Strict:      at.Strict,
 				},
+				CacheMark: at.CacheControl.mark(models.CacheMark{}),
 			})
 		}
 		out.Tools = oaiTools
-	}
-	if len(toolNameMapping) > 0 {
-		b, err := json.Marshal(toolNameMapping)
-		if err != nil {
-			return nil, nil, fmt.Errorf("anthropic: marshal tool_name_mapping: %w", err)
-		}
-		out.Extra["tool_name_mapping"] = b
 	}
 
 	// ── tool_choice translation ────────────────────────────────────────────────
@@ -94,7 +89,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	//   OpenAI:    "auto" | "none" | "required" |
 	//              {"type":"function","function":{"name":"foo"}}
 	if req.ToolChoice != nil {
-		translated, tcDrops, err := translateAnthropicToolChoice(req.ToolChoice, toolNameMapping)
+		translated, tcDrops, err := translateAnthropicToolChoice(req.ToolChoice)
 		if err != nil {
 			return nil, nil, fmt.Errorf("anthropic: tool_choice: %w", err)
 		}
@@ -115,10 +110,6 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 	}
 
 	// ── thinking config ────────────────────────────────────────────────────────
-	// For gemini-4-* targets, map caller-supplied output_config.effort or
-	// thinking config into Extra["reasoning_effort"] so the Gemini translator
-	// forwards it as thinkingLevel. All other models keep the existing behavior
-	// (Extra is forwarded verbatim to OpenAI-format upstreams).
 	if IsGemini4Model(req.Model) {
 		if level, ok := Gemini4ThinkingLevel(req.Thinking, req.OutputConfig); ok {
 			levelJSON, err := json.Marshal(level)
@@ -127,8 +118,19 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			}
 			out.Extra["reasoning_effort"] = levelJSON
 		}
-	} else if req.Thinking != nil {
-		drops = append(drops, "thinking_unsupported")
+	} else {
+		if IsGemini3TextModel(req.Model) {
+			if level, ok := Gemini3ThinkingLevel(req.OutputConfig); ok {
+				levelJSON, err := json.Marshal(level)
+				if err != nil {
+					return nil, nil, fmt.Errorf("anthropic: marshal reasoning_effort: %w", err)
+				}
+				out.Extra["reasoning_effort"] = levelJSON
+			}
+		}
+		if req.Thinking != nil {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
 	// ── Build messages slice ───────────────────────────────────────────────────
@@ -145,14 +147,27 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 
 	// Conversation turns.
 	for _, am := range req.Messages {
-		converted, err := convertMessage(am, toolNameMapping)
+		converted, err := convertMessage(am)
 		if err != nil {
 			return nil, nil, fmt.Errorf("anthropic: convert message role=%q: %w", am.Role, err)
 		}
 		msgs = append(msgs, converted...)
 	}
 
+	// A mark on the request is one on its last block, wherever that is.
+	var whole *CacheControl
+	_ = json.Unmarshal(req.CacheControl, &whole)
+	if mark := whole.mark(models.CacheMark{End: true}); mark != nil && len(msgs) > 0 {
+		last := &msgs[len(msgs)-1]
+		last.CacheMarks = append(last.CacheMarks, *mark)
+	}
+
 	out.Messages = msgs
+	shortenToolNames(out)
+	if asksForCitations(req.Messages) {
+		drops = append(drops, "citations_unsupported")
+	}
+	drops = append(drops, omittedFieldDrops(body)...)
 
 	// Clean up Extra map if nothing was added.
 	if len(out.Extra) == 0 {
@@ -200,29 +215,31 @@ func flattenSystem(raw json.RawMessage) (models.Message, error) {
 		CacheControl *CacheControl `json:"cache_control,omitempty"`
 	}
 	parts := make([]textPart, 0, len(blocks))
-	for _, b := range blocks {
-		parts = append(parts, textPart{
-			Type:         "text",
-			Text:         b.Text,
-			CacheControl: b.CacheControl,
-		})
+	var marks []models.CacheMark
+	for i, b := range blocks {
+		part := textPart{Type: "text", Text: b.Text}
+		if b.CacheControl != nil {
+			part.CacheControl = &CacheControl{Type: b.CacheControl.Type}
+		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: i}); mark != nil {
+			marks = append(marks, *mark)
+		}
+		parts = append(parts, part)
 	}
 	content, err := json.Marshal(parts)
 	if err != nil {
 		return models.Message{}, err
 	}
-	return models.Message{Role: "system", Content: content}, nil
+	return models.Message{Role: "system", Content: content, CacheMarks: marks}, nil
 }
 
 // convertMessage converts one Anthropic message into zero or more OpenAI
-// messages. The toolNameMapping is used for any tool_result blocks whose
-// function name needs to be truncated (lookup is by tool_use_id, not name,
-// so no name substitution is needed here).
+// messages. Tool names stay as the client wrote them (shortenToolNames).
 //
 // Returns multiple messages when the Anthropic turn contains tool_result
 // blocks, which must become separate role:"tool" messages emitted BEFORE
 // the main user message.
-func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, error) {
+func convertMessage(am AnthropicMsg) ([]models.Message, error) {
 	// Fast path: content is a plain string.
 	var plain string
 	if err := json.Unmarshal(am.Content, &plain); err == nil {
@@ -234,6 +251,9 @@ func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, err
 	var blocks []ContentBlock
 	if err := json.Unmarshal(am.Content, &blocks); err != nil {
 		return nil, fmt.Errorf("content must be string or []ContentBlock: %w", err)
+	}
+	if err := refuseContainerUpload(am.Content); err != nil {
+		return nil, err
 	}
 
 	switch am.Role {
@@ -249,6 +269,24 @@ func convertMessage(am AnthropicMsg, _ map[string]string) ([]models.Message, err
 	}
 }
 
+// refuseContainerUpload is the error of a container_upload block in a list of content
+// blocks. It names a file in an Anthropic account, and leaving it out would send the turn
+// without the file. Only the types are read: a block beside it that ContentBlock does not
+// decode, such as a search_result, must not hide it.
+// The Messages handler refuses such a request before it is translated.
+func refuseContainerUpload(content json.RawMessage) error {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(content, &blocks) // a text has no blocks
+	for _, block := range blocks {
+		if block.Type == "container_upload" {
+			return fmt.Errorf("container_upload blocks reference an Anthropic file and cannot be translated")
+		}
+	}
+	return nil
+}
+
 // convertUserMessage handles role:"user" turns. It:
 //   - emits role:"tool" messages (one per unique tool_use_id) for tool_result blocks
 //   - collects remaining blocks (text/image/inline documents) into the user message content parts
@@ -260,18 +298,16 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 	// Separate tool_result blocks from regular content.
 	toolResultsByID := map[string][]ContentBlock{}
 	toolResultOrder := []string{} // preserve ordering
-	var regularBlocks []ContentBlock
-
 	for _, b := range blocks {
 		if b.Type == "tool_result" {
 			if _, seen := toolResultsByID[b.ToolUseID]; !seen {
 				toolResultOrder = append(toolResultOrder, b.ToolUseID)
 			}
 			toolResultsByID[b.ToolUseID] = append(toolResultsByID[b.ToolUseID], b)
-		} else {
-			regularBlocks = append(regularBlocks, b)
 		}
 	}
+	// The blocks are this call's own, so the rest stays in their list.
+	regularBlocks := slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "tool_result" })
 
 	var msgs []models.Message
 
@@ -287,79 +323,60 @@ func convertUserMessage(blocks []ContentBlock) ([]models.Message, error) {
 
 	// Emit the user message if there are non-tool blocks.
 	if len(regularBlocks) > 0 {
-		content, err := convertContentParts(regularBlocks)
+		content, marks, err := convertContentParts(regularBlocks)
 		if err != nil {
 			return nil, err
 		}
-		msgs = append(msgs, models.Message{Role: "user", Content: content})
+		msgs = append(msgs, models.Message{Role: "user", Content: content, CacheMarks: marks})
 	}
 
 	return msgs, nil
 }
 
 // buildToolMessage creates a single role:"tool" Message for all tool_result
-// blocks that share a tool_use_id. Multiple results are collapsed into one
-// message with an array content body.
+// blocks that share a tool_use_id. Several results become one text, or one list
+// of parts when one of them has a picture in it.
 func buildToolMessage(toolUseID string, results []ContentBlock) (models.Message, error) {
-	if len(results) == 1 {
-		// Simple case: single tool result.
-		content, err := toolResultContent(results[0])
-		if err != nil {
+	msg := models.Message{Role: "tool", ToolCallID: toolUseID}
+	var texts []string
+	var blocks []ContentBlock
+	var pictures bool
+	for _, r := range results {
+		msg.IsError = msg.IsError || r.IsError
+		if err := refuseContainerUpload(r.Content); err != nil {
 			return models.Message{}, err
 		}
-		return models.Message{
-			Role:       "tool",
-			ToolCallID: toolUseID,
-			Content:    content,
-		}, nil
-	}
-
-	// Multiple results collapsed into one content string (concatenation).
-	var sb strings.Builder
-	for i, r := range results {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		if r.Content != nil {
-			var s string
-			if err := json.Unmarshal(r.Content, &s); err == nil {
-				sb.WriteString(s)
-				continue
+		text, nested := toolResultBlocks(r)
+		texts = append(texts, text)
+		blocks = append(blocks, nested...)
+		pictures = pictures || slices.ContainsFunc(nested, func(b ContentBlock) bool { return b.Type == "image" })
+		for _, b := range append([]ContentBlock{r}, nested...) { // a provider marks a result as a whole
+			if mark := b.CacheControl.mark(models.CacheMark{End: true}); mark != nil && msg.CacheMarks == nil {
+				msg.CacheMarks = []models.CacheMark{*mark}
 			}
 		}
-		if r.Text != "" {
-			sb.WriteString(r.Text)
-		}
 	}
-	content, _ := json.Marshal(sb.String())
-	return models.Message{
-		Role:       "tool",
-		ToolCallID: toolUseID,
-		Content:    content,
-	}, nil
+	var err error
+	if pictures {
+		blocks = slices.DeleteFunc(blocks, func(b ContentBlock) bool { return b.Type == "text" && b.Text == "" })
+		msg.Content, _, err = convertContentParts(blocks)
+	} else {
+		msg.Content, err = json.Marshal(strings.Join(texts, "\n"))
+	}
+	return msg, err
 }
 
-// toolResultContent extracts the OpenAI content from a single tool_result block.
-func toolResultContent(b ContentBlock) (json.RawMessage, error) {
+// toolResultBlocks is the content of one tool_result block, as text and as
+// blocks.
+func toolResultBlocks(b ContentBlock) (string, []ContentBlock) {
+	text := b.Text
 	if b.Content != nil {
-		// content can be a string or an array of blocks.
-		var s string
-		if err := json.Unmarshal(b.Content, &s); err == nil {
-			return json.Marshal(s)
-		}
-		// Array of nested blocks — extract text.
 		var nested []ContentBlock
-		if err := json.Unmarshal(b.Content, &nested); err == nil {
-			return json.Marshal(extractText(nested))
+		if json.Unmarshal(b.Content, &text) != nil && json.Unmarshal(b.Content, &nested) == nil {
+			return extractText(nested), nested
 		}
-		// Fall through: return raw.
-		return b.Content, nil
 	}
-	if b.Text != "" {
-		return json.Marshal(b.Text)
-	}
-	empty, _ := json.Marshal("")
-	return empty, nil
+	return text, []ContentBlock{{Type: "text", Text: text}}
 }
 
 // convertAssistantMessage handles role:"assistant" turns. It:
@@ -367,15 +384,15 @@ func toolResultContent(b ContentBlock) (json.RawMessage, error) {
 //   - converts tool_use blocks into message.tool_calls
 //   - skips thinking blocks (those are already in the response path)
 func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
-	var textParts []string
+	var text strings.Builder
 	var toolCalls []models.ToolCall
+	var marks []models.CacheMark
 
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
-			if b.Text != "" {
-				textParts = append(textParts, b.Text)
-			}
+			text.WriteString(b.Text)
+			marks = b.CacheControl.after(text.Len(), marks)
 		case "tool_use":
 			args, err := toolUseArguments(b.Input)
 			if err != nil {
@@ -389,22 +406,25 @@ func convertAssistantMessage(blocks []ContentBlock) ([]models.Message, error) {
 					Arguments: args,
 				},
 			})
+			if mark := b.CacheControl.mark(models.CacheMark{Call: len(toolCalls)}); mark != nil {
+				marks = append(marks, *mark)
+			}
 		case "thinking":
 			// thinking blocks in assistant messages are carried forward via the
 			// response path; skip silently in the request direction.
 		}
 	}
 
-	text := strings.Join(textParts, "")
 	var content json.RawMessage
-	if text != "" {
-		content, _ = json.Marshal(text)
+	if text.Len() > 0 {
+		content, _ = json.Marshal(text.String())
 	}
 
 	msg := models.Message{
-		Role:      "assistant",
-		Content:   content,
-		ToolCalls: toolCalls,
+		Role:       "assistant",
+		Content:    content,
+		ToolCalls:  toolCalls,
+		CacheMarks: ofText(marks, text.Len()),
 	}
 	return []models.Message{msg}, nil
 }
@@ -451,17 +471,62 @@ type oaiFilePart struct {
 	File oaiFileObj `json:"file"`
 }
 
+// textDocument is the text of a text document, after its title and context when
+// it has them.
+func textDocument(b ContentBlock) string {
+	var head string
+	if b.Title != "" {
+		head = "Title: " + b.Title + "\n"
+	}
+	if b.Context != "" {
+		head += "Context: " + b.Context + "\n"
+	}
+	if head != "" {
+		head += "\n"
+	}
+	return head + b.Source.Data
+}
+
+// asksForCitations reports whether a document in msgs turns citations on, which
+// the OpenAI format has no field for.
+func asksForCitations(msgs []AnthropicMsg) bool {
+	for _, m := range msgs {
+		if !bytes.Contains(m.Content, []byte(`"citations"`)) {
+			continue
+		}
+		var blocks []struct {
+			Type      string          `json:"type"`
+			Citations json.RawMessage `json:"citations"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue
+		}
+		for _, b := range blocks {
+			var c struct {
+				Enabled bool `json:"enabled"`
+			}
+			if b.Type == "document" && json.Unmarshal(b.Citations, &c) == nil && c.Enabled {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // convertContentParts converts a slice of non-tool_result ContentBlocks into
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
-// Inline base64 document blocks map onto OpenAI file parts; URL-sourced
-// documents and other unconvertible blocks are left out, as before.
-func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
+// Inline base64 document blocks map onto OpenAI file parts, and text documents
+// onto text parts of their own. Documents with another source are left out, and the
+// Messages handler names them in a header. The cache marks say where each marked block
+// is in the content.
+func convertContentParts(blocks []ContentBlock) (json.RawMessage, []models.CacheMark, error) {
+	var marks []models.CacheMark
 
 	// Check if we have any multimodal blocks that this translator converts.
 	hasMultimodal := false
 	for _, b := range blocks {
-		if b.Type == "image" || (b.Type == "document" && b.Source != nil && b.Source.Type == "base64") {
+		if b.Type == "image" || (b.Type == "document" && b.Source != nil && (b.Source.Type == "base64" || b.Source.Type == "text")) {
 			hasMultimodal = true
 			break
 		}
@@ -473,14 +538,17 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 		for _, b := range blocks {
 			if b.Type == "text" {
 				sb.WriteString(b.Text)
+				marks = b.CacheControl.after(sb.Len(), marks)
 			}
 		}
-		return json.Marshal(sb.String())
+		content, err := json.Marshal(sb.String())
+		return content, ofText(marks, sb.Len()), err
 	}
 
 	// Mixed content — return parts array.
 	var parts []interface{}
 	for _, b := range blocks {
+		before := len(parts)
 		switch b.Type {
 		case "text":
 			if b.Text != "" {
@@ -492,7 +560,7 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			}
 			url, err := imageSourceToURL(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, oaiImageURLPart{
 				Type:     "image_url",
@@ -500,19 +568,62 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, error) {
 			})
 		case "document":
 			// Inline base64 documents become OpenAI file parts, with the bytes
-			// in file_data as a data: URI. URL-sourced documents are left out,
-			// like the other block types this translator does not convert.
-			if b.Source == nil || b.Source.Type != "base64" {
+			// in file_data as a data: URI.
+			if b.Source == nil {
+				continue
+			}
+			if b.Source.Type == "text" {
+				if b.Source.Data != "" {
+					parts = append(parts, oaiTextPart{Type: "text", Text: textDocument(b)})
+				}
+				break
+			}
+			if b.Source.Type != "base64" {
 				continue
 			}
 			filePart, err := documentSourceToFilePart(b.Source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			parts = append(parts, filePart)
 		}
+		if mark := b.CacheControl.mark(models.CacheMark{Part: before}); mark != nil && len(parts) > before {
+			marks = append(marks, *mark)
+		}
 	}
-	return json.Marshal(parts)
+	if len(parts) == 0 {
+		return json.RawMessage(`""`), nil, nil // null is no content of a message
+	}
+	content, err := json.Marshal(parts)
+	return content, marks, err
+}
+
+// mark is c as the mark of the block at that place, nil when there is none.
+func (c *CacheControl) mark(place models.CacheMark) *models.CacheMark {
+	if c == nil || c.Type != "ephemeral" { // the only one there is
+		return nil
+	}
+	place.TTL = c.TTL
+	return &place
+}
+
+// after is marks with c, if there is one, as the mark of a block of text that ends
+// after so many bytes.
+func (c *CacheControl) after(end int, marks []models.CacheMark) []models.CacheMark {
+	if mark := c.mark(models.CacheMark{After: end}); mark != nil && end > 0 {
+		return append(marks, *mark)
+	}
+	return marks
+}
+
+// ofText completes the marks within a text of so many bytes.
+func ofText(marks []models.CacheMark, bytes int) []models.CacheMark {
+	for i := range marks {
+		if marks[i].After > 0 {
+			marks[i].Of = bytes
+		}
+	}
+	return marks
 }
 
 // documentSourceToFilePart converts an inline base64 Anthropic document source
@@ -605,14 +716,7 @@ func extractText(blocks []ContentBlock) string {
 // translateAnthropicToolChoice converts an Anthropic tool_choice object into the
 // OpenAI equivalent. Anthropic uses {"type":"auto|any|none|tool", "name":...};
 // OpenAI uses the strings "auto"/"none"/"required" or a function-selector object.
-//
-// toolNameMapping maps truncated (short) → original; we invert it so a request
-// that selects a tool by its original (long) name still maps to the truncated
-// name that was actually sent to the upstream as a tool definition.
-func translateAnthropicToolChoice(
-	raw json.RawMessage,
-	toolNameMapping map[string]string,
-) (json.RawMessage, []string, error) {
+func translateAnthropicToolChoice(raw json.RawMessage) (json.RawMessage, []string, error) {
 	var obj struct {
 		Type string `json:"type"`
 		Name string `json:"name,omitempty"`
@@ -634,23 +738,7 @@ func translateAnthropicToolChoice(
 		if obj.Name == "" {
 			return nil, drops, fmt.Errorf("tool_choice type=tool requires name")
 		}
-		name := obj.Name
-		// Invert short→original so selection by original name resolves back to
-		// the truncated name actually forwarded to the upstream.
-		for short, orig := range toolNameMapping {
-			if orig == name {
-				name = short
-				break
-			}
-		}
-		wrapped, err := json.Marshal(map[string]any{
-			"type":     "function",
-			"function": map[string]string{"name": name},
-		})
-		if err != nil {
-			return nil, drops, err
-		}
-		return wrapped, drops, nil
+		return functionChoice(obj.Name), drops, nil
 	default:
 		if string(raw) == "null" {
 			return nil, nil, nil
@@ -669,15 +757,47 @@ func IsGemini4Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(bare), "gemini-4-")
 }
 
+// IsGemini3TextModel reports whether model (with or without one or more
+// provider prefixes) targets a Gemini 3 text model.
+func IsGemini3TextModel(model string) bool {
+	bare := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndex(bare, "/"); idx >= 0 {
+		bare = bare[idx+1:]
+	}
+	if !strings.HasPrefix(bare, "gemini-3-") && !strings.HasPrefix(bare, "gemini-3.") {
+		return false
+	}
+	for _, excluded := range []string{"-image", "-tts", "-transcribe", "-live"} {
+		if strings.Contains(bare, excluded) {
+			return false
+		}
+	}
+	return true
+}
+
+// Gemini3ThinkingLevel maps caller-provided output_config.effort for Gemini 3
+// text models. Only "low" is forwarded so other callers stay unchanged.
+func Gemini3ThinkingLevel(outputConfig *OutputConfig) (string, bool) {
+	if outputConfig == nil {
+		return "", false
+	}
+	if strings.ToLower(strings.TrimSpace(outputConfig.Effort)) == "low" {
+		return "low", true
+	}
+	return "", false
+}
+
 // Gemini4ThinkingLevel maps caller-provided Anthropic thinking or
 // output_config.effort settings to a Gemini 4 thinkingLevel
 // ("minimal" | "low" | "medium" | "high"). Returns ("", false) when the caller
 // did not specify a mappable level so the gateway never injects a default.
 func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) (string, bool) {
 	if outputConfig != nil {
-		switch strings.ToLower(strings.TrimSpace(outputConfig.Effort)) {
-		case "minimal", "low", "medium", "high":
-			return strings.ToLower(strings.TrimSpace(outputConfig.Effort)), true
+		effort := strings.ToLower(strings.TrimSpace(outputConfig.Effort))
+		if models.IsMessagesThinkingLevel(effort) {
+			return effort, true
+		}
+		switch effort {
 		case "max", "xhigh":
 			return "high", true
 		}
@@ -706,52 +826,106 @@ func Gemini4ThinkingLevel(thinking *ThinkingConfig, outputConfig *OutputConfig) 
 	}
 }
 
-// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
-// against the resolved upstream targetModel after routing/alias resolution.
-// For gemini-4-* targets it forwards caller-supplied settings into
-// req.Extra["reasoning_effort"] and removes "thinking_unsupported" from drops;
-// for non-gemini-4-* targets it ensures no reasoning_effort was added by
-// RequestToCanonical and preserves the "thinking_unsupported" drop.
-func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+// MessagesEffort returns a normalized effort or thinking marker from a raw
+// Anthropic Messages request body when the caller supplied output_config.effort
+// or thinking settings, or "" when neither was set.
+func MessagesEffort(body []byte) string {
+	var parsed struct {
+		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
+		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	if parsed.OutputConfig != nil {
+		if effort := strings.ToLower(strings.TrimSpace(parsed.OutputConfig.Effort)); effort != "" {
+			return effort
+		}
+	}
+	if level, ok := Gemini4ThinkingLevel(parsed.Thinking, nil); ok {
+		return level
+	}
+	return ""
+}
+
+// SettleMessagesThinking reconciles Anthropic thinking and output_config.effort
+// against targetModel after routing/alias resolution, returning updated drops
+// and the caller intent needed to re-settle on later attempts.
+func SettleMessagesThinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) ([]string, models.MessagesThinkingIntent) {
 	if req == nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 	var parsed struct {
 		Thinking     *ThinkingConfig `json:"thinking,omitempty"`
 		OutputConfig *OutputConfig   `json:"output_config,omitempty"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return drops
+		return drops, models.MessagesThinkingIntent{}
 	}
 
-	if IsGemini4Model(targetModel) {
-		level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig)
-		if !ok {
-			return drops
+	_, askedLow := Gemini3ThinkingLevel(parsed.OutputConfig)
+	sentThinking := parsed.Thinking != nil
+	var nonGemini3Level string
+
+	switch {
+	case IsGemini4Model(targetModel):
+		if level, ok := Gemini4ThinkingLevel(parsed.Thinking, parsed.OutputConfig); ok {
+			if levelJSON, err := json.Marshal(level); err == nil {
+				if req.Extra == nil {
+					req.Extra = make(map[string]json.RawMessage)
+				}
+				req.Extra["reasoning_effort"] = levelJSON
+				drops = removeDrop(drops, "thinking_unsupported")
+				nonGemini3Level = level
+			}
+		} else {
+			clearReasoningEffort(req)
 		}
-		levelJSON, err := json.Marshal(level)
-		if err != nil {
-			return drops
+	case IsGemini3TextModel(targetModel):
+		if askedLow {
+			if req.Extra == nil {
+				req.Extra = make(map[string]json.RawMessage)
+			}
+			req.Extra["reasoning_effort"] = json.RawMessage(`"low"`)
+		} else {
+			clearReasoningEffort(req)
 		}
-		if req.Extra == nil {
-			req.Extra = make(map[string]json.RawMessage)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
 		}
-		req.Extra["reasoning_effort"] = levelJSON
-		return removeDrop(drops, "thinking_unsupported")
+	default:
+		clearReasoningEffort(req)
+		if sentThinking && !hasDrop(drops, "thinking_unsupported") {
+			drops = append(drops, "thinking_unsupported")
+		}
 	}
 
-	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
-	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
-	if req.Extra != nil {
-		delete(req.Extra, "reasoning_effort")
-		if len(req.Extra) == 0 {
-			req.Extra = nil
-		}
+	intent := models.MessagesThinkingIntent{
+		Active:               true,
+		AskedLow:             askedLow,
+		SentThinking:         sentThinking,
+		SentEffort:           parsed.OutputConfig != nil && strings.TrimSpace(parsed.OutputConfig.Effort) != "",
+		NonGemini3Level:      nonGemini3Level,
+		FirstHadThinkingDrop: hasDrop(drops, "thinking_unsupported"),
 	}
-	if parsed.Thinking != nil && !hasDrop(drops, "thinking_unsupported") {
-		drops = append(drops, "thinking_unsupported")
-	}
+	return drops, intent
+}
+
+// ApplyGemini4Thinking reconciles Anthropic thinking / output_config.effort
+// against targetModel after routing/alias resolution.
+func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompletionRequest, drops []string) []string {
+	drops, _ = SettleMessagesThinking(body, targetModel, req, drops)
 	return drops
+}
+
+func clearReasoningEffort(req *models.ChatCompletionRequest) {
+	if req.Extra == nil {
+		return
+	}
+	delete(req.Extra, "reasoning_effort")
+	if len(req.Extra) == 0 {
+		req.Extra = nil
+	}
 }
 
 func hasDrop(drops []string, target string) bool {
@@ -777,4 +951,31 @@ func removeDrop(drops []string, target string) []string {
 		return nil
 	}
 	return out
+}
+
+func (r *MessagesRequest) answerFormat() *AnswerFormat {
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		return r.OutputConfig.Format
+	}
+	return r.OutputFormat
+}
+
+// responseFormat is the caller's schema of the answer as a json_schema response
+// format. OpenAI requires a name; the Messages API has none to give.
+func (r *MessagesRequest) responseFormat() *models.ResponseFormat {
+	format := r.answerFormat()
+	if format == nil || format.Type != "json_schema" || len(format.Schema) == 0 {
+		return nil
+	}
+	// Strict is off: the Messages API has no mark for OpenAI's strict rules, which
+	// refuse a schema whose objects are open.
+	schema, err := json.Marshal(struct {
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict bool            `json:"strict"`
+	}{"response", format.Schema, false})
+	if err != nil {
+		return nil
+	}
+	return &models.ResponseFormat{Type: "json_schema", JSONSchema: schema}
 }

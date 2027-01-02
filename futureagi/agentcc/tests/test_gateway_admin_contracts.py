@@ -646,6 +646,27 @@ def test_push_all_org_configs_continues_after_payload_error(
     client.set_org_config.assert_called_once_with("good-org", {"cache": {}})
 
 
+@patch("agentcc.services.config_push.logger")
+@patch("agentcc.services.config_push._build_payload", return_value={"cache": {}})
+@patch("agentcc.services.config_push.get_gateway_client")
+@patch("agentcc.services.config_push.AgentccOrgConfig")
+def test_push_all_org_configs_does_not_count_a_dropped_push_as_success(
+    mock_org_config, mock_get_gateway_client, mock_build_payload, mock_logger
+):
+    mock_org_config.no_workspace_objects.filter.return_value.select_related.return_value = [
+        SimpleNamespace(organization_id="kept-org", version=1),
+        SimpleNamespace(organization_id="applied-org", version=2),
+    ]
+    mock_get_gateway_client.return_value.set_org_config.side_effect = [
+        {"status": "ok", "applied": False},
+        {"status": "ok", "applied": True},
+    ]
+
+    push_all_org_configs()
+
+    mock_logger.info.assert_called_with("config_push_all_complete", success=1, failed=1)
+
+
 def test_key_admin_requests_are_typed_at_backend_boundary():
     create = CreateKeyRequest(
         name="Production key",
@@ -660,3 +681,49 @@ def test_key_admin_requests_are_typed_at_backend_boundary():
         create.model_dump(exclude_none=True)["metadata"]["purpose"] == "gateway-startup"
     )
     assert update.model_dump(exclude_none=True) == {"metadata": {"enabled": "true"}}
+
+
+def test_rate_limit_multi_scope_contract_accepts_new_fields_and_rejects_negatives():
+    contract = GatewayOrgConfig.model_validate(
+        {
+            "rate_limiting": {
+                "enabled": True,
+                "globalRPM": 1000,
+                "globalTPM": 250000,
+                "globalRPS": 50,
+                "globalMaxConcurrent": 40,
+                "defaultOutputTokens": 4096,
+                "defaults": {
+                    "team": {"rpm": 400, "tpm": 100000, "rps": 20, "maxConcurrent": 15},
+                    "key": {"rps": 10, "max_concurrent": 5},
+                    "user": {"rpm": 30},
+                    "model": {"tpm": 80000},
+                    "provider": {"rpm": 500, "rps": 25, "max_concurrent": 20},
+                },
+                "teams": {"eng": {"rpm": 600, "max_concurrent": 25}},
+                "keys": {"gk_vip": {"rpm": 300, "tpm": 60000}},
+                "users": {"u_1": {"rpm": 10}},
+                "models": {"gpt-5": {"tpm": 40000}},
+                "providers": {"openai": {"rpm": 300, "rps": 10, "max_concurrent": 12}},
+            }
+        }
+    )
+
+    dumped = contract.model_dump(by_alias=True, exclude_none=True)["rate_limiting"]
+    assert dumped["global_rps"] == 50
+    assert dumped["global_max_concurrent"] == 40
+    assert dumped["default_output_tokens"] == 4096
+    assert dumped["defaults"]["team"]["max_concurrent"] == 15
+    assert dumped["teams"]["eng"]["rpm"] == 600
+    assert dumped["providers"]["openai"]["rps"] == 10
+
+    with pytest.raises(ValueError):
+        GatewayOrgConfig.model_validate({"rate_limiting": {"global_rps": -1}})
+    with pytest.raises(ValueError):
+        GatewayOrgConfig.model_validate(
+            {"rate_limiting": {"teams": {"eng": {"max_concurrent": -1}}}}
+        )
+    with pytest.raises(ValueError):
+        GatewayOrgConfig.model_validate(
+            {"rate_limiting": {"providers": {"openai": {"tpm": -5}}}}
+        )

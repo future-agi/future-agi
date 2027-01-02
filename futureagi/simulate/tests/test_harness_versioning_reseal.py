@@ -198,3 +198,35 @@ def test_a_drafts_own_bundle_counts_as_that_draft_recorded_it(
     monkeypatch.setattr(drafts, "fresh_draft", lambda head, piece: draft)
 
     assert drafts._resealed(head, _split(tree, manifest), HASHES) is expected
+
+
+def test_stamped_accepts_digest_with_or_without_state_json(head):
+    tree = {**BUILT, "world.sqlite": b"edited", "state.json": b'{"adopted": true}'}
+    without_state = drafts.sealed_from(tree)
+    with_state = drafts.sealed_from(tree, include_state=True)
+    assert without_state != with_state
+
+    assert (
+        drafts._resealed(head, _split(tree, _manifest(without_state)), HASHES) is True
+    )
+    assert drafts._resealed(head, _split(tree, _manifest(with_state)), HASHES) is True
+
+    # Editing state.json invalidates a stamp computed with the earlier state.json.
+    edited = {**tree, "state.json": b'{"adopted": false}'}
+    assert (
+        drafts._resealed(head, _split(edited, _manifest(with_state)), HASHES) is False
+    )
+
+
+def test_stamp_matches_accepts_both_digests_and_rejects_mismatched_state_json():
+    tree = {**BUILT, "state.json": b'{"version": 1}'}
+    without_state = drafts.sealed_from(tree)
+    with_state = drafts.sealed_from(tree, include_state=True)
+
+    assert drafts.stamp_matches(without_state, tree) is True
+    assert drafts.stamp_matches(with_state, tree) is True
+    assert drafts.stamp_matches(None, tree) is False
+    assert drafts.stamp_matches("sha256:wrong", tree) is False
+
+    changed = {**tree, "state.json": b'{"version": 2}'}
+    assert drafts.stamp_matches(with_state, changed) is False

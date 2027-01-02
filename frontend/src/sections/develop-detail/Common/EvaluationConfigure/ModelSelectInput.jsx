@@ -141,7 +141,7 @@ const ModelSelectInput = ({ control, configKey, config }) => {
                         component="span"
                         sx={{
                           ml: 1,
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.secondary",
                         }}
                       >

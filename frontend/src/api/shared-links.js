@@ -1,10 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { refusePartialTrace } from "src/api/project/trace-detail-error";
 import {
   createGuardKey,
   markCreatePending,
   markCreateSettled,
 } from "src/components/share-dialog/createGuard";
+import { isPermissionError } from "src/components/share-dialog/shareLinkHelpers";
 
 const SHARED_LINKS_KEY = "shared-links";
 
@@ -16,13 +18,25 @@ const SHARED_LINKS_KEY = "shared-links";
  * Get shared links for a specific resource.
  * @param {string} resourceType - "trace" | "dashboard" | "eval_run" | etc.
  * @param {string} resourceId - UUID of the resource
+ * @param {{ mine?: boolean, projectId?: string }} [options] - mine: only the caller's own links
  */
-export const useGetSharedLinks = (resourceType, resourceId) => {
+export const useGetSharedLinks = (
+  resourceType,
+  resourceId,
+  { mine = false, projectId } = {},
+) => {
   return useQuery({
-    queryKey: [SHARED_LINKS_KEY, resourceType, resourceId],
+    queryKey: projectId
+      ? [SHARED_LINKS_KEY, resourceType, resourceId, mine, projectId]
+      : [SHARED_LINKS_KEY, resourceType, resourceId, mine],
     queryFn: () =>
       axios.get(endpoints.sharedLinks.list, {
-        params: { resource_type: resourceType, resource_id: resourceId },
+        params: {
+          resource_type: resourceType,
+          resource_id: resourceId,
+          ...(mine && { mine: true }),
+          ...(projectId && { project_id: projectId }),
+        },
       }),
     select: (d) => {
       const body = d.data;
@@ -33,6 +47,7 @@ export const useGetSharedLinks = (resourceType, resourceId) => {
       return [];
     },
     enabled: !!resourceType && !!resourceId,
+    retry: false,
     staleTime: 30_000,
     meta: { errorHandled: true },
   });
@@ -102,9 +117,14 @@ export const useSharedIssueSidebar = (token, traceId) => {
 
 /**
  * One trace of a shared Error Feed issue, read through the issue's share token.
+ * `acceptPartial` as in useGetTraceDetail.
  */
-export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
-  return useQuery({
+export const useSharedIssueTrace = (
+  token,
+  traceId,
+  { clusterId, acceptPartial = false } = {},
+) => {
+  const query = useQuery({
     queryKey: [
       SHARED_LINKS_KEY,
       "issue-trace",
@@ -122,6 +142,7 @@ export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
     enabled: !!token && !!traceId,
     retry: false,
   });
+  return acceptPartial ? query : refusePartialTrace(query);
 };
 
 // ---------------------------------------------------------------------------
@@ -138,16 +159,27 @@ export const useCreateSharedLink = () => {
     // a later read (or the sending dialog) settles it.
     onMutate: (variables) => {
       markCreatePending(
-        createGuardKey(variables.resource_type, variables.resource_id),
+        createGuardKey(
+          variables.resource_type,
+          variables.resource_id,
+          variables.project_id,
+        ),
       );
     },
     // A failed or lost response may still have committed a link: reread the
-    // resource's links whatever the outcome.
-    onSettled: (_data, _error, variables) => {
-      markCreateSettled(
-        createGuardKey(variables.resource_type, variables.resource_id),
-        false,
+    // resource's links whatever the outcome — except HTTP 403, where the server
+    // definitively refused permission and invalidating would loop on 403.
+    onSettled: (_data, error, variables) => {
+      const key = createGuardKey(
+        variables.resource_type,
+        variables.resource_id,
+        variables.project_id,
       );
+      if (isPermissionError(error)) {
+        markCreateSettled(key, true);
+        return;
+      }
+      markCreateSettled(key, false);
       queryClient.invalidateQueries({
         queryKey: [
           SHARED_LINKS_KEY,

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "duffel-flights"
-version: "1.0.0"
+version: "1.0.1"
 name: "Duffel"
 description: "Shop NDC airline fares, issue instant e-tickets, manage bags/changes, and book hotels via Duffel."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://duffel.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://duffel.com/docs/api"

@@ -7,9 +7,14 @@ import time
 from unittest.mock import MagicMock
 
 import pytest
+from django.http import JsonResponse
 from django.test import RequestFactory
 
-from tfc.telemetry.middleware import OTelContextMiddleware, _mask_sensitive
+from tfc.telemetry.middleware import (
+    OTelContextMiddleware,
+    _mask_sensitive,
+    is_sensitive_body_path,
+)
 
 
 def _captured_attributes(span: MagicMock) -> dict[str, object]:
@@ -237,3 +242,121 @@ def test_mask_sensitive_redacts_url_cut_inside_its_userinfo():
     assert SENTINEL_USER not in masked
     assert "sent" not in masked[len(pad) :]
     assert masked.endswith("https://[REDACTED]")
+
+
+def test_mask_sensitive_redacts_refresh_fields():
+    payload = {
+        "refresh": SENTINEL_TOKEN,
+        "nested": {"refresh": SENTINEL_PASS, "refresh_id": SENTINEL_QKEY},
+        "keep": "ok",
+    }
+    masked = _mask_sensitive(payload)
+    serialized = json.dumps(masked)
+    for sentinel in (SENTINEL_TOKEN, SENTINEL_PASS, SENTINEL_QKEY):
+        assert sentinel not in serialized
+    assert masked["refresh"] == "[REDACTED]"
+    assert masked["nested"]["refresh"] == "[REDACTED]"
+    assert masked["nested"]["refresh_id"] == "[REDACTED]"
+    assert masked["keep"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/accounts/token/",
+        "/accounts/token/refresh/",
+        "/accounts/password-reset-confirm/uid-123/reset-secret-9a8b/",
+        "/accounts/change-password/",
+        "/accounts/2fa/verify/totp/",
+    ],
+)
+@pytest.mark.parametrize("script_name", ["", "/api"])
+@pytest.mark.parametrize("status", [200, 400, 401])
+def test_auth_routes_exclude_request_and_response_bodies(
+    settings, path, script_name, status
+):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+
+    assert is_sensitive_body_path(path, "POST") is True
+    request = RequestFactory(SCRIPT_NAME=script_name).post(
+        path,
+        data=json.dumps(
+            {
+                "refresh": SENTINEL_TOKEN,
+                "new_password": SENTINEL_PASS,
+                "repeat_password": SENTINEL_PASS,
+            }
+        ),
+        content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    response = JsonResponse(
+        {"access": SENTINEL_QKEY, "refresh": SENTINEL_TOKEN},
+        status=status,
+    )
+    span = MagicMock()
+    middleware = OTelContextMiddleware(lambda req: response)
+    middleware._capture_request(span, request)
+    middleware._capture_response(span, request, response, 5.0)
+
+    attrs = _captured_attributes(span)
+    serialized = str(attrs)
+    assert "http.request.body" not in attrs
+    assert "http.response.body" not in attrs
+    for sentinel in (SENTINEL_TOKEN, SENTINEL_PASS, SENTINEL_QKEY, "reset-secret-9a8b"):
+        assert sentinel not in serialized
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/usage/webhook/",
+        "/usage/v2/stripe-webhook/",
+        "/usage/webhooks/stripe/",
+    ],
+)
+@pytest.mark.parametrize("script_name", ["", "/api"])
+@pytest.mark.parametrize("status", [200, 400])
+def test_billing_webhook_routes_exclude_request_and_response_bodies(
+    settings, path, script_name, status
+):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+
+    assert is_sensitive_body_path(path, "POST") is True
+    billing_email = "billing-customer-9f2a@example.test"
+    billing_address = "742-evergreen-billing-street"
+    invoice_url = "https://invoice.example.test/i/acct_1/inv_sentinel_9f2a"
+    request = RequestFactory(SCRIPT_NAME=script_name).post(
+        path,
+        data=json.dumps(
+            {
+                "id": "evt_test_123",
+                "type": "invoice.paid",
+                "data": {
+                    "object": {
+                        "customer_email": billing_email,
+                        "customer_address": {"line1": billing_address},
+                        "hosted_invoice_url": invoice_url,
+                    }
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    response = JsonResponse({"detail": billing_address}, status=status)
+    span = MagicMock()
+    middleware = OTelContextMiddleware(lambda req: response)
+    middleware._capture_request(span, request)
+    middleware._capture_response(span, request, response, 4.0)
+
+    attrs = _captured_attributes(span)
+    serialized = str(attrs)
+    assert "http.request.body" not in attrs
+    assert "http.response.body" not in attrs
+    for sentinel in (billing_email, billing_address, invoice_url):
+        assert sentinel not in serialized

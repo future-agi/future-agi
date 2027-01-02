@@ -1,10 +1,13 @@
-from django.db.models import Prefetch
+from typing import Any
+
+from django.db.models import Prefetch, Q, QuerySet
 from rest_framework import serializers
 
 from agent_playground.models.choices import GraphVersionStatus
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
+from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from agent_playground.serializers.node import NodeReadSerializer, NodeWriteSerializer
 from agent_playground.serializers.node_connection import (
@@ -13,51 +16,91 @@ from agent_playground.serializers.node_connection import (
 )
 
 
-def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
-    """Prefetch nested relations for a single GraphVersion to avoid N+1 queries."""
-    if version is None:
-        return None
-    prefetched = (
-        GraphVersion.no_workspace_objects.filter(pk=version.pk)
-        .select_related("graph")
-        .prefetch_related(
-            Prefetch(
-                "nodes",
-                queryset=Node.no_workspace_objects.select_related(
-                    "node_template",
-                    "ref_graph_version__graph",
-                    "prompt_template_node__prompt_template",
-                    "prompt_template_node__prompt_version",
-                ).prefetch_related(
-                    Prefetch(
-                        "ports",
-                        queryset=Port.no_workspace_objects.select_related(
-                            "ref_port__node"
-                        ).prefetch_related(
-                            Prefetch(
-                                "incoming_edges",
-                                queryset=Edge.no_workspace_objects.select_related(
-                                    "source_port__node__graph_version__graph",
-                                    "source_port__node__ref_graph_version__graph",
-                                    "source_port__ref_port__node",
-                                ),
+def _with_version_detail(versions: QuerySet, content: Q) -> QuerySet:
+    """``versions`` with their nested rows that match ``content`` prefetched."""
+    return versions.select_related("graph", "base_version").prefetch_related(
+        Prefetch(
+            "nodes",
+            queryset=Node.all_objects.filter(content)
+            .select_related(
+                "graph_version__graph",
+                "node_template",
+                "ref_graph_version__graph",
+                "prompt_template_node__prompt_template",
+                "prompt_template_node__prompt_version",
+            )
+            .prefetch_related(
+                Prefetch(
+                    "ports",
+                    queryset=Port.all_objects.filter(content)
+                    .select_related(
+                        "node__graph_version__graph",
+                        "node__ref_graph_version__graph",
+                        "ref_port__node__graph_version__graph",
+                    )
+                    .prefetch_related(
+                        Prefetch(
+                            "incoming_edges",
+                            queryset=Edge.all_objects.filter(content).select_related(
+                                "source_port__node__graph_version__graph",
+                                "source_port__node__ref_graph_version__graph",
+                                "source_port__ref_port__node__graph_version__graph",
                             ),
                         ),
                     ),
                 ),
             ),
-            "node_connections__source_node",
-            "node_connections__target_node",
-        )
-        .first()
+        ),
+        Prefetch(
+            "node_connections",
+            queryset=NodeConnection.all_objects.filter(content).select_related(
+                "source_node", "target_node"
+            ),
+        ),
     )
-    return prefetched or version
+
+
+def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
+    """Prefetch nested relations for a single GraphVersion to avoid N+1 queries."""
+    if version is None:
+        return None
+    versions = GraphVersion.no_workspace_objects.filter(pk=version.pk)
+    return _with_version_detail(versions, Q(deleted=False)).first() or version
+
+
+def prefetch_run_version_detail(version: GraphVersion) -> GraphVersion:
+    """``prefetch_version_detail`` for a run, which can outlive its version.
+
+    A deleted version is read with the content that was deleted along with it,
+    not with the rows that were removed from it while it was a draft.
+    """
+    if version is None or not version.deleted or version.deleted_at is None:
+        return prefetch_version_detail(version)
+    versions = GraphVersion.all_objects.filter(pk=version.pk)
+    content = Q(deleted=True, deleted_at=version.deleted_at)
+    return _with_version_detail(versions, content).first() or version
+
+
+class GraphVersionRefSerializer(serializers.Serializer):
+    """Compact reference to a GraphVersion (id and version_number)."""
+
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
+
+
+def _base_version_ref(version: GraphVersion) -> dict[str, Any] | None:
+    """Diff baseline as {id, version_number}; None when unset or soft-deleted."""
+    base = version.base_version
+    if base is None or base.deleted:
+        return None
+    return GraphVersionRefSerializer(base).data
 
 
 class GraphVersionListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for listing graph versions."""
 
     global_variables = serializers.SerializerMethodField()
+    base_version = serializers.SerializerMethodField()
 
     class Meta:
         model = GraphVersion
@@ -67,6 +110,7 @@ class GraphVersionListSerializer(serializers.ModelSerializer):
             "status",
             "tags",
             "commit_message",
+            "base_version",
             "created_at",
             "global_variables",
         ]
@@ -75,12 +119,16 @@ class GraphVersionListSerializer(serializers.ModelSerializer):
     def get_global_variables(self, obj):
         return self.context.get("global_variables_map", {}).get(obj.id, [])
 
+    def get_base_version(self, obj: GraphVersion) -> dict[str, Any] | None:
+        return _base_version_ref(obj)
+
 
 class GraphVersionDetailSerializer(serializers.ModelSerializer):
     """Full detail serializer for graph versions with nested nodes."""
 
     nodes = NodeReadSerializer(many=True, read_only=True)
     node_connections = NodeConnectionReadSerializer(many=True, read_only=True)
+    base_version = serializers.SerializerMethodField()
 
     class Meta:
         model = GraphVersion
@@ -90,11 +138,15 @@ class GraphVersionDetailSerializer(serializers.ModelSerializer):
             "status",
             "tags",
             "commit_message",
+            "base_version",
             "created_at",
             "nodes",
             "node_connections",
         ]
         read_only_fields = fields
+
+    def get_base_version(self, obj: GraphVersion) -> dict[str, Any] | None:
+        return _base_version_ref(obj)
 
 
 def _validate_no_duplicate_edges(edges):
@@ -126,25 +178,11 @@ def _validate_no_duplicate_node_connections(node_connections):
 def _validate_no_duplicate_port_keys(nodes):
     """Raise ValidationError if any node has duplicate port keys or display names."""
     for node in nodes:
-        seen_keys = set()
-        seen_display_names = set()
-        for port in node.get("ports", []):
-            key = port["key"]
-            display_name = port["display_name"]
-            # DB constraint excludes key="custom" from uniqueness
-            if key != "custom" and key in seen_keys:
-                raise serializers.ValidationError(
-                    {"nodes": f"Duplicate port key '{key}' on node '{node['name']}'"}
-                )
-            seen_keys.add(key)
-            if display_name in seen_display_names:
-                raise serializers.ValidationError(
-                    {
-                        "nodes": f"Duplicate port display name '{display_name}'"
-                        f" on node '{node['name']}'"
-                    }
-                )
-            seen_display_names.add(display_name)
+        msg = Port.duplicate_port_error(node.get("ports", []))
+        if msg:
+            raise serializers.ValidationError(
+                {"nodes": f"{msg} on node '{node['name']}'"}
+            )
 
 
 class VersionCreateSerializer(serializers.Serializer):
@@ -160,6 +198,12 @@ class VersionCreateSerializer(serializers.Serializer):
     )
     commit_message = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, default=None
+    )
+    base_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Version this one is created from; omitted means no baseline",
     )
     nodes = NodeWriteSerializer(many=True, required=False, default=list)
     node_connections = NodeConnectionWriteSerializer(

@@ -222,6 +222,38 @@ it("creates and attaches a decision rubric without dropping its connection or ty
   );
 });
 
+it.each([
+  ["experiment", "My code eval"],
+  ["dataset", "my_code_eval"],
+])(
+  "adds a newly created eval to a host of type %s as %s",
+  async (source, savedName) => {
+    const onSave = vi.fn();
+    updateDraftSpy.mockClear();
+    renderWithSource(source, { onSave });
+    await screen.findByText("Draft");
+    fireEvent.click(screen.getByRole("tab", { name: "Code" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("e.g. hallucination_detector"),
+      { target: { value: "my_code_eval" } },
+    );
+    await act(async () => {
+      capturedProps.dataset.onReadyChange(true, { input: "output" });
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save & Add Evaluation" }),
+    );
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ name: savedName }),
+      ),
+    );
+    expect(updateDraftSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "my_code_eval", publish: true }),
+    );
+  },
+);
+
 describe("EvalPickerCreateNew — onReadyChange wiring (TH-5013 regression)", () => {
   beforeEach(() => {
     capturedProps.simulation = null;
@@ -245,6 +277,14 @@ describe("EvalPickerCreateNew — onReadyChange wiring (TH-5013 regression)", ()
     renderWithSource("dataset");
     expect(capturedProps.dataset).not.toBeNull();
     expect(typeof capturedProps.dataset.onReadyChange).toBe("function");
+  });
+
+  it("tells DatasetTestMode the evaluator type, so it offers the ranked run only where the server takes it", () => {
+    renderWithSource("dataset");
+    expect(capturedProps.dataset).toMatchObject({
+      evalType: "agent",
+      isComposite: false,
+    });
   });
 });
 
@@ -474,5 +514,29 @@ describe("EvalPickerCreateNew — working copy prop", () => {
     renderWithSource("simulation");
     fireEvent.click(screen.getByRole("tab", { name: "Composite" }));
     expect(capturedProps.simulation?.useWorkingCopy).toBe(false);
+  });
+});
+
+describe("EvalPickerCreateNew — simulation source forwarding", () => {
+  it("forwards sourceId and sourceColumns to SimulationTestMode so runs without executions keep declared mapping options", () => {
+    capturedProps.simulation = null;
+    const declaredColumns = [
+      {
+        field: "call.transcript",
+        headerName: "call.transcript",
+        dataType: "text",
+      },
+      {
+        field: "call.agent_prompt",
+        headerName: "call.agent_prompt",
+        dataType: "text",
+      },
+    ];
+    renderWithSource("simulation", {
+      sourceId: "run-test-empty-1",
+      sourceColumns: declaredColumns,
+    });
+    expect(capturedProps.simulation?.initialRunTestId).toBe("run-test-empty-1");
+    expect(capturedProps.simulation?.sourceColumns).toBe(declaredColumns);
   });
 });

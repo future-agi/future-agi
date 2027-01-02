@@ -45,7 +45,7 @@ func cacheHitCustomPricing() map[string]config.CustomPricing {
 // budget that prices from custom (nil: the built-in table only).
 func newBudgetCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, custom map[string]config.CustomPricing, semantic bool) *budgetSpendGateway {
 	t.Helper()
-	orgCfg.Cache = &tenant.CacheConfig{Enabled: true}
+	orgCfg.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: &semantic}}
 	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "monthly",
@@ -56,7 +56,7 @@ func newBudgetCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, custom map
 	budget := budgetplugin.New(tracker, budgetplugin.NewPricingLookup(custom), true, budgetTenants)
 	cachePlugin := cacheplugin.NewFromStore(cache.NewStore(10), time.Minute)
 	if semantic {
-		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 	}
 	probe := &budgetSpendProbe{}
 	g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{extraPlugins: []pipeline.Plugin{cachePlugin, budget, probe}})
@@ -78,7 +78,7 @@ type cacheHitStep struct {
 const (
 	cacheHitPromptA          = "what is the capital of France"
 	cacheHitPromptB          = "name the largest planet in the solar system"
-	cacheHitPromptParaphrase = "What is the capital of France?"
+	cacheHitPromptParaphrase = "What is the capital of France."
 )
 
 // sendCacheHitStep sends step and checks its status, cache header and the
@@ -266,7 +266,7 @@ const legacyKeyBalanceMicros = 1_000_000
 // prepaid key configured beside the org's own-key and managed keys.
 func newLegacyKeyCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, semantic bool) *budgetSpendGateway {
 	t.Helper()
-	orgCfg.Cache = &tenant.CacheConfig{Enabled: true}
+	orgCfg.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: &semantic}}
 	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "monthly",
@@ -277,7 +277,7 @@ func newLegacyKeyCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, semanti
 	budget := budgetplugin.New(tracker, budgetplugin.NewPricingLookup(cacheHitCustomPricing()), true, budgetTenants)
 	cachePlugin := cacheplugin.NewFromStore(cache.NewStore(10), time.Minute)
 	if semantic {
-		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+		cachePlugin.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 	}
 	probe := &budgetSpendProbe{}
 	g := newManagedTestGatewayWith(t, orgCfg, managedGatewayOptions{

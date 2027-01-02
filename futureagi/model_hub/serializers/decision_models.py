@@ -1,6 +1,7 @@
 """Typed rows for the evaluator-only decision catalog on models_list."""
 
 from rest_framework import serializers
+
 from tfc.utils.serializer_fields import JsonValueField
 
 
@@ -9,6 +10,14 @@ class DecisionConnectionSerializer(serializers.Serializer):
     provider = serializers.CharField()
     label = serializers.CharField()
     is_available = serializers.BooleanField()
+    credential_mode = serializers.ChoiceField(
+        choices=("byok", "managed", "unavailable"), required=False
+    )
+    payer = serializers.ChoiceField(
+        choices=("own_provider_key", "future_agi_credits"),
+        required=False,
+        allow_null=True,
+    )
 
 
 class DecisionModelGroupSerializer(serializers.Serializer):
@@ -42,6 +51,10 @@ class ModelListEntrySerializer(DecisionModelGroupSerializer):
     rate_limits = JsonValueField(required=False, allow_null=True)
     latency = JsonValueField(required=False, allow_null=True)
     pricing = JsonValueField(required=False, allow_null=True)
+    supports_reasoning = serializers.BooleanField(required=False)
+    reasoning_levels = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
     def get_fields(self):
         fields = super().get_fields()

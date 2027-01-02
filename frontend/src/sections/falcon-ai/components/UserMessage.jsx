@@ -5,6 +5,7 @@ import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 import AttachedFileChip from "./AttachedFileChip";
 
 function formatTime(timestamp) {
@@ -46,12 +47,15 @@ function RenderContent({ content, theme }) {
             borderRadius: "6px",
             bgcolor: alpha(theme.palette.primary.main, 0.2),
             color: "primary.main",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             verticalAlign: "baseline",
           }}
         >
-          <Iconify icon={skill?.icon || "solar:bolt-linear"} width={14} />
+          <Iconify
+            icon={skillIcon(skill?.icon, "solar:bolt-linear")}
+            width={13}
+          />
           {part}
         </Box>
       );
@@ -113,7 +117,7 @@ export default function UserMessage({ message }) {
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
               overflowWrap: "break-word",
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.8,
               color: "text.primary",
             }}
@@ -130,7 +134,7 @@ export default function UserMessage({ message }) {
             textAlign: "right",
             mt: 0.5,
             mr: 0.5,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             opacity: hovered ? 1 : 0,
             transition: "opacity 0.15s ease",
@@ -155,6 +159,8 @@ UserMessage.propTypes = {
         name: PropTypes.string,
         size: PropTypes.number,
         url: PropTypes.string,
+        load_error: PropTypes.bool,
+        skipped: PropTypes.bool,
       }),
     ),
   }).isRequired,

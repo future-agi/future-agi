@@ -1,11 +1,9 @@
-import { Drawer } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import CompareDatasetDetailContent from "./CompareDatasetDetailContent";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
+import SideDrawer from "src/components/side-drawer";
 export default function CompareDatasetDetailDrawer({
   open,
   row,
@@ -29,14 +27,16 @@ export default function CompareDatasetDetailDrawer({
     select: (d) => d.data?.result,
   });
 
-  const nextRowId = data?.nextRowId;
-  const prevRowId = data?.prevRowId;
+  // The compare grid rows and GetCompareDatasetRow use snake_case ids.
+  const nextRowId = data?.next_row_id;
+  const prevRowId = data?.prev_row_id;
+  const clickedRowId = row?.row_id;
 
   useEffect(() => {
-    if (row?.rowId) {
-      setCurrentRowId(row?.rowId);
+    if (clickedRowId) {
+      setCurrentRowId(clickedRowId);
     }
-  }, [row?.rowId]);
+  }, [clickedRowId]);
 
   const handleFetchNextRow = () => {
     if (nextRowId) {
@@ -68,15 +68,15 @@ export default function CompareDatasetDetailDrawer({
     });
   }, [nextRowId, prevRowId, compareId, queryClient]);
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "100vw",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           left: 0,
@@ -84,8 +84,6 @@ export default function CompareDatasetDetailDrawer({
           top: 0,
           bottom: 0,
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           overflowX: "hidden",
         },
       }}
@@ -108,7 +106,7 @@ export default function CompareDatasetDetailDrawer({
         setShowDiff={setShowDiff}
         handleToggleDiff={handleToggleDiff}
       />
-    </Drawer>
+    </SideDrawer>
   );
 }
 

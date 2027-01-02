@@ -59,6 +59,21 @@ _DEFAULT_LIMITS = {
     "max_output_tokens_total": 8_000,
     "max_evidence_bytes": 64 * 1024 * 1024,
     "max_tool_result_bytes": 16 * 1024,
+    # Reader pipeline (worker readers.mjs): calls for the one-call readers that run
+    # beside the investigation loop, calls for the final check that grades every
+    # finding, and the lowest check score a reported finding needs. 0 calls = off.
+    "max_reader_calls": 0,
+    "max_check_calls": 0,
+    "min_check_score": 5,
+}
+# ERROR_FEED_READER_PIPELINE turns the reader pipeline on for every claim; a project's
+# omega_limits can still set these keys itself. Five reader passes and one check,
+# each allowed one retry; the loop keeps max_model_calls. The deadline adds the
+# check (one call over the whole record) to the loop's 300 s.
+_READER_PIPELINE_LIMITS = {
+    "deadline_seconds": 420,
+    "max_reader_calls": 10,
+    "max_check_calls": 2,
 }
 _LIMIT_CEILINGS = {
     "deadline_seconds": 600,
@@ -69,7 +84,20 @@ _LIMIT_CEILINGS = {
     "max_output_tokens_total": 50_000,
     "max_evidence_bytes": 128 * 1024 * 1024,
     "max_tool_result_bytes": 1024 * 1024,
+    "max_reader_calls": 20,
+    "max_check_calls": 4,
+    "min_check_score": 5,
 }
+
+
+def _default_limits() -> dict:
+    limits = dict(_DEFAULT_LIMITS)
+    if settings.ERROR_FEED_READER_PIPELINE:
+        limits.update(_READER_PIPELINE_LIMITS)
+    limits["min_check_score"] = settings.ERROR_FEED_READER_MIN_CHECK_SCORE
+    return limits
+
+
 # Delay before each automatic retry. A trace job stops after one more unread
 # attempt in a row than there are delays.
 _RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5))
@@ -383,13 +411,15 @@ def _pinned_context(config: TraceScanConfig) -> tuple[str, str, list, dict]:
         _DEFAULT_LIMITS
     ):
         raise InvestigationConflict("project Omega limits are invalid")
-    limits = {**_DEFAULT_LIMITS, **configured_limits}
+    limits = {**_default_limits(), **configured_limits}
     for key, value in limits.items():
         minimum = {
             "max_children": 0,
             "max_parallel_children": 0,
             "max_model_calls": 2,
             "max_tool_result_bytes": 512,
+            "max_reader_calls": 0,
+            "max_check_calls": 0,
         }.get(key, 1)
         if (
             isinstance(value, bool)
@@ -404,6 +434,9 @@ def _pinned_context(config: TraceScanConfig) -> tuple[str, str, list, dict]:
         )
     if limits["max_parallel_children"] > limits["max_children"]:
         raise InvestigationConflict("max_parallel_children cannot exceed max_children")
+    # Reader claims reach the report only through the check.
+    if limits["max_reader_calls"] > 0 and limits["max_check_calls"] == 0:
+        raise InvestigationConflict("max_reader_calls needs max_check_calls")
 
     return (
         str(snapshot_id),
@@ -551,6 +584,7 @@ def _claim_due_investigations(
             sampling_rate__gt=0,
             scan_version=engine_version,
             project__trace_type="observe",
+            project__deleted=False,
         )
         .filter(Exists(due_jobs))
         .exclude(project_id__in=saturated_observe_projects)
@@ -649,7 +683,7 @@ def _claim_due_investigations(
                         ),
                         memory_digest=memory_digest,
                         memory=memory,
-                        limits=_DEFAULT_LIMITS.copy(),
+                        limits=_default_limits(),
                     )
                     sim_job.state = TraceInvestigationJobState.RUNNING
                     sim_job.save(
@@ -662,15 +696,24 @@ def _claim_due_investigations(
     # Rotate projects, not traces: one large old backlog must not monopolize
     # every free slot. The expensive pending ledger is probed with EXISTS.
     remaining = limit - len(claims)
-    candidate_ids = list(
+    candidates = list(
         observe_candidates_qs.order_by(
             F("omega_last_claimed_at").asc(nulls_first=True), "project_id"
-        ).values_list("id", flat=True)[: min(remaining * 2, 100)]
+        ).values_list("id", "project_id")[: min(remaining * 2, 100)]
     )
-    for config_id in candidate_ids:
+    for config_id, candidate_project_id in candidates:
         if len(claims) >= limit:
             break
         with transaction.atomic(using="default"):
+            # Lock Project (no_key) before TraceScanConfig / TraceInvestigationJob
+            # to match soft_delete_projects lock order and skip deleted projects.
+            live_project = (
+                projects.select_for_update(skip_locked=True, no_key=True)
+                .filter(id=candidate_project_id, deleted=False)
+                .first()
+            )
+            if live_project is None:
+                continue
             config = (
                 scan_configs.select_for_update(skip_locked=True)
                 .filter(id=config_id)
@@ -1413,7 +1456,7 @@ def publish_investigation(
                 ),
                 failure=failure,
             )
-        if simulation:
+        if simulation and job.generation == attempt.generation:
             from tracer.services.simulation_investigation import retry_unread_call_once
 
             retry_unread_call_once(job, now)

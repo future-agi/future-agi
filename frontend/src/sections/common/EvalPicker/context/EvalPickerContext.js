@@ -9,6 +9,7 @@ export const EvalPickerContext = createContext({
   source: "dataset", // "dataset" | "tracing" | "simulation" | "task" | "custom"
   sourceId: "", // ID of the current dataset/project/simulation
   sourceColumns: [], // Available columns/attributes for variable mapping
+  excludeModels: null,
   onSourceColumnSearchChange: undefined,
   sourceColumnInventoryControls: null,
   extraColumns: [], // Virtual columns merged into the mapping dropdown alongside fetched dataset columns
@@ -33,6 +34,10 @@ export const EvalPickerContext = createContext({
 
   // Existing evals (to prevent duplicates)
   existingEvals: [],
+
+  // Names already in use where the eval is added, for hosts that let the same
+  // eval be added again and so leave existingEvals empty.
+  takenEvalNames: [],
 
   // Callbacks
   onEvalAdded: (_evalConfig) => {},

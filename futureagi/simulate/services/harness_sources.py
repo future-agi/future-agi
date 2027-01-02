@@ -70,8 +70,15 @@ def source_capabilities(environment) -> dict[str, Any]:
     from simulate.services.harness_source_writer import missing_snapshot_error
 
     refs = drafts.draft_refs(environment)
+    metadata = (environment.payload or {}).get("metadata") or {}
+    reason = (
+        "This environment runs a ready release from the catalogue, so it can't take "
+        "uploaded sources."
+        if metadata.get("release_composition")
+        else missing_snapshot_error().message
+    )
     blocked = (
-        {"enabled": False, "reason": missing_snapshot_error().message}
+        {"enabled": False, "reason": reason}
         if world_snapshot_missing(environment)
         else {"enabled": True}
     )
@@ -440,10 +447,13 @@ def capture_documents(
     )
     purposes = purposes or {}
     captured = []
+    unreadable: list[tuple[str, str, int, str]] = []
     for document in staged:
         # Audio is not parsed here: it is handed to the sandbox as uploaded.
         if document.content_type.startswith("audio/"):
             continue
+        source_id = f"src_{document.id.hex}"
+        file_name = str(getattr(document, "name", "") or "").strip()
         try:
             original = raw = read_private(document.object_key)
             if (
@@ -483,7 +493,7 @@ def capture_documents(
             parsed = capture_uploads(normalized, purposes.get(str(document.id)))[0]
             captured.append(
                 CapturedKnowledgeBaseSource(
-                    source_id=f"src_{document.id.hex}",
+                    source_id=source_id,
                     filename=parsed.filename,
                     media_type=parsed.media_type,
                     role=parsed.role,
@@ -491,7 +501,7 @@ def capture_documents(
                     original_content=original,
                     origin={
                         **parsed.origin,
-                        "source_id": f"src_{document.id.hex}",
+                        "source_id": source_id,
                         "document_id": str(document.id),
                         "original_name": name,
                         "original_sha256": f"sha256:{document.sha256}",
@@ -499,7 +509,6 @@ def capture_documents(
                 )
             )
         except S3Error as exc:
-            source_id = f"src_{document.id.hex}"
             if exc.code not in {"NoSuchKey", "NoSuchBucket"}:
                 raise HostedHarnessError(
                     "source_processor_unavailable",
@@ -507,42 +516,56 @@ def capture_documents(
                     status_code=503,
                     retryable=True,
                 ) from None
-            raise HostedHarnessError(
-                "source_content_unavailable",
-                "The uploaded file is unavailable.",
-                status_code=409,
-                details={
-                    "diagnostics": safe_diagnostics(
-                        [
-                            {
-                                "code": "source_content_unavailable",
-                                "severity": "blocking",
-                                "message": "The uploaded file is unavailable.",
-                                "span": {"source_id": source_id},
-                            }
-                        ]
-                    )
-                },
-            ) from None
+            unreadable.append(
+                (source_id, file_name, 409, "The uploaded file is unavailable.")
+            )
         except (DocumentTextError, UnicodeDecodeError, ValueError):
-            source_id = f"src_{document.id.hex}"
-            raise HostedHarnessError(
-                "source_content_unavailable",
-                "An uploaded document could not be prepared.",
-                status_code=422,
-                details={
-                    "diagnostics": safe_diagnostics(
-                        [
-                            {
-                                "code": "source_content_unavailable",
-                                "severity": "blocking",
-                                "message": "An uploaded document could not be prepared.",
-                                "span": {"source_id": source_id},
-                            }
-                        ]
-                    )
+            unreadable.append(
+                (
+                    source_id,
+                    file_name,
+                    422,
+                    "An uploaded document could not be prepared.",
+                )
+            )
+    if unreadable:
+        first_source_id, first_file_name, first_status, first_diag = unreadable[0]
+        named_files = [fname for _, fname, _, _ in unreadable if fname]
+        if len(named_files) == 1:
+            message = (
+                f"We couldn't read {named_files[0]}. Remove it or upload it again."
+            )
+        elif len(named_files) > 1:
+            joined = ", ".join(named_files)
+            message = f"We couldn't read {joined}. Remove them or upload them again."
+        else:
+            message = first_diag
+        raise HostedHarnessError(
+            "source_content_unavailable",
+            message,
+            status_code=first_status,
+            details={
+                "details": {
+                    "source_id": first_source_id,
+                    "file_name": first_file_name,
+                    "unreadable_files": [
+                        {"source_id": sid, "file_name": fname}
+                        for sid, fname, _, _ in unreadable
+                    ],
                 },
-            ) from None
+                "diagnostics": safe_diagnostics(
+                    [
+                        {
+                            "code": "source_content_unavailable",
+                            "severity": "blocking",
+                            "message": diag_msg,
+                            "span": {"source_id": sid},
+                        }
+                        for sid, _, _, diag_msg in unreadable
+                    ]
+                ),
+            },
+        )
     return tuple(captured)
 
 

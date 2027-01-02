@@ -29,11 +29,15 @@ except ImportError:
 
 
 try:
-    from accounts.services.identity_issuance import issue_membership
+    from accounts.services.identity_issuance import issue_membership, save_new_person
 except ImportError:
 
     def issue_membership(manager, method, **kwargs):
         return getattr(manager, method)(**kwargs)
+
+    def save_new_person(user, *, using="default"):
+        user.save(using=using, force_insert=True)
+        return user
 
 
 from omega_hub import conf
@@ -51,13 +55,14 @@ def ensure_member(email: str, name: str, org: Organization, password: str):
         users = get_user_model().objects
         user = users.filter(email=email).first()
         if user is None:
-            user = users.create_user(
-                email=email,
-                password=password,
+            user = get_user_model()(
+                email=users.normalize_email(email),
                 name=name,
                 organization=org,
                 organization_role="Admin",
             )
+            user.set_password(password)
+            user = save_new_person(user)
         membership, _ = issue_membership(
             OrganizationMembership.no_workspace_objects,
             "get_or_create",

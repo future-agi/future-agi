@@ -1,5 +1,6 @@
 import React, { Suspense, useLayoutEffect, useMemo } from "react";
 import { initGoogleAnalytics } from "src/utils/googleAnalytics";
+import { setApiErrorPageRoutes } from "src/utils/apiErrorEvent";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
@@ -11,24 +12,47 @@ import { dashboardRoutes } from "./dashboard";
 import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
+import ServiceUnavailable from "src/auth/guard/service-unavailable";
+import TooManyRequests from "src/auth/guard/too-many-requests";
 import { SplashScreen } from "src/components/loading-screen";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
-import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { readStoredRedirectUrl } from "src/sections/omega/shell/products";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
 // have run, and main.jsx imports this module before calling it.
 let useSentryRoutes;
 
+const SOSLoginPage = lazyWithRetry(() => import("src/pages/SOSLoginPage"));
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+const SharedRunReport = lazyWithRetry(
+  () => import("src/pages/shared/SharedRunReport"),
+);
+import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { madeRealSurfaceIds } from "src/launch/madeReal";
+
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+const ReviewLinkPage =
+  PROTOTYPE_BUILD ||
+  SHOW_UNRELEASED_PARTS ||
+  madeRealSurfaceIds().has("dataset.collab.reviews")
+    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
+    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -51,8 +75,18 @@ function ConsoleAliasRedirect() {
 // ----------------------------------------------------------------------
 
 export default function Router() {
-  const { user, authenticated } = useAuthContext();
+  const {
+    user,
+    authenticated,
+    unauthenticated,
+    loading: authLoading,
+    startupWait,
+    startupUnavailable,
+    retryStartup,
+    initialize,
+  } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
+  const location = useLocation();
   const {
     isOSS,
     isSuccess: isDeploymentModeConfirmed,
@@ -60,15 +94,26 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // The change explainer route exists only while its flag is on (or its
+  // PostHog answer is still on the way).
+  const whyExplainer = useWhyExplainerRoute();
   const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
     () =>
       dashboardRoutes(user, currentWorkspaceRole, {
         isCloud,
+        whyExplainer,
         omega: { enabled: omegaEnabled, pending: omegaPending },
       }),
-    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
+    [
+      user,
+      currentWorkspaceRole,
+      isCloud,
+      whyExplainer,
+      omegaEnabled,
+      omegaPending,
+    ],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -82,6 +127,14 @@ export default function Router() {
     !isValidationDone()
   ) {
     rootTarget = paths.ossSetup;
+  } else if (
+    unauthenticated &&
+    !resolvePostLoginTarget(readStoredRedirectUrl(), { isOSS })
+  ) {
+    // Signed-out visits to "/" go directly to sign-in instead of bouncing
+    // through a default dashboard route that would synthesize a returnTo param
+    // and override the user's remembered last-opened product section.
+    rootTarget = paths.auth.jwt.login;
   }
 
   // Stable between renders, so the GA binding below only rebinds when the
@@ -90,11 +143,20 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: omegaPending ? (
-          <SplashScreen />
-        ) : (
-          <Navigate to={rootTarget} replace />
-        ),
+        element:
+          authLoading && startupWait ? (
+            <TooManyRequests waitMs={startupWait} />
+          ) : authLoading && startupUnavailable ? (
+            <ServiceUnavailable
+              waitMs={startupUnavailable.waitMs}
+              retrying={startupUnavailable.retrying}
+              onRetry={retryStartup || initialize}
+            />
+          ) : omegaPending || Boolean(authLoading) ? (
+            <SplashScreen />
+          ) : (
+            <Navigate to={rootTarget} replace />
+          ),
       },
       {
         path: paths.ossSetup,
@@ -106,7 +168,11 @@ export default function Router() {
       },
       {
         path: "/sos",
-        element: <SOSLoginPage />,
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SOSLoginPage />
+          </Suspense>
+        ),
       },
       {
         path: "/setup-org",
@@ -133,6 +199,18 @@ export default function Router() {
         ),
       },
 
+      // Gateway authorization server; distinct from the platform MCP flow.
+      {
+        path: "/gateway/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <GatewayOAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
       // Auth routes
       ...authRoutes,
 
@@ -145,6 +223,16 @@ export default function Router() {
       // Dashboard routes
       ...dashboardRoutesArray,
 
+      // Shared simulation run report (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/runs/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedRunReport />
+          </Suspense>
+        ),
+      },
+
       // Shared resource viewer (public — no dashboard layout, no auth guard)
       {
         path: "/shared/:token",
@@ -154,6 +242,32 @@ export default function Router() {
           </Suspense>
         ),
       },
+      // Outside reviewer's capability link (public; launch claim required).
+      ...(ReviewLinkPage
+        ? [
+            {
+              path: "/review/:token",
+              element: (
+                <Suspense fallback={<SplashScreen />}>
+                  <ReviewLinkPage />
+                </Suspense>
+              ),
+            },
+          ]
+        : []),
+      // CLI & TUI billing shortcuts
+      {
+        path: "/billing",
+        element: <Navigate to="/dashboard/settings/billing" replace />,
+      },
+      {
+        path: "/billing/credits",
+        element: <Navigate to="/dashboard/settings/billing#credits" replace />,
+      },
+      {
+        path: "/billing/subscribe",
+        element: <Navigate to="/dashboard/settings/pricing" replace />,
+      },
 
       // Main routes
       ...mainRoutes,
@@ -161,7 +275,17 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
+    [
+      authLoading,
+      startupWait,
+      startupUnavailable,
+      retryStartup,
+      initialize,
+      omegaPending,
+      rootTarget,
+      dashboardRoutesArray,
+      omegaEnabled,
+    ],
   );
   useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
   const element = useSentryRoutes(routes);
@@ -173,13 +297,32 @@ export default function Router() {
     return undefined;
   }, [isDeploymentModeLoading, routes]);
 
-  // Wait for deployment-mode resolution before rendering the route tree.
-  // Otherwise the first render uses the hook's default (self-hosted), which
-  // omits cloud routes (billing/pricing/etc.). Stripe Checkout redirects
-  // back to /dashboard/settings/pricing?upgrade=success&session_id=... — if
-  // that route isn't registered yet, the catch-all sends users to /404 and
-  // the session_id is lost before PricingPage can confirm the upgrade.
-  if (isDeploymentModeLoading) {
+  // API error events name the page by the committed tree's route templates.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return setApiErrorPageRoutes(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
+
+  // Wait for deployment-mode resolution before rendering routes that depend on
+  // cloud/OSS route registration (billing/pricing, root redirect, OSS setup).
+  // Login is deliberately unguarded by OssSetupGuard and already handles
+  // provisional deployment mode safely, so it paints without waiting on the API.
+  // Sign-up waits in OssSetupGuard. Held here, the page would be taken away and
+  // mounted anew at every failed answer, and would ask again each time.
+  // Root startup 429/5xx recovery must also bypass this splash guard so
+  // TooManyRequests / ServiceUnavailable still paint if deployment-info is slow
+  // or failing at the same time.
+  const isRootStartupRecovery =
+    location.pathname === "/" &&
+    Boolean(authLoading) &&
+    Boolean(startupWait || startupUnavailable);
+  if (
+    isDeploymentModeLoading &&
+    !isRootStartupRecovery &&
+    location.pathname !== paths.auth.jwt.login &&
+    location.pathname !== paths.auth.jwt.register &&
+    location.pathname.replace(/\/+$/, "") !== "/auth/jwt/unlock-account"
+  ) {
     return <SplashScreen />;
   }
 

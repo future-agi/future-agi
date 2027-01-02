@@ -18,6 +18,7 @@ const {
   buildTraceColumns,
   useRunCalls,
   runCallsQueryOptions,
+  runSummaryKey,
   scenarioEvaluation,
   toScenarioRows,
   scenarioSubGoals,
@@ -396,22 +397,96 @@ describe("mapCallRow", () => {
     expect(live.evalResults.every((e) => e.removed === false)).toBe(true);
   });
 
-  it("surfaces source scenario and trial identity for repeated executions", () => {
-    const t = mapCallRow(
+  it("shows the scenario name and Trial N, without the attempt, when liveViewEnabled is false", () => {
+    const legacyRow = mapCallRow(
       {
-        id: "c-trial",
+        id: "c-legacy",
         status: "completed",
-        scenario: "Shared suite",
+        scenario: "Refund duplicate charge",
         source_scenario_key: "refund-double-charge",
         trial_index: 2,
+        attempt_number: 2,
         eval_metrics: {},
       },
       evalCols,
     );
 
-    expect(t.scenario).toBe("refund-double-charge · Trial 2");
-    expect(t.sourceScenario).toBe("refund-double-charge");
-    expect(t.trialIndex).toBe(2);
+    expect(legacyRow.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(legacyRow.sourceScenario).toBe("Refund duplicate charge");
+    expect(legacyRow.sourceScenarioKey).toBe("refund-double-charge");
+    expect(legacyRow.trialIndex).toBe(2);
+    expect(legacyRow.attemptNumber).toBe(2);
+
+    const explicitOff = mapCallRow(
+      {
+        id: "c-legacy-off",
+        status: "completed",
+        scenario: "Update workspace seat count",
+        source_scenario_key: "case-002",
+        trial_index: 1,
+        attempt_number: 3,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: false },
+    );
+    expect(explicitOff.scenario).toBe("Update workspace seat count · Trial 1");
+    expect(explicitOff.sourceScenario).toBe("Update workspace seat count");
+  });
+
+  it("appends attempt > 1 to the scenario name when liveViewEnabled is true", () => {
+    const mapped = mapCallRow(
+      {
+        id: "c-trial",
+        status: "completed",
+        scenario: "Refund duplicate charge",
+        source_scenario_key: "refund-double-charge",
+        trial_index: 2,
+        attempt_number: 1,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+
+    expect(mapped.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(mapped.sourceScenario).toBe("Refund duplicate charge");
+    expect(mapped.sourceScenarioKey).toBe("refund-double-charge");
+    expect(mapped.trialIndex).toBe(2);
+    expect(mapped.attemptNumber).toBe(1);
+
+    const retried = mapCallRow(
+      {
+        id: "c-retried",
+        status: "completed",
+        scenario: "Update workspace seat count",
+        source_scenario_key: "case-002",
+        trial_index: 1,
+        attempt_number: 2,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+    expect(retried.scenario).toBe(
+      "Update workspace seat count · Trial 1 · attempt 2",
+    );
+    expect(retried.sourceScenarioKey).toBe("case-002");
+    expect(retried.attemptNumber).toBe(2);
+
+    const keyFallback = mapCallRow(
+      {
+        id: "c-fallback",
+        status: "completed",
+        scenario: "",
+        source_scenario_key: "case-003",
+        trial_index: 1,
+        eval_metrics: {},
+      },
+      evalCols,
+      { liveViewEnabled: true },
+    );
+    expect(keyFallback.scenario).toBe("case-003 · Trial 1");
   });
 });
 
@@ -652,7 +727,7 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex1"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, {
       ...payload(),
       execution: { status: "completed" },
@@ -700,10 +775,108 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex2"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, scoring(0));
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
+  });
+
+  it("refetches a stale cached unfiltered page when the header knows scoring is pending", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Initial unfiltered load returns completed (cached for 60s staleTime).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const { rerender, unmount } = renderHook(
+      ({ filters }) => useRunCalls("ex-clear-filter", { filters }),
+      {
+        wrapper: Wrapper,
+        initialProps: { filters: {} },
+      },
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // User applies a filter; while filtered, a newer header snapshot arrives saying scoring is pending.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: { goal: ["Refunds"] } });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+
+    queryClient.setQueryData(runSummaryKey("ex-clear-filter"), {
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+      requestedAt: Date.now() + 5000,
+    });
+
+    // Clearing the filter within staleTime restores the older cached unfiltered page,
+    // which must immediately invalidate and refetch instead of stalling.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: {} });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    unmount();
+  });
+
+  it("invalidates active whole-run table queries when a filtered read sees pending scoring", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Table mounts unfiltered and owns the header cache (with header query disabled).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const table = renderHook(() => useRunCalls("ex-drawer-inv"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // Debug drawer mounts a filtered read that observes scoring.pending > 0.
+    // The unfiltered table query must be invalidated and refetched.
+    axios.get
+      .mockResolvedValueOnce({ data: scoringPage })
+      .mockResolvedValueOnce({ data: scoringPage });
+    const drawer = renderHook(
+      () => useRunCalls("ex-drawer-inv", { filters: { goal: ["Refunds"] } }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(runSummaryKey("ex-drawer-inv"))?.summary
+          ?.scoring?.pending,
+      ).toBe(1),
+    );
+    drawer.unmount();
+    table.unmount();
   });
 });
 
@@ -1472,6 +1645,72 @@ describe("toScenarioRows", () => {
       not_scored: 0,
     });
   });
+
+  it("keeps scenario rows plain even when trial 1 was retried on attempt 2, while call rows keep Trial N · attempt M", () => {
+    const scenarioData = {
+      rows: "scenarios",
+      results: [
+        {
+          id: "c1",
+          outcome: "passed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 1,
+          attempt_number: 2,
+          evaluations: [],
+        },
+        {
+          id: "c2",
+          outcome: "failed",
+          scenario: "Refuse expired refund request",
+          source_scenario_key: "case-004",
+          trial_index: 2,
+          attempt_number: 1,
+          evaluations: [],
+        },
+      ],
+      scenarios: [
+        {
+          scenario_key: "case-004",
+          result: "flaky",
+          trials_passed: 1,
+          trials_total: 2,
+          trials: [
+            { trial_index: 1, call_execution_id: "c1", outcome: "passed" },
+            { trial_index: 2, call_execution_id: "c2", outcome: "failed" },
+          ],
+          metrics: {},
+        },
+      ],
+      groups: [],
+      result_counts: { passed: 0, flaky: 1, failed: 0, not_scored: 0 },
+    };
+
+    const scenarioTask = mapCallRow(
+      toScenarioRows(scenarioData).results[0],
+      [],
+      { liveViewEnabled: true },
+    );
+    expect(scenarioTask.scenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(scenarioTask.trialIndex).toBeNull();
+    expect(scenarioTask.attemptNumber).toBeNull();
+
+    const callTask = mapCallRow(scenarioData.results[0], [], {
+      liveViewEnabled: true,
+    });
+    expect(callTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1 · attempt 2",
+    );
+    expect(callTask.sourceScenario).toBe("Refuse expired refund request");
+    expect(callTask.attemptNumber).toBe(2);
+
+    const legacyCallTask = mapCallRow(scenarioData.results[0], []);
+    expect(legacyCallTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1",
+    );
+    expect(legacyCallTask.sourceScenario).toBe("Refuse expired refund request");
+  });
 });
 
 describe("scenarioSubGoals", () => {
@@ -1545,5 +1784,83 @@ describe("personaAttribution mapping", () => {
         status: "completed",
       }).personaAttribution,
     ).toBe("mapped");
+  });
+});
+
+describe("a call row's evaluation threshold and requirement", () => {
+  const cellsById = (evaluations) =>
+    Object.fromEntries(
+      mapCallRow(
+        { id: "c1", outcome: "failed", evaluations },
+        evaluations,
+      ).evalResults.map((cell) => [cell.id, cell]),
+    );
+
+  it("reads the threshold the server sent and shows none where it sent none", () => {
+    const cells = cellsById([
+      {
+        id: "ev-set",
+        name: "Task completion",
+        score: 0.65,
+        passed: false,
+        required: true,
+        optional: false,
+        pass_threshold: 0.7,
+      },
+      {
+        id: "ev-zero",
+        name: "Zero floor",
+        score: 0,
+        passed: true,
+        required: false,
+        optional: true,
+        pass_threshold: 0,
+      },
+      {
+        id: "ev-none",
+        name: "Pass or fail",
+        score: 1,
+        passed: true,
+        required: false,
+        optional: false,
+        pass_threshold: null,
+      },
+    ]);
+
+    expect(cells["ev-set"]).toMatchObject({
+      threshold: 0.7,
+      passThreshold: 0.7,
+      required: true,
+      optional: false,
+    });
+    expect(cells["ev-zero"]).toMatchObject({
+      threshold: 0,
+      passThreshold: 0,
+      required: false,
+      optional: true,
+    });
+    expect(cells["ev-none"]).toMatchObject({
+      threshold: 0.5,
+      passThreshold: null,
+      optional: false,
+    });
+  });
+
+  it("judges a score the server left without a verdict by the configured threshold", () => {
+    const cells = cellsById([
+      {
+        id: "ev-object",
+        name: "Policy",
+        type: "score",
+        value: { score: 0.65 },
+        score: null,
+        passed: null,
+        required: true,
+        optional: false,
+        pass_threshold: 0.8,
+      },
+    ]);
+
+    expect(cells["ev-object"]).toMatchObject({ score: 0.65, passed: false });
   });
 });

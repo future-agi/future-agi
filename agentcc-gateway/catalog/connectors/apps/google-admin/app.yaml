@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "google-admin"
-version: "1.0.0"
+version: "1.0.2"
 name: "Google Workspace Admin"
 description: "Manage Google Workspace directory users, groups, and group memberships via the Google Admin SDK."
 vendor:

@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { useActivity } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section, { Facts } from "../components/Section";
+import { isAgentComputer } from "../lib/agentComputer";
 import {
   EMPTY,
   formatCpus,
@@ -18,7 +19,7 @@ import {
 import { sandboxPath } from "../lib/links";
 import useNow from "../lib/useNow";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /**
  * When it was deleted: the audited `sandbox.destroy` line when Activity has
@@ -132,10 +133,14 @@ export default function DeletedOverview({ sandbox, templateName, sizeLabel }) {
               value: formatDateTime(when),
               testId: "overview-deleted-at",
             },
-            {
-              label: "Commands run",
-              value: String(sandbox.meter?.execCount ?? 0),
-            },
+            ...(isAgentComputer(sandbox)
+              ? []
+              : [
+                  {
+                    label: "Commands run",
+                    value: String(sandbox.meter?.execCount ?? 0),
+                  },
+                ]),
           ]}
         />
       </Section>

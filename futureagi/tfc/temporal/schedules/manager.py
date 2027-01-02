@@ -20,6 +20,7 @@ from temporalio.client import (
     ScheduleAlreadyRunningError,
     ScheduleIntervalSpec,
     ScheduleListSchedule,
+    ScheduleListState,
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
@@ -34,6 +35,26 @@ from tfc.temporal.drop_in.workflow import TaskRunnerInput, TaskRunnerWorkflow
 from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = get_logger(__name__)
+
+_TASK_RUNNER_WORKFLOW = "TaskRunnerWorkflow"
+STALE_TASK_RUNNER_PAUSE_MARKER = "[auto-paused:stale-task-runner-activity]"
+
+
+def _stale_pause_note(activity_name: str) -> str:
+    return (
+        f"{STALE_TASK_RUNNER_PAUSE_MARKER} "
+        f"activity {activity_name!r} is not registered on this build"
+    )
+
+
+def _is_marker_paused(state: ScheduleState | ScheduleListState | None) -> bool:
+    return bool(
+        state is not None
+        and state.paused is True
+        and isinstance(state.note, str)
+        and STALE_TASK_RUNNER_PAUSE_MARKER in state.note
+    )
+
 
 # =============================================================================
 # Core schedule operations
@@ -109,7 +130,14 @@ async def a_update_schedule(
                 input.description.schedule.spec.time_zone_name
             )
         if keep_state:
-            schedule.state = input.description.schedule.state
+            existing_state = input.description.schedule.state
+            # Auto-unpause a schedule that was paused only for a missing TaskRunner
+            # activity once re-registration restores an active schedule; never touch
+            # operator-paused schedules.
+            if not _is_marker_paused(existing_state) or (
+                schedule.state is not None and schedule.state.paused
+            ):
+                schedule.state = existing_state
         return ScheduleUpdate(schedule=schedule)
 
     await handle.update(updater)
@@ -643,8 +671,13 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
             if listed is None:
                 # A missing/incomplete visibility entry isn't proof that deletion is safe.
                 raise
-            schedule.state.paused = listed.state.paused
-            schedule.state.note = listed.state.note
+            if (
+                config.workflow_class is not None
+                or config.paused
+                or not _is_marker_paused(listed.state)
+            ):
+                schedule.state.paused = listed.state.paused
+                schedule.state.note = listed.state.note
             if listed.spec and listed.spec.time_zone_name:
                 schedule.spec.time_zone_name = listed.spec.time_zone_name
             source = "visibility"
@@ -653,7 +686,12 @@ async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> N
         source = "describe"
         live = description.schedule
         seen = _described_version(description)
-        schedule.state = dataclasses.replace(live.state)
+        if (
+            config.workflow_class is not None
+            or config.paused
+            or not _is_marker_paused(live.state)
+        ):
+            schedule.state = dataclasses.replace(live.state)
         if live.spec:
             schedule.spec.time_zone_name = live.spec.time_zone_name
 
@@ -794,6 +832,120 @@ async def a_register_schedules(
     logger.info("all_schedules_registered")
 
 
+async def _task_runner_activity_name(client: Client, action: object) -> str | None:
+    if getattr(action, "workflow", None) != _TASK_RUNNER_WORKFLOW:
+        return None
+    args = getattr(action, "args", None) or ()
+    if not args:
+        return None
+    payload = args[0]
+    if isinstance(payload, TaskRunnerInput):
+        return payload.activity_name
+    payload_activity = getattr(payload, "activity_name", None)
+    if isinstance(payload_activity, str):
+        return payload_activity
+    if isinstance(payload, dict):
+        raw_activity = payload.get("activity_name")
+        if isinstance(raw_activity, str):
+            return raw_activity
+    from temporalio.api.common.v1 import Payload
+    from temporalio.converter import DataConverter
+
+    if isinstance(payload, Payload):
+        converter = getattr(client, "data_converter", None)
+        if isinstance(converter, DataConverter):
+            decoded = await converter.decode([payload])
+        else:
+            decoded = [DataConverter.default.payload_converter.from_payload(payload)]
+        first = decoded[0] if decoded else None
+        if isinstance(first, dict):
+            decoded_activity = first.get("activity_name")
+            if isinstance(decoded_activity, str):
+                return decoded_activity
+        first_activity = getattr(first, "activity_name", None)
+        if isinstance(first_activity, str):
+            return first_activity
+    return None
+
+
+async def a_reconcile_stale_task_runner_schedules(
+    client: Client,
+) -> dict[str, list[str]]:
+    """Marker-pause running TaskRunner schedules whose activity is missing,
+    and automatically unpause previously marker-paused ones whose activity
+    is registered again. Operator-paused schedules are never modified.
+    """
+    from tfc.temporal.common.registry import _import_temporal_activity_modules
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+
+    _import_temporal_activity_modules()
+    registered_activities = set(_ACTIVITY_REGISTRY)
+
+    paused_ids: list[str] = []
+    unpaused_ids: list[str] = []
+
+    schedules_iter = await client.list_schedules()
+    async for entry in schedules_iter:
+        listed = getattr(entry, "schedule", None)
+        listed_action = getattr(listed, "action", None)
+        listed_workflow = getattr(listed_action, "workflow", None)
+        if (
+            isinstance(listed_workflow, str)
+            and listed_workflow != _TASK_RUNNER_WORKFLOW
+        ):
+            continue
+
+        handle = client.get_schedule_handle(entry.id)
+        try:
+            description = await handle.describe()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                continue
+            raise
+
+        schedule = getattr(description, "schedule", None)
+        if schedule is None:
+            continue
+        activity_name = await _task_runner_activity_name(client, schedule.action)
+        if activity_name is None:
+            continue
+
+        state = getattr(schedule, "state", None)
+        is_paused = bool(state and state.paused)
+        has_marker = _is_marker_paused(state)
+
+        if activity_name not in registered_activities:
+            if is_paused:
+                continue
+            await handle.pause(note=_stale_pause_note(activity_name))
+            paused_ids.append(entry.id)
+            logger.warning(
+                "stale_task_runner_schedule_paused",
+                schedule_id=entry.id,
+                activity_name=activity_name,
+            )
+        elif has_marker:
+            await handle.unpause(
+                note=f"Schedule for {activity_name} (activity registered)"
+            )
+            unpaused_ids.append(entry.id)
+            logger.info(
+                "stale_task_runner_schedule_unpaused",
+                schedule_id=entry.id,
+                activity_name=activity_name,
+            )
+
+    return {"paused": paused_ids, "unpaused": unpaused_ids}
+
+
+@async_to_sync
+async def reconcile_stale_task_runner_schedules(
+    client: Client,
+) -> dict[str, list[str]]:
+    """Sync wrapper for a_reconcile_stale_task_runner_schedules."""
+    return await a_reconcile_stale_task_runner_schedules(client)
+
+
 @async_to_sync
 async def register_schedules(
     client: Client,
@@ -828,7 +980,10 @@ __all__ = [
     "a_list_schedules",
     "a_create_or_update_schedule",
     "a_register_schedules",
+    "STALE_TASK_RUNNER_PAUSE_MARKER",
     "a_cleanup_orphaned_schedules",
+    "a_reconcile_stale_task_runner_schedules",
+    "reconcile_stale_task_runner_schedules",
     # Sync wrappers
     "schedule_exists",
     "create_schedule",

@@ -8,8 +8,10 @@
 // two steps are separate so the server can check a presented assertion before it reads a
 // body, and mint again after the body when a slow upload aged the first one (so
 // a 45 s key is never spent waiting for a slow upload).
+import crypto from "node:crypto";
 import { checkCustomerAssertion, looksLikeAssertion } from "./assertion.mjs";
 import { CHANNEL_TOKEN } from "./channel-token/manifest-credential.mjs";
+import { readSigningKey } from "./manifest-source.mjs";
 
 const BEARER = /^Bearer ([^\s]{1,8192})$/;
 
@@ -153,42 +155,172 @@ function exchangeHeaders(presented) {
  * (reason `exchange`), and an unreachable or failing issuer is 503 (Future AGI
  * is unavailable), never a sign-in prompt.
  */
+function sameBatchIdentity(a, b) {
+  return (
+    a.sub === b.sub &&
+    a.org_id === b.org_id &&
+    a.workspace_id === b.workspace_id &&
+    a.role === b.role &&
+    a.auth_method === b.auth_method &&
+    a.key_id === b.key_id
+  );
+}
+
+const MAX_EXCHANGE_BATCH = 8;
+export const GATEWAY_BATCH_SIGNATURE_HEADER =
+  "x-omega-gateway-batch-signature";
+const GATEWAY_BATCH_DOMAIN = "omega-gateway-api-key-batch/v1\n";
+const BATCH_UNSUPPORTED_RE =
+  /batch assertions require a browser session|batch.*not supported|count.*not (?:supported|allowed)|unexpected field.*count|unknown field.*count/i;
+
+function collectStrings(value, depth = 0) {
+  if (depth > 4 || value === null || value === undefined) return [];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value))
+    return value.flatMap((item) => collectStrings(item, depth + 1));
+  if (typeof value === "object")
+    return Object.values(value).flatMap((item) =>
+      collectStrings(item, depth + 1),
+    );
+  return [];
+}
+
+/**
+ * True only when a 400 issuer response specifically rejects API-key batching (`count`),
+ * preventing unrelated 400 errors from triggering a redundant fallback exchange.
+ */
+export function isBatchUnsupported400(body) {
+  if (!body || typeof body !== "object") return false;
+  const countErrors =
+    body.count ??
+    body.details?.count ??
+    body.errors?.count ??
+    (body.attr === "count" ? [body.detail, body.message] : null);
+  if (countErrors !== null && countErrors !== undefined) {
+    const texts = collectStrings(countErrors);
+    if (texts.some((text) => BATCH_UNSUPPORTED_RE.test(text))) return true;
+  }
+  const topTexts = [body.code, body.error, body.detail, body.message].filter(
+    (v) => typeof v === "string",
+  );
+  return topTexts.some(
+    (text) =>
+      text === "batch_not_supported" ||
+      text === "omega_batch_not_supported" ||
+      BATCH_UNSUPPORTED_RE.test(text),
+  );
+}
+
+/**
+ * Sign an internal omega-gateway API-key batch exchange request using the shared host-events
+ * secret (`OMEGA_HOST_EVENTS_SECRETS_FILE`). Returns null if signing is not configured or fails,
+ * so the caller fails closed to a single-token exchange.
+ */
+export function signGatewayBatchRequest(
+  config,
+  presented,
+  { audience = "omega-squad", count, now = Date.now() },
+) {
+  const secretsFile = config?.routeManifest?.secretsFile;
+  if (!secretsFile || !presented?.apiKey || !Number.isInteger(count) || count < 1) {
+    return null;
+  }
+  let signer;
+  try {
+    signer = readSigningKey(secretsFile, config.routeManifest?.keyId || "");
+  } catch {
+    return null;
+  }
+  const t = Math.floor(now / 1000);
+  const apiKeySha = crypto
+    .createHash("sha256")
+    .update(presented.apiKey, "utf8")
+    .digest("hex");
+  const message = `${GATEWAY_BATCH_DOMAIN}${t}.${audience}.${count}.${apiKeySha}`;
+  const v1 = crypto
+    .createHmac("sha256", signer.key)
+    .update(message, "ascii")
+    .digest("hex");
+  return `t=${t},kid=${signer.keyId},v1=${v1}`;
+}
+
 export async function mintFromCredential(
   presented,
   request,
   config,
   fetchImpl,
   traceHeaders = {},
+  options = {},
 ) {
   const expectedMethod = EXPECTED_AUTH_METHOD[presented.kind];
   if (expectedMethod === undefined)
     throw new Error(`Cannot exchange a ${presented.kind} credential.`);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs);
-  let response;
-  try {
-    response = await fetchImpl(config.exchangeUrl, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        "content-type": "application/json",
-        ...exchangeHeaders(presented),
-        ...selectionHeaders(request),
-        ...traceHeaders,
-      },
-      body: JSON.stringify({ audience: "omega-squad" }),
-      signal: controller.signal,
+  const requestedCount =
+    presented.kind === "api-key" &&
+    Number.isInteger(options?.count) &&
+    options.count > 1
+      ? Math.min(options.count, MAX_EXCHANGE_BATCH)
+      : 1;
+  let activeCount = requestedCount;
+  let batchSignature = null;
+  if (activeCount > 1) {
+    batchSignature = signGatewayBatchRequest(config, presented, {
+      audience: "omega-squad",
+      count: activeCount,
     });
+    // Fail closed to single-token exchange if gateway batch signing is not configured.
+    if (!batchSignature) {
+      activeCount = 1;
+    }
+  }
+  const postExchange = async (count, sig) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs);
+    try {
+      return await fetchImpl(config.exchangeUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          "content-type": "application/json",
+          ...exchangeHeaders(presented),
+          ...selectionHeaders(request),
+          ...traceHeaders,
+          ...(count > 1 && sig ? { [GATEWAY_BATCH_SIGNATURE_HEADER]: sig } : {}),
+        },
+        body: JSON.stringify(
+          count > 1
+            ? { audience: "omega-squad", count }
+            : { audience: "omega-squad" },
+        ),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let response;
+  let body;
+  try {
+    response = await postExchange(activeCount, batchSignature);
+    body = await response.json().catch(() => ({}));
+    // Graceful rolling-deploy compatibility: only when an older issuer specifically rejects
+    // API-key batching with 400, retry once with a standard single-token exchange.
+    if (
+      activeCount > 1 &&
+      response.status === 400 &&
+      isBatchUnsupported400(body)
+    ) {
+      activeCount = 1;
+      response = await postExchange(1, null);
+      body = await response.json().catch(() => ({}));
+    }
   } catch {
     return {
       status: 503,
       error: "omega_issuer_unavailable",
       reason: "issuer_unreachable",
     };
-  } finally {
-    clearTimeout(timer);
   }
-  const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 403 && body?.code === "omega_viewer_not_admitted") {
       return {
@@ -248,19 +380,68 @@ export async function mintFromCredential(
       reason: "issuer_malformed",
     };
   }
-  const checked = checkCustomerAssertion(accessToken, checkOptions(config));
-  if (!checked.ok)
+  const rawList =
+    activeCount > 1 && body?.accessTokens !== undefined
+      ? body.accessTokens
+      : [accessToken];
+  if (
+    !Array.isArray(rawList) ||
+    rawList.length === 0 ||
+    rawList.some((item) => typeof item !== "string" || item.length === 0)
+  ) {
     return {
-      status: 401,
-      error: "omega_session_unavailable",
-      reason: `minted_${checked.reason}`,
-    };
-  if (checked.claims.auth_method !== expectedMethod) {
-    return {
-      status: 401,
-      error: "omega_session_unavailable",
-      reason: "minted_auth_method_mismatch",
+      status: 503,
+      error: "omega_issuer_unavailable",
+      reason: "issuer_malformed",
     };
   }
-  return { token: accessToken, claims: checked.claims };
+  const opts = checkOptions(config);
+  const verified = [];
+  const seenJtis = new Set();
+  const seenNonces = new Set();
+  for (const candidate of rawList.slice(0, activeCount)) {
+    const checked = checkCustomerAssertion(candidate, opts);
+    if (!checked.ok) {
+      return {
+        status: 401,
+        error: "omega_session_unavailable",
+        reason: `minted_${checked.reason}`,
+      };
+    }
+    if (checked.claims.auth_method !== expectedMethod) {
+      return {
+        status: 401,
+        error: "omega_session_unavailable",
+        reason: "minted_auth_method_mismatch",
+      };
+    }
+    if (
+      verified.length > 0 &&
+      !sameBatchIdentity(verified[0].claims, checked.claims)
+    ) {
+      return {
+        status: 401,
+        error: "omega_session_unavailable",
+        reason: "minted_batch_identity_mismatch",
+      };
+    }
+    if (seenJtis.has(checked.claims.jti) || seenNonces.has(checked.claims.nonce)) {
+      continue;
+    }
+    seenJtis.add(checked.claims.jti);
+    seenNonces.add(checked.claims.nonce);
+    verified.push({ token: candidate, claims: checked.claims });
+  }
+  if (verified.length === 0) {
+    return {
+      status: 503,
+      error: "omega_issuer_unavailable",
+      reason: "issuer_malformed",
+    };
+  }
+  return {
+    token: verified[0].token,
+    claims: verified[0].claims,
+    tokens: verified,
+  };
 }

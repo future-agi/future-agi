@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from clickhouse_driver.errors import ServerException
 from django.test import override_settings
 
 from tracer.services.clickhouse.application_read_policy import (
@@ -16,7 +17,10 @@ from tracer.services.clickhouse.attribute_reads import (
     V2AttributeQueryExecutor,
 )
 from tracer.services.clickhouse.client import ClickHouseClient
-from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.read_budget import (
+    ReadDeadlineExceeded,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2.property_catalog.connection import (
     PropertyCatalogConnectionConfig,
     PropertyCatalogReadExecutor,
@@ -270,6 +274,62 @@ def test_raw_benchmark_optout_and_injected_executor_keep_bounded_policy(monkeypa
         assert applied["max_execution_time"] == 0.123
         assert applied["max_memory_usage"] == MAINTENANCE_MEMORY
         assert applied["max_result_rows"] == 2
+    assert not is_application_read()
+
+
+def test_raw_speculative_probe_cap_reaches_native_settings_only_when_asked(
+    monkeypatch,
+):
+    owner, native, _ = _native_client(monkeypatch)
+    selector = AttributeReadSelector(
+        V2AttributeQueryExecutor(owner, application_read=True)
+    )
+
+    def sent_cap():
+        applied = native.execute.call_args.kwargs["settings"]
+        assert applied["timeout_overflow_mode"] == "throw"
+        assert all(
+            applied[key] == 0
+            for key in UNLIMITED_STATEMENT_SETTINGS
+            if key != "max_execution_time"
+        )
+        return applied["max_execution_time"]
+
+    # The real client derives its settings again; the probe's cap survives.
+    selector._execute(
+        SQL, PARAMS, max_result_rows=25, query_timeout_ms=250, speculative=True
+    )
+    assert sent_cap() == pytest.approx(0.25)
+    assert not is_application_read()
+    # Neither an explicit timeout alone nor the flag alone is a server cap.
+    selector._execute(SQL, PARAMS, max_result_rows=25, query_timeout_ms=250)
+    assert sent_cap() == 0
+    selector._execute(SQL, PARAMS, max_result_rows=25, speculative=True)
+    assert sent_cap() == 0
+    # The cap is scoped to its statement; an ordinary read after it has none.
+    V2AttributeQueryExecutor(owner, application_read=True).execute(
+        SQL, PARAMS, timeout_ms=250, settings={}, execution_cap_ms=250
+    )
+    assert sent_cap() == pytest.approx(0.25)
+    V2AttributeQueryExecutor(owner, application_read=True).execute(
+        SQL, PARAMS, timeout_ms=250, settings={}
+    )
+    assert sent_cap() == 0
+
+    # A bounded executor already sends its timeout and ignores the cap.
+    AttributeReadSelector(V2AttributeQueryExecutor(owner))._execute(
+        SQL, PARAMS, max_result_rows=25, query_timeout_ms=250, speculative=True
+    )
+    bounded = native.execute.call_args.kwargs["settings"]["max_execution_time"]
+    assert 0 < bounded <= 0.25
+
+    # ClickHouse stopping the probe stays a read-budget error for its recut.
+    native.execute.side_effect = ServerException("test-only probe timeout", 159)
+    with pytest.raises(ServerException) as raised:
+        selector._execute(
+            SQL, PARAMS, max_result_rows=25, query_timeout_ms=250, speculative=True
+        )
+    assert is_read_budget_error(raised.value)
     assert not is_application_read()
 
 

@@ -100,7 +100,7 @@ export default function ViewDetailsModal({
           </Typography>
           <Box>
             {evalDetail?.status === "error" ? (
-              <Box sx={{ color: theme.palette.error.main, fontSize: "12px" }}>
+              <Box sx={{ color: theme.palette.error.main, fontSize: "11px" }}>
                 Error
               </Box>
             ) : (
@@ -110,7 +110,10 @@ export default function ViewDetailsModal({
                   <ShowComponent condition={!Array.isArray(finalArray)}>
                     <Chip
                       variant="soft"
-                      label={getLabel(evalDetail?.cellValue)}
+                      label={getLabel(
+                        evalDetail?.cellValue,
+                        evalDetail?.valueInfos?.output,
+                      )}
                       size="small"
                       sx={{
                         ...getStatusColor(evalDetail?.cellValue, theme),

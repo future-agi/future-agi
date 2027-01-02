@@ -24,6 +24,10 @@ import {
   REDACTED_LOCAL_SERVER,
   SHARE_TOKEN_RULE,
 } from "src/sections/omega/embed/telemetry/guard";
+import {
+  POSTHOG_AUTH_FAST_CHECK,
+  POSTHOG_AUTH_URL_RULES,
+} from "src/sections/omega/embed/telemetry/auth-url-rules";
 import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
 import {
   analyticsUrl,
@@ -40,6 +44,10 @@ import {
   currentOrganizationGroup,
   markOrganizationFlagsPending,
 } from "./organizationFlags";
+import { Events } from "src/utils/Mixpanel/EventNames";
+import { apiErrorEventProperties } from "src/utils/apiErrorProperties";
+import { currentApiErrorPageTemplate } from "src/utils/apiErrorTemplates";
+import { AUTH_OUTCOME_PROPERTIES } from "src/utils/authOutcomeEvents";
 
 // Read at call time: some test suites mock the config module without this value.
 const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
@@ -85,9 +93,9 @@ const literalText = (text) => [...text].map(literalCharacter).join("");
 // there ends at the backslash.
 const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
 
-// The user id segment is kept; every other parameter segment of these pages
-// holds the one-time code.
-const KEPT_PATH_PARAMS = new Set([":uuid"]);
+// Every parameter segment of these pages (encoded user id and one-time code)
+// is replaced so multi-segment verification and invitation paths are
+// normalized consistently with analytics-url.js.
 const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
 // A shared link's code reads [shared-link]; the other pages' codes read
 // [one-time-code].
@@ -95,12 +103,10 @@ const codePlaceholder = (pattern) =>
   pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
 
 // One expression per page. Each separator and segment is captured, so the
-// replacement writes the link back with only its code segments replaced.
+// replacement writes the link back with every parameter segment replaced.
 const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   const segments = pattern.split("/").filter(Boolean);
-  const isCode = segments.map(
-    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
-  );
+  const isCode = segments.map((segment) => segment.startsWith(":"));
   const source = segments
     .map((segment) => {
       const value = segment.startsWith(":")
@@ -375,8 +381,8 @@ const CIRCULAR_PLACEHOLDER = "[circular]";
 // the address of a server on this computer (a local Studio or Console). The
 // Studio connect link's connect= and t= values are already one-time secret
 // parameters (analytics-url.js).
-const redactOmegaLinks = (text) =>
-  text
+const redactOmegaLinks = (text) => {
+  const base = text
     .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
     .replace(LOCAL_SERVER_ORIGIN, (origin) =>
       typeof window !== "undefined" &&
@@ -384,6 +390,12 @@ const redactOmegaLinks = (text) =>
         ? origin
         : REDACTED_LOCAL_SERVER,
     );
+  if (!POSTHOG_AUTH_FAST_CHECK.test(base)) return base;
+  return POSTHOG_AUTH_URL_RULES.reduce(
+    (current, { regex, replacement }) => current.replace(regex, replacement),
+    base,
+  );
+};
 
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
@@ -485,11 +497,316 @@ const isFramePageAutocapture = (event) =>
   POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
   isEmbedFramePath(eventPathname(event));
 
+// Pages whose browser tab title includes a record name or identifier.
+// PostHog receives a fixed page name while the browser tab title stays as-is.
+const DYNAMIC_TITLE_ROUTES = [
+  { pattern: /^\/dashboard\/users\/[^/]+(?:\/|$)/, title: "User Details" },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/trace\/[^/]+(?:\/|$)/,
+    title: "Trace",
+  },
+  {
+    pattern: /^\/dashboard\/observe\/[^/]+\/voice\/[^/]+(?:\/|$)/,
+    title: "Voice call",
+  },
+  {
+    pattern: /^\/dashboard\/develop\/[^/]+(?:\/|$)/,
+    title: "Dataset",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/datasets\/[^/]+(?:\/|$)/,
+    title: "Dataset Detail",
+  },
+  {
+    pattern: /^\/dashboard\/models\/[^/]+\/optimize\/[^/]+(?:\/|$)/,
+    title: "Optimize Detail",
+  },
+  {
+    pattern: /^\/dashboard\/agents\/connected\/[^/]+(?:\/|$)/,
+    title: "Agents",
+  },
+  { pattern: /^\/dashboard\/falcon-ai\/[^/]+(?:\/|$)/, title: "Falcon AI" },
+  { pattern: /^\/shared(?:\/|$)/, title: "Shared View" },
+];
+
+const DYNAMIC_TITLE_PATTERNS = [
+  { pattern: /^.+ - User Details$/, title: "User Details" },
+  { pattern: /^Trace — .+$/, title: "Trace" },
+  { pattern: /^Voice call — .+$/, title: "Voice call" },
+  {
+    pattern: /^(?:Row \d+|New row) · .+ · Future AGI$/,
+    title: "Dataset Row",
+  },
+  {
+    pattern: /^.+ · (?:Data|Experiments|Summary|Optimization) · Future AGI$/,
+    title: "Dataset",
+  },
+  { pattern: /^Compare · .+ · Future AGI$/, title: "Dataset" },
+  { pattern: /^.+ \| Chat$/, title: "Chat" },
+  {
+    pattern:
+      /^Shared (?:dataset|Trace|Dashboard|Project|Issue|Session|Chat|Voice Call) — .*$/,
+    title: "Shared View",
+  },
+  { pattern: /^.+ · Deployments$/, title: "Deployments" },
+  { pattern: /^.+ · Sandboxes$/, title: "Sandboxes" },
+  { pattern: /^Agent · .+$/, title: "Agent" },
+  { pattern: /^.+ · Models$/, title: "Model" },
+  { pattern: /^.+ \| Webhooks$/, title: "Webhooks" },
+  { pattern: /^.+ · Agents$/, title: "Agents" },
+];
+
+const MAX_SANITIZED_TITLE_CACHE = 100;
+// Remember raw record titles that were sanitized so multi-hop SPA redirects
+// (A -> B -> <Navigate replace> -> C) still strip A's stale document.title
+// even after $prev_pageview_pathname advances to B.
+const sanitizedTitleCache = new Map();
+
+const rememberSanitizedTitle = (rawTitle, fixedTitle) => {
+  if (!rawTitle || rawTitle === fixedTitle) return;
+  if (sanitizedTitleCache.has(rawTitle)) {
+    sanitizedTitleCache.delete(rawTitle);
+  } else if (sanitizedTitleCache.size >= MAX_SANITIZED_TITLE_CACHE) {
+    const oldestKey = sanitizedTitleCache.keys().next().value;
+    sanitizedTitleCache.delete(oldestKey);
+  }
+  sanitizedTitleCache.set(rawTitle, fixedTitle);
+};
+
+export const sanitizePageTitle = (title, pathname = "", prevPathname = "") => {
+  if (typeof title !== "string" || !title) return title;
+  const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
+    pattern.test(title),
+  );
+  if (titleMatch) {
+    rememberSanitizedTitle(title, titleMatch.title);
+    return titleMatch.title;
+  }
+  for (const candidate of [pathname, prevPathname]) {
+    if (typeof candidate === "string" && candidate) {
+      const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
+        pattern.test(candidate),
+      );
+      if (routeMatch) {
+        rememberSanitizedTitle(title, routeMatch.title);
+        return routeMatch.title;
+      }
+    }
+  }
+  const cached = sanitizedTitleCache.get(title);
+  return cached ?? title;
+};
+
+export const withoutRecordTitles = (event) => {
+  if (!event || typeof event !== "object") return event;
+  const props = event.properties;
+  if (!props || typeof props !== "object") return event;
+  const hasTitle = typeof props.title === "string";
+  const hasDollarTitle = typeof props.$title === "string";
+  if (!hasTitle && !hasDollarTitle) return event;
+  const pathname = eventPathname(event);
+  const prevPathname =
+    typeof props.$prev_pageview_pathname === "string"
+      ? props.$prev_pageview_pathname
+      : "";
+  const nextTitle = hasTitle
+    ? sanitizePageTitle(props.title, pathname, prevPathname)
+    : props.title;
+  const nextDollarTitle = hasDollarTitle
+    ? sanitizePageTitle(props.$title, pathname, prevPathname)
+    : props.$title;
+  if (nextTitle === props.title && nextDollarTitle === props.$title) {
+    return event;
+  }
+  return {
+    ...event,
+    properties: {
+      ...props,
+      ...(hasTitle ? { title: nextTitle } : {}),
+      ...(hasDollarTitle ? { $title: nextDollarTitle } : {}),
+    },
+  };
+};
+
+const API_ERROR_SDK_PROPERTIES = [
+  // Actor and group attribution.
+  "distinct_id",
+  "$groups",
+  // Correlate the event with its device, session and browser tab.
+  "$device_id",
+  "$session_id",
+  "$window_id",
+  // Identify the emitting SDK/build, the insertion and its capture time.
+  "$lib",
+  "$lib_version",
+  "$insert_id",
+  "$time",
+];
+
+export const filterApiErrorPayload = (event) => {
+  if (event?.event !== Events.apiError) return event;
+  const source = event.properties ?? {};
+  const properties = apiErrorEventProperties(source);
+  // Copy PostHog project routing token via property access rather than a quoted
+  // key literal so posthog.js keeps no quoted one-time URL parameter names.
+  if (source.token !== undefined) properties.token = source.token;
+  for (const key of API_ERROR_SDK_PROPERTIES) {
+    if (Object.hasOwn(source, key)) properties[key] = source[key];
+  }
+  const processPersonProfile = source.$process_person_profile;
+  if (typeof processPersonProfile === "boolean") {
+    properties.$process_person_profile = processPersonProfile;
+  }
+  // Keep person updates off api_error. The SDK marks initial properties as sent
+  // before this hook, so dropping $set_once on the first event can lose attribution.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties,
+  };
+};
+
+// This id belongs to this page load, not to PostHog persistence. In
+// particular, identify() must never see it as the browser's anonymous id.
+// That removes identifier linkage only: events sent on the persistent id at
+// the same moment (the legacy sign-in click and sign-up events) can still be
+// lined up by timestamp until those events are retired.
+let authOutcomePageId;
+function authOutcomeProperties(schema, source) {
+  const fields = schema(source);
+  if (!fields) return null;
+  authOutcomePageId ??=
+    globalThis.crypto?.randomUUID?.() ??
+    `${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  return {
+    ...fields,
+    page: currentApiErrorPageTemplate(globalThis.location?.pathname),
+    distinct_id: `preauth-${authOutcomePageId}`,
+    $process_person_profile: false,
+  };
+}
+
+function filterAnalyticsPayload(event) {
+  const schema = AUTH_OUTCOME_PROPERTIES.get(event?.event);
+  if (!schema) return filterApiErrorPayload(event);
+  const fields = authOutcomeProperties(schema, event.properties);
+  if (!fields) return null;
+  // Rebuild both levels after SDK enrichment. Only project routing and the
+  // per-event envelope survive; person updates also occur outside properties.
+  return {
+    event: event.event,
+    uuid: event.uuid,
+    timestamp: event.timestamp,
+    properties: { ...fields, token: POSTHOG_KEY },
+  };
+}
+
+// The Skills library keeps text typed into its search box out of its page
+// URL, but an old link can still open the page with ?search=. PostHog sends
+// the page URL with every event, so `search` is removed from URL properties
+// that point at the library page. Opened while signed out, such a link first
+// reaches the sign-in page with the library URL in its returnTo parameter, so
+// on any page a parameter whose value is a library URL with `search` is
+// removed too. Every other page, parameter, property and event is sent
+// unchanged.
+const LIBRARY_PAGE = /^\/dashboard\/skills\/?$/;
+const LIBRARY_SEARCH_KEY = "search";
+const LIBRARY_URL_PROPERTIES = [
+  "$current_url",
+  "$pathname",
+  "$referrer",
+  "$initial_current_url",
+  "$initial_pathname",
+  "$initial_referrer",
+  "$session_entry_url",
+  "$session_entry_pathname",
+  "$session_entry_referrer",
+  "$prev_pageview_url",
+  "$prev_pageview_pathname",
+];
+
+// Whether a URL or path is the library page with `search` in its query.
+const isLibrarySearchUrl = (value) => {
+  if (!value.includes("?")) return false;
+  try {
+    const parsed = new URL(value, URL_BASE);
+    return (
+      LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname)) &&
+      [...parsed.searchParams.keys()].some(
+        (key) => key.toLowerCase() === LIBRARY_SEARCH_KEY,
+      )
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const scrubLibrarySearchUrl = (value) => {
+  if (typeof value !== "string" || !value.includes("?")) return value;
+  let parsed;
+  let library;
+  try {
+    parsed = new URL(value, URL_BASE);
+    library = LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname));
+  } catch {
+    return value;
+  }
+  // `search` goes on the library page; on any page, so does a parameter such
+  // as returnTo whose value is a library URL with `search`.
+  const drop = ([key, inner]) =>
+    (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+    isLibrarySearchUrl(inner);
+  const keys = [...parsed.searchParams].filter(drop).map(([key]) => key);
+  if (!keys.length) return value;
+  keys.forEach((key) => parsed.searchParams.delete(key));
+  // An empty query leaves no "?" behind.
+  parsed.search = parsed.searchParams.toString();
+  return /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith("//")
+    ? parsed.href
+    : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+};
+
+const scrubLibraryUrlProperties = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  let result = properties;
+  LIBRARY_URL_PROPERTIES.forEach((key) => {
+    if (!(key in properties)) return;
+    const value = scrubLibrarySearchUrl(properties[key]);
+    if (value !== properties[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
+// Drops the Skills library's search text from URL properties: returns the same
+// event when nothing changed.
+export const scrubLibrarySearch = (event) => {
+  if (!event || typeof event !== "object") return event;
+  let result = event;
+  ["properties", "$set", "$set_once"].forEach((key) => {
+    const value = scrubLibraryUrlProperties(event[key]);
+    if (value !== event[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
   if (isFramePageAutocapture(event)) return null;
-  return withoutDocumentAddresses(withoutSharedTokens(event));
+  const filtered = filterAnalyticsPayload(event);
+  if (!filtered) return null;
+  if (
+    filtered.event === Events.apiError ||
+    AUTH_OUTCOME_PROPERTIES.has(filtered.event)
+  ) {
+    return filtered;
+  }
+  return scrubLibrarySearch(
+    withoutRecordTitles(
+      withoutDocumentAddresses(withoutSharedTokens(filtered)),
+    ),
+  );
 };
 
 const isReplayBlockedLocation = (href, pathname) => {
@@ -522,8 +839,8 @@ export const syncPostHogReplay = (pathname) => {
 
   // Start and stop need not line up with the recorder script loading or with
   // pushState, so the masking in session_recording below is what keeps
-  // authentication pages out of replay. A URL blocklist only takes effect
-  // when it is set in the PostHog project's replay settings.
+  // replay-blocked pages and credential fields out of replay. A URL blocklist
+  // only takes effect when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -559,23 +876,32 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
+        // Never record network requests, headers, or bodies in session replay.
+        recordHeaders: false,
+        recordBody: false,
+        maskNetworkRequestFn: () => null,
         // maskReplayInput decides per input value as it is recorded: passwords
-        // everywhere and all values on pages replay must not show
-        // (authentication and shared pages) are masked; other values are
-        // recorded as before.
+        // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
+        // all values on replay-blocked pages (authentication, shared, and other
+        // mandatory blocked routes) are masked; other values are recorded as
+        // before.
         maskInputOptions: REPLAY_MASK_INPUT_TYPES,
         maskInputFn: maskReplayInput,
-        // Text inside authentication page roots, and inside toasts raised on
-        // pages replay must not show, is masked. This is the SDK default
-        // class, so a project-level text mask selector still applies.
+        // Text inside replay-masked roots (authentication pages, credential
+        // inputs, and toasts raised on pages replay must not show) is masked.
+        // This is the SDK default class, so a project-level text mask selector
+        // still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
         blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
-      // Capture performance / web vitals
-      capture_performance: true,
+      // Capture web vitals without recording network requests in session replay
+      capture_performance: {
+        network_timing: false,
+        web_vitals: true,
+      },
       capture_pageleave: true,
       // SPA: capture pageview on history change (pushState/replaceState)
       capture_pageview: "history_change",
@@ -702,11 +1028,27 @@ export const resetPostHogUser = () => {
  * Track custom event (for the few events you do want to track explicitly)
  */
 export const trackPostHogEvent = (eventName, properties = {}) => {
-  if (!initialized) return;
+  if (!initialized || !POSTHOG_KEY) return false;
   try {
-    posthog.capture(eventName, properties);
+    // The SDK consumes person and identity properties before before_send.
+    const schema = AUTH_OUTCOME_PROPERTIES.get(eventName);
+    if (schema) {
+      const fields = authOutcomeProperties(schema, properties);
+      if (!fields) return false;
+      // The SDK batches by endpoint, not distinct_id. Keep this request separate.
+      posthog.capture(eventName, fields, { send_instantly: true });
+      return true;
+    }
+    posthog.capture(
+      eventName,
+      eventName === Events.apiError
+        ? apiErrorEventProperties(properties)
+        : properties,
+    );
+    return true;
   } catch (error) {
     logger.error("PostHog track error:", error);
+    return false;
   }
 };
 

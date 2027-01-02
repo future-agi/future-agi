@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import ErrorMessage from "./ErrorMessage";
 import { LoadingButton } from "@mui/lab";
+import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import { enqueueSnackbar } from "notistack";
@@ -12,12 +13,14 @@ import GridIcon from "src/components/gridIcon/GridIcon";
 import {
   DndContext,
   closestCenter,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
 import {
   SortableContext,
+  sortableKeyboardCoordinates,
   useSortable,
   rectSortingStrategy,
   arrayMove,
@@ -30,6 +33,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   const {
     attributes,
     listeners,
+    setActivatorNodeRef,
     setNodeRef,
     transform,
     transition,
@@ -46,34 +50,40 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
   return (
     <Box
       ref={setNodeRef}
+      className="sortable-image-item"
       style={style}
-      {...attributes}
-      {...listeners}
       sx={{
         position: "relative",
         aspectRatio: "1",
-        cursor: isDragging ? "grabbing" : "grab",
-        touchAction: "none",
         userSelect: "none",
         "&:hover .delete-btn": {
           opacity: 1,
         },
-        "&:hover .drag-handle": {
+        "&:hover .drag-handle, &:focus-within .drag-handle": {
           opacity: 1,
         },
       }}
     >
       <Box
+        ref={setActivatorNodeRef}
         className="drag-handle"
+        {...attributes}
+        {...listeners}
+        aria-label={`Reorder image ${index + 1}`}
+        style={{ touchAction: "none" }}
         sx={{
           position: "absolute",
           top: 4,
           left: 4,
-          opacity: 0,
-          backgroundColor: "rgba(0,0,0,0.6)",
-          borderRadius: "4px",
-          padding: "2px",
-          pointerEvents: "none",
+          opacity: { xs: 1, sm: isDragging ? 1 : 0 },
+          "@media (hover: none)": { opacity: 1 },
+          bgcolor: "background.paper",
+          color: "text.primary",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 0.5,
+          p: 0.25,
+          cursor: isDragging ? "grabbing" : "grab",
           transition: "opacity 0.2s",
           zIndex: 2,
           display: "flex",
@@ -81,10 +91,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
           justifyContent: "center",
         }}
       >
-        <SvgColor
-          src="/assets/icons/components/ic_drag.svg"
-          sx={{ width: 16, height: 16, color: "common.white" }}
-        />
+        <Iconify icon="solar:hamburger-menu-linear" width={14} />
       </Box>
       <GridIcon
         src={url}
@@ -123,7 +130,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
       >
         <SvgColor
           src="/assets/icons/components/ic_delete.svg"
-          sx={{ width: 16, height: 16, color: "common.white" }}
+          sx={{ width: 14, height: 14, color: "common.white" }}
         />
       </IconButton>
     </Box>
@@ -156,6 +163,9 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
       activationConstraint: {
         distance: 5,
       },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
 
@@ -249,27 +259,30 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
     }
 
     let processed = 0;
-    const newUrls = [];
+    const newUrls = new Array(validFiles.length);
 
-    validFiles.forEach((file) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        newUrls.push(reader.result);
-        processed++;
-        if (processed === validFiles.length) {
-          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
-          setIsLoading(false);
+    const finishFile = () => {
+      processed += 1;
+      if (processed === validFiles.length) {
+        const orderedUrls = newUrls.filter(Boolean);
+        if (orderedUrls.length > 0) {
+          setImages((prev) => [...prev, ...orderedUrls.map(createImageItem)]);
         }
+        setIsLoading(false);
+      }
+    };
+
+    validFiles.forEach((file, index) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        newUrls[index] = reader.result;
+        finishFile();
       };
       reader.onerror = () => {
         enqueueSnackbar(`Failed to read file: ${file.name}`, {
           variant: "error",
         });
-        processed++;
-        if (processed === validFiles.length) {
-          setImages((prev) => [...prev, ...newUrls.map(createImageItem)]);
-          setIsLoading(false);
-        }
+        finishFile();
       };
       reader.readAsDataURL(file);
     });
@@ -402,6 +415,13 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                   <Typography variant="body2" color="text.secondary">
                     Click or drag images here to upload
                   </Typography>
+                  <Typography
+                    variant="caption"
+                    color="text.disabled"
+                    sx={{ display: "block", mt: 0.5 }}
+                  >
+                    Supported formats: JPEG, PNG, WebP, BMP, TIFF
+                  </Typography>
                 </Box>
               </Box>
             </Box>
@@ -461,7 +481,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                 size="small"
                 startIcon={
                   <SvgColor
-                    width={24}
+                    width={22}
                     src="/assets/icons/components/ic_replace.svg"
                     sx={{ color: "text.primary" }}
                   />
@@ -486,7 +506,7 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
                   size="small"
                   startIcon={
                     <SvgColor
-                      width={24}
+                      width={22}
                       src="/assets/icons/components/ic_delete.svg"
                       sx={{ color: "text.primary" }}
                     />
@@ -520,8 +540,8 @@ const EditImages = ({ params, onClose, onCellValueChanged }) => {
             <SvgColor
               src="/assets/icons/components/ic_save.svg"
               sx={{
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 mr: 1,
                 color: "divider",
               }}

@@ -32,6 +32,10 @@ export const VIEWER_READ_ONLY_CODE = "viewer_read_only";
 // A plan limit (for example the dataset row limit) is a 403 whose message tells
 // the user to upgrade; retrying later will not help.
 const PLAN_LIMIT_CODE = "plan_limit";
+// Assistant sync could not reach the voice provider (502/504). The backend
+// writes these messages itself (futureagi/simulate/views/agent_definition.py
+// PROVIDER_FETCH_ERROR_CODE); provider text never reaches them.
+const ASSISTANT_SYNC_PROVIDER_FAILED_CODE = "assistant_sync_provider_failed";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -47,6 +51,27 @@ export function getRefusalMessage(error) {
   return refusal ? refusalMessage(refusal) : null;
 }
 
+// A paid feature this organization can't turn on (402 with `upgrade_required`):
+// the server's sentence, plus what unlocks it when that sentence doesn't say.
+// Null for anything else, so callers keep their existing copy.
+export function getUpgradeRequiredMessage(error) {
+  const data = error?.response?.data || error;
+  const status = error?.response?.status ?? error?.statusCode;
+  if (status !== RESPONSE_CODES.PAYMENT_REQUIRED || !data?.upgrade_required)
+    return null;
+  const message = pickMessage(data.message, data.error?.message, data.error);
+  if (!isShowableShape(message) || !hasNoInternalDetail(message)) return null;
+  if (data.code === "PLAN_FEATURE_MISSING") {
+    return data.upgrade_cta?.text
+      ? `${message} ${data.upgrade_cta.text} to use it.`
+      : `${message} Talk to us about a plan that includes it.`;
+  }
+  if (data.code === "EE_CODE_UNAVAILABLE") {
+    return `${message} It needs the Enterprise Edition and an Enterprise license.`;
+  }
+  return message;
+}
+
 const hasTerminalPunctuation = (message) => /[.!?]$/.test(message);
 
 const pickMessage = (...messages) =>
@@ -56,13 +81,15 @@ const pickMessage = (...messages) =>
 
 const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 // Typed API error codes whose message the backend writes for users
-// (futureagi/tfc/utils/error_codes.py), shown whatever their status.
+// (futureagi/tfc/utils/error_codes.py, or a named view constant), shown
+// whatever their status.
 // `permission_denied` is DRF's PermissionDenied code: its message says what
 // the user may not do (a dataset access denial also names who can grant it).
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   VIEWER_READ_ONLY_CODE,
   PLAN_LIMIT_CODE,
+  ASSISTANT_SYNC_PROVIDER_FAILED_CODE,
 ]);
 // The internal-error and query-text markers live in safeMessage.js, shared
 // with the refusal reader (refusal.js).
@@ -89,10 +116,7 @@ const FIXED_USER_REFUSALS = new Set([
 export function getSafeActionErrorMessage(
   error,
   fallback,
-  {
-    maxLength = SAFE_MESSAGE_MAX_LENGTH,
-    allowPermissionDenied = false,
-  } = {},
+  { maxLength = SAFE_MESSAGE_MAX_LENGTH, allowPermissionDenied = false } = {},
 ) {
   const gatewayRemedy = getGatewayAuthenticationErrorMessage(error);
   if (gatewayRemedy) return gatewayRemedy;
@@ -200,9 +224,9 @@ const WORKSPACE_CHANGED_LOAD_LINE =
 
 // A failed read whose error panel is the only content (often with Retry):
 // for a handled refusal it says calmly what happened instead of going blank.
-export function getInlineLoadErrorMessage(error, fallback) {
+export function getInlineLoadErrorMessage(error, fallback, options) {
   if (isWorkspaceRecoveryHandled(error)) return WORKSPACE_CHANGED_LOAD_LINE;
-  return getSafeActionErrorMessage(error, fallback);
+  return getSafeActionErrorMessage(error, fallback, options);
 }
 
 // CBSEC S2/S3/S4: fixed copy approved for the run-test execution action only.
@@ -264,17 +288,41 @@ const SIGNUP_FIELD_TO_FORM_FIELD = {
 
 export function getSignupFieldErrors(error) {
   const result = error?.result;
-  if (!result || typeof result !== "object") return null;
-  if (result.error_code !== "SIGNUP_VALIDATION_FAILED") return null;
-
-  const fieldErrors = result.field_errors;
-  if (!fieldErrors || typeof fieldErrors !== "object") return null;
+  let fieldErrors = null;
+  if (
+    result &&
+    typeof result === "object" &&
+    result.error_code === "SIGNUP_VALIDATION_FAILED" &&
+    result.field_errors &&
+    typeof result.field_errors === "object"
+  ) {
+    fieldErrors = result.field_errors;
+  } else if (
+    error?.statusCode === RESPONSE_CODES.BAD_REQUEST &&
+    error?.details &&
+    typeof error.details === "object" &&
+    !Array.isArray(error.details)
+  ) {
+    // Request-serializer validation errors arrive in the standard error
+    // envelope's `details` map (`build_error_envelope`).
+    const detailKeys = Object.keys(error.details);
+    if (
+      detailKeys.some(
+        (key) =>
+          key in SIGNUP_FIELD_TO_FORM_FIELD || key === "non_field_errors",
+      )
+    ) {
+      fieldErrors = error.details;
+    }
+  }
+  if (!fieldErrors) return null;
 
   const fields = [];
   const messages = [];
 
   Object.entries(fieldErrors).forEach(([key, value]) => {
-    const message = [].concat(value).join(" ");
+    const message = [].concat(value).join(" ").trim();
+    if (!message) return;
     const name = SIGNUP_FIELD_TO_FORM_FIELD[key];
     if (name) {
       fields.push({ name, message });
@@ -286,6 +334,7 @@ export function getSignupFieldErrors(error) {
     }
   });
 
+  if (!fields.length && !messages.length) return null;
   return { fields, message: messages.join(" ") };
 }
 

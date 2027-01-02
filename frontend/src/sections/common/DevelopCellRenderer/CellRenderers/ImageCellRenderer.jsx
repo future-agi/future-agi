@@ -65,7 +65,11 @@ const ImageCellRenderer = ({
       const base64String = reader.result;
       const img = new window.Image();
       img.src = base64String;
-      onCellValueChanged({ ...params, newValue: base64String });
+      onCellValueChanged({
+        ...params,
+        oldValue: params.value,
+        newValue: base64String,
+      });
     };
     reader.readAsDataURL(file);
   };
@@ -101,7 +105,7 @@ const ImageCellRenderer = ({
 
   const handleDelete = () => {
     try {
-      onCellValueChanged({ ...params, newValue: null });
+      onCellValueChanged({ ...params, oldValue: params.value, newValue: null });
       setShowDeleteDialog(false);
     } catch (err) {
       logger.error("An error occurred while deleting the image:", err);
@@ -226,8 +230,8 @@ const ImageCellRenderer = ({
                     }}
                   >
                     <Iconify
-                      icon="mdi:upload-outline"
-                      width={16}
+                      icon="solar:upload-linear"
+                      width={14}
                       sx={{ flexShrink: 0 }}
                     />
                   </Box>
@@ -261,8 +265,8 @@ const ImageCellRenderer = ({
                 <SvgColor
                   src={`/assets/icons/ic_edit.svg`}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    width: 14,
+                    height: 14,
                     color: theme.palette.text.primary,
                     PointerEvents: "none",
                   }}
@@ -282,8 +286,8 @@ const ImageCellRenderer = ({
                   <SvgColor
                     src={"/assets/icons/components/ic_delete.svg"}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: theme.palette.text.primary,
                       PointerEvents: "none",
                     }}

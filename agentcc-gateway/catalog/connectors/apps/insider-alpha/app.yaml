@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: insider-alpha
+version: 1.0.0
+name: InsiderAlpha — SEC Insider Trading
+description: SEC Form 4 insider trades, daily trading plans, 8-K catalysts and market data for AI assistants.
+vendor:
+  name: InsiderAlpha — SEC Insider Trading
+  domains:
+  - insideralpha.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://insideralpha.ai/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://insideralpha.ai/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

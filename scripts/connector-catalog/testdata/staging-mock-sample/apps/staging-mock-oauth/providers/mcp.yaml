@@ -1,0 +1,30 @@
+# MCP OAuth with dynamic client registration against the staging
+# connector-mock's /mcp, whose issuer is the public base (no host variable).
+schema: "connector-manifest/v1#provider"
+app: staging-mock-oauth
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://staging.example.test/_mock-connectors/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: test }
+sources:
+  - fact: transport.url
+    url: https://staging.example.test/_mock-connectors/mcp
+    fetchedAt: 2026-11-24
+  - fact: auth.kind
+    url: https://staging.example.test/_mock-connectors/mcp
+    fetchedAt: 2026-11-24
+x-omega: { oss: exclude }

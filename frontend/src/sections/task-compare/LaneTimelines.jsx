@@ -55,7 +55,7 @@ export default function LaneTimelines({ graphs }) {
               sx={{
                 px: 1.25,
                 py: 0.5,
-                borderLeft: "3px solid",
+                borderLeft: "2px solid",
                 borderLeftColor: g.color ?? "divider",
                 position: "sticky",
                 top: 0,

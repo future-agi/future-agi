@@ -43,10 +43,18 @@ def get_scan_config(project_id: str) -> ScanConfig | None:
     )
     if not config.enabled or config.scan_version != "v7.2":
         return None
+    from tracer.models.project import Project
+
+    org_id_val = (
+        Project.no_workspace_objects.filter(id=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
     return ScanConfig(
         sampling_rate=config.sampling_rate,
         scan_version=config.scan_version,
         enabled=config.enabled,
+        org_id=str(org_id_val) if org_id_val else None,
     )
 
 
@@ -95,6 +103,12 @@ def filter_already_scanned(trace_ids: list[str]) -> list[str]:
         .iterator()
     }
     return [tid for tid in trace_ids if str(tid) not in already_scanned]
+
+
+# The reason the sweep writes when it abandons a trace stuck past its lag bound.
+# Must match the literal in tracer/tasks/trace_scanner.py sweep_scannable_traces;
+# test_scan_unresolved.py drives the sweep against this function to pin it.
+SWEEP_ABANDON_REASON = "scan-sweep: abandoned (exceeded max lag)"
 
 
 def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> int:
@@ -149,7 +163,10 @@ _TOKEN_KEYS = [
 ]
 
 
-def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
+def fetch_trace_data(
+    trace_ids: list[str],
+    project_id: str,
+) -> list[TraceData]:
     """Fetch trace spans from DB and build nested span trees for the scanner.
 
     ``project_id`` scopes the read to its (single-project) batch — bounds it and
@@ -332,12 +349,16 @@ def write_scan_results(
     results: list,  # List[ScanResult] from agentic_eval
     project_id: str,
     scan_version: str,
+    stored: list[str] | None = None,
 ) -> int:
     """
     Write scanner results to DB. Returns count of successfully written results.
 
     Creates TraceScanResult + TraceScanIssue per trace.
     Failed writes still create a FAILED TraceScanResult to prevent re-scanning.
+
+    ``stored`` receives the id of each trace whose result this call wrote. A
+    trace has one result, so no other call ever adds the same id.
     """
 
     from tracer.models.trace_scan import (
@@ -408,6 +429,8 @@ def write_scan_results(
                 )
 
             written += 1
+            if stored is not None:
+                stored.append(str(result.trace_id))
 
         except Exception as e:
             logger.error(

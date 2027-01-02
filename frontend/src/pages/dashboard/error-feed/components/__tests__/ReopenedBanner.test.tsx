@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { fireEvent, render, screen, userEvent } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ErrorStatusChip from "../ErrorStatusChip";
 import ErrorFeedFilters from "../ErrorFeedFilters";
-import ErrorFeedStatsBar from "../ErrorFeedStatsBar";
 import ReopenedBanner from "../ReopenedBanner";
 
 const mocks = vi.hoisted(() => ({
@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
     acknowledged: 1,
     forReview: 0,
     resolved: 1,
-    affectedUsers: 12,
   },
 }));
 
@@ -133,16 +132,10 @@ describe("Reopened status across Error Feed UI", () => {
     expect(screen.queryByTestId("reopened-fix-again")).not.toBeInTheDocument();
   });
 
-  it("renders Reopened in ErrorStatusChip and ErrorFeedStatsBar", () => {
-    render(
-      <>
-        <ErrorStatusChip status="reopened" />
-        <ErrorFeedStatsBar />
-      </>,
-    );
+  it("renders Reopened in ErrorStatusChip", () => {
+    render(<ErrorStatusChip status="reopened" />);
 
-    expect(screen.getAllByText("Reopened").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByText("Reopened")).toBeInTheDocument();
   });
 
   it("renders fallback wording when status_changed_at is absent and clamps clock skew", () => {
@@ -201,5 +194,45 @@ describe("Reopened status across Error Feed UI", () => {
     await userEvent.click(screen.getByText(/^Status$/));
     await userEvent.click(screen.getByText(/Select a value/i));
     expect(screen.getByText(/^Reopened$/)).toBeInTheDocument();
+  });
+
+  it("locks Fix again for a Viewer and omits the CTA sentence", () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+      canUnlockVersion: false,
+    });
+    const onFixAgain = vi.fn();
+    try {
+      render(
+        <ReopenedBanner
+          issue={{
+            cluster_id: "S-REOPEN-VIEWER",
+            project_id: "proj-1",
+            status: "reopened",
+            status_origin: "system",
+            status_changed_at: new Date(Date.now() - 10 * 60_000).toISOString(),
+            last_seen: new Date(Date.now() - 5 * 60_000).toISOString(),
+          }}
+          onFixAgain={onFixAgain}
+        />,
+      );
+
+      const button = screen.getByTestId("reopened-fix-again");
+      expect(button).toBeDisabled();
+      expect(
+        screen.queryByText(/Fix again starts a new Epoch/i),
+      ).not.toBeInTheDocument();
+      fireEvent.click(button);
+      expect(onFixAgain).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(useSimulationAccess).mockReturnValue({
+        canCreate: true,
+        canEdit: true,
+        canRun: true,
+        canUnlockVersion: true,
+      });
+    }
   });
 });

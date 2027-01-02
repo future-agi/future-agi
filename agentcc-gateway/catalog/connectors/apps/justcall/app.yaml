@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "justcall"
-version: "1.0.0"
+version: "1.0.1"
 name: "JustCall"
 description: "Cloud phone and SMS communication system with call analytics, AI transcripts, and CRM logging."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.justcall.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.justcall.io/"

@@ -3,6 +3,7 @@
 import json
 import logging
 import smtplib
+import ssl
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,8 @@ from cryptography.fernet import Fernet
 from structlog.testing import capture_logs
 
 from agentcc.models.email_alert import AgentccEmailAlert
-from agentcc.services.email_sender import EMAIL_DELIVERY_ERROR
+from agentcc.serializers.email_alert import SMTP_PASSWORD_REQUIRED
+from agentcc.services.email_sender import SEND_FAILED, SMTP_CONNECT_FAILED
 from agentcc.services.url_safety import SMTP_PRIVATE_HOST_ERROR
 from agentcc.views.email_alert import TEST_EMAIL_DELIVERY_ERROR
 from integrations.services.credentials import CredentialManager
@@ -21,6 +23,7 @@ ALERTS_URL = "/agentcc/email-alerts/"
 PUBLIC_IP = "93.184.216.34"
 DNS_ANSWERS = {
     "smtp.example.com": [PUBLIC_IP],
+    "other-smtp.example": [PUBLIC_IP],
     "private.example": ["10.0.0.2"],
     "loopback.example": ["127.0.0.1"],
     "linklocal.example": ["169.254.169.254"],
@@ -147,7 +150,95 @@ def test_update_refuses_unsafe_smtp_host_port_and_provider_switch(
         format="json",
     )
     assert switched.status_code == 400
-    assert SMTP_PRIVATE_HOST_ERROR in json.dumps(switched.json())
+    assert "SMTP host is required." in json.dumps(switched.json())
+
+    switched_to_private_host = auth_client.patch(
+        f"{ALERTS_URL}{sendgrid_alert.id}/",
+        {
+            "provider": "smtp",
+            "provider_config": {
+                "host": "169.254.169.254",
+                "port": 25,
+                "from_email": "alerts@example.com",
+            },
+        },
+        format="json",
+    )
+    assert switched_to_private_host.status_code == 400
+    assert SMTP_PRIVATE_HOST_ERROR in json.dumps(switched_to_private_host.json())
+
+
+SAVED_LOGIN = {
+    "host": "smtp.example.com",
+    "port": 587,
+    "username": "mailer",
+    "password": "saved-password",
+    "from_email": "alerts@example.com",
+    "use_tls": True,
+}
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"host": "other-smtp.example"},
+        {"port": 2525},
+        {"host": "other-smtp.example", "username": "someone-else"},
+    ],
+)
+def test_saved_password_is_not_kept_for_another_smtp_server(
+    auth_client, organization, server
+):
+    alert = _create_saved_alert(organization, "saved-login", "smtp", SAVED_LOGIN)
+    url = f"{ALERTS_URL}{alert.id}/"
+
+    refused = auth_client.patch(url, {"provider_config": server}, format="json")
+
+    assert refused.status_code == 400, refused.content
+    assert SMTP_PASSWORD_REQUIRED in json.dumps(refused.json())
+    alert.refresh_from_db()
+    assert CredentialManager.decrypt(bytes(alert.encrypted_config)) == SAVED_LOGIN
+
+    accepted = auth_client.patch(
+        url,
+        {"provider_config": {**server, "password": "new-password"}},
+        format="json",
+    )
+
+    assert accepted.status_code == 200, accepted.content
+    alert.refresh_from_db()
+    assert CredentialManager.decrypt(bytes(alert.encrypted_config)) == {
+        "verify_certificate": True,
+        **SAVED_LOGIN,
+        **server,
+        "password": "new-password",
+    }
+
+
+@pytest.mark.parametrize(
+    ("saved_port", "change"),
+    [
+        (587, {"from_email": "new@example.com"}),
+        (587, {"host": " SMTP.example.com ", "port": "587"}),
+        (None, {"port": 587}),
+        (" 587 ", {"port": 587}),
+    ],
+)
+def test_saved_password_is_kept_for_the_same_smtp_server(
+    auth_client, organization, saved_port, change
+):
+    alert = _create_saved_alert(
+        organization, "saved-login", "smtp", {**SAVED_LOGIN, "port": saved_port}
+    )
+
+    response = auth_client.patch(
+        f"{ALERTS_URL}{alert.id}/", {"provider_config": change}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    alert.refresh_from_db()
+    saved = CredentialManager.decrypt(bytes(alert.encrypted_config))
+    assert saved["password"] == "saved-password"
 
 
 def test_public_smtp_host_is_accepted_on_save_and_test(auth_client):
@@ -173,7 +264,9 @@ def test_public_smtp_host_is_accepted_on_save_and_test(auth_client):
     assert test_response.status_code == 200, test_response.content
     mock_smtp.assert_called_once_with(PUBLIC_IP, 587, timeout=15)
     assert mock_server._host == "smtp.example.com"
-    mock_server.starttls.assert_called_once_with()
+    mock_server.starttls.assert_called_once()
+    tls = mock_server.starttls.call_args.kwargs["context"]
+    assert tls.verify_mode == ssl.CERT_REQUIRED and tls.check_hostname
     mock_server.sendmail.assert_called_once()
 
 
@@ -214,27 +307,30 @@ def test_test_action_refuses_unsafe_saved_smtp_target_before_connecting(
 
 
 @pytest.mark.parametrize(
-    ("exc", "expected_class", "secret_text"),
+    ("exc", "expected_class", "secret_text", "reason"),
     [
         (
             OSError("secret-banner-10.20.30.40-refused"),
             "OSError",
             "secret-banner-10.20.30.40-refused",
+            SMTP_CONNECT_FAILED,
         ),
         (
             smtplib.SMTPConnectError(421, b"internal-relay-secret-detail"),
             "SMTPConnectError",
             "internal-relay-secret-detail",
+            SMTP_CONNECT_FAILED,
         ),
         (
             RuntimeError("secret-sender-runtime-detail"),
             "RuntimeError",
             "secret-sender-runtime-detail",
+            SEND_FAILED,
         ),
     ],
 )
 def test_smtp_connection_failure_returns_fixed_message_and_logs_class_only(
-    auth_client, organization, caplog, exc, expected_class, secret_text
+    auth_client, organization, caplog, exc, expected_class, secret_text, reason
 ):
     alert = _create_saved_alert(
         organization,
@@ -260,7 +356,7 @@ def test_smtp_connection_failure_returns_fixed_message_and_logs_class_only(
 
     body = json.dumps(response.json())
     assert response.status_code == 400
-    assert EMAIL_DELIVERY_ERROR in body
+    assert reason in body
     assert secret_text not in body
     assert expected_class in caplog.text
     assert secret_text not in caplog.text
@@ -286,7 +382,7 @@ def test_test_action_exception_returns_fixed_message_and_logs_class_only(
     with (
         capture_logs() as struct_logs,
         patch(
-            "agentcc.views.email_alert.send_alert_email",
+            "agentcc.views.email_alert.send_test_email",
             side_effect=RuntimeError(secret_text),
         ),
     ):

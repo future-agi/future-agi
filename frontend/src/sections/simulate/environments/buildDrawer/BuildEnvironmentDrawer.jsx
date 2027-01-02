@@ -26,9 +26,17 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import SideDrawer from "../components/SideDrawer";
 import { UploadLockContext, useUploadLock } from "../components/uploadLock";
 import DrawerCatalog from "./DrawerCatalog";
+import {
+  trackBuildDrawerOpened,
+  trackBuildPathSelected,
+} from "./buildTelemetry";
 import ConnectSection from "./ConnectSection";
 import DrawerUploadZone from "./forms/DrawerUploadZone";
-import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import {
+  CATALOG_ITEMS,
+  connectItemsFor,
+  connectNoteFor,
+} from "./buildDrawerCatalog";
 import useConnectWays, { requiresReading } from "./useConnectWays";
 import {
   AGENT_WAY_PREFIX,
@@ -49,6 +57,7 @@ import {
 } from "./connectNewAgent";
 import LogoTile from "./LogoTile";
 import UiOnlyFlag from "../components/UiOnlyFlag";
+import { uiOnlyText } from "../uiOnlyText";
 import { useReadyEnvironments } from "./readyEnvironments";
 import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
@@ -63,6 +72,7 @@ import {
   worldWayOf,
 } from "./starts/startItems";
 import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+import { RL_ENVIRONMENT_COST_NOTE } from "./starts/fromCode";
 
 const activeStartItems = () =>
   resolveContainerImageWorldsEnabled()
@@ -70,6 +80,9 @@ const activeStartItems = () =>
     : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
 const DRAWER_WIDTH = 960;
+// Full width on a phone, the usual width and 96vw cap from sm up.
+const DRAWER_PAPER_WIDTH = { xs: "100vw", sm: DRAWER_WIDTH };
+const DRAWER_PAPER_MAX_WIDTH = { xs: "100vw", sm: "96vw" };
 
 const CloseButton = forwardRef(function CloseButton(
   { label, onClick, disabled, icon = "solar:close-linear" },
@@ -84,7 +97,7 @@ const CloseButton = forwardRef(function CloseButton(
       size="small"
       sx={{ color: "text.secondary", flexShrink: 0 }}
     >
-      <Iconify icon={icon} width={18} />
+      <Iconify icon={icon} width={16} />
     </IconButton>
   );
 });
@@ -186,8 +199,9 @@ export default function BuildEnvironmentDrawer({
   const {
     items: availableItems,
     note: availabilityNote,
+    operatorHint: availabilityHint,
     pending: availabilityPending,
-  } = useConnectWays();
+  } = useConnectWays({ enabled: Boolean(open) });
   const {
     worlds,
     isLoading: worldsLoading,
@@ -208,8 +222,22 @@ export default function BuildEnvironmentDrawer({
     const at = nextAt.current;
     setLayers((ls) => [...ls, { ...layer, at }]);
   }, []);
+  const wasDrawerOpen = useRef(false);
+  useEffect(() => {
+    const isOpen = Boolean(open && !showingCatalogue);
+    if (isOpen && !wasDrawerOpen.current) {
+      trackBuildDrawerOpened({ way, resumed: Boolean(way) });
+    }
+    wasDrawerOpen.current = isOpen;
+  }, [open, showingCatalogue, way]);
+
   const pick = (it) => {
     clearBuildDrafts(it.id, ["flow"]);
+    trackBuildPathSelected({
+      way: it.id,
+      panel: it.setup?.panel,
+      resumed: false,
+    });
     push({ kind: "setup", item: it });
   };
   const requestConnect = useCallback(
@@ -229,7 +257,10 @@ export default function BuildEnvironmentDrawer({
     );
     setSamples((s) => [agent, ...s]);
     enqueueSnackbar(
-      `UI only: ${agent.name} was added as a sample agent for this setup.`,
+      uiOnlyText(
+        `UI only: ${agent.name} was added as a sample agent for this setup.`,
+        `${agent.name} was added for this setup.`,
+      ),
       { variant: "info" },
     );
     connectLayer.onConnected?.(agent);
@@ -396,16 +427,29 @@ export default function BuildEnvironmentDrawer({
     setResumeFrom(way ?? "");
     if (worldWay) {
       const world = worlds.find((w) => w.id === worldWay.worldId);
-      if (world && !picked)
-        push({
-          kind: "setup",
-          item: worldItem(world, worldWay.tab),
+      if (world && !picked) {
+        const resumedWorldItem = worldItem(world, worldWay.tab);
+        trackBuildPathSelected({
+          way: resumedWorldItem.id,
+          panel: resumedWorldItem.setup?.panel,
           resumed: true,
         });
+        push({
+          kind: "setup",
+          item: resumedWorldItem,
+          resumed: true,
+        });
+      }
       return;
     }
-    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
+    if (!picked && (startItems.includes(item) || availableItems.includes(item))) {
+      trackBuildPathSelected({
+        way: item.id,
+        panel: item.setup?.panel,
+        resumed: true,
+      });
       push({ kind: "setup", item, resumed: true });
+    }
   }, [
     open,
     showingCatalogue,
@@ -463,8 +507,20 @@ export default function BuildEnvironmentDrawer({
           <LogoTile logo={item.logo} icon={item.icon} size={36} />
         )}
         <Box flex={1} minWidth={0}>
-          <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
-            <Typography noWrap sx={{ ...T14, fontWeight: 600, minWidth: 0 }}>
+          <Stack
+            data-testid="layer-header-title-row"
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            spacing={0}
+            columnGap={1}
+            rowGap={0.5}
+            minWidth={0}
+          >
+            <Typography
+              noWrap
+              sx={{ ...T14, fontWeight: 600, minWidth: 0, maxWidth: "100%" }}
+            >
               {titleOf(layer, layerTitles)}
             </Typography>
             {item?.tag && <QuietTag>{item.tag}</QuietTag>}
@@ -483,7 +539,7 @@ export default function BuildEnvironmentDrawer({
           )}
         </Box>
         {isTop && item && hasChanges(item.id) && (
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             disabled={busy}
@@ -547,13 +603,19 @@ export default function BuildEnvironmentDrawer({
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
             Connect an agent or design an environment from scratch.
           </Typography>
+          <Typography
+            data-testid="rl-drawer-cost-note"
+            sx={{ ...T12, color: "text.secondary", mt: 0.25 }}
+          >
+            {RL_ENVIRONMENT_COST_NOTE}
+          </Typography>
         </Box>
         <Button
           size="small"
           variant="contained"
           color="primary"
           onClick={() => pick(SCRATCH_ITEM)}
-          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:document-add-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Build from scratch
@@ -578,6 +640,7 @@ export default function BuildEnvironmentDrawer({
       <DrawerCatalog
         items={availableItems}
         availabilityNote={availabilityNote}
+        availabilityHint={availabilityHint}
         covered={!!top || resumingSetup}
         onPick={pick}
         onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
@@ -600,6 +663,8 @@ export default function BuildEnvironmentDrawer({
           <ConnectSection
             items={connectItemsFor(layer.modality, availableItems)}
             availabilityNote={availabilityNote}
+            availabilityHint={availabilityHint}
+            channelNote={connectNoteFor(layer.modality, availableItems)}
             head={false}
             onPick={pickToConnect(layer)}
             uploadSlot={(slot) => (
@@ -672,7 +737,9 @@ export default function BuildEnvironmentDrawer({
         if (clearOnExit.current) clearBuildDrafts(clearOnExit.current);
         clearOnExit.current = null;
       }}
-      width={DRAWER_WIDTH}
+      width={DRAWER_PAPER_WIDTH}
+      maxWidth={DRAWER_PAPER_MAX_WIDTH}
+      label="Build environment"
       hideClose
     >
       <UploadLockContext.Provider value={reportUpload}>

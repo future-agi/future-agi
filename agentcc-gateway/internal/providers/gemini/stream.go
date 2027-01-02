@@ -1,11 +1,14 @@
 package gemini
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -14,9 +17,14 @@ type streamState struct {
 	model             string
 	chunkID           string
 	created           int64
-	toolCallIdx       int    // tracks incrementing index for tool calls across chunks
-	sawToolCall       bool   // any tool call emitted so far in this stream
-	pendingThoughtSig string // signature seen on a preceding non-call part
+	toolCallIdx       int                     // tracks incrementing index for tool calls across chunks
+	sawToolCall       bool                    // any tool call emitted so far in this stream
+	sawPart           bool                    // any usable candidate part emitted so far in this stream
+	pendingThoughtSig string                  // signature seen on a preceding non-call part
+	media             *models.MediaEvidence   // of every chunk so far
+	begun             bool                    // the model has begun, if only to think, which can give no chunk
+	roleSent          bool                    // a chunk has said whose message this is
+	serverToolUse     *models.ServerToolUsage // grounding usage seen in any chunk so far
 }
 
 func newStreamState(model string) *streamState {
@@ -60,6 +68,28 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		Created: s.created,
 	}
 
+	if resp.UsageMetadata != nil {
+		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
+	}
+	if stu := groundingUsage(resp.Candidates); stu != nil {
+		s.serverToolUse = stu
+	}
+	if s.serverToolUse != nil {
+		if chunk.Usage == nil {
+			chunk.Usage = &models.Usage{}
+		}
+		stu := *s.serverToolUse
+		chunk.Usage.ServerToolUse = &stu
+	}
+
+	attachMedia(&chunk.Usage, &resp, true)
+	if chunk.Usage != nil {
+		// Each usage report speaks for the stream so far, as its counts do: a
+		// reader that keeps the last one alone still learns of an image.
+		s.media = models.MergeMediaEvidence(s.media, chunk.Usage.Media)
+		chunk.Usage.Media = s.media
+	}
+
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]
 		delta := models.Delta{}
@@ -72,8 +102,11 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 		hasText := false
 		hasReasoning := false
 		for _, part := range candidate.Content.Parts {
+			if part.hasData() {
+				s.sawPart, s.begun = true, true
+			}
 			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
-				s.pendingThoughtSig = part.ThoughtSignature
+				s.pendingThoughtSig, s.begun = part.ThoughtSignature, true
 			}
 			if part.Text != "" {
 				// Thought summaries (includeThoughts) ride as reasoning_content
@@ -114,7 +147,7 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 					Type:  "function",
 					Function: &models.FunctionCallDelta{
 						Name:      part.FunctionCall.Name,
-						Arguments: string(part.FunctionCall.Args),
+						Arguments: part.FunctionCall.arguments(),
 					},
 				})
 				s.toolCallIdx++
@@ -146,22 +179,74 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 			// a tool-calling turn closes as "stop" and the caller discards the
 			// call (breaking multi-turn agents).
 			hasToolCall := s.sawToolCall || len(delta.ToolCalls) > 0
-			reason := mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, hasToolCall)
+			rawReason := candidate.FinishReason
+			reason := mapGeminiFinishReasonWithToolCalls(rawReason, hasToolCall)
 			sc.FinishReason = &reason
+			sc.NativeFinishReason = &rawReason
+			emptyCandidate := !s.sawPart && hasZeroOutputTokens(chunk.Usage)
+			logCandidateFinish(s.model, rawReason, reason, emptyCandidate, true)
 		}
 
 		chunk.Choices = []models.StreamChoice{sc}
 	} else if resp.promptBlocked() {
+		rawReason := resp.PromptFeedback.BlockReason
+		logPromptBlocked(s.model, rawReason, true)
 		// The blocked prompt's only frame finishes the stream, so its usage
 		// is metered and the stream closes as a finished, empty answer.
 		reason := promptBlockedFinish
-		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason}}
+		chunk.Choices = []models.StreamChoice{{Index: 0, FinishReason: &reason, NativeFinishReason: &rawReason}}
+	}
+	// As in OpenAI's own stream, the first delta names the role. A client that
+	// builds the message from the deltas has none without it, and its next
+	// request sends a message without a role.
+	if len(chunk.Choices) > 0 && !s.roleSent {
+		chunk.Choices[0].Delta.Role, s.roleSent = "assistant", true
 	}
 
-	if resp.UsageMetadata != nil {
-		chunk.Usage = resp.UsageMetadata.toUsage(resp.terminal())
-	}
-
-	attachMedia(&chunk.Usage, &resp, true)
 	return chunk, nil
+}
+
+// lateUsageWait is how long a stream whose finish came without its token counts goes on for
+// them.
+var lateUsageWait = time.Second
+
+// leastTimeForUsage is what the limits on a call have to leave it for a wait for its counts.
+const leastTimeForUsage = 100 * time.Millisecond
+
+// sendLateUsage sends the usage that follows a finish which did not carry it, as a chunk
+// without a choice. The answer is complete by then: nothing else that follows is read, and no
+// failure after it is one of the answer. stop ends the upstream call when the wait is over,
+// which is at half of the time that the call has left at the latest: a finished answer ends
+// as one, not at its time limit.
+func sendLateUsage(ctx context.Context, stop func(), scanner *bufio.Scanner, s *streamState, chunks chan<- models.StreamChunk) {
+	wait := lateUsageWait
+	if left, limited := models.StreamTimeLeft(ctx); limited {
+		if left < leastTimeForUsage {
+			return
+		}
+		wait = min(wait, left/2)
+	}
+	defer time.AfterFunc(wait, stop).Stop()
+	for {
+		data, err := nextStreamData(scanner)
+		if err != nil {
+			return
+		}
+		var late struct {
+			UsageMetadata *geminiUsageMetadata `json:"usageMetadata"`
+		}
+		if data == "" || answer.UnmarshalEvent(ctx, data, &late) != nil || late.UsageMetadata == nil {
+			continue
+		}
+		usage := late.UsageMetadata.toUsage(true) // no output follows a finish
+		usage.ServerToolUse, usage.Media = s.serverToolUse, s.media
+		select {
+		case chunks <- models.StreamChunk{ID: s.chunkID, Object: "chat.completion.chunk", Model: s.model, Created: s.created, Choices: []models.StreamChoice{}, Usage: usage}:
+		case <-ctx.Done():
+			return
+		}
+		if usage.HasCompletionTokens() {
+			return
+		}
+	}
 }

@@ -6,23 +6,35 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { camelCase } from "lodash";
+import camelCase from "lodash/camelCase";
 import axios from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
 } from "src/api/harness/publicBenchmarks.adapters";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
-  designDraftsOf,
-  designReviewOf,
-  designVersionsOf,
+  designAnswersKey,
   isDesignEnvId,
-  saveDesignDrafts,
-} from "./designEnvironment";
+  readDesignAnswers,
+} from "src/api/simulate-environments/designDrafts";
+import {
+  myEnvironmentsListKey,
+  refreshEnvironmentViews,
+} from "src/api/simulate-environments/environmentViews";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
+import { agentKeys } from "src/api/agents/agentKeys";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The version history of one environment: its agent, environment and scenario
@@ -35,6 +47,21 @@ import {
  * after its agent (or environment) changed; they can be listed and skipped.
  * Edits made while versioning is on wait as unsaved changes (drafts) until
  * they are saved together or discarded.
+ */
+
+/**
+ * A version id per piece; a piece left out takes its default.
+ * @typedef {Record<string, string | null | undefined>} VersionPicks
+ */
+/**
+ * What useEnvironmentVersions answers: the three lists plus what is read off them.
+ * @typedef {Record<"agent" | "environment" | "suite", ReturnType<typeof versionFromApi>[]> & {
+ *   defaults: Record<"agent" | "environment" | "suite", ReturnType<typeof versionFromApi> | null>,
+ *   empty: boolean,
+ *   lockedVersions: ReturnType<typeof lockedVersionFromApi>[],
+ *   benchmarkRelease: ReturnType<typeof benchmarkReleaseFromApi>,
+ *   upstreamUpdate: ReturnType<typeof upstreamUpdateFromApi>,
+ * }} EnvironmentVersions
  */
 
 export const VERSION_PIECES = ["agent", "environment", "suite"];
@@ -130,6 +157,16 @@ const discardDraftPath = (envId, piece) =>
     piece,
   });
 
+const handEditsPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/drafts/hand-edits/", {
+    id: envId,
+  });
+const undoHandEditPath = (envId, editId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/",
+    { id: envId, edit_id: editId },
+  );
+
 const actorsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/actors/", { id: envId });
 const actorPath = (envId, actorId) =>
@@ -164,6 +201,7 @@ const runPlanPath = (envId) =>
 
 // A run's version picks ({agent, environment, suite} → version id) as request
 // fields; a piece left unpicked is left out, so the server uses its default.
+/** @param {VersionPicks | null} [picks] */
 export const versionPickFields = (picks = {}) =>
   Object.fromEntries(
     VERSION_PIECES.filter((piece) => picks?.[piece]).map((piece) => [
@@ -172,27 +210,42 @@ export const versionPickFields = (picks = {}) =>
     ]),
   );
 
-export const getEnvironmentVersions = async (envId) =>
-  isDesignEnvId(envId)
-    ? designVersionsOf(envId)
-    : (await axios.get(versionsPath(envId))).data;
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
+export const getEnvironmentVersions = async (envId, { signal } = {}) =>
+  (await axios.get(versionsPath(envId), { signal })).data;
 
-export const getLockPreview = async (envId) =>
-  (await axios.get(lockPreviewPath(envId))).data;
+/**
+ * @param {string} envId
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessLockPreviewApi>}
+ */
+export const getLockPreview = async (envId, { signal } = {}) =>
+  (await axios.get(lockPreviewPath(envId), { signal })).data;
 
-export const getVersionDiff = async (envId, piece, versionId, against) =>
+export const getVersionDiff = async (
+  envId,
+  piece,
+  versionId,
+  against,
+  { signal } = {},
+) =>
   isDesignEnvId(envId)
     ? null
     : (
         await axios.get(versionDiffPath(envId, piece, versionId), {
           params: against ? { against } : undefined,
+          signal,
         })
       ).data;
 
-export const getSuiteMembers = async (envId, versionId) =>
+export const getSuiteMembers = async (envId, versionId, { signal } = {}) =>
   isDesignEnvId(envId)
     ? []
-    : (await axios.get(suiteMembersPath(envId, versionId))).data;
+    : (await axios.get(suiteMembersPath(envId, versionId), { signal })).data;
 
 // The default the user saw rides along; a newer one refuses the move (409).
 export const moveDefault = async (envId, piece, versionId, expectedDefaultId) =>
@@ -203,6 +256,11 @@ export const moveDefault = async (envId, piece, versionId, expectedDefaultId) =>
   ).data;
 
 // The default pair the user saw rides along; a newer one refuses the lock (409).
+/**
+ * @param {string} envId
+ * @param {{ environmentVersionId: string | null, suiteVersionId: string | null }} pair
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
 export const lockVersion = async (
   envId,
   { environmentVersionId, suiteVersionId },
@@ -214,6 +272,11 @@ export const lockVersion = async (
     })
   ).data;
 
+/**
+ * @param {string} envId
+ * @param {string} lockedVersionId
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>}
+ */
 export const unlockVersion = async (envId, lockedVersionId) =>
   (
     await axios.post(unlockVersionPath(envId), {
@@ -248,13 +311,26 @@ export const SUITE_MEMBERS_PAGE = 50;
 
 // One page of a suite version's scenarios matching `search`, only the split's when given: {items, next, total}.
 // A split resolves against the picked environment and agent versions; the server refuses picks without a split.
+/**
+ * @param {string} envId
+ * @param {string} versionId
+ * @param {{
+ *   search?: string,
+ *   split?: string | null,
+ *   cursor?: string | number | null,
+ *   picks?: VersionPicks | null,
+ *   signal?: AbortSignal,
+ * }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessSuiteMemberPageApi>}
+ */
 export const getSuiteMembersPage = async (
   envId,
   versionId,
-  { search = "", split = null, cursor = 0, picks = {} } = {},
+  { search = "", split = null, cursor = 0, picks = {}, signal } = {},
 ) =>
   (
     await axios.get(suiteMembersPagePath(envId, versionId), {
+      signal,
       params: {
         limit: SUITE_MEMBERS_PAGE,
         ...(search ? { search } : {}),
@@ -275,11 +351,13 @@ export const getSuiteMembersPage = async (
 /**
  * No scenarioKeys means every scenario, less excludeKeys when given, or every scenario of the split.
  * @param {string} envId
- * @param {Record<string, string | null | undefined>} [picks]
+ * @param {VersionPicks | null} [picks]
  * @param {string[] | null} [scenarioKeys]
  * @param {string | null} [split]
  * @param {string[] | null} [excludeKeys]
  * @param {number | null} [trials]
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import("src/generated/api-contracts/api.schemas").HarnessRunPlanApi>}
  */
 export const getRunPlan = async (
   envId,
@@ -288,9 +366,11 @@ export const getRunPlan = async (
   split = null,
   excludeKeys = null,
   trials = null,
+  { signal } = {},
 ) =>
   (
     await axios.get(runPlanPath(envId), {
+      signal,
       params: {
         ...versionPickFields(picks),
         ...(scenarioKeys ? { scenario_keys: scenarioKeys.join(",") } : {}),
@@ -303,8 +383,8 @@ export const getRunPlan = async (
     })
   ).data;
 
-export const getNudges = async (envId) =>
-  (await axios.get(nudgesPath(envId))).data;
+export const getNudges = async (envId, { signal } = {}) =>
+  (await axios.get(nudgesPath(envId), { signal })).data;
 
 export const answerNudge = async (envId, nudgeId, answer) =>
   (await axios.post(answerNudgePath(envId, nudgeId), { answer })).data;
@@ -314,14 +394,12 @@ export const stopNudge = async (envId, nudgeId) =>
 
 // A read that never answers would hold every later poll behind it, so it times out.
 export const getDrafts = async (envId, { signal } = {}) =>
-  isDesignEnvId(envId)
-    ? designDraftsOf(envId)
-    : (
-        await axios.get(draftsPath(envId), {
-          signal,
-          timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
-        })
-      ).data;
+  (
+    await axios.get(draftsPath(envId), {
+      signal,
+      timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+    })
+  ).data;
 
 // Each draft carries the default it started from and the revision the user
 // saw; a newer edit or default refuses the save (409).
@@ -330,21 +408,17 @@ export const saveDrafts = async (
   envId,
   { drafts, idempotencyKey, reviewDigest, name },
 ) =>
-  isDesignEnvId(envId)
-    ? saveDesignDrafts(envId, name)
-    : (
-        await axios.post(saveDraftsPath(envId), {
-          drafts,
-          idempotency_key: idempotencyKey,
-          ...(reviewDigest ? { expected_review_digest: reviewDigest } : {}),
-          ...(name ? { name } : {}),
-        })
-      ).data;
+  (
+    await axios.post(saveDraftsPath(envId), {
+      drafts,
+      idempotency_key: idempotencyKey,
+      ...(reviewDigest ? { expected_review_digest: reviewDigest } : {}),
+      ...(name ? { name } : {}),
+    })
+  ).data;
 
-export const getDraftReview = async (envId) =>
-  isDesignEnvId(envId)
-    ? designReviewOf(envId)
-    : (await axios.get(draftReviewPath(envId))).data;
+export const getDraftReview = async (envId, { signal } = {}) =>
+  (await axios.get(draftReviewPath(envId), { signal })).data;
 
 // Decide changes in the review: [{ id | kind | remaining, decision: "accepted" | "rejected" }], sent with the
 // revisions the person saw. Answers the whole review again, with a new digest.
@@ -396,11 +470,11 @@ export const discardDraft = async (envId, piece) =>
   (await axios.delete(discardDraftPath(envId, piece))).data;
 
 /** The cast the next run uses: the draft's when there is one. */
-export const getActors = async (envId) =>
-  (await axios.get(actorsPath(envId))).data;
+export const getActors = async (envId, { signal } = {}) =>
+  (await axios.get(actorsPath(envId), { signal })).data;
 /** One actor's view; 404 `actor_not_found` for an unknown id. */
-export const getActorView = async (envId, actorId) =>
-  (await axios.get(actorPath(envId, actorId))).data;
+export const getActorView = async (envId, actorId, { signal } = {}) =>
+  (await axios.get(actorPath(envId, actorId), { signal })).data;
 /**
  * Create, replace or delete one actor in the draft; resolves to the cast. A stale `revision` is `draft_changed`.
  */
@@ -456,6 +530,36 @@ export const setActorLimits = async (envId, { limits, revision }) =>
     })
   ).data;
 
+/**
+ * One hand edit of the environment draft's contract; resolves to the drafts. Sends only the keys its kind and op take:
+ * a key names the target of an edit or removal (never the objective), a text is new words (never a tool's), and a tool
+ * edit sends `tool_fields`.
+ */
+export const handEdit = async (
+  envId,
+  { revision, kind, op, key, text, toolFields },
+) => {
+  const isTool = kind === "tool";
+  return (
+    await axios.post(handEditsPath(envId), {
+      expected_revision: revision,
+      kind,
+      op,
+      ...(kind !== "objective" && op !== "add" ? { key } : {}),
+      ...(!isTool && op !== "remove" ? { text } : {}),
+      ...(isTool && op === "edit" ? { tool_fields: toolFields } : {}),
+    })
+  ).data;
+};
+
+// Undo one hand edit; resolves to the drafts.
+export const undoHandEdit = async (envId, { editId, revision }) =>
+  (
+    await axios.post(undoHandEditPath(envId, editId), {
+      expected_revision: revision,
+    })
+  ).data;
+
 export const acceptUnresolved = async (envId, { policy, revision }) =>
   (
     await axios.post(acceptUnresolvedPath(envId), {
@@ -485,8 +589,9 @@ export const setFileRole = async (envId, { path, role, revision }) =>
     })
   ).data;
 
+export const ENVIRONMENT_VERSIONS_KEY = ["harness-env-versions"];
 export const environmentVersionsKey = (envId) => [
-  "harness-env-versions",
+  ...ENVIRONMENT_VERSIONS_KEY,
   envId,
 ];
 export const versionDiffKey = (envId, piece, versionId, against) => [
@@ -523,8 +628,8 @@ export const actorsKey = (envId) => [...draftsKey(envId), "actors"];
 export const actorViewKey = (envId, actorId) => [...actorsKey(envId), actorId];
 
 /**
- * @param {string} envId
- * @param {Record<string, string | null | undefined>} [picks]
+ * @param {string | null | undefined} envId
+ * @param {VersionPicks | null} [picks]
  * @param {string[] | null} [scenarioKeys]
  * @param {string | null} [split]
  * @param {string[] | null} [excludeKeys]
@@ -547,26 +652,51 @@ export const runPlanKey = (
   ...(trials != null && trials > 1 ? [trials] : []),
 ];
 
+/**
+ * A failed request as the axios layer rejects with it: the answer's own fields, and its status.
+ * @typedef {{
+ *   statusCode?: number,
+ *   error?: string,
+ *   code?: string,
+ *   message?: string,
+ *   detail?: string,
+ *   response?: { status?: number },
+ * }} RequestError
+ */
+
+/** @param {RequestError | null | undefined} error */
 const errorStatus = (error) => error?.statusCode ?? error?.response?.status;
 
-// The server switched versioning off after this page loaded: treat it as off,
-// not as a failure worth retrying.
+/**
+ * The server switched versioning off after this page loaded: treat it as off,
+ * not as a failure worth retrying.
+ * @param {RequestError | null | undefined} error
+ */
 export const isVersioningDisabled = (error) =>
   errorStatus(error) === 404 && error?.error === "versioning_disabled";
 // An environment started from a ready one plays its sealed release, which was proved
 // when it was sealed: readiness has nothing to check.
 export const isReadinessNotApplicable = (error) =>
   errorStatus(error) === 404 && error?.error === "readiness_not_applicable";
-// A 404 means versioning is off or the environment is gone; asking again won't help.
+/**
+ * A 404 means versioning is off or the environment is gone; asking again won't help.
+ * @param {number} failureCount
+ * @param {RequestError} error
+ */
 const retryUnlessNotFound = (failureCount, error) =>
   errorStatus(error) !== 404 && failureCount < 2;
-// A refused plan answers the same way every time; only a server or network
-// failure is worth asking again.
+/**
+ * A refused plan answers the same way every time; only a server or network
+ * failure is worth asking again.
+ * @param {number} failureCount
+ * @param {RequestError} error
+ */
 export const retryServerFailures = (failureCount, error) => {
   const status = errorStatus(error);
   return (status === undefined || status >= 500) && failureCount < 2;
 };
 
+/** @param {ServedVersion} [item] */
 export const versionFromApi = (item = {}) => ({
   id: item.id,
   label: item.label || null,
@@ -605,6 +735,7 @@ export const versionFromApi = (item = {}) => ({
   savedWithoutCheck: Boolean(item.saved_without_check),
 });
 
+/** @param {import("src/generated/api-contracts/api.schemas").HarnessLockedVersionApi} [item] */
 export const lockedVersionFromApi = (item = {}) => ({
   id: item.id,
   label: item.label,
@@ -624,6 +755,7 @@ export const lockedVersionFromApi = (item = {}) => ({
 // For an environment started from a ready one: the ready release whose own split the
 // lock takes, and whether its scores are comparable with every other lock of it
 // (false for a copy or an edit of its scenarios). Null for any other lock.
+/** @param {Pick<import("src/generated/api-contracts/api.schemas").HarnessLockedVersionApi, "ready_release" | "comparable_with_ready">} item */
 const readyLine = (item) => ({
   readyRelease: item.ready_release
     ? { ...item.ready_release, name: item.ready_release.name || "" }
@@ -631,7 +763,12 @@ const readyLine = (item) => ({
   comparableWithReady: item.comparable_with_ready ?? null,
 });
 
-// The locked version of an environment and scenario version pair, or null.
+/**
+ * The locked version of an environment and scenario version pair, or null.
+ * @param {ReturnType<typeof lockedVersionFromApi>[] | null | undefined} lockedVersions
+ * @param {string | null | undefined} environmentVersionId
+ * @param {string | null | undefined} suiteVersionId
+ */
 export const currentLockedVersion = (
   lockedVersions,
   environmentVersionId,
@@ -644,18 +781,35 @@ export const currentLockedVersion = (
       lockedVersion.suiteVersionId === suiteVersionId,
   ) || null;
 
-// Whether the default pair can be locked now, why not, and its splits.
-export const lockFromApi = (item = {}) => ({
-  environmentVersionId: item.environment_version_id || null,
-  suiteVersionId: item.suite_version_id || null,
-  proved: Boolean(item.proved),
-  canLock: Boolean(item.can_lock),
-  refusal: item.refusal || null,
-  train: item.train ?? null,
-  test: item.test ?? null,
-  testTarget: item.test_target ?? null,
-  ...readyLine(item),
-});
+/**
+ * Whether the default pair can be locked now, why not, and its splits.
+ * Keep an absent lock preview as null (version skew) rather than fabricating a
+ * blocked preview.
+ * @param {(Partial<import("src/generated/api-contracts/api.schemas").HarnessLockPreviewApi> & { reference_status?: string | null }) | null} [item]
+ */
+export const lockFromApi = (item) => {
+  if (
+    !item ||
+    typeof item !== "object" ||
+    (!item.environment_version_id &&
+      !item.suite_version_id &&
+      item.can_lock === undefined)
+  ) {
+    return null;
+  }
+  return {
+    environmentVersionId: item.environment_version_id || null,
+    suiteVersionId: item.suite_version_id || null,
+    proved: Boolean(item.proved),
+    referenceStatus: item.reference_status ?? null,
+    canLock: Boolean(item.can_lock),
+    refusal: item.refusal || null,
+    train: item.train ?? null,
+    test: item.test ?? null,
+    testTarget: item.test_target ?? null,
+    ...readyLine(item),
+  };
+};
 
 // A check still pending after this long is stuck: offered again, not polled.
 export const STUCK_AFTER_MS = 15 * 60 * 1000;
@@ -727,7 +881,17 @@ export const canMakeDefault = (piece, version) =>
     : version.pickable !== false) &&
   !version.isDefault;
 
-// The three lists plus each piece's default, so readers never search for it.
+/** @typedef {{ id: string, status?: string } & Partial<Omit<import("src/generated/api-contracts/api.schemas").HarnessVersionApi, "id" | "status">>} ServedVersion */
+
+/**
+ * The three lists plus each piece's default, so readers never search for it. A
+ * field a row leaves out reads as its default.
+ * @param {(
+ *   Omit<Partial<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>, "agent" | "environment" | "suite">
+ *   & { agent?: ServedVersion[], environment?: ServedVersion[], suite?: ServedVersion[] }
+ * ) | null} [data]
+ * @returns {EnvironmentVersions}
+ */
 export const toVersions = (data = {}) => {
   const lists = Object.fromEntries(
     VERSION_PIECES.map((piece) => [
@@ -755,27 +919,64 @@ export const toVersions = (data = {}) => {
   };
 };
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {{ enabled?: boolean }} [options]
+ */
 export function useEnvironmentVersions(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    dedupeKey: environmentVersionsKey(envId),
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        (!event.environment_id || event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
+    },
+  });
+
   return useQuery({
     queryKey: environmentVersionsKey(envId),
-    queryFn: () => getEnvironmentVersions(envId),
+    queryFn: ({ signal }) =>
+      isDesignEnvId(envId)
+        ? readDesignAnswers(queryClient, envId).versions
+        : getEnvironmentVersions(envId, { signal }),
     select: toVersions,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     refetchInterval: (query) => {
-      if (awaitsCheck(query.state.data)) return PREFLIGHT_POLL_MS;
-      return awaitsMove(query.state.data) ? MOVE_POLL_MS : false;
+      const checking = awaitsCheck(query.state.data);
+      const moving = !checking && awaitsMove(query.state.data);
+      return fallbackRefetchInterval(query, {
+        active: checking || moving,
+        baseMs: checking ? PREFLIGHT_POLL_MS : MOVE_POLL_MS,
+      });
     },
     meta: { errorHandled: true },
   });
 }
 
-// Whether the default pair can be locked now: its own read, since it plans
-// as the lock does and so costs more than the versions list.
+/**
+ * Whether the default pair can be locked now: its own read, since it plans
+ * as the lock does and so costs more than the versions list.
+ * @param {string | null | undefined} envId
+ * @param {{ enabled?: boolean }} [options]
+ */
 export function useLockPreview(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: lockPreviewKey(envId),
-    queryFn: () => getLockPreview(envId),
+    queryFn: ({ signal }) => getLockPreview(envId, { signal }),
     select: lockFromApi,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
@@ -792,7 +993,8 @@ export function useVersionDiff(
 ) {
   return useQuery({
     queryKey: versionDiffKey(envId, piece, versionId, against),
-    queryFn: () => getVersionDiff(envId, piece, versionId, against),
+    queryFn: ({ signal }) =>
+      getVersionDiff(envId, piece, versionId, against, { signal }),
     enabled: Boolean(envId && piece && versionId) && enabled,
     // Picking another version to compare with keeps the last answer on screen
     // (isPlaceholderData) until the new one lands, instead of a blank flash.
@@ -805,7 +1007,7 @@ export function useVersionDiff(
 export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
   return useQuery({
     queryKey: suiteMembersKey(envId, versionId),
-    queryFn: () => getSuiteMembers(envId, versionId),
+    queryFn: ({ signal }) => getSuiteMembers(envId, versionId, { signal }),
     select: (data) => (Array.isArray(data) ? data : []),
     enabled: Boolean(envId && versionId) && enabled,
     retry: retryUnlessNotFound,
@@ -813,8 +1015,22 @@ export function useSuiteMembers(envId, versionId, { enabled = true } = {}) {
   });
 }
 
-// The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
-// server; `total` counts every match.
+/**
+ * The run plan's scenario list: pages of the suite version's scenarios, searched and narrowed to a split on the
+ * server; `total` counts every match.
+ * @param {string | null | undefined} envId
+ * @param {string | null | undefined} versionId
+ * @param {{
+ *   search?: string,
+ *   split?: string | null,
+ *   picks?: VersionPicks | null,
+ *   enabled?: boolean,
+ * }} [options]
+ * @returns {import("@tanstack/react-query").UseInfiniteQueryResult<
+ *   import("@tanstack/react-query").InfiniteData<import("src/generated/api-contracts/api.schemas").HarnessSuiteMemberPageApi>,
+ *   RequestError
+ * >}
+ */
 export function useSuiteMembersPage(
   envId,
   versionId,
@@ -829,12 +1045,13 @@ export function useSuiteMembersPage(
       picks?.agent ?? null,
       picks?.environment ?? null,
     ],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       getSuiteMembersPage(envId, versionId, {
         search,
         split,
         picks,
         cursor: pageParam,
+        signal,
       }),
     initialPageParam: 0,
     getNextPageParam: (last) => last?.next ?? undefined,
@@ -846,6 +1063,18 @@ export function useSuiteMembersPage(
   });
 }
 
+/**
+ * @param {string | null | undefined} envId
+ * @param {VersionPicks | null | undefined} picks
+ * @param {{
+ *   enabled?: boolean,
+ *   scenarioKeys?: string[] | null,
+ *   excludeKeys?: string[] | null,
+ *   split?: string | null,
+ *   trials?: number | null,
+ *   keepPrevious?: boolean,
+ * }} [options]
+ */
 export function useRunPlan(
   envId,
   picks,
@@ -869,13 +1098,24 @@ export function useRunPlan(
     ),
     // As useReadiness: the last plan stays while a changed pick of scenarios is read.
     placeholderData: keepPrevious ? keepPreviousData : undefined,
-    queryFn: () =>
-      getRunPlan(envId, picks, scenarioKeys, split, excludeKeys, trials),
+    queryFn: ({ signal }) =>
+      getRunPlan(envId, picks, scenarioKeys, split, excludeKeys, trials, {
+        signal,
+      }),
     enabled: Boolean(envId) && enabled,
     retry: retryServerFailures,
     meta: { errorHandled: true },
   });
 }
+
+const invalidateAgentVersionCaches = (queryClient) =>
+  Promise.allSettled([
+    queryClient.invalidateQueries({ queryKey: agentKeys.details }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allVersionReads }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allBuildPreflights }),
+  ]);
 
 // The versions (with the drafts) and what follows the defaults: the
 // environment detail, the job and the scenarios. Keys are environment.js's and
@@ -884,9 +1124,12 @@ export const refreshFollowers = (queryClient, envId) =>
   Promise.allSettled([
     queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) }),
     queryClient.invalidateQueries({ queryKey: ["harness-environment", envId] }),
-    queryClient.invalidateQueries({ queryKey: ["harness-job", envId] }),
+    queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) }),
     queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] }),
     queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] }),
+    refreshEnvironmentViews(queryClient),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allVersionLists }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.allVersionReads }),
   ]);
 
 // Saving drafts promotes unsaved scenarios into a new saved version.
@@ -903,11 +1146,12 @@ async function refreshAfterDraftSave(queryClient, envId, versions) {
   }
   queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
   queryClient.invalidateQueries({ queryKey: ["harness-environment", envId] });
-  queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+  queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
   queryClient.invalidateQueries({ queryKey: ["harness-env-sources", envId] });
   queryClient.invalidateQueries({
     queryKey: ["harness-evidence-imports", envId],
   });
+  refreshEnvironmentViews(queryClient);
 }
 
 // The environment's readiness fix run; its outcome reads the fix's draft.
@@ -964,38 +1208,91 @@ export function useMoveDefault(envId) {
 // Lock or unlock a version. The answer is every version and locked version, so it seeds
 // the list; the preview is asked again. A conflict or a refusal means what the user
 // saw is out of date: refresh so the card shows the current state and its reason.
+/**
+ * @template Args
+ * @param {string} envId
+ * @param {(envId: string, args: Args) => Promise<import("src/generated/api-contracts/api.schemas").HarnessVersionsApi>} action
+ */
 const useLockAction = (envId, action) => {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: (args) => action(envId, args),
-    onSuccess: (data) => {
+    mutationFn: (/** @type {Args} */ args) => action(envId, args),
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
-      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      queryClient.invalidateQueries({
+        queryKey: lockPreviewKey(envId),
+        exact: true,
+      });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      queryClient.invalidateQueries({ queryKey: agentKeys.allEnvironments });
+      invalidateRlTraining(queryClient, envId);
     },
     onError: (error) => {
-      if ([404, 409, 422].includes(errorStatus(error))) {
+      const status = errorStatus(error);
+      if (!status || status >= 500) {
+        // Lost response (network error or 5xx): refetch to reconcile server state.
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      const code = getApiErrorData(error).error;
+      if (status === 409 && code === "version_conflict") {
+        // Default pair moved underneath the user: refresh Overview followers too.
         queryClient.invalidateQueries({
           queryKey: environmentVersionsKey(envId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      if ([404, 409, 422].includes(status)) {
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
       }
     },
   });
 };
 
+/** @param {string} envId */
 export const useLockVersion = (envId) => useLockAction(envId, lockVersion);
 
+/** @param {string} envId */
 export const useUnlockVersion = (envId) =>
-  useLockAction(envId, (id, { lockedVersionId }) =>
-    unlockVersion(id, lockedVersionId),
+  useLockAction(
+    envId,
+    (id, /** @type {{ lockedVersionId: string }} */ { lockedVersionId }) =>
+      unlockVersion(id, lockedVersionId),
   );
 
 // The agent version actions answer with every version: seed the list with it,
 // then ask again for the queries nested under it.
 const useAgentVersionAction = (envId, action) => {
   const queryClient = useQueryClient();
-  const refresh = () =>
+  const refresh = () => {
     queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
+    invalidateAgentVersionCaches(queryClient);
+  };
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ versionId }) => action(envId, versionId),
@@ -1023,7 +1320,10 @@ const invalidateAgentChange = (queryClient, envId) => {
   queryClient.invalidateQueries({
     queryKey: ["harness-environment", envId],
   });
-  queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+  queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  queryClient.invalidateQueries({ queryKey: agentKeys.connected });
+  invalidateAgentVersionCaches(queryClient);
 };
 
 // New credential values make the agent's next version, checked next; the
@@ -1072,10 +1372,12 @@ export function useRefreshWhenChecked(envId, agentVersions) {
       queryClient.invalidateQueries({
         queryKey: ["harness-environment", envId],
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
       queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
       // The lock preview plans with the default agent's bundle.
       queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      invalidateAgentVersionCaches(queryClient);
     }
     wasPending.current = pending;
   }, [pending, envId, queryClient]);
@@ -1130,18 +1432,40 @@ export const toNudges = (data) => {
 };
 
 export function useNudges(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: nudgesKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: nudgesKey(envId),
-    queryFn: () => getNudges(envId),
+    queryFn: ({ signal }) => getNudges(envId, { signal }),
     select: toNudges,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     refetchInterval: (query) => {
       if (errorStatus(query.state.error) === 404) return false;
-      return Array.isArray(query.state.data) &&
-        query.state.data.some((item) => NUDGE_ACTIVE_STATES.has(item?.state))
-        ? NUDGE_ACTIVE_POLL_MS
-        : NUDGE_POLL_MS;
+      const states = Array.isArray(query.state.data)
+        ? query.state.data.map((item) => item?.state)
+        : [];
+      const hasActive = states.some((state) => NUDGE_ACTIVE_STATES.has(state));
+      const baseMs = hasActive ? NUDGE_ACTIVE_POLL_MS : NUDGE_POLL_MS;
+      // An open card is polled with the socket up too: its facts change with no
+      // update, and a chat question that holds a queued rebuild sends none here.
+      if (connected && (hasActive || states.includes("pending"))) return baseMs;
+      return fallbackRefetchInterval(query, { active: true, baseMs });
     },
     meta: { errorHandled: true },
   });
@@ -1170,7 +1494,7 @@ const useNudgeMutation = (envId, mutationFn) => {
       queryClient.invalidateQueries({
         queryKey: [...environmentVersionsKey(envId), "run-plan"],
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     },
     onError: (error) => {
       if (errorStatus(error) === 409 && error?.error === "nudge_closed") {
@@ -1204,9 +1528,21 @@ export const draftFromApi = (item = {}) => ({
   parentLabel: item.parent_label || null,
   defaultLabel: item.default_label || null,
   changes: item.changes || {},
+  // Oldest first. The design environment's stub drafts send none.
+  handEdits: (item.hand_edits || []).map((edit) => ({
+    id: edit.id,
+    kind: edit.kind,
+    op: edit.op,
+    summary: edit.summary,
+    at: edit.at,
+    by: edit.by?.name ?? null,
+  })),
 });
 
+/** @typedef {ReturnType<typeof draftFromApi>} VersionDraft */
+
 export const toDrafts = (data = {}) => {
+  /** @type {Record<"environment" | "suite", VersionDraft | null>} */
   const drafts = Object.fromEntries(
     DRAFT_PIECES.map((piece) => [
       piece,
@@ -1260,15 +1596,39 @@ export const unsavedScenarioCount = (drafts, saved) => {
 // Polled only while a validation runs: the edits that change it (a chat turn, a
 // Scenarios-tab edit, a save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    dedupeKey: draftsKey(envId),
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: draftsKey(envId),
-    queryFn: ({ signal }) => getDrafts(envId, { signal }),
+    queryFn: ({ signal }) =>
+      isDesignEnvId(envId)
+        ? readDesignAnswers(queryClient, envId).drafts
+        : getDrafts(envId, { signal }),
     select: toDrafts,
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: retryUnlessNotFound,
     // Only a running validation moves on its own.
     refetchInterval: (query) =>
-      query.state.data?.validation?.state === "validating" ? 5000 : false,
+      fallbackRefetchInterval(query, {
+        active: query.state.data?.validation?.state === "validating",
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
@@ -1278,9 +1638,13 @@ export const draftReviewKey = (envId) => [...draftsKey(envId), "review"];
 
 // What the open drafts change and the decisions taken on them.
 export function useDraftReview(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: draftReviewKey(envId),
-    queryFn: () => getDraftReview(envId),
+    queryFn: ({ signal }) =>
+      isDesignEnvId(envId)
+        ? readDesignAnswers(queryClient, envId).review
+        : getDraftReview(envId, { signal }),
     staleTime: isDesignEnvId(envId) ? Infinity : 0,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
@@ -1299,7 +1663,7 @@ export function useDecideChanges(envId) {
       if (!isDesignEnvId(envId)) return decideReviewChanges(envId, vars);
       const current =
         queryClient.getQueryData(draftReviewKey(envId)) ??
-        designReviewOf(envId);
+        readDesignAnswers(queryClient, envId).review;
       const { withSampleDecisions } = await import("./_fixtures/draftReview");
       const updated = withSampleDecisions(current, vars.decisions);
       return {
@@ -1377,12 +1741,17 @@ const DRAFTS_REFRESH_CODES = new Set([
 // are sent again after a failure the server may not have seen; a refusal or
 // other drafts mint a new one. The answer is every version, so it seeds the
 // list; what follows the defaults is asked again.
-export function useSaveDrafts(envId) {
+export function useSaveDrafts(envId, { saveDesign } = {}) {
   const queryClient = useQueryClient();
   const pending = useRef(null);
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ drafts, reviewDigest, name }) => {
+      if (isDesignEnvId(envId)) {
+        const answers = saveDesign(name);
+        queryClient.setQueryData(designAnswersKey(envId), answers);
+        return { versions: answers.versions };
+      }
       const body = drafts.map(({ piece, parentId, revision }) => ({
         piece,
         expected_parent_id: parentId ?? null,
@@ -1421,7 +1790,7 @@ export function useSaveDrafts(envId) {
 export function useActors(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: actorsKey(envId),
-    queryFn: () => getActors(envId),
+    queryFn: ({ signal }) => getActors(envId, { signal }),
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
     meta: { errorHandled: true },
@@ -1431,7 +1800,7 @@ export function useActors(envId, { enabled = true } = {}) {
 export function useActorView(envId, actorId, { enabled = true } = {}) {
   return useQuery({
     queryKey: actorViewKey(envId, actorId),
-    queryFn: () => getActorView(envId, actorId),
+    queryFn: ({ signal }) => getActorView(envId, actorId, { signal }),
     enabled: Boolean(envId && actorId) && enabled,
     retry: retryUnlessNotFound,
     meta: { errorHandled: true },
@@ -1497,6 +1866,42 @@ function useCastChange(envId, send) {
     },
   });
 }
+
+// A stale hand edit or undo: the drafts are read again so the list and revision are current.
+const HAND_EDIT_REFRESH_CODES = new Set([
+  ...DRAFTS_REFRESH_CODES,
+  "hand_edit_superseded",
+  "hand_edit_not_found",
+]);
+
+// The answer is the drafts; the contract and tools the tabs show come from the environment detail.
+function useDraftHandEdit(envId, send) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (edit) => send(envId, edit),
+    onSuccess: (data) => {
+      if (data) queryClient.setQueryData(draftsKey(envId), data);
+      refreshDrafts(queryClient, envId);
+      queryClient.invalidateQueries({
+        queryKey: ["harness-environment", envId],
+      });
+    },
+    onError: (error) => {
+      if (HAND_EDIT_REFRESH_CODES.has(error?.error)) {
+        queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+      }
+      if (error?.error === "hand_edit_target_not_found") {
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+      }
+    },
+  });
+}
+
+export const useHandEdit = (envId) => useDraftHandEdit(envId, handEdit);
+export const useUndoHandEdit = (envId) => useDraftHandEdit(envId, undoHandEdit);
 
 export const useSetActorLimits = (envId) =>
   useCastChange(envId, setActorLimits);

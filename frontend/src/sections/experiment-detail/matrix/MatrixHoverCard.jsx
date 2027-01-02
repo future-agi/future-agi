@@ -15,7 +15,7 @@ import {
   fmtCompareUsd,
   fmtPct,
 } from "src/sections/common/format/fmt";
-import { matrixEvaluatorName, matrixUnscoredResult } from "./MatrixCell";
+import { matrixUnscoredResult } from "./MatrixCell";
 import { rowTitleOf } from "./MatrixRowHeader";
 import { fmtLatency } from "src/sections/common/Analysis/voiceSummaryModel";
 
@@ -102,6 +102,7 @@ import {
   cellNumbers,
   erroredText,
   firstFailedEval,
+  matrixEvaluatorName,
 } from "./matrixModel";
 
 /** The short value a step returned (`"8830"` from `{order_ref: "8830"}`). */
@@ -247,11 +248,6 @@ const MatrixHoverCard = ({
               <Box component="span" sx={{ color: "error.main" }}>
                 {`${failed} ✕`}
               </Box>
-              {cell.failed_evals?.some((f) => (f?.length ?? 0) > 0) ? (
-                <Box component="span" sx={{ color: "text.secondary" }}>
-                  {" · later evals not reached"}
-                </Box>
-              ) : null}
             </Typography>
           )}
           {causeMarker(cause, runLabel) ? (
@@ -304,7 +300,7 @@ const MatrixHoverCard = ({
                 variant="outlined"
                 disabled={!traceId}
                 startIcon={
-                  <Iconify icon="mdi:timeline-text-outline" width={16} />
+                  <Iconify icon="solar:document-text-linear" width={14} />
                 }
                 onClick={() => setShowTrajectory((v) => !v)}
               >
@@ -316,7 +312,7 @@ const MatrixHoverCard = ({
             <Button
               size="small"
               variant="contained"
-              startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               onClick={onOpenTrajectory}
             >
               Open side by side
@@ -348,7 +344,7 @@ const MatrixHoverCard = ({
                 color="inherit"
                 disabled={Boolean(addNoteDisabledReason)}
                 startIcon={
-                  <Iconify icon="mdi:comment-text-outline" width={16} />
+                  <Iconify icon="solar:chat-round-line-linear" width={14} />
                 }
                 onClick={onAddNote}
               >

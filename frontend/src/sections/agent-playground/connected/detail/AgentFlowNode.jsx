@@ -64,7 +64,7 @@ export function NodeIcon({ unit, index, isChain, accent }) {
       ) : (
         <Iconify
           icon={unit.isEntry ? "solar:routing-2-linear" : "solar:cpu-linear"}
-          width={14}
+          width={13}
         />
       )}
     </Box>
@@ -114,7 +114,7 @@ function NodeMeta({ unit, isChain }) {
       text: unit.role,
       muted: false,
     });
-  } else if (unit.isEntry) {
+  } else if (unit.isEntry && unit.role?.startsWith("Coordinator")) {
     items.push({
       key: "role",
       icon: null,
@@ -167,7 +167,7 @@ function NodeMeta({ unit, isChain }) {
           {item.icon && (
             <Iconify
               icon={item.icon}
-              width={12}
+              width={11}
               aria-hidden="true"
               sx={{ flexShrink: 0 }}
             />

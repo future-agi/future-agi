@@ -134,6 +134,19 @@ describe("exchange refusals", () => {
     });
   });
 
+  it.each([
+    [403, "support_session", MINT_STATE.SUPPORT],
+    [401, "support_session", MINT_STATE.SUPPORT],
+    // An older API refused live sessions with this one: try again later.
+    [401, "omega_reauthentication_required", MINT_STATE.UNAVAILABLE],
+  ])(
+    "tells a live session it refuses apart from one that ended (%i %s)",
+    async (status, code, state) => {
+      const mint = createAssertionMinter({ post: rejecting(status, { code }) });
+      await expect(mint()).rejects.toMatchObject({ state, status });
+    },
+  );
+
   it("keeps other 403s refused, 401 signed out, and 429 unavailable with its wait", async () => {
     const refused = await failureOf(
       createAssertionMinter({

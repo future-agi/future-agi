@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
 import { Turn } from "../ConsoleTurn";
@@ -6,7 +7,29 @@ import { Turn } from "../ConsoleTurn";
 const builder = (steps) => ({ id: "t1", role: "builder", steps });
 
 describe("ConsoleTurn new step kinds", () => {
-  it("renders a running tool row with an ellipsis and a completed one with its result", () => {
+  it("blocks a marked user line for session replay and leaves other lines readable", () => {
+    render(
+      <>
+        <Turn
+          turn={{
+            id: "u1",
+            role: "user",
+            text: "eu-west",
+            replayBlocked: true,
+          }}
+        />
+        <Turn turn={{ id: "u2", role: "user", text: "hello" }} />
+      </>,
+    );
+    expect(
+      screen.getByText("eu-west").closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+    const plain = screen.getByText("hello");
+    expect(plain.closest("[data-sentry-block]")).toBeNull();
+    expect(plain.closest(".ph-no-capture")).toBeNull();
+  });
+
+  it("shows a running step group with spinner and reveals running and completed tool rows when expanded", () => {
     render(
       <Turn
         turn={builder([
@@ -21,6 +44,14 @@ describe("ConsoleTurn new step kinds", () => {
         ])}
       />,
     );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveTextContent("Running 2 steps · Read");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("step-group-spinner")).toBeInTheDocument();
+    expect(screen.queryByText("42 lines")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Read")).toBeInTheDocument();
     expect(screen.getByText("…")).toBeInTheDocument();
     expect(screen.getByText("42 lines")).toBeInTheDocument();
@@ -67,6 +98,33 @@ describe("ConsoleTurn new step kinds", () => {
     fireEvent.click(header);
     expect(screen.getByText("scanning tests")).toBeInTheDocument();
     expect(screen.getByText("ALK moved to Build")).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "Run activity",
+      { id: "g1", kind: "group", count: 1, lines: ["scanning tests"] },
+      "Run activity · 1 update",
+      "scanning tests",
+    ],
+    [
+      "a JSON value",
+      { id: "j1", kind: "json", label: "contract.json", value: '{"a": 1}' },
+      "contract.json",
+      '{"a": 1}',
+    ],
+  ])("opens and closes %s from the keyboard", async (_, step, name, inside) => {
+    const user = userEvent.setup();
+    render(<Turn turn={builder([step])} />);
+    const toggle = screen.getByRole("button", { name });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.tab();
+    expect(toggle).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(inside)).toBeInTheDocument();
+    await user.keyboard(" ");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   it("renders error and cancelled steps", () => {

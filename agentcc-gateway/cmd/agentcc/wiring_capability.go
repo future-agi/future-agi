@@ -57,6 +57,10 @@ func initCapability(d *wiringDeps) error {
 	if d.orgLedger != nil {
 		ledger = d.orgLedger.Ledger()
 	}
+	var guard capability.SpendGuard
+	if d.spendGuard != nil { // a nil *Guard in the interface would not be nil
+		guard = d.spendGuard
+	}
 	m := d.cfg.Managed
 	creds := capability.NewRotatingCredentials(d.cfg.Providers)
 	// Only the echo test vendors (a fixture run) may be plain http on a local
@@ -67,10 +71,12 @@ func initCapability(d *wiringDeps) error {
 		Cards:                    cards,
 		Credentials:              creds,
 		Ledger:                   ledger,
+		SpendGuard:               guard,
 		MarkupBps:                m.ToolMarkupBps(),
 		ProcessingFeeBps:         m.ProcessingFeeBps,
 		HoldTTL:                  m.HoldTTL,
 		SettlementEmitOff:        !m.ToolSettlementEmitEnabled(),
+		SettlementStore:          newSettlementSpool(d, "capability"),
 		AccountMissingRetryAfter: m.AccountMissingRetryAfter,
 		GrantOnlyCredits:         m.GrantOnlyCredits,
 		ReserveDefaultUSD:        d.cfg.Tools.ReserveDefaultUSD,
@@ -78,10 +84,12 @@ func initCapability(d *wiringDeps) error {
 		Timeouts:                 d.cfg.Capabilities.Timeout,
 	})
 	capability.Install(core)
+	d.capabilitySettlementsDrain = core.DrainSettlements
 	capabilities.SetToolSource(core.ToolCells)
 	d.plugins = append(d.plugins, capability.NewPlugin())
 	d.afterServer(func() error {
 		d.server.SetCapabilityCore(core)
+		core.StartSettlementReplay(d.ctx)
 		// A config reload swaps the managed keys; the replaced ones stay in
 		// memory for the overlap (calls in flight) and are then dropped.
 		d.server.OnConfigReload(func(newCfg *config.Config) { rotateManagedKeys(creds, newCfg, keyOverlap) })

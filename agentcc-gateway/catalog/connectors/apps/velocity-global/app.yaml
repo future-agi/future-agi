@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "velocity-global"
-version: "1.0.0"
+version: "1.0.1"
 name: "Velocity Global"
 description: "Enterprise global EOR platform managing supported employees, PTO, and payroll."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.velocityglobal.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.velocityglobal.com"

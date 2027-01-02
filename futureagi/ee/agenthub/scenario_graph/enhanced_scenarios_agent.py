@@ -5,6 +5,7 @@ import json
 import math
 import random
 import re
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
@@ -38,12 +39,9 @@ from simulate.models import (
 )
 from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.scenario_graph import NodeType, ScenarioGraph
+from tfc.constants.api_calls import APICallTypeChoices
 from tfc.telemetry import wrap_for_async, wrap_for_thread
 
-try:
-    from ee.usage.models.usage import APICallTypeChoices
-except ImportError:
-    APICallTypeChoices = None
 try:
     from ee.usage.utils.usage_entries import (
         count_text_tokens,
@@ -64,6 +62,29 @@ SDA_ROWS_PER_PLAN = 10
 
 # Max parallel workers for branch processing (LLM calls)
 MAX_BRANCH_WORKERS = 15
+
+
+class _ModelCosts:
+    """The running cost and token counts of every model object of one run.
+
+    Worker threads and the per-intent agent copies add to the same collection.
+    It keeps the two dicts, which an LLM updates in place, and not the LLM
+    itself, so a long run does not hold hundreds of provider clients.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._costs: dict[int, tuple[str, dict, dict]] = {}
+
+    def add(self, part: str, llm: LLM) -> LLM:
+        with self._lock:
+            # Keyed by the dict itself: an object added twice counts once.
+            self._costs.setdefault(id(llm.cost), (part, llm.cost, llm.token_usage))
+        return llm
+
+    def all(self) -> list[tuple[str, dict, dict]]:
+        with self._lock:
+            return list(self._costs.values())
 
 
 class EnhancedScenariosAgent:
@@ -149,14 +170,23 @@ class EnhancedScenariosAgent:
             "api_key": None,
         }
         self.llm = LLM(**self._llm_config)
+        self._model_costs = _ModelCosts()
 
-    def _create_thread_local_llm(self) -> LLM:
+    def model_costs(self) -> list[tuple[str, dict, dict]]:
+        """The part, cost and token usage of each model object this agent used.
+
+        Read it when the work has finished: the dicts grow with every call.
+        """
+        return self._model_costs.all()
+
+    def _create_thread_local_llm(self, part: str) -> LLM:
         """Create a new LLM instance for thread-safe parallel execution.
 
         The shared self.llm is not thread-safe due to mutable state
         (token_usage, cost) that gets updated during call_llm.
+        ``part`` names the work it does in this agent's model costs.
         """
-        return LLM(**self._llm_config)
+        return self._model_costs.add(part, LLM(**self._llm_config))
 
     # =========================================================================
     # Serialization methods for Temporal activity data passing
@@ -673,6 +703,8 @@ class EnhancedScenariosAgent:
                         )
                         # preserve configuration snapshot if available
                         agent_copy.configuration_snapshot = self.configuration_snapshot
+                        # the copy's model calls belong to this run's cost
+                        agent_copy._model_costs = self._model_costs
                         # set intent-specific custom instruction
                         agent_copy.custom_instruction = f"The user intent is: {intent}."
                         logger.info(f"Starting generation for intent: {intent}")
@@ -829,7 +861,7 @@ class EnhancedScenariosAgent:
                 },
                 {"role": "user", "content": "\n".join(prompt_lines)},
             ]
-            thread_llm = self._create_thread_local_llm()
+            thread_llm = self._create_thread_local_llm("branches")
 
             resp = thread_llm._get_completion_content(messages)
 
@@ -924,7 +956,7 @@ class EnhancedScenariosAgent:
         """
         try:
             # Create thread-local LLM (shared self.llm is not thread-safe)
-            thread_llm = self._create_thread_local_llm()
+            thread_llm = self._create_thread_local_llm("categories")
             prompt = UNIFIED_CATEGORY_PROMPT.format(
                 branch=branch,
                 situations=situations,
@@ -1085,6 +1117,7 @@ class EnhancedScenariosAgent:
             close_old_connections()
             # create thread-local SDA to avoid shared mutable state
             local_sda = SyntheticDataAgent(simulation_mode=mode)
+            self._model_costs.add("cases", local_sda.llm)
             local_payload = copy.deepcopy(payload_template)
             local_payload["batch_size"] = int(batch_size)
             # Round-robin assign property_list entry if available
@@ -1114,6 +1147,7 @@ class EnhancedScenariosAgent:
         try:
             close_old_connections()
             local_sda = SyntheticDataAgent(simulation_mode=mode)
+            self._model_costs.add("cases", local_sda.llm)
             local_payload = copy.deepcopy(payload_template)
             local_payload["batch_size"] = int(batch_size)
             if prop_choice:
@@ -1154,20 +1188,19 @@ class EnhancedScenariosAgent:
         """
         # Pre-check usage before the LLM call
         try:
-            from ee.usage.models.usage import APICallTypeChoices
-        except ImportError:
-            APICallTypeChoices = None
-        try:
             from ee.usage.services.metering import check_usage
         except ImportError:
+            # Usage metering is not installed (OSS build): generate unmetered.
+            logger.info("usage_metering_unavailable", step="scenario_cases_precheck")
             check_usage = None
 
-        usage_check = check_usage(
-            str(self.agent_definition.organization.id),
-            APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
-        )
-        if not usage_check.allowed:
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+        if check_usage is not None:
+            usage_check = check_usage(
+                str(self.agent_definition.organization.id),
+                APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
+            )
+            if not usage_check.allowed:
+                raise ValueError(usage_check.reason or "Usage limit exceeded")
 
         try:
             # Validate template branch has a path
@@ -1206,6 +1239,7 @@ class EnhancedScenariosAgent:
             property_list_updated = sda_payload.get("property_list", [])
 
             if num_branches == 1:
+                self._model_costs.add("cases", sda.llm)
                 generated_data = sda.generate_and_validate(
                     sda_payload,
                     branch_metadatas=branch_metadata_payloads,
@@ -1272,6 +1306,7 @@ class EnhancedScenariosAgent:
                 except Exception as e:
                     logger.exception(f"Error in parallel SDA execution: {e}")
                     # Generate data using SDA agent
+                    self._model_costs.add("cases", sda.llm)
                     generated_data = sda.generate_and_validate(
                         sda_payload,
                         branch_metadatas=branch_metadata_payloads,
@@ -1379,9 +1414,10 @@ class EnhancedScenariosAgent:
                 # Update the persona column in generated_data
                 generated_data["persona"] = persona_column
             tik_total_tokens = 0
-            for col in generated_data.columns:
-                for value in generated_data[col]:
-                    tik_total_tokens += count_text_tokens(str(value))
+            if count_text_tokens is not None:
+                for col in generated_data.columns:
+                    for value in generated_data[col]:
+                        tik_total_tokens += count_text_tokens(str(value))
 
             return self._convert_sda_data_to_cases(generated_data)
 
@@ -1823,7 +1859,11 @@ class EnhancedScenariosAgent:
         try:
             messages = [{"role": "user", "content": prompt}]
             # Use thread-local LLM if requested (for parallel execution)
-            llm = self._create_thread_local_llm() if use_thread_local_llm else self.llm
+            llm = (
+                self._create_thread_local_llm("branches")
+                if use_thread_local_llm
+                else self.llm
+            )
             response = llm._get_completion_content(messages)
             return response.strip().strip('"').strip("'")
         except Exception as e:

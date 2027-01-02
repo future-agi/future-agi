@@ -126,6 +126,34 @@ describe("MyEnvironmentsTab", () => {
     );
   });
 
+  it.each([
+    [
+      "the server's reason",
+      { statusCode: 400, detail: "an organization is required" },
+      "an organization is required",
+    ],
+    [
+      "a plain line for a server failure",
+      { statusCode: 500, message: "KeyError: 'organization'" },
+      "Something went wrong.",
+    ],
+  ])("shows %s when the list request fails", (_, error, line) => {
+    useMyEnvironments.mockReturnValue({
+      data: undefined,
+      error,
+      isLoading: false,
+      isPending: false,
+      isError: true,
+      refetch: vi.fn(),
+    });
+    renderTab();
+    expect(
+      screen.getByText("Couldn't load your environments."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
+  });
+
   it("shows an error state with a Try again that refetches, when the list request fails", () => {
     const refetch = vi.fn();
     useMyEnvironments.mockReturnValue({
@@ -259,7 +287,7 @@ describe("MyEnvironmentsTab", () => {
     ).toBeNull();
     expect(
       screen.queryByPlaceholderText(
-        "Search by environment name, repository or exact ID",
+        "Search by environment or agent name, repository or exact ID",
       ),
     ).toBeNull();
   });

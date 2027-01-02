@@ -1,3 +1,8 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  isRouteRefusedByGateway,
+  isSandboxRouteEnabled,
+} from "../lib/routeCapabilities";
 import {
   CancelledError,
   isCancelledError,
@@ -21,7 +26,9 @@ import {
   sizeRank,
   validateForm,
 } from "../lib/createForm";
+import { NO_POLICY } from "../lib/networkPolicy";
 import { SANDBOXES_UNAVAILABLE, isSandboxMachineDown } from "../lib/offerCopy";
+import { runningLimitOf } from "../lib/runningLimit";
 import {
   buildSettingsPayload,
   offeredIds,
@@ -62,7 +69,6 @@ export const sandboxKeys = {
     ...rest,
   ],
   environments: (scope) => ["omega-sandboxes", scope, "environments"],
-  volumes: (scope) => ["omega-sandboxes", scope, "volumes"],
   settings: (scope) => ["omega-sandboxes", scope, "settings"],
 };
 
@@ -85,16 +91,10 @@ export function isTransient(error) {
  * did not answer properly: it may answer next time, and a read changes nothing.
  */
 const retry = (count, error) =>
+  !error?.signInExpired &&
+  !isRouteRefusedByGateway(error) &&
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
-
-/**
- * Mutations that carry an Idempotency-Key may be re-sent once, with the same
- * key. Never when the sandbox machine was out: it may have done the work
- * before its answer was lost, and a second send could do it again.
- */
-export const retryIdempotent = (count, error) =>
-  count < 1 && isTransient(error);
 
 /** A fresh Idempotency-Key for one user action. */
 export function newIdempotencyKey() {
@@ -102,6 +102,59 @@ export function newIdempotencyKey() {
     globalThis.crypto?.randomUUID?.() ??
     `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   return `fa-sbx-${random}`;
+}
+
+export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
+  return (query) => {
+    if (!enabled) return false;
+    if (isRouteRefusedByGateway(query?.state?.error)) return false;
+    return intervalMs;
+  };
+}
+
+const COMMANDS_POLL_MS = 5_000;
+
+/**
+ * The commands that a sandbox keeps, on a server with backgroundCommands. They
+ * are read again until each of them has ended; `shown` is followed anyway.
+ */
+export function useKeptCommands(id, { shown, enabled }) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: sandboxKeys.sub(scope, id, "commands"),
+    queryFn: () => api.listCommands(id),
+    enabled,
+    retry,
+    refetchInterval: ({ state }) =>
+      (state.data ?? []).some(
+        (one) => one.state === "running" && one.execId !== shown,
+      ) && COMMANDS_POLL_MS,
+  });
+}
+
+/** A refusal that stands: not a sign-in to renew, a slow line or a crowd. */
+const isRefusedForGood = ({ status } = {}) =>
+  status >= 400 && status < 500 && ![401, 408, 429].includes(status);
+
+/**
+ * Whether commands go on without the page, and those that the sandbox keeps
+ * -> { keeps, commands }. The caps say so; but where the list of them is
+ * refused, nobody could find one again, so there each is streamed.
+ */
+export function useKeeping(sandbox, caps, shown) {
+  const isOffered =
+    isSandboxRouteEnabled(caps, "backgroundCommands") &&
+    !sandbox.readOnly &&
+    sandbox.state !== "destroyed";
+  const { data, error } = useKeptCommands(sandbox.id, {
+    shown,
+    enabled: isOffered,
+  });
+  return {
+    keeps: isOffered && !isRefusedForGood(error ?? undefined),
+    commands: data,
+  };
 }
 
 export function useSandboxList({ recovery = false } = {}) {
@@ -119,7 +172,7 @@ export function useSandboxList({ recovery = false } = {}) {
     // A recovery owner can only use an answer issued for this visit. Query
     // cache freshness must not defer that first read until the list poll.
     ...(recovery ? { refetchOnMount: "always" } : {}),
-    refetchInterval: LIST_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
   });
 }
 
@@ -136,7 +189,7 @@ export function useSandbox(id, { recovery = false } = {}) {
       recovery,
     ),
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
   });
 }
 
@@ -229,6 +282,8 @@ export function useSnapshots(id, enabled = true) {
     queryKey: sandboxKeys.sub(scope, id, "snapshots"),
     queryFn: () => api.snapshots(id),
     enabled: Boolean(id) && enabled,
+    // One that took long, or that somebody else took, appears by itself.
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
     retry,
   });
 }
@@ -242,7 +297,7 @@ export function useActivity(id) {
     // EE's account ids and system actor names stay out of the page.
     select: withActorWords,
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
     retry,
   });
 }
@@ -253,60 +308,378 @@ export function useSandboxMetrics(id, enabled = true) {
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
-    enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
-    refetchInterval: enabled ? 5_000 : false,
+    enabled:
+      Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
+    refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });
 }
 
+/** The answer of a deployment whose sandboxes have no services. */
+export const servicesNotOffered = (error) =>
+  error?.code === "services_unavailable" || isRouteRefusedByGateway(error);
+
+/** How long "this deployment has none" is taken for granted. */
+const NO_SERVICES_HOLDS_MS = 5 * 60_000;
+
+/**
+ * The services of a sandbox, read again while the page is open. One read that
+ * fails doesn't end that, unless the first one did (then "Try again" does) or
+ * the deployment has none. That may be so for a moment only, so it is asked
+ * again when somebody comes back to the page some minutes later.
+ */
 export function useSandboxServices(id, enabled = true) {
   const api = useSandboxesApi();
   const scope = useScope();
+  const again = ({ state }) =>
+    enabled &&
+    !servicesNotOffered(state.error) &&
+    (!state.error || state.data !== undefined);
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "services"),
     queryFn: ({ signal }) => api.services(id, { signal }),
     enabled:
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
-    refetchInterval: (query) =>
-      enabled && !query.state.error ? DETAIL_POLL_MS : false,
+    refetchInterval: (query) => (again(query) ? DETAIL_POLL_MS : false),
+    refetchOnWindowFocus: ({ state }) =>
+      !servicesNotOffered(state.error) ||
+      (!isRouteRefusedByGateway(state.error) &&
+        Date.now() - state.errorUpdatedAt > NO_SERVICES_HOLDS_MS),
     retry: false,
   });
 }
 
-export function useSandboxVolumes(enabled = true) {
-  const api = useSandboxesApi();
-  const scope = useScope();
-  return useQuery({
-    queryKey: sandboxKeys.volumes(scope),
-    queryFn: ({ signal }) => api.volumes({ signal }),
-    enabled: Boolean(enabled) && typeof api.volumes === "function",
-    retry: false,
-  });
-}
-
-export function useSandboxNetworkPolicy(id, enabled = true) {
+/**
+ * The policy the server keeps for a sandbox. A 404 is an answer (NO_POLICY),
+ * not a failure: this server keeps none. It is read on opening and on coming back
+ * to the page. `anew`: on opening also when another part of the page just did.
+ */
+export function useSandboxNetworkPolicy(
+  id,
+  enabled = true,
+  { anew = false } = {},
+) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "network-policy"),
-    queryFn: ({ signal }) => api.networkPolicy(id, { signal }),
+    queryFn: ({ signal }) =>
+      api.networkPolicy(id, { signal }).catch((error) => {
+        if (error?.status === 404) return NO_POLICY;
+        throw error;
+      }),
     enabled:
       Boolean(id) &&
       Boolean(enabled) &&
       typeof api.networkPolicy === "function",
+    ...(anew ? { refetchOnMount: "always" } : {}),
     retry: false,
   });
 }
+
+export const DEFAULT_FILE_WATCH_POLL_MS = 5_000;
+
+/**
+ * A 404 for a path reads the same whether that path or the whole sandbox isn't
+ * there. Only when the sandbox itself still answers is it the path
+ * (`error.pathGone`); otherwise what the sandbox says counts.
+ */
+async function readPath(api, id, read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.state !== OMEGA_STATE.NOT_FOUND && error?.status !== 404)
+      throw error;
+    const sandbox = await api.get(id);
+    if (sandbox?.state !== "destroyed") error.pathGone = true;
+    throw error;
+  }
+}
+
+/** One file as text; `error.pathGone` when the sandbox is there without it. */
+export const readFile = (api, id, path) =>
+  readPath(api, id, () => api.readFile(id, path));
 
 export function useFileList(id, path, enabled) {
   const api = useSandboxesApi();
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "files", path),
-    queryFn: () => api.listFiles(id, path),
+    queryFn: () =>
+      path
+        ? readPath(api, id, () => api.listFiles(id, path))
+        : api.listFiles(id, path),
     enabled: Boolean(id) && enabled,
     retry,
   });
+}
+
+/**
+ * Subscribe to live sandbox workspace file changes via `api.watchFiles` (SSE),
+ * immediately invalidating the sandbox file list query on every change event.
+ * Automatically falls back to periodic polling (`pollIntervalMs`, default 5s)
+ * when live watch is unsupported or unavailable, and tears down cleanly with
+ * zero leaked streams or timers on unmount or when `enabled` becomes false.
+ */
+const EXPIRED_RECONNECT_DELAYS_MS = [500, 1_500, 3_000];
+
+function getClosedReason(ev) {
+  const raw =
+    typeof ev?.reason === "string"
+      ? ev.reason
+      : typeof ev?.data?.reason === "string"
+        ? ev.data.reason
+        : "";
+  return raw.trim().toLowerCase();
+}
+
+export function useFileWatch(
+  id,
+  path = "",
+  {
+    enabled = true,
+    recursive = true,
+    pollIntervalMs = DEFAULT_FILE_WATCH_POLL_MS,
+    onEvent,
+  } = {},
+) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+
+  const [mode, setMode] = useState("idle");
+  const [connected, setConnected] = useState(false);
+  const [lastEvent, setLastEvent] = useState(null);
+
+  useEffect(() => {
+    if (!enabled || !id) {
+      setMode("idle");
+      setConnected(false);
+      return undefined;
+    }
+
+    let active = true;
+    let serverClosed = false;
+    let fallbackTimer = null;
+    let reconnectTimer = null;
+    let reconnectAttempts = 0;
+    let currentController = null;
+    let currentHandle = null;
+
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeCurrentStream = () => {
+      const ctrl = currentController;
+      const h = currentHandle;
+      currentController = null;
+      currentHandle = null;
+      ctrl?.abort();
+      h?.close?.();
+    };
+
+    const startFallbackPolling = () => {
+      if (!active || serverClosed || fallbackTimer !== null) return;
+      clearReconnectTimer();
+      setMode("polling");
+      setConnected(false);
+      fallbackTimer = setInterval(() => {
+        if (!active) return;
+        void queryClient.invalidateQueries({
+          queryKey: sandboxKeys.sub(scope, id, "files", path),
+        });
+      }, pollIntervalMs);
+    };
+
+    const scheduleExpiredReconnect = () => {
+      if (!active || serverClosed || reconnectTimer !== null) return;
+      if (reconnectAttempts >= EXPIRED_RECONNECT_DELAYS_MS.length) {
+        startFallbackPolling();
+        return;
+      }
+      const delayMs = EXPIRED_RECONNECT_DELAYS_MS[reconnectAttempts];
+      reconnectAttempts += 1;
+      setConnected(false);
+      setMode("reconnecting");
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!active || serverClosed) return;
+        openStream({ isExpiredReconnect: true });
+      }, delayMs);
+    };
+
+    const openStream = ({ isExpiredReconnect = false } = {}) => {
+      if (!active || serverClosed) return;
+      closeCurrentStream();
+      const controller = new AbortController();
+      currentController = controller;
+      let attemptExpired = false;
+      let opened = false;
+
+      const handleAttemptFailure = () => {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          attemptExpired ||
+          serverClosed
+        ) {
+          return;
+        }
+        if (isExpiredReconnect && !opened) {
+          scheduleExpiredReconnect();
+        } else {
+          startFallbackPolling();
+        }
+      };
+
+      try {
+        const handle = api.watchFiles(id, {
+          path,
+          recursive,
+          signal: controller.signal,
+          onOpen: () => {
+            if (!active || controller.signal.aborted || serverClosed) return;
+            opened = true;
+            reconnectAttempts = 0;
+            clearFallbackTimer();
+            clearReconnectTimer();
+            setMode("live");
+            setConnected(true);
+            if (isExpiredReconnect) {
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
+          },
+          onEvent: (ev) => {
+            if (!active || !ev || controller.signal.aborted || serverClosed) {
+              return;
+            }
+            if (ev.event === "heartbeat") {
+              opened = true;
+              reconnectAttempts = 0;
+              setMode("live");
+              setConnected(true);
+              return;
+            }
+            if (ev.event === "closed") {
+              const reason = getClosedReason(ev);
+              if (reason === "expired") {
+                attemptExpired = true;
+                closeCurrentStream();
+                scheduleExpiredReconnect();
+                return;
+              }
+              serverClosed = true;
+              clearReconnectTimer();
+              clearFallbackTimer();
+              closeCurrentStream();
+              setConnected(false);
+              setMode("idle");
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.one(scope, id),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+              return;
+            }
+            if (
+              ev.event === "change" ||
+              ev.event === "create" ||
+              ev.event === "modify" ||
+              ev.event === "delete" ||
+              ev.event === "rename"
+            ) {
+              const changeEvent = {
+                type: ev.type || ev.event,
+                path: typeof ev.path === "string" ? ev.path : "",
+                ...(typeof ev.previousPath === "string"
+                  ? { previousPath: ev.previousPath }
+                  : {}),
+                isDir: Boolean(ev.isDir),
+                size: ev.size,
+                mtimeMs: ev.mtimeMs,
+                seq: ev.seq,
+                at: ev.at,
+              };
+              opened = true;
+              reconnectAttempts = 0;
+              setMode("live");
+              setConnected(true);
+              setLastEvent(changeEvent);
+              onEventRef.current?.(changeEvent);
+              void queryClient.invalidateQueries({
+                queryKey: sandboxKeys.sub(scope, id, "files"),
+              });
+            }
+          },
+        });
+
+        if (
+          currentController === controller &&
+          !controller.signal.aborted &&
+          !attemptExpired &&
+          !serverClosed
+        ) {
+          currentHandle = handle;
+        } else {
+          handle?.close?.();
+          return;
+        }
+
+        Promise.resolve(handle?.done).then(
+          (result) => {
+            if (
+              !active ||
+              controller.signal.aborted ||
+              attemptExpired ||
+              serverClosed
+            ) {
+              return;
+            }
+            if (result?.closed === true) return;
+            if (result?.ok === false || result?.ended === true) {
+              handleAttemptFailure();
+            }
+          },
+          () => {
+            handleAttemptFailure();
+          },
+        );
+      } catch {
+        handleAttemptFailure();
+      }
+    };
+
+    if (typeof api.watchFiles !== "function") {
+      startFallbackPolling();
+    } else {
+      openStream();
+    }
+
+    return () => {
+      active = false;
+      clearReconnectTimer();
+      clearFallbackTimer();
+      closeCurrentStream();
+    };
+  }, [api, enabled, id, path, pollIntervalMs, queryClient, recursive, scope]);
+
+  return { mode, connected, lastEvent };
 }
 
 export function useFileContent(id, relPath) {
@@ -314,7 +687,7 @@ export function useFileContent(id, relPath) {
   const scope = useScope();
   return useQuery({
     queryKey: sandboxKeys.sub(scope, id, "file", relPath),
-    queryFn: () => api.readFile(id, relPath),
+    queryFn: () => readFile(api, id, relPath),
     enabled: Boolean(id) && Boolean(relPath),
     retry,
   });
@@ -338,6 +711,13 @@ export function useFileBlob(id, relPath, enabled) {
 }
 
 /**
+ * Something that is pressed starts now or not at all. The library would keep
+ * it while there is no connection, with the button turning, and start it by
+ * itself when the connection is back, even hours later on another page.
+ */
+const NOW = { networkMode: "always" };
+
+/**
  * One mutation per sandbox verb. Each success refreshes everything under the
  * workspace's sandbox keys (list, detail, files, snapshots, activity).
  */
@@ -349,10 +729,37 @@ export function useSandboxMutation(run, options = {}) {
     mutationFn: (variables) => run(api, variables),
     // A retried (idempotent) mutation is re-sent soon; the user is waiting on it.
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
       await options.onSuccess?.(data, variables, context);
+    },
+  });
+}
+
+/**
+ * Save of one text file. `run` answers { file, saved }: the file as it is in
+ * the sandbox now (null when there is none), and whether this save wrote it.
+ * The page has that file at once: every other read is refreshed too, but on a
+ * busy machine that takes seconds, and the person who pressed Save isn't kept
+ * waiting for it.
+ */
+export function useSaveFile(sandboxId, path, run, { onSaved } = {}) {
+  const api = useSandboxesApi();
+  const scope = useScope();
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...NOW,
+    mutationFn: (variables) => run(api, variables),
+    onSuccess: ({ file, saved }, variables) => {
+      if (file)
+        queryClient.setQueryData(
+          sandboxKeys.sub(scope, sandboxId, "file", path),
+          file,
+        );
+      if (saved) onSaved?.(file, variables);
+      void queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
     },
   });
 }
@@ -388,6 +795,7 @@ export function usePathMutation(sandboxId, path, run, options = {}) {
   return useMutation({
     mutationFn: (variables) => run(api, variables),
     retryDelay: 400,
+    ...NOW,
     ...options,
     onSuccess: async (data, variables, context) => {
       await options.onSuccess?.(data, variables, context);
@@ -416,7 +824,9 @@ export function useDeleteSandbox(id, { onDeleted, onError } = {}) {
   const scope = useScope();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.destroy(id),
+    ...NOW,
+    // `request`: { signal, onSend }, to take it back before it has gone out.
+    mutationFn: (request) => api.destroy(id, request),
     retryDelay: 400,
     onError,
     onSuccess: async (data) => {
@@ -1109,8 +1519,13 @@ const listRow = (row) =>
 const knownListRows = (rows) =>
   Array.isArray(rows) && Array.from(rows).every(listRow);
 
+// Stands for a number that the server sends without saying who sets it: it may
+// not hold (lib/runningLimit.js), so no count reaches it and nothing is off.
+const NOT_REACHED = Number.MAX_SAFE_INTEGER;
+
 export function recoveryCapFor(listData) {
   const rows = listData?.sandboxes;
+  const sent = knownCount(listData?.caps?.maxActiveSandboxes);
   // A valid list can still lack a usable count. Running rows may omit pausedAt;
   // other malformed fields must not silently include or exclude a row.
   const countable =
@@ -1131,7 +1546,8 @@ export function recoveryCapFor(listData) {
             !row.pausedAt,
         ).length
       : null,
-    maxActiveSandboxes: knownCount(listData?.caps?.maxActiveSandboxes),
+    maxActiveSandboxes:
+      sent === null || runningLimitOf(listData.caps) ? sent : NOT_REACHED,
   };
 }
 

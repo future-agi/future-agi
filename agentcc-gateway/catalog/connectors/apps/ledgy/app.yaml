@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ledgy"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ledgy"
 description: "European equity platform built for ESOPs, VSOPs, EMI options, and multi-country compliance."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.ledgy.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.ledgy.com/"

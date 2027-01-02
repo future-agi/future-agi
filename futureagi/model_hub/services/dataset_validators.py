@@ -5,7 +5,7 @@ from datetime import datetime
 
 import structlog
 
-from model_hub.constants import MAX_FILE_SIZE_BYTES
+from model_hub.constants import MAX_FILE_SIZE_BYTES as MAX_FILE_SIZE_BYTES
 from model_hub.utils.json_path_resolver import parse_json_safely
 
 logger = structlog.get_logger(__name__)

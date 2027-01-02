@@ -13,10 +13,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
 
@@ -26,6 +28,45 @@ var errClientClosed = errors.New("client closed")
 // the connection's lifecycle, then the protocol on it (era detection, the
 // legacy session or the stateless 2026 era, every list page, list refreshes)
 // and the calls, raw for pass-through.
+// rpcFailureError records a JSON-RPC error returned by an upstream MCP server.
+type rpcFailureError struct {
+	method  string
+	code    int
+	message string
+}
+
+func (e *rpcFailureError) Error() string {
+	return fmt.Sprintf("%s error: %s", e.method, e.message)
+}
+
+// upstreamLogAttrs is an upstream MCP failure for the operator's log: its class,
+// its status or code, and how it failed in the gateway's words.
+func upstreamLogAttrs(err error) []any {
+	if err == nil {
+		return nil
+	}
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return []any{
+			"error_class", "http_status",
+			"status", statusErr.Status,
+			"error", loggedFailure(err),
+		}
+	}
+	var rpcErr *rpcFailureError
+	if errors.As(err, &rpcErr) {
+		return []any{
+			"error_class", "rpc_error",
+			"rpc_code", rpcErr.code,
+			"error", loggedFailure(err),
+		}
+	}
+	return []any{
+		"error_class", "transport",
+		"error", loggedFailure(err),
+	}
+}
+
 type Client struct {
 	serverID  string
 	transport Transport                  // read with currentTransport; tests set it before use
@@ -48,10 +89,20 @@ type Client struct {
 	// server that dies right after each handshake is retried ever more
 	// slowly, and the delay resets only after a connection has lasted
 	// reconnectResetAfter.
-	reconnectBase time.Duration // the first delay; tests shorten it
-	backoffMu     sync.Mutex
-	backoff       time.Duration // the next delay; 0 = reconnectBase
-	installedAt   time.Time     // when the current transport was installed
+	reconnectBase  time.Duration // the first delay; tests shorten it
+	pingTimeout    time.Duration // bounds one health ping; tests shorten it
+	now            func() time.Time
+	inFlight       atomic.Int64  // active tools/call, resources/read, prompts/get calls
+	lastActivity   atomic.Int64  // unix nanos of last valid upstream response or notification
+	activitySeq    atomic.Uint64 // monotonic count of valid upstream responses/notifications
+	silentTimeouts atomic.Int64  // consecutive call timeouts with no intervening upstream activity
+	silenceMu      sync.Mutex    // leaf lock guarding activeLimits, nextCallToken and recentMaxLimit
+	activeLimits   map[uint64]time.Duration
+	nextCallToken  uint64
+	recentMaxLimit time.Duration
+	backoffMu      sync.Mutex
+	backoff        time.Duration // the next delay; 0 = reconnectBase
+	installedAt    time.Time     // when the current transport was installed
 
 	ids       atomic.Int64 // request ids, unique for the client's lifetime
 	stderrCut atomic.Int64 // stdio stderr lines cut to the cap, across reconnects
@@ -59,13 +110,20 @@ type Client struct {
 	era      atomic.Pointer[string]       // the negotiated protocol version
 	settings atomic.Pointer[CallSettings] // the server's per-call settings
 	tokens   *wire.Tokens                 // progress tokens of the calls in flight
+	answers  atomic.Int32                 // answers to the server's own requests being sent
 	reinitMu sync.Mutex                   // one re-initialize at a time
 	listMu   sync.Mutex                   // one list refresh at a time
 	refresh  chan struct{}                // a coalesced list refresh request
 
 	onToolsChanged atomic.Pointer[func(serverID string, tools []Tool)]
+	onListsRead    atomic.Pointer[func()]
+	// toolsCacheTTL is the config's, or what SetToolsCacheTTL gave since then.
+	toolsCacheTTL atomic.Int64
+	newTTL        chan struct{}
 
 	cfg ClientConfig
+	// fault is why the client does not serve as it should (Fault).
+	fault atomic.Pointer[error]
 }
 
 // ClientConfig holds configuration for an MCP client connection.
@@ -121,6 +179,8 @@ type CallSettings struct {
 	// Timeout bounds one call (the server's timeout_ms); 0 takes the
 	// caller's CallOptions.Timeout (tool_call_timeout).
 	Timeout time.Duration
+	// TimeoutDefault: nobody set Timeout, so a call may go on after it (CallOptions.GoOn).
+	TimeoutDefault bool
 	// ForwardHeaders are the inbound headers copied upstream
 	// (forward_headers); config.ForwardHeaderRefused names never are.
 	ForwardHeaders []string
@@ -132,13 +192,19 @@ type CallSettings struct {
 // DefaultMaxResultBytes is mcp.max_result_bytes' default.
 const DefaultMaxResultBytes = 8 << 20
 
+const (
+	defaultPingInterval         = 30 * time.Second
+	defaultInFlightSilenceLimit = 3 * defaultPingInterval
+	defaultToolsCacheTTL        = 5 * time.Minute
+)
+
 // NewClient creates a new MCP client for an upstream server.
 func NewClient(cfg ClientConfig) *Client {
 	if cfg.PingInterval <= 0 {
-		cfg.PingInterval = 30 * time.Second
+		cfg.PingInterval = defaultPingInterval
 	}
 	if cfg.ToolsCacheTTL <= 0 {
-		cfg.ToolsCacheTTL = 5 * time.Minute
+		cfg.ToolsCacheTTL = defaultToolsCacheTTL
 	}
 	if cfg.BaseEnv == nil {
 		cfg.BaseEnv = DefaultStdioBaseEnv()
@@ -160,9 +226,13 @@ func NewClient(cfg ClientConfig) *Client {
 		serverID:      cfg.ServerID,
 		cfg:           cfg,
 		reconnectBase: time.Second,
+		pingTimeout:   10 * time.Second,
+		now:           time.Now,
 		tokens:        wire.NewTokens(),
 		refresh:       make(chan struct{}, 1),
+		newTTL:        make(chan struct{}, 1),
 	}
+	c.toolsCacheTTL.Store(int64(cfg.ToolsCacheTTL))
 	c.SetCallSettings(cfg.Call)
 	parent := cfg.Lifetime
 	if parent == nil {
@@ -187,6 +257,127 @@ func (c *Client) SetCallSettings(s CallSettings) {
 
 // CallSettings returns the server's per-call settings.
 func (c *Client) CallSettings() CallSettings { return *c.settings.Load() }
+
+func (c *Client) clockNow() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *Client) recordActivity() {
+	c.lastActivity.Store(c.clockNow().UnixNano())
+	c.activitySeq.Add(1)
+	c.silentTimeouts.Store(0)
+	c.silenceMu.Lock()
+	c.recentMaxLimit = 0
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) callSilenceLimit(ctx context.Context, settings CallSettings, opts CallOptions) time.Duration {
+	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+		return timeout
+	}
+	if opts.Longest > 0 {
+		return opts.Longest
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := dl.Sub(c.clockNow()); rem > 0 {
+			return min(rem, defaultInFlightSilenceLimit)
+		}
+	}
+	return defaultInFlightSilenceLimit
+}
+
+func (c *Client) enterCall(limit time.Duration) uint64 {
+	if limit <= 0 {
+		limit = defaultInFlightSilenceLimit
+	}
+	c.silenceMu.Lock()
+	c.nextCallToken++
+	tok := c.nextCallToken
+	if c.activeLimits == nil {
+		c.activeLimits = make(map[uint64]time.Duration)
+	}
+	c.activeLimits[tok] = limit
+	if limit > c.recentMaxLimit {
+		c.recentMaxLimit = limit
+	}
+	c.silenceMu.Unlock()
+	c.inFlight.Add(1)
+	return tok
+}
+
+func (c *Client) extendCallSilence(tok uint64, limit time.Duration) {
+	if limit <= 0 {
+		return
+	}
+	c.silenceMu.Lock()
+	if cur, ok := c.activeLimits[tok]; ok && limit > cur {
+		c.activeLimits[tok] = limit
+	}
+	if limit > c.recentMaxLimit {
+		c.recentMaxLimit = limit
+	}
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) leaveCall(tok uint64) {
+	c.inFlight.Add(-1)
+	c.silenceMu.Lock()
+	delete(c.activeLimits, tok)
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) inFlightDeferLimit() time.Duration {
+	c.silenceMu.Lock()
+	var limit time.Duration
+	for _, d := range c.activeLimits {
+		if d > limit {
+			limit = d
+		}
+	}
+	if limit == 0 {
+		limit = c.recentMaxLimit
+	}
+	c.silenceMu.Unlock()
+	if limit <= 0 {
+		limit = defaultInFlightSilenceLimit
+	}
+	if c.cfg.PingInterval > 0 {
+		limit += c.cfg.PingInterval
+	}
+	return limit
+}
+
+func (c *Client) canDeferInFlight() bool {
+	if c.inFlight.Load() <= 0 || c.silentTimeouts.Load() > 0 {
+		return false
+	}
+	last := c.lastActivity.Load()
+	if last <= 0 {
+		return true
+	}
+	return c.clockNow().Sub(time.Unix(0, last)) < c.inFlightDeferLimit()
+}
+
+func (c *Client) recordCallTimeout(t Transport, activityBefore uint64, timeout time.Duration, err error) {
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) || answer.HasWaited(err) {
+		return
+	}
+	if c.currentTransport() != t {
+		return
+	}
+	silent := c.activitySeq.Load() == activityBefore
+	if !silent && timeout > 0 {
+		if last := c.lastActivity.Load(); last > 0 && c.clockNow().Sub(time.Unix(0, last)) >= timeout {
+			silent = true
+		}
+	}
+	if silent {
+		c.silentTimeouts.Add(1)
+	}
+}
 
 // Connect establishes the connection, performs the MCP handshake, and
 // discovers tools. ctx bounds the handshake only: a stdio child keeps running
@@ -241,21 +432,22 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	defer c.listMu.Unlock()
 
 	var tools []Tool
-	toolsOK := false
-	if raw, err := c.listAll(ctx, t, MethodToolsList, "tools"); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", err)
-	} else if decoded, err := decodeList[Tool](raw); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", fmt.Errorf("decode tools/list: %w", err))
-	} else {
-		tools, toolsOK = decoded, true
+	raw, toolsErr := c.listAll(ctx, t, MethodToolsList, "tools")
+	if toolsErr == nil {
+		if tools, toolsErr = decodeList[Tool](raw); toolsErr != nil {
+			toolsErr = fmt.Errorf("decode tools/list: %w", toolsErr)
+		}
+	}
+	if toolsErr != nil {
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(toolsErr)...)...)
 	}
 
 	var resources []Resource
 	resourcesOK := false
 	if raw, err := c.listAll(ctx, t, MethodResourcesList, "resources"); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	} else if decoded, err := decodeList[Resource](raw); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", fmt.Errorf("decode resources/list: %w", err))
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode resources/list: %w", err))...)...)
 	} else {
 		resources, resourcesOK = decoded, true
 	}
@@ -263,9 +455,9 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	var prompts []Prompt
 	promptsOK := false
 	if raw, err := c.listAll(ctx, t, MethodPromptsList, "prompts"); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	} else if decoded, err := decodeList[Prompt](raw); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", fmt.Errorf("decode prompts/list: %w", err))
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode prompts/list: %w", err))...)...)
 	} else {
 		prompts, promptsOK = decoded, true
 	}
@@ -286,7 +478,8 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	if promptsOK {
 		c.prompts.Store(&prompts)
 	}
-	if toolsOK {
+	c.toolsListed(ctx, toolsErr)
+	if toolsErr == nil {
 		old := c.tools.Swap(&tools)
 		if old == nil || !sameRaw(*old, tools, func(t Tool) []byte { return t.Raw }) {
 			if fn := c.onToolsChanged.Load(); fn != nil {
@@ -295,6 +488,13 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 		}
 	}
 	return nil
+}
+
+// listsRead tells whoever keeps a copy of the lists (SetOnListsRead).
+func (c *Client) listsRead() {
+	if fn := c.onListsRead.Load(); fn != nil {
+		(*fn)()
+	}
 }
 
 // transportErr is why t stopped on its own, for a transport that can tell.
@@ -325,6 +525,11 @@ func (c *Client) install(t Transport) {
 	c.backoffMu.Lock()
 	c.installedAt = time.Now()
 	c.backoffMu.Unlock()
+	c.lastActivity.Store(c.clockNow().UnixNano())
+	c.silentTimeouts.Store(0)
+	c.silenceMu.Lock()
+	c.recentMaxLimit = 0
+	c.silenceMu.Unlock()
 	c.healthy.Store(true)
 	go c.healthLoop(monitors, t)
 	go c.refreshLoop(monitors, t)
@@ -335,6 +540,7 @@ func (c *Client) install(t Transport) {
 	if err := transportErr(t); err != nil {
 		c.transportStopped(t, err)
 	}
+	c.listsRead()
 }
 
 func (c *Client) currentTransport() Transport {
@@ -369,12 +575,16 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]inte
 	if err != nil {
 		return nil, err
 	}
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
+	activityBefore := c.activitySeq.Load()
 	params, err := json.Marshal(ToolCallParams{Name: name, Arguments: args})
 	if err != nil {
 		return nil, err
 	}
 	resp, err := c.exchange(ctx, t, MethodToolsCall, params, sendOptions{}, mirrorInput{schema: c.toolSchema(name)})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, fmt.Errorf("tools/call: %w", err)
 	}
 	if resp.Error != nil {
@@ -404,9 +614,13 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*ReadResourceRes
 	if err != nil {
 		return nil, fmt.Errorf("server %s is unavailable", c.serverID)
 	}
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
+	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(ReadResourceParams{URI: uri})
 	resp, err := c.exchange(ctx, t, MethodResourcesRead, params, sendOptions{}, mirrorInput{})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, err
 	}
 	if resp.Error != nil {
@@ -435,9 +649,13 @@ func (c *Client) GetPrompt(ctx context.Context, name string, arguments map[strin
 	if err != nil {
 		return nil, fmt.Errorf("server %s is unavailable", c.serverID)
 	}
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
+	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(GetPromptParams{Name: name, Arguments: arguments})
 	resp, err := c.exchange(ctx, t, MethodPromptsGet, params, sendOptions{}, mirrorInput{})
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, 0, err)
 		return nil, err
 	}
 	if resp.Error != nil {
@@ -558,7 +776,8 @@ func (c *Client) transportStopped(t Transport, cause error) {
 		return
 	}
 	c.healthy.Store(false)
-	slog.Warn("mcp upstream stopped; reconnecting", "server", c.serverID, "error", cause)
+	c.fault.Store(&cause)
+	slog.Warn("mcp upstream stopped; reconnecting", append([]any{"server", c.serverID}, upstreamLogAttrs(cause)...)...)
 	c.startReconnect()
 }
 
@@ -575,6 +794,10 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 	ticker := time.NewTicker(c.cfg.PingInterval)
 	defer ticker.Stop()
 
+	if c.lastActivity.Load() <= 0 {
+		c.lastActivity.Store(c.clockNow().UnixNano())
+	}
+	serialized := c.cfg.TransportType == "stdio" || c.cfg.TransportType == "sse"
 	failures := 0
 	for {
 		select {
@@ -582,20 +805,56 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			return
 		case <-ticker.C:
 		}
-		pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if c.canDeferInFlight() {
+			if serialized {
+				// Serialized transports (stdio, 2024-11-05 HTTP+SSE) may not
+				// answer pings while executing a long call. Defer pings only
+				// while no call has silently timed out and upstream silence
+				// stays within the active call silence budget; process exit or
+				// SSE EOF still reports immediately via transportStopped.
+				failures = 0
+				continue
+			}
+			if last := c.lastActivity.Load(); last > 0 && c.clockNow().Sub(time.Unix(0, last)) < c.cfg.PingInterval && c.Fault() == nil {
+				failures = 0
+				continue
+			}
+		}
+		pingActivity := c.activitySeq.Load()
+		pingTimeout := c.pingTimeout
+		if pingTimeout <= 0 {
+			pingTimeout = 10 * time.Second
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
 		err := c.ping(pingCtx, t)
+		pingTimedOut := pingCtx.Err() == context.DeadlineExceeded
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
+		if err == nil || errors.Is(err, errPingRefused) {
+			c.recordActivity()
+			failures = 0
+			// The server is there, and may not take the credential any more. Its
+			// tool list tells, and tells when it is right again.
+			if err != nil || c.Fault() != nil {
+				c.relistTools(ctx, t)
+			}
+			continue
+		}
+		if c.activitySeq.Load() != pingActivity {
+			failures = 0
+			continue
+		}
+		if c.canDeferInFlight() && (pingTimedOut || errors.Is(err, context.DeadlineExceeded)) {
 			failures = 0
 			continue
 		}
 		failures++
-		slog.Warn("mcp ping failed", "server", c.serverID, "failures", failures, "error", err)
+		slog.Warn("mcp ping failed", append([]any{"server", c.serverID, "failures", failures}, upstreamLogAttrs(err)...)...)
 		if failures >= 3 {
 			c.healthy.Store(false)
+			c.fault.Store(&err)
 			slog.Error("mcp server marked unhealthy", "server", c.serverID)
 			c.startReconnect()
 			return
@@ -666,7 +925,8 @@ func (c *Client) redial() bool {
 	defer cancel()
 	t, err := c.dial(ctx)
 	if err != nil {
-		slog.Warn("mcp reconnect failed", "server", c.serverID, "error", err)
+		c.fault.Store(&err)
+		slog.Warn("mcp reconnect failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 		return false
 	}
 	// Cleared before install, so a transport dead on arrival reconnects again.
@@ -716,6 +976,7 @@ func (c *Client) startStdio(ctx context.Context) (*StdioTransport, error) {
 		stderrMaxLine:   cfg.StderrMaxLineBytes,
 		stderrRedactor:  cfg.StderrRedactor,
 		stderrCut:       &c.stderrCut,
+		onMessage:       c.handleMessage,
 	})
 	t.opts.onDead = func(err error) { c.transportStopped(t, err) }
 	if err := t.Start(ctx); err != nil {
@@ -818,10 +1079,10 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 	params, _ := json.Marshal(InitializeParams{ProtocolVersion: version, Capabilities: ClientCapabilities{}, ClientInfo: gatewayClientInfo})
 	resp, err := c.send(ctx, t, &Message{JSONRPC: "2.0", ID: c.newID(), Method: MethodInitialize, Params: params}, sendOptions{})
 	if err != nil {
-		return fmt.Errorf("initialize: %w", err)
+		return AtStep(MethodInitialize, err)
 	}
 	if resp.Error != nil {
-		return fmt.Errorf("initialize error: %s", resp.Error.Message)
+		return &rpcFailureError{method: "initialize", code: resp.Error.Code, message: resp.Error.Message}
 	}
 	var result InitializeResult
 	_ = json.Unmarshal(resp.Result, &result)
@@ -830,11 +1091,11 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 		negotiated = version
 	}
 	if negotiated == wire.Version2026 || !slices.Contains(config.MCPProtocolVersions(), negotiated) {
-		return fmt.Errorf("initialize: the server chose protocol version %q, which the gateway does not speak", negotiated)
+		return AtStep(MethodInitialize, fmt.Errorf("%w: %q", errProtocolVersion, negotiated))
 	}
 	c.useEra(t, negotiated)
 	if _, err := c.send(ctx, t, &Message{JSONRPC: "2.0", Method: MethodInitialized}, sendOptions{}); err != nil {
-		slog.Warn("failed to send initialized notification", "server", c.serverID, "error", err)
+		slog.Warn("failed to send initialized notification", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	return nil
 }
@@ -951,20 +1212,31 @@ func (c *Client) send(ctx context.Context, t Transport, msg *Message, opts sendO
 		return nil, errUndecodable
 	}
 	if err == nil && resp != nil {
-		if len(resp.Result) > 0 {
-			if _, err := contentpolicy.SelectResult(resp.Result, opts.maxBytes); err != nil {
-				return nil, contentTransportError(err)
-			}
-		}
-		raw, marshalErr := json.Marshal(resp)
-		if marshalErr != nil {
-			return nil, contentpolicy.ErrShape
-		}
-		if err := contentpolicy.Envelope(raw, opts.maxBytes); err != nil {
-			return nil, contentTransportError(err)
+		c.recordActivity()
+		answer.InTurn(ctx, len(resp.Result), func() { err = checkResponse(resp, opts.maxBytes) })
+		if err != nil {
+			return nil, err
 		}
 	}
 	return resp, err
+}
+
+// checkResponse refuses a response whose result, or whole text, is over the content
+// bounds.
+func checkResponse(resp *Message, maxBytes int64) error {
+	if len(resp.Result) > 0 {
+		if _, err := contentpolicy.SelectResult(resp.Result, maxBytes); err != nil {
+			return contentTransportError(err)
+		}
+	}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		return contentpolicy.ErrShape
+	}
+	if err := contentpolicy.Envelope(raw, maxBytes); err != nil {
+		return contentTransportError(err)
+	}
+	return nil
 }
 
 // cancelUpstream tells the upstream to stop the request id (best effort).
@@ -978,7 +1250,7 @@ func (c *Client) cancelUpstream(t Transport, id json.RawMessage, cause error) {
 	ctx, cancel := context.WithTimeout(c.life, 2*time.Second)
 	defer cancel()
 	if _, err := t.Send(ctx, &Message{JSONRPC: "2.0", Method: MethodCancelled, Params: params}); err != nil {
-		slog.Debug("mcp cancel notification not sent", "server", c.serverID, "error", err)
+		slog.Debug("mcp cancel notification not sent", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 }
 
@@ -1016,9 +1288,12 @@ func (c *Client) reprobe(ctx context.Context, t Transport) error {
 	return c.initialize(ctx, t, ProtocolVersion)
 }
 
+// errPingRefused is an answer to a ping that refuses the credential.
+var errPingRefused = errors.New("mcp upstream: the ping was refused")
+
 // ping checks the upstream is answering: ping, or server/discover on the
 // 2026 era, which removed ping. A JSON-RPC or HTTP error answer still means
-// the server is there.
+// the server is there; errPingRefused is one with 401 or 403.
 func (c *Client) ping(ctx context.Context, t Transport) error {
 	method := MethodPing
 	if c.is2026() {
@@ -1027,10 +1302,47 @@ func (c *Client) ping(ctx context.Context, t Transport) error {
 	_, err := c.exchange(ctx, t, method, nil, sendOptions{}, mirrorInput{})
 	var se *HTTPStatusError
 	var limited *ratelimit.Error
+	if errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden) {
+		return errPingRefused
+	}
 	if errors.As(err, &se) || errors.As(err, &limited) {
 		return nil
 	}
 	return err
+}
+
+// Fault is why the client has no connection, or why its server gives no list of its
+// tools; nil when neither is so.
+func (c *Client) Fault() error {
+	if err := c.fault.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// toolsListed keeps what a tools/list on ctx ended with. A server that does not
+// know the method has no tools, one that asks to wait keeps the ones it named, and
+// a listing that the gateway ended says nothing.
+func (c *Client) toolsListed(ctx context.Context, err error) {
+	var rpc *rpcFailureError
+	var limited *ratelimit.Error
+	switch {
+	case err == nil, errors.As(err, &rpc) && rpc.code == ErrCodeMethodNotFound:
+		c.fault.Store(nil)
+	case errors.As(err, &limited), ctx.Err() != nil:
+	default:
+		c.fault.Store(&err)
+	}
+}
+
+// relistTools lists the tools again; a failure keeps the list held before.
+func (c *Client) relistTools(ctx context.Context, t Transport) {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
+	if err := c.discoverTools(ctx, t); err != nil {
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
+	}
+	c.listsRead()
 }
 
 // --- Lists ---------------------------------------------------------------------
@@ -1046,10 +1358,10 @@ func (c *Client) listAll(ctx context.Context, t Transport, method, key string) (
 		}
 		resp, err := c.exchange(ctx, t, method, params, sendOptions{}, mirrorInput{})
 		if err != nil {
-			return nil, "", fmt.Errorf("%s: %w", method, err)
+			return nil, "", AtStep(method, err)
 		}
 		if resp.Error != nil {
-			return nil, "", fmt.Errorf("%s error: %s", method, resp.Error.Message)
+			return nil, "", &rpcFailureError{method: method, code: resp.Error.Code, message: resp.Error.Message}
 		}
 		return decodeContentListPage(resp.Result, key)
 	}, limit)
@@ -1075,19 +1387,21 @@ func (c *Client) refreshLists(ctx context.Context, t Transport) {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
 	if err := c.discoverTools(ctx, t); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", err)
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	if err := c.discoverResources(ctx, t); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	if err := c.discoverPrompts(ctx, t); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
+	c.listsRead()
 }
 
 // discoverTools lists every tool page and caches the list; a list that
 // differs from the one held emits the change event.
-func (c *Client) discoverTools(ctx context.Context, t Transport) error {
+func (c *Client) discoverTools(ctx context.Context, t Transport) (err error) {
+	defer func() { c.toolsListed(ctx, err) }()
 	raw, err := c.listAll(ctx, t, MethodToolsList, "tools")
 	if err != nil {
 		return err
@@ -1150,18 +1464,48 @@ func (c *Client) requestRefresh() {
 // refreshLoop refreshes the lists every ToolsCacheTTL and on request (an
 // upstream list_changed), until t's monitors end.
 func (c *Client) refreshLoop(ctx context.Context, t Transport) {
-	ttl := time.NewTicker(c.cfg.ToolsCacheTTL)
+	ttl := time.NewTicker(time.Duration(c.toolsCacheTTL.Load()))
 	defer ttl.Stop()
+	serialized := c.cfg.TransportType == "stdio" || c.cfg.TransportType == "sse"
 	for {
+		periodic := false
 		select {
 		case <-ctx.Done():
 			return
+		case <-c.newTTL:
+			ttl.Reset(time.Duration(c.toolsCacheTTL.Load()))
+			continue
 		case <-ttl.C:
+			periodic = true
 		case <-c.refresh:
+		}
+		if periodic && serialized && c.inFlight.Load() > 0 {
+			continue
 		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		c.refreshLists(rctx, t)
 		cancel()
+	}
+}
+
+// SetOnListsRead sets a callback for each time that the lists were read again, whether
+// they changed or not: after the interval, on request, with a new connection, and when a
+// fault is over. A pool takes them over then, and needs no clock of its own. It is called
+// while no other reading goes on, so it only takes note.
+func (c *Client) SetOnListsRead(fn func()) { c.onListsRead.Store(&fn) }
+
+// SetToolsCacheTTL makes d the time between two readings of the lists, from now on. 0 is
+// the default.
+func (c *Client) SetToolsCacheTTL(d time.Duration) {
+	if d <= 0 {
+		d = defaultToolsCacheTTL
+	}
+	if c.toolsCacheTTL.Swap(int64(d)) == int64(d) {
+		return
+	}
+	select {
+	case c.newTTL <- struct{}{}:
+	default: // the loop has not read the one before yet, and reads this one with it
 	}
 }
 
@@ -1214,7 +1558,7 @@ func (c *Client) listenLoop(ctx context.Context, t Transport) {
 			return
 		case errors.Is(err, errSessionNotFound):
 			if rerr := c.reinitialize(ctx, t, sid); rerr != nil {
-				slog.Warn("mcp re-initialize for the notification stream failed", "server", c.serverID, "error", rerr)
+				slog.Warn("mcp re-initialize for the notification stream failed", append([]any{"server", c.serverID}, upstreamLogAttrs(rerr)...)...)
 			}
 		}
 		if time.Since(opened) > listenMaxBackoff {
@@ -1234,6 +1578,10 @@ func (c *Client) listenLoop(ctx context.Context, t Transport) {
 // change refreshes the lists, progress goes to the call whose token it
 // carries (anything else is dropped), and a server request is answered.
 func (c *Client) handleMessage(m *Message) {
+	if m == nil {
+		return
+	}
+	c.recordActivity()
 	switch {
 	case m.Method == MethodToolsListChanged || m.Method == methodResourcesListChanged || m.Method == methodPromptsListChanged:
 		c.requestRefresh()
@@ -1246,12 +1594,22 @@ func (c *Client) handleMessage(m *Message) {
 	}
 }
 
+// maxServerAnswers is how many answers to one server's own requests are sent
+// at a time. Each holds a goroutine and a POST until the server takes it.
+const maxServerAnswers = 8
+
 // answerServerRequest answers a legacy server's own request: ping, and a
 // refusal for everything else (elicitation and sampling belong to the translation step), so the
-// server never waits on the gateway.
+// server never waits on the gateway. A server that sends requests faster than
+// it takes the answers gets no answer to those past maxServerAnswers.
 func (c *Client) answerServerRequest(m *Message) {
 	t := c.currentTransport()
 	if t == nil {
+		return
+	}
+	if c.answers.Add(1) > maxServerAnswers {
+		c.answers.Add(-1)
+		slog.Debug("mcp server request dropped: too many answers are waiting on the server", "server", c.serverID, "method", m.Method)
 		return
 	}
 	resp := NewErrorResponse(m.ID, ErrCodeMethodNotFound, "the gateway does not serve "+m.Method)
@@ -1259,10 +1617,11 @@ func (c *Client) answerServerRequest(m *Message) {
 		resp, _ = NewResponse(m.ID, struct{}{})
 	}
 	go func() {
+		defer c.answers.Add(-1)
 		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		if _, err := t.Send(ctx, resp); err != nil {
-			slog.Debug("mcp answer to a server request not sent", "server", c.serverID, "method", m.Method, "error", err)
+			slog.Debug("mcp answer to a server request not sent", append([]any{"server", c.serverID, "method", m.Method}, upstreamLogAttrs(err)...)...)
 		}
 	}()
 }
@@ -1336,23 +1695,95 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		return nil, err
 	}
 	settings := c.CallSettings()
-	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
+	callTok := c.enterCall(c.callSilenceLimit(ctx, settings, opts))
+	defer c.leaveCall(callTok)
+	activityBefore := c.activitySeq.Load()
+	caller, stop, start, full := ctx, func() {}, c.clockNow(), ""
+	var pt *progressTracker
+	timeout := firstSet(settings.Timeout, opts.Timeout)
+	if timeout > 0 {
+		extender := deadlineExtenderOf(ctx)
+		hasProgress := opts.ProgressToken != ""
+		needsSlot := opts.GoOn != nil && (settings.Timeout <= 0 || settings.TimeoutDefault)
+		if hasProgress {
+			pt = newProgressTracker(start, timeout, opts.MaxTimeout, extender, needsSlot, c.clockNow)
+		}
+		var goOn func() time.Duration
+		if needsSlot {
+			leave := func() {}
+			defer func() { leave() }()
+			goOn = func() (more time.Duration) {
+				var left func()
+				if more, left, full = opts.GoOn(); left != nil {
+					leave = left
+				}
+				if more <= 0 {
+					return 0
+				}
+				if pt != nil {
+					more = pt.onSlotGranted(more)
+					if more <= 0 {
+						return 0
+					}
+				}
+				newLimit := max(timeout+more, c.clockNow().Sub(start)+more)
+				if opts.Longest > 0 && !hasProgress {
+					wholeLimit := max(opts.Longest, timeout)
+					if newLimit > wholeLimit {
+						newLimit = wholeLimit
+					}
+				}
+				c.extendCallSilence(callTok, newLimit)
+				if extender != nil {
+					extender(c.clockNow().Add(more))
+				}
+				return more
+			}
+		}
+		if opts.Longest > 0 {
+			wholeLimit := max(opts.Longest, timeout)
+			if hasProgress {
+				maxPossible := maxProgressDeadline(timeout, opts.MaxTimeout)
+				if needsSlot && opts.MaxTimeout == 0 && maxPossible < DefaultMaxProgressCeiling {
+					maxPossible = DefaultMaxProgressCeiling
+				}
+				wholeLimit = max(wholeLimit, maxPossible)
+			}
+			whole, cancel := context.WithTimeout(ctx, wholeLimit)
+			defer cancel()
+			ctx = whole
+		}
+		limited, cancel := models.WithStreamLimitGoOn(ctx, timeout, goOn) // rests while the answer waits for memory
+		if pt != nil {
+			pt.attach(limited)
+			stop = func() {
+				cancel()
+				pt.stop()
+			}
+			defer stop()
+			ctx = pt
+		} else {
+			defer cancel()
+			ctx, stop = limited, cancel
+		}
 	}
 	meta := make(map[string]json.RawMessage, len(opts.Meta)+1)
 	for k, v := range opts.Meta {
 		meta[k] = v
 	}
+	releaseToken := func() {}
 	if opts.ProgressToken != "" {
 		sink, _ := ctx.Value(notificationSinkKey{}).(func(*Message))
 		token, release := c.tokens.Issue(progressTokenJSON(opts.ProgressToken), func(p json.RawMessage) {
+			if pt != nil && ctx.Err() == nil {
+				pt.Extend(p)
+			}
 			if sink != nil {
 				sink(&Message{JSONRPC: "2.0", Method: MethodProgress, Params: p})
 			}
 		})
-		defer release()
+		releaseToken = release
+		defer func() { releaseToken() }()
 		meta[wire.MetaProgressToken] = token
 	}
 	body, err := json.Marshal(params)
@@ -1364,7 +1795,12 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	so := sendOptions{auth: opts.Auth, header: wire.Forwarded(opts.ForwardHeaders, settings.ForwardHeaders), maxBytes: settings.MaxResultBytes}
 	resp, err := c.exchange(ctx, t, method, body, so, mirrorInput{schema: schema, inbound: opts.ForwardHeaders})
+	timeIsUp := ctx.Err() == context.DeadlineExceeded && caller.Err() == nil
+	releaseToken()
+	releaseToken = func() {}
+	stop() // goOn has set full, or does not run any more
 	if err != nil {
+		c.recordCallTimeout(t, activityBefore, timeout, err)
 		// A throttle met while recovering (re-initialize, era probe) wraps
 		// the refusal that started the recovery; the throttle is the answer.
 		var limited *ratelimit.Error
@@ -1374,6 +1810,9 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		var se *HTTPStatusError
 		if errors.As(err, &se) && se.RPC != nil {
 			return nil, &UpstreamError{Code: se.RPC.Code, Message: se.RPC.Message, Data: se.RPC.Data}
+		}
+		if timeIsUp && errors.Is(err, context.DeadlineExceeded) && !answer.HasWaited(err) {
+			return nil, &callTimeout{after: c.clockNow().Sub(start), full: full, err: err}
 		}
 		return nil, err
 	}
@@ -1405,4 +1844,12 @@ func progressTokenJSON(s string) json.RawMessage {
 		}
 	}
 	return mustJSON(s)
+}
+
+// LogSecrets returns the credentials configured on this MCP client for log redaction.
+func (c *Client) LogSecrets() []string {
+	if c == nil {
+		return nil
+	}
+	return c.cfg.Auth.Secrets()
 }

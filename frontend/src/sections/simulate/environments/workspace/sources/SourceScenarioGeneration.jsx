@@ -73,7 +73,7 @@ export default function SourceScenarioGeneration({ review, onDismiss }) {
         <Alert
           severity="error"
           action={
-            <Button color="inherit" onClick={query.refetch}>
+            <Button variant="outlined" color="inherit" onClick={query.refetch}>
               Retry
             </Button>
           }
@@ -86,7 +86,7 @@ export default function SourceScenarioGeneration({ review, onDismiss }) {
           severity="error"
           action={
             !rebuildMessage && (
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 disabled={!canEdit || retry.isPending}
                 onClick={() => retry.mutate()}

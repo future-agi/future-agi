@@ -272,21 +272,20 @@ def test_a_batch_without_a_workspace_uses_the_default_workspace_project(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "project_type,redacted", [("observe", True), (None, False), ("unknown", False)]
-)
-def test_the_span_project_type_picks_the_project(
-    organization, workspace, engines, project_type, redacted
+@pytest.mark.parametrize("project_type", ["observe", "experiment", None, "unknown"])
+def test_the_span_project_type_does_not_decide(
+    organization, workspace, engines, project_type
 ):
-    """Only the observe project redacts. A span without a known project type is
-    stored in an experiment project of that name, which does not exist yet."""
+    """The setting is name-wide: the redacting observe project of the name
+    redacts a span of any project type, including one stored in an experiment
+    project of that name."""
     project = _project(organization, workspace, redaction=True)
     probe = _span(project)
     probe["project_type"] = project_type
 
     scrub_pii_in_otel_spans([probe], str(organization.id), workspace.id)
 
-    assert (EMAIL in json.dumps(probe)) is not redacted
+    assert EMAIL not in json.dumps(probe)
 
 
 @pytest.mark.django_db
@@ -582,8 +581,35 @@ def test_native_skill_availability_is_stored_as_tokens(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "availability",
+    [json.dumps(_AVAILABILITY), _AVAILABILITY],
+    ids=["text", "list"],
+)
+def test_rest_single_span_stores_decoded_skill_availability_without_redaction(
+    auth_client, organization, user, workspace, availability
+):
+    """JSON text and list payloads are both stored as the decoded list, with the
+    contact kept when the project's PII redaction is off."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        NATIVE_AVAILABILITY: availability,
+    }
+
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(SINGLE_SPAN_INGEST, [data], format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    stored = ObservationSpan.no_workspace_objects.get(pk=data["span_id"])
+    for attributes in (stored.span_attributes, stored.eval_attributes):
+        assert attributes[NATIVE_AVAILABILITY] == _AVAILABILITY
+
+
+@pytest.mark.django_db
 def test_skill_read_markers_sent_with_the_span_are_not_stored(
-    organization, user, workspace
+    auth_client, organization, user, workspace
 ):
     """Only batch ingestion's adapters set a skill-read marker. This path runs
     none, so a marker in the payload is dropped before the span is stored."""
@@ -592,18 +618,21 @@ def test_skill_read_markers_sent_with_the_span_are_not_stored(
     data["attributes"] = {
         "fi.span.kind": "CHAIN",
         MARKER_PREFIX + "evidence": "agent_read_unverified",
+        "fi.external.skill_\x00read.name": "nul-marker",
         MARKER_PREFIX + "name": "refund-policy",
         MARKER_PREFIX + "tool": "Read",
     }
 
-    span = create_single_otel_span(
-        data, str(organization.id), str(user.id), str(workspace.id)
-    )
-    span.refresh_from_db()
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(SINGLE_SPAN_INGEST, [data], format="json")
 
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    span = ObservationSpan.no_workspace_objects.get(pk=data["span_id"])
     for stored in (span.span_attributes, span.eval_attributes):
         assert stored["fi.span.kind"] == "CHAIN"
-        assert not [key for key in stored if key.startswith(MARKER_PREFIX)]
+        assert not [
+            key for key in stored if key.replace("\x00", "").startswith(MARKER_PREFIX)
+        ]
 
 
 @pytest.mark.django_db

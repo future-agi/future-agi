@@ -50,6 +50,12 @@ export function downloadText(name, text, type = "text/plain") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Save a notebook (snippets/notebook.js) as the .ipynb file `fileName`. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function downloadNotebook(fileName, jsonString) {
+  downloadText(fileName, jsonString, "application/x-ipynb+json");
+}
+
 const MONO =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
 export const COLLAPSE_OVER = 40;
@@ -99,7 +105,7 @@ export default function ScriptBlock({
               onClick={() => downloadText(fileName, copyText ?? text)}
               sx={{ bgcolor: "background.neutral", mr: 0.5 }}
             >
-              <Iconify icon="mdi:download" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </IconButton>
           ) : null}
           <CopyButton
@@ -115,7 +121,7 @@ export default function ScriptBlock({
         language={language === "bash" ? "bash" : language}
         wrapLongLines={wrap}
         customStyle={{
-          fontSize: "12px",
+          fontSize: "11px",
           lineHeight: 1.55,
           borderRadius: "8px",
           textAlign: "left",

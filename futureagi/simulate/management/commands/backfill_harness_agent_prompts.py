@@ -121,7 +121,8 @@ class Command(BaseCommand):
     ) -> None:
         if _is_shortened(agent.description, full, excerpts):
             agent.description = full
-            agent.save(update_fields=["description", "updated_at"])
+            # Not "updated_at": the Agents list orders by it, and a data fix is not use.
+            agent.save(update_fields=["description"])
             totals["agents"] += 1
 
         for version in AgentVersion.no_workspace_objects.filter(agent_definition=agent):

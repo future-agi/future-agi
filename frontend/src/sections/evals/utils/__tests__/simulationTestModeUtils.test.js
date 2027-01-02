@@ -5,6 +5,7 @@ import {
   VOICE_ONLY_METRICS,
   isHiddenPickerPath,
   isTextCallDetail,
+  transcriptTurns,
   translateDeepScenarioColumn,
 } from "../simulationTestModeUtils";
 
@@ -12,11 +13,15 @@ describe("isTextCallDetail", () => {
   it("returns true for chat / prompt sims on simulation.call_type", () => {
     expect(isTextCallDetail({ simulation: { call_type: "text" } })).toBe(true);
     expect(isTextCallDetail({ simulation: { call_type: "chat" } })).toBe(true);
-    expect(isTextCallDetail({ simulation: { call_type: "prompt" } })).toBe(true);
+    expect(isTextCallDetail({ simulation: { call_type: "prompt" } })).toBe(
+      true,
+    );
   });
 
   it("returns false for voice sims", () => {
-    expect(isTextCallDetail({ simulation: { call_type: "voice" } })).toBe(false);
+    expect(isTextCallDetail({ simulation: { call_type: "voice" } })).toBe(
+      false,
+    );
   });
 
   it("falls back to call_type / simulation_call_type when nested missing", () => {
@@ -34,7 +39,9 @@ describe("isTextCallDetail", () => {
   it("does not treat direction (Inbound/Outbound) as text call", () => {
     // regression: an earlier version had call_type precedence over
     // simulation_call_type, so "Inbound" (direction) shadowed "text" (modality)
-    expect(isTextCallDetail({ simulation: { call_type: "Inbound" } })).toBe(false);
+    expect(isTextCallDetail({ simulation: { call_type: "Inbound" } })).toBe(
+      false,
+    );
   });
 
   it("prefers simulation_call_type over call_type when both are populated", () => {
@@ -43,7 +50,10 @@ describe("isTextCallDetail", () => {
       isTextCallDetail({ call_type: "Inbound", simulation_call_type: "text" }),
     ).toBe(true);
     expect(
-      isTextCallDetail({ call_type: "outboundPhoneCall", simulation_call_type: "text" }),
+      isTextCallDetail({
+        call_type: "outboundPhoneCall",
+        simulation_call_type: "text",
+      }),
     ).toBe(true);
     expect(
       isTextCallDetail({ call_type: "Inbound", simulation_call_type: "voice" }),
@@ -71,7 +81,9 @@ describe("isHiddenPickerPath", () => {
   it("does not block unrelated fields", () => {
     expect(isHiddenPickerPath("agent.name", true)).toBe(false);
     expect(isHiddenPickerPath("call.transcript", true)).toBe(false);
-    expect(isHiddenPickerPath("scenario_columns.persona.value", true)).toBe(false);
+    expect(isHiddenPickerPath("scenario_columns.persona.value", true)).toBe(
+      false,
+    );
   });
 
   it("substring safety: does not block `customer_number_display` when only `customer_number` is hidden", () => {
@@ -81,9 +93,9 @@ describe("isHiddenPickerPath", () => {
 
 describe("translateDeepScenarioColumn", () => {
   it("rewrites deep paths to walker form", () => {
-    expect(translateDeepScenarioColumn("scenario.columns.persona.personality")).toBe(
-      "scenario_columns.persona.value.personality",
-    );
+    expect(
+      translateDeepScenarioColumn("scenario.columns.persona.personality"),
+    ).toBe("scenario_columns.persona.value.personality");
     expect(
       translateDeepScenarioColumn("scenario.columns.Ideal Outcome.name"),
     ).toBe("scenario_columns.Ideal Outcome.value.name");
@@ -100,8 +112,35 @@ describe("translateDeepScenarioColumn", () => {
   });
 
   it("preserves multi-segment subpaths", () => {
+    expect(translateDeepScenarioColumn("scenario.columns.persona.a.b.c")).toBe(
+      "scenario_columns.persona.value.a.b.c",
+    );
+  });
+});
+
+describe("transcriptTurns", () => {
+  it("splits a chat transcript into turns and keeps a multi-line message in its turn", () => {
     expect(
-      translateDeepScenarioColumn("scenario.columns.persona.a.b.c"),
-    ).toBe("scenario_columns.persona.value.a.b.c");
+      transcriptTurns(
+        "user: check the thread\nassistant: Draft reply:\n\n> which bot?\nuser: post it",
+      ),
+    ).toEqual([
+      { speaker: "user", text: "check the thread" },
+      { speaker: "assistant", text: "Draft reply:\n\n> which bot?" },
+      { speaker: "user", text: "post it" },
+    ]);
+  });
+
+  it("splits a voice transcript on agent and customer", () => {
+    expect(transcriptTurns("agent: Hello\ncustomer: Hi")).toEqual([
+      { speaker: "agent", text: "Hello" },
+      { speaker: "customer", text: "Hi" },
+    ]);
+  });
+
+  it("leaves text that does not open with a speaker alone", () => {
+    expect(transcriptTurns("check the thread\npost it")).toBeNull();
+    expect(transcriptTurns("")).toBeNull();
+    expect(transcriptTurns(42)).toBeNull();
   });
 });

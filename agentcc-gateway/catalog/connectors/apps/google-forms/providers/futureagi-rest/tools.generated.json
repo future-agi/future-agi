@@ -1,24 +1,23 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/forms/api/reference/rest",
-    "sha256": "b54960d3eb368c489704b388eff1a59e4b0dda606e527014e71f7f28f7c679da"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/forms/v1/forms-api.json",
+    "sha256": "2f73a95383908d32d38746eb38bc2628e5b72b935cc4ba041f99f174660fe5ba"
   },
   "tools": [
     {
       "name": "get_form",
-      "title": "Get Google Form",
-      "description": "Retrieve title, items, and settings of a Google Form.",
+      "title": "Read a form",
+      "description": "Read the title, items and settings of a Google Form by its id, the part of the edit link after /forms/d/.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/forms.body",
-        "https://www.googleapis.com/auth/forms.responses.readonly"
+        "https://www.googleapis.com/auth/forms.body"
       ],
       "operation": {
         "method": "GET",
@@ -29,33 +28,29 @@
         "properties": {
           "formId": {
             "type": "string",
-            "description": "Google Form ID"
+            "description": "The form id, from the edit link after /forms/d/."
           }
         },
-        "additionalProperties": false,
         "required": [
           "formId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://forms.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_form",
-      "title": "Create Google Form",
-      "description": "Create a new Google Form with title and documentTitle.",
+      "title": "Create a form",
+      "description": "Create a form with a title, for example {\"info\": {\"title\": \"Event feedback\"}}. Only the title can be set here; add questions with batch_update_form.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
-        "https://www.googleapis.com/auth/forms.body",
-        "https://www.googleapis.com/auth/forms.responses.readonly"
+        "https://www.googleapis.com/auth/forms.body"
       ],
       "operation": {
         "method": "POST",
@@ -64,36 +59,52 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "info": {
+          "unpublished": {
+            "type": "boolean",
+            "description": "Optional. Whether the form is unpublished. If set to `true`, the form doesn't accept responses. If set to `false` or unset, the form is published and accepts responses."
+          },
+          "body": {
             "type": "object",
-            "description": "Form info object with title and documentTitle",
-            "additionalProperties": true
+            "description": "The form to create.",
+            "properties": {
+              "info": {
+                "type": "object",
+                "description": "Required. The title and description of the form.",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Required. The title of the form which is visible to responders."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "title"
+                ]
+              }
+            },
+            "additionalProperties": false
           }
         },
-        "additionalProperties": false,
         "required": [
-          "info"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://forms.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "batch_update_form",
-      "title": "Update Google Form questions",
-      "description": "Add, modify, or reorder questions on a Google Form via batchUpdate.",
+      "title": "Change a form",
+      "description": "Add, change, move or delete the questions and settings of a form with a list of requests, for example {\"requests\": [{\"createItem\": {\"item\": {\"title\": \"Your name\", \"questionItem\": {\"question\": {\"textQuestion\": {}}}}, \"location\": {\"index\": 0}}}]}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
-        "https://www.googleapis.com/auth/forms.body",
-        "https://www.googleapis.com/auth/forms.responses.readonly"
+        "https://www.googleapis.com/auth/forms.body"
       ],
       "operation": {
         "method": "POST",
@@ -104,40 +115,589 @@
         "properties": {
           "formId": {
             "type": "string",
-            "description": "Form ID"
+            "description": "The form id, from the edit link after /forms/d/."
           },
-          "requests": {
-            "type": "array",
-            "description": "BatchUpdate request objects",
-            "items": {
-              "type": "object"
-            }
+          "body": {
+            "type": "object",
+            "description": "The updates to apply, in order.",
+            "properties": {
+              "requests": {
+                "type": "array",
+                "description": "Required. The update requests of this batch.",
+                "items": {
+                  "type": "object",
+                  "description": "The kinds of update requests that can be made.",
+                  "properties": {
+                    "createItem": {
+                      "type": "object",
+                      "description": "Create a new item.",
+                      "properties": {
+                        "item": {
+                          "type": "object",
+                          "description": "Required. The item to create.",
+                          "properties": {
+                            "description": {
+                              "type": "string",
+                              "description": "The description of the item."
+                            },
+                            "imageItem": {
+                              "type": "object",
+                              "description": "Displays an image on the page.",
+                              "properties": {
+                                "image": {
+                                  "type": "object",
+                                  "description": "Required. The image displayed in the item.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "itemId": {
+                              "type": "string",
+                              "description": "The item ID. On creation, it can be provided but the ID must not be already used in the form. If not provided, a new ID is assigned."
+                            },
+                            "pageBreakItem": {
+                              "type": "object",
+                              "description": "Starts a new page with a title.",
+                              "properties": {}
+                            },
+                            "questionGroupItem": {
+                              "type": "object",
+                              "description": "Poses one or more questions to the user with a single major prompt.",
+                              "properties": {
+                                "grid": {
+                                  "type": "object",
+                                  "description": "The question group is a grid with rows of multiple choice questions that share the same options. When `grid` is set, all questions in the group must be of kind `row`.",
+                                  "properties": {
+                                    "columns": {
+                                      "type": "object",
+                                      "description": "Required. The choices shared by each question in the grid. In other words, the values of the columns. Only `CHECK_BOX` and `RADIO` choices are allowed."
+                                    },
+                                    "shuffleQuestions": {
+                                      "type": "boolean",
+                                      "description": "If `true`, the questions are randomly ordered. In other words, the rows appear in a different order for every respondent."
+                                    }
+                                  }
+                                },
+                                "image": {
+                                  "type": "object",
+                                  "description": "The image displayed within the question group above the specific questions.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                },
+                                "questions": {
+                                  "type": "array",
+                                  "description": "Required. A list of questions that belong in this question group. A question must only belong to one group. The `kind` of the group may affect what types of questions are allowed.",
+                                  "items": {
+                                    "type": "object"
+                                  }
+                                }
+                              }
+                            },
+                            "questionItem": {
+                              "type": "object",
+                              "description": "Poses a question to the user.",
+                              "properties": {
+                                "image": {
+                                  "type": "object",
+                                  "description": "The image displayed within the question.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                },
+                                "question": {
+                                  "type": "object",
+                                  "description": "Required. The displayed question.",
+                                  "properties": {
+                                    "choiceQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose from a pre-defined set of options."
+                                    },
+                                    "dateQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a date."
+                                    },
+                                    "fileUploadQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can upload one or more files."
+                                    },
+                                    "grading": {
+                                      "type": "object",
+                                      "description": "Grading setup for the question."
+                                    },
+                                    "questionId": {
+                                      "type": "string",
+                                      "description": "Read only. The question ID. On creation, it can be provided but the ID must not be already used in the form. If not provided, a new ID is assigned."
+                                    },
+                                    "ratingQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose a rating from a pre-defined set of icons."
+                                    },
+                                    "required": {
+                                      "type": "boolean",
+                                      "description": "Whether the question must be answered in order for a respondent to submit their response."
+                                    },
+                                    "rowQuestion": {
+                                      "type": "object",
+                                      "description": "A row of a QuestionGroupItem."
+                                    },
+                                    "scaleQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose a number from a range."
+                                    },
+                                    "textQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a free text response."
+                                    },
+                                    "timeQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a time."
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "textItem": {
+                              "type": "object",
+                              "description": "Displays a title and description on the page.",
+                              "properties": {}
+                            },
+                            "title": {
+                              "type": "string",
+                              "description": "The title of the item."
+                            },
+                            "videoItem": {
+                              "type": "object",
+                              "description": "Displays a video on the page.",
+                              "properties": {
+                                "caption": {
+                                  "type": "string",
+                                  "description": "The text displayed below the video."
+                                },
+                                "video": {
+                                  "type": "object",
+                                  "description": "Required. The video displayed in the item.",
+                                  "properties": {
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of a video."
+                                    },
+                                    "youtubeUri": {
+                                      "type": "string",
+                                      "description": "Required. A YouTube URI."
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "location": {
+                          "type": "object",
+                          "description": "Required. Where to place the new item.",
+                          "properties": {
+                            "index": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "The index of an item in the form. This must be in the range [0..*N*), where *N* is the number of items in the form."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "deleteItem": {
+                      "type": "object",
+                      "description": "Delete an item.",
+                      "properties": {
+                        "location": {
+                          "type": "object",
+                          "description": "Required. The location of the item to delete.",
+                          "properties": {
+                            "index": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "The index of an item in the form. This must be in the range [0..*N*), where *N* is the number of items in the form."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "moveItem": {
+                      "type": "object",
+                      "description": "Move an item to a specified location.",
+                      "properties": {
+                        "newLocation": {
+                          "type": "object",
+                          "description": "Required. The new location for the item.",
+                          "properties": {
+                            "index": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "The index of an item in the form. This must be in the range [0..*N*), where *N* is the number of items in the form."
+                            }
+                          }
+                        },
+                        "originalLocation": {
+                          "type": "object",
+                          "description": "Required. The location of the item to move.",
+                          "properties": {
+                            "index": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "The index of an item in the form. This must be in the range [0..*N*), where *N* is the number of items in the form."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "updateFormInfo": {
+                      "type": "object",
+                      "description": "Update Form's Info.",
+                      "properties": {
+                        "info": {
+                          "type": "object",
+                          "description": "The info to update.",
+                          "properties": {
+                            "description": {
+                              "type": "string",
+                              "description": "The description of the form."
+                            },
+                            "title": {
+                              "type": "string",
+                              "description": "Required. The title of the form which is visible to responders."
+                            }
+                          }
+                        },
+                        "updateMask": {
+                          "type": "string",
+                          "format": "google-fieldmask",
+                          "description": "Required. Only values named in this mask are changed. At least one field must be specified. The root `info` is implied and should not be specified. A single `\"*\"` can be used as short-hand for updating every field."
+                        }
+                      }
+                    },
+                    "updateItem": {
+                      "type": "object",
+                      "description": "Update an item.",
+                      "properties": {
+                        "item": {
+                          "type": "object",
+                          "description": "Required. New values for the item. Note that item and question IDs are used if they are provided (and are in the field mask). If an ID is blank (and in the field mask) a new ID is generated. This means you can modify an item by getting the form via forms.get, modifying your local copy of that item to be how you want it, and using UpdateItemRequest to write it back, with the IDs being the same (or not in the field mask).",
+                          "properties": {
+                            "description": {
+                              "type": "string",
+                              "description": "The description of the item."
+                            },
+                            "imageItem": {
+                              "type": "object",
+                              "description": "Displays an image on the page.",
+                              "properties": {
+                                "image": {
+                                  "type": "object",
+                                  "description": "Required. The image displayed in the item.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "itemId": {
+                              "type": "string",
+                              "description": "The item ID. On creation, it can be provided but the ID must not be already used in the form. If not provided, a new ID is assigned."
+                            },
+                            "pageBreakItem": {
+                              "type": "object",
+                              "description": "Starts a new page with a title.",
+                              "properties": {}
+                            },
+                            "questionGroupItem": {
+                              "type": "object",
+                              "description": "Poses one or more questions to the user with a single major prompt.",
+                              "properties": {
+                                "grid": {
+                                  "type": "object",
+                                  "description": "The question group is a grid with rows of multiple choice questions that share the same options. When `grid` is set, all questions in the group must be of kind `row`.",
+                                  "properties": {
+                                    "columns": {
+                                      "type": "object",
+                                      "description": "Required. The choices shared by each question in the grid. In other words, the values of the columns. Only `CHECK_BOX` and `RADIO` choices are allowed."
+                                    },
+                                    "shuffleQuestions": {
+                                      "type": "boolean",
+                                      "description": "If `true`, the questions are randomly ordered. In other words, the rows appear in a different order for every respondent."
+                                    }
+                                  }
+                                },
+                                "image": {
+                                  "type": "object",
+                                  "description": "The image displayed within the question group above the specific questions.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                },
+                                "questions": {
+                                  "type": "array",
+                                  "description": "Required. A list of questions that belong in this question group. A question must only belong to one group. The `kind` of the group may affect what types of questions are allowed.",
+                                  "items": {
+                                    "type": "object"
+                                  }
+                                }
+                              }
+                            },
+                            "questionItem": {
+                              "type": "object",
+                              "description": "Poses a question to the user.",
+                              "properties": {
+                                "image": {
+                                  "type": "object",
+                                  "description": "The image displayed within the question.",
+                                  "properties": {
+                                    "altText": {
+                                      "type": "string",
+                                      "description": "A description of the image that is shown on hover and read by screenreaders."
+                                    },
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of an image."
+                                    },
+                                    "sourceUri": {
+                                      "type": "string",
+                                      "description": "Input only. The source URI is the URI used to insert the image. The source URI can be empty when fetched."
+                                    }
+                                  }
+                                },
+                                "question": {
+                                  "type": "object",
+                                  "description": "Required. The displayed question.",
+                                  "properties": {
+                                    "choiceQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose from a pre-defined set of options."
+                                    },
+                                    "dateQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a date."
+                                    },
+                                    "fileUploadQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can upload one or more files."
+                                    },
+                                    "grading": {
+                                      "type": "object",
+                                      "description": "Grading setup for the question."
+                                    },
+                                    "questionId": {
+                                      "type": "string",
+                                      "description": "Read only. The question ID. On creation, it can be provided but the ID must not be already used in the form. If not provided, a new ID is assigned."
+                                    },
+                                    "ratingQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose a rating from a pre-defined set of icons."
+                                    },
+                                    "required": {
+                                      "type": "boolean",
+                                      "description": "Whether the question must be answered in order for a respondent to submit their response."
+                                    },
+                                    "rowQuestion": {
+                                      "type": "object",
+                                      "description": "A row of a QuestionGroupItem."
+                                    },
+                                    "scaleQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can choose a number from a range."
+                                    },
+                                    "textQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a free text response."
+                                    },
+                                    "timeQuestion": {
+                                      "type": "object",
+                                      "description": "A respondent can enter a time."
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "textItem": {
+                              "type": "object",
+                              "description": "Displays a title and description on the page.",
+                              "properties": {}
+                            },
+                            "title": {
+                              "type": "string",
+                              "description": "The title of the item."
+                            },
+                            "videoItem": {
+                              "type": "object",
+                              "description": "Displays a video on the page.",
+                              "properties": {
+                                "caption": {
+                                  "type": "string",
+                                  "description": "The text displayed below the video."
+                                },
+                                "video": {
+                                  "type": "object",
+                                  "description": "Required. The video displayed in the item.",
+                                  "properties": {
+                                    "properties": {
+                                      "type": "object",
+                                      "description": "Properties of a video."
+                                    },
+                                    "youtubeUri": {
+                                      "type": "string",
+                                      "description": "Required. A YouTube URI."
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "location": {
+                          "type": "object",
+                          "description": "Required. The location identifying the item to update.",
+                          "properties": {
+                            "index": {
+                              "type": "integer",
+                              "format": "int32",
+                              "description": "The index of an item in the form. This must be in the range [0..*N*), where *N* is the number of items in the form."
+                            }
+                          }
+                        },
+                        "updateMask": {
+                          "type": "string",
+                          "format": "google-fieldmask",
+                          "description": "Required. Only values named in this mask are changed."
+                        }
+                      }
+                    },
+                    "updateSettings": {
+                      "type": "object",
+                      "description": "Updates the Form's settings.",
+                      "properties": {
+                        "settings": {
+                          "type": "object",
+                          "description": "Required. The settings to update with.",
+                          "properties": {
+                            "emailCollectionType": {
+                              "type": "string",
+                              "enum": [
+                                "EMAIL_COLLECTION_TYPE_UNSPECIFIED",
+                                "DO_NOT_COLLECT",
+                                "VERIFIED",
+                                "RESPONDER_INPUT"
+                              ],
+                              "description": "Optional. The setting that determines whether the form collects email addresses from respondents."
+                            },
+                            "quizSettings": {
+                              "type": "object",
+                              "description": "Settings related to quiz forms and grading.",
+                              "properties": {
+                                "isQuiz": {
+                                  "type": "boolean",
+                                  "description": "Whether this form is a quiz or not. When true, responses are graded based on question Grading. Upon setting to false, all question Grading is deleted."
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "updateMask": {
+                          "type": "string",
+                          "format": "google-fieldmask",
+                          "description": "Required. Only values named in this mask are changed. At least one field must be specified. The root `settings` is implied and should not be specified. A single `\"*\"` can be used as short-hand for updating every field."
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "includeFormInResponse": {
+                "type": "boolean",
+                "description": "Whether to return an updated version of the model in the response."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "requests"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
           "formId",
-          "requests"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://forms.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_responses",
-      "title": "List Google Form responses",
-      "description": "Read all submitted responses for a Google Form.",
+      "title": "List form responses",
+      "description": "List the submitted responses of a form with their answers. filter takes a submission time, for example timestamp >= 2026-10-21T00:00:00Z. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/forms.body",
         "https://www.googleapis.com/auth/forms.responses.readonly"
       ],
       "operation": {
@@ -149,23 +709,27 @@
         "properties": {
           "formId": {
             "type": "string",
-            "description": "Form ID"
+            "description": "The form id, from the edit link after /forms/d/."
+          },
+          "filter": {
+            "type": "string",
+            "description": "Which form responses to return. Currently, the only supported filters are: * timestamp > *N* which means to get all form responses submitted after (but not at) timestamp *N*. * timestamp >= *N* which means to get all form responses submitted at and after timestamp *N*. For both supported filters, timestamp must be formatted in RFC3339 UTC \"Zulu\" format. Examples: \"2014-10-02T15:01:23Z\" and \"2014-10-02T15:01:23.045123456Z\"."
           },
           "pageSize": {
             "type": "integer",
-            "description": "Page size",
-            "minimum": 1,
-            "maximum": 5000
+            "format": "int32",
+            "description": "The maximum number of responses to return. The service may return fewer than this value. If unspecified or zero, at most 5000 responses are returned."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "A page token returned by a previous list response. If this field is set, the form and the values of the filter must be the same as for the original request."
           }
         },
-        "additionalProperties": false,
         "required": [
           "formId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://forms.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

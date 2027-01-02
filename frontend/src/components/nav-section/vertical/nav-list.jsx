@@ -86,7 +86,7 @@ export default function NavList({ data, depth, slotProps }) {
                 alignItems: "center",
                 minWidth: 0,
                 maxWidth: "100%",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: active ? "primary.main" : "text.secondary",
                 fontWeight: active ? 600 : 500,
               }}
@@ -127,8 +127,10 @@ export default function NavList({ data, depth, slotProps }) {
         path={data.path}
         icon={data.icon}
         info={data.info}
+        infoDescription={data.infoDescription}
         roles={data.roles}
         caption={data.caption}
+        tooltip={data.tooltip}
         disabled={data.disabled}
         disabledTooltip={data.disabledTooltip}
         //

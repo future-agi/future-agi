@@ -211,13 +211,13 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
                 <Iconify
                   icon={mode.icon}
-                  width={16}
+                  width={14}
                   sx={{ color: active ? "primary.main" : "text.secondary" }}
                 />
                 <Typography
                   variant="body2"
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     color: active ? "primary.main" : "text.primary",
                   }}
@@ -235,7 +235,7 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "11px", lineHeight: 1.4 }}
+                sx={{ fontSize: "10px", lineHeight: 1.4 }}
               >
                 {mode.description}
               </Typography>
@@ -263,7 +263,7 @@ export default function TaskSchedulingSection({ control, isEdit = false }) {
             <Typography
               variant="caption"
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 display: "block",
                 mb: 0.75,

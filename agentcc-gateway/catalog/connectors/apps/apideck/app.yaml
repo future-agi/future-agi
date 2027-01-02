@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "apideck"
-version: "1.0.0"
+version: "1.0.1"
 name: "Apideck"
 description: "Real-time unified APIs and Vault connection manager across 200+ business apps."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.apideck.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.apideck.com"

@@ -47,7 +47,8 @@ vi.mock("./useApprovals", () => ({
             { name: "path", value: '"/tmp/example.txt"', type: "string" },
           ],
         },
-        principal: { kind: "key", key_id: "person-key" },
+        // Member and Viewer get the arguments of their own calls only.
+        principal: { kind: "key", key_id: "person-key", user_id: "person" },
         tool: "mock/delete_file",
         agent_run_id: "run-person",
         virtual_server_id: "review",
@@ -140,8 +141,10 @@ describe("approval component boundaries", () => {
     screen
       .getAllByRole("textbox")
       .forEach((input) => expect(input).toBeDisabled());
+    // The "About tool limits" hint only explains; it edits nothing.
     screen
       .getAllByRole("button")
+      .filter((button) => !/^About /.test(button.getAttribute("aria-label")))
       .forEach((button) => expect(button).toBeDisabled());
     expect(change).not.toHaveBeenCalled();
   });

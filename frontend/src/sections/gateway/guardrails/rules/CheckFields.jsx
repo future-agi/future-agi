@@ -4,13 +4,29 @@ import Alert from "@mui/material/Alert";
 import Autocomplete from "@mui/material/Autocomplete";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import FormHelperText from "@mui/material/FormHelperText";
 import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
+import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import { useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
-import { invalidSelectValue } from "../catalog/form-model";
+import {
+  hasOption,
+  invalidSelectValue,
+  optionValue,
+} from "../catalog/form-model";
+import {
+  isCloudFutureAgiBaseUrl,
+  isSelfHostedOrigin,
+} from "../../settings/guardrailChecks";
+
+const selectOption = (option) => ({
+  value: optionValue(option),
+  label: option && typeof option === "object" ? option.label : option,
+});
 
 // Options an async field fetches (today only Future AGI's Protect templates).
 function useAsyncOptions(fetchKey) {
@@ -43,6 +59,7 @@ function AsyncMultiSelect({ field, value, onChange, disabled }) {
   return (
     <Autocomplete
       multiple
+      disableCloseOnSelect
       size="small"
       disabled={disabled}
       loading={isLoading}
@@ -90,22 +107,35 @@ AsyncMultiSelect.propTypes = {
   disabled: PropTypes.bool,
 };
 
-function isCloudFutureAgiHost(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== "string") return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    const host = parsed.hostname.toLowerCase();
-    return host === "futureagi.com" || host.endsWith(".futureagi.com");
-  } catch {
-    return false;
-  }
+/** A setting that is on or off, with what each of them does. */
+export function SwitchField({ field, value, onChange, disabled }) {
+  const helperId = `${field.key}-helper`;
+  return (
+    <Stack>
+      <FormControlLabel
+        control={
+          <Switch
+            size="small"
+            checked={value === true}
+            disabled={disabled}
+            onChange={(_, next) => onChange(next)}
+            inputProps={{ "aria-describedby": helperId }}
+          />
+        }
+        label={field.label}
+        slotProps={{ typography: { typography: "s1" } }}
+      />
+      <FormHelperText id={helperId}>{field.helperText}</FormHelperText>
+    </Stack>
+  );
 }
 
-function isSelfHostedOrigin() {
-  if (typeof window === "undefined" || !window.location?.hostname) return false;
-  const host = window.location.hostname.toLowerCase();
-  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
-}
+SwitchField.propTypes = {
+  field: PropTypes.object.isRequired,
+  value: PropTypes.any,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
+};
 
 /** One of a check's own settings, by its catalog field type. */
 export default function CheckField({
@@ -184,12 +214,12 @@ export default function CheckField({
           {!invalidSelectValue(field, value) &&
             typeof value === "string" &&
             value !== "" &&
-            !field.options?.includes(value) && (
+            !hasOption(field, value) && (
               <MenuItem value={value}>{value}</MenuItem>
             )}
-          {(field.options || []).map((option) => (
-            <MenuItem key={option} value={option}>
-              {option}
+          {(field.options || []).map(selectOption).map((option) => (
+            <MenuItem key={option.value} value={option.value}>
+              {option.label}
             </MenuItem>
           ))}
         </TextField>
@@ -198,6 +228,7 @@ export default function CheckField({
       return (
         <Autocomplete
           multiple
+          disableCloseOnSelect
           size="small"
           disabled={disabled}
           options={field.options || []}
@@ -226,6 +257,15 @@ export default function CheckField({
     case "async-multiselect":
       return (
         <AsyncMultiSelect
+          field={field}
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+        />
+      );
+    case "switch":
+      return (
+        <SwitchField
           field={field}
           value={value}
           onChange={onChange}
@@ -263,7 +303,7 @@ export default function CheckField({
         checkName === "futureagi-eval" &&
         field.key === "base_url" &&
         isSelfHostedOrigin() &&
-        isCloudFutureAgiHost(value);
+        isCloudFutureAgiBaseUrl(value);
       return (
         <Stack spacing={1}>
           <TextField
@@ -278,9 +318,9 @@ export default function CheckField({
               severity="warning"
               data-testid="selfhost-cloud-base-url-warning"
             >
-              This Base URL points to Future AGI Cloud (*.futureagi.com) from a
-              self-hosted installation. Leave Base URL empty to use this
-              platform&apos;s own API.
+              This Base URL points to Future AGI Cloud (*.futureagi.com), not
+              this self-hosted install. Leave it empty to use this
+              platform&apos;s API.
             </Alert>
           )}
         </Stack>
@@ -299,7 +339,15 @@ CheckField.propTypes = {
     placeholder: PropTypes.string,
     helperText: PropTypes.string,
     defaultValue: PropTypes.any,
-    options: PropTypes.arrayOf(PropTypes.string),
+    options: PropTypes.arrayOf(
+      PropTypes.oneOfType([
+        PropTypes.string,
+        PropTypes.shape({
+          value: PropTypes.string.isRequired,
+          label: PropTypes.string.isRequired,
+        }),
+      ]),
+    ),
     closedOptions: PropTypes.bool,
     min: PropTypes.number,
     max: PropTypes.number,

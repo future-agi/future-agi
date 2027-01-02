@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import {
+  act,
   renderWithRouter,
   screen,
   waitFor,
@@ -11,6 +12,21 @@ import {
 
 import { DiffArrow, RunBadge } from "../compareCells";
 
+const liveViewAllowed = vi.fn(() => false);
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useFeatureAllowed: (feature) => ({
+      allowed:
+        feature === actual.CAPABILITY.SIMULATE_LIVE_VIEW
+          ? liveViewAllowed()
+          : false,
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -101,6 +117,7 @@ const groupToggles = (expanded = "") =>
 const groupHeads = () => [...groupToggles()].map((b) => b.closest("tr"));
 
 beforeEach(() => {
+  liveViewAllowed.mockReturnValue(false);
   axios.get.mockReset();
   filterPanel.mockReset();
   bars.mockReset();
@@ -132,6 +149,22 @@ beforeEach(() => {
     ],
     count: 3,
     isLoading: false,
+  });
+});
+
+describe("RunCompare, runs on other versions", () => {
+  it("says above the results which run's environment changed", async () => {
+    renderCompare();
+    const pills = await loaded();
+    const notice = screen.getByTestId("compare-version-changes");
+    expect(notice).toHaveTextContent("Run 3: environment v3 → v4.");
+    expect(notice).not.toHaveTextContent("Run 2");
+    const isBefore = (one, other) =>
+      Boolean(
+        one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    expect(isBefore(pills[0], notice)).toBe(true);
+    expect(isBefore(notice, screen.getByRole("table"))).toBe(true);
   });
 });
 
@@ -313,7 +346,7 @@ describe("RunCompare", () => {
     expect(screen.queryByText("Couldn't compare these runs")).toBeNull();
     expect(screen.getAllByTestId("compare-run-pill")).toHaveLength(3);
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getAllByText("Routine refund · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -551,12 +584,8 @@ describe("RunCompare", () => {
     // A row per refund trial, each named with its trial; run 3 played neither.
     expect(screen.getAllByText("Impatient caller")).toHaveLength(2);
     expect(screen.getAllByText("Not run")).toHaveLength(2);
-    expect(
-      screen.getByText("refund-double-charge · Trial 1"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("refund-double-charge · Trial 2"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Routine refund · Trial 1")).toBeInTheDocument();
+    expect(screen.getByText("Routine refund · Trial 2")).toBeInTheDocument();
   });
 
   it("lists a call's sub-goals on hover of its count", async () => {
@@ -624,7 +653,7 @@ describe("RunCompare", () => {
   it("opens a row's calls side by side, one run per column", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -634,6 +663,23 @@ describe("RunCompare", () => {
     expect(screen.getAllByRole("button", { name: "Open call" })).toHaveLength(
       2,
     );
+  });
+
+  it("brings the row's drawer back when its call is closed", async () => {
+    renderCompare();
+    await loaded();
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
+    await screen.findByText(`Hello from ${CALL.aRefund1}`);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Open call" })[0]);
+    await waitFor(() =>
+      expect(screen.queryByText(/Comparing \d runs/)).toBeNull(),
+    );
+    fireEvent.keyDown(await screen.findByText("Couldn’t load this call."), {
+      key: "Escape",
+    });
+
+    expect(await screen.findByText(/Comparing \d runs/)).toBeInTheDocument();
   });
 
   it("folds and unfolds a group from the keyboard", async () => {
@@ -661,7 +707,7 @@ describe("RunCompare", () => {
       .querySelectorAll("tbody tr")
       .forEach((tr) => expect(tr).not.toHaveAttribute("tabindex"));
     const open = screen.getByRole("button", {
-      name: "Open calls for refund-double-charge · Trial 1",
+      name: "Open calls for Routine refund · Trial 1",
     });
     open.focus();
 
@@ -748,7 +794,7 @@ describe("RunCompare", () => {
   it("keeps the open row's drawer when a refetch drops the row", async () => {
     renderCompare();
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
@@ -790,7 +836,7 @@ describe("RunCompare", () => {
 
     await waitFor(() => expect(lastParams().group_by).toBe("status"));
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getAllByText("Routine refund · Trial 1")[0],
     ).toBeInTheDocument();
   });
 
@@ -838,6 +884,112 @@ describe("RunCompare", () => {
     fireEvent.click(screen.getByText("Remove run 1"));
 
     await waitFor(() => expect(lastParams().runs).toBe(`${RUN.b},${RUN.c}`));
+  });
+
+  const unfinished = {
+    statusCode: 400,
+    error: "comparison_run_unfinished",
+    message: "Compare this run once it finishes",
+    retryable: false,
+    execution_id: RUN.b,
+  };
+
+  it("keeps the comparison and says why when a run is graded again", async () => {
+    renderCompare();
+    await loaded();
+    expect(screen.queryByTestId("compare-waiting-for-run")).toBeNull();
+
+    axios.get.mockRejectedValue(unfinished);
+    await lastClient.refetchQueries();
+    expect(
+      await screen.findByTestId("compare-waiting-for-run"),
+    ).toHaveTextContent("Run 2 is being graded again");
+    expect(screen.queryByText("Run 2 can't be compared")).toBeNull();
+
+    axios.get.mockResolvedValue({ data: compareRunsResponse() });
+    await lastClient.refetchQueries();
+    await waitFor(() =>
+      expect(screen.queryByTestId("compare-waiting-for-run")).toBeNull(),
+    );
+  });
+
+  it("opens the comparison once the run it waits for is done", async () => {
+    axios.get.mockReset();
+    axios.get.mockRejectedValueOnce(unfinished);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderWithRouter(
+      <QueryClientProvider client={client}>
+        <RunCompare env={env} envState={{}} />
+      </QueryClientProvider>,
+      { route: ROUTE },
+    );
+    const refusal = "Compare this run once it finishes";
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+
+    let answer;
+    axios.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    client.refetchQueries();
+    await waitFor(() => expect(answer).toBeDefined());
+    // Not a skeleton every few seconds: the refusal stays while it asks.
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+
+    answer({ data: compareRunsResponse() });
+    await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
+    expect(await loaded()).toHaveLength(3);
+    expect(groupHeads().length).toBeGreaterThan(0);
+  });
+
+  it("never shows the earlier comparison in place of a refused one", async () => {
+    const refusal = "Compare this run once it finishes";
+    renderCompare();
+    await loaded();
+    axios.get.mockRejectedValue(unfinished);
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Status" }));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(groupToggles()).toHaveLength(0);
+
+    const answers = [];
+    axios.get.mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    // Only the refused question: the earlier one is no longer on screen.
+    lastClient.refetchQueries({ type: "active" });
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // Time for the page to draw the state of a query that is asking.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    expect(groupToggles()).toHaveLength(0);
+
+    answers[0]({ data: compareRunsResponse() });
+    await waitFor(() => expect(screen.queryByText(refusal)).toBeNull());
+    expect(groupHeads().length).toBeGreaterThan(0);
+  });
+
+  it("keeps the earlier rows, not an earlier refusal, while a new question loads", async () => {
+    renderCompare();
+    await loaded();
+    axios.get.mockRejectedValue(unfinished);
+    await lastClient.refetchQueries();
+    await screen.findByTestId("compare-waiting-for-run");
+
+    axios.get.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Status" }));
+    await waitFor(() => expect(lastParams().group_by).toBe("status"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    expect(screen.queryByText("Run 2 can't be compared")).toBeNull();
+    expect(
+      screen.getAllByText("Routine refund · Trial 1")[0],
+    ).toBeInTheDocument();
   });
 
   const plotted = () => bars.mock.calls.at(-1)[0].rows;
@@ -929,13 +1081,33 @@ describe("RunCompare", () => {
     response.rows[0].calls[RUN.a] = [{ ...first, trial_index: null }];
     renderCompare({ response });
     await loaded();
-    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    fireEvent.click(screen.getAllByText("Routine refund · Trial 1")[0]);
 
     // The untagged baseline call stands in for the row's trial.
     expect(
       await screen.findByText(`Hello from ${CALL.aRefund1}`),
     ).toBeInTheDocument();
     expect(screen.getByText(`Hello from ${CALL.bRefund1}`)).toBeInTheDocument();
+  });
+
+  it("shows resolved human scenario titles in Compare when simulate.liveView is enabled", async () => {
+    liveViewAllowed.mockReturnValue(true);
+    const response = compareRunsResponse();
+    response.rows[0].calls[RUN.a][0].attempt_number = 2;
+    renderCompare({ response });
+    await loaded();
+
+    expect(
+      screen.getAllByText("Routine refund · Trial 1")[0],
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Open calls for Routine refund · Trial 1",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("refund-double-charge · Trial 1"),
+    ).not.toBeInTheDocument();
   });
 
   it("asks for two runs when the URL has fewer", () => {
@@ -1005,6 +1177,41 @@ describe("RunCompare", () => {
 
     renderWithRouter(<RunBadge ordinal={null} colorIndex={0} />);
     expect(screen.getByText("C")).toBeInTheDocument();
+  });
+
+  it("lets figure cells expand past fixed metric widths on long latency deltas without overlapping turns", async () => {
+    const response = compareRunsResponse();
+    response.rows[0].calls[RUN.b][0] = {
+      ...response.rows[0].calls[RUN.b][0],
+      turn_count: 14,
+      latency_ms: 21783,
+      diff: {
+        ...response.rows[0].calls[RUN.b][0].diff,
+        measures: {
+          ...response.rows[0].calls[RUN.b][0].diff.measures,
+          latency: { up: true, better: false, change: 13318 },
+        },
+      },
+    };
+    renderCompare({ response });
+    await loaded();
+
+    const latencyCell = screen.getByText("21,783ms").closest("td");
+    const turnsCell = latencyCell.previousElementSibling;
+
+    expect(latencyCell).toHaveTextContent("21,783ms");
+    expect(latencyCell).toHaveTextContent("▲13,318ms");
+    expect(turnsCell).toHaveTextContent("14");
+
+    const latencyStyle = window.getComputedStyle(latencyCell);
+    const turnsStyle = window.getComputedStyle(turnsCell);
+    expect(latencyStyle.width).toBe("auto");
+    expect(latencyStyle.maxWidth).toBe("none");
+    expect(latencyStyle.minWidth).toBe("96px");
+    expect(latencyStyle.whiteSpace).toBe("nowrap");
+    expect(turnsStyle.width).toBe("auto");
+    expect(turnsStyle.maxWidth).toBe("none");
+    expect(turnsStyle.minWidth).toBe("92px");
   });
 });
 

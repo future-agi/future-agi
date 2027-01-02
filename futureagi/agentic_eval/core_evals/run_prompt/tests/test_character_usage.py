@@ -1,18 +1,26 @@
 """Character pricing stays on measured counts through formatting."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.response_formatter import (
     ResponseFormatter,
 )
 
 PRICING_LOOKUP = "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing"
-# A catalog chat row priced per 1k characters on both sides.
+# A chat row priced per 1k characters on both sides until its token prices start.
 CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+
+
+@pytest.fixture(autouse=True)
+def _before_the_token_prices(monkeypatch):
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
 
 
 def _capture_unknown_warnings(monkeypatch):
@@ -38,7 +46,10 @@ def test_partial_character_usage_is_not_billed(counts):
 def test_partial_placeholder_rates_stay_zero(monkeypatch, rate):
     monkeypatch.setattr(
         PRICING_LOOKUP,
-        lambda _: {"input_per_1k_characters": 0.007, "output_per_1k_characters": rate},
+        lambda _, at=None: {
+            "input_per_1k_characters": 0.007,
+            "output_per_1k_characters": rate,
+        },
     )
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
@@ -59,7 +70,7 @@ def test_partial_placeholder_rates_stay_zero(monkeypatch, rate):
 )
 def test_non_numeric_known_shapes_stay_zero(monkeypatch, pricing):
     """Non-numeric rates are unknown units: $0 plus the existing warning."""
-    monkeypatch.setattr(PRICING_LOOKUP, lambda _: pricing)
+    monkeypatch.setattr(PRICING_LOOKUP, lambda _, at=None: pricing)
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
         "placeholder-model", {"prompt_tokens": 1000, "completion_tokens": 500}
@@ -71,7 +82,7 @@ def test_non_numeric_known_shapes_stay_zero(monkeypatch, pricing):
 
 def test_unusable_custom_fallback_stays_zero(monkeypatch):
     """An unknown model with an unusable custom fallback does not invent a token rate."""
-    monkeypatch.setattr(PRICING_LOOKUP, lambda _: None)
+    monkeypatch.setattr(PRICING_LOOKUP, lambda _, at=None: None)
     warnings = _capture_unknown_warnings(monkeypatch)
     result = calculate_total_cost(
         "unknown-model",

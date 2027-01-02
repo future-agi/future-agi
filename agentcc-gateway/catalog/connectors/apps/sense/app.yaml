@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sense
+version: 1.0.0
+name: Sense Family Organizer
+description: Family calendar, reminders, lists, chores, rewards, recipes and meal plans for your whole family.
+vendor:
+  name: Sense Family Organizer
+  domains:
+  - getsense.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://getsense.ai/developer/mcp-setup
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://getsense.ai/developer/mcp-setup
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

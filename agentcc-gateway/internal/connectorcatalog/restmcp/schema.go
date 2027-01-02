@@ -14,8 +14,9 @@ import (
 // "Request contract"): the vendor origin on the schema root, and the name a renamed
 // query input has on the wire.
 const (
-	keyOrigin   = "x-origin"
-	keyWireName = "x-wireName"
+	keyOrigin      = "x-origin"
+	keyContentType = "x-contentType"
+	keyWireName    = "x-wireName"
 )
 
 // (keyGraphQL, in graphql.go, is the third: the one GraphQL operation type
@@ -47,15 +48,16 @@ type input struct {
 
 // inputSchema is what the runtime reads from a tool's inputSchema.
 type inputSchema struct {
-	origin   string
-	graphql  string    // "query" or "mutation" for a GraphQL tool, else ""
-	form     *formBody // the body input's fields, for a tool that sends a form (form.go)
-	formSeen bool      // the root names an encoding (x-bodyEncoding)
-	inputs   map[string]*input
-	required []string
-	closed   bool            // additionalProperties: false
-	listed   json.RawMessage // the schema as tools/list serves it: no x- keywords
-	check    *vschema        // the whole schema, compiled for argument validation (validate.go)
+	origin      string
+	contentType string
+	graphql     string    // "query" or "mutation" for a GraphQL tool, else ""
+	form        *formBody // the body input's fields, for a tool that sends a form (form.go)
+	formSeen    bool      // the root names an encoding (x-bodyEncoding)
+	inputs      map[string]*input
+	required    []string
+	closed      bool            // additionalProperties: false
+	listed      json.RawMessage // the schema as tools/list serves it: no x- keywords
+	check       *vschema        // the whole schema, compiled for argument validation (validate.go)
 	// credNames are the credential names (credentialNameKey) no body member
 	// may have, and declared the names the body schema declares
 	// (credential_args.go).
@@ -77,6 +79,11 @@ func parseInputSchema(raw json.RawMessage) (*inputSchema, error) {
 	if v, ok := root[keyOrigin]; ok {
 		if err := json.Unmarshal(v, &s.origin); err != nil {
 			return nil, fmt.Errorf("inputSchema %s is not a string", keyOrigin)
+		}
+	}
+	if v, ok := root[keyContentType]; ok {
+		if err := json.Unmarshal(v, &s.contentType); err != nil || (s.contentType != "application/json" && s.contentType != "application/vnd.api+json") {
+			return nil, fmt.Errorf("inputSchema %s is not a supported JSON media type", keyContentType)
 		}
 	}
 	if v, ok := root[keyGraphQL]; ok {

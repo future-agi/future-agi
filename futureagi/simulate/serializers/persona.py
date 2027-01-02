@@ -192,6 +192,13 @@ class PersonaListSerializer(serializers.ModelSerializer):
         return "voice"
 
 
+def _is_empty_property(value) -> bool:
+    """Whether a custom property says nothing. A number or a yes/no says something."""
+    if isinstance(value, (bool, int, float)):
+        return False
+    return not value or not str(value).strip()
+
+
 class PersonaCreateSerializer(serializers.Serializer):
     """
     Serializer for creating workspace-level personas.
@@ -561,7 +568,7 @@ class PersonaCreateSerializer(serializers.Serializer):
                 }
             )
 
-        # Validate custom_properties keys and values are non-empty strings
+        # A property holds one value or a list of values; none of them is empty.
         metadata = attrs.get("metadata")
         if metadata and isinstance(metadata, dict):
             for key, value in metadata.items():
@@ -571,10 +578,21 @@ class PersonaCreateSerializer(serializers.Serializer):
                             "custom_properties": "Property keys must be non-empty strings."
                         }
                     )
-                if not value or not str(value).strip():
+                if isinstance(value, list):
+                    if not value or any(_is_empty_property(item) for item in value):
+                        raise serializers.ValidationError(
+                            {
+                                "custom_properties": (
+                                    f"Values for property '{key}' must not be empty."
+                                )
+                            }
+                        )
+                elif _is_empty_property(value):
                     raise serializers.ValidationError(
                         {
-                            "custom_properties": f"Value for property '{key}' must be a non-empty string."
+                            "custom_properties": (
+                                f"Value for property '{key}' must not be empty."
+                            )
                         }
                     )
 
@@ -617,6 +635,14 @@ class PersonaDuplicateRequestSerializer(serializers.Serializer):
     """Request payload for duplicating a persona under a new workspace name."""
 
     name = serializers.CharField(max_length=255)
+
+    def validate_name(self, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise serializers.ValidationError(
+                "Name cannot be empty or just whitespace."
+            )
+        return stripped
 
 
 class PersonaDuplicateResponseSerializer(serializers.Serializer):

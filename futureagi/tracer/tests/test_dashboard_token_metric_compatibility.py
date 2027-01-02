@@ -50,6 +50,7 @@ def deny_network(monkeypatch):
 
     monkeypatch.setattr(socket, "create_connection", denied)
     monkeypatch.setattr(socket.socket, "connect", denied)
+    yield
 
 
 @pytest.fixture(

@@ -49,12 +49,12 @@ def test_planted_fixable_high_cve_fails_gate(tmp_path):
     assert unfixed == []
 
 
-def test_unfixed_chromadb_advisory_warns_without_blocking():
+def test_unfixed_advisory_warns_without_blocking():
     report = {
         "dependencies": [
             {
-                "name": "chromadb",
-                "version": "1.5.5",
+                "name": "example-unfixed",
+                "version": "1.0.0",
                 "vulns": [
                     {
                         "id": "PYSEC-2026-311",
@@ -103,5 +103,4 @@ def test_python_jose_is_always_banned_and_cannot_be_allowlisted(tmp_path):
 def test_committed_exceptions_file_is_valid_and_contains_no_banned_packages():
     exc_path = Path(__file__).resolve().parents[1] / "ee" / "pip-audit-exceptions.json"
     exceptions = check_ee_pip_audit.load_exceptions(exc_path)
-    assert len(exceptions) > 0
-    assert all(pkg != "python-jose" for pkg, _, _ in exceptions)
+    assert exceptions == {}

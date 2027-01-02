@@ -28,7 +28,9 @@ const SHARED = [
   "Prefetch vendor images",
   "Build the stack images from PR code",
   "Delete the private registry config",
+  "Verify the release image carries no E2E-only modules",
   "Add E2E-only fixtures and telemetry isolation to backend image",
+  "Build the local attachment byte store",
   "Select the source-built executor in both stacks",
   "Add local editor assets to the E2E frontend",
   "Assemble futureagi/standalone from those images",
@@ -81,6 +83,16 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.equal(jobs.e2e.env.VITE_INSIGHTS_HUB, "on");
   for (const id of ["skills", "campaign-executor", "report", "error-feed"])
     assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
+  // The Topics tab and its explore views follow the same path. The explore
+  // views need the tab, so both flags are pinned together. The change
+  // explainer page's flag follows the same path.
+  const TOPICS_FLAGS = ["VITE_TOPICS_TAB", "VITE_TOPICS_EXPLORE"];
+  const PAGE_FLAGS = [...TOPICS_FLAGS, "VITE_WHY_EXPLAINER"];
+  for (const flag of PAGE_FLAGS) {
+    assert.equal(jobs.e2e.env[flag], "on", flag);
+    for (const id of ["skills", "campaign-executor", "report", "error-feed"])
+      assert.equal(jobs[id].env?.[flag], undefined, `${id} ${flag}`);
+  }
 
   const errorFeedBake = jobs["error-feed"].steps.find(
     (step) => step.name === "Build the five profile images from the tested commit",
@@ -93,6 +105,8 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   );
   assert.doesNotMatch(hcl, /^variable "VITE_SKILL_TRACES"/m);
   assert.doesNotMatch(hcl, /^variable "VITE_INSIGHTS_HUB"/m);
+  for (const flag of PAGE_FLAGS)
+    assert.doesNotMatch(hcl, new RegExp(`^variable "${flag}"`, "m"), flag);
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
   assert.doesNotMatch(frontend, /\bargs\s*=/);
   assert.match(
@@ -110,6 +124,8 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
     const env = compose.services[service].environment;
     assert.equal(env.VITE_INSIGHTS_HUB, "${VITE_INSIGHTS_HUB:-}", file);
     assert.equal(env.VITE_SKILL_TRACES, "${VITE_SKILL_TRACES:-}", file);
+    for (const flag of PAGE_FLAGS)
+      assert.equal(env[flag], `\${${flag}:-}`, `${file} ${flag}`);
   }
   const entrypoint = readFileSync(
     new URL("../../frontend/docker-entrypoint.sh", import.meta.url),
@@ -117,6 +133,8 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   );
   assert.match(entrypoint, /^VITE_INSIGHTS_HUB$/m);
   assert.match(entrypoint, /^VITE_SKILL_TRACES$/m);
+  for (const flag of PAGE_FLAGS)
+    assert.match(entrypoint, new RegExp(`^${flag}$`, "m"), flag);
 
   // One shared :frontend cache row serves release-images.yml, standalone-ci.yml,
   // and every E2E leg.

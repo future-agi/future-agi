@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "singlestore"
-version: "1.0.0"
+version: "1.0.1"
 name: "SingleStore Helios"
 description: "Provision SingleStore Helios workspace groups, elastic SQL workspaces, private links, and stages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.singlestore.com/cloud/reference/management-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.singlestore.com/cloud/reference/management-api/"

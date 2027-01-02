@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useContext, useRef } from "react";
 import {
   Box,
   Button,
@@ -6,7 +6,10 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
 } from "@mui/material";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import Iconify from "src/components/iconify";
 import {
   useAnnotationLabelsList,
@@ -29,6 +32,10 @@ const TYPE_OPTIONS = [
 ];
 
 export default function AnnotationLabelsView() {
+  const role = useContext(AuthContext)?.role;
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role])
+    : true;
   const [filters, setFilters] = useState({
     search: "",
     type: "",
@@ -173,19 +180,33 @@ export default function AnnotationLabelsView() {
             ))}
           </TextField>
           <Box sx={{ flex: 1 }} />
-          <Button
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={handleCreateNew}
+          <Tooltip
+            title={
+              !canWrite
+                ? "Viewers can't create or edit annotation labels. Ask a workspace admin for Member access."
+                : ""
+            }
           >
-            Create Label
-          </Button>
+            <span>
+              <Button
+                variant="contained"
+                color="primary"
+                startIcon={<Iconify icon="solar:add-linear" />}
+                disabled={!canWrite}
+                onClick={handleCreateNew}
+              >
+                Create Label
+              </Button>
+            </span>
+          </Tooltip>
         </>
       }
     >
       {isEmpty ? (
-        <AnnotationLabelEmpty onCreateClick={handleCreateNew} />
+        <AnnotationLabelEmpty
+          onCreateClick={handleCreateNew}
+          canWrite={canWrite}
+        />
       ) : (
         <AnnotationLabelTable
           data={results}
@@ -202,6 +223,7 @@ export default function AnnotationLabelsView() {
           onArchive={handleArchive}
           onRestore={handleRestore}
           archivedView={filters.archived}
+          canWrite={canWrite}
         />
       )}
 
@@ -209,6 +231,7 @@ export default function AnnotationLabelsView() {
         open={drawerOpen}
         onClose={handleDrawerClose}
         editLabel={editLabel}
+        canWrite={canWrite}
       />
 
       <ArchiveLabelDialog

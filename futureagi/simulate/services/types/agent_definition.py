@@ -35,6 +35,10 @@ class ProviderCredentialsInput(BaseModel):
     livekit_agent_name: str | None = None
     livekit_config_json: dict[str, Any] | None = None
     livekit_max_concurrency: int | None = None
+    # Vapi only: the assistant's public key. ``None`` or blank keeps the saved
+    # key; ``remove_vapi_public_key`` removes it.
+    vapi_public_key: str | None = Field(default=None, repr=False)
+    remove_vapi_public_key: bool = False
     provider_was_provided: bool = False
 
     @classmethod
@@ -45,4 +49,6 @@ class ProviderCredentialsInput(BaseModel):
         fields = {k: data[k] for k in cls.model_fields if k in submitted and k in data}
         fields["provider"] = fields.get("provider", fallback) or ""
         fields["provider_was_provided"] = "provider" in submitted
+        if "vapi_public_key" in submitted and data.get("vapi_public_key") is None:
+            fields["remove_vapi_public_key"] = True
         return cls.model_validate(fields)

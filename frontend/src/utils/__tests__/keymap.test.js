@@ -193,7 +193,7 @@ describe("keymap", () => {
       "saveVersion",
     );
     expect(actionForEvent(ev("k", { metaKey: true }), "global")).toBe(
-      "paletteK",
+      "palette",
     );
     expect(
       actionForEvent(ev("ArrowLeft", { altKey: true }), "newExperiment"),
@@ -379,8 +379,9 @@ const UA = {
 
 // The caps on this platform: ⌘ on a Mac, Ctrl+ elsewhere.
 const ON_MAC = MOD_KEY_LABEL === "⌘";
-const PALETTE_CAP = ON_MAC ? "⌘⇧P" : "Ctrl+Shift+P";
-const COMMAND_K_CAP = ON_MAC ? "⌘K" : "Ctrl+K";
+const PALETTE_CAP = ON_MAC ? "⌘K" : "Ctrl+K";
+const PALETTE_SHIFT_P_CAP = ON_MAC ? "⌘⇧P" : "Ctrl+Shift+P";
+const PALETTE_SHIFT_K_CAP = ON_MAC ? "⌘⇧K" : "Ctrl+Shift+K";
 
 const setUserAgent = (userAgent) =>
   Object.defineProperty(window.navigator, "userAgent", {
@@ -388,13 +389,29 @@ const setUserAgent = (userAgent) =>
     configurable: true,
   });
 
-describe("the command palette's two keys", () => {
+describe("the command palette's keys", () => {
   afterEach(() => {
     delete window.navigator.userAgent;
   });
 
-  it("opens the palette with Cmd/Ctrl+Shift+P, whatever case the browser reports", () => {
-    ["P", "p"].forEach((key) => {
+  it("opens the palette with Cmd/Ctrl+K", () => {
+    ["K", "k"].forEach((key) => {
+      expect(actionForEvent(ev(key, { metaKey: true }), "global")).toBe(
+        "palette",
+      );
+      expect(actionForEvent(ev(key, { ctrlKey: true }), "global")).toBe(
+        "palette",
+      );
+      expect(matchesAction(ev(key, { ctrlKey: true }), "palette")).toBe(true);
+    });
+    expect(
+      matchesAction(ev("k", { metaKey: true, altKey: true }), "palette"),
+    ).toBe(false);
+    expect(matchesAction(ev("k"), "palette")).toBe(false);
+  });
+
+  it("opens the palette with Cmd/Ctrl+Shift+P or Cmd/Ctrl+Shift+K too", () => {
+    ["P", "p", "K", "k"].forEach((key) => {
       expect(
         actionForEvent(ev(key, { metaKey: true, shiftKey: true }), "global"),
       ).toBe("palette");
@@ -406,7 +423,6 @@ describe("the command palette's two keys", () => {
       ).toBe(true);
     });
     expect(actionForEvent(ev("p", { metaKey: true }), "global")).toBeNull();
-    expect(matchesAction(ev("k", { metaKey: true }), "palette")).toBe(false);
     expect(
       matchesAction(
         ev("P", { metaKey: true, shiftKey: true, altKey: true }),
@@ -415,9 +431,10 @@ describe("the command palette's two keys", () => {
     ).toBe(false);
   });
 
-  it("gives Cmd/Ctrl+K to the palette and keeps every Cmd/Ctrl key with Shift held", () => {
-    expect(actionForEvent(ev("k", { ctrlKey: true }), "global")).toBe(
-      "paletteK",
+  // FalconAIFab binds Cmd/Ctrl+I, only where Falcon AI is allowed.
+  it("leaves Cmd/Ctrl+I unbound and keeps every Cmd/Ctrl key with Shift held", () => {
+    SURFACES.forEach((surface) =>
+      expect(actionForEvent(ev("i", { ctrlKey: true }), surface)).toBeNull(),
     );
     expect(
       actionForEvent(ev("S", { metaKey: true, shiftKey: true }), "row"),
@@ -427,16 +444,18 @@ describe("the command palette's two keys", () => {
     ).toBe("submit");
   });
 
-  it("lists both in the sheet's Global section with their keys", () => {
+  it("lists every palette shortcut in one Global section row", () => {
     const rows = shortcutRows("global");
     const palette = rows.find((r) => r.action === "palette");
-    const commandKey = rows.find((r) => r.action === "paletteK");
     expect(palette.description).toBe(
       "Command palette: go to, search, run a command",
     );
-    expect(palette.caps).toEqual([PALETTE_CAP]);
-    expect(commandKey.description).toBe("Command palette");
-    expect(commandKey.caps).toEqual([COMMAND_K_CAP]);
+    expect(palette.caps).toEqual([
+      PALETTE_CAP,
+      PALETTE_SHIFT_P_CAP,
+      PALETTE_SHIFT_K_CAP,
+    ]);
+    expect(rows.find((r) => r.action === "paletteK")).toBeUndefined();
     expect(rows.find((r) => r.action === "assistant")).toBeUndefined();
   });
 
@@ -445,8 +464,10 @@ describe("the command palette's two keys", () => {
     expect(withKeyHint("Search commands", "palette")).toBe(
       `Search commands (${PALETTE_CAP})`,
     );
-    expect(ariaKeyShortcuts("palette")).toBe("Meta+Shift+P Control+Shift+P");
-    expect(ariaKeyShortcuts("paletteK")).toBe("Meta+K Control+K");
+    expect(ariaKeyShortcuts("palette")).toBe(
+      "Meta+K Control+K Meta+Shift+P Control+Shift+P Meta+Shift+K Control+Shift+K",
+    );
+    expect(ariaKeyShortcuts("paletteK")).toBeUndefined();
   });
 
   it("writes every modifier of a cap out off a Mac", () => {
@@ -467,16 +488,20 @@ describe("the command palette's two keys", () => {
     expect(browserKeepsKey("mod+k", userAgent)).toBe(false);
   });
 
-  it("names no palette key where the browser keeps it, and keeps the rest", () => {
+  it("drops only Shift+P where Firefox keeps it", () => {
     setUserAgent(UA.firefoxWindows);
     expect(browserKeepsKey("mod+shift+p")).toBe(true);
-    expect(keyLabel("palette")).toBe("");
-    expect(withKeyHint("Search commands", "palette")).toBe("Search commands");
-    expect(ariaKeyShortcuts("palette")).toBeUndefined();
+    expect(keyLabel("palette")).toBe(PALETTE_CAP);
+    expect(withKeyHint("Search commands", "palette")).toBe(
+      `Search commands (${PALETTE_CAP})`,
+    );
+    expect(ariaKeyShortcuts("palette")).toBe(
+      "Meta+K Control+K Meta+Shift+K Control+Shift+K",
+    );
     const rows = shortcutRows("global");
-    expect(rows.find((r) => r.action === "palette").caps).toEqual([]);
-    expect(rows.find((r) => r.action === "paletteK").caps).toEqual([
-      COMMAND_K_CAP,
+    expect(rows.find((r) => r.action === "palette").caps).toEqual([
+      PALETTE_CAP,
+      PALETTE_SHIFT_K_CAP,
     ]);
     expect(keyLabel("next")).toBe("J");
 

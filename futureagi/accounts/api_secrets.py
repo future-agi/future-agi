@@ -48,7 +48,6 @@ REVOCATION_PREFIX = "apikey:"
 
 _LOCAL_ENV_TYPES = ("local", "test")
 _PEPPER_ID_LABEL = b"futureagi/api-secret-pepper-id/v1\x00"
-_LOCAL_PEPPER_LABEL = b"futureagi/api-secret-pepper/local-v1"
 _LOCAL_FERNET_LABEL = b"futureagi/api-secret-fernet/local-v1"
 
 
@@ -78,21 +77,6 @@ def _env_type() -> str:
     return str(getattr(settings, "ENV_TYPE", os.getenv("ENV_TYPE", "local"))).lower()
 
 
-def _explicit_local_env() -> bool:
-    """Whether ENV_TYPE ``local`` or ``test`` was chosen, not filled in (TH-11028).
-
-    Rule: "explicit" means the PROCESS ENVIRONMENT sets ENV_TYPE to ``local`` or
-    ``test`` (case and surrounding spaces ignored), and settings agree. Settings
-    alone never count: ``tfc.settings.settings`` and ``tfc.settings.test`` both
-    fill ``ENV_TYPE = "local"`` when the environment leaves it unset, and neither
-    sets a value of its own (docs/th11028/FINDINGS.md). So a production migrate
-    job started without ENV_TYPE cannot derive the pepper from SECRET_KEY and seal
-    every API key under a pepper the app does not have.
-    """
-    chosen = os.environ.get("ENV_TYPE", "").strip().lower()
-    return chosen in _LOCAL_ENV_TYPES and _env_type() in _LOCAL_ENV_TYPES
-
-
 def _secret_key_bytes() -> bytes:
     value = getattr(settings, "SECRET_KEY", "")
     return value if isinstance(value, bytes) else str(value).encode("utf-8")
@@ -103,19 +87,10 @@ def pepper_id(key: bytes) -> str:
     return hashlib.sha256(_PEPPER_ID_LABEL + key).hexdigest()[:8]
 
 
-def local_pepper_from_secret_key(secret_key: bytes) -> bytes:
-    """The pepper an explicit local or test install derives when none is configured."""
-    return (
-        hmac.new(secret_key, _LOCAL_PEPPER_LABEL, hashlib.sha256).hexdigest().encode()
-    )
-
-
 @lru_cache(maxsize=8)
 def _resolve_peppers(
     configured: str,
     retired: tuple[str, ...],
-    explicit_local: bool,
-    secret_key: bytes,
 ) -> tuple[Pepper, dict[str, Pepper]]:
     if configured:
         if len(configured) < MIN_PEPPER_LENGTH:
@@ -123,15 +98,12 @@ def _resolve_peppers(
                 f"FI_API_SECRET_PEPPER must be at least {MIN_PEPPER_LENGTH} characters."
             )
         current_key = configured.encode("utf-8")
-    elif explicit_local:
-        current_key = local_pepper_from_secret_key(secret_key)
     else:
-        # Names the settings only: no value of any of them.
+        # Never derive an HMAC pepper from Django SECRET_KEY: fi-collector does
+        # not have SECRET_KEY and rejects any hash written under a derived pepper.
         raise ApiSecretConfigError(
-            "FI_API_SECRET_PEPPER is required unless the environment sets ENV_TYPE "
-            "to local or test: API secrets are stored as a keyed hash under it. To "
-            "fix, set FI_API_SECRET_PEPPER (production) or ENV_TYPE=local/test "
-            "(development)."
+            "FI_API_SECRET_PEPPER is required: API secrets are stored as a keyed "
+            "hash under it. To fix, set FI_API_SECRET_PEPPER."
         )
     current = Pepper(pepper_id(current_key), current_key)
     known = {current.id: current}
@@ -150,8 +122,6 @@ def peppers() -> tuple[Pepper, dict[str, Pepper]]:
     return _resolve_peppers(
         str(getattr(settings, "API_SECRET_PEPPER", "") or ""),
         tuple(retired),
-        _explicit_local_env(),
-        _secret_key_bytes(),
     )
 
 
@@ -274,7 +244,7 @@ def _decryption_keys() -> MultiFernet:
     A local install that reached migration 0027 without INTEGRATION_ENCRYPTION_KEY
     sealed its system keys under the key derived from SECRET_KEY; ``./bin/install``
     fills the variable on existing installs later (bin/lib/secrets.sh), and those
-    keys must still decrypt. ``manage.py api_secrets backfill`` then moves them
+    keys must still decrypt. ``manage.py seal_org_api_keys`` then moves them
     under the configured key (``reencrypt_under_configured_key``).
     """
     configured = _configured_fernet()

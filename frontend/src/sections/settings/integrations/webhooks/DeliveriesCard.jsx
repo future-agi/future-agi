@@ -311,7 +311,7 @@ export default function DeliveriesCard({ endpoint, access }) {
                   <TableCell>
                     {fmtDateTime(d.last_attempt?.started_at || d.created_at)}
                   </TableCell>
-                  <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>
+                  <TableCell sx={{ fontFamily: "monospace", fontSize: 11 }}>
                     {d.event_type}
                     {d.is_test && (
                       <Chip size="small" label="Test" sx={{ ml: 1 }} />

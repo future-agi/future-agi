@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "solaredge-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "SolarEdge Monitoring MCP"
 description: "Inspect commercial and residential SolarEdge inverter fleet kWh generation and faults via MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://knowledge-center.solaredge.com/sites/kc/files/se_monitoring_api.pdf"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://knowledge-center.solaredge.com/sites/kc/files/se_monitoring_api.pdf"

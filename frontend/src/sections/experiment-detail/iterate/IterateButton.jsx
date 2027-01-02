@@ -111,7 +111,7 @@ const IterateButton = ({
         id: "testAFix.open",
         label: VOCAB.TEST_A_FIX,
         keywords: ["iterate", "fix", "rerun", "change the prompt"],
-        icon: "mdi:source-branch",
+        icon: "solar:git-branch-linear",
         run: () => href && navigate(href),
         when: () => Boolean(href) && !reason && !absent,
       },
@@ -130,7 +130,7 @@ const IterateButton = ({
           size={size}
           disabled={Boolean(reason)}
           data-testid="iterate-button"
-          startIcon={<Iconify icon="mdi:source-branch" width={18} />}
+          startIcon={<Iconify icon="solar:git-branch-linear" width={16} />}
           onClick={() => navigate(href)}
         >
           {VOCAB.TEST_A_FIX}

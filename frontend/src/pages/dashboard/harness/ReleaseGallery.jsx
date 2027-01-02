@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Autocomplete,
@@ -28,6 +28,7 @@ import {
   createHarnessHostedAgent,
   useHarnessReleases,
 } from "src/api/harness/releases";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { paths } from "src/routes/paths";
 
 import { DesignDialog } from "./DesignForm";
@@ -155,14 +156,21 @@ export function UseReleaseDialog({ release, open, onClose }) {
   const [version, setVersion] = useState(null);
   const [name, setName] = useState(release?.name || "");
   const [submitting, setSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
   const [error, setError] = useState("");
   // One key per dialog, so a retried click cannot start a second adaptation. A key already spent
   // on another choice is replaced.
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
 
+  useEffect(() => {
+    if (!open) inFlightRef.current = false;
+  }, [open]);
+
   const ready = Boolean(suiteId && version?.id && name.trim());
 
   const submit = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -174,12 +182,13 @@ export function UseReleaseDialog({ release, open, onClose }) {
         name: name.trim(),
         idempotency_key: idempotencyKey,
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(paths.dashboard.simulate.environments.detail(job.job.job_id));
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
         setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -270,13 +279,19 @@ export function HostedAgentDialog({ release, open, onClose }) {
   const [instructions, setInstructions] = useState("");
   const [model, setModel] = useState(HOSTED_AGENT_MODELS[0].value);
   const [submitting, setSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
   const [error, setError] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(harnessIdempotencyKey);
+  useEffect(() => {
+    if (!open) inFlightRef.current = false;
+  }, [open]);
   const ready = Boolean(
     suiteId && name.trim() && instructions.trim() && model.trim(),
   );
 
   const submit = async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setSubmitting(true);
     setError("");
     try {
@@ -287,12 +302,13 @@ export function HostedAgentDialog({ release, open, onClose }) {
         model: model.trim(),
         idempotency_key: idempotencyKey,
       });
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() });
       navigate(paths.dashboard.simulate.environments.detail(created.id));
     } catch (requestError) {
       if (requestError?.error === "idempotency_conflict")
         setIdempotencyKey(harnessIdempotencyKey());
       setError(errorMessage(requestError));
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -453,7 +469,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="contained"
             disabled={!release.suites?.length}
             onClick={() => onUse(release)}
-            startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
           >
             Use with my agent
           </Button>
@@ -462,7 +478,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
             variant="outlined"
             disabled={!release.suites?.length}
             onClick={() => onHosted(release)}
-            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={16} />}
+            startIcon={<Iconify icon="solar:cpu-bolt-linear" width={14} />}
           >
             Run our agent
           </Button>
@@ -474,7 +490,7 @@ function ReleaseCard({ release, onUse, onHosted, onCustomize }) {
               disabled={!release.suites?.length}
               onClick={() => onCustomize(release)}
               startIcon={
-                <Iconify icon="solar:pen-new-square-linear" width={16} />
+                <Iconify icon="solar:pen-new-square-linear" width={14} />
               }
             >
               Customize

@@ -388,13 +388,16 @@ class BudgetFileTests(unittest.TestCase):
     def test_standalone_install_matches_docker_compose_yml(self):
         images = rendered_images("docker-compose.yml", "")
         install = self.config["standalone_install"]
+        ours = {untagged(image) for image in images if image.startswith("futureagi/")}
+        self.assertEqual(ours, {install["app"], "futureagi/code-executor"})
         self.assertEqual(
-            {untagged(image) for image in images if image.startswith("futureagi/")},
-            {install["app"]},
+            {install["app"]}
+            | {image for image in install["with"] if image.startswith("futureagi/")},
+            ours,
         )
         self.assertEqual(
             {image for image in images if not image.startswith("futureagi/")},
-            set(install["with"]),
+            {image for image in install["with"] if not image.startswith("futureagi/")},
         )
 
     def test_every_compose_image_of_ours_has_a_budget(self):

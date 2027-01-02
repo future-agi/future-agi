@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "encord"
-version: "1.0.0"
+version: "1.0.1"
 name: "Encord"
 description: "Multimodal AI data curation, video/DICOM annotation, and active learning MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.encord.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.encord.com"

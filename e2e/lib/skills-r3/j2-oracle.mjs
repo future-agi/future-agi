@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { runDocker } from '../docker-command.ts';
 
 /** Independent J2 observation readers. They read the runtime's separate business database and the
  * model-fixture ledger directly; neither reads a Hub-graded value. */
@@ -11,7 +11,7 @@ export const orderId = (attemptId, caseId, variant, repeat) =>
 
 export function businessLedger(container) {
   const script = "import sqlite3,json;d=sqlite3.connect('file:/fi_business/business.sqlite?mode=ro',uri=True);print(json.dumps([json.loads(r[0]) for r in d.execute('select receipt from operations order by id')]))";
-  return JSON.parse(execFileSync('docker', ['exec', container, 'python', '-c', script], { encoding: 'utf8' }));
+  return JSON.parse(runDocker(`Read business ledger in ${container}`, ['exec', container, 'python', '-c', script], { timeout: 30_000 }));
 }
 
 /** Business operations for exactly this run's cells. */

@@ -96,10 +96,9 @@ CustomRangeDialog.propTypes = {
 };
 
 const chipSx = {
-  height: 24,
   typography: "s2",
   bgcolor: "background.paper",
-  "& .MuiChip-deleteIcon": { fontSize: 16 },
+  "& .MuiChip-deleteIcon": { fontSize: 14 },
 };
 
 /**
@@ -122,6 +121,7 @@ const SourceFilterChips = ({
   rangeDays = 7,
   windowId = null,
   onWindow,
+  customRange = true,
 }) => {
   const [projectMenu, setProjectMenu] = useState(null);
   const [windowMenu, setWindowMenu] = useState(null);
@@ -143,7 +143,7 @@ const SourceFilterChips = ({
           onDelete={onClearPinned}
           deleteIcon={
             <CustomTooltip show title="Use a filter instead" size="small">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </CustomTooltip>
           }
           sx={chipSx}
@@ -171,7 +171,7 @@ const SourceFilterChips = ({
         onDelete={(e) =>
           setProjectMenu(e.currentTarget.closest(".MuiChip-root"))
         }
-        deleteIcon={<Iconify icon="mdi:chevron-down" />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
         sx={chipSx}
         aria-haspopup="menu"
       />
@@ -200,7 +200,7 @@ const SourceFilterChips = ({
         variant="outlined"
         label={windowChipLabel(windowId) ?? `Last ${rangeDays} days`}
         onClick={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
-        deleteIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onDelete={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
         sx={chipSx}
         data-testid="add-data-filter-window"
@@ -224,16 +224,18 @@ const SourceFilterChips = ({
             {w.label}
           </MenuItem>
         ))}
-        <MenuItem
-          selected={Boolean(windowId) && typeof windowId === "object"}
-          onClick={() => {
-            setWindowMenu(null);
-            setCustomOpen(true);
-          }}
-          sx={{ typography: "s2" }}
-        >
-          Custom range…
-        </MenuItem>
+        {customRange ? (
+          <MenuItem
+            selected={Boolean(windowId) && typeof windowId === "object"}
+            onClick={() => {
+              setWindowMenu(null);
+              setCustomOpen(true);
+            }}
+            sx={{ typography: "s2" }}
+          >
+            Custom range…
+          </MenuItem>
+        ) : null}
       </Menu>
       {customOpen ? (
         <CustomRangeDialog
@@ -314,6 +316,7 @@ SourceFilterChips.propTypes = {
   rangeDays: PropTypes.number,
   windowId: PropTypes.oneOfType([PropTypes.string, PropTypes.object]),
   onWindow: PropTypes.func,
+  customRange: PropTypes.bool,
 };
 
 export default SourceFilterChips;

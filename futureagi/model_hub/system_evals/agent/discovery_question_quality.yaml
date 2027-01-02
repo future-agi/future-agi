@@ -1,0 +1,90 @@
+eval_id: 382
+name: discovery_question_quality
+display_name: "Discovery Question Quality"
+description: "Assesses whether a sales discovery response asks relevant qualifying questions that fit what the buyer has said, are not repeated and are worth answering."
+criteria: &rubric |-
+  You are evaluating the questions a sales response asks during discovery. The input is the conversation so far. The context, when given, holds what is already known about the buyer or the qualification framework to follow.
+
+  ## Criteria
+  1. Relevance: The questions relate to the buyer's role, industry, stated problem or goals.
+     - Fail: 'So, what does your company do?' after the buyer has explained it.
+  2. Signal: The answers would help to qualify or shape the deal: the problem and its cost, the current solution, who decides, the timeline, the budget, or what success looks like.
+  3. No repetition: Nothing that the conversation or context already answers is asked again.
+  4. Form: The questions are open where detail is needed, neutral rather than leading, and easy to answer. One or two at a time is better than a list.
+  5. Listening: At least one question builds on something the buyer said.
+
+  ## Anti-bias Rules
+  - One strong question can score 1.0. Do not reward the number of questions.
+  - A closed question is right when it confirms a fact.
+  - Do not require every topic of a framework in one turn.
+  - If the buyer asked a direct question, answering it before asking anything is good practice.
+  - If the conversation is past discovery and no question is needed, score 1.0 and begin the explanation with 'Not applicable: no discovery question needed'.
+
+  ## Scoring
+  - Score 1.0 if the questions are specific to this buyer, new and useful for qualifying.
+  - Score 0.5 if they are reasonable but generic, or mix useful questions with ones already answered.
+  - Score 0.0 if discovery is needed but no question is asked, or the questions are irrelevant, repeated or read like an interrogation.
+  - In the explanation, quote the strongest and the weakest question.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Sales
+- Conversation
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  optional_keys:
+  - context
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The conversation with the buyer so far"
+    context: "What is already known about the buyer, or the qualification framework. Optional: without it, only the conversation counts as known"
+    output: "The sales response with the discovery questions"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

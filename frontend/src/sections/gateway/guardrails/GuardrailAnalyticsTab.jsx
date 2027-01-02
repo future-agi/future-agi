@@ -5,6 +5,7 @@ import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
+import Section from "src/components/section";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 
@@ -24,13 +25,25 @@ import {
   localTimeTooltip,
   zoneNote,
 } from "../utils/timeZone";
+import { countAxisLabel } from "../analytics/axisLabels";
+import { formatPercent } from "../utils/formatters";
+import { hasPositivePoint, isolatedPointMarkers } from "../utils/chartMarkers";
 
 const RANGES = [
   // Labelled as the Analytics page's ranges (analytics/analyticsRange.js).
-  { value: "24h", label: "24H", title: "Last 24 hours", hours: 24 },
-  { value: "7d", label: "7D", title: "Last 7 days", hours: 24 * 7 },
-  { value: "30d", label: "30D", title: "Last 30 days", hours: 24 * 30 },
+  { value: "24h", label: "24h", title: "Last 24 hours", hours: 24 },
+  { value: "7d", label: "7d", title: "Last 7 days", hours: 24 * 7 },
+  { value: "30d", label: "30d", title: "Last 30 days", hours: 24 * 30 },
 ];
+
+// How each total is counted, shown on its label.
+const KPI_TIPS = {
+  Matched: "Requests with at least one match, as the chart counts them.",
+  "Rule blocks":
+    "Rule results, as the table counts them. One request can match more than one rule.",
+  "Rule warnings":
+    "Rule results, as the table counts them. One request can match more than one rule.",
+};
 
 function windowFor(range) {
   const end = new Date();
@@ -73,7 +86,7 @@ const RULE_COLUMNS = [
   {
     field: "share",
     headerName: "Share of matches",
-    valueFormatter: ({ value }) => `${value.toFixed(1)}%`,
+    valueFormatter: ({ value }) => formatPercent(value),
     minWidth: 160,
     flex: 0,
     width: 190,
@@ -126,6 +139,16 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
     () => (Array.isArray(trends.data?.series) ? trends.data.series : []),
     [trends.data],
   );
+  const chartSeries = useMemo(
+    () => [
+      {
+        name: "Matches",
+        data: series.map((point) => Number(point.trigger_count) || 0),
+      },
+    ],
+    [series],
+  );
+  const rulesMatched = rows.some((row) => row.triggers > 0);
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, trends.data);
   const chartOptions = useMemo(
@@ -140,7 +163,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       theme: { mode: theme.palette.mode },
       xaxis: localTimeAxis({
         color: theme.palette.text.secondary,
-        fontSize: "12px",
+        fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
         utc,
         categories: series.map((point) => point.timestamp || point.bucket),
       }),
@@ -148,13 +171,22 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
         min: 0,
         forceNiceScale: true,
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+          formatter: (val) => countAxisLabel(val),
+          style: {
+            colors: theme.palette.text.secondary,
+            fontSize: `${theme.typography.s3?.fontSize ?? 11}px`,
+          },
         },
       },
       stroke: { curve: "straight", width: 2 },
       fill: { type: "solid", opacity: 0.08 },
       dataLabels: { enabled: false },
       colors: [theme.palette.primary.main],
+      markers: isolatedPointMarkers(
+        chartSeries,
+        [theme.palette.primary.main],
+        theme.palette.background.paper,
+      ),
       tooltip: {
         theme: theme.palette.mode,
         x: localTimeTooltip({ day, utc }),
@@ -162,7 +194,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       grid: { borderColor: theme.palette.divider, strokeDashArray: 3 },
       legend: { show: false },
     }),
-    [series, theme, day, utc],
+    [series, chartSeries, theme, day, utc],
   );
 
   const hasHistory =
@@ -188,6 +220,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
   if (overview.isError && rules.isError && trends.isError) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="analytics"
         title="Guardrail analytics could not be loaded"
         description="The analytics service did not answer. Your rules are unaffected."
@@ -210,20 +243,18 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {off && (
-        <Typography typography="s2">
-          {GUARDRAILS_OFF_TITLE}. No check runs now; recorded history remains
-          available.
-        </Typography>
-      )}
       <RangeToggle value={rangeId} options={RANGES} onChange={setRangeId} />
 
       {overview.isError && (
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => overview.refetch()}>
-              Try overview again
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => overview.refetch()}
+            >
+              Try again
             </Button>
           }
         >
@@ -233,14 +264,11 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       <StatStrip
         label={range.title}
         loading={overview.isLoading}
-        items={kpis.items}
+        items={kpis.items.map((item) => ({
+          ...item,
+          tooltip: KPI_TIPS[item.label],
+        }))}
       />
-
-      <Typography typography="s2" color="text.secondary">
-        Matched counts requests, as the chart does. Rule blocks and rule
-        warnings count rule results, as the table does: one request can match
-        more than one rule, so they are counts, not a share of requests.
-      </Typography>
 
       {quiet ? (
         <GatewayEmptyState
@@ -250,62 +278,64 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
         />
       ) : (
         <>
-          <Box
+          <Section
             component="section"
             aria-label="Matches over time"
-            sx={{
-              p: 2,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              backgroundColor: "background.paper",
-            }}
+            variant="panel"
+            title="Matches over time"
+            description={zoneNote({ utcDays: utc })}
           >
-            <Typography typography="s1" fontWeight="fontWeightMedium">
-              Matches over time
-            </Typography>
-            <Typography typography="s2" color="text.secondary">
-              {zoneNote({ utcDays: utc })}
-            </Typography>
             {trends.isLoading ? (
               <Skeleton variant="rounded" height={240} sx={{ mt: 1 }} />
             ) : trends.isError ? (
               <Alert
                 severity="warning"
                 action={
-                  <Button color="inherit" onClick={() => trends.refetch()}>
-                    Try trend again
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    onClick={() => trends.refetch()}
+                  >
+                    Try again
                   </Button>
                 }
               >
                 The trend could not be loaded.
               </Alert>
+            ) : series.length === 0 ||
+              (!rulesMatched && !hasPositivePoint(chartSeries)) ? (
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                sx={{ py: 4, textAlign: "center" }}
+              >
+                {rulesMatched
+                  ? "The matches below have no history over time."
+                  : "No matches in this window."}
+              </Typography>
             ) : (
               <Chart
                 options={chartOptions}
-                series={[
-                  {
-                    name: "Matches",
-                    data: series.map((point) =>
-                      Number(point.trigger_count || 0),
-                    ),
-                  },
-                ]}
+                series={chartSeries}
                 type="area"
                 height={240}
               />
             )}
-          </Box>
+          </Section>
 
-          <Typography typography="s1" fontWeight="fontWeightMedium">
+          <Typography component="h2" typography="m3">
             Rules by matches
           </Typography>
           {rules.isError ? (
             <Alert
               severity="warning"
               action={
-                <Button color="inherit" onClick={() => rules.refetch()}>
-                  Try rules again
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  onClick={() => rules.refetch()}
+                >
+                  Try again
                 </Button>
               }
             >
@@ -337,6 +367,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
               emptyState={{
                 icon: "guardrails",
                 title: "No rule matched in this window",
+                description: "Rules appear here when a request matches one.",
               }}
             />
           )}

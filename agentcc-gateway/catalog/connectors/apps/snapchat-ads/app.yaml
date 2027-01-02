@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "snapchat-ads"
-version: "1.0.0"
+version: "1.0.1"
 name: "Snapchat Marketing"
 description: "Snapchat Marketing API managing ad campaigns, ad squads, AR creatives, and Conversions API."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://marketingapi.snapchat.com/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://marketingapi.snapchat.com/docs/"

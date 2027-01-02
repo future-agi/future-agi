@@ -129,12 +129,13 @@ class TestGuardrailPolicySync:
         before = config.guardrails
         _make_policy(user, name="refused", is_active=True)
 
+        # The manual sync validates and pushes from the view, as policy saves do.
         with (
             patch(
-                "agentcc.services.config_push.validate_org_config",
+                "agentcc.views.guardrail_policy.validate_org_config",
                 side_effect=OrgConfigRejected("The gateway cannot accept this config."),
             ),
-            patch("agentcc.services.config_push.push_org_config") as push,
+            patch("agentcc.views.guardrail_policy.push_org_config") as push,
         ):
             response = auth_client.post("/agentcc/guardrail-policies/sync/")
 
@@ -203,9 +204,11 @@ class TestBlocklistRemaining:
             {"name": "put", "words": ["new-one", "new-two"]},
             format="json",
         )
-        assert response.status_code == 200, response.json()
+        assert response.status_code == 400, response.json()
         block.refresh_from_db()
-        assert set(block.words) == {"new-one", "new-two"}
+        assert block.words == ["old"]
+        assert "config.words" in str(response.json())
+        assert "config.patterns" in str(response.json())
 
     def test_patch_updates_description(self, auth_client, user):
         block = _make_blocklist(user, name="patch")
@@ -214,9 +217,11 @@ class TestBlocklistRemaining:
             {"description": "now with a description"},
             format="json",
         )
-        assert response.status_code == 200
+        assert response.status_code == 400
         block.refresh_from_db()
-        assert block.description == "now with a description"
+        assert block.description == ""
+        assert "config.words" in str(response.json())
+        assert "config.patterns" in str(response.json())
 
     def test_remove_words_strips_specified_words(self, auth_client, user):
         block = _make_blocklist(
@@ -227,10 +232,11 @@ class TestBlocklistRemaining:
             {"words": ["drop-me"]},
             format="json",
         )
-        assert response.status_code == 200, response.json()
+        assert response.status_code == 400, response.json()
         block.refresh_from_db()
-        assert "drop-me" not in block.words
-        assert "keep-1" in block.words
+        assert block.words == ["keep-1", "drop-me", "keep-2"]
+        assert "config.words" in str(response.json())
+        assert "config.patterns" in str(response.json())
 
 
 @pytest.mark.integration

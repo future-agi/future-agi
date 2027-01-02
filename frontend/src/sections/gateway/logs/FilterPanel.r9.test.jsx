@@ -15,7 +15,13 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [], tags: [] } }),
 }));
 
-const field = (label) => screen.getByText(label).parentElement;
+// Each field is labelled by its own TextField label; the field is the form
+// control around that label (input, chips and helper text).
+const field = (label) =>
+  screen
+    .getAllByText(label)
+    .find((el) => el.tagName === "LABEL")
+    .closest(".MuiFormControl-root");
 const fieldInput = (label) => within(field(label)).getByRole("combobox");
 
 const renderPanel = (props = {}) => {

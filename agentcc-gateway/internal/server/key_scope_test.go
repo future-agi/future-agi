@@ -71,15 +71,21 @@ func newKeyScopeTestServer(t *testing.T, scopes string) *Server {
 
 // modelScopeRoutes are the routes the models scope admits.
 var modelScopeRoutes = map[string]bool{
-	"POST /v1/chat/completions": true,
-	"POST /v1/embeddings":       true,
-	"POST /v1/responses":        true,
+	"POST /v1/chat/completions":      true,
+	"POST /v1/embeddings":            true,
+	"POST /v1/responses":             true,
+	"POST /v1/messages":              true,
+	"POST /v1/messages/count_tokens": true,
 }
 
 func scopeDenied(t *testing.T, code int, body string) bool {
 	t.Helper()
 	if code != http.StatusForbidden {
 		return false
+	}
+	// The native Google API answers in Google's shape, the code as a reason.
+	if strings.Contains(body, `"status":"PERMISSION_DENIED"`) {
+		return strings.Contains(body, `"reason":"`+codeScopeDeny+`"`)
 	}
 	var parsed struct {
 		Error struct {
@@ -149,7 +155,7 @@ func TestScopedKeyIsRefusedOnEverySpellingOfAnOutOfScopePath(t *testing.T) {
 	// key gate: the scope still answers before the handler resolves anything.
 	gemini := "/v1beta/models/gpt-4o:generateContent"
 	req = serveScopeHeader(t, srv, http.MethodPost, gemini, "x-goog-api-key", scopedKey)
-	if !scopeDenied(t, req.Code, req.Body.String()) {
+	if !scopeDenied(t, req.Code, req.Body.String()) || !strings.Contains(req.Body.String(), `"status":"PERMISSION_DENIED"`) {
 		t.Fatalf("POST %s with x-goog-api-key: status %d, want 403 %s. Body: %s", gemini, req.Code, codeScopeDeny, req.Body.String())
 	}
 	req = serveScopeHeader(t, srv, http.MethodPost, gemini+"?key="+scopedKey, "x-unrelated", "1")

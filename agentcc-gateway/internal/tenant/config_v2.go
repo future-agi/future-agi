@@ -249,6 +249,38 @@ func (c *OrgConfig) DataPolicy() DataPolicyConfig {
 	return d
 }
 
+// RestrictsProviders reports whether the org sets a rule on the providers its
+// calls may use: a provider lock that is on, or a data policy that asks for
+// anything.
+func (c *OrgConfig) RestrictsProviders() bool {
+	r := c.routing()
+	if r.ProviderLock != nil && r.ProviderLock.Enabled {
+		return true
+	}
+	dp := r.DataPolicy
+	return dp != nil && (dp.ZDR || dp.DataCollection == "deny" || len(dp.AllowedRegions) > 0 || len(dp.BlockPreviewInEnvs) > 0)
+}
+
+// ProviderRulesOnAllEndpoints reports whether the org's provider lock and data
+// policy hold on every call that reaches a provider
+// (routing.provider_rules_all_endpoints). Not set means chat completions and
+// Messages only.
+func (c *OrgConfig) ProviderRulesOnAllEndpoints() bool {
+	return boolOr(c.routing().ProviderRulesAllEndpoints, false)
+}
+
+// WithoutProviderRules is c without its provider lock and data policy: a
+// shallow copy, or c itself when it has neither rule. c is not changed.
+func (c *OrgConfig) WithoutProviderRules() *OrgConfig {
+	if !c.RestrictsProviders() {
+		return c
+	}
+	out, routing := *c, *c.Routing
+	routing.ProviderLock, routing.DataPolicy = nil, nil
+	out.legacy, out.Routing = nil, &routing
+	return &out
+}
+
 // AffinitySettings is routing.auto.affinity with defaults applied.
 type AffinitySettings struct {
 	Enabled    bool

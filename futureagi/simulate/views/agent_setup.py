@@ -4,9 +4,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.serializers.response.agent_setup import StoredAgentResponseSerializer
-from simulate.services.agent_setup import stored_agent_answer
+from simulate.services.agent_definition_page import agent_definition_answer
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 from tfc.utils.base_viewset import limit_without_workspace
@@ -33,8 +34,7 @@ class StoredAgentView(APIView):
         agents = limit_without_workspace(AgentDefinition.objects.all(), request)
         agent = agents.filter(
             id=agent_id,
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
+            organization=request_organization(request),
             deleted=False,
         ).first()
         if agent is None:
@@ -44,7 +44,7 @@ class StoredAgentView(APIView):
         ).first()
         if version is None:
             return _not_found("Agent version not found")
-        answer = stored_agent_answer(version)
+        answer = agent_definition_answer(version)
         if answer is None:
             return _not_found("Agent not stored for this version")
         return Response(

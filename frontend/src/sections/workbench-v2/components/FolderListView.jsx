@@ -24,12 +24,21 @@ export default function FolderListView({ sortConfig }) {
   const [page, setPage] = useState(1);
   const [pageLimit, setPageLimit] = useState(10);
   const { role } = useAuthContext();
-  const { searchQuery, setNewPromptModal } = usePromptStore();
+  const { searchQuery, onSearchQueryChange, setNewPromptModal } =
+    usePromptStore();
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  // A new search starts at its first page. Set while rendering, so the old
+  // page of the new search is never requested.
+  const [pagedSearchQuery, setPagedSearchQuery] =
+    useState(debouncedSearchQuery);
+  if (pagedSearchQuery !== debouncedSearchQuery) {
+    setPagedSearchQuery(debouncedSearchQuery);
+    setPage(1);
+  }
   const sdkUrls = useSdkUrls();
 
   //search is always in prompt folders
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isSuccess } = useQuery({
     queryKey: [
       "folder-items",
       folder,
@@ -70,7 +79,11 @@ export default function FolderListView({ sortConfig }) {
     enabled: folder !== "my-templates",
   });
 
-  const { data: promptTemplates, isLoading: loadingTemplates } = useQuery({
+  const {
+    data: promptTemplates,
+    isLoading: loadingTemplates,
+    isSuccess: templatesLoaded,
+  } = useQuery({
     queryKey: [
       "prompt-templates",
       debouncedSearchQuery,
@@ -141,6 +154,13 @@ export default function FolderListView({ sortConfig }) {
     page === 1 &&
     (!combinedData?.data || combinedData?.data?.length === 0);
 
+  // Only an answered search has no matches; a failed one does not say so.
+  const hasNoMatches =
+    Boolean(debouncedSearchQuery) &&
+    page === 1 &&
+    (folder === "my-templates" ? templatesLoaded : isSuccess) &&
+    combinedData.data.length === 0;
+
   useEffect(() => {
     return () => {
       resetPromptActionState();
@@ -178,6 +198,28 @@ export default function FolderListView({ sortConfig }) {
     );
   }
 
+  if (hasNoMatches) {
+    return (
+      <EmptyState
+        variant="no-results"
+        icon="solar:magnifer-linear"
+        title={`No ${
+          folder === "my-templates" ? "templates" : "prompts"
+        } match '${debouncedSearchQuery}'`}
+        sx={{ overflowWrap: "anywhere" }}
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => onSearchQueryChange("")}
+          >
+            Clear search
+          </Button>
+        }
+      />
+    );
+  }
+
   return (
     <>
       <Stack
@@ -188,6 +230,7 @@ export default function FolderListView({ sortConfig }) {
       >
         {/* Scrollable content */}
         <Stack
+          data-testid="prompt-list"
           direction="column"
           sx={{
             flex: 1,

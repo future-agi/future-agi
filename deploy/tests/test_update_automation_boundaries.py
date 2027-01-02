@@ -1224,6 +1224,59 @@ class HostRuntimeProgressTests(unittest.TestCase):
         self.assertIn('pg_stat_activity', PROGRESS_SQL)
         self.assertNotIn('clock_timestamp', PROGRESS_SQL)
 
+    def _progress_with_status(self, exec_result):
+        """progress() with `docker exec cat status.json` answering exec_result."""
+        import json
+        from types import SimpleNamespace as NS
+        observer = self.observer()
+        postgres = {'index': [], 'cluster': [], 'vacuum': [], 'analyze': [], 'copy': [], 'activity': []}
+        def answer(*args, **kwargs):
+            if args[0] == 'logs':
+                return NS(returncode=0, stdout='', stderr='')
+            if args[-1] == '/run/futureagi/status.json':
+                self.status_read_args = args
+                return exec_result
+            return NS(returncode=0, stdout=json.dumps(postgres), stderr='')
+        readonly = mock.Mock()
+        readonly.docker_run.side_effect = answer
+        with mock.patch('deploy.update.docker_host.bounded_installation', return_value=readonly):
+            return observer.progress({'app': {'Id': 'a' * 64}, 'postgres': {'Id': 'b' * 64}})
+
+    def test_an_app_that_has_not_written_its_status_yet_is_starting_not_stalled(self):
+        # The first sample follows `docker start` closely, and the image's start script
+        # writes status.json only after its own checks. A file that is not there yet is
+        # a boot that has not reported, not a refused migration.
+        from types import SimpleNamespace as NS
+        phase, migration, pg = self._progress_with_status(NS(returncode=1, stdout='',
+            stderr='cat: /run/futureagi/status.json: No such file or directory\n'))
+        self.assertEqual((phase, migration), ('starting', ''))
+        self.assertEqual(len(pg), 64)
+
+    def test_the_status_read_pins_the_locale_so_its_error_text_can_be_matched(self):
+        from types import SimpleNamespace as NS
+        self._progress_with_status(NS(returncode=1, stdout='',
+            stderr='cat: /run/futureagi/status.json: No such file or directory\n'))
+        args = self.status_read_args
+        self.assertEqual(args[:3], ('exec', '-e', 'LC_ALL=C'))
+        self.assertEqual(args[-2:], ('cat', '/run/futureagi/status.json'))
+
+    def test_any_other_failed_status_read_is_still_a_refusal(self):
+        from types import SimpleNamespace as NS
+        from deploy.update.automatic_runtime import RuntimeRefused
+        for result in (
+            NS(returncode=1, stdout='', stderr='Error response from daemon: No such container: aaaa\n'),
+            NS(returncode=1, stdout='', stderr='Error response from daemon: container aaaa is not running\n'),
+            NS(returncode=1, stdout='', stderr='cat: /run/futureagi/status.json: Permission denied\n'),
+            NS(returncode=1, stdout='', stderr='cat: /run/futureagi/other.json: No such file or directory\n'),
+            NS(returncode=126, stdout='', stderr='cat: /run/futureagi/status.json: No such file or directory\n'),
+            NS(returncode=137, stdout='', stderr=''),
+            NS(returncode=1, stdout='', stderr=None),
+        ):
+            with self.subTest(result.stderr, code=result.returncode):
+                with self.assertRaises(RuntimeRefused) as caught:
+                    self._progress_with_status(result)
+                self.assertEqual(caught.exception.reason_code, ReasonCode.MIGRATION_STALLED)
+
     def test_reused_volume_names_with_new_object_metadata_never_authorize_startup(self):
         import json
         from types import SimpleNamespace as NS
@@ -2490,3 +2543,73 @@ class ScheduledManualSemanticsTests(UpdaterCase):
         self.assertEqual(record.call_count, 1)
         self.assertEqual(len(record.call_args.args), 2)
         self.assertEqual(record.call_args.kwargs, {})
+
+
+class GeneratedSecretRolloutGuardTests(unittest.TestCase):
+    """before_rollout after an env commit that also wrote generated secrets (pepper, executor token).
+
+    A key the commit added cannot be overlaid back to unset when a service reads the whole env file, so
+    the guard compares the committed model with the intent's exact prediction instead of the source's.
+    """
+
+    def setUp(self):
+        import hashlib
+        import tempfile
+        from types import SimpleNamespace
+        from deploy.update import orchestrator
+        self.orchestrator = orchestrator
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.env = Path(directory.name) / '.env'
+        self.env.write_bytes(b"FUTURE_AGI_VERSION=v1.54.0\nFI_API_SECRET_PEPPER='" + b'a' * 64 + b"'\n")
+        after = hashlib.sha256(self.env.read_bytes()).hexdigest()
+        self.fresh = mock.Mock()
+        self.guard = object.__new__(orchestrator.ScheduledGuard)
+        self.guard.prepared = SimpleNamespace(binding=None, manifest={}, raw_manifest=b'', config_fingerprint='source',
+                                              profile_fingerprint='profile', deployment_fingerprint='deployment')
+        self.intent = SimpleNamespace(expected_env_sha256=after, expected_config_fingerprint='predicted')
+        self.guard.automatic = SimpleNamespace(authorization=None, intent=self.intent)
+        self.guard.approved_env_sha256 = 'b' * 64
+        self.engine = SimpleNamespace(
+            installation=SimpleNamespace(fresh=lambda: self.fresh), _env_path=lambda: self.env,
+            active_record={'env_recovery': {'before_sha256': 'b' * 64, 'after_sha256': after},
+                           'found_values': {'FUTURE_AGI_VERSION': 'v1.53.0'}},
+            _pending_pepper_found={'FI_API_SECRET_PEPPER': None, 'FI_API_SECRET_PEPPERS_RETIRED': None},
+            _pending_executor_token_found=None)
+        for name in ('check_binding', 'check_deployment'):
+            patcher = mock.patch.object(orchestrator, name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch('deploy.update.envfile.check_commit', return_value='accepted')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fresh_with(self, config):
+        with mock.patch.object(self.orchestrator, 'fingerprints', return_value=(config, 'profile', 'deployment')):
+            return self.guard._fresh(self.engine, 'before_rollout')
+
+    def test_the_committed_model_must_equal_the_intents_prediction(self):
+        self.assertIs(self.fresh_with('predicted'), self.fresh)
+        # Pins only, after the intent check: the generated secrets are not overlaid away.
+        self.fresh.overlay_env.assert_called_once_with({'FUTURE_AGI_VERSION': 'v1.53.0'})
+        for config in ('source', 'other'):
+            with self.subTest(config=config), self.assertRaises(self.orchestrator.GuardRefused):
+                self.fresh_with(config)
+
+    def test_no_intent_or_another_postimage_refuses(self):
+        self.guard.automatic = None
+        with self.assertRaises(self.orchestrator.GuardRefused) as refused:
+            self.fresh_with('predicted')
+        self.assertEqual(refused.exception.reason_code, ReasonCode.ENV_CONFLICT)
+        self.guard.automatic = mock.Mock(authorization=None, intent=mock.Mock(
+            expected_env_sha256='c' * 64, expected_config_fingerprint='predicted'))
+        with self.assertRaises(self.orchestrator.GuardRefused) as refused:
+            self.fresh_with('predicted')
+        self.assertEqual(refused.exception.reason_code, ReasonCode.ENV_CONFLICT)
+
+    def test_a_pin_only_commit_still_normalizes_back_to_the_source(self):
+        self.engine._pending_pepper_found = None
+        self.assertIs(self.fresh_with('source'), self.fresh)
+        self.fresh.overlay_env.assert_called_once_with({'FUTURE_AGI_VERSION': 'v1.53.0'})
+        with self.assertRaises(self.orchestrator.GuardRefused):
+            self.fresh_with('predicted')

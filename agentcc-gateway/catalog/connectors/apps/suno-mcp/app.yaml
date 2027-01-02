@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "suno-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Suno MCP"
 description: "Generate original studio-quality songs, jingles, and instrumental stems via Suno MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://suno.com/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://suno.com/docs"

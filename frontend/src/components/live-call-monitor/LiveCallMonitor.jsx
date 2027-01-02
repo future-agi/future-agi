@@ -281,7 +281,7 @@ function RoomContent({ onDisconnected, callId }) {
                     justifyContent: "center",
                     bgcolor: `${color}.o10`,
                     color: `${color}.500`,
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 600,
                     border: "1.5px solid",
                     borderColor: p.isSpeaking ? `${color}.400` : `${color}.200`,
@@ -485,7 +485,7 @@ export default function LiveCallMonitor({ callId, open, onClose }) {
         <IconButton size="small" onClick={handleClose}>
           <SvgColor
             src="/assets/icons/custom/lucide--x.svg"
-            sx={{ width: 14, height: 14 }}
+            sx={{ width: 13, height: 13 }}
           />
         </IconButton>
       </Box>

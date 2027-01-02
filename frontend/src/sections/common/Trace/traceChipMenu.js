@@ -20,25 +20,25 @@ export function traceChipMenu({
   if (onOpenTrajectory)
     items.push({
       label: "Open trajectory",
-      icon: "mdi:transit-connection-variant",
+      icon: "solar:route-linear",
       onClick: onOpenTrajectory,
     });
   if (fullTraceHref)
     items.push({
       label: "Open full trace ↗",
-      icon: "mdi:open-in-new",
+      icon: "solar:square-top-down-linear",
       onClick: () => window.open(fullTraceHref, "_blank", "noopener"),
     });
   if (onCompare)
     items.push({
       label: "Compare with…",
-      icon: "mdi:compare-horizontal",
+      icon: "solar:transfer-horizontal-linear",
       onClick: onCompare,
     });
   if (traceId)
     items.push({
       label: "Copy trace id",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       onClick: () => {
         copyToClipboard(traceId);
         enqueueSnackbar("Trace id copied", { variant: "success" });

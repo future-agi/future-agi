@@ -87,7 +87,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     ],
   }),
 }, async ({ browser, scopeActors, scopeProbe: probe }, testInfo) => {
-  test.setTimeout(900_000); // A8: ASYNC60 + 2×SPAN15 + CDC180 + 10×UI60 (three seed submissions) + 30 headroom.
+  test.setTimeout(1_260_000); // A8: ASYNC60 + 2×SPAN15 + CDC180 + 16×UI60 (three steps for each of three seeds) + 30 headroom.
   const uiExpect = expect.configure({ timeout: UI_READY });
   const prefix = `e2e-dash10-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const actor = scopeActors.ownerA, foreignActor = scopeActors.ownerB;
@@ -299,7 +299,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
       // The category click and the clear/refill can each start a matching read; the client cancels the
       // superseded one, so only an abort followed by a matching 200 is passed over (TH-12002).
       await search.fill(''); await search.fill(property.display_name);
-      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric' } : {}),
+      const input = { cursor_mode: true, search: property.display_name, ...(mode === 'metric' ? { role: 'metric', dashboard_query: true } : {}),
         ...(category === 'All' ? {} : category === 'Annotations' ? { category: 'annotation_metric' } : { category: 'system_metric', source: 'traces' }) };
       const receipt = await readNative<CatalogBody>(METRICS, wire => Number.isInteger(wire.page_size) && Number(wire.page_size) > 0 &&
         isDeepStrictEqual(wire, { ...input, page_size: wire.page_size }), since, 'POST', actor, undefined, true);
@@ -439,12 +439,16 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
     };
     try {
       await test.step('1 submit three native numeric trace Scores', async () => {
-        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner.
+        // One seed is a page load, a trace drawer and an annotation drawer, ~25 s on the CI runner.
+        // Beside a busy worker the two cold page loads alone take ~45 s, so each of the three has its
+        // own UI_READY (e2e/README.md).
         // Run actor's two projects (seeds[0], seeds[2]) on `page` concurrently with
         // foreignActor's independent org/context (seeds[3]) on `foreignPage` (2 pages max).
-        const submitSeed = async (seed: typeof seeds[number], slotIndex: number) => test.step(`seed ${seed.key}`, async () => {
-          const owner = actors[seed.project], surface = seed.project === 2 ? foreignPage : page, queue = queues[seed.project];
-          const labelId = labelIds[seed.project === 2 ? 1 : 0], projectId = projectIds[seed.project];
+        type Seed = typeof seeds[number];
+        const placeOf = (seed: Seed) => ({ owner: actors[seed.project], surface: seed.project === 2 ? foreignPage : page,
+          queue: queues[seed.project], labelId: labelIds[seed.project === 2 ? 1 : 0], projectId: projectIds[seed.project] });
+        const listTraces = (seed: Seed) => test.step(`seed ${seed.key}: load the trace list`, async () => {
+          const { owner, surface, projectId } = placeOf(seed);
           const expected = seeds.filter(row => row.project === seed.project), since = Date.now();
           await surface.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces&viewMode=%22graph%22`, { waitUntil: 'domcontentloaded' });
           type ListBody = { result: { table: { trace_id: string; trace_name: string }[]; metadata: {
@@ -494,6 +498,10 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
             .toEqual(expected.map(row => row.traceId).sort());
           await expect.poll(async () => (await cells.allTextContents()).map(text => text.trim()).sort(), { timeout: UI_READY })
             .toEqual(expected.map(row => `${prefix}-${row.key}-root`).sort());
+          return cells;
+        }, { timeout: UI_READY });
+        const openTrace = (seed: Seed, cells: Awaited<ReturnType<typeof listTraces>>) => test.step(`seed ${seed.key}: open the trace`, async () => {
+          const { owner, projectId } = placeOf(seed);
           const detailSince = Date.now(); await cells.getByText(`${prefix}-${seed.key}-root`, { exact: true }).click();
           type DetailNode = { observation_span: Wire; children: DetailNode[] };
           // useGetTraceDetail (api/project/trace-detail.js) pins the read to the page's project:
@@ -509,6 +517,9 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
           expect(root.children[0].observation_span).toMatchObject({ id: seed.spanIds[1], project: projectId, trace: seed.traceId,
             parent_span_id: seed.spanIds[0], name: `${prefix}-${seed.key}-child`, observation_type: 'llm' });
           expect(root.children[0].children).toEqual([]);
+        }, { timeout: UI_READY });
+        const annotateTrace = (seed: Seed, slotIndex: number) => test.step(`seed ${seed.key}: annotate and save`, async () => {
+          const { owner, surface, queue, labelId, projectId } = placeOf(seed);
           const annotateSince = Date.now(); await surface.getByRole('button', { name: 'Actions', exact: true }).click();
           await surface.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
           const sourceInput = { sources: JSON.stringify([{ source_type: 'trace', source_id: seed.traceId, span_notes_source_id: seed.spanIds[0] },
@@ -542,6 +553,10 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
             value: { value: seed.value }, value_history: [], score_source: 'human', notes: '', annotator: owner.userId, queue_id: queue.id });
           submissions[slotIndex] = { seed, receipt };
         }, { timeout: UI_READY });
+        const submitSeed = async (seed: Seed, slotIndex: number) => {
+          await openTrace(seed, await listTraces(seed));
+          await annotateTrace(seed, slotIndex);
+        };
         submissions.length = 3;
         const settled = await Promise.allSettled([
           (async () => {
@@ -602,7 +617,7 @@ test('DASH-E2E-010: a saved trace annotation widget retains numeric scores', {
         for (const method of new Set(receipts.filter(r => r.path === path && r.startedAt >= since && ['PATCH', 'PUT'].includes(r.method)).map(r => r.method))) {
           const named = await readNative<unknown>(path, undefined, since, method); expect(named.input).toMatchObject({ name: dashboardName });
         }
-        await page.getByRole('button', { name: /^add widget$/i }).first().click();
+        await page.getByTestId('empty-dashboard-custom-chart-card').click();
         await page.getByText('Untitled widget', { exact: true }).click(); await page.getByPlaceholder('Untitled widget').fill(widgetName);
         await page.getByPlaceholder('Untitled widget').press('Enter');
         await page.getByRole('combobox').filter({ hasText: 'Line' }).click(); await page.getByRole('option', { name: 'Table', exact: true }).click();

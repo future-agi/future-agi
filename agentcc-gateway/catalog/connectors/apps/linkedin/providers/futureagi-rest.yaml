@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "linkedin"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "3.0.1"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -11,6 +11,7 @@ transport:
   url: "https://{connectorsHost}/linkedin/mcp"
   variant: "streamable"
 hosted: true
+hostKind: "vendor_saas"
 trusted: false
 accountModes:
   - "user"
@@ -23,24 +24,44 @@ auth:
     scopes:
       - "openid"
       - "profile"
-      - "w_member_social"
-    pkce: true
+      - "email"
+    pkce: false
     tokenBody: "form"
     clientAuth: "body"
+    registration: [preregistered]
+    clientGroup: linkedin
+    clientSources: [org, platform]
   verify:
     tool: "get_userinfo"
 tools:
   source: "operations"
   defaultPosture: "ask"
-  generated: "tools.generated.json"
+  items:
+    - name: "get_userinfo"
+      title: "Get LinkedIn profile"
+      description: "Read the authenticated LinkedIn member's OpenID Connect profile."
+      annotations:
+        readOnlyHint: true
+        destructiveHint: false
+        idempotentHint: true
+        openWorldHint: false
+      posture: "auto"
+      scopes: [openid, profile, email]
+      operation:
+        method: GET
+        path: /v2/userinfo
+      inputSchema:
+        type: object
+        x-origin: https://api.linkedin.com
+        additionalProperties: false
 pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     format: "openapi-3"
-    sha256: "d4c9756c24980b100f0ac38d616858e624e266271cf8a6e361861ef40d086cd7"
-    licence: "Vendor API specification at linkedin.com"
+    sha256: "285dd66a3116cf774262f1f350aef9a1dd161bd2635e2ae7db11d4ae665ec239"
+    licence: "LinkedIn OpenID Connect documentation"
 quality:
   tier: "listed"
   owner: "connectors"
@@ -48,16 +69,16 @@ lifecycle:
   status: "active"
 sources:
   - fact: "upstream.spec"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
   - fact: "auth.oauth2.authorizeUrl"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
   - fact: "auth.oauth2.tokenUrl"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
   - fact: "auth.oauth2.scopes"
-    url: "https://learn.microsoft.com/en-us/linkedin/"
+    url: "https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2"
     fetchedAt: "2026-12-03"
 x-omega:
   ee: "exclude"

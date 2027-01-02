@@ -48,7 +48,7 @@ const AnnotationHeaderCellRenderer = ({
         }}
       >
         <SvgColor
-          sx={{ width: "18px", flexShrink: 0 }}
+          sx={{ width: "16px", flexShrink: 0 }}
           src="/assets/icons/ic_label.svg"
         />
         <Typography
@@ -75,7 +75,7 @@ const AnnotationHeaderCellRenderer = ({
           }}
         >
           <SvgColor
-            sx={{ width: 16, flexShrink: 0 }}
+            sx={{ width: 14, flexShrink: 0 }}
             src={
               subLabelType === "average"
                 ? "/assets/icons/ic_average.svg"
@@ -99,6 +99,7 @@ const AnnotationHeaderCellRenderer = ({
       <ShowComponent condition={!isTextType && showActions}>
         <IconButton
           size="small"
+          aria-label={`Options for ${displayName}`}
           onClick={popover.onOpen}
           sx={{
             position: "absolute",
@@ -109,8 +110,8 @@ const AnnotationHeaderCellRenderer = ({
         >
           <Iconify
             icon="solar:menu-dots-vertical-linear"
-            width={16}
-            height={16}
+            width={14}
+            height={14}
           />
         </IconButton>
       </ShowComponent>

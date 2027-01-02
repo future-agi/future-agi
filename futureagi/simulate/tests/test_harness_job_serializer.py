@@ -12,6 +12,7 @@ from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessJobInfoSerializer,
     HarnessPreflightSerializer,
+    HarnessStageOutputSerializer,
 )
 from simulate.serializers.harness_release import HarnessReleaseAgentRequestSerializer
 from simulate.services.harness_releases import adaptation_payload
@@ -64,6 +65,38 @@ def test_the_create_and_preflight_bodies_accept_the_observability_choice(
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["metadata"]["observability_enabled"] is True
     assert serializer.validated_data["metadata"]["name"] == "x"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"nested": [True, None]}, [{"scenario_key": "a"}], "text", 1.5, False, None],
+)
+def test_stage_output_preserves_json_data(value):
+    output = {
+        "id": str(uuid4()),
+        "title": "Stage",
+        "summary": "",
+        "kind": "result",
+        "data": value,
+    }
+
+    assert HarnessStageOutputSerializer(output).data == output
+
+
+def test_stage_output_data_is_a_required_json_value():
+    field = HarnessStageOutputSerializer().fields["data"]
+
+    assert isinstance(field, JsonValueField)
+    assert field.required
+
+
+def test_stage_output_requires_json_data_in_the_generated_contract():
+    definition = _swagger_definitions()["HarnessStageOutput"]
+    data = definition["properties"]["data"]
+
+    assert "data" in definition["required"]
+    assert data["x-json-value"] is True
+    assert data.get("x-nullable") is not False
 
 
 def test_a_null_metadata_value_is_still_accepted():
@@ -229,6 +262,93 @@ def test_bundle_source_accepted():
 )
 def test_user_metadata_cannot_set_authoring_object_key(key):
     assert RESERVED_MESSAGE in str(_errors({key: True}).get("metadata", ""))
+
+
+@pytest.mark.parametrize(
+    "serializer_cls", [HarnessJobCreateSerializer, HarnessPreflightSerializer]
+)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "build_checkpoint",
+        "build_resume",
+        "build_user_inputs",
+        "customization",
+        "customization_parked",
+        "customization_result",
+        "customization_resume_object_key",
+        "conversation_checkpoints",
+        "draft_saves",
+        "draft_validation",
+        "evidence_adds",
+        "failed_scenario_changes",
+        "scenario_extend",
+        "provided_bundle_recorded",
+        "environment_job_id",
+        "run_request",
+        "version_pins",
+        "release_versions",
+        "execution_manifest",
+        "coding_agent_key_id",
+        "rl_api_key_id",
+        "policy_endpoint",
+        "policy_routed_seen",
+        "alk_features",
+        "harness_spend",
+        "usage_limit",
+        "usage_reports",
+        "authoring_usage_reports",
+        "certify_only",
+        "agent_reading",
+        "scenario_proving",
+        "scenario_keys",
+        "proving_asked",
+        "validation_outcome",
+        "scenario_proofs_recorded",
+        "held_back_locked_version_id",
+        "held_back_read_left_out",
+        "rl_test_eval",
+    ],
+)
+def test_user_metadata_cannot_set_the_platforms_own_job_records(serializer_cls, key):
+    errors = _errors({"name": "x", key: {"any": "value"}}, serializer_cls)
+
+    assert [str(message) for message in errors["metadata"]] == [RESERVED_MESSAGE]
+
+
+def test_the_platforms_job_records_are_named_as_the_services_write_them():
+    from simulate.selectors import held_back
+    from simulate.services import (
+        harness_agent_versions,
+        harness_build_checkpoint,
+        harness_held_builds,
+        harness_usage,
+        hosted_harness,
+        sandbox_admission,
+    )
+    from simulate.services.harness_versioning import first_build, validation
+
+    for key in (
+        harness_agent_versions.HAND_MOVE_KEY,
+        harness_build_checkpoint.BUILD_CHECKPOINT_KEY,
+        harness_build_checkpoint.BUILD_RESUME_KEY,
+        harness_build_checkpoint.BUILD_USER_INPUTS_KEY,
+        harness_held_builds.HOLD_KEY,
+        harness_usage.NATIVE_RUN_BUDGET_KEY,
+        held_back.HELD_BACK_METADATA_KEY,
+        held_back.VERIFY_LOCKED_VERSION_KEY,
+        held_back.VERIFY_READ_LEFT_OUT_KEY,
+        hosted_harness.RERUN_EXECUTION_KEYS,
+        sandbox_admission.CAPACITY_WAIT_FROM_KEY,
+        first_build.BASE_KEY,
+        first_build.UNREAD_KEY,
+        validation.MOVE_RESULT,
+        validation.MOVE_TRIES_KEY,
+        validation.MOVE_BUSY_WAITS_KEY,
+        validation.MOVE_BUSY_WAIT_SINCE_KEY,
+        *hosted_harness.RUN_DROPPED_METADATA,
+    ):
+        assert RESERVED_MESSAGE in str(_errors({key: True}).get("metadata")), key
 
 
 def test_release_adaptation_reuses_write_only_hosted_credentials():

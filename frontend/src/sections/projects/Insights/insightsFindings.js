@@ -112,28 +112,72 @@ const quotesChecked = (summary) =>
         (f) => toEvidence(f?.evidence).length > 0,
       );
 
+const counted = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/**
+ * What the built-in engine could not check on a report's front because the
+ * model did not answer or an example's text is gone (`checks.unchecked`):
+ * "2 findings and 1 highlight", or "" when everything was checked.
+ */
+export function uncheckedParts(summary) {
+  const { findings, highlights } = summary?.checks?.unchecked || {};
+  return [
+    findings > 0 && counted(findings, "finding"),
+    highlights > 0 && counted(highlights, "highlight"),
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+// What the checks on a summary left out: findings dropped, and in words those
+// that could not be investigated and what could not be checked in full.
+const checkCounts = (summary) => {
+  const verification = summary?.verification || {};
+  const failed = Number(verification.investigations_failed) || 0;
+  const unchecked = uncheckedParts(summary);
+  return {
+    dropped:
+      (Number(summary?.dropped_points) || 0) +
+      (Number(verification.request_evidence_discarded) || 0),
+    open: [
+      failed > 0 && `${failed} could not be investigated`,
+      unchecked && `${unchecked} could not be checked in full`,
+    ].filter(Boolean),
+  };
+};
+
+// The contract of a run on the Insights agent's v2 engine (`result.engine`).
+const V2_CONTRACT = "insights-agent/v2";
+
+// The independent verifier's verdict on the findings shown, read the way the
+// engine that wrote the report records it: a v2 run in `verification.status`
+// ("verified" only when every one passed), any other run in
+// `verification.model_verifier`. "passed", another verdict, or null.
+const verifierVerdict = (verification, engine) => {
+  if (engine?.kind !== "omega" || engine?.contract !== V2_CONTRACT)
+    return verification?.model_verifier || null;
+  const status = verification?.status;
+  if (status === "verified") return "passed";
+  return status === "failed" ? "failed" : null;
+};
+
 /**
  * The line under the findings: what they were checked against and what was
  * left out. {text, checked, verifier} where checked is false when the
  * summary or the independent verifier says the findings did not hold up, and
  * verifier is true when an independent model re-checked them. It names only
  * the checks that ran (`summary.verification`): the built-in engine checks a
- * finding's numbers against the statistics and nothing else.
+ * finding's numbers against the statistics and nothing else. `engine` is the
+ * run's `result.engine`, which says where the verifier's verdict is recorded.
  */
-export function verificationNote(summary, count) {
+export function verificationNote(summary, count, engine) {
   const verification = summary?.verification || {};
-  const dropped =
-    (Number(summary?.dropped_points) || 0) +
-    (Number(verification.request_evidence_discarded) || 0);
-  const unchecked = Number(verification.investigations_failed) || 0;
-  const tail = [
-    dropped > 0 && `${dropped} dropped`,
-    unchecked > 0 && `${unchecked} could not be investigated`,
-  ]
+  const { dropped, open } = checkCounts(summary);
+  const tail = [dropped > 0 && `${dropped} dropped`, ...open]
     .filter(Boolean)
     .map((part) => ` · ${part}`)
     .join("");
-  const verdict = verification.model_verifier;
+  const verdict = verifierVerdict(verification, engine);
   if (summary?.verified === false || (verdict && verdict !== "passed"))
     return {
       checked: false,
@@ -157,6 +201,58 @@ export function verificationNote(summary, count) {
   };
 }
 
+/**
+ * The short form of that line, for "How this report was made":
+ * "3 findings verified · 0 dropped". "Verified" only when the independent
+ * verifier passed them, read as `verificationNote` reads it. When the checks
+ * left no finding, what they dropped: "0 findings retained · 2 dropped", and
+ * when the verifier did not pass them, the findings it kept apart:
+ * "0 findings retained · 2 not confirmed · 0 dropped". What could not be
+ * checked follows, never counted as dropped. Null when there is no summary, or
+ * no finding, no verdict against them and nothing left out.
+ */
+export function checksText(summary, engine) {
+  if (!summary || summary.error) return null;
+  const count = normalizeFindings(summary).length;
+  const { dropped, open } = checkCounts(summary);
+  const verdict = verifierVerdict(summary.verification, engine);
+  const failed =
+    summary.verified === false || Boolean(verdict && verdict !== "passed");
+  if (!count && !dropped && !open.length && !failed) return null;
+  const verb = !count
+    ? "retained"
+    : failed
+      ? "not confirmed"
+      : verdict === "passed"
+        ? "verified"
+        : "checked";
+  // Findings the verifier did not pass are never counted as retained.
+  const apart = normalizeFindings(summary.unverified).length;
+  return [
+    `${count} ${count === 1 ? "finding" : "findings"} ${verb}`,
+    !count && failed && (apart ? `${apart} not confirmed` : "not confirmed"),
+    `${dropped} dropped`,
+    ...open,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Findings most severe first: high, medium, low, then those with no
+ * severity. Findings of the same severity keep their order.
+ */
+export function bySeverity(findings) {
+  const rank = (finding) => {
+    const at = SEVERITIES.indexOf(finding?.severity);
+    return at === -1 ? SEVERITIES.length : at;
+  };
+  return (findings || [])
+    .map((finding, index) => ({ finding, index }))
+    .sort((a, b) => rank(a.finding) - rank(b.finding) || a.index - b.index)
+    .map(({ finding }) => finding);
+}
+
 /** A highlight's card title: its own title, else its summary cut to 90 characters. */
 export function highlightTitle(highlight, max = 90) {
   const own = String(highlight?.title || "").trim();
@@ -165,6 +261,42 @@ export function highlightTitle(highlight, max = 90) {
   const cut = base.slice(0, max - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, "")}…`;
+}
+
+// The most words a highlight's title shows in the hub, as the design
+// writes them.
+export const TITLE_WORDS = 6;
+
+/** A title cut to TITLE_WORDS words, "…" marking a cut. */
+export function shortTitle(text, words = TITLE_WORDS) {
+  const all = String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (all.length <= words) return all.join(" ");
+  const kept = all
+    .slice(0, words)
+    .join(" ")
+    .replace(/[\s,;:.]+$/, "");
+  return `${kept}…`;
+}
+
+/**
+ * The highlights to show, each quote (or, without one, each title) once:
+ * a highlight that repeats another word for word adds nothing.
+ */
+export function distinctHighlights(highlights, quoteOf = () => "") {
+  const seen = new Set();
+  return (highlights || []).filter((highlight) => {
+    const key = String(quoteOf(highlight) || highlightTitle(highlight))
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // More citations than this on one finding fold into a "+N".

@@ -156,9 +156,11 @@ describe("SourceBadge", () => {
   it.each([
     ["dataset_row", "Dataset Row"],
     ["trace", "Trace"],
+    ["trace_session", "Session"],
     ["observation_span", "Span"],
     ["prototype_run", "Prototype"],
     ["call_execution", "Simulation"],
+    ["pairwise", "Pair"],
   ])("renders %s source as '%s'", (type, label) => {
     render(<SourceBadge sourceType={type} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -260,6 +262,43 @@ describe("QueueItemsTable", () => {
     );
   });
 
+  it("previews both sources of a pair, also when one is gone", () => {
+    const pair = (id, source_a, source_b) => ({
+      ...MOCK_ITEMS[0],
+      id,
+      source_type: "pairwise",
+      source_id: null,
+      source_preview: { type: "pairwise", source_a, source_b },
+    });
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={[
+          pair("pair-1", MOCK_ITEMS[0].source_preview, {
+            type: "trace",
+            name: "Hello trace",
+          }),
+          pair(
+            "pair-2",
+            {
+              type: "trace_session",
+              session_id: "0123456789ab",
+              name: "",
+            },
+            { type: "dataset_row", deleted: true },
+          ),
+        ]}
+      />,
+    );
+
+    expect(
+      screen.getByText("A: My Dataset - Row 1 · B: Hello trace"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("A: Session 01234567 · B: Source deleted"),
+    ).toBeInTheDocument();
+  });
+
   it("renders table headers", () => {
     render(<QueueItemsTable {...tableProps} />);
     expect(screen.getByText("Source")).toBeInTheDocument();
@@ -277,7 +316,8 @@ describe("QueueItemsTable", () => {
     render(<QueueItemsTable {...tableProps} />);
     expect(screen.getByText("Dataset Row")).toBeInTheDocument();
     expect(screen.getByText("Trace")).toBeInTheDocument();
-    expect(screen.getByText(/My Dataset - Row 0/)).toBeInTheDocument();
+    // The first row (row_order 0) is Row 1 in the dataset's table.
+    expect(screen.getByText(/My Dataset - Row 1/)).toBeInTheDocument();
     expect(screen.getByText("Hello trace")).toBeInTheDocument();
   });
 
@@ -446,6 +486,47 @@ describe("QueueItemsTable", () => {
     });
   });
 
+  it.each([
+    ["alone", [], ["user-2"]],
+    [
+      "with a current annotator",
+      [{ id: "user-1", name: "Alice" }],
+      ["user-1", "user-2"],
+    ],
+  ])(
+    "hands over an item held by someone who left the queue, %s",
+    async (_, others, userIds) => {
+      const user = userEvent.setup();
+      const onAssign = vi.fn();
+      render(
+        <QueueItemsTable
+          {...tableProps}
+          data={[
+            {
+              ...MOCK_ITEMS[0],
+              assigned_users: [{ id: "user-9", name: "Gone" }, ...others],
+            },
+          ]}
+          onAssign={onAssign}
+          annotators={[
+            { user_id: "user-1", name: "Alice", role: "annotator" },
+            { user_id: "user-2", name: "Bob", role: "annotator" },
+          ]}
+        />,
+      );
+
+      await user.click(screen.getByText("G"));
+      await user.click(await screen.findByText("Bob"));
+      await user.click(screen.getByText("Apply"));
+
+      expect(onAssign).toHaveBeenCalledWith({
+        itemIds: ["item-1"],
+        userIds,
+        action: "set",
+      });
+    },
+  );
+
   it("shows the annotator name in auto-assign mode when only one annotator exists", () => {
     render(
       <QueueItemsTable
@@ -483,19 +564,16 @@ describe("QueueItemsTable", () => {
     expect(screen.getByText("No items match your filters")).toBeInTheDocument();
   });
 
-  it("calls onRemove after confirmation when remove button is clicked", async () => {
+  it("asks its opener to remove the row whose remove button is clicked", async () => {
     const user = userEvent.setup();
     const onRemove = vi.fn();
     render(<QueueItemsTable {...tableProps} onRemove={onRemove} />);
 
-    // Click the close/remove icon – opens confirmation dialog
     const removeIcons = screen
       .getAllByTestId("iconify")
       .filter((el) => el.getAttribute("data-icon") === "solar:close-linear");
     await user.click(removeIcons[0].closest("button"));
 
-    // Confirm removal in the dialog
-    await user.click(screen.getByRole("button", { name: /^remove$/i }));
     expect(onRemove).toHaveBeenCalledWith(MOCK_ITEMS[0]);
   });
 
@@ -518,5 +596,91 @@ describe("QueueItemsTable", () => {
     expect(selectionColumn).toHaveAttribute("data-width", "44");
     expect(selectionColumn).toHaveAttribute("data-min-width", "44");
     expect(selectionColumn).toHaveAttribute("data-max-width", "44");
+  });
+
+  it("renders Session badge and session name preview for trace_session items", () => {
+    const sessionItems = [
+      {
+        id: "item-session-named",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "sess-123",
+          name: "Checkout support session",
+          project_id: "proj-1",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-03T00:00:00Z",
+      },
+      {
+        id: "item-session-fallback",
+        source_type: "trace_session",
+        source_preview: {
+          type: "trace_session",
+          session_id: "sess-456",
+          name: "",
+          project_id: "proj-1",
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-04T00:00:00Z",
+      },
+    ];
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={sessionItems}
+        totalCount={sessionItems.length}
+      />,
+    );
+
+    expect(screen.getAllByText("Session")).toHaveLength(2);
+    expect(screen.getByText("Checkout support session")).toBeInTheDocument();
+    expect(screen.getByText("sess-456")).toBeInTheDocument();
+    expect(screen.queryByText("trace_session")).not.toBeInTheDocument();
+  });
+
+  it("renders Pair badge and side-by-side preview for pairwise items", () => {
+    const pairwiseItems = [
+      {
+        id: "item-pairwise",
+        source_type: "pairwise",
+        source_preview: {
+          type: "pairwise",
+          source_a: {
+            type: "trace_session",
+            session_id: "sess-a",
+            name: "Session A",
+          },
+          source_b: {
+            type: "trace",
+            name: "Trace B",
+          },
+        },
+        status: "pending",
+        assigned_to_name: null,
+        assigned_users: [],
+        review_status: null,
+        created_at: "2025-01-05T00:00:00Z",
+      },
+    ];
+    render(
+      <QueueItemsTable
+        {...tableProps}
+        data={pairwiseItems}
+        totalCount={pairwiseItems.length}
+      />,
+    );
+
+    expect(screen.getByText("Pair")).toBeInTheDocument();
+    expect(
+      screen.getByText("A: Session A · B: Trace B"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("pairwise")).not.toBeInTheDocument();
   });
 });

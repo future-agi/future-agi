@@ -37,13 +37,15 @@ export function agentCardUrls(input) {
   return AGENT_CARD_PATHS.map((path) => `${base}${path}`);
 }
 
-/** Whether a JSON answer reads as an A2A agent card. */
+/** Whether a JSON answer reads as an A2A agent card (0.3 or 1.0). */
 export const isAgentCard = (v) =>
   Boolean(v) &&
   typeof v === "object" &&
   !Array.isArray(v) &&
   typeof v.name === "string" &&
-  (typeof v.url === "string" || Array.isArray(v.additionalInterfaces));
+  (typeof v.url === "string" ||
+    Array.isArray(v.additionalInterfaces) ||
+    Array.isArray(v.supportedInterfaces));
 
 /** The card with the fields the form shows always present. */
 export function normalizedCard(card) {
@@ -70,14 +72,48 @@ export function normalizedCard(card) {
   };
 }
 
+const isJsonRpcTransport = (v) =>
+  s(v).replace(/[-_\s]/g, "").toUpperCase() === "JSONRPC";
+
+const a2aJsonRpcTarget = (card) => {
+  if (isJsonRpcTransport(card?.preferredTransport || "JSONRPC") && s(card?.url))
+    return { url: s(card.url), isV1: false, protocolVersion: null };
+  for (const iface of list(card?.additionalInterfaces)) {
+    if (
+      iface &&
+      isJsonRpcTransport(iface.protocolBinding || iface.transport) &&
+      s(iface.url)
+    )
+      return { url: s(iface.url), isV1: false, protocolVersion: null };
+  }
+  for (const iface of list(card?.supportedInterfaces)) {
+    if (
+      iface &&
+      isJsonRpcTransport(iface.protocolBinding || iface.transport) &&
+      s(iface.url)
+    ) {
+      const ver = s(iface.protocolVersion || card?.protocolVersion);
+      const isV1 = !ver || ver.startsWith("1.");
+      return {
+        url: s(iface.url),
+        isV1,
+        protocolVersion: isV1 ? ver || "1.0" : null,
+      };
+    }
+  }
+  return null;
+};
+
+/** Whether the resolved JSON-RPC interface uses the A2A 1.0 SendMessage contract. */
+export const isA2aV1Card = (card) => Boolean(a2aJsonRpcTarget(card)?.isV1);
+
+/** Declared A2A 1.x protocol version header value for A2A 1.0 cards, else null. */
+export const a2aProtocolVersion = (card) =>
+  a2aJsonRpcTarget(card)?.protocolVersion ?? null;
+
 /** The card's JSON-RPC URL, or null (the server refuses such a card). */
 export function agentJsonRpcUrl(card) {
-  const transport = s(card?.preferredTransport || "JSONRPC").toUpperCase();
-  if (transport === "JSONRPC" && s(card?.url)) return s(card.url);
-  const other = list(card?.additionalInterfaces).find(
-    (i) => i && s(i.transport).toUpperCase() === "JSONRPC" && s(i.url),
-  );
-  return other ? s(other.url) : null;
+  return a2aJsonRpcTarget(card)?.url ?? null;
 }
 
 /** Why this auth cannot be sent, in the server's words, or null. */
@@ -95,23 +131,46 @@ export function a2aAuthProblem(auth) {
  * Authorization as `Bearer <secret>`, an API key in its header. Null when
  * the auth cannot be sent (a2aAuthProblem).
  */
-export function a2aRequestHeaders(auth) {
+export function a2aRequestHeaders(auth, card = null) {
   if (a2aAuthProblem(auth)) return null;
   const a = authOf(auth);
-  if (a.kind === "none") return [];
-  if (a.kind === "bearer")
-    return [
-      { name: "Authorization", secret_ref: s(a.secret), scheme: "bearer" },
-    ];
-  return [{ name: s(a.header) || "X-Api-Key", secret_ref: s(a.secret) }];
+  const headers =
+    a.kind === "none"
+      ? []
+      : a.kind === "bearer"
+        ? [{ name: "Authorization", secret_ref: s(a.secret), scheme: "bearer" }]
+        : [{ name: s(a.header) || "X-Api-Key", secret_ref: s(a.secret) }];
+  const version = a2aProtocolVersion(card);
+  if (
+    version &&
+    !headers.some((h) => String(h.name ?? "").toLowerCase() === "a2a-version")
+  ) {
+    headers.push({ name: "A2A-Version", value: version });
+  }
+  return headers;
 }
 
 const textOf = (v) =>
   v == null ? "" : typeof v === "string" ? v : JSON.stringify(v);
 
-/** The JSON-RPC message/send body one row sends (the server's template). */
-export function a2aMessageBody(text, id) {
+/** The JSON-RPC request body one row sends (0.3 message/send or 1.0 SendMessage). */
+export function a2aMessageBody(text, id, card = null) {
   const ref = s(id) || "test-row";
+  if (isA2aV1Card(card)) {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: ref,
+      method: "SendMessage",
+      params: {
+        message: {
+          role: "ROLE_USER",
+          messageId: ref,
+          parts: [{ text: textOf(text) }],
+        },
+        configuration: { returnImmediately: false },
+      },
+    });
+  }
   return JSON.stringify({
     jsonrpc: "2.0",
     id: ref,
@@ -138,11 +197,20 @@ const WAITING = new Set([
 ]);
 const FAILED = new Set(["failed", "canceled", "cancelled", "rejected"]);
 
+const normTaskState = (raw) => {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/^TASK_STATE_/i, "").toLowerCase();
+};
+
 const textsOf = (parts) =>
   list(parts)
-    .filter(
-      (p) => p && (p.kind ?? p.type) === "text" && typeof p.text === "string",
-    )
+    .filter((p) => {
+      if (!p || typeof p.text !== "string") return false;
+      const kind = p.kind ?? p.type;
+      return kind == null || kind === "text";
+    })
     .map((p) => p.text);
 
 /**
@@ -168,16 +236,23 @@ export function a2aReplyOf(payload) {
       error: `The agent answered with A2A error${code}. Check the agent and its settings, then Retry this row.`,
     };
   }
-  const result = payload.result;
-  if (!result || typeof result !== "object" || Array.isArray(result))
+  const rawResult = payload.result;
+  if (!rawResult || typeof rawResult !== "object" || Array.isArray(rawResult))
     return notReply;
+  // A2A 1.0 SendMessageResponse wraps the outcome under `result.task` or `result.message`.
+  const result =
+    rawResult.task && typeof rawResult.task === "object"
+      ? rawResult.task
+      : rawResult.message && typeof rawResult.message === "object"
+        ? rawResult.message
+        : rawResult;
   let texts;
   let state = null;
   const taskId = typeof result.id === "string" ? result.id : null;
   if (result.kind === "task" || "status" in result) {
     const status =
       result.status && typeof result.status === "object" ? result.status : {};
-    state = typeof status.state === "string" ? status.state : null;
+    state = normTaskState(status.state);
     if (WAITING.has(state))
       return {
         text: null,

@@ -11,10 +11,11 @@ fit a category"."""
 
 import re
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from django.utils import timezone
 
 pytest.importorskip("ee.agenthub.insights")
 
@@ -23,10 +24,12 @@ from ee.agenthub.insights import (  # noqa: E402
     clustering,
     facets,
     pipeline,
+    statements,
     summary,
 )
 from ee.agenthub.insights.llm import InsightModelError  # noqa: E402
 from ee.agenthub.insights.units import UnitText  # noqa: E402
+from ee.agenthub.topics import choose, design  # noqa: E402
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit  # noqa: E402
 from tracer.tests.test_insights_api import (
     insight_enabled as insight_enabled,  # noqa: E402
@@ -78,10 +81,24 @@ class FakeModel:
             "organise": 0,
             "classify": 0,
             "summary": 0,
+            "check": 0,
+            "design": 0,
+            "choose": 0,
         }
+        # The examples of which nothing the report says holds.
+        self.untrue = set()
+        # The categories it designs from all the statements: none, so they are
+        # found by their vectors.
+        self.designs = []
         self._lock = threading.Lock()
 
     def __call__(self, system, prompt, *, tier, **_):
+        if system == statements._system("sessions", ""):
+            return self.check(prompt)
+        if system == design._SYSTEM:
+            return self.design(prompt)
+        if system == choose._SYSTEM:
+            return self.choose(prompt)
         if "<content>" in prompt:
             return self.extract(prompt)
         if system == clustering._NAME_SYSTEM:
@@ -178,6 +195,40 @@ class FakeModel:
             assignments[number] = id_of.get(NAMES.get(theme_of(text), ""), "none")
         return {"assignments": assignments}
 
+    def design(self, prompt):
+        self._count("design")
+        # Asked for more, for what fits none of these, it has no more.
+        return {"topics": [] if "exist already" in prompt else self.designs}
+
+    def choose(self, prompt):
+        """The designed category that has a statement's theme in its name."""
+        self._count("choose")
+        listing, asked = prompt.split("Topics:\n", 1)[1].split("\n\nStatements:\n", 1)
+        id_of = dict(
+            reversed(pair) for pair in re.findall(r"^(T\d+): ([^.]+)\.", listing, re.M)
+        )
+        return {
+            number: id_of.get(NAMES.get(theme_of(text), ""), "none")
+            for number, text in re.findall(r"^(\d+)\. (.+)$", asked, re.M)
+        }
+
+    def check(self, prompt):
+        """What the report says of an example, checked against its text."""
+        self._count("check")
+        ref = int(re.search(r"The report calls this conversation #(\d+)", prompt)[1])
+        so = "no" if ref in self.untrue else "yes"
+        listed = prompt.split("What it says of it:\n", 1)[1].split("\n\n", 1)[0]
+        return {
+            "statements": [
+                {
+                    "number": number,
+                    "parts": [{"says": "it", "shows": "what is so", "so": so}],
+                    "say": f"In #{ref} the agent asked again",
+                }
+                for number, _ in enumerate(listed.splitlines(), start=1)
+            ]
+        }
+
     def summary(self):
         self._count("summary")
         return {
@@ -214,7 +265,7 @@ def model(monkeypatch):
     monkeypatch.setattr(agent, "enabled", lambda: False)
     # The models are reachable: no licence to activate.
     monkeypatch.setattr(pipeline, "check_setup", lambda: None)
-    for module in (facets, clustering, summary):
+    for module in (facets, clustering, summary, statements, design, choose):
         monkeypatch.setattr(module, "chat_json", fake)
     monkeypatch.setattr(serving_client, "serving_available", lambda: True)
     monkeypatch.setattr("tracer.queries.eval_clustering.embed_texts", fake_embeddings)
@@ -393,6 +444,171 @@ def test_a_first_run_reads_groups_and_freezes_its_categories(
     assert config.taxonomy["source_run_id"] == str(run.id)
     assert config.taxonomy["subs"] == taxonomy["subs"]
     assert config.taxonomy["tops"] == taxonomy["tops"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("fallen", ["untrue", "unanswered"])
+def test_what_does_not_hold_of_an_example_is_not_on_the_reports_front(
+    report, user, model, loaded, monkeypatch, fallen
+):
+    """The finding cites #1 and #2, the highlight #1. With #1 untrue, or never
+    answered, the finding is told by #2 alone, the highlight goes and the
+    report is complete all the same, with the check's spend in its cost."""
+    if fallen == "untrue":
+        model.untrue = {1}
+    check = model.check
+
+    def paid(prompt):
+        if fallen == "unanswered" and "conversation #1." in prompt:
+            raise InsightModelError("unavailable", unavailable=True)
+        return check(prompt)
+
+    monkeypatch.setattr(model, "check", paid)
+    asked = statements.chat_json
+
+    def spending(*args, spend, **kwargs):
+        spend.add(0.25)
+        return asked(*args, **kwargs)
+
+    monkeypatch.setattr(statements, "chat_json", spending)
+    run, _, _ = run_report(
+        report, user, ids(order=6, human=6, refund=6, stock=6), model=model
+    )
+
+    assert run.status == "completed"
+    written = run.result["summary"]
+    assert (written["status"], run.result["report_status"]) == ("complete", "complete")
+    (finding,) = written["findings"]
+    assert finding["detail"] == "The agent asks again for what it was told (#2)."
+    assert [cited["ref"] for cited in finding["refs"]] == [2]
+    assert written["highlights"] == []
+    # An unanswered check is told as such, and not as a finding given up: the
+    # one that is counted here is the writer's, with a number nobody counted.
+    left = 0 if fallen == "untrue" else 1
+    assert written["checks"]["status"] == ("incomplete" if left else "complete")
+    assert written["checks"]["unchecked"] == {"findings": left, "highlights": left}
+    assert written["dropped_points"] == 1
+    verdicts = {(s["ref"], s["place"]): s for s in written["checks"]["statements"]}
+    assert verdicts[1, "highlight"]["verdict"] == (
+        "untrue" if fallen == "untrue" else "unchecked"
+    )
+    assert verdicts[1, "highlight"]["said"].startswith("Asked twice")
+    assert verdicts[2, "finding"] == {
+        "ref": 2,
+        "unit_id": finding["refs"][0]["unit_id"],
+        "place": "finding",
+        "verdict": "holds",
+    }
+    # Two examples stand on the front: two calls.
+    assert run.cost_usd == pytest.approx(0.5)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_report_of_which_nothing_could_be_checked_is_a_partial_one(
+    report, user, model, loaded, monkeypatch
+):
+    """The model answers until the summary is written, then never again. What
+    the categories count stands, and the report says that it is not whole."""
+    from tracer.views.insights import _error_code
+
+    def down(prompt):
+        raise InsightModelError("The analysis model is unavailable.", unavailable=True)
+
+    monkeypatch.setattr(model, "check", down)
+    run, _, _ = run_report(
+        report, user, ids(order=6, human=6, refund=6, stock=6), model=model
+    )
+
+    written = run.result["summary"]
+    assert (run.status, run.result["report_status"]) == ("completed", "partial")
+    assert (written["status"], _error_code(run)) == ("unverified", "summary_unverified")
+    assert run.progress["report_status"] == "partial"
+    assert run.progress["summary_status"] == "unverified"
+    assert written["checks"]["status"] == "failed"
+    assert written["checks"]["unchecked"] == {"findings": 1, "highlights": 1}
+    # The writer's own check of the numbers gave one up, this one none.
+    assert written["dropped_points"] == 1
+    (finding,) = written["findings"]
+    assert (finding["refs"], written["highlights"]) == ([], [])
+    assert re.match(r"\d+ of 24 \(\d+%\) · ", finding["headline"])
+    assert run.result["totals"]["count"] == 24
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_first_run_groups_by_categories_designed_from_all_statements(
+    report, user, model, loaded
+):
+    """As Topics does: a category with parts, one without, and what fits none
+    of them, which is counted as such and never saved as a category."""
+
+    def drafted(name, subtopics=()):
+        return {"name": name, "description": f"About {name}", "subtopics": subtopics}
+
+    model.designs = [
+        drafted(
+            "Broken Order Service",
+            [drafted(NAMES["order"]), drafted(NAMES["stock"])],
+        ),
+        drafted(NAMES["refund"]),
+    ]
+    run, _, _ = run_report(
+        report, user, ids(order=6, stock=6, refund=6, human=2), model=model
+    )
+
+    # One question for all the statements (and one for what was left), none of
+    # them for a name: nothing is clustered.
+    assert (model.calls["design"], model.calls["name"]) == (1, 0)
+    assert model.calls["organise"] == model.calls["classify"] == 0
+    assert run.result["clustering"] == {
+        "method": "designed",
+        "namer": "builtin",
+        "mode": "discover",
+    }
+    categories = {c["id"]: c for c in run.result["categories"]}
+    shown = {
+        (c["name"], (categories.get(c["parent_id"]) or {}).get("name")): c["stats"][
+            "count"
+        ]
+        for c in categories.values()
+    }
+    assert shown == {
+        ("Broken Order Service", None): 12,
+        (NAMES["order"], "Broken Order Service"): 6,
+        (NAMES["stock"], "Broken Order Service"): 6,
+        (NAMES["refund"], None): 6,
+        # A category without parts has itself below it, shown as one.
+        (NAMES["refund"], NAMES["refund"]): 6,
+        ("Other", None): 2,
+        ("Didn't fit a category", "Other"): 2,
+    }
+    units = units_of(run)
+    assert units["human-0"].category_id == "unmatched-top"
+    assert categories[units["refund-0"].sub_category_id]["name"] == NAMES["refund"]
+
+    # What fitted none is not saved as something to sort into, nor written of.
+    report.refresh_from_db()
+    saved = report.taxonomy
+    assert {t["name"] for t in saved["tops"]} == {
+        "Broken Order Service",
+        NAMES["refund"],
+    }
+    assert {s["name"] for s in saved["subs"]} == {
+        NAMES["order"],
+        NAMES["stock"],
+        NAMES["refund"],
+    }
+    cited = {e["category_id"] for e in run.result["summary"]["examples"]}
+    assert cited and "unmatched" not in cited
+
+    # The next run sorts into them.
+    second, _, _ = run_report(report, user, ids(order=3, refund=3), model=model)
+    assert second.taxonomy_mode == "classify"
+    assert model.calls["design"] == 1
+    assert {c["name"] for c in second.result["categories"]} == {
+        "Broken Order Service",
+        NAMES["order"],
+        NAMES["refund"],
+    }
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1317,3 +1533,120 @@ def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
     retried = pipeline.retry_failed(str(run.id))
     assert sorted(retried) == sorted(units.values_list("pk", flat=True))
     assert sorted(units.values_list("status", "error")) == [("pending", "")] * 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_expired_run_takes_no_younger_run_of_its_report_with_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch
+):
+    """Every later run reuses the first one's categories and is compared with the
+    run before, and so it is saved with the date of the first one's oldest text.
+    Retention goes by what a run read itself, night after night."""
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
+    read = pipeline.load_units
+    runs = []
+    for days, orders in ((40, 3), (20, 6), (2, 9)):
+        arrived = now - timedelta(days=days)
+
+        def load_units(*args, _arrived=arrived):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=orders, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
+    first, second, third = runs
+    assert [run.taxonomy_mode for run in runs] == ["discover", "classify", "classify"]
+    assert {run.source_created_at for run in runs} == {now - timedelta(days=40)}
+    written = third.result
+    assert written["changes"]["previous_run_id"] == str(second.id)
+
+    def night(kept_days):
+        counts = expire_analysis_data(
+            organization_id=report.organization_id,
+            cutoff=now - timedelta(days=kept_days),
+        )
+        for run in runs:
+            run.refresh_from_db()
+        return counts["insight_runs"]
+
+    assert (night(30), night(30)) == (1, 0)
+    assert (first.deleted, first.result) == (True, {})
+    assert not second.deleted and second.result["categories"]
+    assert "changes" not in second.result
+    assert second.source_created_at == now - timedelta(days=20)
+    assert not third.deleted and third.result == written
+
+    assert (night(10), night(10)) == (1, 0)
+    assert (second.deleted, second.result) == (True, {})
+    assert not third.deleted
+    assert third.source_created_at == now - timedelta(days=2)
+    own = {key: value for key, value in written.items() if key != "changes"}
+    assert third.result == own
+
+    page = f"/tracer/insights/runs/{third.id}/"
+    opened = auth_client.get(page).json()["result"]
+    assert opened["result"]["totals"]["count"] == 27
+    assert opened["result"]["categories"] == own["categories"]
+    assert opened["result"]["summary"] == own["summary"]
+    assert "changes" not in opened["result"]
+    units = auth_client.get(f"{page}units/?include_content=true&limit=50").json()
+    assert len(units["result"]["units"]) == 27
+    assert auth_client.get(f"/tracer/insights/runs/{second.id}/").status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("night_before", [False, True])
+def test_a_person_who_deletes_a_trace_takes_what_was_written_from_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch, night_before
+):
+    """Whether retention has taken the run that read it or not: the younger runs were
+    sorted into the categories that the model wrote from it."""
+    from tracer.models.trace import Trace
+    from tracer.services.analysis_retention import expire_analysis_data
+
+    now = timezone.now()
+    trace = Trace.objects.create(project=report.project, name="deleted later")
+    # What a night takes is given below. Where the private part of Cloud lies beside
+    # this one, its days would refuse the older texts at the start.
+    monkeypatch.setattr("tfc.ee_gates.trace_retention_cutoff", lambda *_a, **_k: None)
+    read = pipeline.load_units
+    runs = []
+    for days in (40, 20, 2):
+        arrived = now - timedelta(days=days)
+        source = str(trace.pk) if not runs else "another"
+
+        def load_units(*args, _arrived=arrived, _source=source):
+            texts = read(*args)
+            for text in texts.values():
+                text.source_created_at = _arrived
+                text.metrics["source_created_at"] = _arrived.isoformat()
+                text.metrics["source_trace_ids"] = [_source]
+            return texts
+
+        monkeypatch.setattr(pipeline, "load_units", load_units)
+        themes = ids(order=6, human=6, refund=6, stock=6)
+        runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
+    pages = [f"/tracer/insights/runs/{run.id}/" for run in runs]
+    if night_before:
+        expire_analysis_data(
+            organization_id=report.organization_id, cutoff=now - timedelta(days=30)
+        )
+        assert [auth_client.get(page).status_code for page in pages] == [404, 200, 200]
+
+    assert auth_client.delete(f"/tracer/trace/{trace.pk}/").status_code == 204
+
+    assert [auth_client.get(page).status_code for page in pages] == [404, 404, 404]
+    for run in runs:
+        run.refresh_from_db()
+        assert (run.deleted, run.result, run.settings) == (True, {}, {})

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: diasso
+version: 1.0.0
+name: Diasso
+description: Find the AI vendors a public repo uses, with sourced AI provider retention facts and DPA links.
+vendor:
+  name: Diasso
+  domains:
+  - diasso.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://diasso.dev/connector/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://diasso.dev/connector/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

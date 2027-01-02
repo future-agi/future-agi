@@ -4,6 +4,7 @@ import { FilterPanel } from "src/components/filter";
 import { TYPED_EVAL_TYPES } from "src/sections/common/EvalTypes/typedEvalTypes";
 import { typedTabsOf } from "../types/typedViews";
 import {
+  EVAL_ALWAYS_AND_FIELDS,
   EVAL_FILTER_FIELDS,
   filtersToRows,
   rowsToFilters,
@@ -16,6 +17,10 @@ const EvalFilterPanel = ({
   onApply,
   currentFilters,
   lockedFilters,
+  filterCombinator = "and",
+  onFilterCombinatorChange,
+  supportsOrCombinator = false,
+  orDisabledReason,
 }) => {
   const fields = useMemo(() => {
     const locked = Object.keys(lockedFilters || {});
@@ -25,8 +30,12 @@ const EvalFilterPanel = ({
         // Typed types join with the label the Eval Type column shows for
         // them (EvalTypeBadge reads the same TYPED_EVAL_TYPES names).
         const known = new Set(field.options.map((option) => option.value));
+        // A type the caller always leaves out would only filter to nothing.
+        const leftOut = lockedFilters?.eval_type_not ?? [];
         const typed = typedTabsOf(TYPED_EVAL_TYPES)
-          .filter((type) => !known.has(type.value))
+          .filter(
+            (type) => !known.has(type.value) && !leftOut.includes(type.value),
+          )
           .map(({ value, label }) => ({ value, label }));
         return { ...field, options: [...field.options, ...typed] };
       },
@@ -53,6 +62,12 @@ const EvalFilterPanel = ({
       value={value}
       onChange={handleChange}
       showAi
+      filterCombinator={filterCombinator}
+      onFilterCombinatorChange={onFilterCombinatorChange}
+      supportsOrCombinator={supportsOrCombinator}
+      orDisabledReason={orDisabledReason}
+      alwaysAndFields={EVAL_ALWAYS_AND_FIELDS}
+      alwaysAndReason="Owner and Name filters always apply with AND"
     />
   );
 };
@@ -64,6 +79,10 @@ EvalFilterPanel.propTypes = {
   onApply: PropTypes.func.isRequired,
   currentFilters: PropTypes.object,
   lockedFilters: PropTypes.object,
+  filterCombinator: PropTypes.oneOf(["and", "or"]),
+  onFilterCombinatorChange: PropTypes.func,
+  supportsOrCombinator: PropTypes.bool,
+  orDisabledReason: PropTypes.string,
 };
 
 export default EvalFilterPanel;

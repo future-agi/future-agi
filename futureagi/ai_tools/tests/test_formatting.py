@@ -66,6 +66,16 @@ class TestDashboardLink:
         link = dashboard_link("custom_thing", "id-2")
         assert "dashboard/get-started" in link
 
+    def test_respects_frontend_base_url_override(self, monkeypatch, settings):
+        monkeypatch.setattr(
+            settings, "FRONTEND_BASE_URL", "https://custom.example.com/"
+        )
+        assert dashboard_link("dataset", "abc-123").startswith(
+            "[dataset abc-123](https://custom.example.com/"
+        )
+        monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "")
+        assert "dashboard/develop/abc-123" in dashboard_link("dataset", "abc-123")
+
     def test_default_label_shows_short_id(self):
         link = dashboard_link("dataset", "abcdefgh-1234")
         assert "abcdefgh" in link

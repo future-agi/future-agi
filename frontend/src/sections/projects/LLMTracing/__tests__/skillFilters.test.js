@@ -5,13 +5,16 @@ import {
   SKILL_COLUMN_IDS,
   buildSkillGroupItems,
   chipFilterItems,
+  filterPanelDateFilter,
   filtersSignature,
   hasGroupedSkillItems,
   hasSkillFilter,
   hydrateFiltersWithSkills,
+  isSkillFileValue,
   isSkillFilterItem,
   nextSkillGroup,
   normalizeSkillItem,
+  observeRange,
   parseLinkSort,
   parseSkillPhrase,
   parseSkillSource,
@@ -19,6 +22,7 @@ import {
   serializeFiltersWithSkills,
   skillGroupChipText,
   skillGroups,
+  skillPickerBounds,
   sourceMetricPhrase,
   validateSkillGroups,
 } from "../skillFilters";
@@ -94,8 +98,58 @@ describe("normalizeSkillItem", () => {
     expect(SKILL_COLUMN_IDS).toEqual(expect.arrayContaining([
       "skill.id", "skill.version_id", "skill.name", "skill.version", "skill.requested_label", "skill.digest",
       "skill.evidence", "skill.agent", "skill.service", "skill.context_id", "skill.context_version_id",
-      "skill.binding_id", "skill.in_scope", "skill.load_result", "skill.root_status",
+      "skill.binding_id", "skill.in_scope", "skill.load_result", "skill.root_status", "skill.file",
     ]));
+  });
+
+  it("takes a file read only as a version id and an ordinal, like the server", () => {
+    const files = [`${V3}:0`, `${V4}:999999`];
+    expect(normalizeSkillItem(item("skill.file", "in", files)).filter_config).toMatchObject({
+      filter_op: "in",
+      filter_value: files,
+    });
+    expect(isSkillFileValue(`${V3}:7`)).toBe(true);
+    const refused = [
+      "references/api.md",
+      "/home/dev/agent/SKILL.md",
+      `${V3}:references/api.md`,
+      `${V3}:-2`,
+      `${V3}:007`,
+      `${V3}:1000000`,
+      // V3 has no letters, so the uppercase case needs an id that does.
+      "ABCDEF12-3456-4ABC-8DEF-0123456789AB:3",
+      `${V3}:`,
+      V3,
+      42,
+    ];
+    refused.forEach((value) => {
+      expect(isSkillFileValue(value), String(value)).toBe(false);
+      expect(normalizeSkillItem(item("skill.file", "in", [value])), String(value)).toBeNull();
+    });
+    expect(normalizeSkillItem(item("skill.file", "not_equals", `${V3}:0`))).toBeNull();
+  });
+
+  it("refuses a file read in a failed-load group", () => {
+    const failedGroup = [
+      item("skill.id", "equals", SKILL),
+      item("skill.file", "equals", `${V3}:1`),
+      item("skill.load_result", "equals", "failed"),
+    ];
+    expect(validateSkillGroups(failedGroup).reason).toBe("failed_group_column");
+  });
+
+  it("names a file read chip by its place in the version when no path is known", () => {
+    const names = { "skill.id": { [SKILL]: "refund-policy" } };
+    const bare = skillGroupChipText([item("skill.id", "equals", SKILL), item("skill.file", "in", [`${V4}:0`])], names);
+    expect(bare.text).toBe("refund-policy · File read: file 1 of version 44444444…");
+    const withPath = skillGroupChipText(
+      [
+        item("skill.id", "equals", SKILL),
+        item("skill.file", "in", [`${V4}:0`], { _meta: { valueLabel: "SKILL.md" } }),
+      ],
+      names,
+    );
+    expect(withPath.text).toBe("refund-policy · File read: SKILL.md");
   });
 });
 
@@ -412,5 +466,65 @@ describe("copy", () => {
   it("never says Used, using, in use, Error rate or In scope", () => {
     expect(strings.length).toBeGreaterThan(40);
     strings.forEach((text) => expect(forbiddenRuntimeWords(text)).toEqual([]));
+  });
+});
+
+describe("Skills picker time ranges", () => {
+  // Thirty seconds past noon, so "one whole minute before now" is 11:59.
+  const NOW = Date.parse("2026-07-08T12:00:30.000Z");
+  const span = (from, to) => ({ from, to });
+
+  it("turns an Observe date filter into ISO bounds", () => {
+    const dateFilter = ["2022-06-14T08:00:00.000Z", "2022-06-15T17:45:30.250Z"];
+    expect(observeRange({ dateFilter })).toEqual(span(...dateFilter));
+    expect(observeRange({ dateFilter: [dateFilter[0]] })).toBeNull();
+    expect(observeRange({ dateFilter: [dateFilter[0], "soon"] })).toBeNull();
+    expect(observeRange({})).toBeNull();
+    expect(observeRange(null)).toBeNull();
+  });
+
+  it("uses the date filter of the list the panel is editing", () => {
+    const dates = { primaryTrace: "trace", primarySpans: "spans", compareTrace: "compare trace", compareSpans: "compare spans" };
+    expect(filterPanelDateFilter({ ...dates, tab: "trace", target: "primary" })).toBe("trace");
+    expect(filterPanelDateFilter({ ...dates, tab: "spans", target: "primary" })).toBe("spans");
+    expect(filterPanelDateFilter({ ...dates, tab: "trace", target: "compare" })).toBe("compare trace");
+    expect(filterPanelDateFilter({ ...dates, tab: "spans", target: "compare" })).toBe("compare spans");
+  });
+
+  it("reads a past range as it is", () => {
+    const past = span("2022-06-14T08:00:00.000Z", "2022-06-15T17:45:30.250Z");
+    expect(skillPickerBounds(past, NOW)).toEqual({ ...past, clipped: false });
+  });
+
+  it("ends a range that is still running on the last whole minute before now", () => {
+    expect(skillPickerBounds(span("2026-07-08T00:00:00.000Z", "2026-07-09T00:00:00.000Z"), NOW)).toEqual({
+      from: "2026-07-08T00:00:00.000Z",
+      to: "2026-07-08T11:59:00.000Z",
+      clipped: false,
+    });
+  });
+
+  it("keeps only the last 30 days of a longer range, and says it did", () => {
+    expect(skillPickerBounds(span("2026-01-08T00:00:00.000Z", "2026-07-09T00:00:00.000Z"), NOW)).toEqual({
+      from: "2026-06-08T11:59:00.000Z",
+      to: "2026-07-08T11:59:00.000Z",
+      clipped: true,
+    });
+  });
+
+  it("does not call a Past 30D range clipped for its extra hour", () => {
+    // Past 30D starts on the hour, 30 days back, and ends at the next midnight.
+    expect(skillPickerBounds(span("2026-06-08T11:00:00.000Z", "2026-07-09T00:00:00.000Z"), NOW)).toEqual({
+      from: "2026-06-08T11:59:00.000Z",
+      to: "2026-07-08T11:59:00.000Z",
+      clipped: false,
+    });
+  });
+
+  it("reads nothing for a range that has not started or can't be read", () => {
+    expect(skillPickerBounds(span("2026-07-08T11:59:30.000Z", "2026-07-09T00:00:00.000Z"), NOW)).toBeNull();
+    expect(skillPickerBounds(span("2026-07-10T00:00:00.000Z", "2026-07-11T00:00:00.000Z"), NOW)).toBeNull();
+    expect(skillPickerBounds(span("2026-07-01T00:00:00.000Z", "later"), NOW)).toBeNull();
+    expect(skillPickerBounds(undefined, NOW)).toBeNull();
   });
 });

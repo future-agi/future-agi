@@ -100,9 +100,20 @@ export function extraFieldsPreview(value, shown, { max = 8, chars = 80 } = {}) {
   };
 }
 
+// What the server's own code for a row without a score says.
+const NOT_SCORED_CODES = {
+  execution_stopped: "the run was stopped",
+  evaluator_stopped: "the evaluation was stopped",
+  execution_failed: "the prompt failed on this row",
+  not_selected: "the evaluation was not run on this row",
+  prompt_chain_unavailable: "the prompt that was sent is not stored",
+  non_numeric_evaluator_output: "the eval returned no score",
+};
+
 /**
- * P9: why a score cell has no score — `the evaluation failed`, `no expected
- * value`, `run not finished`, else `the eval returned no score`.
+ * P9: why a score cell has no score — `the evaluation failed`, the server's
+ * reason (`NOT_SCORED_CODES`), `no expected value`, `run not finished`, else
+ * `the eval returned no score`.
  */
 export function notScoredReason({ run, row, def, score }) {
   // options-truth L3 G3: a composite whose earlier check failed.
@@ -111,12 +122,15 @@ export function notScoredReason({ run, row, def, score }) {
   // The evaluator ran on this row and failed (the server
   // counts those tries); never blame a missing expected value for it.
   if (score?.error_trials > 0) return "the evaluation failed";
+  if (Object.hasOwn(NOT_SCORED_CODES, score?.reason ?? ""))
+    return NOT_SCORED_CODES[score.reason];
   const exp = row?.expected?.value;
   const hasExpected =
     exp &&
     typeof exp === "object" &&
     Object.values(exp).some((v) => v != null && String(v).trim() !== "");
-  if (def?.needs_expected !== false && !hasExpected) return "no expected value";
+  // Only for an evaluator known to need one: the read does not say which do.
+  if (def?.needs_expected === true && !hasExpected) return "no expected value";
   return "the eval returned no score";
 }
 
@@ -141,6 +155,11 @@ export const isUnexpectedFailure = (explanation) =>
   typeof explanation === "string" &&
   UNEXPECTED_FAILURE.test(explanation.trim());
 const MAX_PLAIN_REASON = 160;
+// The server's text of a refused score (error_codes.py RATE_LIMIT_REACHED). It
+// is stored with the score and names a plan, which a self-hosted install does
+// not have.
+const RATE_LIMIT_REACHED =
+  /^Rate limit reached\. Please try again later or upgrade your plan\.?$/i;
 
 /**
  * One plain sentence for a failed evaluation's stored
@@ -156,6 +175,8 @@ export function failedEvalSentence(explanation) {
     return "The code sandbox could not be reached; ask your administrator.";
   const text = explanation.trim();
   if (GENERIC_FAILURE.test(text) || UNEXPECTED_FAILURE.test(text)) return null;
+  if (RATE_LIMIT_REACHED.test(text))
+    return "The evaluation failed: Rate limit reached. Try again later.";
   const raw =
     text.length > MAX_PLAIN_REASON ||
     /[\r\n]/.test(text) ||
@@ -281,7 +302,7 @@ export const MutedText = ({ children, icon }) => (
       minWidth: 0,
     }}
   >
-    {icon && <Iconify icon={icon} width={14} />}
+    {icon && <Iconify icon={icon} width={13} />}
     <Typography typography="s2" color="text.disabled" noWrap>
       {children}
     </Typography>
@@ -309,7 +330,7 @@ export const CellAction = ({ title, icon, onClick, className }) => (
         "&:hover": { bgcolor: "action.hover" },
       }}
     >
-      <Iconify icon={icon} width={14} />
+      <Iconify icon={icon} width={13} />
     </IconButton>
   </CustomTooltip>
 );

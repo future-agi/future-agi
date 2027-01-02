@@ -29,11 +29,12 @@ import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
-  CONNECT_AGENT_PATH,
   CONNECTED_AGENTS_PATH,
+  connectAgentFor,
 } from "src/sections/agent-playground/agentsTabs";
 import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
+import { agentDetailPath } from "src/sections/agent-playground/connected/detail/agentDetailTabs";
 import {
   type ConnectedAgentRow,
   type LinkedAgentRef,
@@ -52,6 +53,9 @@ interface LinkAgentPickerDialogProps {
   projectId: string;
   projectName?: string;
   onClose: () => void;
+  // Before the person leaves to connect an agent, or to link one on its own
+  // page, so the opener can keep a way back.
+  onConnect?: () => void;
 }
 
 interface LinkAgentPayload {
@@ -62,10 +66,15 @@ interface LinkAgentPayload {
 
 const PICKER_PAGE_SIZE = 100;
 
-function LinkAgentPickerDialog({
+/**
+ * Pick which agent sends the project's traces, or connect one. Whoever opens
+ * it closes it; once linked, the project's detail and environments read again.
+ */
+export function LinkAgentPickerDialog({
   projectId,
   projectName,
   onClose,
+  onConnect,
 }: LinkAgentPickerDialogProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -158,11 +167,23 @@ function LinkAgentPickerDialog({
   const handleConnectNew = () => {
     if (linkMutation.isPending) return;
     onClose();
+    onConnect?.();
     navigate(
-      connectPath === CONNECT_AGENT_PATH
-        ? `${CONNECT_AGENT_PATH}?${new URLSearchParams({ projectId }).toString()}`
-        : connectPath,
+      connectAgentFor(connectPath, { projectId, projectName: rawProjectName }),
     );
+  };
+
+  // One that is no code agent is linked on its own page, whose choice of a
+  // project is open there with this one picked, also where it has another.
+  const openAgent = (agentId: string) => {
+    onClose();
+    onConnect?.();
+    const asked = new URLSearchParams({
+      setup: "project",
+      projectId,
+      ...(rawProjectName ? { projectName: rawProjectName } : {}),
+    });
+    navigate(`${agentDetailPath(agentId)}?${asked.toString()}`);
   };
 
   const handleConfirmLink = () => {
@@ -269,6 +290,7 @@ function LinkAgentPickerDialog({
             >
               {ranked.map(({ agent, matchReason }, index) => {
                 const linkable = isLinkableAgent(agent);
+                const linksOnItsPage = !linkable && !agent.managedByEnvironment;
                 const selected = linkable && agent.id === pickedId;
                 const linkStatus = agent.observeProject
                   ? agent.observeProject.id === projectId
@@ -290,6 +312,10 @@ function LinkAgentPickerDialog({
                       .join(" · ")
                   : [
                       agent.source ? sourceLabel(agent.source) : null,
+                      // Whose traffic it is taken for now: linking it moves it.
+                      linksOnItsPage && agent.observeProject
+                        ? linkStatus
+                        : null,
                       notLinkableReason,
                     ]
                       .filter(Boolean)
@@ -301,9 +327,8 @@ function LinkAgentPickerDialog({
                   setLinkError(null);
                 };
 
-                return (
+                const option = (
                   <Stack
-                    key={agent.id}
                     role="option"
                     aria-selected={selected}
                     aria-disabled={!linkable || linkMutation.isPending}
@@ -325,9 +350,9 @@ function LinkAgentPickerDialog({
                         !linkable || linkMutation.isPending
                           ? "not-allowed"
                           : "pointer",
-                      opacity: linkable ? 1 : 0.45,
-                      borderTop: index > 0 ? "1px solid" : "none",
-                      borderColor: "divider",
+                      flex: 1,
+                      minWidth: 0,
+                      opacity: linkable || linksOnItsPage ? 1 : 0.45,
                       bgcolor: selected ? "action.selected" : "transparent",
                       "&:hover": {
                         bgcolor:
@@ -366,13 +391,47 @@ function LinkAgentPickerDialog({
                             ? "solar:check-circle-bold"
                             : "solar:circle-linear"
                         }
-                        width={16}
+                        width={14}
                         sx={{
                           color: selected ? "primary.main" : "text.disabled",
                           flexShrink: 0,
                         }}
                       />
                     )}
+                  </Stack>
+                );
+                const border = {
+                  borderTop: index > 0 ? "1px solid" : "none",
+                  borderColor: "divider",
+                };
+                if (!linksOnItsPage)
+                  return (
+                    <Box key={agent.id} role="presentation" sx={border}>
+                      {option}
+                    </Box>
+                  );
+                // Beside the option, not in it: what is in one that can't be
+                // picked is off as well.
+                return (
+                  <Stack
+                    key={agent.id}
+                    role="presentation"
+                    direction="row"
+                    alignItems="center"
+                    sx={{ ...border, pr: 1.5 }}
+                  >
+                    {option}
+                    <Button
+                      size="small"
+                      color="inherit"
+                      variant="outlined"
+                      disabled={linkMutation.isPending}
+                      aria-label={`Open ${agent.name}`}
+                      onClick={() => openAgent(agent.id)}
+                      sx={{ flexShrink: 0 }}
+                    >
+                      Open it
+                    </Button>
                   </Stack>
                 );
               })}
@@ -501,7 +560,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-minimalistic-2-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span" sx={{ flexShrink: 0 }}>
@@ -541,7 +600,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-broken-minimalistic-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span">Agent: not linked</Box>

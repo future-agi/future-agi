@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "outplay"
-version: "1.0.0"
+version: "1.0.1"
 name: "Outplay"
 description: "Multichannel sales engagement platform for outbound email, SMS, LinkedIn, and voice sequences."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.outplayhq.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.outplayhq.com/"

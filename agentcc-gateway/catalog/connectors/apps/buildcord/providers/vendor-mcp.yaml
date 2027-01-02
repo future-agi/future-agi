@@ -1,0 +1,69 @@
+schema: connector-manifest/v1#provider
+app: buildcord
+id: vendor-mcp
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://api.buildcord.dev/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes:
+- agent
+- user
+auth:
+  kind: mcp_oauth
+  help: Sign in with your Buildcord account using 1-click OAuth.
+tools:
+  source: upstream_mcp
+  defaultPosture: ask
+pricing:
+  model: vendor_plan
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: transport.url
+  url: https://buildcord.dev/
+  fetchedAt: '2026-12-29'
+- fact: auth.kind
+  url: https://api.buildcord.dev/.well-known/oauth-authorization-server/api/auth
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Buildcord-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "bot.offline"
+      description: "A bot went offline."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Buildcord-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.buildcord.dev/reference/api/", fetchedAt: 2026-12-31 }

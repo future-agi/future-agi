@@ -1,6 +1,9 @@
+import Box from "@mui/material/Box";
+
 import { paths } from "src/routes/paths";
+import { dsRadius } from "src/theme/ds-tokens";
 import { omegaNavIcon } from "./icons";
-import { OMEGA_PRODUCT } from "./rollout";
+import { OMEGA_PRODUCT, PRODUCT_BADGE } from "./rollout";
 
 // Future AGI's own sidebar gains its developer entries (Studio, Deployments,
 // Sandboxes, as LangSmith does, and the Omega Hub), in one group placed right
@@ -13,6 +16,47 @@ const BUILD_SUBHEADER = "BUILD";
 // The one label for a built product this deployment withholds, never a
 // promise about when it arrives.
 export const NOT_AVAILABLE_IN_DEPLOYMENT = "Not available in this deployment";
+
+// Compact label for a self-hosted product that is admitted but still needs
+// host-side setup (e.g. Deployments with no deployment engine or Sandboxes
+// with no sandbox host configured).
+export const SETUP_REQUIRED_LABEL = "Set up";
+
+function navBadge(label, props) {
+  return (
+    <Box
+      component="span"
+      {...props}
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        borderRadius: `${dsRadius.sm}px`,
+        bgcolor: "action.hover",
+        color: "text.secondary",
+        fontSize: 10,
+        fontWeight: 500,
+        lineHeight: "16px",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+    </Box>
+  );
+}
+
+const setupNavBadge = () =>
+  navBadge(SETUP_REQUIRED_LABEL, { "data-testid": "nav-setup-badge" });
+
+// The link keeps its title as its name; the label is read out as its
+// description (NavItem's infoDescription).
+const productNavBadge = (product) => ({
+  info: navBadge(PRODUCT_BADGE[product], {
+    "data-testid": "nav-product-badge",
+    "aria-hidden": true,
+  }),
+  infoDescription: PRODUCT_BADGE[product],
+});
 
 // An informational sidebar row for a withheld product. Deliberate allowlist:
 // no path, child route, or action survives. `info` is one plain line of text,
@@ -57,12 +101,19 @@ const ITEMS = [
 // informational rows for explicitly hosted-withheld Sandboxes/Deployments.
 export function agentInfrastructureGroup(
   listed = () => true,
-  { hostedWithheld = () => false } = {},
+  { hostedWithheld = () => false, needsSetup = () => false } = {},
 ) {
   return {
     subheader: AGENT_INFRASTRUCTURE_SUBHEADER,
     items: ITEMS.flatMap(({ product, ...item }) => {
-      if (listed(product)) return [item];
+      if (listed(product)) {
+        if (needsSetup(product)) return [{ ...item, info: setupNavBadge() }];
+        return [
+          PRODUCT_BADGE[product]
+            ? { ...item, ...productNavBadge(product) }
+            : item,
+        ];
+      }
       if (
         (product === OMEGA_PRODUCT.SANDBOXES ||
           product === OMEGA_PRODUCT.DEPLOYMENTS) &&

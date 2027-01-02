@@ -223,7 +223,7 @@ export default function ReplaceMediaDialog({
                 size="small"
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     src={`/assets/icons/components/ic_delete.svg`}
                     sx={{ color: "text.primary" }}
                   />
@@ -231,7 +231,7 @@ export default function ReplaceMediaDialog({
                 onClick={() => reset({ file: [] })}
                 sx={{
                   color: "text.primary",
-                  lineHeight: "18px",
+                  lineHeight: "16px",
                   ml: "auto",
                 }}
               >
@@ -247,8 +247,8 @@ export default function ReplaceMediaDialog({
               uploadIcon={
                 <Iconify
                   icon="solar:download-minimalistic-bold"
-                  height={24}
-                  width={24}
+                  height={22}
+                  width={22}
                   color="primary.main"
                 />
               }
@@ -304,7 +304,7 @@ export default function ReplaceMediaDialog({
           color="primary"
           variant="contained"
           startIcon={
-            <SvgColor width={24} src="/icons/datasets/upload_file.svg" />
+            <SvgColor width={22} src="/icons/datasets/upload_file.svg" />
           }
           onClick={handleSubmit(onSubmit)}
           sx={{

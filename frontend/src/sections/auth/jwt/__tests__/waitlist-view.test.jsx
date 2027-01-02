@@ -642,3 +642,41 @@ describe("WaitlistView after a waitlisted 403 redirect", () => {
     expect(statusGets()).toHaveLength(0);
   });
 });
+
+
+describe("WaitlistView interactive feedback", () => {
+  it("lets users open the paste form directly via Paste your link and clarifies preview copy", async () => {
+    const ue = userEvent.setup();
+    renderView();
+
+    expect(
+      await screen.findByText("You can edit it on X before posting."),
+    ).toBeInTheDocument();
+
+    await ue.click(screen.getByRole("button", { name: "Paste your link" }));
+    expect(linkInput()).toBeInTheDocument();
+  });
+
+  it("shows Retrying busy state on the Retry button while refetching after an error", async () => {
+    const ue = userEvent.setup();
+    let resolveRetry;
+    mocks.get
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRetry = resolve;
+          }),
+      );
+
+    renderView();
+    const retryBtn = await screen.findByRole("button", { name: "Retry" });
+    await ue.click(retryBtn);
+
+    expect(await screen.findByRole("button", { name: "Retrying…" })).toBeDisabled();
+    resolveRetry({ data: { result: result() } });
+    expect(
+      await screen.findByRole("link", { name: "Post on X" }),
+    ).toBeInTheDocument();
+  });
+});

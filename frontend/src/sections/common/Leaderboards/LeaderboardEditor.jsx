@@ -157,6 +157,7 @@ export default function LeaderboardEditor({
   } = useBoardDatasets();
   const opts = useBoardOptions(
     form.dataset_ids.filter((id) => datasets.some((d) => d.id === id)),
+    datasets,
   );
   const defsByKey = useMemo(
     () => Object.fromEntries(opts.columns.map((c) => [c.key, c])),
@@ -569,7 +570,7 @@ export default function LeaderboardEditor({
                         ranks ? (
                           <Iconify
                             icon="solar:medal-ribbon-linear"
-                            width={14}
+                            width={13}
                           />
                         ) : undefined
                       }

@@ -25,7 +25,11 @@ export default function DatasetOptionLabel({
           title="Starred"
           sx={{ display: "inline-flex", flexShrink: 0 }}
         >
-          <Iconify icon="mdi:star" width={14} sx={{ color: "warning.main" }} />
+          <Iconify
+            icon="solar:star-bold"
+            width={13}
+            sx={{ color: "warning.main" }}
+          />
         </Box>
       )}
       {folder && (

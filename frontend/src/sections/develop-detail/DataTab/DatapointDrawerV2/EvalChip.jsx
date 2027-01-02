@@ -71,7 +71,7 @@ const EvalChip = ({ name, verdict, selected, onClick, tooltip }) => {
       {running ? (
         <CircularProgress size={10} thickness={6} sx={{ color: c.fg }} />
       ) : verdict.status === "error" ? (
-        <Iconify icon="solar:danger-circle-linear" width={13} />
+        <Iconify icon="solar:danger-circle-linear" width={12} />
       ) : (
         <Box
           component="span"
@@ -86,13 +86,28 @@ const EvalChip = ({ name, verdict, selected, onClick, tooltip }) => {
           </Box>
         </Box>
       )}
-      <Box component="span" sx={{ color: c.fg, fontWeight: 600 }}>
+      {/* A result can be a text or many choices: cut here, whole on hover. */}
+      <Box
+        component="span"
+        title={verdict.display?.length > 40 ? verdict.display : undefined}
+        sx={{
+          color: c.fg,
+          fontWeight: 600,
+          maxWidth: 280,
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+        }}
+      >
         {verdict.display}
       </Box>
       {onClick && (
         <Iconify
-          icon={selected ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
-          width={14}
+          icon={
+            selected
+              ? "solar:alt-arrow-up-linear"
+              : "solar:alt-arrow-down-linear"
+          }
+          width={13}
           sx={{ color: "text.disabled", ml: -0.25 }}
         />
       )}

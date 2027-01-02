@@ -1,5 +1,6 @@
 import json
 import math
+import re
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
@@ -15,9 +16,11 @@ from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    SCORE_SOURCE_FILTER_KEY,
     AlertTypeChoices,
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
+    ThresholdRuleChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
     mask_delivery_credential,
@@ -30,10 +33,74 @@ from tracer.serializers.filters import (
     filter_list_field,
     filter_list_query_param_field,
 )
-from tracer.utils.monitor import uses_choice_threshold
+from tracer.services.feedback_score_alerts import (
+    SCORE_SOURCES,
+    alert_label,
+    label_options,
+)
+from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
+    monitor_eval_output,
+    uses_choice_threshold,
+)
+from tracer.utils.monitor_anomaly import (
+    MAX_HISTORY_PERIODS,
+    MAX_STD_MULTIPLIER,
+    MIN_HISTORY_PERIODS,
+    MIN_STD_MULTIPLIER,
+)
 from tracer.validators import validate_slack_webhook_url
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
+
+CHOOSE_FEEDBACK_LABEL = "Choose a feedback label of this project."
+
+# What a topic alert watches is its topic (``metric``), its condition
+# (``filters``) and a threshold in that condition's unit. Only the topic alert
+# API writes the three together; one saved without them would never fire.
+TOPIC_RULE_FIELDS = frozenset(
+    {
+        "project",
+        "metric_type",
+        "metric",
+        "threshold_metric_value",
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+        "filters",
+    }
+)
+SET_ON_TOPIC_PAGE = "A topic alert is added and changed on its topic page."
+
+# The fields that say what an anomaly alert watches and how. A change of any of
+# them makes what the last check found meaningless, so the alert learns again.
+ANOMALY_RULE_FIELDS = (
+    "project",
+    "metric_type",
+    "metric",
+    "threshold_metric_value",
+    "threshold_type",
+    "threshold_operator",
+    "alert_frequency",
+    "anomaly_std_multiplier",
+    "anomaly_history_periods",
+    "filters",
+)
+
+
+def feedback_metric_name(monitor) -> str:
+    """What a feedback score alert watches: its label and, for a categorical
+    one, the option. An alert saved without a label says that it has none."""
+    label = (
+        alert_label(monitor.project, monitor.organization, monitor.metric)
+        if monitor.metric and monitor.project
+        else None
+    )
+    if label is None:
+        return "Feedback score (no label chosen)"
+    option = monitor.threshold_metric_value
+    return f"{label.name} ({option})" if option else label.name
 
 
 class UserAlertMonitorCreateResponseSerializer(serializers.Serializer):
@@ -62,6 +129,10 @@ class UserAlertMonitorListQuerySerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=["triggered", "healthy"]), required=False
     )
     metric_type = serializers.ListField(child=serializers.CharField(), required=False)
+    eval_template_id = serializers.UUIDField(
+        required=False,
+        help_text="Only evaluation monitors on a config of this eval template.",
+    )
     sort_by = serializers.CharField(required=False)
     sort_direction = serializers.ChoiceField(choices=["asc", "desc"], required=False)
 
@@ -88,6 +159,10 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
     no_of_alerts = serializers.IntegerField(min_value=0)
     last_triggered = serializers.DateTimeField(allow_null=True)
     is_mute = serializers.BooleanField()
+    threshold_type = serializers.ChoiceField(
+        choices=ThresholdCalculationMethodChoices.choices
+    )
+    threshold_rule = serializers.ChoiceField(choices=ThresholdRuleChoices.choices)
     trends = UserAlertMonitorTrendSerializer(many=True)
 
 
@@ -107,6 +182,20 @@ class UserAlertMonitorListResponseSerializer(serializers.Serializer):
     result = UserAlertMonitorListResultSerializer()
 
 
+PCT_ORDER_MESSAGE = (
+    "Critical threshold must be greater than warning threshold "
+    "for percentage change: critical is the larger change."
+)
+_THRESHOLD_ORDER_FIELDS = frozenset(
+    {
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+    }
+)
+
+
 class UserAlertMonitorSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.filter(trace_type="observe"), required=True
@@ -123,6 +212,16 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     webhook_url = serializers.URLField(
         max_length=200, required=False, allow_null=True, allow_blank=True
     )
+    pagerduty_routing_key = serializers.CharField(
+        max_length=255, required=False, allow_null=True, allow_blank=True
+    )
+    dynatrace_api_token = serializers.CharField(
+        max_length=255, required=False, allow_null=True, allow_blank=True
+    )
+    slack_configured = serializers.SerializerMethodField()
+    webhook_configured = serializers.SerializerMethodField()
+    pagerduty_configured = serializers.SerializerMethodField()
+    dynatrace_configured = serializers.SerializerMethodField()
 
     def build_standard_field(self, field_name, model_field):
         if field_name in ("slack_webhook_url", "webhook_url"):
@@ -132,6 +231,13 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 "allow_null": True,
                 "max_length": 200,
             }
+        if field_name in ("pagerduty_routing_key", "dynatrace_api_token"):
+            return serializers.CharField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 255,
+            }
         return super().build_standard_field(field_name, model_field)
 
     class Meta:
@@ -139,9 +245,22 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         fields = "__all__"
         extra_kwargs = {
             "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+            # Read-only drops the model's blank=True; "" means not checked yet.
+            "last_evaluation_state": {"allow_blank": True},
+            "anomaly_std_multiplier": {
+                "min_value": MIN_STD_MULTIPLIER,
+                "max_value": MAX_STD_MULTIPLIER,
+            },
+            "anomaly_history_periods": {
+                "min_value": MIN_HISTORY_PERIODS,
+                "max_value": MAX_HISTORY_PERIODS,
+            },
         }
         read_only_fields = (
             "last_checked_at",
+            # What the worker judged, never what a client says it did.
+            "last_evaluation_state",
+            "last_evaluation_at",
             "last_derived_run_id",
             "logs",
             "deleted",
@@ -168,37 +287,179 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                         metric_name += f" ({obj.threshold_metric_value})"
                     return metric_name
                 return "Invalid Eval"
+        if obj.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE.value:
+            return feedback_metric_name(obj)
         return obj.get_metric_type_display()
+
+    def _secret_source(self) -> UserAlertMonitor | None:
+        """Row a masked or blank secret resolves from: the edited row, or a duplicate's source."""
+        return self.instance or self.context.get("secret_source")
+
+    def _reject_masked_on_create(self, value):
+        if self.instance is None and isinstance(value, str) and "****" in value:
+            raise serializers.ValidationError(
+                "Enter the full value. A masked value cannot be saved."
+            )
+        return value
+
+    def _same_dynatrace_environment(self, source: UserAlertMonitor) -> bool:
+        raw = getattr(self, "initial_data", None)
+        if not isinstance(raw, dict):
+            return False
+
+        def normalise(url) -> str:
+            return str(url or "").strip().rstrip("/")
+
+        stored = normalise(source.dynatrace_environment_url)
+        return (
+            bool(stored) and normalise(raw.get("dynatrace_environment_url")) == stored
+        )
 
     def validate_webhook_url(self, value):
         if value:
+            source = self._secret_source()
             if (
-                self.instance is not None
+                source is not None
                 and isinstance(value, str)
                 and "****" in value
-                and value == mask_delivery_credential(self.instance.webhook_url)
+                and value == mask_delivery_credential(source.webhook_url)
             ):
-                return self.instance.webhook_url
+                return source.webhook_url
+            self._reject_masked_on_create(value)
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
                 raise serializers.ValidationError(str(error)) from None
         return value
 
-    def validate_slack_webhook_url(self, value):
+    def _is_switching_channel_away_from(self, field_name: str) -> bool:
+        raw = getattr(self, "initial_data", None)
+        if not isinstance(raw, dict):
+            return False
+        if field_name == "dynatrace_api_token":
+            if (
+                "dynatrace_environment_url" in raw
+                and not str(raw.get("dynatrace_environment_url") or "").strip()
+            ):
+                return True
+        other_channels = (
+            "notification_emails",
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_environment_url",
+        )
+        for other in other_channels:
+            if other == field_name:
+                continue
+            # A duplicate keeping Dynatrace sends the token's own URL with it.
+            if (
+                self.instance is None
+                and field_name == "dynatrace_api_token"
+                and other == "dynatrace_environment_url"
+            ):
+                continue
+            other_val = raw.get(other)
+            if isinstance(other_val, list) and len(other_val) > 0:
+                return True
+            if isinstance(other_val, str) and other_val.strip():
+                return True
+        return False
+
+    def _preserve_existing_secret_on_masked_or_blank_patch(
+        self, field_name: str, value
+    ):
+        source = self._secret_source()
+        if source is None:
+            return value
+        # A token belongs to its environment: a copy aimed elsewhere must send its own.
         if (
-            value
-            and self.instance is not None
-            and isinstance(value, str)
-            and "****" in value
-            and value == mask_delivery_credential(self.instance.slack_webhook_url)
+            self.instance is None
+            and field_name == "dynatrace_api_token"
+            and not self._same_dynatrace_environment(source)
         ):
-            return self.instance.slack_webhook_url
+            return value
+        stored = getattr(source, field_name, None)
+        if not stored:
+            return value
+        if (
+            isinstance(value, str)
+            and "****" in value
+            and value == mask_delivery_credential(stored)
+        ):
+            return stored
+        if self.partial:
+            raw_initial = (
+                self.initial_data.get(field_name)
+                if isinstance(getattr(self, "initial_data", None), dict)
+                else value
+            )
+            if raw_initial is None or (
+                isinstance(raw_initial, str)
+                and raw_initial != ""
+                and not raw_initial.strip()
+            ):
+                return stored
+        if self.partial or self.instance is None:
+            if (
+                field_name in ("pagerduty_routing_key", "dynatrace_api_token")
+                and value == ""
+                and not self._is_switching_channel_away_from(field_name)
+            ):
+                return stored
         return value
+
+    def validate_slack_webhook_url(self, value):
+        if value:
+            source = self._secret_source()
+            if (
+                source is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(source.slack_webhook_url)
+            ):
+                return source.slack_webhook_url
+            self._reject_masked_on_create(value)
+            try:
+                validate_webhook_url(value)
+            except SsrfBlocked as error:
+                raise serializers.ValidationError(str(error)) from None
+        return value
+
+    def validate_pagerduty_routing_key(self, value):
+        return self._reject_masked_on_create(
+            self._preserve_existing_secret_on_masked_or_blank_patch(
+                "pagerduty_routing_key", value
+            )
+        )
+
+    def validate_dynatrace_api_token(self, value):
+        return self._reject_masked_on_create(
+            self._preserve_existing_secret_on_masked_or_blank_patch(
+                "dynatrace_api_token", value
+            )
+        )
+
+    def get_slack_configured(self, obj) -> bool:
+        return bool(getattr(obj, "slack_webhook_url", None))
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_url", None))
+
+    def get_pagerduty_configured(self, obj) -> bool:
+        return bool(getattr(obj, "pagerduty_routing_key", None))
+
+    def get_dynatrace_configured(self, obj) -> bool:
+        return bool(getattr(obj, "dynatrace_api_token", None))
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        for field_name in ("slack_webhook_url", "webhook_url"):
+        for field_name in (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ):
             if data.get(field_name):
                 data[field_name] = mask_delivery_credential(data[field_name])
         return data
@@ -295,6 +556,10 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             eval_template = custom_eval_config.eval_template
+            if monitor_eval_output(eval_template) is None:
+                raise serializers.ValidationError(
+                    {"metric": "This evaluation output is not supported for alerts."}
+                )
             choices = (
                 eval_template.choices if uses_choice_threshold(eval_template) else None
             )
@@ -319,6 +584,28 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                         "threshold_metric_value": "This field must be empty for evals without predefined choices."
                     }
                 )
+        elif metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE.value:
+            label = (
+                alert_label(project, data.get("organization"), metric)
+                if metric and project
+                else None
+            )
+            if label is None:
+                raise serializers.ValidationError({"metric": CHOOSE_FEEDBACK_LABEL})
+            options = label_options(label)
+            if options and threshold_metric_value not in options:
+                raise serializers.ValidationError(
+                    {
+                        "threshold_metric_value": "Choose one of the label's options: "
+                        f"{', '.join(options)}."
+                    }
+                )
+            if not options and threshold_metric_value:
+                if choice_from_row:
+                    return True
+                raise serializers.ValidationError(
+                    {"threshold_metric_value": "This label has no options to choose."}
+                )
         else:
             if metric or threshold_metric_value:
                 raise serializers.ValidationError(
@@ -326,7 +613,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
         return False
 
-    def _validate_threshold_type(self, data):
+    def _validate_threshold_type(self, data, *, check_order: bool = True):
         threshold_type = data.get("threshold_type")
         critical_threshold_value = data.get("critical_threshold_value")
         warning_threshold_value = data.get("warning_threshold_value")
@@ -342,29 +629,99 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             if (
-                threshold_operator in ["greater_than", "less_than"]
+                check_order
+                and threshold_operator in ["greater_than", "less_than"]
                 and warning_threshold_value is not None
             ):
-                if threshold_operator == "greater_than" and not (
+                if (
+                    threshold_type
+                    == ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE.value
+                ):
+                    if not (critical_threshold_value > warning_threshold_value):
+                        raise serializers.ValidationError(PCT_ORDER_MESSAGE)
+                elif threshold_operator == "greater_than" and not (
                     critical_threshold_value > warning_threshold_value
                 ):
                     raise serializers.ValidationError(
                         "Critical threshold must be greater than warning threshold for 'greater_than' operator."
                     )
-                if threshold_operator == "less_than" and not (
+                elif threshold_operator == "less_than" and not (
                     critical_threshold_value < warning_threshold_value
                 ):
                     raise serializers.ValidationError(
                         "Critical threshold must be less than warning threshold for 'less_than' operator."
                     )
-        # elif threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION.value:
-        #     if critical_threshold_value is not None or warning_threshold_value is not None:
-        #         raise serializers.ValidationError("Critical and warning threshold values are not allowed for anomaly detection.")
+
+    def validate_dynatrace_environment_url(self, value):
+        if not value:
+            return value
+        value = value.strip().rstrip("/")
+        source = self._secret_source()
+        stored = getattr(source, "dynatrace_environment_url", None) or ""
+        if value == stored.rstrip("/"):
+            return stored
+        try:
+            # The API token goes along with every alert, so never over plain HTTP.
+            validate_webhook_url(value, https_only=True)
+        except SsrfBlocked:
+            raise serializers.ValidationError(
+                "Enter the https:// address of a public Dynatrace environment."
+            ) from None
+        return value
+
+    def _validate_dynatrace(self, data, full_data):
+        """Both the address and the token, or neither: with one of them the
+        alert would be saved and never sent. A new address needs its token
+        typed again, so a saved token never goes to an address its owner did
+        not choose."""
+        if not {"dynatrace_environment_url", "dynatrace_api_token"} & set(data):
+            return
+        url = full_data.get("dynatrace_environment_url")
+        token = full_data.get("dynatrace_api_token")
+        if token and not url:
+            raise serializers.ValidationError(
+                {"dynatrace_environment_url": "Enter the environment URL."}
+            )
+        if url and not token:
+            raise serializers.ValidationError(
+                {"dynatrace_api_token": "Enter the API token."}
+            )
+        stored_url = getattr(self.instance, "dynatrace_environment_url", None)
+        raw = getattr(self, "initial_data", None)
+        typed = raw.get("dynatrace_api_token") if isinstance(raw, dict) else None
+        token_typed = isinstance(typed, str) and typed.strip() and "****" not in typed
+        if url and stored_url and url != stored_url and not token_typed:
+            raise serializers.ValidationError(
+                {
+                    "dynatrace_api_token": "Enter the API token again: the "
+                    "environment URL has changed."
+                }
+            )
+
+    @staticmethod
+    def _validate_feedback_filters(filters):
+        """Scores are not spans: a span filter would be saved and ignored."""
+        if any(v for k, v in (filters or {}).items() if k != SCORE_SOURCE_FILTER_KEY):
+            raise serializers.ValidationError(
+                {
+                    "filters": "A feedback score alert can only be filtered by who "
+                    "gave the score."
+                }
+            )
 
     def validate_filters(self, filters):
         if filters:
             if not isinstance(filters, dict):
                 raise serializers.ValidationError("Filters must be a dictionary.")
+
+            source = filters.get(SCORE_SOURCE_FILTER_KEY)
+            if source and source not in SCORE_SOURCES:
+                raise serializers.ValidationError(
+                    {
+                        SCORE_SOURCE_FILTER_KEY: "Choose one of: "
+                        f"{', '.join(SCORE_SOURCES)}."
+                    }
+                )
 
             observation_type = filters.get("observation_type")
             span_attributes_filters = filters.get("span_attributes_filters")
@@ -399,6 +756,12 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         if self.instance:
             full_data = self.instance.__dict__.copy()
             full_data.update(validated_data)
+            # What was picked belongs to the old type: a request that changes the
+            # type names a new evaluation or label, or none for a type without one.
+            if full_data["metric_type"] != self.instance.metric_type:
+                for field in ("metric", "threshold_metric_value"):
+                    if field not in validated_data:
+                        full_data[field] = validated_data[field] = None
             # Ensure related fields are objects for validation
             if "project" in validated_data:
                 full_data["project"] = validated_data["project"]
@@ -410,6 +773,28 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 full_data["organization"] = self.instance.organization
         else:
             full_data = validated_data
+            # The Slack value may come from a duplicate's source row; check what
+            # is saved here so a bad one is a 400, not a failed save.
+            try:
+                validate_slack_webhook_url(full_data.get("slack_webhook_url"))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {"slack_webhook_url": exc.messages}
+                ) from None
+
+        # A metric type that takes no metric: clear the stored values the request
+        # left out. Sent values are still validated below. A feedback score alert
+        # keeps its label there, and a topic alert its topic.
+        if self.instance and full_data.get("metric_type") not in (
+            MonitorMetricTypeChoices.EVALUATION_METRICS.value,
+            MonitorMetricTypeChoices.DERIVED_METRIC.value,
+            MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+            *TOPIC_METRIC_TYPES,
+        ):
+            for field in ("metric", "threshold_metric_value"):
+                if field not in data:
+                    full_data[field] = None
+                    validated_data[field] = None
 
         # Enabling a muted row can reuse a destination saved before validation.
         if self.instance and self.instance.is_mute and data.get("is_mute") is False:
@@ -435,13 +820,102 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         choice_from_row = (
             self.instance is not None and "threshold_metric_value" not in data
         )
-        if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
-            validated_data["threshold_metric_value"] = None
-        self._validate_threshold_type(full_data)
+        is_feedback = (
+            full_data.get("metric_type")
+            == MonitorMetricTypeChoices.ANNOTATION_SCORE.value
+        )
+        # Earlier releases saved feedback score alerts without a label. A change
+        # that is not about the rule, such as muting one, still goes through.
+        about_the_rule = self.instance is None or bool(
+            {"project", "metric_type", "metric", "threshold_metric_value", "filters"}
+            & set(data)
+        )
+        if full_data.get("metric_type") in TOPIC_METRIC_TYPES:
+            # Muting, renaming or sending one elsewhere still goes through.
+            if self.instance is None or TOPIC_RULE_FIELDS & set(data):
+                raise serializers.ValidationError({"metric_type": SET_ON_TOPIC_PAGE})
+        elif about_the_rule or not is_feedback:
+            if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
+                validated_data["threshold_metric_value"] = None
+        if is_feedback and about_the_rule:
+            self._validate_feedback_filters(filters)
+        # A stored non-finite Warning cannot be compared or shown as a number,
+        # so an update that leaves it out keeps it instead of failing.
+        keeps_non_finite_warning = (
+            self.instance is not None
+            and "warning_threshold_value" not in data
+            and threshold_words(self.instance.warning_threshold_value) is not None
+        )
+        check_threshold_order = not keeps_non_finite_warning and (
+            self.instance is None or bool(_THRESHOLD_ORDER_FIELDS.intersection(data))
+        )
+        self._validate_threshold_type(full_data, check_order=check_threshold_order)
+        if (
+            full_data.get("threshold_type")
+            == ThresholdCalculationMethodChoices.ANOMALY_DETECTION.value
+        ):
+            # An anomaly alert has no levels of its own; ones left from a static
+            # rule would read as if they still counted.
+            validated_data["critical_threshold_value"] = None
+            validated_data["warning_threshold_value"] = None
+        self._validate_dynatrace(data, full_data)
         if "filters" in validated_data and filters:
             validated_data["filters"] = self.validate_filters(filters)
 
+        self._require_token_for_new_dynatrace_url(validated_data)
+
         return validated_data
+
+    def _require_token_for_new_dynatrace_url(self, validated_data) -> None:
+        """A new Dynatrace URL needs the API token typed again.
+
+        The saved token belongs to the environment it was entered for, so an
+        update that moves it to another URL must carry a plain token.
+        """
+        if self.instance is None or "dynatrace_environment_url" not in validated_data:
+            return
+        stored = getattr(self.instance, "dynatrace_api_token", None)
+        if not stored:
+            return
+
+        def norm(url) -> str:
+            return (url or "").strip().rstrip("/")
+
+        new_url = norm(validated_data["dynatrace_environment_url"])
+        if not new_url or new_url == norm(self.instance.dynatrace_environment_url):
+            return
+        if not validated_data.get("dynatrace_api_token", stored):
+            return  # the token is being cleared
+        raw_data = getattr(self, "initial_data", None)
+        raw = None
+        if isinstance(raw_data, dict):
+            raw = raw_data.get("dynatrace_api_token")
+        if (
+            isinstance(raw, str)
+            and raw.strip()
+            and raw.strip() != mask_delivery_credential(stored)
+        ):
+            return  # a token typed for the new URL
+        raise serializers.ValidationError(
+            {
+                "dynatrace_api_token": (
+                    "Enter the API token again when you change the Dynatrace "
+                    "environment URL."
+                )
+            }
+        )
+
+    def update(self, instance, validated_data):
+        # The rule of an anomaly alert changed: what its last check found was
+        # about the old one, so it learns again before it alerts.
+        if any(
+            field in validated_data
+            and validated_data[field] != getattr(instance, field)
+            for field in ANOMALY_RULE_FIELDS
+        ):
+            instance.last_evaluation_state = ""
+            instance.last_evaluation_at = None
+        return super().update(instance, validated_data)
 
 
 class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
@@ -484,6 +958,38 @@ class UserAlertMonitorBulkMuteRequestSerializer(
 
 class UserAlertMonitorPreviewGraphSerializer(UserAlertMonitorSerializer):
     name = serializers.CharField(required=False, allow_blank=True)
+
+
+class UserAlertMonitorThresholdPreviewPointSerializer(serializers.Serializer):
+    timestamp = serializers.DateTimeField()
+    end_timestamp = serializers.DateTimeField()
+    value = serializers.FloatField(allow_null=True)
+    critical_threshold = serializers.FloatField(allow_null=True)
+    warning_threshold = serializers.FloatField(allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("healthy", "warning", "critical", "insufficient_data")
+    )
+
+
+class UserAlertMonitorThresholdPreviewResultSerializer(serializers.Serializer):
+    series = UserAlertMonitorThresholdPreviewPointSerializer(many=True)
+    fired_buckets = UserAlertMonitorThresholdPreviewPointSerializer(many=True)
+    fire_count = serializers.IntegerField(min_value=0)
+    bucket_count = serializers.IntegerField(min_value=0)
+    evaluated_count = serializers.IntegerField(min_value=0)
+    window_start = serializers.DateTimeField()
+    window_end = serializers.DateTimeField()
+    window_limited = serializers.BooleanField()
+    interval_minutes = serializers.IntegerField(min_value=5)
+    reason = serializers.ChoiceField(
+        choices=("anomaly_not_supported", "interval_exceeds_window"),
+        required=False,
+    )
+
+
+class UserAlertMonitorThresholdPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = UserAlertMonitorThresholdPreviewResultSerializer()
 
 
 class UserAlertMonitorGraphPointSerializer(serializers.Serializer):
@@ -602,6 +1108,67 @@ class UserAlertMonitorLogSerializer(serializers.ModelSerializer):
         exclude = ["deleted_at", "deleted", "alert", "updated_at"]
 
 
+# How tracer.utils.monitor names the project: "Metric 'x' for Project 'y'(5.00) ...".
+_PROJECT_IN_MESSAGE = re.compile(r"\s+for project '.*'\s*(?=\()", re.I | re.S)
+
+
+class AgentAlertLogSerializer(serializers.ModelSerializer):
+    """A fired alert for an agent: the rule and project it belongs to, and the
+    name of the person who resolved it instead of their account."""
+
+    rule_id = serializers.UUIDField(source="alert_id", read_only=True)
+    rule_name = serializers.CharField(source="alert.name", read_only=True)
+    project_id = serializers.SerializerMethodField()
+    project_name = serializers.SerializerMethodField()
+    message = serializers.SerializerMethodField()
+    link = serializers.SerializerMethodField()
+    resolved_by = serializers.CharField(
+        source="resolved_by.name", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = UserAlertMonitorLog
+        fields = [
+            "id",
+            "rule_id",
+            "rule_name",
+            "project_id",
+            "project_name",
+            "type",
+            "message",
+            "link",
+            "time_window_start",
+            "time_window_end",
+            "created_at",
+            "resolved",
+            "resolved_at",
+            "resolved_by",
+        ]
+
+    def get_project_id(self, log) -> str | None:
+        """None for a project of another workspace; the view says which are shown."""
+        shown = log.project_is_shown and log.alert.project_id
+        return str(log.alert.project_id) if shown else None
+
+    def get_project_name(self, log) -> str | None:
+        return log.alert.project.name if self.get_project_id(log) else None
+
+    def get_message(self, log) -> str:
+        """The text names the project as well. Without it the metric, its value and the
+        threshold stay."""
+        if log.alert.project_id is None or log.project_is_shown:
+            return str(log.message)
+        # The name of the rule comes first, and it may hold the same words.
+        start = f"Metric '{log.alert.name}'"
+        start = start if log.message.startswith(start) else ""
+        text, found = _PROJECT_IN_MESSAGE.subn(" ", log.message[len(start) :])
+        return start + text if found else "The alert fired."
+
+    def get_link(self, log) -> str | None:
+        is_shown = log.alert.project_id is None or log.project_is_shown
+        return log.link if is_shown else None
+
+
 class UserAlertMonitorLogWriteSerializer(serializers.ModelSerializer):
     alert = serializers.PrimaryKeyRelatedField(queryset=UserAlertMonitor.objects.none())
     resolved_by = UserSerializer(read_only=True)
@@ -671,6 +1238,15 @@ class UserAlertMonitorLogResolveResponseSerializer(serializers.Serializer):
 class UserAlertMonitorDuplicateSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField(max_length=255)
+    # The edited alert to save; masked or blank secrets resolve from the source.
+    definition = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        help_text=(
+            "The copy's settings, as in a create request. A webhook URL, key or "
+            "token that is left out, or sent masked, is copied from the original."
+        ),
+    )
 
 
 class UserAlertMonitorDuplicateResultSerializer(serializers.Serializer):
@@ -688,6 +1264,11 @@ class UserAlertMonitorMetricOptionSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     metric_type = serializers.CharField(read_only=True)
     output_type = serializers.CharField(read_only=True, allow_blank=True)
+    # Feedback score options only: what the alert must pick one of; empty for a
+    # label that is measured without a choice.
+    choices = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
 
 
 class UserAlertMonitorMetricOptionsResponseSerializer(serializers.Serializer):
@@ -698,6 +1279,10 @@ class UserAlertMonitorMetricOptionsResponseSerializer(serializers.Serializer):
 class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
+    slack_configured = serializers.SerializerMethodField()
+    webhook_configured = serializers.SerializerMethodField()
+    pagerduty_configured = serializers.SerializerMethodField()
+    dynatrace_configured = serializers.SerializerMethodField()
 
     def build_standard_field(self, field_name, model_field):
         if field_name in ("slack_webhook_url", "webhook_url"):
@@ -707,6 +1292,13 @@ class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
                 "allow_null": True,
                 "max_length": 200,
             }
+        if field_name in ("pagerduty_routing_key", "dynatrace_api_token"):
+            return serializers.CharField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 255,
+            }
         return super().build_standard_field(field_name, model_field)
 
     class Meta:
@@ -714,9 +1306,26 @@ class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
         # fields = "__all__"
         exclude = ["deleted_at", "deleted", "organization", "logs"]
 
+    def get_slack_configured(self, obj) -> bool:
+        return bool(getattr(obj, "slack_webhook_url", None))
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(getattr(obj, "webhook_url", None))
+
+    def get_pagerduty_configured(self, obj) -> bool:
+        return bool(getattr(obj, "pagerduty_routing_key", None))
+
+    def get_dynatrace_configured(self, obj) -> bool:
+        return bool(getattr(obj, "dynatrace_api_token", None))
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        for field_name in ("slack_webhook_url", "webhook_url"):
+        for field_name in (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ):
             if data.get(field_name):
                 data[field_name] = mask_delivery_credential(data[field_name])
         return data
@@ -741,6 +1350,8 @@ class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
                         metric_name += f" ({obj.threshold_metric_value})"
                     return metric_name
                 return "Invalid Eval"
+        if obj.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE.value:
+            return feedback_metric_name(obj)
         return obj.get_metric_type_display()
 
 

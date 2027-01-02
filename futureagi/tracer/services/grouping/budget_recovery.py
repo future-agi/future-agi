@@ -46,7 +46,7 @@ def requeue_budget_work(
         org_id = TraceGroupingScope.no_workspace_objects.get(
             project_id=project_id
         ).organization_id
-        Organization.objects.select_for_update().get(pk=org_id)
+        Organization.objects.select_for_update(no_key=True).get(pk=org_id)
         scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(
             project_id=project_id
         )
@@ -129,6 +129,34 @@ def requeue_budget_work(
                     if budget <= 0 or used + amount > budget:
                         reason = f"{name.lower()}_budget_unavailable"
                         break
+                if reason is None:
+                    daily_raw = getattr(
+                        settings, "ERROR_FEED_GROUPING_DAILY_BUDGET_USD", None
+                    )
+                    if daily_raw not in (None, ""):
+                        daily_budget = _money(daily_raw)
+                        if daily_budget <= 0:
+                            reason = "daily_budget_unavailable"
+                        else:
+                            day_start = timezone.now().replace(
+                                hour=0, minute=0, second=0, microsecond=0
+                            )
+                            daily_calls = TraceGroupingCall.no_workspace_objects.filter(
+                                scope=scope, created_at__gte=day_start
+                            ).only("cost_usd", "max_cost_usd")
+                            daily_used = sum(
+                                (
+                                    (
+                                        item.cost_usd
+                                        if item.cost_usd is not None
+                                        else item.max_cost_usd
+                                    )
+                                    for item in daily_calls
+                                ),
+                                Decimal(0),
+                            )
+                            if daily_used + amount > daily_budget:
+                                reason = "daily_budget_unavailable"
             if reason is None and calls.count() >= 100:
                 reason = "work_call_limit"
             if reason is None and apply:

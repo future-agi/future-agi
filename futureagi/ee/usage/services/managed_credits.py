@@ -47,7 +47,7 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
-from ee.usage.services import funding, money_freeze
+from ee.usage.services import funding, money_freeze, month_settlement
 from ee.usage.services.auto_topup import (  # re-exported: BL-STRIPE's interface
     claim_auto_topup as claim_auto_topup,
 )
@@ -76,6 +76,10 @@ from ee.usage.services.gateway_push import (
 )
 from ee.usage.services.gateway_push import (
     sweep_unacked_pushes as sweep_unacked_pushes,
+)
+from ee.usage.services.low_balance_alerts import (
+    queue_low_balance_alert,
+    review_low_balance,
 )
 from ee.usage.services.money_freeze import (  # re-exported: BL-STRIPE's interface
     DISPUTE_OPEN as DISPUTE_OPEN,
@@ -373,7 +377,7 @@ def grant(
         )
         if reason:
             raise ManagedCreditError(f"no new grant while the org is frozen ({reason})")
-        return _write(
+        entry, created = _write(
             org,
             Kind.GRANT,
             amount,
@@ -384,6 +388,12 @@ def grant(
             expires_at=expires_at,
             category=str(category or "")[:32],
         )
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
+        return entry, created
 
 
 def apply_topup(
@@ -535,6 +545,11 @@ def fulfil_topup(
             _link_event(event_row, entry, org)
         if purpose == TopupPurpose.AUTO_TOPUP:
             clear_claim_on_fulfil(org, payment.auto_topup_seq)
+        from ee.usage.services.usage_ingest import (
+            bind_organization_to_auto_bind_credentials,
+        )
+
+        bind_organization_to_auto_bind_credentials(org)
     return FulfilResult(entry, created)
 
 
@@ -863,12 +878,304 @@ def adjust(
     )
 
 
+def take_back(
+    org: Organization,
+    micros: int,
+    *,
+    bucket: Bucket,
+    idempotency_key: str,
+    reason: str,
+    actor: User | None,
+) -> tuple[ManagedCreditEntry | None, bool]:
+    """Remove up to ``micros`` of granted credit from ``bucket``, and from no other.
+
+    For a grant whose payment did not arrive. What was spent already is not turned
+    into debt: at most the bucket's balance is taken, and the entry says how much
+    that was. ``(None, False)`` when the bucket is empty.
+    """
+    if Bucket(bucket) not in (Bucket.PROMO, Bucket.COMMIT):
+        raise ManagedCreditError("only promo or commit credit can be taken back")
+    wanted = _positive(micros)
+    key = _caller_key(Kind.ADJUSTMENT, org, idempotency_key)
+    with transaction.atomic():
+        account = _locked_account(org)
+        existing = _existing(key, org, Kind.ADJUSTMENT)
+        if existing is not None:
+            return existing, False
+        amount = min(wanted, _buckets(account).get(Bucket(bucket)))
+        if amount == 0:
+            return None, False
+        return _write(
+            org,
+            Kind.ADJUSTMENT,
+            -amount,
+            key,
+            from_bucket=Bucket(bucket),
+            note=reason,
+            created_by=actor,
+        )
+
+
 def expire(
-    org: Organization, micros: int, *, idempotency_key: str
+    org: Organization,
+    micros: int,
+    *,
+    idempotency_key: str,
+    note: str = "",
+    related_entry_id: Any = None,
 ) -> tuple[ManagedCreditEntry, bool]:
     """Remove ``micros`` of promotional credit; a negative ``expiry`` entry."""
     key = _caller_key(Kind.EXPIRY, org, idempotency_key)
-    return _write(org, Kind.EXPIRY, -_positive(micros), key, bucket=Bucket.PROMO)
+    fields: dict[str, Any] = {}
+    if note:
+        fields["note"] = note
+    if related_entry_id is not None:
+        fields["related_entry_id"] = related_entry_id
+    return _write(
+        org, Kind.EXPIRY, -_positive(micros), key, bucket=Bucket.PROMO, **fields
+    )
+
+
+def expire_promotional_credits_for_org(
+    org: Organization,
+    *,
+    as_of: datetime | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Expire unspent portions of expired promotional wallet grants for ``org``.
+
+    A grant is held, not expired, until usage from before its ``expires_at`` is
+    settled (``month_settlement``). Platform usage reaches the ledger only when
+    its month is closed, so before that the balance still includes what the
+    customer has used. A $50 grant that ends on 15 January with $40 used by then
+    stays at $50 until January is closed; the close takes $40 and the sweep then
+    expires $10.
+
+    The boundary is the calendar month, because the close debits whole months.
+    Until it is settled the grant stays spendable, also by gateway requests and
+    by platform usage from later in that month: the wallet has one promotional
+    balance and neither the close nor the gateway can tell the days apart.
+
+    Computes each grant's unspent balance via ``funding.promotional_remaining``
+    (earliest expiry first, non-expiring grants last) under the org's
+    ``ManagedCreditAccount`` row lock, then writes one idempotent ``expiry``
+    entry per expired grant with deterministic key ``expiry:<grant_id>``.
+
+    Monthly scoped credit grants (e.g. Startup plan credits) live in
+    ``ScopedCreditGrant`` and enforce their own windows; they are untouched.
+    Never expires more than the remaining promotional bucket balance so expiry
+    can never create wallet debt.
+    """
+    now = _expiry_moment(as_of, dry_run=dry_run)
+
+    expired_items: list[dict[str, Any]] = []
+    expired_micros = 0
+    held_items: list[dict[str, Any]] = []
+
+    with transaction.atomic():
+        if dry_run:
+            account = ManagedCreditAccount.objects.filter(organization=org).first()
+        else:
+            account = (
+                ManagedCreditAccount.objects.select_for_update()
+                .filter(organization=org)
+                .first()
+            )
+        if account is None or account.promo_balance_micros <= 0:
+            return {
+                "org_id": str(org.pk),
+                "dry_run": dry_run,
+                "expired_grants": 0,
+                "expired_micros": 0,
+                "grants": [],
+                "held": [],
+            }
+
+        grants = list(
+            ManagedCreditEntry.objects.filter(
+                organization=org,
+                kind__in=[Kind.GRANT, Kind.ADJUSTMENT],
+                amount_micros__gt=0,
+            )
+            .filter(Q(funding=Bucket.PROMO.value) | Q(funding=""))
+            .values_list("id", "amount_micros", "expires_at", "occurred_at")
+        )
+        if not grants:
+            return {
+                "org_id": str(org.pk),
+                "dry_run": dry_run,
+                "expired_grants": 0,
+                "expired_micros": 0,
+                "grants": [],
+                "held": [],
+            }
+
+        far = datetime.max.replace(tzinfo=UTC)
+        grants.sort(key=lambda g: (g[2] or far, g[3], str(g[0])))
+        total_granted = sum(amount for _, amount, _, _ in grants)
+        consumed = max(total_granted - account.promo_balance_micros, 0)
+        remaining = funding.promotional_remaining(
+            [
+                (amount, (expires_at, grant_id))
+                for grant_id, amount, expires_at, _ in grants
+            ],
+            consumed,
+        )
+
+        available_promo = account.promo_balance_micros
+        for left_micros, meta in remaining:
+            expires_at, grant_id = cast(tuple[datetime | None, Any], meta)
+            if expires_at is None or expires_at > now:
+                continue
+            to_expire = min(left_micros, available_promo)
+            if to_expire <= 0:
+                continue
+            idem_key = f"expiry:{grant_id}"
+            full_key = _caller_key(Kind.EXPIRY, org, idem_key)
+            if _existing(full_key, org, Kind.EXPIRY) is not None:
+                continue
+            # Asked under the account lock, which the close takes for its debits.
+            held_for = month_settlement.unsettled_reason(org.pk, expires_at, now=now)
+            if held_for is not None:
+                held_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                        "reason": held_for,
+                    }
+                )
+                continue
+            if dry_run:
+                expired_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                    }
+                )
+                expired_micros += to_expire
+                available_promo -= to_expire
+                continue
+
+            entry, created = expire(
+                org,
+                to_expire,
+                idempotency_key=idem_key,
+                note=f"Promotional credit grant {grant_id} expired",
+                related_entry_id=grant_id,
+            )
+            if created:
+                expired_items.append(
+                    {
+                        "grant_id": str(grant_id),
+                        "entry_id": str(entry.pk),
+                        "amount_micros": to_expire,
+                        "expires_at": expires_at.isoformat(),
+                    }
+                )
+                expired_micros += to_expire
+                available_promo -= to_expire
+
+    return {
+        "org_id": str(org.pk),
+        "dry_run": dry_run,
+        "expired_grants": len(expired_items),
+        "expired_micros": expired_micros,
+        "grants": expired_items,
+        "held": held_items,
+    }
+
+
+def _expiry_moment(as_of: datetime | None, *, dry_run: bool) -> datetime:
+    """``as_of`` in UTC. Only a dry run may look ahead: a live one would remove
+    credit before the usage it pays for is settled."""
+    actual = timezone.now()
+    now = as_of or actual
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    if now > actual and not dry_run:
+        raise ManagedCreditError("credit cannot be expired as of a future moment")
+    return now
+
+
+def expire_promotional_credits(
+    *,
+    as_of: datetime | None = None,
+    dry_run: bool = False,
+    organization_id: str | uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Sweep all organizations with expired promotional grants and expire them.
+
+    Idempotent: a second call after expiry produces zero new entries and
+    expires 0 micros. Pass ``dry_run=True`` to preview balances that would
+    expire without writing to the ledger. ``held_grants`` counts expired grants
+    that still wait for their month to be settled.
+    """
+    now = _expiry_moment(as_of, dry_run=dry_run)
+
+    expired_org_ids = (
+        ManagedCreditEntry.objects.filter(
+            kind__in=[Kind.GRANT, Kind.ADJUSTMENT],
+            amount_micros__gt=0,
+            expires_at__isnull=False,
+            expires_at__lte=now,
+        )
+        .filter(Q(funding=Bucket.PROMO.value) | Q(funding=""))
+        .values_list("organization_id", flat=True)
+        .distinct()
+    )
+    accounts = ManagedCreditAccount.objects.filter(
+        promo_balance_micros__gt=0,
+        organization_id__in=expired_org_ids,
+    ).select_related("organization")
+    if organization_id is not None:
+        accounts = accounts.filter(organization_id=organization_id)
+
+    checked_orgs = 0
+    orgs_with_expiry = 0
+    expired_grants = 0
+    expired_micros = 0
+    held_grants = 0
+    errors = 0
+    details: list[dict[str, Any]] = []
+
+    for account in accounts.order_by("organization_id"):
+        checked_orgs += 1
+        try:
+            org_result = expire_promotional_credits_for_org(
+                account.organization,
+                as_of=now,
+                dry_run=dry_run,
+            )
+        except Exception:
+            errors += 1
+            logger.exception(
+                "promotional_credit_expiry_org_failed",
+                org_id=str(account.organization_id),
+                dry_run=dry_run,
+            )
+            continue
+
+        if org_result["expired_grants"] > 0:
+            orgs_with_expiry += 1
+            expired_grants += org_result["expired_grants"]
+            expired_micros += org_result["expired_micros"]
+        held_grants += len(org_result["held"])
+        if org_result["grants"] or org_result["held"]:
+            details.append(org_result)
+
+    return {
+        "as_of": now.isoformat(),
+        "dry_run": dry_run,
+        "checked_orgs": checked_orgs,
+        "orgs_with_expiry": orgs_with_expiry,
+        "expired_grants": expired_grants,
+        "expired_micros": expired_micros,
+        "held_grants": held_grants,
+        "errors": errors,
+        "details": details,
+    }
 
 
 def debit_usage(
@@ -1098,6 +1405,7 @@ def _write(
     repaid_by: tuple[tuple[Bucket, int], ...] = (),
     usage_funding: str | None = None,
     conflict=None,
+    from_bucket: Bucket | None = None,
     **fields: Any,
 ) -> tuple[ManagedCreditEntry, bool]:
     with transaction.atomic():
@@ -1112,6 +1420,7 @@ def _write(
                 spend_alloc,
                 usage_funding,
                 repaid_by,
+                from_bucket,
             )
             after = funding.apply(before, alloc) if alloc is not None else before
         except funding.FundingError as exc:
@@ -1193,6 +1502,11 @@ def _write(
             account.granted_total_micros = _credit_total(org)
             changed += ["version", "granted_total_micros"]
             push = True
+            if kind == Kind.TOPUP or (
+                kind == Kind.GRANT and account.purchased_total_micros == 0
+            ):
+                account.last_credit_micros = amount_micros
+                changed.append("last_credit_micros")
             if kind == Kind.TOPUP:
                 account.purchased_total_micros += amount_micros
                 changed.append("purchased_total_micros")
@@ -1203,7 +1517,10 @@ def _write(
                 elif bucket == Bucket.PROMO:
                     account.promo_total_micros += amount_micros
                     changed.append("promo_total_micros")
-        account.save(update_fields=[*changed, "updated_at"])
+        alert_level, alert_fields = review_low_balance(
+            account, before.balance, after.balance
+        )
+        account.save(update_fields=[*changed, *alert_fields, "updated_at"])
         profile = billing_profile_for_account(account)
         mode = (
             "lp"
@@ -1222,24 +1539,36 @@ def _write(
             ),
             robust=True,
         )
-        threshold = account.low_balance_threshold_micros
-        if threshold is not None and before.balance >= threshold > after.balance:
-            from ee.usage.services.low_balance_alerts import send_low_balance_alert
-
+        if alert_level is not None:
             # Publish the balance and request the gateway grant first: commit
-            # callbacks run in order, and synchronous mail may block.
-            # The account lock and unique ledger insert admit one callback per
-            # crossing. Commit-only delivery excludes rollbacks and replays.
+            # callbacks run in order, and starting the mail may wait.
+            # The account lock and the saved mark admit one callback per low
+            # period. Commit-only delivery excludes rollbacks and replays.
             transaction.on_commit(
-                partial(send_low_balance_alert, org, after.balance, threshold),
+                partial(
+                    queue_low_balance_alert,
+                    str(org.pk),
+                    after.balance,
+                    alert_level,
+                    account.low_balance_threshold_micros is None,
+                ),
                 robust=True,
             )
     return entry, True
 
 
 def _allocate(
-    kind, amount, buckets, bucket, spend_alloc, usage_funding, repaid_by=()
+    kind,
+    amount,
+    buckets,
+    bucket,
+    spend_alloc,
+    usage_funding,
+    repaid_by=(),
+    from_bucket=None,
 ) -> Allocation | None:
+    if from_bucket is not None:
+        return funding.allocate_reversal(buckets, -amount, from_bucket)
     if kind == Kind.SPEND:
         return funding.allocate_debit(buckets, -amount) if amount < 0 else Allocation()
     if kind == Kind.USAGE_DEBIT:
@@ -2119,12 +2448,15 @@ def _spend_fields(record: dict[str, Any]) -> tuple[str, int, dict[str, Any]]:
         # occurred_at is the settle time: never replaced by the time of a late
         # retry, which could land the spend in another period.
         raise InvalidSettlementRecord("ts_ms is required")
-    fields["occurred_at"] = (
-        datetime.fromtimestamp(ts_ms // 1000, tz=UTC)
-        + timedelta(milliseconds=ts_ms % 1000)
-        if ts_ms is not None
-        else timezone.now()
-    )
+    if ts_ms is not None:
+        try:
+            fields["occurred_at"] = datetime.fromtimestamp(
+                ts_ms // 1000, tz=UTC
+            ) + timedelta(milliseconds=ts_ms % 1000)
+        except (OverflowError, OSError, ValueError) as exc:
+            raise InvalidSettlementRecord(f"ts_ms out of range: {ts_ms}") from exc
+    else:
+        fields["occurred_at"] = timezone.now()
     if shape == SHAPE_TOOL:
         _tool_fields(record, fields)
     return str(org_id), billed, fields

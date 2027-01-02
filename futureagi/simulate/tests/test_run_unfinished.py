@@ -21,7 +21,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.selectors.run_resume import (
-    INTERRUPTED_JOB_STATES,
+    TERMINAL_JOB_STATES,
     UnfinishedReason,
     UnfinishedReasonCount,
     UnfinishedSummary,
@@ -334,7 +334,7 @@ def test_rule_a_receipt_reasons_and_parity(
             "terminal_event_lost",
             UnfinishedReason.PLATFORM_ERROR,
         ),
-        # B5: job.state == COMPLETED -> not_started (resumable=False).
+        # B5: job.state == COMPLETED -> not_started (resumable=True).
         (
             HostedHarnessJob.State.COMPLETED,
             TestExecution.ExecutionStatus.COMPLETED,
@@ -457,17 +457,17 @@ def test_rule_b_job_reasons_and_parity(
         count=1,
         total=2,
         reasons=(UnfinishedReasonCount(reason=expected_reason, count=1),),
-        resumable=job_state in INTERRUPTED_JOB_STATES,
+        resumable=job_state in TERMINAL_JOB_STATES,
     )
     assert summary.count == len(unfinished_executions(finished_run))
     state = resume_state(execution)
     assert summary.resumable == state.resumable
-    if job_state in INTERRUPTED_JOB_STATES:
+    if job_state in TERMINAL_JOB_STATES:
         assert summary.count == state.unfinished
 
 
 @pytest.mark.django_db
-def test_completed_run_with_result_not_received_is_flagged_non_resumable(
+def test_completed_run_with_result_not_received_is_flagged_resumable(
     finished_run,  # noqa: F811
     calls,  # noqa: F811
 ):
@@ -496,10 +496,12 @@ def test_completed_run_with_result_not_received_is_flagged_non_resumable(
         reasons=(
             UnfinishedReasonCount(reason=UnfinishedReason.PLATFORM_ERROR, count=1),
         ),
-        resumable=False,
+        resumable=True,
     )
     assert summary.count == len(unfinished_executions(finished_run))
-    assert resume_state(execution).resumable is False
+    state = resume_state(execution)
+    assert state.resumable is True
+    assert state.unfinished == 1
 
 
 @pytest.mark.django_db
@@ -772,6 +774,9 @@ def test_constant_query_count_and_payload_not_loaded(
     assert len(selector_many) == 2
     assert sum(1 for s in many_summaries.values() if s is not None) == 4
 
+    # Warm up watermark-keyed caches after adding runs so both measurements
+    # compare warm-cache query counts.
+    assert auth_client.get(url).status_code == 200
     with CaptureQueriesContext(connection) as endpoint_many:
         resp_many = auth_client.get(url)
     assert resp_many.status_code == 200

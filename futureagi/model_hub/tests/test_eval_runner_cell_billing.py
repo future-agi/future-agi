@@ -53,7 +53,9 @@ def test_a_jev_cell_is_billed_by_the_jev_events_only():
         patch("ee.usage.services.emitter.emit") as emit,
     ):
         runner()._emit_cell_usage(instance, log, row)
-    jev.assert_called_once_with(instance, org_id="org-1", run_id="log-1")
+    jev.assert_called_once_with(
+        instance, org_id="org-1", run_id="log-1", workspace_id=None
+    )
     emit.assert_not_called()
 
 
@@ -67,8 +69,10 @@ def test_a_cell_without_a_log_row_bills_jev_under_its_cell_id():
     assert jev.call_args.kwargs["run_id"] == "column-1:row-1"
 
 
-def test_any_other_evaluator_is_billed_as_before():
+def test_any_other_evaluator_is_billed_as_one_run():
+    """v1.68.0's event: old plans pay one credit a run, whatever the model cost."""
     instance, log, row = cell()
+    instance.cost = {"total_cost": 0.05}
     with (
         patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
         patch("ee.usage.services.emitter.emit") as emit,
@@ -81,10 +85,11 @@ def test_any_other_evaluator_is_billed_as_before():
     assert event.amount == 1
     assert event.properties["unit"] == "run"
     assert event.properties["count_is_runs"] is True
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(0.0505)
     assert event.properties["source_id"] == "dataset-1"
 
 
-def test_code_evaluator_cell_emits_unit_count_not_credits(billing_config):
+def test_a_code_evaluator_cell_is_one_check_whatever_it_costs(billing_config):
     billing_config.calculate_ai_credits.side_effect = lambda _usd: 50.0
     instance, log, row = cell()
     run = _configured("jev-latest", ORDINARY, eval_type="code")
@@ -99,7 +104,6 @@ def test_code_evaluator_cell_emits_unit_count_not_credits(billing_config):
     assert event.amount == 1
     assert event.properties["unit"] == "check"
     assert event.properties["count_is_runs"] is True
-    assert event.properties["legacy_credits"] == "50.0"
 
 
 def test_a_failed_emit_is_logged_and_never_fails_the_cell():
@@ -114,6 +118,33 @@ def test_a_failed_emit_is_logged_and_never_fails_the_cell():
     logger.warning.assert_called_once()
     assert logger.warning.call_args.args[0] == "eval_usage_emit_failed"
     assert logger.warning.call_args.kwargs["exc_info"] is True
+
+
+@pytest.mark.parametrize(
+    ("runner_ws", "dataset_ws", "expected"),
+    [("ws-runner", "ws-dataset", "ws-runner"), (None, "ws-dataset", "ws-dataset")],
+)
+def test_cell_usage_names_runners_workspace_or_datasets(
+    runner_ws, dataset_ws, expected
+):
+    instance, log, row = cell()
+    run = runner()
+    run.workspace_id = runner_ws
+    run.dataset = SimpleNamespace(workspace_id=dataset_ws)
+
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=True) as jev,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        run._emit_cell_usage(instance, log, row)
+    assert jev.call_args.kwargs["workspace_id"] == expected
+
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    assert emit.call_args.args[0].properties["workspace_id"] == expected
 
 
 def _configured(model, settings, eval_type="llm"):
@@ -217,3 +248,40 @@ def test_a_preview_row_handed_a_jev_template_is_labelled_jev():
         id="template-1", config={"model": "jev-latest"}, model=None
     )
     assert _logged_type(run, eval_template=template) == "jev_evaluator"
+
+
+def test_unknown_model_none_cost_still_emits_cell_usage_event(billing_config):
+    billing_config.get_eval_per_run_fee.return_value = 0.0005
+    billing_config.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+    instance, log, row = cell()
+    instance.cost = {"total_cost": None, "pricing_source": "unknown"}
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        runner()._emit_cell_usage(instance, log, row)
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.amount == 1
+    assert event.properties["count_is_runs"] is True
+    assert event.properties.get("pricing_source") == "unknown"
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(0.0005)
+
+
+@pytest.mark.parametrize("cost", [None, {}])
+def test_an_evaluator_that_reports_no_cost_is_not_an_unknown_price(cost):
+    """v1.68.0 charged this run one credit; only a flagged run is free."""
+    instance, log, row = cell()
+    instance.cost = cost
+    run = runner()
+    run.user_eval_metric.model = "my-byok-model"
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    emit.assert_called_once()
+    event = emit.call_args.args[0]
+    assert event.amount == 1
+    assert event.properties["count_is_runs"] is True
+    assert "pricing_source" not in event.properties

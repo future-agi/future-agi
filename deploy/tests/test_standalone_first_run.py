@@ -196,27 +196,46 @@ class BootSummaryTest(RunDir):
 
     def test_telemetry(self):
         # Telemetry is opt-in (off by default); FUTURE_AGI_TELEMETRY_DISABLED=false alone does not opt in.
+        # Off sends nothing, not even a registration.
+        off = "off: nothing is sent, not even a registration"
+        self.assertEqual(self.row("Telemetry"), off)
         self.assertEqual(
-            self.row("Telemetry"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
-        )
-        self.assertEqual(
-            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_DISABLED="false"), off
         )
         # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
         self.assertEqual(
             self.row("Telemetry", FUTURE_AGI_ANALYTICS="true"),
-            "on: owner, admin and staff emails once, then usage counts every 6 h, "
-            "never content, to api.futureagi.com. FUTURE_AGI_TELEMETRY_DISABLED=true "
-            "turns it off",
+            "on: one registration with no email "
+            "(FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true adds owner, admin and "
+            "staff emails), then usage counts every 6 h "
+            "and content-free journey events, such as sign-ins, API key creation "
+            "and one per request made with a sign-in, an API key, or an agent or "
+            "MCP client header (including its route template, method, status, "
+            "duration and auth method, a pseudonymous actor id, and organization "
+            "and workspace ids), never content, to api.futureagi.com. Recording "
+            "an event starts a best-effort send; events not yet sent are retried "
+            "every 60 s. FUTURE_AGI_TELEMETRY_DISABLED=true turns it off",
+        )
+        # Owner, admin and staff emails are a separate opt-in on top of telemetry.
+        self.assertTrue(
+            self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS="true",
+            ).startswith(
+                "on: one registration with owner, admin and staff emails, then "
+                "usage counts every 6 h and"
+            )
+        )
+        # The email opt-in alone does not turn telemetry on.
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS="true"),
+            off,
         )
         # The sender's own rules: an interval it does not accept falls back to 6.
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):
             self.assertIn(
-                f"every {shown},",
+                f"every {shown} and",
                 self.row(
                     "Telemetry",
                     FUTURE_AGI_ANALYTICS="true",
@@ -224,6 +243,14 @@ class BootSummaryTest(RunDir):
                 ),
                 hours,
             )
+        # The retry schedule, by the same rules: 30 to 900 s, else 60.
+        for seconds, shown in (("120", "120 s"), ("10", "60 s"), ("soon", "60 s")):
+            row = self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS=seconds,
+            )
+            self.assertIn(f"retried every {shown}.", row, seconds)
         self.assertIn(
             "to t.example.com:8443.",
             self.row(
@@ -232,16 +259,16 @@ class BootSummaryTest(RunDir):
                 FUTURE_AGI_TELEMETRY_URL="https://t.example.com:8443/in/",
             ),
         )
-        # Explicit opt-out still wins over FUTURE_AGI_ANALYTICS=true.
-        self.assertEqual(
-            self.row(
-                "Telemetry",
-                FUTURE_AGI_ANALYTICS="true",
-                FUTURE_AGI_TELEMETRY_DISABLED="true",
-            ),
-            "off: one registration ping (instance id, version, deployment type, "
-            "timestamp) only",
-        )
+        # Off sends nothing, whichever switch is used; an explicit off switch
+        # still wins over FUTURE_AGI_ANALYTICS=true.
+        for env in (
+            {"FUTURE_AGI_TELEMETRY_DISABLED": "true"},
+            {"DO_NOT_TRACK": "1"},
+            {"FUTURE_AGI_ANALYTICS": "false"},
+            {"FUTURE_AGI_ANALYTICS": "true", "FUTURE_AGI_TELEMETRY_DISABLED": "true"},
+            {"FUTURE_AGI_ANALYTICS": "true", "DO_NOT_TRACK": "1"},
+        ):
+            self.assertEqual(self.row("Telemetry", **env), off, env)
 
     def test_password_reset(self):
         self.assertIn(
@@ -392,6 +419,42 @@ class PlaceholderTest(unittest.TestCase):
         self.assertEqual(body["status"], "starting")
         self.assertEqual(body["phase"], "migrating")
         self.assertIn("Migrating the database", body["message"])
+
+    def test_a_configuration_refusal_names_the_variable_not_its_value(self):
+        # /health/ named nothing while settings refused to start.
+        key = "sk_test_" + "planted0value0for0the0redaction0check"
+        error = ValueError(
+            "WEBHOOK_SECRET_TEST must be set when STRIPE_SECRET_KEY is set: "
+            f"Stripe webhook events cannot be verified ({key})\nsecond line"
+        )
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": key}):
+            detail = bootstrap.startup_detail(error)
+        with (
+            mock.patch.object(bootstrap, "_phase", "retrying"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+
+        self.assertEqual(body["phase"], "retrying")
+        self.assertIn("A startup step failed", body["message"])
+        self.assertIn(
+            "Configuration error: WEBHOOK_SECRET_TEST must be set when "
+            "STRIPE_SECRET_KEY is set",
+            body["message"],
+        )
+        self.assertIn("([redacted])", body["message"])
+        self.assertNotIn(key, json.dumps(body))
+        self.assertNotIn("second line", body["message"])
+
+    def test_the_refusal_is_capped_and_shown_only_while_retrying(self):
+        detail = bootstrap.startup_detail(ValueError("X" * 1000))
+        self.assertEqual(len(detail), bootstrap.DETAIL_MAX_CHARS)
+        with (
+            mock.patch.object(bootstrap, "_phase", "migrating"),
+            mock.patch.object(bootstrap, "_detail", detail),
+        ):
+            body = json.loads(self.request().read())
+        self.assertNotIn("Configuration error", body["message"])
 
     def test_every_method_and_path(self):
         for method, path in (
@@ -557,8 +620,10 @@ class NginxStartingPageTest(unittest.TestCase):
         self.assertEqual(str(bootstrap.UI_READY), "/run/futureagi/ready")
         self.assertEqual(str(bootstrap.STATUS_FILE), "/run/futureagi/status.json")
         start = (STANDALONE / "bin" / "start").read_text()
-        self.assertIn("rm -rf /run/futureagi", start)
-        self.assertIn("install -d -m 0755 /run/futureagi", start)
+        # The image creates it for uid 10001, which can empty it but cannot
+        # create entries in /run.
+        self.assertIn("find /run/futureagi -mindepth 1 -delete", start)
+        self.assertIn("chmod 0755 /run/futureagi", start)
         self.assertIn("export FI_BOOT_STARTED_AT", start)
 
     def test_the_page_is_self_contained(self):
@@ -712,17 +777,21 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             self.assertNotIn("--workers 1", api["command"])
             self.assertEqual(
                 api["environment"],
-                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/appuser"',
+                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/futureagi"',
             )
-            # Only [program:api] changes; [program:sandbox] keeps --workers 1.
-            self.assertIn("--workers 1 ", generated["program:sandbox"]["command"])
+            # Only [program:api] changes; every other program stays unchanged.
+            self.assertNotIn("program:sandbox", generated)
+            self.assertEqual(generated["program:gateway"], stock["program:gateway"])
 
             worker = generated["program:worker"]
             self.assertEqual(
                 worker["command"],
                 "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
             )
-            self.assertEqual(worker["environment"], 'HOME="/home/appuser"')
+            # Like every program, the worker runs as the container's user
+            # and inherits its HOME.
+            self.assertNotIn("user", worker)
+            self.assertNotIn("environment", worker)
             self.assertEqual(worker["directory"], "/app/backend")
             self.assertEqual(worker["priority"], "35")
             self.assertEqual(worker["autostart"], "true")
@@ -780,6 +849,35 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("[start]", result.stderr)
 
+    def test_the_gateway_counts_tool_limits_itself_unless_the_operator_says_no(self):
+        probe = (
+            'source "$1"; resolve_standalone_tool_limits; '
+            'printf %s "$AGENTCC_MCP_LOCAL_LIMITS"'
+        )
+        for overrides, expected in (
+            ({}, "true"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": ""}, "true"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "false"}, "false"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "FALSE"}, "FALSE"),
+            ({"AGENTCC_MCP_LOCAL_LIMITS": "1"}, "1"),
+        ):
+            with self.subTest(env=overrides):
+                result = self.run_start_helper(probe, env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+        result = self.run_start_helper(
+            probe, env_overrides={"AGENTCC_MCP_LOCAL_LIMITS": "yes"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AGENTCC_MCP_LOCAL_LIMITS must be true or false", result.stderr)
+
+        conf = configparser.RawConfigParser()
+        conf.read(self.STOCK_CONF, encoding="utf-8")
+        self.assertIn(
+            'AGENTCC_MCP_LOCAL_LIMITS="%(ENV_AGENTCC_MCP_LOCAL_LIMITS)s"',
+            conf["program:gateway"]["environment"],
+        )
+
     def test_supervisord_and_compose_wire_standalone_memory_limits(self):
         conf = configparser.RawConfigParser()
         conf.read(self.STOCK_CONF, encoding="utf-8")
@@ -808,6 +906,121 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             distributed_text,
         )
         self.assertIn("image: temporalio/admin-tools:1.29.7", distributed_text)
+
+
+class StandaloneLogHandoffTests(unittest.TestCase):
+    """The root handoff protects Django logs before uid 10001 takes over."""
+
+    START_SCRIPT = STANDALONE / "bin" / "start"
+
+    def test_start_prepares_existing_logs_before_dropping_root(self):
+        with tempfile.TemporaryDirectory(prefix="standalone-logs-") as tmp:
+            root = Path(tmp)
+            logs = root / "tfc" / "logs"
+            logs.mkdir(parents=True)
+            wsgi = logs / "wsgi.log"
+            wsgi.write_text("created by an early root manage.py\n")
+            outside = root / "outside.log"
+            outside.write_text("keep this target untouched\n")
+            (logs / "rotated.log").symlink_to(outside)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            calls = root / "chown.calls"
+            (fake_bin / "chown").write_text(
+                '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$PREPARE_LOG"\n'
+            )
+            (fake_bin / "chown").chmod(0o755)
+
+            def run_prepare(path: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        "bash",
+                        "-euo",
+                        "pipefail",
+                        "-c",
+                        'source "$1"; prepare_backend_logs "$2"',
+                        "test",
+                        str(self.START_SCRIPT),
+                        str(path),
+                    ],
+                    env={
+                        "PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                        "LC_ALL": "C",
+                        "PREPARE_LOG": str(calls),
+                    },
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+
+            result = run_prepare(logs)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(wsgi.exists())
+            self.assertEqual(outside.read_text(), "keep this target untouched\n")
+            fresh_logs = root / "fresh" / "tfc" / "logs"
+            fresh_logs.mkdir(parents=True)
+            fresh_result = run_prepare(fresh_logs)
+            self.assertEqual(fresh_result.returncode, 0, fresh_result.stderr)
+            self.assertTrue((fresh_logs / "wsgi.log").is_file())
+            chown_calls = calls.read_text().splitlines()
+            self.assertTrue(any("10001:10001" in call for call in chown_calls))
+            self.assertTrue(any(str(wsgi) in call for call in chown_calls))
+
+        start = self.START_SCRIPT.read_text()
+        self.assertLess(
+            start.rfind("prepare_backend_logs"), start.index("exec setpriv")
+        )
+
+    def test_install_migration_and_manage_execs_are_uid_10001_for_standalone(self):
+        install = (ROOT / "bin" / "install").read_text()
+        self.assertIn('APP_EXEC_USER="--user 10001"', install)
+        for command in (
+            '( $DC exec -T $APP_EXEC_USER "$APP_SVC" python -c',
+            "sql_ddl_raw=$($DC exec -T $APP_EXEC_USER",
+            'backfill_rerun="$DC exec -T ${APP_EXEC_USER_TEXT}-e',
+            "if backfill_out=$($DC exec -T $APP_EXEC_USER",
+            "if cu_out=$(printf '%s\\n' \"$USER_PASS\" | $DC exec -T $APP_EXEC_USER",
+        ):
+            self.assertIn(command, install)
+
+        powershell = (ROOT / "bin" / "install.ps1").read_text()
+        self.assertIn("$AppExecUserArgs = @()", powershell)
+        self.assertIn(
+            "if ($AppService -eq 'app') { $AppExecUserArgs = @('--user', '10001') }",
+            powershell,
+        )
+        self.assertIn("$ExecUserArgs", powershell)
+        for command in (
+            "@ExecUserArgs $Service python -c",
+            "@AppExecUserArgs -e SERVICE_TYPE=bootstrap",
+            '@AppExecUserArgs -e "FUTURE_AGI_TELEMETRY_TIMEOUT_SECONDS=',
+        ):
+            self.assertIn(command, powershell)
+
+    def test_standalone_manage_commands_are_explicitly_uid_10001(self):
+        paths = (
+            ROOT / "INSTALLATION.md",
+            ROOT / ".env.example",
+            ROOT / "deploy" / "env-reference.toml",
+            ROOT / "deploy" / "update" / "README.md",
+            ROOT / "futureagi" / "omega_hub" / "ops" / "RUNBOOK.md",
+            ROOT
+            / "futureagi"
+            / "tracer"
+            / "services"
+            / "derived_metrics"
+            / "schema_install.py",
+        )
+        for path in paths:
+            for line in path.read_text().splitlines():
+                if re.search(r"docker compose exec.*\bapp python manage\.py", line):
+                    self.assertIn("--user 10001", line, path)
+
+        setup = (ROOT / "futureagi" / "tfc" / "utils" / "install_setup.py").read_text()
+        self.assertIn(
+            'user = "--user 10001 " if service == "app" else ""',
+            setup,
+        )
 
 
 if __name__ == "__main__":

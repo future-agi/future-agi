@@ -10,7 +10,6 @@ import {
   ToggleButton,
   Collapse,
   Divider,
-  Alert,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 // Mutations use the same Owner/Admin gate as the save action. Disclosure
@@ -32,10 +31,22 @@ import {
   ROUTING_STRATEGY_CHOICES,
   routingStrategyChoice,
 } from "../fallbacks/fallbackSwitches";
+import { RETRY_DEFAULTS } from "../fallbacks/retryDefaults";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
+import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
-import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
+import {
+  PROVIDER_LOCK_FAILOVER_NOTE,
+  PROVIDER_RULES_REACH_NOTE,
+} from "../constants/routing";
+import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
+import {
+  fallbackField,
+  statusCode,
+  useOfferedModels,
+  useTyped,
+} from "./typedEntries";
 
 // ---------- Section wrapper for collapsible cards ----------
 // The header is a button that says whether the section is open; Enter or
@@ -80,8 +91,8 @@ const ConfigSection = ({
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Iconify
               icon={icon}
-              width={20}
-              sx={{ color: "primary.main", flexShrink: 0 }}
+              width={18}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Stack minWidth={0}>
               <Typography variant="subtitle2">{title}</Typography>
@@ -96,7 +107,7 @@ const ConfigSection = ({
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         </Stack>
@@ -109,10 +120,30 @@ const ConfigSection = ({
   );
 };
 
+// The text of a status code field. Not a number field: a browser reports what
+// is no number there as empty, so it would go without a word.
+const statusCodeProps = (value, example) => {
+  const wrong = value.trim() !== "" && statusCode(value) === null;
+  return {
+    error: wrong,
+    helperText: wrong ? "Use 100 to 599" : example,
+    inputProps: { inputMode: "numeric" },
+  };
+};
+
 // ---------- Main component ----------
 // `managedOffered` false: the deployment offers no managed models, so no
-// fallback can go to one.
-const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
+// fallback can go to one. `gatewayConfig` is the gateway's config read, for
+// the limits that stand above a model timeout.
+const RoutingConfigTab = ({
+  routing,
+  onChange,
+  managedOffered = true,
+  gatewayConfig,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const config = routing || {};
@@ -175,6 +206,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
     const updated = { ...fallbacks };
     delete updated[primary];
     onChange({ ...config, model_fallbacks: updated });
+    type({ [fallbackField(primary)]: "" });
   };
 
   const fallbackEntries = Object.entries(fallbacks);
@@ -218,13 +250,28 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
   const signalWeights = adaptive.signal_weights || adaptive.signalWeights || {};
 
   // Provider lock config
-  const providerLock = config.provider_lock || config.providerLock || {};
+  const storedLock = config.provider_lock || config.providerLock;
+  const dataPolicy = config.data_policy || config.dataPolicy;
+  const providerLock = storedLock || {};
+  const rulesOnAllEndpoints =
+    config.provider_rules_all_endpoints ?? config.providerRulesAllEndpoints;
+
+  // An organization's first provider rule holds on every endpoint. A stored
+  // rule keeps the reach it has.
+  const handleProviderLockSwitch = (enabled) => {
+    const next = { ...config, provider_lock: { ...storedLock, enabled } };
+    if (enabled && !storedLock && !dataPolicy && rulesOnAllEndpoints == null) {
+      next.provider_rules_all_endpoints = true;
+    }
+    onChange(next);
+  };
 
   // ---------- Provider lock list handlers ----------
-  const [newAllowed, setNewAllowed] = useState("");
-  const [newDenied, setNewDenied] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newAllowed = typed.allowedProvider ?? "";
+  const newDenied = typed.deniedProvider ?? "";
 
-  const handleAddToList = (listField, value, setter) => {
+  const handleAddToList = (listField, value, field) => {
     if (!value.trim()) return;
     const current = providerLock[listField] || [];
     if (!current.includes(value.trim())) {
@@ -233,7 +280,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         value.trim(),
       ]);
     }
-    setter("");
+    type({ [field]: "" });
   };
 
   const handleRemoveFromList = (listField, idx) => {
@@ -249,11 +296,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Circuit breaker config
   const circuitBreaker = config.circuit_breaker || config.circuitBreaker || {};
-  const [newCBStatusCode, setNewCBStatusCode] = useState("");
+  const newCBStatusCode = typed.breakerCode ?? "";
 
   const handleAddCBStatusCode = () => {
-    const code = Number(newCBStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newCBStatusCode);
+    if (code === null) return;
     const current =
       circuitBreaker.on_status_codes || circuitBreaker.onStatusCodes || [];
     if (!current.includes(code)) {
@@ -262,7 +309,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         code,
       ]);
     }
-    setNewCBStatusCode("");
+    type({ breakerCode: "" });
   };
 
   const handleRemoveCBStatusCode = (idx) => {
@@ -282,17 +329,17 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Retry config
   const retryConfig = config.retry || {};
-  const [newRetryStatusCode, setNewRetryStatusCode] = useState("");
+  const newRetryStatusCode = typed.retryCode ?? "";
 
   const handleAddRetryStatusCode = () => {
-    const code = Number(newRetryStatusCode);
-    if (!code || code < 100 || code > 599) return;
+    const code = statusCode(newRetryStatusCode);
+    if (code === null) return;
     const current =
       retryConfig.on_status_codes || retryConfig.onStatusCodes || [];
     if (!current.includes(code)) {
       handleNestedChange("retry", "on_status_codes", [...current, code]);
     }
-    setNewRetryStatusCode("");
+    type({ retryCode: "" });
   };
 
   const handleRemoveRetryStatusCode = (idx) => {
@@ -310,18 +357,22 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
 
   // Model timeouts config
   const modelTimeouts = config.model_timeouts || config.modelTimeouts || {};
-  const [newTimeoutModel, setNewTimeoutModel] = useState("");
-  const [newTimeoutValue, setNewTimeoutValue] = useState("");
+  const newTimeoutModel = typed.timeoutModel ?? "";
+  const timeoutModels = useOfferedModels(availableModels, newTimeoutModel, () =>
+    type({ timeoutModel: "" }),
+  );
+  const newTimeoutValue = typed.timeout ?? "";
+  const timeoutUnreadable =
+    newTimeoutValue.trim() !== "" && !isModelTimeout(newTimeoutValue);
 
   const handleAddModelTimeout = () => {
-    if (!newTimeoutModel.trim() || !newTimeoutValue.trim()) return;
+    if (!newTimeoutModel.trim() || !isModelTimeout(newTimeoutValue)) return;
     const updated = {
       ...modelTimeouts,
       [newTimeoutModel.trim()]: newTimeoutValue.trim(),
     };
     handleChange("model_timeouts", updated);
-    setNewTimeoutModel("");
-    setNewTimeoutValue("");
+    type({ timeoutModel: "", timeout: "" });
   };
 
   const handleRemoveModelTimeout = (model) => {
@@ -389,17 +440,13 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         useFlexGap
         gap={1}
       >
-        <Typography
-          variant="subtitle1"
-          component="h3"
-          sx={{ fontSize: 14, fontWeight: 600 }}
-        >
+        <Typography typography="m3" component="h3">
           Model fallback chains
         </Typography>
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-linear" width={18} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={handleAddChain}
           disabled={!unusedPrimary}
         >
@@ -414,15 +461,16 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         </Typography>
       )}
 
-      {fallbackEntries.length === 0 && (
-        <Section variant="panel" className="MuiCard-root">
-          <Box sx={{ textAlign: "center" }}>
-            <Typography variant="body2" color="text.secondary">
-              No fallback chains configured. Add one to define model fallback
-              behavior.
-            </Typography>
-          </Box>
-        </Section>
+      {fallbackEntries.length === 0 ? (
+        <Typography typography="s1" color="text.secondary">
+          No fallback chains configured. Add one to define model fallback
+          behavior.
+        </Typography>
+      ) : (
+        <Typography typography="s1" color="text.secondary">
+          Choose a model as New fallback. It is saved at the end of its chain;
+          select Add fallback to choose one more.
+        </Typography>
       )}
 
       {fallbackEntries.map(([primary, fbs]) => (
@@ -436,15 +484,13 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             handleFallbackChange(newPrimary, newFbs, primary)
           }
           onRemoveChain={() => handleRemoveChain(primary)}
+          typed={editorTyped}
+          onTypedChange={onTypedChange}
         />
       ))}
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Advanced routing
       </Typography>
 
@@ -523,9 +569,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   Tiers
                 </Typography>
                 <Button
+                  variant="outlined"
                   size="small"
                   onClick={handleAddComplexityTier}
-                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
                 >
                   Add tier
                 </Button>
@@ -543,13 +590,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     spacing={1.5}
                     alignItems="center"
                     flexWrap="wrap"
+                    sx={fieldRowSx}
                   >
-                    <Chip
-                      label={name}
-                      size="small"
-                      color="primary"
-                      variant="outlined"
-                    />
+                    <Chip label={name} size="small" variant="outlined" />
                     <TextField
                       size="small"
                       type="number"
@@ -604,8 +647,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     >
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
-                        width={18}
-                        color="error.main"
+                        width={16}
+                        color="text.secondary"
                       />
                     </IconButton>
                   </Stack>
@@ -729,6 +772,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     </Typography>
                     <Slider
                       size="small"
+                      aria-label={`${label} weight`}
                       value={Number(signalWeights[key] ?? defaultVal)}
                       min={0}
                       max={1}
@@ -758,19 +802,41 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               <Switch
                 size="small"
                 checked={providerLock.enabled || false}
-                onChange={(e) =>
-                  handleNestedChange(
-                    "provider_lock",
-                    "enabled",
-                    e.target.checked,
-                  )
-                }
+                onChange={(e) => handleProviderLockSwitch(e.target.checked)}
               />
             }
             label={
               <Typography variant="body2">Enable provider locking</Typography>
             }
           />
+
+          {(providerLock.enabled || dataPolicy) && (
+            <>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={rulesOnAllEndpoints || false}
+                    onChange={(e) =>
+                      handleChange(
+                        "provider_rules_all_endpoints",
+                        e.target.checked,
+                      )
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="body2">
+                    Also apply to embeddings, images, audio and all other
+                    endpoints
+                  </Typography>
+                }
+              />
+              <Typography variant="caption" color="text.secondary">
+                {PROVIDER_RULES_REACH_NOTE}
+              </Typography>
+            </>
+          )}
 
           {providerLock.enabled && (
             <>
@@ -791,7 +857,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="success"
                     variant="outlined"
                     onDelete={() =>
                       handleRemoveFromList("allowed_providers", i)
@@ -799,19 +864,24 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newAllowed}
-                  onChange={(e) => setNewAllowed(e.target.value)}
+                  onChange={(e) => type({ allowedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "allowed_providers",
                         newAllowed,
-                        setNewAllowed,
+                        "allowedProvider",
                       );
                     }
                   }}
@@ -824,7 +894,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     handleAddToList(
                       "allowed_providers",
                       newAllowed,
-                      setNewAllowed,
+                      "allowedProvider",
                     )
                   }
                 >
@@ -851,25 +921,29 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveFromList("deny_providers", i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="center"
+                sx={fieldRowSx}
+              >
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newDenied}
-                  onChange={(e) => setNewDenied(e.target.value)}
+                  onChange={(e) => type({ deniedProvider: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       handleAddToList(
                         "deny_providers",
                         newDenied,
-                        setNewDenied,
+                        "deniedProvider",
                       );
                     }
                   }}
@@ -879,7 +953,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   variant="outlined"
                   onClick={() =>
-                    handleAddToList("deny_providers", newDenied, setNewDenied)
+                    handleAddToList(
+                      "deny_providers",
+                      newDenied,
+                      "deniedProvider",
+                    )
                   }
                 >
                   Add
@@ -891,11 +969,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       </ConfigSection>
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 14, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Reliability and advanced
       </Typography>
 
@@ -903,7 +977,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <ConfigSection
         title="Circuit breaker"
         subtitle="Automatically stop sending requests to failing providers"
-        icon="mdi:electric-switch"
+        icon="solar:bolt-linear"
       >
         <Stack spacing={2}>
           <FormControlLabel
@@ -957,7 +1031,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     circuitBreaker.success_threshold ??
                     circuitBreaker.successThreshold ??
-                    3
+                    2
                   }
                   onChange={(e) =>
                     handleNestedChange(
@@ -986,7 +1060,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               </Stack>
 
               <Typography variant="body2" fontWeight={500}>
-                Trigger on Status Codes
+                Trigger on status codes
               </Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
                 {(
@@ -998,19 +1072,23 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveCBStatusCode(i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
-                  type="number"
-                  placeholder="Status code (e.g. 429)"
+                  label="Status code"
+                  {...statusCodeProps(newCBStatusCode, "e.g. 429")}
                   value={newCBStatusCode}
-                  onChange={(e) => setNewCBStatusCode(e.target.value)}
+                  onChange={(e) => type({ breakerCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1019,13 +1097,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 180 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddCBStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddCBStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1059,7 +1139,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   type="number"
                   label="Max retries"
-                  value={retryConfig.max_retries ?? retryConfig.maxRetries ?? 3}
+                  value={
+                    retryConfig.max_retries ??
+                    retryConfig.maxRetries ??
+                    RETRY_DEFAULTS.maxRetries
+                  }
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1076,7 +1160,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   value={
                     retryConfig.initial_delay ??
                     retryConfig.initialDelay ??
-                    "500ms"
+                    RETRY_DEFAULTS.initialDelay
                   }
                   onChange={(e) =>
                     handleNestedChange("retry", "initial_delay", e.target.value)
@@ -1087,7 +1171,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <TextField
                   size="small"
                   label="Max delay"
-                  value={retryConfig.max_delay ?? retryConfig.maxDelay ?? "30s"}
+                  value={
+                    retryConfig.max_delay ??
+                    retryConfig.maxDelay ??
+                    RETRY_DEFAULTS.maxDelay
+                  }
                   onChange={(e) =>
                     handleNestedChange("retry", "max_delay", e.target.value)
                   }
@@ -1098,7 +1186,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   size="small"
                   type="number"
                   label="Multiplier"
-                  value={retryConfig.multiplier ?? 2.0}
+                  value={retryConfig.multiplier ?? RETRY_DEFAULTS.multiplier}
                   onChange={(e) =>
                     handleNestedChange(
                       "retry",
@@ -1144,19 +1232,23 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="warning"
                     variant="outlined"
                     onDelete={() => handleRemoveRetryStatusCode(i)}
                   />
                 ))}
               </Stack>
-              <Stack direction="row" spacing={1}>
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="flex-start"
+                useFlexGap
+              >
                 <TextField
                   size="small"
-                  type="number"
-                  placeholder="Status code (e.g. 429, 500)"
+                  label="Status code"
+                  {...statusCodeProps(newRetryStatusCode, "e.g. 429, 500")}
                   value={newRetryStatusCode}
-                  onChange={(e) => setNewRetryStatusCode(e.target.value)}
+                  onChange={(e) => type({ retryCode: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -1165,13 +1257,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   }}
                   sx={{ width: 200 }}
                 />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={handleAddRetryStatusCode}
-                >
-                  Add
-                </Button>
+                <Box sx={atFieldSx}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={handleAddRetryStatusCode}
+                  >
+                    Add
+                  </Button>
+                </Box>
               </Stack>
             </>
           )}
@@ -1185,11 +1279,12 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         icon="solar:clock-circle-linear"
       >
         <Stack spacing={2}>
-          <Alert severity="info" variant="outlined" sx={{ mb: 1 }}>
-            Override the default request timeout for specific models. Useful for
-            models that require longer processing (e.g. vision, code
-            generation).
-          </Alert>
+          <Typography typography="s1" color="text.secondary">
+            Override the request timeout for models that need longer, such as
+            vision or code generation. The shortest limit wins: a
+            provider&apos;s own timeout and this gateway&apos;s maximum still
+            apply.
+          </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
             <Typography variant="body2" color="text.secondary">
@@ -1198,45 +1293,45 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           )}
 
           {Object.entries(modelTimeouts).map(([model, timeout]) => (
-            <Stack
-              key={model}
-              direction="row"
-              spacing={1.5}
-              alignItems="center"
-            >
-              <Chip
-                label={model}
-                size="small"
-                color="primary"
-                variant="outlined"
-              />
-              <Typography variant="body2" color="text.secondary">
-                {timeout}
-              </Typography>
-              <IconButton
-                size="small"
-                aria-label={`Remove model timeout ${model}`}
-                onClick={() => handleRemoveModelTimeout(model)}
-              >
-                <Iconify
-                  icon="solar:trash-bin-trash-linear"
-                  width={18}
-                  color="error.main"
-                />
-              </IconButton>
+            <Stack key={model} spacing={0.5}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Chip label={model} size="small" variant="outlined" />
+                <Typography variant="body2" color="text.secondary">
+                  {timeout}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label={`Remove model timeout ${model}`}
+                  onClick={() => handleRemoveModelTimeout(model)}
+                >
+                  <Iconify
+                    icon="solar:trash-bin-trash-linear"
+                    width={16}
+                    color="text.secondary"
+                  />
+                </IconButton>
+              </Stack>
+              {lowerTimeoutLimits(model, timeout, gatewayConfig).map((text) => (
+                <Typography key={text} typography="s2" color="warning.dark">
+                  {text}
+                </Typography>
+              ))}
             </Stack>
           ))}
 
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} alignItems="flex-start" useFlexGap>
             <TextField
               select
               size="small"
               label="Model"
-              value={newTimeoutModel}
-              onChange={(e) => setNewTimeoutModel(e.target.value)}
+              value={
+                timeoutModels.includes(newTimeoutModel) ? newTimeoutModel : ""
+              }
+              onChange={(e) => type({ timeoutModel: e.target.value })}
               sx={{ minWidth: 200 }}
             >
-              {availableModels.map((m) => (
+              <MenuItem value="">None</MenuItem>
+              {timeoutModels.map((m) => (
                 <MenuItem key={m} value={m}>
                   {m}
                 </MenuItem>
@@ -1245,9 +1340,10 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             <TextField
               size="small"
               label="Timeout"
-              placeholder="e.g. 60s, 2m"
+              error={timeoutUnreadable}
+              helperText={timeoutUnreadable ? "Use 60s or 2m" : "e.g. 60s, 2m"}
               value={newTimeoutValue}
-              onChange={(e) => setNewTimeoutValue(e.target.value)}
+              onChange={(e) => type({ timeout: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -1256,13 +1352,15 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               }}
               sx={{ width: 120 }}
             />
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleAddModelTimeout}
-            >
-              Add
-            </Button>
+            <Box sx={atFieldSx}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={handleAddModelTimeout}
+              >
+                Add
+              </Button>
+            </Box>
           </Stack>
         </Stack>
       </ConfigSection>
@@ -1273,9 +1371,9 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
           color="text.secondary"
           data-testid="routing-stored-not-run"
         >
-          This configuration also stores routing settings this gateway does not
-          run (default model, conditional or scheduled routes, race mode). A
-          save keeps them unchanged.
+          This config also stores routing settings this gateway doesn&apos;t run
+          (default model, conditional or scheduled routes, race mode); saving
+          keeps them.
         </Typography>
       )}
     </Stack>

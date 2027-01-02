@@ -6,6 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
+from tfc.capabilities.tests.optimization_fixtures import (
+    optimization_license as optimization_license,
+)
+
 pytest.importorskip("optuna")  # Optional agent-optimizer extra.
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -195,7 +199,7 @@ def test_denial_blocks_baseline_and_candidate_generation(
         agent_optimiser=agent, status="completed", input_data={}, result={}
     )
     execution = TestExecution.no_workspace_objects.create(
-        run_test=case.config.run_test, status="completed"
+        run_test=case.config.run_test, agent_optimiser=agent, status="completed"
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
         name="Synthetic prompt optimization",
@@ -308,6 +312,7 @@ def test_control_allowed_temporal_scores_remain_numeric(monkeypatch, temporal_ca
     assert [r.score for r in evaluator.evaluate(inputs)] == [1.0, 1.0]
 
 
+@pytest.mark.usefixtures("optimization_license")
 @pytest.mark.parametrize("code", ["rate_limited", "BUDGET_PAUSED"])
 def test_simulation_optimizer_activity_denial_is_terminal(
     monkeypatch, temporal_case, code, temporal_test_server_options
@@ -342,7 +347,7 @@ def test_simulation_optimizer_activity_denial_is_terminal(
         agent_optimiser=agent, status="completed", input_data={}, result={}
     )
     execution = TestExecution.no_workspace_objects.create(
-        run_test=case.config.run_test, status="completed"
+        run_test=case.config.run_test, agent_optimiser=agent, status="completed"
     )
     run = AgentPromptOptimiserRun.no_workspace_objects.create(
         name="Synthetic terminal refusal",

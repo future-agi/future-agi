@@ -57,6 +57,12 @@ const MessageEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
+  reasoningEffort = null,
+  onReasoningEffortChange,
+  // Parent-rendered params control shown beside the model selector (same
+  // slot pattern as aiBar) — the eval picker uses it for judge model params.
+  modelParamsSlot,
   // Falcon AI: the parent renders the AI bar node (shown at the top of
   // the box when open) and passes the trigger handler for the bottom-bar
   // icon. aiOpen hides the trigger while the bar is open, matching agent.
@@ -232,7 +238,7 @@ const MessageEditor = ({
                   variant="standard"
                   disableUnderline
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     "& .MuiSelect-select": { py: 0, pr: "28px !important" },
                     "& .MuiSelect-icon": { right: 0 },
@@ -253,7 +259,7 @@ const MessageEditor = ({
                       disabled={disabled}
                       sx={{ opacity: 0.5, "&:hover": { opacity: 1 } }}
                     >
-                      <Iconify icon="solar:close-linear" width={14} />
+                      <Iconify icon="solar:close-linear" width={13} />
                     </IconButton>
                   )}
                 </Box>
@@ -298,7 +304,15 @@ const MessageEditor = ({
           }}
         >
           {onModelChange ? (
-            <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 0.5,
+              }}
+            >
               <ModelSelector
                 model={model}
                 onModelChange={onModelChange}
@@ -308,7 +322,11 @@ const MessageEditor = ({
                 openModelMenuSignal={openModelMenuSignal}
                 outputType={outputType}
                 choiceCount={choiceCount}
+                excludeModels={excludeModels}
+                reasoningEffort={reasoningEffort}
+                onReasoningEffortChange={onReasoningEffortChange}
               />
+              {modelParamsSlot}
             </Box>
           ) : (
             <Box sx={{ flex: 1 }} />
@@ -327,7 +345,7 @@ const MessageEditor = ({
               >
                 <SvgColor
                   src="/assets/icons/navbar/ic_falcon_ai.svg"
-                  sx={{ width: 20, height: 20, color: "primary.main" }}
+                  sx={{ width: 18, height: 18, color: "primary.main" }}
                 />
               </IconButton>
             </Tooltip>
@@ -340,7 +358,7 @@ const MessageEditor = ({
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-linear" width={13} />}
           onClick={handleAddMessage}
           disabled={disabled}
           sx={{
@@ -374,6 +392,10 @@ MessageEditor.propTypes = {
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
+  reasoningEffort: PropTypes.string,
+  onReasoningEffortChange: PropTypes.func,
+  modelParamsSlot: PropTypes.node,
   aiBar: PropTypes.node,
   onFalconClick: PropTypes.func,
   aiOpen: PropTypes.bool,

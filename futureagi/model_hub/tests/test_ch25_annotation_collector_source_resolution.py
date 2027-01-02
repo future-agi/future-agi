@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import mock
@@ -677,6 +678,59 @@ def test_collector_session_cross_project_denied(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_collector_session_read_is_scoped_to_the_organization(organization, workspace):
+    """The CH session read is scoped to the org's live projects: a superset of
+    the PG tenant gate, which still runs on the result."""
+    from accounts.models.organization import Organization
+
+    project = _make_project(organization=organization, workspace=workspace)
+    deleted_project = _make_project(organization=organization, workspace=workspace)
+    Project.all_objects.filter(id=deleted_project.id).update(deleted=True)
+    other_org = Organization.objects.create(name="Other Org Session Scope")
+    other_project = _make_project(organization=other_org, workspace=None)
+    session_id = str(uuid.uuid4())
+    fields = {
+        session_id: {
+            "external_session_id": "ext-scoped",
+            "first_seen": None,
+            "project_id": str(project.id),
+            "bookmarked": False,
+            "display_name": None,
+        }
+    }
+
+    with mock.patch(SESSION_FIELDS_PATH, return_value=fields) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value,
+            session_id,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert resolved is not None
+    assert str(resolved.project_id) == str(project.id)
+    read.assert_called_once()
+    assert read.call_args.args[0] == [session_id]
+    scope = set(read.call_args.kwargs["project_ids"])
+    assert str(project.id) in scope
+    assert str(deleted_project.id) not in scope
+    assert str(other_project.id) not in scope
+    assert "project_id" not in read.call_args.kwargs
+
+
+@pytest.mark.django_db
+def test_collector_session_without_organization_skips_the_unscoped_read():
+    """No organization: the tenant gate admits nothing, so no CH read runs."""
+    with mock.patch(SESSION_FIELDS_PATH) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value, str(uuid.uuid4())
+        )
+
+    assert resolved is None
+    read.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_collector_session_content_renders_from_ch(organization, workspace, user):
     """Content of a collector session returns name/project_id/created_at from CH,
     NOT the deleted sentinel."""
@@ -1049,20 +1103,58 @@ def test_collector_trace_absent_returns_none(organization):
     assert resolved is None
 
 
-@pytest.mark.django_db
-def test_ch_trace_source_always_available(organization, workspace):
-    """A CH-resolved collector trace has no PG reverse relation, so the in-progress
-    availability guard treats it as available (it's surfaced from CH once done)."""
-    project = _make_project(organization=organization, workspace=workspace)
+# ``_make_chspan`` starts at 2025-05-01 10:00:00 UTC. The collector writes UNSET
+# when the sender sets no status, and 1970 when it sends no end time.
+_ROOT_AVAILABILITY_CASES = [
+    pytest.param("OK", None, True, id="ok"),
+    pytest.param("ERROR", None, True, id="error"),
+    pytest.param(
+        "UNSET", datetime(2025, 5, 1, 10, 0, 2, tzinfo=UTC), True, id="unset-ended"
+    ),
+    pytest.param("UNSET", None, False, id="unset-no-end"),
+    pytest.param("UNSET", datetime(1970, 1, 1, tzinfo=UTC), False, id="unset-1970-end"),
+]
+
+
+@pytest.mark.parametrize(("status", "end_time", "expected"), _ROOT_AVAILABILITY_CASES)
+def test_ch_trace_source_is_available_once_its_root_finished(
+    status, end_time, expected
+):
+    """A trace is addable once its root span has finished: OK / ERROR, or an end
+    after its start whatever the status."""
     trace_id = str(uuid.uuid4())
-    root_span = _make_chspan(project_id=project.id, trace_id=trace_id)
-    ch_source = helpers._CHTraceSource(trace_id, root_span)
+    root_span = replace(
+        _make_chspan(project_id=str(uuid.uuid4()), trace_id=trace_id),
+        status=status,
+        end_time=end_time,
+    )
 
     available, reason = helpers.is_source_available_for_annotation(
-        QueueItemSourceType.TRACE.value, ch_source
+        QueueItemSourceType.TRACE.value, helpers._CHTraceSource(trace_id, root_span)
     )
-    assert available is True
-    assert reason is None
+    assert available is expected
+    assert reason == (None if expected else helpers.TRACE_IN_PROGRESS_ADD_ERROR)
+
+
+@pytest.mark.parametrize(("status", "end_time", "expected"), _ROOT_AVAILABILITY_CASES)
+def test_filter_add_keeps_a_trace_once_its_root_finished(status, end_time, expected):
+    """The bulk filter path splits traces by the same rule as the single add."""
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    root_span = replace(
+        _make_chspan(project_id=project_id, trace_id=trace_id),
+        status=status,
+        end_time=end_time,
+    )
+
+    with mock.patch(CH_READER_PATH, return_value=_ReaderCM(root_span)):
+        available_ids, unavailable_count, message, _previews = (
+            helpers.filter_available_source_ids_for_annotation(
+                QueueItemSourceType.TRACE.value, [trace_id], project_id=project_id
+            )
+        )
+    assert available_ids == ([trace_id] if expected else [])
+    assert unavailable_count == (0 if expected else 1)
+    assert (message is None) is expected
 
 
 @pytest.mark.django_db

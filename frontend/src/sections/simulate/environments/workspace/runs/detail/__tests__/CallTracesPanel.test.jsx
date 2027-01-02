@@ -344,7 +344,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onRetry.mock.calls).toEqual([[]]);
 
@@ -360,7 +360,7 @@ describe("CallTracesPanel", () => {
       );
 
       act(() => {
-        vi.advanceTimersByTime(15000);
+        vi.advanceTimersByTime(30000);
       });
       expect(onRetry).toHaveBeenCalledTimes(1);
     });
@@ -379,7 +379,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onRetry.mock.calls).toEqual([[]]);
     });
@@ -397,7 +397,7 @@ describe("CallTracesPanel", () => {
 
       for (let i = 0; i < 15; i += 1) {
         act(() => {
-          vi.advanceTimersByTime(3000);
+          vi.advanceTimersByTime(30000);
         });
       }
       expect(onRetry).toHaveBeenCalledTimes(10);
@@ -416,7 +416,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(1500);
+        vi.advanceTimersByTime(2500);
       });
       rerender(
         <CallTracesPanel
@@ -429,11 +429,48 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(1500);
+        vi.advanceTimersByTime(2500);
       });
 
       expect(firstRetry).not.toHaveBeenCalled();
       expect(secondRetry.mock.calls).toEqual([[]]);
+    });
+
+    it("pauses polling while the document tab is hidden", () => {
+      vi.useFakeTimers();
+      const onPoll = vi.fn();
+      const setVisibility = (state) => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: state,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+      try {
+        setVisibility("hidden");
+        renderPanel({
+          traces: ROOTLESS,
+          testExecutionId: "run-1",
+          callExecutionId: "call-1",
+          isCallLive: true,
+          onPoll,
+        });
+
+        act(() => {
+          vi.advanceTimersByTime(60000);
+        });
+        expect(onPoll).not.toHaveBeenCalled();
+
+        act(() => {
+          setVisibility("visible");
+        });
+        act(() => {
+          vi.advanceTimersByTime(5000);
+        });
+        expect(onPoll).toHaveBeenCalledTimes(1);
+      } finally {
+        setVisibility("visible");
+      }
     });
 
     it("does not auto-poll historical runs, runs with null completedAt when not live, or when recency props are omitted", () => {
@@ -473,7 +510,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onRetry).toHaveBeenCalledTimes(1);
 
@@ -489,7 +526,7 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(15000);
+        vi.advanceTimersByTime(30000);
       });
       expect(onRetry).toHaveBeenCalledTimes(1);
       unmount();
@@ -503,11 +540,11 @@ describe("CallTracesPanel", () => {
         onRetry: onRetryUnmount,
       });
       act(() => {
-        vi.advanceTimersByTime(1500);
+        vi.advanceTimersByTime(2500);
       });
       second.unmount();
       act(() => {
-        vi.advanceTimersByTime(5000);
+        vi.advanceTimersByTime(10000);
       });
       expect(onRetryUnmount).not.toHaveBeenCalled();
     });
@@ -525,7 +562,7 @@ describe("CallTracesPanel", () => {
 
       for (let i = 0; i < 12; i += 1) {
         act(() => {
-          vi.advanceTimersByTime(3000);
+          vi.advanceTimersByTime(30000);
         });
       }
       expect(onRetry).toHaveBeenCalledTimes(10);
@@ -541,7 +578,7 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onRetry).toHaveBeenCalledTimes(11);
     });
@@ -557,9 +594,9 @@ describe("CallTracesPanel", () => {
         onRetry,
       });
 
-      for (let i = 0; i < 10; i += 1) {
+      for (let i = 0; i < 12; i += 1) {
         act(() => {
-          vi.advanceTimersByTime(3000);
+          vi.advanceTimersByTime(30000);
         });
       }
       expect(onRetry).toHaveBeenCalledTimes(10);
@@ -575,7 +612,7 @@ describe("CallTracesPanel", () => {
 
       // Clicking after exhaustion does not restart automatic polling.
       act(() => {
-        vi.advanceTimersByTime(9000);
+        vi.advanceTimersByTime(30000);
       });
       expect(onRetry).toHaveBeenCalledTimes(11);
 
@@ -622,7 +659,7 @@ describe("CallTracesPanel", () => {
 
       for (let i = 0; i < 12; i += 1) {
         act(() => {
-          vi.advanceTimersByTime(3000);
+          vi.advanceTimersByTime(30000);
         });
       }
       expect(onPoll).toHaveBeenCalledTimes(10);
@@ -641,7 +678,7 @@ describe("CallTracesPanel", () => {
       );
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onPoll).toHaveBeenCalledTimes(11);
 
@@ -658,7 +695,7 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(9000);
+        vi.advanceTimersByTime(30000);
       });
       expect(onPoll).toHaveBeenCalledTimes(11);
     });
@@ -677,7 +714,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onPoll.mock.calls).toEqual([[]]);
       expect(onRetry).not.toHaveBeenCalled();
@@ -700,7 +737,7 @@ describe("CallTracesPanel", () => {
       });
 
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
       });
       expect(onPoll).toHaveBeenCalledTimes(1);
 
@@ -716,7 +753,7 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(9000);
+        vi.advanceTimersByTime(30000);
       });
       expect(onPoll).toHaveBeenCalledTimes(1);
 
@@ -732,7 +769,7 @@ describe("CallTracesPanel", () => {
         />,
       );
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(10000);
       });
       expect(onPoll).toHaveBeenCalledTimes(2);
     });

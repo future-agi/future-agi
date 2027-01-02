@@ -58,7 +58,7 @@ function Folder({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={14}
+            width={13}
           />
           <Typography sx={{ typography: "s2", fontFamily: MONO }}>
             {node.name}

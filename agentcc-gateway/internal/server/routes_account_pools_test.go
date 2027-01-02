@@ -2,11 +2,15 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
@@ -110,6 +114,28 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/models did not include pooled model: %d; body=%s", w.Code, w.Body.String())
 	}
+	var listed struct {
+		Data []struct {
+			ID          string `json:"id"`
+			BillingMode string `json:"billing_mode"`
+			AccountPool bool   `json:"account_pool"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatalf("decode GET /v1/models: %v", err)
+	}
+	foundPooled := false
+	for _, row := range listed.Data {
+		if row.ID == "grok-4.5" {
+			foundPooled = true
+			if row.BillingMode != "byos" || !row.AccountPool {
+				t.Fatalf("pooled model metadata = billing_mode %q account_pool %v, want byos/true", row.BillingMode, row.AccountPool)
+			}
+		}
+	}
+	if !foundPooled {
+		t.Fatalf("pooled grok-4.5 row missing from decoded model list")
+	}
 
 	// 6. GET /v1/account-pools/health
 	w = doAuth(http.MethodGet, "/v1/account-pools/health", "")
@@ -121,5 +147,73 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	w = doAuth(http.MethodDelete, "/v1/account-pools/"+created.ID, "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"deleted":true`) {
 		t.Fatalf("DELETE /v1/account-pools/{id} = %d; body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestAccountPoolOAuthClientConfigRouteAcceptsPUTAndPOST(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	// Unauthenticated PUT must fail closed with 401 (GAP-05)
+	if w := serveRouteTest(srv, http.MethodPut, "/v1/account-pools/oauth/client-config", `{"provider":"google-oauth","client_id":"cid"}`); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth PUT /v1/account-pools/oauth/client-config = %d, want 401", w.Code)
+	}
+	// Authenticated admin-key PUT and POST must both be routed (never 405 Method Not Allowed)
+	for _, method := range []string{http.MethodPut, http.MethodPost} {
+		req := httptest.NewRequest(method, "/v1/account-pools/oauth/client-config", bytes.NewBufferString(`{"provider":"google-oauth","client_id":"cid-1"}`))
+		req.Header.Set("Authorization", "Bearer "+routeTestKey)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Account-Pool-User-Id", "alice")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code == http.StatusMethodNotAllowed || w.Code == http.StatusNotFound {
+			t.Fatalf("%s /v1/account-pools/oauth/client-config returned %d (route missing); body=%s", method, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestRecordAccountPoolStatusOutcomeMergesObservedHeadersOnAPIError(t *testing.T) {
+	srv := newKeyAuthRouteServer(t)
+	caller := accountpool.Caller{WorkspaceID: "ws-hdrs", UserID: "alice", IsAdmin: true}
+	view, err := srv.accountPoolMgr.CreateAccount(caller, accountpool.CreateAccountRequest{
+		Provider:         "anthropic",
+		AuthType:         accountpool.AuthTypeOAuth2,
+		Scope:            accountpool.ScopePersonal,
+		OAuthAccessToken: "sk-ant-oat01-hdr-merge-test",
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Metadata["account_pool_id"] = view.ID
+	rc.Metadata[metaAccountPoolModel] = "claude-sonnet-4-5"
+	rc.RecordUpstreamHeaders(http.Header{
+		"Anthropic-Ratelimit-Unified-5h-Utilization":       {"0.92"},
+		"Anthropic-Ratelimit-Unified-5h-Status":            {"rejected"},
+		"Anthropic-Ratelimit-Unified-Representative-Claim": {"five_hour"},
+		"Anthropic-Ratelimit-Unified-Overage-Status":       {"rejected"},
+	})
+	apiErr := &models.APIError{
+		Status:         http.StatusTooManyRequests,
+		UpstreamStatus: http.StatusTooManyRequests,
+		Code:           "rate_limit_error",
+		RetryAfter:     "12",
+		// Intentionally nil UpstreamHeaders: observed headers on rc must still be merged.
+	}
+	srv.handlers.recordAccountPoolStatusOutcome(context.Background(), rc, http.StatusTooManyRequests, apiErr)
+	if apiErr.UpstreamHeaders != nil {
+		t.Fatalf("recordAccountPoolStatusOutcome mutated apiErr.UpstreamHeaders: %v", apiErr.UpstreamHeaders)
+	}
+	snap := srv.accountPoolMgr.Quota().Snapshot(&accountpool.Account{ID: view.ID})
+	if snap.RepresentativeWindow != "five_hour" || snap.OverageStatus != "rejected" {
+		t.Fatalf("snapshot metadata = rep:%q overage:%q, want five_hour/rejected", snap.RepresentativeWindow, snap.OverageStatus)
+	}
+	var found5h bool
+	for _, w := range snap.Windows {
+		if w.Name == "5h" && w.UsedPct == 92 && w.Status == "rejected" {
+			found5h = true
+		}
+	}
+	if !found5h {
+		t.Fatalf("expected 5h window from rc.SnapshotUpstreamHeaders() on 429 APIError, got %+v", snap.Windows)
 	}
 }

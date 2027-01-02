@@ -1,14 +1,21 @@
 import math
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
+from django.http import Http404
+from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.db_routing import DATABASE_FOR_EVAL_GROUP_LIST
+from model_hub.models.choices import StatusType
 from model_hub.models.eval_groups import EvalGroup, History
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.schema.eval_group import PageType
 from model_hub.serializers.catalog_queries import (
     EvalGroupListQuerySerializer,
     EvalGroupQuerySerializer,
@@ -24,6 +31,7 @@ from model_hub.services.eval_group import (
     filter_eval_templates_for_group_scope,
 )
 from model_hub.utils.function_eval_params import get_function_params_schema
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.utils.utils import fetch_required_keys_for_eval_template
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -83,6 +91,9 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
         "feature:eval_group_list" is opted in. No query semantics change.
         """
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             name = request.validated_query_data.get("name")
             page_size = request.validated_query_data["page_size"]
             page_number = request.validated_query_data["page_number"]
@@ -95,8 +106,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                     Q(
                         workspace=request.workspace,
                         deleted=False,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                     )
                     | Q(is_sample=True, deleted=False)
                 )
@@ -147,7 +157,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 EvalTemplate.no_workspace_objects.db_manager(
                     DATABASE_FOR_EVAL_GROUP_LIST
                 ).filter(id__in=list(all_template_ids)),
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 request.workspace,
             )
             template_id_to_template = {
@@ -192,6 +202,9 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         """Retrieve a specific eval group"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             eval_group_id = kwargs.get("pk")
             name = request.query_params.get("name")
 
@@ -199,14 +212,18 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 eval_group = EvalGroup.no_workspace_objects.get(
                     Q(
                         id=eval_group_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                         workspace=request.workspace,
                     )
                     | Q(id=eval_group_id, is_sample=True)
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found(
+                    "Eval group does not exist for this user. An eval group is opened "
+                    "by its ID (a UUID), not by its name."
+                )
             eval_group_data = self.get_serializer(eval_group).data
             # Get template IDs first, then query with no_workspace_objects
             # This works because:
@@ -217,7 +234,7 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             )
             eval_templates = filter_eval_templates_for_group_scope(
                 EvalTemplate.no_workspace_objects.filter(id__in=template_ids),
-                getattr(request, "organization", None) or request.user.organization,
+                organization,
                 request.workspace,
             )
 
@@ -342,6 +359,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                     "function_params_requirements": function_params_requirements,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Eval Group not found: {str(e)}"
@@ -350,13 +369,15 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def update(self, request, *args, **kwargs):
         """Update a eval group"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             partial = kwargs.pop("partial", False)
             eval_group_id = kwargs.get("pk")
             try:
                 eval_group = EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -394,12 +415,14 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         """Delete a eval group (soft delete)"""
         try:
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             eval_group_id = kwargs.get("pk")
             try:
                 eval_group = EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -432,11 +455,13 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             if not eval_group_id:
                 return self._gm.bad_request("Eval group id is required")
 
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 EvalGroup.objects.get(
                     id=eval_group_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
+                    organization=organization,
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
@@ -451,6 +476,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
 
             return self._gm.success_response("Eval group has been updated succesfully")
 
+        except (Http404, APIException):
+            raise
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -474,12 +501,14 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             deselected_evals = payload.get("deselected_evals", [])
             params = payload.get("params", {})
 
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 eval_group = EvalGroup.no_workspace_objects.get(
                     Q(
                         id=eval_group_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
+                        organization=organization,
                         workspace=request.workspace,
                     )
                     | Q(id=eval_group_id, is_sample=True)
@@ -487,18 +516,67 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
 
-            response = apply_eval_group(
-                eval_group=eval_group,
-                filters=filters,
-                page_id=page_id,
-                user=request.user,
-                mapping=mapping,
-                workspace=request.workspace,
-                deselected_evals=deselected_evals,
-                params=params,
-            )
+            experiment = None
+            if page_id == PageType.EXPERIMENT.value:
+                from model_hub.services.experiment_submit import records_runs
+                from model_hub.views.experiments import (
+                    _recorded_scoring_refusal,
+                    _scoped_experiment_queryset,
+                    _score_in_recorded_run,
+                )
+
+                experiment = (
+                    _scoped_experiment_queryset(
+                        request,
+                        getattr(request, "organization", None)
+                        or request.user.organization,
+                    )
+                    .filter(id=filters.get("experiment_id"))
+                    .first()
+                )
+                if experiment is not None and records_runs(experiment):
+                    # Before any evaluation of the group is saved.
+                    refused = _recorded_scoring_refusal(request, experiment)
+                    if refused is not None:
+                        return refused
+                else:
+                    experiment = None
+
+            with transaction.atomic():
+                response = apply_eval_group(
+                    eval_group=eval_group,
+                    filters=filters,
+                    page_id=page_id,
+                    user=request.user,
+                    mapping=mapping,
+                    workspace=request.workspace,
+                    deselected_evals=deselected_evals,
+                    params=params,
+                )
+                if page_id == PageType.EXPERIMENT.value:
+                    metric_ids, response = response, None
+                if experiment is not None:
+                    # Its page shows recorded runs: the scoring below is one. The
+                    # evaluation sweeper scores waiting evaluations in the cells.
+                    added = UserEvalMetric.objects.filter(id__in=metric_ids)
+                    added.update(status=StatusType.INACTIVE.value)
+            # An experiment that never ran scores them in its first run.
+            if (
+                experiment is not None
+                and metric_ids
+                and experiment.status != StatusType.NOT_STARTED.value
+            ):
+                refused = _score_in_recorded_run(request, experiment, metric_ids)
+                if refused is not None:
+                    if refused.status_code < 500:
+                        # Not scored, so not added either: nothing half done.
+                        experiment.user_eval_template_ids.remove(*metric_ids)
+                        added.update(deleted=True, deleted_at=timezone.now())
+                    return refused
             return self._gm.success_response(response)
 
+        except (Http404, APIException):
+            raise
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

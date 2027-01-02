@@ -8,6 +8,7 @@ from agentic_eval.core.utils.llm_payloads import (
     compute_choices_failure,
     is_valid_choices_result,
     response_format_schema,
+    strict_json_schema_response_format,
 )
 
 
@@ -187,14 +188,16 @@ class TestComputeChoicesFailure:
         assert result is False
 
     def test_multi_with_scores_mean_below_threshold(self):
+        choices = ["Passed", "Partial", "Failed"]
+        scores = {"Passed": 1.0, "Partial": 0.2, "Failed": 0.0}
         result = compute_choices_failure(
-            ["Passed", "Failed", "Failed"],
-            self.CHOICES,
-            self.SCORES,
+            ["Passed", "Partial", "Failed"],
+            choices,
+            scores,
             0.5,
             multi_choice=True,
         )
-        assert result is True  # (1+0+0)/3 = 0.333 < 0.5
+        assert result is True  # (1.0+0.2+0.0)/3 = 0.4 < 0.5
 
     def test_multi_with_scores_unknown_labels_skipped(self):
         result = compute_choices_failure(
@@ -366,6 +369,37 @@ class TestStrictJsonSchemaCompliance:
         strict = _enforce_strict_json_schema(schema)
         objects = list(_iter_object_schemas(strict))
         assert len(objects) == 3
+        for obj in objects:
+            assert obj["additionalProperties"] is False
+            assert set(obj["required"]) == set(obj["properties"].keys())
+
+    def test_strict_json_schema_response_format_builds_envelope_without_mutation(self):
+        raw_schema = {
+            "type": "object",
+            "properties": {
+                "entries": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "unit_key": {"type": "string"},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["unit_key"],
+                    },
+                }
+            },
+            "required": ["entries"],
+        }
+        payload = strict_json_schema_response_format("custom_result", raw_schema)
+        assert payload["type"] == "json_schema"
+        assert payload["json_schema"]["name"] == "custom_result"
+        assert "additionalProperties" not in raw_schema
+        assert (
+            "additionalProperties" not in raw_schema["properties"]["entries"]["items"]
+        )
+        objects = list(_iter_object_schemas(payload["json_schema"]["schema"]))
+        assert len(objects) == 2
         for obj in objects:
             assert obj["additionalProperties"] is False
             assert set(obj["required"]) == set(obj["properties"].keys())

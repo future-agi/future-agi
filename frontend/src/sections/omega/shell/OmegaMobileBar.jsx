@@ -49,11 +49,11 @@ export default function OmegaMobileBar({
         aria-label="Open navigation"
         aria-controls={navControls}
         aria-expanded={navOpen}
-        size="medium"
+        size="large"
         onClick={onOpenNav}
         sx={{ color: "text.primary" }}
       >
-        <OmegaIcon name="menu" size={20} />
+        <OmegaIcon name="menu" size={24} />
       </IconButton>
       <ProductSwitcher fullWidthMenu sx={{ ml: 0 }} />
       {end && (

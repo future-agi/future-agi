@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "tiktok-content"
-version: "1.0.0"
+version: "1.0.1"
 name: "TikTok Content"
 description: "TikTok Open API for direct video publishing, photo carousels, creator info, and video metrics."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.tiktok.com/doc/content-posting-api-get-started"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.tiktok.com/doc/content-posting-api-get-started"

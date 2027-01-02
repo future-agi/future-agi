@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -33,9 +33,9 @@ import { RESULT_DRAWER_TAB_PROPTYPES } from "./ResultDrawerTabs.propTypes";
 import PairwiseCard from "./PairwiseCard";
 import RubricCard from "./RubricCard";
 import RunCommentsSection from "src/sections/common/Collab/RunCommentsSection";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import CorrectAnswerCard from "./CorrectAnswerCard";
-import { myPairVotes } from "./usePairVote";
+import { pairVoteState } from "./usePairVote";
 
 const AUTO_KEY = "fa.review.autoAdvance";
 const DEFAULT_RUBRIC = ["Correct?", "Quality"];
@@ -45,6 +45,13 @@ const readAuto = () => {
     return window.localStorage.getItem(AUTO_KEY) !== "0";
   } catch {
     return true;
+  }
+};
+const writeAuto = (on) => {
+  try {
+    window.localStorage.setItem(AUTO_KEY, on ? "1" : "0");
+  } catch {
+    /* private mode: for this drawer only */
   }
 };
 
@@ -81,11 +88,9 @@ function teamValuesFor(result, labels) {
 /**
  * Review tab (L7, §3.11): one card at a time. Two runs in view → the
  * pairwise card (baseline run vs the focused candidate); one run → the
- * rubric card; `Pairwise | Rubric` switches. Saving reviews isn't available
- * in this release: each card's save controls stay on screen turned off, the
- * card says so once, and nothing is sent. The end-of-queue summary shows
- * that sentence in place of a count, and its Review the skipped stays on
- * screen turned off, described by it.
+ * rubric card; `Pairwise | Rubric` switches. A pairwise vote is saved where
+ * the page can (pairVoteState); the end-of-queue summary counts those votes.
+ * Ratings and corrections are not saved here: each card says where they are.
  */
 const ReviewTab = ({
   datasetId,
@@ -98,6 +103,9 @@ const ReviewTab = ({
   rowIds,
   onClose,
   onReviewKind,
+  pairwise,
+  readOnly,
+  summary,
 }) => {
   const { base, focused } = resolveRuns(runs, baselineId, focusedRunId);
   const canPair = Boolean(base && focused && focused.run_id !== base.run_id);
@@ -116,8 +124,8 @@ const ReviewTab = ({
   const navigate = useNavigate();
   const unavailableId = useId();
   const { user, role } = useAuthContext();
-  // Viewer roles may review but not correct the answer under review.
-  const viewerRole = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  // Read-only roles may review but not correct the answer under review.
+  const viewerRole = READ_ONLY_ROLES.includes(role);
   const [mode] = useValueViewMode();
   const colorMap = useRunColors(
     (runs ?? []).map((r) => r.run_id),
@@ -157,25 +165,16 @@ const ReviewTab = ({
   }, [rubricQueue, allLabels]);
 
   // ------------------------------------------------------------ state
-  // Saving reviews isn't available in this release: the rubric's answers and
-  // the pairwise comment stay on the open row and start empty on the next.
-  // Auto-advance shows the setting as the browser has it and writes none.
-  const [autoAdvance] = useState(readAuto);
-  const [comment, setComment] = useState("");
-  const pairKey = `${A}|${B}|${exampleId}`;
+  // The rubric's answers stay on the open row and start empty on the next.
+  const [autoAdvance, setAutoAdvance] = useState(readAuto);
   const rubricKey = `${rubricRun?.run_id}|${exampleId}`;
   const [rubric, setRubric] = useState({ values: {}, notes: "" });
 
   useEffect(() => {
-    setComment(myPairVotes.get(pairKey)?.notes ?? "");
-  }, [pairKey]);
-  useEffect(() => {
     setRubric({ values: {}, notes: "" });
   }, [rubricKey]);
 
-  // A pick held in the session's map for this row shows as the person's pick;
-  // nothing in the app writes the map.
-  const myChoice = myPairVotes.get(pairKey)?.choice ?? null;
+  const vote = pairVoteState({ pairwise, A, B, exampleId, readOnly });
 
   const preference = useMemo(
     () =>
@@ -195,6 +194,28 @@ const ReviewTab = ({
     if (onNext) setQueueDone(false);
   }, [exampleId, onNext]);
 
+  // Auto-advance: a saved vote opens the next row, unless the person has
+  // moved on or closed the tab while it was being saved.
+  const shown = useRef({});
+  shown.current = { exampleId, onNext, autoAdvance };
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const castVote = (choice) =>
+    vote.cast(choice, {
+      onSuccess: () => {
+        const now = shown.current;
+        if (!mounted.current || !now.autoAdvance) return;
+        if (now.exampleId !== exampleId) return;
+        if (now.onNext) now.onNext();
+        else setQueueDone(true);
+      },
+    });
+
   // ------------------------------------------------------------ keys
   useEffect(() => {
     const onKey = (e) => {
@@ -205,8 +226,7 @@ const ReviewTab = ({
         )
       )
         return;
-      // Saving reviews isn't available in this release: ⌘↵ / Ctrl↵ and the
-      // vote keys 1, 2 and 3 do nothing; S skips.
+      // No key votes: ⌘↵ / Ctrl↵, 1, 2 and 3 do nothing; S skips.
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (keysBlockedBy(document.activeElement)) return;
       if (e.key === "s" || e.key === "S") {
@@ -221,7 +241,9 @@ const ReviewTab = ({
   }, [isPair, onNext]);
 
   // P6: end of the queue — the picks on the rows in view, and the next step.
+  const choicesKey = JSON.stringify(vote.choices);
   const tally = useMemo(() => {
+    const choices = JSON.parse(choicesKey) ?? {};
     const ids = rowIds?.length ? rowIds : exampleId ? [exampleId] : [];
     const out = {
       total: ids.length,
@@ -231,7 +253,7 @@ const ReviewTab = ({
       skipped: [],
     };
     ids.forEach((id) => {
-      const c = myPairVotes.get(`${A}|${B}|${id}`)?.choice;
+      const c = choices[id];
       // Choices are sides: "B" = the candidate is better, "A" = the baseline.
       if (c == null) out.skipped.push(id);
       else if (c === "B") out.better += 1;
@@ -239,7 +261,13 @@ const ReviewTab = ({
       else out.same += 1;
     });
     return out;
-  }, [rowIds, exampleId, A, B]);
+  }, [rowIds, exampleId, choicesKey]);
+  const voted = tally.total - tally.skipped.length;
+  const tallyLine = `You voted on ${voted} of ${tally.total} ${tally.total === 1 ? "row" : "rows"} in view${
+    voted && !blind
+      ? `: ${focused?.label} better ${tally.better}, ${base?.label} better ${tally.worse}, tie ${tally.same}`
+      : ""
+  }.`;
 
   // ------------------------------------------------------------ render
   if (!row || !base) return null;
@@ -255,6 +283,7 @@ const ReviewTab = ({
     );
   const queue = isPair ? pairQueue : rubricQueue;
   const here = `${location.pathname}${location.search}`;
+  const backVariant = tally.skipped.length ? "outlined" : "contained";
 
   return (
     <Stack spacing={2} sx={{ p: 2 }}>
@@ -295,7 +324,7 @@ const ReviewTab = ({
             }
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
-            <Iconify icon="mdi:format-list-checks" width={15} />
+            <Iconify icon="solar:checklist-linear" width={14} />
             Review in queue
             {Number.isFinite(queue.item_count)
               ? ` (${queue.completed_count ?? 0}/${queue.item_count})`
@@ -317,8 +346,8 @@ const ReviewTab = ({
         >
           <Stack direction="row" alignItems="center" gap={1}>
             <Iconify
-              icon="mdi:check-circle"
-              width={20}
+              icon="solar:check-circle-bold"
+              width={18}
               sx={{ color: tally.skipped.length ? "status.warning.fg" : "status.success.fg" }}
             />
             <Typography
@@ -326,7 +355,7 @@ const ReviewTab = ({
               typography="s2"
               color="text.secondary"
             >
-              Saving reviews isn&apos;t available in this release.
+              {vote.canVote ? tallyLine : vote.note}
             </Typography>
           </Stack>
           <Stack direction="row" gap={1} flexWrap="wrap">
@@ -336,7 +365,7 @@ const ReviewTab = ({
                 variant="contained"
                 color="primary"
                 data-testid="review-skipped"
-                disabled
+                disabled={!vote.canVote}
                 aria-describedby={unavailableId}
                 onClick={() => {
                   setQueueDone(false);
@@ -355,7 +384,7 @@ const ReviewTab = ({
             ) : null}
             <Button
               size="small"
-              variant={tally.skipped.length ? "outlined" : "contained"}
+              variant={backVariant}
               color="primary"
               onClick={() => onClose?.()}
               data-testid="review-back"
@@ -370,15 +399,22 @@ const ReviewTab = ({
           runB={focused}
           resultA={row.results?.[A]}
           resultB={row.results?.[B]}
+          metrics={summary?.metrics}
           colors={{ a: colorMap[A]?.solid, b: colorMap[B]?.solid }}
           blind={Boolean(blind)}
           onBlindChange={setBlind}
           left={left}
           preference={preference}
-          myChoice={myChoice}
-          comment={comment}
-          onCommentChange={setComment}
+          myChoice={vote.choice}
+          canVote={vote.canVote}
+          busy={vote.busy}
+          note={vote.note}
+          onChoose={castVote}
           autoAdvance={autoAdvance}
+          onAutoAdvanceChange={(on) => {
+            setAutoAdvance(on);
+            writeAuto(on);
+          }}
           mode={mode}
         />
       ) : rubricRun ? (
@@ -438,6 +474,11 @@ ReviewTab.propTypes = {
   onClose: PropTypes.func,
   /** `pairwise` | `rubric`, the card in view. */
   onReviewKind: PropTypes.func,
+  /** usePairwise's answer with the column's `runIds` (pairVoteState). */
+  pairwise: PropTypes.object,
+  readOnly: PropTypes.bool,
+  /** The results summary: its `metrics` name the evaluators. */
+  summary: PropTypes.object,
 };
 
 export default ReviewTab;

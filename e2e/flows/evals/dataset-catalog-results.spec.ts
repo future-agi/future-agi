@@ -236,15 +236,18 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
 
   // DATA001 / file_upload.py: real upload, never insert equivalent rows ourselves.
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  // DevelopView.jsx and AddDatasetDrawer/UploadFileModal.jsx: New dataset, then
+  // Upload a file; the dialog previews the file and imports it on "Import 3 rows"
+  // (catalog-regions.csv holds three rows).
+  await page.getByRole('button', { name: 'New dataset', exact: true }).click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploadAt = Date.now();
   const [uploaded] = await Promise.all([
     page.waitForResponse(r => fresh(r, UPLOAD, 'POST', uploadAt), { timeout: UI_READY }),
-    uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click(),
+    uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click(),
   ]);
   const uploadBody = await uploaded.json() as { result: { dataset_id: string; processing_status: string } };
   await attach('uploaded-dataset', { status: uploaded.status(), scope: scope(uploaded.request()), body: uploadBody });
@@ -293,7 +296,8 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
       expect(created.result).toMatchObject({ name: family.name, version: 'V1' });
       await attach(`template-${family.key}`, { request: wire, body: created });
     }));
-    await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Evaluate', exact: true }).click();
     for (const [index, family] of families.entries()) {
       // SavedEvalsList's populated header owns this Add; collapsed picker
       // rows can still contain other Add buttons while the drawer transitions.
@@ -435,7 +439,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     assertTablePage(body, ['R2', 'R7', 'R3']);
     expect(body.result.column_config.map(c => c.id).sort()).toEqual(columns.map(c => c.id).sort());
     for (const row of body.result.table)
-      expect(Object.keys(row).filter(key => key !== 'row_id' && key !== 'order').sort())
+      expect(Object.keys(row).filter(key => !['row_id', 'order', 'row_meta'].includes(key)).sort())
         .toEqual(columns.map(c => c.id).sort());
     for (const family of families) for (const wanted of ORACLE) {
       const row = body.result.table.find(r => r.row_id === ids[wanted.alias])!;
@@ -512,7 +516,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
     await attach(`${label}-replay`, { params, body: replay, expectedIds: orderedIds(aliases) });
   };
   const openProperty = async (family: Family, append = false) => {
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     // TraceFilterPanel hydrates existing filters without an extra empty row.
     if (append) await page.getByRole('button', { name: 'Add filter', exact: true }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
@@ -567,7 +571,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
         }, { timeout: UI_READY });
 
         await test.step('backend check 4 / UI wall 2: inclusive numeric boundary', async () => {
-          await page.getByRole('button', { name: 'Filter', exact: true }).click();
+          await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
           await page.getByRole('button', { name: 'Clear all', exact: true }).click();
           await openProperty(number);
           await page.getByRole('combobox').filter({ hasText: 'equals' }).click();
@@ -628,7 +632,7 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
           dashPage.getByPlaceholder('Untitled Dashboard').press('Enter'),
         ]);
         await receipt('dashboard-named', named);
-        await dashPage.getByRole('button', { name: /^add widget$/i }).first().click();
+        await dashPage.getByTestId('empty-dashboard-custom-chart-card').click();
         await dashPage.getByText('Untitled widget', { exact: true }).click();
         await dashPage.getByPlaceholder('Untitled widget').fill(widgetName);
         await dashPage.getByPlaceholder('Untitled widget').press('Enter');

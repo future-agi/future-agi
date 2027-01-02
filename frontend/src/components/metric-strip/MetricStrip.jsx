@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Tooltip, Typography } from "@mui/material";
 import { STATUS_ROLES } from "src/utils/runStatus";
 import { dsRadius, dsTypography } from "src/theme/ds-tokens";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
 // Adapted from Vel 05a5f9f77a. Actual result measures only, never navigation
 // counts or object facts. Missing values are a dash, not a fabricated zero.
@@ -14,7 +15,22 @@ const DELTA = {
 
 // With `wrap` the strip goes two to a row on small screens and keeps each
 // line to one line, ending in an ellipsis.
-export default function MetricStrip({ items, wrap = false, sx }) {
+// "sm" is the History tab's lighter strip: 11px labels and hints, 15px figures.
+const TEXT = {
+  md: {
+    label: { fontSize: 11 },
+    value: { fontSize: 18, lineHeight: "25px" },
+    hint: {},
+  },
+  sm: {
+    label: { fontSize: 10, fontWeight: 500 },
+    value: { fontSize: 14, lineHeight: "20px" },
+    hint: { fontSize: 10, mt: 0.25 },
+  },
+};
+
+export default function MetricStrip({ items, wrap = false, size = "md", sx }) {
+  const text = TEXT[size] || TEXT.md;
   if (!items.length) return null;
   return (
     <Box
@@ -95,36 +111,41 @@ export default function MetricStrip({ items, wrap = false, sx }) {
               noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
+                fontSize: 11,
+                lineHeight: "14px",
                 color: "text.tertiary",
+                ...text.label,
               }}
             >
               {item.label}
             </Typography>
           </Tooltip>
-          <Typography
-            component="dd"
-            noWrap={wrap}
-            sx={{
-              ...dsTypography.metric_lg,
-              fontSize: 20,
-              lineHeight: "28px",
-              fontWeight: 600,
-              m: 0,
-              mt: 0.5,
-              color: "text.primary",
-              fontVariantNumeric: "tabular-nums",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {item.value ?? "—"}
-          </Typography>
+          <OverflowTooltip title={item.value}>
+            <Typography
+              component="dd"
+              noWrap={wrap}
+              sx={{
+                ...dsTypography.metric_lg,
+                fontWeight: 600,
+                ...text.value,
+                ...(item.mono && {
+                  fontFamily: "ui-monospace, Menlo, monospace",
+                }),
+                m: 0,
+                mt: 0.5,
+                color: "text.primary",
+                fontVariantNumeric: "tabular-nums",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {item.value ?? "—"}
+            </Typography>
+          </OverflowTooltip>
           {item.change != null && (
             <Typography
               sx={{
                 ...dsTypography.caption,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 500,
                 color: DELTA[item.trend] || "text.tertiary",
               }}
@@ -134,19 +155,22 @@ export default function MetricStrip({ items, wrap = false, sx }) {
             </Typography>
           )}
           {item.hint && (
-            <Typography
-              noWrap={wrap}
-              sx={{
-                ...dsTypography.caption,
-                fontSize: 12,
-                lineHeight: "16px",
-                color: item.hintRole
-                  ? `status.${item.hintRole}.fg`
-                  : "text.tertiary",
-              }}
-            >
-              {item.hint}
-            </Typography>
+            <OverflowTooltip title={item.hint}>
+              <Typography
+                noWrap={wrap}
+                sx={{
+                  ...dsTypography.caption,
+                  fontSize: 11,
+                  lineHeight: "14px",
+                  color: item.hintRole
+                    ? `status.${item.hintRole}.fg`
+                    : "text.tertiary",
+                  ...text.hint,
+                }}
+              >
+                {item.hint}
+              </Typography>
+            </OverflowTooltip>
           )}
         </Box>
       ))}
@@ -166,8 +190,11 @@ MetricStrip.propTypes = {
       hintRole: PropTypes.oneOf(STATUS_ROLES),
       onClick: PropTypes.func,
       tooltip: PropTypes.node,
+      // Show the figure in mono, e.g. a version label.
+      mono: PropTypes.bool,
     }),
   ).isRequired,
   wrap: PropTypes.bool,
+  size: PropTypes.oneOf(["md", "sm"]),
   sx: PropTypes.object,
 };

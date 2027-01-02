@@ -34,6 +34,7 @@ queue behavior.
 import json
 import uuid
 from contextlib import ExitStack
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -757,6 +758,9 @@ class TestAnalyticsStatusBreakdown:
             return it
 
         _item()  # pending (default)
+        _item(
+            review_status="not_started", status=QueueItemStatus.IN_PROGRESS.value
+        )  # in_progress
         _item(status=QueueItemStatus.COMPLETED.value)
         _item(status=QueueItemStatus.SKIPPED.value)
         _item(
@@ -783,11 +787,58 @@ class TestAnalyticsStatusBreakdown:
         breakdown = _result(resp)["status_breakdown"]
 
         assert breakdown["pending"] == 1
+        assert breakdown["in_progress"] == 1
         assert breakdown["completed"] == 1
         assert breakdown["skipped"] == 1
         assert breakdown["needs_changes"] == 1
         assert breakdown["in_review"] == 1
         assert breakdown["resubmitted"] == 1
+
+    def test_analytics_partial_annotation_is_in_progress_not_in_review(
+        self, auth_client, organization, workspace
+    ):
+        label = _create_label(organization, workspace, name="Quality")
+        queue_id = _create_queue(
+            auth_client,
+            name="Partial Progress Q",
+            requires_review=False,
+            annotations_required=2,
+            label_ids=[str(label.id)],
+        )
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        submit_resp = auth_client.post(
+            _submit_url(queue_id, item.id),
+            {"annotations": [{"label_id": str(label.id), "value": "Positive"}]},
+            format="json",
+        )
+        assert submit_resp.status_code == status.HTTP_200_OK, submit_resp.data
+
+        analytics_resp = auth_client.get(_analytics_url(queue_id))
+        assert analytics_resp.status_code == status.HTTP_200_OK, analytics_resp.data
+        analytics = _result(analytics_resp)
+        breakdown = analytics["status_breakdown"]
+        assert breakdown["in_progress"] == 1
+        assert breakdown["in_review"] == 0
+        assert sum(breakdown.values()) == analytics["total"] == 1
+
+        progress_resp = auth_client.get(_progress_url(queue_id))
+        assert progress_resp.status_code == status.HTTP_200_OK, progress_resp.data
+        progress = _result(progress_resp)
+        assert progress["in_progress"] == 1
+        assert progress["in_review"] == 0
+
+        items_resp = auth_client.get(f"{QUEUE_URL}{queue_id}/items/")
+        assert items_resp.status_code == status.HTTP_200_OK, items_resp.data
+        items_body = _result(items_resp)
+        rows = (
+            items_body["results"]
+            if isinstance(items_body, dict) and "results" in items_body
+            else items_body
+        )
+        assert len(rows) == 1
+        assert rows[0]["workflow_status"] == "in_progress"
 
 
 # NOTE: per-annotator + user_progress aggregation is already covered by
@@ -1088,8 +1139,44 @@ class TestAddItemsEnumeratedErrors:
             {"items": [{"source_type": "dataset_row", "source_id": str(uuid.uuid4())}]},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert "Not found: dataset_row=" in str(resp.data)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert resp.data.get("status") is False
+        assert resp.data.get("code") == "not_found"
+        assert "Not found: dataset_row=" in resp.data.get("detail", "")
+        assert "attr" not in resp.data
+        result = resp.data.get("result") or {}
+        assert result["added"] == 0
+        assert result["duplicates"] == 0
+        assert result["errors"]
+        assert "Not found: dataset_row=" in result["errors"][0]["error"]
+
+    def test_partial_add_and_duplicate_only_still_return_200(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Partial Add Q")
+        _, row = _create_dataset_row(organization, workspace)
+        partial_resp = auth_client.post(
+            _add_items_url(queue_id),
+            {
+                "items": [
+                    {"source_type": "dataset_row", "source_id": str(row.id)},
+                    {"source_type": "dataset_row", "source_id": str(uuid.uuid4())},
+                ]
+            },
+            format="json",
+        )
+        assert partial_resp.status_code == status.HTTP_200_OK, partial_resp.data
+        assert _result(partial_resp)["added"] == 1
+        assert len(_result(partial_resp)["errors"]) == 1
+
+        dup_resp = auth_client.post(
+            _add_items_url(queue_id),
+            {"items": [{"source_type": "dataset_row", "source_id": str(row.id)}]},
+            format="json",
+        )
+        assert dup_resp.status_code == status.HTTP_200_OK, dup_resp.data
+        assert _result(dup_resp)["added"] == 0
+        assert _result(dup_resp)["duplicates"] == 1
 
 
 @pytest.mark.django_db
@@ -1125,6 +1212,125 @@ class TestSkipTargetedRework:
         assert resp.status_code == status.HTTP_403_FORBIDDEN
         assert "different annotator" in str(resp.data).lower()
         client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestSkipAssignmentAndReservationGuards:
+    def test_skip_rejects_item_assigned_to_another_annotator(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Assigned Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        assignee = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, assignee)
+        _add_annotator(queue_id, other, role=AnnotatorRole.REVIEWER.value)
+        QueueItemAssignment.objects.create(queue_item=item, user=assignee)
+        expires = timezone.now() + timedelta(minutes=30)
+        QueueItem.objects.filter(id=item.id).update(
+            assigned_to=assignee,
+            reserved_by=assignee,
+            reserved_at=timezone.now(),
+            reservation_expires_at=expires,
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+        assert item.reserved_by_id == assignee.id
+
+    def test_skip_rejects_actively_reserved_item_and_keeps_lock(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Reserved Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        holder = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, holder)
+        _add_annotator(queue_id, other)
+        expires = timezone.now() + timedelta(minutes=30)
+        QueueItem.objects.filter(id=item.id).update(
+            reserved_by=holder,
+            reserved_at=timezone.now(),
+            reservation_expires_at=expires,
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_409_CONFLICT
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.PENDING.value
+        assert item.reserved_by_id == holder.id
+        assert item.reservation_expires_at is not None
+
+    def test_skip_allows_expired_reservation_and_clears_lock(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Skip Expired Lock Q")
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        holder = _second_user(organization, workspace)
+        other = _second_user(organization, workspace)
+        _add_annotator(queue_id, holder)
+        _add_annotator(queue_id, other)
+        QueueItem.objects.filter(id=item.id).update(
+            reserved_by=holder,
+            reserved_at=timezone.now() - timedelta(hours=2),
+            reservation_expires_at=timezone.now() - timedelta(minutes=5),
+        )
+
+        client = _client_for(other, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+        assert item.reserved_by_id is None
+
+    @pytest.mark.parametrize("auto_assign", [False, True])
+    def test_queue_manager_skips_item_assigned_to_an_annotator(
+        self, auth_client, organization, workspace, auto_assign
+    ):
+        queue_id = _create_queue(auth_client, name="Manager Skip Q")
+        AnnotationQueue.objects.filter(id=queue_id).update(auto_assign=auto_assign)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        assignee = _second_user(organization, workspace)
+        manager = _second_user(organization, workspace)
+        _add_annotator(queue_id, assignee)
+        _add_annotator(queue_id, manager, role=AnnotatorRole.MANAGER.value)
+        QueueItemAssignment.objects.get_or_create(queue_item=item, user=assignee)
+        QueueItem.objects.filter(id=item.id).update(assigned_to=assignee)
+
+        client = _client_for(manager, workspace)
+        try:
+            resp = client.post(_skip_url(queue_id, item.id), {}, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.SKIPPED.value
+        assert item.assigned_to_id == assignee.id
 
 
 @pytest.mark.django_db
@@ -1753,7 +1959,7 @@ def _second_org_client():
         user=member,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,
@@ -1797,3 +2003,43 @@ class TestCrossTenantIsolation:
         )
         assert resp.status_code == status.HTTP_404_NOT_FOUND
         client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+class TestAnnotationQueuePaginationClamping:
+    def test_out_of_range_page_clamps_to_last_page_after_archive(self, auth_client):
+        queue_ids = [
+            _create_queue(auth_client, name=f"Clamp Queue {idx}") for idx in range(3)
+        ]
+
+        page2_resp = auth_client.get(f"{QUEUE_URL}?page=2&limit=2")
+        assert page2_resp.status_code == status.HTTP_200_OK, page2_resp.data
+        assert page2_resp.data["current_page"] == 2
+        assert page2_resp.data["total_pages"] == 2
+        assert page2_resp.data["count"] == 3
+        assert len(page2_resp.data["results"]) == 1
+
+        last_page_queue_id = page2_resp.data["results"][0]["id"]
+        assert last_page_queue_id in queue_ids
+        del_resp = auth_client.delete(f"{QUEUE_URL}{last_page_queue_id}/")
+        assert del_resp.status_code == status.HTTP_200_OK, del_resp.data
+
+        clamped_resp = auth_client.get(f"{QUEUE_URL}?page=2&limit=2")
+        assert clamped_resp.status_code == status.HTTP_200_OK, clamped_resp.data
+        assert clamped_resp.data["current_page"] == 1
+        assert clamped_resp.data["total_pages"] == 1
+        assert clamped_resp.data["count"] == 2
+        assert len(clamped_resp.data["results"]) == 2
+
+    def test_out_of_range_page_clamps_to_page_one_when_empty(self, auth_client):
+        resp = auth_client.get(f"{QUEUE_URL}?page=3&limit=2&status=completed")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["current_page"] == 1
+        assert resp.data["total_pages"] == 1
+        assert resp.data["count"] == 0
+        assert resp.data["results"] == []
+
+    @pytest.mark.parametrize("bad_page", ["0", "-1", "abc"])
+    def test_invalid_page_numbers_still_return_404(self, auth_client, bad_page):
+        resp = auth_client.get(f"{QUEUE_URL}?page={bad_page}&limit=2")
+        assert resp.status_code == status.HTTP_404_NOT_FOUND

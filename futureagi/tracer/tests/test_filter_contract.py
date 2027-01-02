@@ -82,7 +82,11 @@ class TestFilterContract:
         (package / "contracts").mkdir()
         (package / "__init__.py").touch()
         (package / "utils" / "__init__.py").touch()
-        for name in ("filter_operators.py", "attribute_suggestion_contract.py"):
+        for name in (
+            "filter_operators.py",
+            "attribute_suggestion_contract.py",
+            "skill_files_read.py",
+        ):
             shutil.copyfile(tracer_root / "utils" / name, package / "utils" / name)
         shutil.copyfile(
             tracer_root / "contracts" / "filter_contract.json",
@@ -314,3 +318,17 @@ class TestFilterContract:
 
         with pytest.raises(ValueError):
             builder.translate([_span_filter("number", "not_in_between", ["1", "2"])])
+
+    def test_attribute_key_budget_matches_serializer_and_error_code(self):
+        from tfc.utils.api_errors import ApiErrorCode
+        from tracer.serializers.trace import (
+            MAX_ATTRIBUTE_KEY_BYTES,
+            MAX_ATTRIBUTE_KEY_CHARS,
+            MAX_ATTRIBUTE_KEYS,
+        )
+
+        budget = load_filter_contract()["limits"]["attributeKeys"]
+        assert budget["maxKeys"] == MAX_ATTRIBUTE_KEYS
+        assert budget["maxKeyChars"] == MAX_ATTRIBUTE_KEY_CHARS
+        assert budget["totalMaxUtf8Bytes"] == MAX_ATTRIBUTE_KEY_BYTES
+        assert budget["overBudgetCode"] == ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET.value

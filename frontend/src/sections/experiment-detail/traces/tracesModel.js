@@ -113,9 +113,7 @@ const shortId = (value) =>
 /**
  * One page of GET /model-hub/experiment-runs/{run_id}/traces/
  * (`{traces, items_with_trace, offset, has_more, …}`) as the view's
- * `{summary, count, results, failed_evals, offset, has_more}`. The route
- * returns no duration, tokens, cost, failed evals or first error, so those
- * stay empty ("–"). `status` filters this page.
+ * `{summary, count, results, offset, has_more}`. `status` filters this page.
  */
 export function runTracesView(page, { status } = {}) {
   if (!page) return page;
@@ -126,27 +124,26 @@ export function runTracesView(page, { status } = {}) {
     example_id: t.example_id,
     trial: t.trial_number,
     status: ITEM_TRACE_STATUS[t.item_status] ?? t.item_status ?? "ok",
-    duration_ms: null,
-    tokens: null,
-    cost_usd: null,
-    failed_evals: [],
-    first_error: null,
+    duration_ms: t.latency_ms ?? null,
+    tokens: t.tokens ?? null,
+    cost_usd: t.cost_usd ?? null,
   }));
   const results = status ? all.filter((t) => t.status === status) : all;
+  const notJoined = Array.isArray(page.not_joined) ? page.not_joined : [];
   return {
     summary: summarize(all),
     count: results.length,
     results,
-    failed_evals: [],
+    items_with_trace: page.items_with_trace ?? all.length,
+    not_joined: notJoined,
     offset: page.offset ?? 0,
     has_more: Boolean(page.has_more),
   };
 }
 
-/** Status filter options for the view. */
+/** Status filter options for the view (the route tells no infra failures apart). */
 export const TRACE_STATUSES = [
   { value: "", label: "Any status" },
   { value: "ok", label: "OK" },
   { value: "error", label: "Error" },
-  { value: "infra", label: "Infra" },
 ];

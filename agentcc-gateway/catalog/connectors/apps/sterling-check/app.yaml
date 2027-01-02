@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sterling-check"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sterling Background"
 description: "Order FCRA employee background checks, drug screens, and verifications via Sterling."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.sterlingcheck.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sterlingcheck.com/"

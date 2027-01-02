@@ -175,7 +175,18 @@ elif program == "pg_dump":
     if os.environ.get("FAKE_ROWS_FAIL"):
         sys.exit(1)
     sys.stdout.write(db(rest[-1]).read_text())
+elif program == "pg_isready":
+    # Not ready over TCP for the first FAKE_SETUP_ASKS questions: the server of
+    # the image's own set-up is still up, and goes away again.
+    assert rest[rest.index("-h") + 1] == "127.0.0.1", rest
+    asked = state / "asked"
+    count = int(asked.read_text()) + 1 if asked.exists() else 1
+    asked.write_text(str(count))
+    sys.exit(2 if count <= int(os.environ.get("FAKE_SETUP_ASKS", "0")) else 0)
 elif program == "psql":
+    asked = state / "asked"
+    if asked.exists() and int(asked.read_text()) <= int(os.environ.get("FAKE_SETUP_ASKS", "0")):
+        sys.exit("psql: error: connection to server on socket failed")
     name = rest[rest.index("-d") + 1]
     query = rest[rest.index("-c") + 1] if "-c" in rest else ""
     if "server_version_num" in query:
@@ -1344,6 +1355,10 @@ class OutsideTest(unittest.TestCase):
         "model_hub/migrations/0117_backfill_queueitem_project.py": "nothing",
         # Clears cached Redis keys, and a new stack's Redis is empty.
         "ee/usage/migrations/0023_unlock_features_free_tier.py": "nothing",
+        "ee/usage/migrations/0044_grandfather_existing_org_security_and_retention.py": (
+            "nothing"
+        ),
+        "ee/usage/migrations/0045_epoch_monthly_spend_to_usd_credits.py": "nothing",
     }
     OUTSIDE = re.compile(
         r"^\s*(?:from|import)\s+[\w.]*\b(?:temporalio|temporal|clickhouse|redis|"
@@ -2073,6 +2088,22 @@ class RestoreTest(Workspace):
         self.assertEqual(result, "miss: Postgres version")
         self.assertEqual(self.database(), "")
         self.assertNotIn("compose down -v", self.calls())
+
+    def test_the_restore_waits_for_the_server_that_stays(self):
+        self.save()
+        result, _out = self.restore(FAKE_SETUP_ASKS="3")
+        self.assertEqual(result, "restored")
+        self.assertEqual(self.database(), self.dump)
+        calls = self.calls()
+        first = next(i for i, call in enumerate(calls) if " psql " in call)
+        self.assertEqual(sum("pg_isready" in call for call in calls[:first]), 4)
+
+    def test_a_server_that_never_stays_falls_back(self):
+        self.save()
+        result, _out = self.restore(FAKE_SETUP_ASKS="1000")
+        self.assertEqual(result, "fell back: could not read the Postgres version")
+        self.assertIn("compose down -v", self.calls())
+        self.assertIsNone(self.database())
 
     def test_every_failure_falls_back_to_a_clean_stack_and_says_why(self):
         cases = {

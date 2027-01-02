@@ -332,7 +332,8 @@ class ReleaseProofTests(unittest.TestCase):
                 sql_worker = merged(services["worker-sql-workbench"])
                 queue_worker = merged(services["worker-default"])
                 self.assertEqual(sql_worker["profiles"], [])
-                self.assertEqual(sql_worker["image"], "futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}")
+                release = json.loads((ROOT / ".release-please-manifest.json").read_text())["."]
+                self.assertEqual(sql_worker["image"], f"futureagi/future-agi:${{FUTURE_AGI_VERSION:-v{release}}}")
                 self.assertEqual(sql_worker["image"], queue_worker["image"])
                 self.assertEqual(sql_worker["depends_on"], queue_worker["depends_on"])
                 self.assertEqual(sql_worker["depends_on"]["clickhouse-cdc-bootstrap"],
@@ -355,9 +356,14 @@ class ReleaseProofTests(unittest.TestCase):
                         dependencies.add(name)
                     else:
                         products[name] = component
-                layout = topology_profile(mode, profiles)
+                layout = topology_profile(mode, profiles, has_code_executor=(mode == "standalone" and "sandbox" not in profiles))
+                expected_products = dict(layout.products)
+                if mode == "standalone" and "sandbox" not in profiles:
+                    import json
+                    unsupported = json.loads((ROOT / "deploy/update/automatic-layout.json").read_text())["automatic_unsupported"]["services"]
+                    self.assertEqual(unsupported, {})
                 with self.subTest(mode=mode, profiles=profiles):
-                    self.assertEqual(dict(layout.products), products)
+                    self.assertEqual(expected_products, products)
                     self.assertEqual(set(layout.dependencies), dependencies)
 
     def test_sql_worker_is_always_on_and_runtime_inventory_remains_closed(self):
@@ -700,6 +706,49 @@ class RestoreAdmissionTests(unittest.TestCase):
             self.assertEqual(result.backup_pending, boundary == "before_backup")
         self.assertFalse(evaluate_automatic_apply(prepared, replace(obs, cold_hold=None), controls, backup).allowed)
         self.assertFalse(evaluate_automatic_apply(prepared, replace(obs, backup_seal=None), controls, backup).allowed)
+
+    def test_four_service_code_executor_layout_is_certified_and_checks_platform(self):
+        target, old_raw, proof, _ = restore_release()
+        old = json.loads(old_raw)
+        layout = topology_profile("standalone", (), has_code_executor=True)
+        row = proof["predecessors"][0]
+        row["predecessor"]["active_components"] = list(layout.active_components)
+        target["compatibility"]["predecessors"][0]["active_components"] = list(layout.active_components)
+        raw = bind_proof(target, proof)
+        validate_release_proof(raw, target, repository="future-agi/future-agi")
+        prepared = prepare(target)
+        _, obs, controls, backup_raw = synthetic_context()
+        obs = replace(obs, product_images=runtime_images(old["components"], layout))
+        _, base_obs, base_controls, base_backup = restore_context()
+        source = replace(base_obs.runtime_observation, product_images=obs.product_images)
+        hold = replace(base_obs.cold_hold, source_observation_sha256=source.sha256)
+        bdoc = json.loads(base_backup)
+        bdoc["target_manifest_hash"] = manifest_hash(target)
+        bdoc["source_observation_sha256"] = source.sha256
+        braw = canonical_json(bdoc)
+        seal = replace(base_obs.backup_seal, target_manifest_hash=manifest_hash(target),
+                       source_observation_sha256=source.sha256,
+                       proof_sha256=hashlib.sha256(braw).hexdigest())
+        obs4 = replace(base_obs, release_proof=raw, product_images=obs.product_images,
+                       runtime_observation=source, cold_hold=hold, backup_seal=seal)
+        admitted = evaluate_automatic_apply(prepared, obs4, base_controls, braw)
+        self.assertTrue(admitted.allowed, admitted.reason_codes)
+
+        # Platform rehearsal checks cover code_executor as well as standalone.
+        bad_plat = copy.deepcopy(target)
+        bad_plat["components"]["code_executor"]["platforms"] = ["linux/arm64"]
+        bad_proof = copy.deepcopy(proof)
+        bad_proof["components"] = copy.deepcopy(bad_plat["components"])
+        bad_raw = bind_proof(bad_plat, bad_proof)
+        bad_prepared = prepare(bad_plat)
+        bdoc2 = dict(bdoc, target_manifest_hash=manifest_hash(bad_plat))
+        braw2 = canonical_json(bdoc2)
+        seal2 = replace(seal, target_manifest_hash=manifest_hash(bad_plat),
+                        proof_sha256=hashlib.sha256(braw2).hexdigest())
+        denied = evaluate_automatic_apply(bad_prepared, replace(obs4, release_proof=bad_raw, backup_seal=seal2),
+                                          base_controls, braw2)
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reason_codes, (ReasonCode.PLATFORM_NOT_REHEARSED,))
 
     def test_no_epoch_or_target_no_migrations_gate(self):
         prepared, obs, controls, backup = restore_context()

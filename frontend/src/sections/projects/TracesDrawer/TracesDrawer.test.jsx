@@ -1,952 +1,1148 @@
-import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import React, { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  app,
+  beside,
+  holdMoments,
+  LIST,
+  nearEnd,
+  OTHER_WORKSPACE,
+  page,
+  PROJECT,
+  resetApp,
+  serve,
+  SESSION,
+  showsSession,
+  showsTurns,
+  traceRows,
+  TRACE,
+  turnsShown,
+  upTo,
+  WORKSPACE,
+} from "./__tests__/session.fixture";
+import {
+  QueryClient,
+  focusManager,
+  keepPreviousData,
+} from "@tanstack/react-query";
+import { Route, Routes } from "react-router-dom";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
+  userEvent,
   waitFor,
+  within,
 } from "src/utils/test-utils";
-
-const state = vi.hoisted(() => ({
-  options: null,
-  header: null,
-  get: vi.fn(),
-  workspace: "workspace-1",
-  realQuery: false,
-  placeholder: false,
-  history: null,
-  scroll: null,
-  fetchNext: vi.fn(),
-  hasNext: false,
-  isError: false,
-  loading: false,
-  fetchingNext: false,
-  noData: false,
-  refetch: vi.fn(),
-  params: {},
-  totalCost: undefined,
-  captureCoverage: undefined,
-}));
-vi.mock("react-router", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useParams: () => state.params,
-}));
-vi.mock("@tanstack/react-query", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    useInfiniteQuery: (options) => {
-      state.options = options;
-      if (state.realQuery) return actual.useInfiniteQuery(options);
-      return {
-        isPlaceholderData: state.placeholder,
-        isLoading: state.loading,
-        isFetchingNextPage: state.fetchingNext,
-        data: state.noData ? undefined : {
-          pages: [
-            {
-              data: {
-                result: {
-                  response: [{ id: "cached-row" }],
-                  capture_coverage: state.captureCoverage,
-                  session_metadata: {
-                    next_session_id: "session-2",
-                    previous_session_id: "session-0",
-                    total_cost: state.totalCost,
-                  },
-                },
-              },
-            },
-          ],
-        },
-        fetchNextPage: state.fetchNext,
-        hasNextPage: state.hasNext,
-        isError: state.isError,
-        refetch: state.refetch,
-      };
-    },
-  };
-});
-vi.mock("src/utils/axios", () => ({
-  readQuery: (...args) => state.get(...args),
-  default: { get: (...args) => state.get(...args) },
-  endpoints: { project: { traceSessionQuery: (id) => `/sessions/${id}/query/` } },
-}));
-vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: state.workspace }),
-}));
-// The real hook binds the listener; state.scroll lets a test call the latest
-// callback directly.
-vi.mock("src/hooks/use-scroll-end", async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    useScrollEnd: (callback, deps) => {
-      state.scroll = callback;
-      return actual.useScrollEnd(callback, deps);
-    },
-  };
-});
-vi.mock("./Header", () => ({
-  default: (props) => {
-    state.header = props;
-    return null;
-  },
-}));
-vi.mock("./SessionConversation", () => ({
-  default: (props) => {
-    state.history = props;
-    return (
-      <div data-testid="session-history" ref={props.scrollRef}>
-        {props.traces.map((row) => row.id).join(",")}
-      </div>
-    );
-  },
-}));
-vi.mock("./SessionEvalsList", () => ({ default: () => null }));
-vi.mock("./Filters", () => ({ default: () => null }));
-vi.mock("src/components/InlineAnnotator", () => ({ default: () => null }));
-vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("src/components/svg-color", () => ({ default: () => null }));
-vi.mock("./useTraceDrawerStore", () => ({
-  useTraceDrawerStore: () => ({ viewType: "list", setViewType: vi.fn() }),
-}));
-vi.mock("src/utils/utils", () => ({ formatMs: (value) => value }));
-vi.mock("src/utils/logger", () => ({ default: { debug: vi.fn() } }));
+import { setTopicsLiveOverride } from "src/sections/topics/topicsLiveFlag";
+import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useScreenChoices } from "./screenChoices";
 import TracesDrawer from "./TracesDrawer";
-import {
-  QueryClient,
-  QueryClientProvider,
-  keepPreviousData,
-} from "@tanstack/react-query";
+import { useStepLeft } from "./useBackStep";
 
-const context = {
-  workspace_id: "workspace-1",
-  project_id: null,
-  user_id: "public-user",
-  filters: [
-    {
-      column_id: "company_id",
-      property_id: "custom_attribute:company_id",
-      source: "traces",
-      filter_config: {
-        col_type: "SPAN_ATTRIBUTE",
-        filter_type: "text",
-        filter_op: "in",
-        filter_value: [2, 5, 10],
-        attribute_value_types: ["number", "number", "number"],
+const A = SESSION(1);
+const B = SESSION(2);
+const C = SESSION(3);
+const three = (rows = {}) => ({
+  sessions: {
+    [A]: traceRows(3),
+    [B]: traceRows(2),
+    [C]: traceRows(4),
+    ...rows,
+  },
+});
+const drawer = (props = {}) => (
+  <TracesDrawer
+    open
+    onClose={vi.fn()}
+    projectId={PROJECT}
+    rowData={{ session_id: A }}
+    {...props}
+  />
+);
+const button = (name) => screen.getByRole("button", { name });
+const pressNext = () => fireEvent.click(button("Next"));
+const pressPrev = () => fireEvent.click(button("Prev"));
+// Its neighbour is known, and there is one.
+const canPress = (name) =>
+  waitFor(() => {
+    expect(button(name)).toBeEnabled();
+    expect(button(name)).not.toHaveAttribute("aria-busy");
+  });
+
+beforeEach(() => {
+  resetApp();
+  setTopicsLiveOverride(false);
+});
+afterEach(() => {
+  cleanup();
+  setTopicsLiveOverride(null);
+});
+
+describe("What is asked for, and when", () => {
+  it("asks for the first page alone and for nothing else until its words are drawn", async () => {
+    const server = serve(three());
+    const letGo = server.hold(page(0));
+    render(drawer({ navigationContext: LIST }));
+    await waitFor(() => expect(server.asked).toHaveLength(1));
+    expect(server.asked[0]).toMatchObject({
+      method: "post",
+      path: `/tracer/trace-session/${A}/query/`,
+      body: { page_number: 0, page_size: 10, navigation: "none" },
+    });
+    expect(server.asked[0].body).not.toHaveProperty("navigation_context");
+    // The number of comments waits as well.
+    expect(app.comments.counts).toBe(false);
+    expect(screen.getByTestId("session-conversation-loading")).toBeVisible();
+    // Long enough for whatever else would be asked at once.
+    await act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        }),
+    );
+    expect(server.asked).toHaveLength(1);
+
+    await letGo();
+    await showsTurns([1, 2, 3]);
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 0", "beside 0"]),
+    );
+    const near = server.asked.find(beside);
+    expect(JSON.parse(near.body.navigation_context)).toEqual(LIST);
+    // Labels, and with them the project's queue, are asked for by Annotate.
+    expect(
+      server.asked.filter(({ path }) => path.includes("get-or-create")),
+    ).toEqual([]);
+  });
+
+  it("does not read a session again when the window gets the focus back", async () => {
+    const server = serve(three());
+    render(drawer({ navigationContext: LIST }));
+    await canPress("Next");
+    const before = server.words();
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(server.words()).toEqual(before);
+    focusManager.setFocused(undefined);
+  });
+
+  it("reads the next session ahead once one goes through the list, and shows it at once", async () => {
+    const server = serve(three());
+    render(drawer({ navigationContext: LIST }));
+    await canPress("Next");
+    // Whoever opens one session does not read a second one.
+    expect(server.words()).toEqual(["page 0 of 0", "beside 0"]);
+    pressNext();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(server.words()).toContain("page 0 of 2"));
+    const letGo = server.hold(page(0, C));
+    pressNext();
+    // Its words are here: nothing waits.
+    await showsTurns([1, 2, 3, 4]);
+    expect(server.words().filter((one) => one === "page 0 of 2")).toHaveLength(
+      1,
+    );
+    await letGo();
+  });
+
+  // The rows of a page that knows its whole list; `more` is said of its walk.
+  // eslint-disable-next-line react/prop-types -- a stand-in for the page
+  const Rows = ({ more = {} }) => {
+    const [at, setAt] = useState(0);
+    const ids = [A, B, C];
+    return drawer({
+      rowData: { session_id: ids[at], opened: 1 },
+      navigationContext: LIST,
+      walk: {
+        index: at,
+        total: 3,
+        prevId: ids[at - 1] ?? null,
+        nextId: ids[at + 1] ?? null,
+        onOpen: (id) => setAt(ids.indexOf(id)),
+        ...more,
       },
-    },
-  ],
-  sort_params: [{ column_id: "total_tokens", direction: "asc" }],
-  cursor_mode: false,
-};
+    });
+  };
+  afterEach(() => vi.restoreAllMocks());
+  const soon = () =>
+    act(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        }),
+    );
 
-describe("Session drawer navigation request", () => {
-  beforeEach(() => {
-    state.get.mockReset();
-    state.workspace = "workspace-1";
-    state.realQuery = false;
-    state.placeholder = false;
-    state.history = null;
-    state.fetchNext.mockReset();
-    state.hasNext = false;
-    state.isError = false;
-    state.loading = false;
-    state.fetchingNext = false;
-    state.noData = false;
-    state.refetch.mockReset();
-    state.params = {};
-    state.totalCost = undefined;
-    state.captureCoverage = undefined;
-  });
-  it.each([
-    [0.000029999999999999997, "$0.00003"],
-    [3e-8, "$0.00000003"],
-    [2.37e-5, "$0.0000237"],
-    [0, "$0.00"],
-    [null, "N/A"],
-    [undefined, "N/A"],
-  ])("formats session cost %s without float noise or false missing values", (cost, display) => {
-    state.totalCost = cost;
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />,
+  it("asks for what stands around the words when the next one's are here, and for nothing of one somebody only goes by", async () => {
+    const server = serve(three());
+    const pass = holdMoments();
+    let letGo = server.hold(page(0, B));
+    render(<Rows />);
+    await showsTurns([1, 2, 3]);
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 0", "page 0 of 1"]),
     );
-    expect(screen.getByText(`Total Cost: ${display}`, { exact: true })).toBeVisible();
+    await soon();
+    expect(server.answersOf()).toEqual([]);
+    expect(app.comments.counts).toBe(false);
+    await letGo();
+    await waitFor(() => expect(server.answersOf()).toEqual([0]));
+    expect(app.comments.counts).toBe(true);
+
+    letGo = server.hold(page(0, C));
+    pressNext();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(server.words()).toContain("page 0 of 2"));
+    await soon();
+    pressNext();
+    await showsSession(C);
+    await letGo();
+    await showsTurns([1, 2, 3, 4]);
+    // The last one has no next one to wait for.
+    await waitFor(() => expect(server.answersOf()).toEqual([0, 2]));
+    await pass();
+    await soon();
+    expect(server.answersOf()).toEqual([0, 2]);
+    // Nobody came near the evals, and the words said that there are none.
+    expect(server.evalsAsked()).toBe(0);
   });
-  it("keeps a parent-only session zero scoped to observed requests as children arrive", () => {
-    state.totalCost = 0;
-    state.captureCoverage = {
-      scope: "observed_requests", source_summary_present: true,
-      request_count: 0, coverage_unknown: true,
+
+  describe("where the server does not say how many evals there are", () => {
+    // How long one has to stay after a step before they are read.
+    const SETTLE_MS = 400;
+    const uncounted = (n) => ({ rows: traceRows(n), total_evals: undefined });
+    const begin = async () => {
+      const server = serve({
+        sessions: { [A]: uncounted(3), [B]: uncounted(2), [C]: uncounted(4) },
+      });
+      const pass = holdMoments(SETTLE_MS);
+      render(<Rows />);
+      await showsTurns([1, 2, 3]);
+      // The one that was opened waits for nothing.
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      await waitFor(() => expect(server.evalsAsked()).toBe(1));
+      return { server, pass };
     };
-    const props = { open: true, onClose: vi.fn(), rowData: { session_id: "session-1" } };
-    const view = render(<TracesDrawer {...props} />);
-    expect(screen.getByText("Observed Cost: $0.00", { exact: true })).toBeVisible();
-    expect(screen.queryByText("Total Cost: $0.00", { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole("note", { name: "Capture coverage" })).toHaveTextContent("We haven't received any model calls");
-    state.captureCoverage = { ...state.captureCoverage, request_count: 3 };
-    state.totalCost = null;
-    view.rerender(<TracesDrawer {...props} />);
-    expect(screen.getByText("Observed Cost: N/A", { exact: true })).toBeVisible();
-    const note = screen.getByRole("note", { name: "Capture coverage" });
-    expect(note).toHaveTextContent("Usage counts only the 3 model calls we received");
-    expect(note).toHaveTextContent("Some calls may not have been sent");
-    expect(note).toHaveTextContent("the agent's own run summary isn't added");
-  });
-  it.each(["project-1", null])(
-    "loads the same-workspace %s session using the provider contract",
-    async (projectId) => {
-      state.realQuery = true;
-      const client = new QueryClient({
-        defaultOptions: {
-          queries: {
-            retry: false,
-            gcTime: Infinity,
-          },
-        },
-      });
-      const navigationContext = { ...context, project_id: projectId };
-      state.get.mockResolvedValue({
-        data: {
-          result: {
-            response: [{ id: "same-workspace-row" }],
-            session_metadata: { next_session_id: "session-2" },
-          },
-        },
-      });
-      const view = render(
-        <QueryClientProvider client={client}>
-          <TracesDrawer
-            open
-            onClose={vi.fn()}
-            rowData={{ session_id: "session-1" }}
-            navigationContext={navigationContext}
-          />
-        </QueryClientProvider>,
-      );
-      try {
-        expect(state.options.enabled).toBe(true);
-        expect(state.options.queryKey).toContain("workspace-1");
-        await waitFor(() =>
-          expect(screen.getByTestId("session-history")).toHaveTextContent(
-            "same-workspace-row",
-          ),
-        );
-        expect(state.get).toHaveBeenCalledTimes(1);
-        expect(state.get).toHaveBeenCalledWith("/sessions/session-1/query/", {
-          params: {
-            page_number: 0,
-            page_size: 10,
-            navigation_context: JSON.stringify(navigationContext),
-          },
-        });
-        expect(state.header.hasNextTrace).toBe(true);
-      } finally {
-        view.unmount();
-        client.clear();
-      }
-    },
-  );
-  it("keeps the originating context across next/previous requests and cache keys", async () => {
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-        navigationContext={context}
-      />,
-    );
-    expect(state.options.queryKey).toContainEqual(context);
-    await state.options.queryFn({ pageParam: 0 });
-    expect(
-      JSON.parse(state.get.mock.calls[0][1].params.navigation_context),
-    ).toEqual(context);
-    await act(async () => state.header.handleNextTrace());
-    await state.options.queryFn({ pageParam: 1 });
-    expect(state.get.mock.calls[1][0]).toBe("/sessions/session-2/query/");
-    expect(
-      JSON.parse(state.get.mock.calls[1][1].params.navigation_context),
-    ).toEqual(context);
-    await act(async () => state.header.handlePrevTrace());
-    expect(state.options.queryKey).toContain("session-0");
-  });
-  it("preserves the request contract without list context", async () => {
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-        userIdForUserMode="old-user"
-      />,
-    );
-    await state.options.queryFn({ pageParam: 0 });
-    expect(state.get.mock.calls[0][1].params).toEqual({
-      page_number: 0,
-      page_size: 10,
-      user_id: "old-user",
+
+    it("reads no evals and answers of one that somebody goes by, though the next one's words are here", async () => {
+      const { server, pass } = await begin();
+      pressNext();
+      await showsTurns([1, 2]);
+      await waitFor(() => expect(server.words()).toContain("page 0 of 2"));
+      await soon();
+      expect(server.answersOf()).toEqual([0]);
+      expect(server.evalsAsked()).toBe(1);
+
+      pressNext();
+      await showsTurns([1, 2, 3, 4]);
+      await soon();
+      expect(server.answersOf()).toEqual([0]);
+      expect(server.evalsAsked()).toBe(1);
+      // Of the one that somebody stays at they are read, and of no other.
+      await pass();
+      await waitFor(() => expect(server.answersOf()).toEqual([0, 2]));
+      await waitFor(() => expect(server.evalsAsked()).toBe(2));
+    });
+
+    it("reads the evals at once while their tab is open", async () => {
+      const { server } = await begin();
+      fireEvent.click(screen.getByRole("tab", { name: /^Evals/ }));
+      pressNext();
+      await showsSession(B);
+      await waitFor(() => expect(server.evalsAsked()).toBe(2));
+      expect(server.answersOf()).toEqual([0]);
     });
   });
-  it("does not send a captured list into a different active workspace", () => {
-    state.workspace = "workspace-2";
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-        navigationContext={context}
-      />,
-    );
-    expect(state.options.enabled).toBe(false);
-    expect(state.header.hasNextTrace).toBe(false);
-    expect(state.header.hasPrevTrace).toBe(false);
-    expect(state.history.traces).toEqual([]);
-    expect(() => state.options.queryFn({ pageParam: 0 })).toThrow(
-      "Session list workspace changed",
-    );
-    expect(state.get).not.toHaveBeenCalled();
-    state.scroll();
-    expect(state.fetchNext).not.toHaveBeenCalled();
+
+  it.each([
+    ["the next one's words do not come", {}],
+    ["it is not known which one is next", { nextId: null, waiting: true }],
+    ["nobody knows its place in the list", { index: null, nextId: null }],
+  ])(
+    "asks for what stands around the words a moment after them where %s",
+    async (_name, more) => {
+      const server = serve(three());
+      const pass = holdMoments();
+      const letGo = server.hold(page(0, B));
+      render(<Rows more={more} />);
+      await showsTurns([1, 2, 3]);
+      await soon();
+      expect(server.answersOf()).toEqual([]);
+      expect(app.comments.counts).toBe(false);
+      await pass();
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      expect(app.comments.counts).toBe(true);
+      await letGo();
+    },
+  );
+
+  it("asks at once for the answers that were given while the label form is open", async () => {
+    useScreenChoices.setState({ annotating: true });
+    try {
+      const server = serve(three());
+      holdMoments();
+      const letGo = server.hold(page(0, B));
+      render(<Rows />);
+      await showsTurns([1, 2, 3]);
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      expect(app.comments.counts).toBe(false);
+      await letGo();
+    } finally {
+      useScreenChoices.setState({ annotating: false });
+    }
   });
-  it("fails closed when a grid row has no originating context", () => {
+});
+
+describe("Prev and Next", () => {
+  it.each([PROJECT, null])(
+    "go through the list of project %s it was opened from",
+    async (projectId) => {
+      const context = { ...LIST, project_id: projectId };
+      const server = serve(three());
+      render(
+        drawer({ rowData: { session_id: B }, navigationContext: context }),
+      );
+      await canPress("Next");
+      expect(button("Prev")).toBeEnabled();
+      pressNext();
+      await showsSession(C);
+      await showsTurns([1, 2, 3, 4]);
+      await waitFor(() => expect(button("Next")).toBeDisabled());
+      pressPrev();
+      await showsSession(B);
+      server.asked
+        .filter(beside)
+        .forEach(({ body }) =>
+          expect(JSON.parse(body.navigation_context)).toEqual(context),
+        );
+    },
+  );
+
+  it("take a step that was asked for before the neighbours are known", async () => {
+    const server = serve(three());
+    const letGo = server.hold(beside);
+    render(drawer({ navigationContext: LIST }));
+    await showsTurns([1, 2, 3]);
+    await waitFor(() => expect(button("Next")).toHaveAttribute("aria-busy"));
+    pressNext();
+    await showsSession(A);
+    await letGo();
+    await showsSession(B);
+  });
+
+  it("stay there where the neighbours could not be read, and ask again", async () => {
+    const server = serve(three());
+    const letIn = server.refuse(beside);
+    render(drawer({ navigationContext: LIST }));
+    await showsTurns([1, 2, 3]);
+    await waitFor(() =>
+      expect(button("Next")).not.toHaveAttribute("aria-busy"),
+    );
+    expect(button("Next")).toBeEnabled();
+    letIn();
+    pressNext();
+    await showsSession(B);
+  });
+
+  it("are not there without a list, and nobody asks for one", async () => {
+    const server = serve(three());
+    render(drawer({ userIdForUserMode: "old-user" }));
+    await showsTurns([1, 2, 3]);
+    await waitFor(() => expect(app.comments.counts).toBe(true));
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(server.words()).toEqual(["page 0 of 0"]);
+  });
+
+  it("go through the opener's own list where it has one", async () => {
+    const server = serve(three());
+    const onOpen = vi.fn();
     render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-        navigationContext={null}
-      />,
+      drawer({
+        rowData: { session_id: B },
+        walk: {
+          index: 1,
+          total: 3,
+          prevId: A,
+          nextId: C,
+          onOpen,
+          which: "matches",
+        },
+      }),
     );
-    expect(state.options.enabled).toBe(false);
-    expect(() => state.options.queryFn({ pageParam: 0 })).toThrow(
-      "Session list workspace changed",
+    await showsTurns([1, 2]);
+    expect(screen.getByLabelText("Session 2 of 3 matches")).toHaveTextContent(
+      "2 of 3 matches",
     );
-    expect(state.get).not.toHaveBeenCalled();
-    expect(state.history.traces).toEqual([]);
+    // The opener has the list: the next one is read, its neighbours are not.
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 1", "page 0 of 2"]),
+    );
+    pressNext();
+    expect(onOpen).toHaveBeenLastCalledWith(C);
+    pressPrev();
+    expect(onOpen).toHaveBeenLastCalledWith(A);
+  });
+
+  it("ask the server for no neighbour where the opener knows them", async () => {
+    const server = serve(three());
+    const onOpen = vi.fn();
+    render(
+      drawer({
+        navigationContext: LIST,
+        walk: {
+          index: 0,
+          total: 3,
+          isAtLeast: true,
+          prevId: null,
+          nextId: B,
+          onOpen,
+        },
+      }),
+    );
+    await showsTurns([1, 2, 3]);
+    expect(screen.getByLabelText("Session 1 of 3+")).toBeVisible();
+    expect(button("Prev")).toBeDisabled();
+    // The next one is read ahead from the first one on.
+    await waitFor(() =>
+      expect(server.words()).toEqual(["page 0 of 0", "page 0 of 1"]),
+    );
+    pressNext();
+    expect(onOpen).toHaveBeenLastCalledWith(B);
+    expect(server.asked.filter(beside)).toEqual([]);
+  });
+
+  it("have the opener's list read on beside the words of the row that is pressed, and after those of the next one", async () => {
+    const server = serve(three());
+    const lists = { [A]: vi.fn(), [B]: vi.fn() };
+    const walk = { index: 0, total: 2, prevId: null, nextId: B };
+    const shown = (id, opened) =>
+      drawer({
+        rowData: { session_id: id, opened },
+        navigationContext: LIST,
+        walk: { ...walk, nextId: C, readOn: lists[id], onOpen: vi.fn() },
+      });
+    let letGo = server.hold(page(0));
+    const view = render(shown(A, 1));
+    await waitFor(() => expect(server.words()).toEqual(["page 0 of 0"]));
+    expect(lists[A]).toHaveBeenCalledTimes(1);
+    await letGo();
+    await showsTurns([1, 2, 3]);
+
+    // Gone to with Next: the same press.
+    letGo = server.hold(page(0, B));
+    view.rerender(shown(B, 1));
+    await waitFor(() => expect(server.words()).toContain("page 0 of 1"));
+    expect(lists[B]).not.toHaveBeenCalled();
+    await letGo();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(lists[B]).toHaveBeenCalled());
+
+    // Another press in the list behind.
+    const before = lists[A].mock.calls.length;
+    view.rerender(shown(A, 2));
+    expect(lists[A].mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("take the step once the opener's list is read on", async () => {
+    serve(three());
+    const readOn = vi.fn();
+    const onOpen = vi.fn();
+    const last = {
+      index: 0,
+      total: 1,
+      prevId: null,
+      nextId: null,
+      waiting: true,
+      readOn,
+      onOpen,
+    };
+    const shown = (walk) => drawer({ navigationContext: LIST, walk });
+    const view = render(shown(last));
+    await showsTurns([1, 2, 3]);
+    // Beside the words and after them: the opener reads each page once.
+    await waitFor(() => expect(readOn).toHaveBeenCalledTimes(2));
+    expect(button("Next")).toHaveAttribute("aria-busy");
+
+    // A press waits for it, and says so where it can't be read.
+    pressNext();
+    expect(readOn).toHaveBeenCalledTimes(3);
+    view.rerender(shown({ ...last, waiting: false, failed: true }));
+    expect(
+      await screen.findAllByText("Couldn't load the next session. Try again."),
+    ).not.toHaveLength(0);
+    expect(button("Next")).toBeEnabled();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    pressNext();
+    expect(readOn).toHaveBeenCalledTimes(4);
+    view.rerender(shown({ ...last, waiting: false, nextId: B }));
+    await waitFor(() => expect(onOpen.mock.calls).toEqual([[B]]));
+  });
+
+  it("tell the page behind which session is shown", async () => {
+    serve(three());
+    const onShow = vi.fn();
+    render(drawer({ navigationContext: LIST, onShow }));
+    await canPress("Next");
+    expect(onShow.mock.calls).toEqual([[A]]);
+    pressNext();
+    await showsSession(B);
+    expect(onShow.mock.calls).toEqual([[A], [B]]);
+  });
+
+  it("go through a list that holds more than sessions, and say why this one is open", async () => {
+    const server = serve(three());
+    const onOpen = vi.fn();
+    const onClose = vi.fn();
+    render(
+      drawer({
+        onClose,
+        ariaLabel: "Helpful, 1 of 2",
+        notice: (
+          <div tabIndex={-1} data-testid="why">
+            Asha and Ben differ
+            <input aria-label="Why" />
+          </div>
+        ),
+        walk: {
+          index: 0,
+          total: 2,
+          prevId: null,
+          nextId: "a trace",
+          nextIsOther: true,
+          onOpen,
+        },
+      }),
+    );
+    await showsTurns([1, 2, 3]);
+    expect(
+      screen.getByRole("dialog", { name: "Helpful, 1 of 2" }),
+    ).toHaveTextContent("Asha and Ben differ");
+    // The first of the list: nothing before it.
+    expect(button("Prev")).toBeDisabled();
+    // A letter in its field is a letter, and Escape leads out of the field.
+    const field = screen.getByRole("textbox", { name: "Why" });
+    field.focus();
+    fireEvent.keyDown(field, { key: "j" });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.getByTestId("why")).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+    // From there the keys are the screen's.
+    fireEvent.keyDown(screen.getByTestId("why"), { key: "j" });
+    expect(onOpen.mock.calls).toEqual([["a trace"]]);
+    // A trace is not read ahead as a session.
+    expect(server.words()).toEqual(["page 0 of 0"]);
+  });
+
+  it("begin anew at the row that is pressed in the page behind, also at the same one", async () => {
+    serve(three());
+    const Page = () => {
+      const [row, setRow] = useState({ session_id: A, opened: 1 });
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              setRow((was) => ({ session_id: A, opened: was.opened + 1 }))
+            }
+          >
+            Row of the first
+          </button>
+          {drawer({ rowData: row, navigationContext: LIST })}
+        </>
+      );
+    };
+    render(<Page />);
+    await canPress("Next");
+    pressNext();
+    await showsSession(B);
+    // The page beside the screen is alive.
+    fireEvent.click(button("Row of the first"));
+    await showsSession(A);
+    await showsTurns([1, 2, 3]);
+  });
+});
+
+describe("A list belongs to the workspace it was read in", () => {
+  const isClosed = async (server) => {
+    expect(await screen.findByTestId("session-missing")).toHaveTextContent(
+      "Session not found",
+    );
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(turnsShown()).toEqual([]);
+    await nearEnd();
+    expect(server.asked).toEqual([]);
+  };
+
+  it("asks for nothing of it in another one", async () => {
+    app.workspace = OTHER_WORKSPACE;
+    const server = serve(three());
+    render(drawer({ navigationContext: LIST }));
+    await isClosed(server);
   });
 
   it.each([
-    ["missing authority", undefined, context],
-    [
-      "missing context workspace",
-      "workspace-1",
-      { ...context, workspace_id: undefined },
-    ],
-    [
-      "missing project choice",
-      "workspace-1",
-      { ...context, project_id: undefined },
-    ],
-    ["invalid filters", "workspace-1", { ...context, filters: null }],
-    ["invalid sort", "workspace-1", { ...context, sort_params: null }],
-  ])("hides cached rows with %s", (_name, workspace, navigationContext) => {
-    state.workspace = workspace;
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-        navigationContext={navigationContext}
-      />,
-    );
-    expect(state.options.enabled).toBe(false);
-    expect(state.header.hasNextTrace).toBe(false);
-    expect(state.header.hasPrevTrace).toBe(false);
-    expect(state.history.traces).toEqual([]);
-    expect(() => state.options.queryFn({ pageParam: 0 })).toThrow();
-    expect(state.get).not.toHaveBeenCalled();
-    state.scroll();
-    expect(state.fetchNext).not.toHaveBeenCalled();
-  });
-
-  it("preserves no-context cached/placeholder rendering without workspace authority", () => {
-    state.workspace = undefined;
-    state.placeholder = true;
-    render(
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />,
-    );
-    expect(state.options.enabled).toBe(true);
-    expect(state.history.traces).toEqual([{ id: "cached-row" }]);
-    expect(state.header.hasNextTrace).toBe(true);
-    state.scroll();
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+    ["no list where there should be one", WORKSPACE, null],
+    ["no workspace", undefined, LIST],
+    ["a list without a workspace", WORKSPACE, { workspace_id: undefined }],
+    ["a list without a project", WORKSPACE, { project_id: undefined }],
+    ["filters it can't read", WORKSPACE, { filters: null }],
+    ["an order it can't read", WORKSPACE, { sort_params: null }],
+  ])("shows nothing with %s", async (_name, workspace, change) => {
+    app.workspace = workspace;
+    const server = serve(three());
+    const context =
+      change === null || change === LIST ? change : { ...LIST, ...change };
+    render(drawer({ navigationContext: context }));
+    await isClosed(server);
   });
 
   it.each(["filters", "workspace"])(
-    "hides real keepPreviousData on a %s switch without refetch loops",
+    "never shows what stands in for the words while others are read: another %s",
     async (change) => {
-      state.realQuery = true;
-      const client = new QueryClient({
+      const server = serve({
+        sessions: {
+          [A]: traceRows(3, () => ({ input: "Old words" })),
+          [B]: [],
+        },
+      });
+      const queryClient = new QueryClient({
         defaultOptions: {
-          queries: {
-            placeholderData: keepPreviousData,
-            staleTime: Infinity,
-            retry: false,
-            gcTime: Infinity,
-          },
+          queries: { placeholderData: keepPreviousData, retry: false },
         },
       });
-      state.get.mockResolvedValueOnce({
-        data: {
-          result: {
-            response: [{ id: "old-context-row" }],
-            session_metadata: { next_session_id: "session-2" },
-          },
-        },
-      });
-      const ui = (navigationContext) => (
-        <QueryClientProvider client={client}>
-          <TracesDrawer
-            open
-            onClose={vi.fn()}
-            rowData={{ session_id: "session-1" }}
-            navigationContext={navigationContext}
-          />
-        </QueryClientProvider>
+      const view = render(drawer({ navigationContext: LIST }), { queryClient });
+      await showsTurns([1, 2, 3]);
+      await canPress("Next");
+      // The last that is asked for with nothing else on its way.
+      await waitFor(() => expect(server.answersOf()).toEqual([0]));
+      const asked = server.asked.length;
+      // The same list again is the same list.
+      view.rerender(
+        drawer({ navigationContext: JSON.parse(JSON.stringify(LIST)) }),
       );
-      const view = render(ui(context));
-      try {
-        await waitFor(() =>
-          expect(screen.getByTestId("session-history")).toHaveTextContent(
-            "old-context-row",
-          ),
-        );
-        const initialKey = state.options.queryKey;
-        view.rerender(ui(JSON.parse(JSON.stringify(context))));
-        expect(state.options.queryKey).toEqual(initialKey);
-        expect(state.get).toHaveBeenCalledTimes(1);
-        expect(client.getQueryCache().getAll()).toHaveLength(1);
-        // Pending new data: QueryObserver really supplies old data as placeholder.
-        let resolveNext;
-        state.get.mockImplementation(
-          () =>
-            new Promise((resolve) => {
-              resolveNext = resolve;
-            }),
-        );
-        if (change === "workspace") state.workspace = "workspace-2";
-        view.rerender(
-          ui(change === "filters" ? { ...context, filters: [] } : context),
-        );
-        await waitFor(() => expect(state.history.traces).toEqual([]));
-        expect(state.header.hasNextTrace).toBe(false);
-        expect(screen.getByTestId("session-history")).not.toHaveTextContent(
-          "old-context-row",
-        );
-        expect(state.options.enabled).toBe(change === "filters");
-        state.scroll();
-        expect(state.get).toHaveBeenCalledTimes(change === "filters" ? 2 : 1);
-        if (change === "filters") {
-          await act(async () =>
-            resolveNext({
-              data: {
-                result: {
-                  response: [{ id: "new-context-row" }],
-                  session_metadata: { next_session_id: "session-3" },
-                },
-              },
-            }),
-          );
-          await waitFor(() =>
-            expect(screen.getByTestId("session-history")).toHaveTextContent(
-              "new-context-row",
-            ),
-          );
-          expect(state.header.hasNextTrace).toBe(true);
-        }
-      } finally {
-        view.unmount();
-        client.clear();
+      expect(server.asked).toHaveLength(asked);
+
+      const letGo = server.hold(page(0));
+      if (change === "workspace") app.workspace = OTHER_WORKSPACE;
+      view.rerender(
+        drawer({
+          navigationContext:
+            change === "filters" ? { ...LIST, filters: [] } : LIST,
+        }),
+      );
+      await waitFor(() => expect(turnsShown()).toEqual([]));
+      expect(screen.queryByText("Old words")).toBeNull();
+      await letGo();
+      if (change === "filters") await showsTurns([1, 2, 3]);
+      else {
+        expect(screen.getByTestId("session-missing")).toBeVisible();
+        expect(server.asked).toHaveLength(asked);
       }
     },
   );
 });
 
-const rowsPage = (count, offset = 0) => ({
-  data: {
-    result: {
-      response: Array.from({ length: count }, (_, i) => ({
-        id: `row-${offset + i}`,
-      })),
-    },
-  },
+describe("Page by page", () => {
+  const long = (n) =>
+    serve({ sessions: { [A]: traceRows(n), [B]: traceRows(25) } });
+  const pagesOf = (server, id = 0) =>
+    server
+      .words()
+      .filter((one) => one.startsWith("page") && one.endsWith(`of ${id}`))
+      .map((one) => Number(one.split(" ")[1]));
+
+  it("brings in the next page as the end of the words comes near", async () => {
+    const server = long(24);
+    render(drawer());
+    await showsTurns(upTo(10));
+    expect(screen.getByText("Turns 11 to 24 are not loaded yet")).toBeVisible();
+    await nearEnd();
+    await showsTurns(upTo(20));
+    await nearEnd();
+    await showsTurns(upTo(24));
+    await nearEnd();
+    expect(pagesOf(server)).toEqual([0, 1, 2]);
+  });
+
+  it("asks for a page once, however often its end is near", async () => {
+    const server = long(24);
+    render(drawer());
+    await showsTurns(upTo(10));
+    const letGo = server.hold(page(1));
+    await nearEnd();
+    expect(
+      await screen.findByTestId("session-conversation-loading-more"),
+    ).toBeVisible();
+    await nearEnd();
+    await nearEnd();
+    expect(pagesOf(server)).toEqual([0, 1]);
+    await letGo();
+    await showsTurns(upTo(20));
+  });
+
+  it("says that nothing could be loaded, and tries again", async () => {
+    const server = long(12);
+    const again = server.refuse(page(0));
+    render(drawer({ navigationContext: LIST }));
+    const alert = await screen.findByTestId("session-conversation-error");
+    expect(alert).toHaveTextContent("Couldn't load this session");
+    // Only the way on to the next one is asked for.
+    await canPress("Next");
+    expect(server.asked).toHaveLength(2);
+    expect(server.words()).toEqual(["page 0 of 0", "beside 0"]);
+    expect(app.comments.counts).toBe(false);
+    again();
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await showsTurns(upTo(10));
+  });
+
+  it("keeps what is there when a later page fails, and asks for that one again", async () => {
+    const server = long(24);
+    const again = server.refuse(page(1));
+    render(drawer());
+    await showsTurns(upTo(10));
+    await nearEnd();
+    expect(await screen.findByText(/Couldn't load more traces/)).toBeVisible();
+    expect(turnsShown()).toEqual(upTo(10));
+    // It does not try by itself over and over.
+    await nearEnd();
+    expect(pagesOf(server)).toEqual([0, 1]);
+    again();
+    fireEvent.click(button("Retry"));
+    await showsTurns(upTo(20));
+    expect(pagesOf(server)).toEqual([0, 1, 1]);
+  });
+
+  it("says when a session has no traces", async () => {
+    serve({ sessions: { [A]: [] } });
+    render(drawer());
+    expect(
+      await screen.findByTestId("session-conversation-empty"),
+    ).toHaveTextContent("No traces in this session");
+  });
+
+  it("says when the session is not here, with the way to those that are", async () => {
+    serve({ sessions: { [B]: [] } });
+    render(drawer());
+    expect(await screen.findByTestId("session-missing")).toHaveTextContent(
+      "Session not found",
+    );
+    expect(screen.getByRole("link", { name: "Open Sessions" })).toHaveAttribute(
+      "href",
+      `/dashboard/observe/${PROJECT}/sessions`,
+    );
+  });
+
+  describe("all of them at once", () => {
+    const loadAll = async () => {
+      fireEvent.click(button("Search messages"));
+      fireEvent.change(screen.getByTestId("session-search-input"), {
+        target: { value: "question" },
+      });
+      fireEvent.click(await screen.findByTestId("session-load-all"));
+    };
+
+    it("goes on to the last page, and joins one that is on its way", async () => {
+      const server = long(34);
+      render(drawer());
+      await showsTurns(upTo(10));
+      const letGo = server.hold(page(1));
+      await nearEnd();
+      await loadAll();
+      expect(screen.getByTestId("session-load-all")).toBeDisabled();
+      await letGo();
+      await waitFor(() => expect(pagesOf(server)).toEqual([0, 1, 2, 3]));
+      // Everything is searched now: the line about the reach is gone.
+      await waitFor(() =>
+        expect(screen.queryByTestId("session-search-scope-notice")).toBeNull(),
+      );
+    });
+
+    it("stops at a page that fails", async () => {
+      const server = long(44);
+      server.refuse(page(2));
+      render(drawer());
+      await showsTurns(upTo(10));
+      await loadAll();
+      expect(
+        await screen.findByText(/Couldn't load more traces/),
+      ).toBeVisible();
+      expect(pagesOf(server)).toEqual([0, 1, 2]);
+      expect(
+        screen.getByTestId("session-search-scope-notice"),
+      ).toHaveTextContent("Searched 20 of 44 turns.");
+    });
+
+    it("stops at 200 traces, also when more is asked for", async () => {
+      const server = long(260);
+      render(drawer());
+      await showsTurns(upTo(10));
+      await loadAll();
+      await waitFor(() => expect(pagesOf(server)).toHaveLength(20));
+      expect(
+        await screen.findByText(
+          /Turns 201 to 260 are not loaded\. This screen holds 200 traces at a time\./,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("session-load-all")).toBeNull();
+      await nearEnd();
+      expect(pagesOf(server)).toHaveLength(20);
+    });
+
+    it.each(["another session", "a closed screen"])(
+      "stops for %s",
+      async (how) => {
+        const server = long(44);
+        const view = render(drawer({ navigationContext: LIST }));
+        await showsTurns(upTo(10));
+        await canPress("Next");
+        const letGo = server.hold(page(1, A));
+        await loadAll();
+        if (how === "another session") {
+          pressNext();
+          await showsSession(B);
+        } else {
+          view.rerender(drawer({ navigationContext: LIST, open: false }));
+          await waitFor(() =>
+            expect(screen.queryByTestId("session-screen")).toBeNull(),
+          );
+        }
+        await letGo();
+        // The page that was on its way came in; no other was asked for.
+        expect(pagesOf(server)).toEqual([0, 1]);
+        view.rerender(drawer({ navigationContext: LIST }));
+        if (how === "another session") {
+          // The other session can be loaded whole by itself.
+          fireEvent.click(await screen.findByTestId("session-load-all"));
+          await waitFor(() => expect(pagesOf(server, 1)).toEqual([0, 1, 2]));
+        }
+      },
+    );
+  });
+
+  it("opens at a turn further down without the pages before it, and says what is missing", async () => {
+    const server = long(64);
+    render(drawer({ at: { traceId: TRACE(43), turn: 43 } }));
+    await waitFor(() => expect(turnsShown()).toContain(43));
+    expect(pagesOf(server)).toEqual([0, 4]);
+    expect(screen.getByTestId("session-hole")).toHaveTextContent(
+      "Turns 11 to 40 are not loaded.",
+    );
+    fireEvent.click(
+      within(screen.getByTestId("session-hole")).getByRole("button", {
+        name: "Load",
+      }),
+    );
+    // Its own page is not read a second time.
+    await waitFor(() => expect(pagesOf(server)).toEqual([0, 4, 1, 2, 3, 5, 6]));
+    expect(screen.queryByTestId("session-hole")).toBeNull();
+  });
 });
 
-const renderSession = (props = {}) =>
-  render(
-    <TracesDrawer
-      open
-      onClose={vi.fn()}
-      rowData={{ session_id: "session-1" }}
-      {...props}
-    />,
+describe("Where it is open", () => {
+  it.each([
+    ["/a/:observeId", `/a/${PROJECT}`, undefined, PROJECT],
+    ["/a/:observeId/:projectId", `/a/other/${PROJECT}`, undefined, PROJECT],
+    ["/a/:metricId", "/a/m1", PROJECT, PROJECT],
+    ["/a/:metricId", "/a/m1", undefined, undefined],
+  ])(
+    "knows the project by what it was given, else by the address: %s",
+    async (path, address, given, expected) => {
+      window.history.pushState({}, "", address);
+      serve(three());
+      render(
+        <Routes>
+          <Route path={path} element={drawer({ projectId: given })} />
+        </Routes>,
+      );
+      await showsTurns([1, 2, 3]);
+      expect(app.comments).toMatchObject({
+        projectId: expected,
+        targetType: "session",
+        targetId: A,
+      });
+      expect(Boolean(screen.queryByRole("button", { name: "Annotate" }))).toBe(
+        Boolean(expected),
+      );
+      window.history.pushState({}, "", "/");
+    },
   );
 
-describe("Session conversation paging", () => {
-  beforeEach(() => {
-    state.get.mockReset();
-    state.workspace = "workspace-1";
-    state.realQuery = false;
-    state.placeholder = false;
-    state.history = null;
-    state.header = null;
-    state.fetchNext.mockReset();
-    state.hasNext = false;
-    state.isError = false;
-    state.loading = false;
-    state.fetchingNext = false;
-    state.noData = false;
-    state.refetch.mockReset();
-    state.params = {};
-    state.totalCost = undefined;
-    state.captureCoverage = undefined;
+  it("shows the comments of the session one went on to", async () => {
+    serve(three());
+    render(drawer({ navigationContext: LIST }));
+    await canPress("Next");
+    pressNext();
+    await showsSession(B);
+    expect(app.comments).toMatchObject({ projectId: PROJECT, targetId: B });
   });
 
-  it("forwards more pages and load errors only while the session is in scope", async () => {
-    state.hasNext = true;
-    state.isError = true;
-    const view = renderSession();
-    expect(state.history.hasNextPage).toBe(true);
-    expect(state.history.error).toBe(true);
-    state.history.onRetry();
-    // A later page failed with rows loaded: retry that page, not refetch.
-    expect(state.fetchNext).toHaveBeenCalledWith({ cancelRefetch: false });
-    expect(state.refetch).not.toHaveBeenCalled();
-    view.unmount();
-    state.fetchNext.mockClear();
+  it.each([true, false])(
+    "offers what changes something only to those who may: %s",
+    async (canEdit) => {
+      app.canEdit = canEdit;
+      serve(three());
+      render(drawer());
+      await showsTurns([1, 2, 3]);
+      ["Annotate", "Add to dataset"].forEach((name) =>
+        expect(Boolean(screen.queryByRole("button", { name }))).toBe(canEdit),
+      );
+    },
+  );
 
-    state.workspace = "workspace-2";
-    renderSession({ navigationContext: context });
-    expect(state.history.hasNextPage).toBe(false);
-    expect(state.history.error).toBe(false);
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    expect(state.fetchNext).not.toHaveBeenCalled();
-  });
-
-  it("refetches on retry when the first page failed and nothing is loaded", () => {
-    state.hasNext = true;
-    state.isError = true;
-    state.noData = true;
-    renderSession();
-    expect(state.history.error).toBe(true);
-    state.history.onRetry();
-    expect(state.refetch).toHaveBeenCalledTimes(1);
-    expect(state.fetchNext).not.toHaveBeenCalled();
-  });
-
-  it("refetches on retry when rows are loaded and no next page remains", () => {
-    state.hasNext = false;
-    state.isError = true;
-    renderSession();
-    expect(state.history.traces).toEqual([{ id: "cached-row" }]);
-    expect(state.history.hasNextPage).toBe(false);
-    expect(state.history.error).toBe(true);
-    state.history.onRetry();
-    expect(state.refetch).toHaveBeenCalledTimes(1);
-    expect(state.fetchNext).not.toHaveBeenCalled();
-  });
-
-  it("marks the conversation loaded only once the first page is in", () => {
-    const ui = () => (
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />
+  it("adds the traces of the whole session to a dataset", async () => {
+    serve({ sessions: { [A]: traceRows(24) } });
+    render(drawer());
+    await showsTurns(upTo(10));
+    fireEvent.click(button("Add to dataset"));
+    expect(await screen.findByTestId("add-dataset")).toHaveTextContent(
+      "Adds the 24 traces of this session.",
     );
-    state.loading = true;
-    state.noData = true;
-    const view = render(ui());
-    expect(state.history.loaded).toBe(false);
-
-    state.loading = false;
-    state.noData = false;
-    view.rerender(ui());
-    expect(state.history.loaded).toBe(true);
-    view.unmount();
-
-    // Pages hidden as out of scope are not a loaded first page.
-    state.workspace = "workspace-2";
-    renderSession({ navigationContext: context });
-    expect(state.history.loaded).toBe(false);
+    expect(app.dataset.selectedTraces).toEqual(upTo(24).map(TRACE));
   });
 
-  it("never offers or loads more pages from another context's placeholder rows", async () => {
-    state.hasNext = true;
-    // Control: the same in-scope context with settled data offers more pages.
-    const view = renderSession({ navigationContext: context });
-    expect(state.history.hasNextPage).toBe(true);
-    view.unmount();
-
-    state.placeholder = true;
-    renderSession({ navigationContext: context });
-    expect(state.history.traces).toEqual([]);
-    expect(state.history.hasNextPage).toBe(false);
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    expect(state.fetchNext).not.toHaveBeenCalled();
-    expect(state.history.loadingAll).toBe(false);
-  });
-
-  it("loads all remaining pages, joining any running fetch", async () => {
-    state.hasNext = true;
-    state.fetchNext
-      .mockResolvedValueOnce({
-        hasNextPage: true,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10)] },
-      })
-      .mockResolvedValueOnce({
-        hasNextPage: false,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10), rowsPage(4, 20)] },
-      });
-    renderSession();
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
-    expect(state.fetchNext).toHaveBeenNthCalledWith(1, { cancelRefetch: false });
-    expect(state.fetchNext).toHaveBeenNthCalledWith(2, { cancelRefetch: false });
-    expect(state.history.loadingAll).toBe(false);
-  });
-
-  it("stops loading all after a failed page", async () => {
-    state.hasNext = true;
-    state.fetchNext.mockResolvedValue({
-      hasNextPage: true,
-      isError: true,
-      data: { pages: [rowsPage(10)] },
-    });
-    renderSession();
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    expect(state.history.loadingAll).toBe(false);
-  });
-
-  it("stops loading all once 200 traces are loaded", async () => {
-    state.hasNext = true;
-    let pages = [rowsPage(10)];
-    state.fetchNext.mockImplementation(async () => {
-      pages = [...pages, rowsPage(10, pages.length * 10)];
-      return { hasNextPage: true, isError: false, data: { pages } };
-    });
-    renderSession();
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    // 10 loaded, then 10 per page: the 19th page reaches 200 rows.
-    expect(state.fetchNext).toHaveBeenCalledTimes(19);
-    expect(pages).toHaveLength(20);
-    expect(state.history.loadingAll).toBe(false);
-  });
-
-  it("stops loading all when the user moves to another session", async () => {
-    state.hasNext = true;
-    let resolveFetch;
-    state.fetchNext.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    renderSession();
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
-    });
-    expect(state.history.loadingAll).toBe(true);
-    await act(async () => state.header.handleNextTrace());
-    expect(state.history.activeSessionId).toBe("session-2");
-    expect(state.history.loadingAll).toBe(false);
-    await act(async () => {
-      resolveFetch({
-        hasNextPage: true,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10)] },
-      });
-      await loading;
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    expect(state.history.loadingAll).toBe(false);
-  });
-
-  it("stops loading all when the drawer closes", async () => {
-    state.hasNext = true;
-    let resolveFetch;
-    state.fetchNext.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
+  it("opens the trace of a turn over itself, and closes only that", async () => {
+    serve(three());
     const onClose = vi.fn();
-    renderSession({ onClose });
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
-    });
-    await act(async () => state.header.onClose());
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(state.history.loadingAll).toBe(false);
-    await act(async () => {
-      resolveFetch({
-        hasNextPage: true,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10)] },
-      });
-      await loading;
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+    render(drawer({ onClose }));
+    await showsTurns([1, 2, 3]);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open trace/ })[1]);
+    expect(await screen.findByTestId("trace-detail-drawer")).toHaveAttribute(
+      "data-trace-id",
+      TRACE(2),
+    );
+    expect(app.trace.projectId).toBe(PROJECT);
+    expect(app.trace.takesFocus).toBe(true);
+    fireEvent.click(button("Close trace"));
+    expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
+    expect(turnsShown()).toEqual([1, 2, 3]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  // The parent can close the drawer or swap the session through props alone,
-  // without handleClose or the arrows. Either must stop a running load-all,
-  // and the stopped run must not leave the indicator stuck.
-  const pendingThenDone = () => {
-    let resolveFetch;
-    state.fetchNext
-      .mockImplementationOnce(
+  describe("Back", () => {
+    const place = () => `${window.location.pathname}${window.location.search}`;
+    const back = () =>
+      act(
         () =>
           new Promise((resolve) => {
-            resolveFetch = resolve;
+            window.addEventListener("popstate", resolve, { once: true });
+            window.history.back();
           }),
-      )
-      .mockResolvedValue({
-        hasNextPage: false,
-        isError: false,
-        data: { pages: [rowsPage(10)] },
-      });
-    return (result) => resolveFetch(result);
-  };
-  const morePages = {
-    hasNextPage: true,
-    isError: false,
-    data: { pages: [rowsPage(10), rowsPage(10, 10)] },
-  };
+      );
+    const Page = (props) => {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open it
+          </button>
+          {drawer({ open, onClose: () => setOpen(false), ...props })}
+        </>
+      );
+    };
+    const isClosed = () =>
+      waitFor(() => expect(screen.queryByTestId("session-screen")).toBeNull());
+    const openIt = async () => {
+      fireEvent.click(button("Open it"));
+      await showsTurns([1, 2, 3]);
+    };
+    beforeEach(() => {
+      serve(three());
+      window.history.pushState({}, "", "/before");
+      window.history.pushState({}, "", "/list?filter=1");
+    });
+    afterEach(() => window.history.pushState({}, "", "/"));
 
-  it("stops loading all when the parent closes the drawer", async () => {
-    state.hasNext = true;
-    const resolveFetch = pendingThenDone();
-    const ui = (open) => (
-      <TracesDrawer
-        open={open}
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />
-    );
-    const view = render(ui(true));
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
+    it("closes the session and nothing else, and of an open trace only the trace", async () => {
+      render(<Page />);
+      await openIt();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^Open trace/ })[1],
+      );
+      await screen.findByTestId("trace-detail-drawer");
+      expect(place()).toBe("/list?filter=1");
+      await back();
+      expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
+      expect(turnsShown()).toEqual([1, 2, 3]);
+      await back();
+      await isClosed();
+      expect(place()).toBe("/list?filter=1");
     });
-    expect(state.history.loadingAll).toBe(true);
-    view.rerender(ui(false));
-    await act(async () => {
-      resolveFetch(morePages);
-      await loading;
-    });
-    // The page in flight finished; no further page was requested.
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
 
-    view.rerender(ui(true));
-    await waitFor(() =>
-      expect(screen.getByTestId("session-history")).toBeInTheDocument(),
-    );
-    expect(state.history.loadingAll).toBe(false);
-    await act(async () => {
-      await state.history.onLoadAll();
+    it("leaves the page once the session was closed in another way", async () => {
+      render(<Page />);
+      await openIt();
+      fireEvent.click(button("Close (Esc)"));
+      await isClosed();
+      await waitFor(() =>
+        expect(window.history.state?.usr?.openSession).toBeUndefined(),
+      );
+      await back();
+      expect(place()).toBe("/before");
     });
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
-    expect(state.history.loadingAll).toBe(false);
+
+    const stepAt = (name) => window.history.state?.usr?.[name];
+
+    it("closes only the trace also where the list was filtered beside the session, and closing that keeps the filter", async () => {
+      const Filter = () => {
+        const [filter, setFilter] = useUrlState("filter", 1);
+        return (
+          <button type="button" onClick={() => setFilter(2)}>
+            {`Filter ${filter}`}
+          </button>
+        );
+      };
+      render(
+        <>
+          <Filter />
+          <Page />
+        </>,
+      );
+      await openIt();
+      fireEvent.click(button("Filter 1"));
+      await waitFor(() => expect(place()).toBe("/list?filter=2"));
+      expect(stepAt("openSession")).toBeTruthy();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^Open trace/ })[1],
+      );
+      await screen.findByTestId("trace-detail-drawer");
+      await back();
+      expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
+      expect(turnsShown()).toEqual([1, 2, 3]);
+
+      fireEvent.click(button("Close (Esc)"));
+      await isClosed();
+      await waitFor(() => expect(stepAt("openSession")).toBeUndefined());
+      expect(place()).toBe("/list?filter=2");
+      expect(button("Filter 2")).toBeVisible();
+      await back();
+      expect(place()).toBe("/before");
+    });
+
+    it("leaves a page that was loaded again with a session and its trace open", async () => {
+      const List = () => {
+        useStepLeft("openSession");
+        return <Page />;
+      };
+      const session = { openSession: "openSession-1" };
+      [session, { ...session, openTrace: "openTrace-1" }].forEach((usr, k) =>
+        window.history.pushState(
+          { usr, key: `k${k}`, idx: k + 1 },
+          "",
+          "/list?filter=1",
+        ),
+      );
+      render(<List />);
+      await waitFor(() => expect(stepAt("openSession")).toBeUndefined());
+      expect(place()).toBe("/list?filter=1");
+      // And a session opened now has a step of its own.
+      await openIt();
+      expect(stepAt("openSession")).toBeTruthy();
+      await back();
+      await isClosed();
+      await back();
+      expect(place()).toBe("/before");
+    });
+
+    it("is the opener's own where its address names the session", async () => {
+      render(<Page addressed />);
+      await openIt();
+      await back();
+      expect(place()).toBe("/before");
+    });
   });
 
-  it("stops loading all when the parent swaps the session", async () => {
-    state.hasNext = true;
-    const resolveFetch = pendingThenDone();
-    const ui = (sessionId) => (
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: sessionId }}
-      />
-    );
-    const view = render(ui("session-1"));
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
-    });
-    expect(state.history.loadingAll).toBe(true);
-    view.rerender(ui("session-9"));
-    expect(state.history.activeSessionId).toBe("session-9");
-    expect(state.history.loadingAll).toBe(false);
-    await act(async () => {
-      resolveFetch(morePages);
-      await loading;
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    expect(state.history.loadingAll).toBe(false);
+  it("keeps Tab in itself where it covers the page, and only there", async () => {
+    serve(three());
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 720;
+      render(
+        <>
+          <button type="button">In the page behind</button>
+          {drawer()}
+        </>,
+      );
+      await showsTurns([1, 2, 3]);
+      const box = screen.getByTestId("session-screen");
+      expect(screen.getByRole("dialog", { name: "Session" })).toHaveAttribute(
+        "aria-modal",
+        "true",
+      );
+      const stops = () =>
+        [
+          ...box.querySelectorAll(
+            "a[href], button, input, summary, [tabindex]",
+          ),
+        ].filter((el) => el.tabIndex >= 0 && !el.disabled);
+      act(() => stops().at(-1).focus());
+      await userEvent.tab();
+      expect(stops()[0]).toHaveFocus();
+      await userEvent.tab({ shift: true });
+      expect(stops().at(-1)).toHaveFocus();
 
-    // The new session can load all on its own.
-    await act(async () => {
-      await state.history.onLoadAll();
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
+      act(() => {
+        window.innerWidth = 1440;
+        window.dispatchEvent(new Event("resize"));
+      });
+      const dialog = screen.getByRole("dialog", { name: "Session" });
+      expect(dialog).not.toHaveAttribute("aria-modal");
+      act(() => stops().at(-1).focus());
+      await userEvent.tab();
+      expect(box).not.toContainElement(document.activeElement);
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
-  it("does not page on scroll while loading all", async () => {
-    state.hasNext = true;
-    let resolveFetch;
-    state.fetchNext.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
-    renderSession();
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
-    });
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    state.scroll();
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      resolveFetch({
-        hasNextPage: false,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10)] },
+  it("covers a page of which too little would be left, from that page's edge", async () => {
+    serve(three());
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 1440;
+      const page = { left: 220, words: 540 };
+      const { rerender } = render(drawer());
+      await showsTurns([1, 2, 3]);
+      const dialog = screen.getByRole("dialog", { name: "Session" });
+      expect(dialog).toHaveStyle({ width: "1037px" });
+      rerender(drawer({ page }));
+      expect(dialog).toHaveStyle({ width: "1220px" });
+      // With room for both, it stands beside what the page says.
+      act(() => {
+        window.innerWidth = 2560;
+        window.dispatchEvent(new Event("resize"));
       });
-      await loading;
-    });
-    expect(state.history.loadingAll).toBe(false);
-    state.scroll();
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
+      expect(dialog).toHaveStyle({ width: "1400px" });
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
-  // Real scroll events on real nodes: the listener must follow the node and
-  // call the latest callback across load-all, a session change and a tab.
-  it("pages on scroll from the bound node across load-all, session and tab changes", async () => {
-    state.hasNext = true;
-    const resolveFetch = pendingThenDone();
-    renderSession();
-    let loading;
-    await act(async () => {
-      loading = state.history.onLoadAll();
-    });
-    expect(state.history.loadingAll).toBe(true);
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    // While loading all, scrolling does not page.
-    fireEvent.scroll(screen.getByTestId("session-history"));
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      resolveFetch({
-        hasNextPage: false,
-        isError: false,
-        data: { pages: [rowsPage(10), rowsPage(10, 10)] },
-      });
-      await loading;
-    });
-    expect(state.history.loadingAll).toBe(false);
-    // The listener sees the settled callback without any rebind.
-    fireEvent.scroll(screen.getByTestId("session-history"));
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
-
-    // Session change: SessionConversation remounts with a new stream node.
-    const before = screen.getByTestId("session-history");
-    await act(async () => state.header.handleNextTrace());
-    expect(state.history.activeSessionId).toBe("session-2");
-    const after = screen.getByTestId("session-history");
-    expect(after).not.toBe(before);
-    fireEvent.scroll(after);
-    expect(state.fetchNext).toHaveBeenCalledTimes(3);
-    // The old node is no longer bound.
-    fireEvent.scroll(before);
-    expect(state.fetchNext).toHaveBeenCalledTimes(3);
-
-    // Tab change: the ref moves to the Evals scroll box.
+  it("asks for nothing while it is closed, and begins anew after it was", async () => {
+    const server = serve(three());
+    const view = render(drawer({ open: false }));
+    expect(screen.queryByTestId("session-screen")).toBeNull();
+    expect(server.asked).toEqual([]);
+    view.rerender(drawer({ open: true }));
+    await showsTurns([1, 2, 3]);
     fireEvent.click(screen.getByRole("tab", { name: "Evals" }));
-    expect(screen.queryByTestId("session-history")).not.toBeInTheDocument();
-    const evalsBox = state.history.scrollRef.current;
-    expect(evalsBox).toBeInstanceOf(HTMLElement);
-    fireEvent.scroll(evalsBox);
-    expect(state.fetchNext).toHaveBeenCalledTimes(4);
-  });
+    expect(screen.getByTestId("session-evals")).toBeVisible();
 
-  it("re-binds scroll paging when the same session row is closed and reopened", async () => {
-    state.hasNext = true;
-    const ui = (open) => (
-      <TracesDrawer
-        open={open}
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />
-    );
-    const view = render(ui(true));
-    const first = screen.getByTestId("session-history");
-    fireEvent.scroll(first);
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-
-    view.rerender(ui(false));
-    // Wait out the exit transition so the closed drawer drops its content.
+    fireEvent.click(button("Close (Esc)"));
+    view.rerender(drawer({ open: false }));
     await waitFor(() =>
-      expect(screen.queryByTestId("session-history")).not.toBeInTheDocument(),
+      expect(screen.queryByTestId("session-screen")).toBeNull(),
     );
-    fireEvent.scroll(first);
-    expect(state.fetchNext).toHaveBeenCalledTimes(1);
-
-    // Same row, nothing else changed: only the node is new.
-    view.rerender(ui(true));
-    const reopened = await screen.findByTestId("session-history");
-    expect(reopened).not.toBe(first);
-    expect(state.history.activeSessionId).toBe("session-1");
-    fireEvent.scroll(reopened);
-    expect(state.fetchNext).toHaveBeenCalledTimes(2);
-  });
-
-  it("forwards the initial and next-page loading flags", () => {
-    const ui = () => (
-      <TracesDrawer
-        open
-        onClose={vi.fn()}
-        rowData={{ session_id: "session-1" }}
-      />
-    );
-    state.loading = true;
-    state.noData = true;
-    const view = render(ui());
-    expect(state.history.loading).toBe(true);
-    expect(state.history.isFetchingNextPage).toBe(false);
-
-    // Data present: not an initial load, but a next page is in flight.
-    state.noData = false;
-    state.loading = false;
-    state.fetchingNext = true;
-    view.rerender(ui());
-    expect(state.history.loading).toBe(false);
-    expect(state.history.isFetchingNextPage).toBe(true);
-  });
-
-  it.each([
-    [{ observeId: "p-1" }, "p-1"],
-    [{ projectId: "p-2", observeId: "p-1" }, "p-2"],
-    [{}, undefined],
-  ])("passes the route project %o to the conversation", (params, expected) => {
-    state.params = params;
-    renderSession();
-    expect(state.history.projectId).toBe(expected);
+    view.rerender(drawer({ open: true }));
+    expect(
+      await screen.findByRole("tab", { name: "Conversation" }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 });

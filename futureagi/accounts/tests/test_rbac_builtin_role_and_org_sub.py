@@ -63,7 +63,13 @@ def test_security_pack_upgrade_cta_targets_business():
 def test_get_retention_days_normalizes_simulation_recordings_alias():
     from ee.usage.services.entitlements import Entitlements
 
-    with patch.object(Entitlements, "get_limit", return_value=90) as mock_limit:
+    with (
+        patch.object(Entitlements, "get_limit", return_value=90) as mock_limit,
+        patch(
+            "ee.usage.services.retention_policy.contract_retention_days",
+            return_value=0,
+        ),
+    ):
         days = Entitlements.get_retention_days("org-1", "simulation_recordings")
         assert days == 90
         mock_limit.assert_called_once_with("org-1", "retention_sim_recordings_days")
@@ -190,6 +196,7 @@ def test_create_additional_org_sets_skip_signup_credit_and_enforces_cap_and_rate
             "_provision_default_subscription",
             side_effect=_fake_provision,
         ),
+        patch.object(organization_views, "_seed_selfhost_mcp_default"),
     ):
         mock_filter.return_value.count.return_value = 1
         resp = view.post.__wrapped__(view, _make_req("Second Org"))

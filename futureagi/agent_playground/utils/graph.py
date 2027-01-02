@@ -6,6 +6,7 @@ from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.port import Port
+from agent_playground.templates.conditional import is_conditional_node
 from agent_playground.utils.reference_locks import port_reference_unusable
 from tfc.utils.base_viewset import reads_every_workspace_of
 
@@ -15,8 +16,9 @@ def _exposed_ports(version_ids: list) -> list[Port]:
     Get the exposed (unconnected) ports of the given graph versions.
 
     Exposed ports are input ports with no incoming edge and output ports with
-    no outgoing edge, ordered by node name and key. Each port comes with the
-    node, graphs and linked port that ``port_reference_unusable`` reads.
+    no outgoing edge, ordered by node name and key. Unconnected If/Else branch
+    ports are routing ports, not exits, and are left out. Each port comes with
+    the node, graphs and linked port that ``port_reference_unusable`` reads.
 
     Executes exactly 2 queries:
     1. All ports for the given versions
@@ -31,6 +33,7 @@ def _exposed_ports(version_ids: list) -> list[Port]:
             "node__graph_version__graph",
             "node__ref_graph_version__graph",
             "ref_port__node",
+            "node__node_template",
         )
         .order_by("node__name", "key")
     )
@@ -55,6 +58,7 @@ def _exposed_ports(version_ids: list) -> list[Port]:
         is_unconnected_output = (
             port.direction == PortDirection.OUTPUT
             and port.id not in connected_output_port_ids
+            and not is_conditional_node(port.node)
         )
         if is_unconnected_input or is_unconnected_output:
             exposed.append(port)
@@ -139,6 +143,20 @@ def get_usable_input_names(version_ids: list) -> set[str]:
     """
     _, shown = _exposed_input_names(version_ids)
     return shown
+
+
+def get_required_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that need a value: at
+    least one port of that name is required and has no default.
+    """
+    return {
+        port.display_name
+        for port in _exposed_ports(version_ids)
+        if port.direction == PortDirection.INPUT
+        and port.required
+        and port.default_value is None
+    }
 
 
 def get_global_variable_names_for_versions(version_ids: list) -> dict:

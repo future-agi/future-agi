@@ -1,0 +1,88 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/people-v1.discovery.json.gz
+tools:
+  - name: list_connections
+    title: List contacts
+    description: List the signed-in user's contacts, one page at a time. personFields names what to return,
+      for example names,emailAddresses,phoneNumbers. Pass nextPageToken back as pageToken for the next
+      page.
+    operation:
+      id: people.people.connections.list
+    params:
+      fixed:
+        resourceName: people/me
+      exclude:
+        - requestMask.includeField
+        - requestSyncToken
+        - syncToken
+        - sources
+      required:
+        - personFields
+      describe:
+        personFields: Comma-separated fields to return, for example names,emailAddresses,phoneNumbers.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/contacts
+  - name: search_contacts
+    title: Search contacts
+    description: Search the user's contacts by the start of a name, nickname, email address, phone number
+      or organization. readMask names what to return, for example names,emailAddresses.
+    operation:
+      id: people.people.searchContacts
+    params:
+      exclude:
+        - sources
+      required:
+        - query
+        - readMask
+      describe:
+        readMask: Comma-separated fields to return, for example names,emailAddresses,phoneNumbers.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/contacts
+  - name: create_contact
+    title: Create a contact
+    description: 'Add a contact. The input body is the person, for example {"names": [{"givenName": "Ada",
+      "familyName": "Lovelace"}], "emailAddresses": [{"value": "ada@example.com"}]}.'
+    operation:
+      id: people.people.createContact
+    params:
+      exclude:
+        - personFields
+        - sources
+    body:
+      fields:
+        - names.givenName
+        - names.familyName
+        - emailAddresses.value
+        - emailAddresses.type
+        - phoneNumbers.value
+        - phoneNumbers.type
+      required:
+        - names
+      description: The contact to add.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/contacts
+  - name: delete_contact
+    title: Delete a contact
+    description: Permanently delete a contact by its resource name, for example people/c12345 from list_connections.
+    operation:
+      id: people.people.deleteContact
+    params:
+      describe:
+        resourceName: The contact to delete, as people/c12345.
+    annotations:
+      destructiveHint: true
+      openWorldHint: false
+    posture: deny
+    scopes:
+      - https://www.googleapis.com/auth/contacts

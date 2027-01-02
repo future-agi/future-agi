@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dropbox-sign"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dropbox Sign"
 description: "Developer-friendly electronic signature API for embedded signing, templates, and audit trails."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.hellosign.com/api/reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.hellosign.com/api/reference/"

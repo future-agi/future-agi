@@ -5,8 +5,10 @@
 // POST /accounts/omega/session-exchange/ (the existing exchange), whose new
 // key is what embed.reauthed carries.
 //
-// - No `reason` is sent to the server and there is no SSO path (the server
-//   does not take them yet).
+// - No `reason` is sent to the server.
+// - There is no SSO step-up here. It passes only when the provider proves a
+//   sign-in made after it began, which a browser already signed in at Google
+//   does not give.
 // - Every path ends in {state: "done", token} or {state: "failed"}; a
 //   cancellation is the dialog's, not this module's. No error text, status or
 //   token is logged or returned beyond that.
@@ -18,12 +20,36 @@ import {
 } from "@simplewebauthn/browser";
 
 import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 
 import { createAssertionMinter } from "../console/session-assertion";
 
-export const STEPUP_PASSWORD_PATH = "/accounts/step-up/password/";
-export const STEPUP_PASSKEY_OPTIONS_PATH = "/accounts/step-up/passkey/options/";
-export const STEPUP_PASSKEY_PATH = "/accounts/step-up/passkey/";
+export const STEPUP_PASSWORD_PATH = apiPath("/accounts/step-up/password/");
+export const STEPUP_PASSKEY_OPTIONS_PATH = apiPath(
+  "/accounts/step-up/passkey/options/",
+);
+export const STEPUP_PASSKEY_PATH = apiPath("/accounts/step-up/passkey/");
+export const STEPUP_STATUS_PATH = apiPath("/accounts/step-up/status/");
+const STATUS_TIMEOUT_MS = 10_000;
+// Every step-up endpoint refuses a session that an organization's single
+// sign-on started (RequiresIndependentAuth), whatever the account holds.
+const SINGLE_SIGN_ON_CODE = "saml_scoped_session";
+
+// The methods this person's account can step up with, {password, passkey, sso},
+// and `provider`: the social provider this session was signed in with, or null.
+// `singleSignOn`: no method works in this session. Rejects when unreadable.
+export async function readStepUpMethods() {
+  let data;
+  try {
+    ({ data } = await axios.get(STEPUP_STATUS_PATH, {
+      timeout: STATUS_TIMEOUT_MS,
+    }));
+  } catch (error) {
+    if (error?.code !== SINGLE_SIGN_ON_CODE) throw error;
+    return { password: false, passkey: false, singleSignOn: true };
+  }
+  return { ...data.methods, provider: data.sign_in_provider ?? null };
+}
 
 const FAILED = Object.freeze({ state: "failed" });
 

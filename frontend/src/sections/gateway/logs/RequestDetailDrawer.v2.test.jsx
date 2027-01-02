@@ -240,7 +240,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     openDrawer();
     expect(screen.queryByRole("list", { name: "Attempts" })).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Attempt details (2)" }),
+      screen.getByRole("button", { name: "Show attempt details" }),
     );
     const list = screen.getByRole("list", { name: "Attempts" });
     const rows = within(list).getAllByRole("listitem");
@@ -264,7 +264,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     );
     expect(within(timeline).queryByText(/openrouter/)).toBeNull();
     await user.click(
-      screen.getByRole("button", { name: "Attempt details (2)" }),
+      screen.getByRole("button", { name: "Show attempt details" }),
     );
     const attempts = screen.getByRole("list", { name: "Attempts" });
     expect(within(attempts).getAllByText(/openrouter/).length).toBe(2);
@@ -277,7 +277,7 @@ describe("RequestDetailDrawer, request explorer v2", () => {
       billing: { ...OLD_LOG.billing, mode: "byok" },
     };
     openDrawer();
-    expect(screen.getByText("· openrouter")).toBeInTheDocument();
+    expect(screen.getByText("· OpenRouter")).toBeInTheDocument();
   });
 
   it("shows readable agent context without printing the agent reference", async () => {
@@ -360,10 +360,13 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     expect(constraints).toHaveTextContent("Route hint cost");
     expect(constraints).toHaveTextContent("Data policy zdr");
     expect(constraints).toHaveTextContent("Provider openrouter");
-    // Routing policies have no page on this console (Policies is hidden),
-    // so a request names no policy version or variant.
+    // Routing policies have no page on this console (Policies is hidden), so
+    // a request names no policy version; its variant reads as the filter's.
     expect(within(auto).queryByText("Policy")).toBeNull();
-    expect(screen.queryByText(/v12|candidate/)).toBeNull();
+    expect(screen.queryByText(/v12/)).toBeNull();
+    expect(
+      within(auto).getByText("Policy variant").parentElement,
+    ).toHaveTextContent("Candidate");
     expect(
       within(auto).getByText("Catalog snapshot").parentElement,
     ).not.toHaveTextContent("snap-42");
@@ -398,7 +401,10 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     expect(screen.queryByRole("heading", { name: "Auto routing" })).toBeNull();
     const routing = section("Routing");
     expect(within(routing).queryByText("Policy")).toBeNull();
-    expect(screen.queryByText(/\(stable\)|\(candidate\)/)).toBeNull();
+    expect(screen.queryByText(/\(stable\)|\(candidate\)|v12/)).toBeNull();
+    expect(
+      within(routing).getByText("Policy variant").parentElement,
+    ).toHaveTextContent("Candidate");
     expect(
       within(routing).getByText("Catalog snapshot").parentElement,
     ).not.toHaveTextContent("snap-42");
@@ -420,9 +426,9 @@ describe("RequestDetailDrawer, request explorer v2", () => {
       },
     };
     openDrawer();
-    const summary = screen
-      .getAllByRole("listitem")
-      .find((li) => li.firstChild?.textContent === "Cost");
+    const summary = within(screen.getByRole("group", { name: "Summary" }))
+      .getByText("Cost")
+      .closest("dl > div");
     expect(summary).toHaveTextContent(/^Cost—No price found$/);
     const billing = section("Billing");
     // The Price source row right under it names why.

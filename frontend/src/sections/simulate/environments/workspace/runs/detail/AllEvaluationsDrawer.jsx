@@ -1,5 +1,4 @@
 import PropTypes from "prop-types";
-import { useQueryClient } from "@tanstack/react-query";
 import { Box, Button, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
@@ -8,12 +7,6 @@ import {
   useEnvironmentRunTest,
   useRemoveAppliedEvaluation,
 } from "src/api/simulate-environments/environments";
-import {
-  runAnalyticsKey,
-  callDetailKeyPrefix,
-  compareRunsKeyPrefix,
-  runResultsKey,
-} from "src/api/simulate-environments/runEvals";
 import SideDrawer from "../../../components/SideDrawer";
 import EmptyState from "../../../components/EmptyState";
 import ViewerLock from "../../../components/ViewerLock";
@@ -51,7 +44,6 @@ export default function AllEvaluationsDrawer({
   onClose,
   env,
   runTestId,
-  executionId,
   canRun = false,
   grading = false,
   rerunPending = false,
@@ -61,7 +53,6 @@ export default function AllEvaluationsDrawer({
   onAddEvaluations,
   listKey = 0,
 }) {
-  const queryClient = useQueryClient();
   const access = useSimulationAccess();
 
   const {
@@ -81,18 +72,6 @@ export default function AllEvaluationsDrawer({
     removeEval.mutate(
       { id: env?.id, evalConfigId: config.id },
       {
-        onSuccess: () => {
-          queryClient.invalidateQueries({
-            queryKey: runResultsKey(executionId),
-          });
-          queryClient.invalidateQueries({
-            queryKey: runAnalyticsKey(executionId),
-          });
-          queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
-          // Call rows are built from the live catalog, and a drawer keeps
-          // its detail for minutes: reopened, it must not list the removed eval.
-          queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
-        },
         onError: (e) =>
           enqueueSnackbar(refusalText(e, REMOVE_FALLBACK), {
             variant: "error",
@@ -191,7 +170,7 @@ export default function AllEvaluationsDrawer({
                     variant="outlined"
                     size="small"
                     disabled={!access.canEdit}
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAddEvaluations?.()}
                   >
                     Add evaluations
@@ -233,7 +212,6 @@ AllEvaluationsDrawer.propTypes = {
   onClose: PropTypes.func,
   env: PropTypes.shape({ id: PropTypes.string }),
   runTestId: PropTypes.string,
-  executionId: PropTypes.string,
   canRun: PropTypes.bool,
   grading: PropTypes.bool,
   // The run page's re-run is on its way, from here or from a column menu.

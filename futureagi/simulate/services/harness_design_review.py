@@ -16,11 +16,13 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
+    MAX_RULE_CHARS,
     apply_edits_to_contract,
     build_proposal,
     detect_untestable_rules,
     merge_untestable_rules,
     normalize_untestable_rule,
+    require_use_case_kept,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -37,7 +39,7 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, DISCARDED)
 AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
-OPS = ("remove", "edit")
+OPS = ("remove", "edit", "add")
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -352,9 +354,14 @@ def _pins_a_profile(runtime: HarnessAgentVersionRuntime) -> bool:
 def refreshed_agent(
     runtime: HarnessAgentVersionRuntime | None,
 ) -> HarnessAgentVersionRuntime | None:
+    from simulate.services.harness_agent_versions import recorded_at_build
+
+    # A row recorded by a build only is never synced: a build never syncs the agent,
+    # and a version made from that row would take the agent as connected.
     if (
         runtime is None
         or getattr(runtime, "source_kind", None) != SourceKind.PROVIDER
+        or recorded_at_build(runtime)
         or not _pins_a_profile(runtime)
     ):
         return runtime
@@ -390,7 +397,11 @@ def refreshed_agent(
 
 
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
-    from simulate.services.harness_agent_versions import ADMITTED_VERSION_KEY
+    from simulate.services.harness_agent_versions import (
+        ADMITTED_VERSION_KEY,
+        Status,
+        mirror_default_status,
+    )
 
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
@@ -401,6 +412,8 @@ def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) ->
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])
+    if runtime.preflight_status in (Status.PASSED, Status.LEGACY):
+        mirror_default_status(runtime.agent_version)
 
 
 def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:
@@ -523,6 +536,21 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
+def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+    """True while ``job_id`` or any sibling build in its organization is still
+    waiting on an agent reading for ``version_id``."""
+    if reading_version_id(job_id) == str(version_id):
+        return True
+    org_id = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if org_id is None:
+        return False
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
+
+
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
     return (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -633,6 +661,100 @@ def reading_environments(versions: list[Any]) -> dict[str, dict[str, str | None]
     return found
 
 
+def _mark_auto_created_version_failed(
+    job: HostedHarnessJob,
+    review: dict[str, Any],
+    *,
+    code: str,
+    message: str,
+    retryable: bool,
+    now: datetime,
+) -> None:
+    """When reading fails on an environment's auto-created AgentVersion, mark
+    its runtime preflight_status FAILED and record the failure in
+    preflight_report['reading'] so check_failure surfaces it."""
+    if code in ("version_not_readable", AGENT_VERSION_UNAVAILABLE):
+        return
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import _side_row
+    from simulate.utils.websocket_notifications import schedule_agent_runtime_update
+
+    version_id = review.get("agent_version_id") or job.agent_version_id
+    if not version_id:
+        return
+    runtime = _side_row(version_id, job=job, lock=True)
+    if runtime is None:
+        return
+    payload = runtime.agent_payload or {}
+    if payload.get("definition_owner") != "environment":
+        return
+    if payload.get("created_for_environment") != str(job.id):
+        return
+    status_enum = HarnessAgentVersionRuntime.PreflightStatus
+    if runtime.preflight_status not in (status_enum.PASSED, status_enum.PENDING):
+        return
+    report = {
+        **(runtime.preflight_report or {}),
+        "error": code,
+        "reading": {
+            **((runtime.preflight_report or {}).get("reading") or {}),
+            "status": "failed",
+            "code": code,
+            "message": message[:2000],
+            "retryable": retryable,
+        },
+    }
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id
+    ).update(
+        preflight_status=status_enum.FAILED,
+        preflight_report=report,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if updated:
+        schedule_agent_runtime_update(runtime, state=status_enum.FAILED)
+
+
+def _clear_auto_created_version_reading_failure(
+    job: HostedHarnessJob, review: dict[str, Any]
+) -> None:
+    """Restore an auto-created AgentVersion's preflight_status to PASSED when
+    the environment build reopens reading on retry."""
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import _side_row
+    from simulate.utils.websocket_notifications import schedule_agent_runtime_update
+
+    version_id = review.get("agent_version_id") or job.agent_version_id
+    if not version_id:
+        return
+    runtime = _side_row(version_id, job=job, lock=True)
+    if runtime is None:
+        return
+    payload = runtime.agent_payload or {}
+    if payload.get("definition_owner") != "environment":
+        return
+    if payload.get("created_for_environment") != str(job.id):
+        return
+    status_enum = HarnessAgentVersionRuntime.PreflightStatus
+    if runtime.preflight_status != status_enum.FAILED:
+        return
+    report = dict(runtime.preflight_report or {})
+    report.pop("error", None)
+    report.pop("reading", None)
+    now = timezone.now()
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id
+    ).update(
+        preflight_status=status_enum.PASSED,
+        preflight_report=report or None,
+        preflighted_at=now,
+        updated_at=now,
+    )
+    if updated:
+        schedule_agent_runtime_update(runtime, state=status_enum.PASSED)
+
+
 def _close_reading(
     job: HostedHarnessJob,
     review: dict[str, Any],
@@ -667,6 +789,19 @@ def _close_reading(
             "updated_at",
         ]
     )
+    _mark_auto_created_version_failed(
+        job,
+        review,
+        code=code,
+        message=message,
+        retryable=retryable,
+        now=now,
+    )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 
@@ -793,6 +928,7 @@ def reopen_reading(job: HostedHarnessJob) -> None:
             "updated_at",
         ]
     )
+    _clear_auto_created_version_reading_failure(job, review)
 
 
 def _pin_read_commit(job: HostedHarnessJob, commit_sha: str) -> None:
@@ -870,6 +1006,20 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         for item in view.get(key) or []
     }
     for edit in edits:
+        if edit["op"] == "add" and edit["kind"] == "rule":
+            rule_id = str(edit.get("id") or "")
+            if rule_id and ("rule", rule_id) not in by_id:
+                added_rule = {
+                    "id": rule_id,
+                    "text": edit["text"],
+                    "source": "your_change",
+                    "removed": False,
+                    "edited": True,
+                    "original_text": None,
+                }
+                view.setdefault("rules", []).append(added_rule)
+                by_id[("rule", rule_id)] = added_rule
+            continue
         item = by_id.get((edit["kind"], edit.get("id")))
         if item is None:
             continue
@@ -1114,6 +1264,27 @@ def _require_open(review: dict[str, Any]) -> None:
 
 def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
     op, kind = edit["op"], edit["kind"]
+    if op == "add":
+        if kind != "rule":
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "Only rules can be added; other changes go through the builder",
+                status_code=422,
+            )
+        rule_text = str(edit.get("text") or "").strip()
+        if not rule_text:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "The rule needs some text",
+                status_code=422,
+            )
+        if len(rule_text) > MAX_RULE_CHARS:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                f"A rule can be at most {MAX_RULE_CHARS} characters",
+                status_code=422,
+            )
+        return
     if op == "edit" and kind != "rule":
         raise HostedHarnessError(
             "design_edit_invalid",
@@ -1142,12 +1313,7 @@ def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
         )
     if op == "remove" and kind == "use_case":
         kept = [case for case in view.get("use_cases") or [] if not case["removed"]]
-        if len(kept) <= 1:
-            raise HostedHarnessError(
-                "design_keep_one_use_case",
-                "Keep at least one use case, or there is nothing to test",
-                status_code=422,
-            )
+        require_use_case_kept(len(kept) - 1)
 
 
 def _same_rewording(one: dict[str, Any], other: dict[str, Any]) -> bool:
@@ -1172,8 +1338,13 @@ def add_edit(
     with transaction.atomic():
         locked, review = _locked(job)
         _require_open(review)
-        record: dict[str, Any] = {"op": op, "kind": kind, "id": str(item_id)}
-        if op == "edit":
+        resolved_id = (
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
+        )
+        record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
+        if op in ("edit", "add"):
             record["text"] = str(text or "").strip()
         edits = [
             one
@@ -1262,11 +1433,20 @@ def _tools_using(tools: list[dict[str, Any]], table: str) -> dict[str, str]:
     return affected
 
 
+def _mentions_any(text: str, names: list[str]) -> bool:
+    return any(
+        _mentions(text, alias)
+        for name in names
+        for alias in (name, name.replace("_", " "))
+    )
+
+
 def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
     review = review_for(job)
     view = _effective(review.get("proposal") or {}, review.get("edits") or [])
     tools = [tool for tool in view.get("tools") or [] if not tool["removed"]]
     rules = [rule for rule in view.get("rules") or [] if not rule["removed"]]
+    use_cases = [case for case in view.get("use_cases") or [] if not case["removed"]]
     if kind == "tool":
         affected = _tools_needing(tools, item_id)
     elif kind == "table":
@@ -1281,11 +1461,12 @@ def impact(job: HostedHarnessJob, kind: str, item_id: str) -> dict[str, Any]:
         "rules": [
             {"id": rule["id"], "text": rule["text"]}
             for rule in rules
-            if any(
-                _mentions(rule["text"], alias)
-                for name in named
-                for alias in (name, name.replace("_", " "))
-            )
+            if _mentions_any(rule["text"], named)
+        ],
+        "use_cases": [
+            {"id": case["id"], "text": case["text"]}
+            for case in use_cases
+            if _mentions_any(case["text"], named)
         ],
     }
 
@@ -1541,8 +1722,12 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
-    # The reading may have found a browser agent; refused before the build starts.
-    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
+    # The reading may have found a browser agent; refused before the build starts
+    # unless this job configures a browser or desktop sandbox runtime.
+    browser_gate(
+        _side_row(job.agent_version_id) if job.agent_version_id else None,
+        payload=job.payload,
+    )
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""
@@ -1573,6 +1758,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

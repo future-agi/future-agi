@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Chip,
@@ -12,8 +12,11 @@ import {
 
 import Iconify from "src/components/iconify";
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
+import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { ShareDialog } from "src/components/share-dialog";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import {
   useCallDetail,
   useCallTraces,
@@ -25,6 +28,7 @@ import {
   errorTurnsOf,
   firstErrorOf,
 } from "src/sections/simulate/components/logs";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 import { SCORING_STATUS } from "../runs.constants";
 import {
@@ -50,17 +54,16 @@ import {
 import TrialChangesPanel, { TrialChangesSkeleton } from "./TrialChangesPanel";
 import { SideNote } from "./SimulatorNote";
 import { sideNoteOf } from "./sideNotes";
-import {
-  TRIAL_CHANGES_COPY,
-  TRIAL_UNDER_WAY,
-  hasSharedRecords,
-} from "./trialChanges.constants";
+import { TRIAL_CHANGES_COPY, hasSharedRecords } from "./trialChanges.constants";
+import { TRIAL_UNDER_WAY } from "src/api/simulate-environments/runLifecycle";
 import { Meta, Cell, Attr, OutcomeReason } from "./chatDrawerCells";
 import { TranscriptSkeleton } from "../compare/CompareColumnSkeleton";
 import { openingTab } from "./participants/stepLink";
+import GraderVerdictReview from "./calibration/GraderVerdictReview";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
+const VIEWER_SHARE_LOCK = "You don't have permission to share calls.";
 
 // This eval was removed from the environment after it graded this call.
 // The verdict stands as it was stored — it is marked, never hidden and
@@ -89,7 +92,7 @@ export function NavArrow({ icon, label, onClick, disabled }) {
           disabled={disabled}
           sx={{ p: 0.25 }}
         >
-          <Iconify icon={icon} width={16} />
+          <Iconify icon={icon} width={14} />
         </IconButton>
       </span>
     </Tooltip>
@@ -119,14 +122,15 @@ export default function ChatCallDrawer({
   wide = false,
   runLive = false,
   runCompletedAt,
+  reviewable = false,
 }) {
+  const { canEdit } = useSimulationAccess();
   const [shareOpen, setShareOpen] = useState(false);
+  const rootRef = useRef(null);
   useEffect(() => {
     if (shareOpen || traceOpen) return undefined;
     const onKeyDown = (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
-        return;
+      if (!takesArrowStep(e, rootRef.current)) return;
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -200,6 +204,10 @@ export default function ChatCallDrawer({
     ? chosen.visualEvidence ?? chosen.visual_evidence ?? null
     : callDetail?.visualEvidence ?? null;
   const hasVisualReplay = Boolean(visualEvidence);
+  const provider =
+    callDetail && "provider" in callDetail
+      ? callDetail.providerLabel || callDetail.provider
+      : task.provider;
   // Auto-open Replay & Actions on browser/desktop trials unless the user picked another tab.
   // When moving to a call without visual evidence, coerce back to transcript so Tabs stays valid.
   const effectiveChosen =
@@ -337,7 +345,7 @@ export default function ChatCallDrawer({
     : 0;
 
   return (
-    <Stack sx={{ height: "100%" }}>
+    <Stack ref={rootRef} sx={{ height: "100%" }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -371,11 +379,14 @@ export default function ChatCallDrawer({
         >
           <IconButton
             size="small"
+            aria-label={
+              hasVisualReplay ? "Copy trial id" : "Copy conversation id"
+            }
             onClick={() => navigator.clipboard?.writeText(task.id)}
           >
             <Iconify
               icon="solar:copy-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.subtitle" }}
             />
           </IconButton>
@@ -401,23 +412,35 @@ export default function ChatCallDrawer({
           onChange={setAttempt}
         />
         <Box flex={1} />
-        <Tooltip arrow title="Share call">
-          <IconButton
-            size="small"
-            aria-label="Share call"
-            onClick={() => setShareOpen(true)}
-          >
-            <Iconify
-              icon="basil:share-outline"
-              width={16}
-              sx={{ color: "text.subtitle" }}
-            />
-          </IconButton>
-        </Tooltip>
+        {canEdit ? (
+          <Tooltip arrow title="Share call">
+            <IconButton
+              size="small"
+              aria-label="Share call"
+              onClick={() => setShareOpen(true)}
+            >
+              <Iconify
+                icon="basil:share-outline"
+                width={14}
+                sx={{ color: "text.subtitle" }}
+              />
+            </IconButton>
+          </Tooltip>
+        ) : (
+          <ViewerLock locked title={VIEWER_SHARE_LOCK}>
+            <IconButton size="small" aria-label="Share call" disabled>
+              <Iconify
+                icon="basil:share-outline"
+                width={14}
+                sx={{ color: "text.disabled" }}
+              />
+            </IconButton>
+          </ViewerLock>
+        )}
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Iconify
             icon="solar:close-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.subtitle" }}
           />
         </IconButton>
@@ -516,7 +539,11 @@ export default function ChatCallDrawer({
               </Typography>
             ) : null}
             {artifact === "workers" ? null : showVisualReplay ? (
-              <VisualReplayPane visualEvidence={visualEvidence} turns={turns} />
+              <VisualReplayPane
+                key={`${task.id}:${attempt ?? "latest"}`}
+                visualEvidence={visualEvidence}
+                turns={turns}
+              />
             ) : showLogs ? (
               <AgentLogsPane
                 trialLog={trialLog}
@@ -621,14 +648,7 @@ export default function ChatCallDrawer({
               ) : (
                 <Meta label="Turns" value={turnCount ?? "-"} />
               )}
-              <Meta
-                label="Provider"
-                value={
-                  (callDetail && "provider" in callDetail
-                    ? callDetail.provider
-                    : task.provider) || "-"
-                }
-              />
+              <Meta label="Provider" value={provider || "-"} />
             </Stack>
           </Box>
 
@@ -654,7 +674,7 @@ export default function ChatCallDrawer({
             >
               <Iconify
                 icon="solar:close-circle-bold"
-                width={15}
+                width={14}
                 sx={{ color: "status.danger.solid", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s2", minWidth: 0 }}>
@@ -687,7 +707,7 @@ export default function ChatCallDrawer({
                 >
                   <Iconify
                     icon="solar:close-circle-bold"
-                    width={15}
+                    width={14}
                     sx={{
                       color: "status.danger.solid",
                       flexShrink: 0,
@@ -707,6 +727,12 @@ export default function ChatCallDrawer({
                           ? ` (${Math.round(r.score * 100)})`
                           : ""}
                       </Typography>
+                      {!r.removed && (r.required || r.optional) && (
+                        <EvalRequirementBadge
+                          required={r.required}
+                          tip={REQUIRED_EVAL_COPY.tip}
+                        />
+                      )}
                       {r.removed && <RemovedChip />}
                     </Stack>
                     {r.reason && (
@@ -844,11 +870,35 @@ export default function ChatCallDrawer({
                 emptyMessage="No evaluations ran on this call."
                 showSpanColumn={false}
                 showFixWithFalcon={false}
-                showAddEvals={false}
+              />
+            )}
+            {side === "evals" && !attempt && (
+              <GraderVerdictReview
+                executionId={executionId}
+                callId={task.id}
+                reviewable={reviewable}
+                evals={evalResults
+                  .filter((result) => result.id)
+                  .map((result) => ({
+                    id: String(result.id),
+                    name: result.name,
+                    passed: result.passed ?? null,
+                  }))}
               />
             )}
 
-            {side === "messages" && (
+            {side === "messages" &&
+              !turns.length &&
+              (isLoading || switching ? (
+                <TranscriptSkeleton />
+              ) : (
+                <Typography
+                  sx={{ p: 2, typography: "s2", color: "text.subtitle" }}
+                >
+                  No messages captured for this conversation.
+                </Typography>
+              ))}
+            {side === "messages" && turns.length > 0 && (
               <Box
                 component="pre"
                 sx={{
@@ -879,7 +929,7 @@ export default function ChatCallDrawer({
         </Stack>
       </Stack>
 
-      {shareOpen && (
+      {shareOpen && canEdit && (
         <ShareDialog
           open
           onClose={() => setShareOpen(false)}
@@ -891,6 +941,8 @@ export default function ChatCallDrawer({
   );
 }
 ChatCallDrawer.propTypes = {
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,

@@ -36,7 +36,7 @@ export default function GroupHeaderCell({ group, noun, onToggle }) {
       >
         <Iconify
           icon={group?.collapsed ? "solar:alt-arrow-right-linear" : "solar:alt-arrow-down-linear"}
-          width={18}
+          width={16}
         />
       </ButtonBase>
       <Typography

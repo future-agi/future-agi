@@ -192,7 +192,7 @@ func TestTasksCancelIsFinalWhenExecutionCompletesLate(t *testing.T) {
 	})
 
 	task := sendReturnImmediately(t, s)
-	canceled, err := callA2A(s, MethodTasksCancel, TaskCancelParams{TaskIDSnake: task.ID})
+	canceled, err := callA2A(s, MethodTasksCancel, TaskCancelParams{TaskID: task.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

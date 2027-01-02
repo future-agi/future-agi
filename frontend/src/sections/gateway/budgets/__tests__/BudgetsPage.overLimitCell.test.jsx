@@ -68,10 +68,7 @@ const renderPage = (mode = "light") =>
   );
 
 const rowHeight = (container, id) =>
-  parseInt(
-    container.querySelector(`.ag-row[row-id="${id}"]`).style.height,
-    10,
-  );
+  parseInt(container.querySelector(`.ag-row[row-id="${id}"]`).style.height, 10);
 
 describe("Budgets over-limit spend cell", () => {
   beforeEach(() => {
@@ -130,7 +127,7 @@ describe("Budgets over-limit spend cell", () => {
       expect(fill).not.toBeNull();
       expect(fill.style.transform).toBe("translateX(0%)");
 
-      await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(124));
+      await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(112));
     },
   );
 
@@ -178,7 +175,7 @@ describe("Budgets over-limit spend cell", () => {
     expect(
       (await screen.findAllByText(/^\$240\.50 over$/))[0],
     ).toBeInTheDocument();
-    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(76));
+    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(64));
   });
 
   it("omits the over amount when budgets are switched off", async () => {
@@ -203,7 +200,7 @@ describe("Budgets over-limit spend cell", () => {
     expect(screen.queryByText(/^\$240\.50 over$/)).toBeNull();
     expect(screen.queryByText(/\$\S+\s+over\b/i)).toBeNull();
     await waitFor(() =>
-      expect(rowHeight(desktop.container, "org_limit")).toBe(56),
+      expect(rowHeight(desktop.container, "org_limit")).toBe(44),
     );
     desktop.unmount();
 
@@ -233,6 +230,7 @@ describe("Budgets over-limit spend cell", () => {
           on_exceed: "block",
           alert_threshold: 80,
           saved_at: "2026-10-22T08:00:00.000Z",
+          in_force: true,
         },
       },
       org_sections_enforced: ["budgets"],
@@ -251,8 +249,8 @@ describe("Budgets over-limit spend cell", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/^\$240\.50 over$/)).toBeNull();
 
-    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(76));
-    await waitFor(() => expect(rowHeight(container, "hard_limit")).toBe(124));
+    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(64));
+    await waitFor(() => expect(rowHeight(container, "hard_limit")).toBe(112));
   });
 
   it("formats the over amount without float artifacts and caps extreme spend at 100 percent", async () => {
@@ -295,6 +293,6 @@ describe("Budgets over-limit spend cell", () => {
       "aria-valuenow",
       "50",
     );
-    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(56));
+    await waitFor(() => expect(rowHeight(container, "org_limit")).toBe(44));
   });
 });

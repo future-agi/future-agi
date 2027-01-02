@@ -119,14 +119,38 @@ response = OpenAI().chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+Future AGI Cloud:
+
 ```bash
 fi-instrument python app.py      # também funciona com uvicorn, celery e outros comandos
+```
+
+Em hospedagem própria, configure o rastreamento no `app.py` com `register()` em vez de usar `fi-instrument`, `init()` ou `FI_AUTO_INSTRUMENT` e execute `python app.py`:
+
+```python
+# app.py: a mesma chamada OpenAI, rastreada com register()
+from fi_instrumentation import register
+from fi_instrumentation.fi_types import ProjectType
+from openai import OpenAI
+from traceai_openai import OpenAIInstrumentor
+
+tracer_provider = register(project_name="my-agent", project_type=ProjectType.OBSERVE)
+OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+
+response = OpenAI().chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Plan a three-step onboarding email."}],
+)
+print(response.choices[0].message.content)
+tracer_provider.force_flush()
 ```
 
 Abra **Tracing** na barra lateral e selecione `my-agent` para ver a chamada, sua entrada, saída, contagem de tokens e duração. Em seguida, [pontue a chamada com uma avaliação](https://docs.futureagi.com/docs/evaluation?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) ou [crie um ambiente de teste](https://docs.futureagi.com/docs/environments?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_next) para seu agente.
 
 <details>
 <summary><b>Prefere usar uma linha de código?</b></summary>
+
+Estas opções são para o Future AGI Cloud. Em hospedagem própria, use `register()` como na etapa 3 até que elas ofereçam suporte a `FI_TRACES_URL`.
 
 ```python
 import fi_instrumentation
@@ -253,7 +277,7 @@ Transforme [sessões de produção, chamadas, transcrições ou linhas de conjun
 Encontre uma mudança que corrija as falhas e comprove o resultado antes de colocá-la em produção.
 
 - **[Epoch](https://docs.futureagi.com/docs/environments/guides/run-epoch?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_epoch)**\*: parte de uma execução com falha e busca uma versão do agente que corrija os casos com falha sem quebrar os que já passavam. Você decide o que ele pode mudar (instruções, ferramentas, configurações ou código) e define limites de custo e tempo de resposta. O Epoch verifica o resultado em casos que não viu durante a busca. Você revisa o diff e decide se coloca a mudança em produção.
-- **[Otimização de prompts](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**: melhore um prompt em um conjunto de dados com GEPA, ProTeGi, PromptWizard, busca bayesiana, metaprompting ou busca aleatória e compare cada tentativa com um diff.
+- **[Otimização de prompts](https://docs.futureagi.com/docs/optimization?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=module_optimization)**\*: melhore um prompt em um conjunto de dados com GEPA, ProTeGi, PromptWizard, busca bayesiana, metaprompting ou busca aleatória e compare cada tentativa com um diff.
 
 <a id="gateway-and-guardrails"></a>
 
@@ -345,13 +369,13 @@ Para todas as opções, atualizações, instalações em redes isoladas e soluç
 
 ## Código aberto e seus dados
 
-O núcleo usa a licença Apache 2.0. O código nos diretórios chamados `ee/` é regido pela [licença Enterprise da Future AGI](../../LICENSE-EE). Em uma instalação própria, os recursos Error Feed, Insights, Instant eval, Turing models, Protect models e Epoch exigem uma chave de licença Enterprise que os inclua. O Falcon AI exige um plano Enterprise. Consulte os detalhes na [referência da edição Enterprise](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). As avaliações com Jev funcionam em todas as edições com sua própria chave da TypeSafe ou OpenRouter. Consulte também [NOTICE](../../NOTICE).
+O núcleo usa a licença Apache 2.0. O código nos diretórios chamados `ee/` é regido pela [licença Enterprise da Future AGI](../../LICENSE-EE). Em uma instalação própria, os recursos Error Feed, Insights, Instant eval, otimização de prompts, Turing models, Protect models e Epoch exigem uma chave de licença Enterprise que os inclua. O Falcon AI exige um plano Enterprise. Consulte os detalhes na [referência da edição Enterprise](https://docs.futureagi.com/docs/self-hosting/configuration/reference#enterprise-edition). As avaliações com Jev funcionam em todas as edições com sua própria chave da TypeSafe ou OpenRouter. Consulte também [NOTICE](../../NOTICE).
 
 <a id="telemetry"></a>
 
 ### Telemetria
 
-Instalações próprias enviam telemetria de implantação, **ativada por padrão**: primeiro, um registro que inclui os **endereços e domínios de e-mail das contas do proprietário, de administradores e de membros da equipe da instalação**; depois, contagens periódicas de uso. **Nunca são enviados traces, prompts, respostas de modelos, conjuntos de dados ou chaves de API.** Para desativar a telemetria, instale com `./bin/install --no-telemetry` ou defina `FUTURE_AGI_TELEMETRY_DISABLED=true` em `.env` (`config.telemetry=false` no Helm). Mesmo com a telemetria desativada, a instalação envia um registro sem endereços de e-mail. Para não enviar nada, bloqueie `api.futureagi.com`. A página [Telemetria e conexões de saída](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lista o conteúdo exato dos dados enviados e todas as conexões de saída.
+A telemetria de implantação vem **desativada por padrão**: uma instalação própria não envia nada, nem mesmo um registro. Para ativá-la, defina `FUTURE_AGI_ANALYTICS=true` e `FUTURE_AGI_TELEMETRY_DISABLED=false` em `.env` (`config.telemetry=true` no Helm). A instalação passa então a enviar um registro inicial com o ID da instância, a versão e o tipo de implantação e, depois, contagens periódicas de uso e eventos de uso sem conteúdo (como logins, novas chaves de API e requisições à API com rota, método, código de status e duração) com IDs pseudonimizados. Os **endereços e domínios de e-mail das contas do proprietário, de administradores e de membros da equipe** só são incluídos com um consentimento separado: `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true` (`config.telemetryShareAdminEmails=true` no Helm). **Nunca são enviados traces, prompts, respostas de modelos, conjuntos de dados ou chaves de API.** Para desativá-la, instale com `./bin/install --no-telemetry` ou defina `FUTURE_AGI_TELEMETRY_DISABLED=true` ou `DO_NOT_TRACK=1` em `.env` (`config.telemetry=false` no Helm); assim nada é enviado. O licenciamento fica fora dessas opções: usar um modelo gerenciado (Turing, Falcon AI ou Protect) envia o ID da instância e a versão para ativar a licença, e uma instalação com chave de licença Enterprise envia um sinal diário de licença, a menos que `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. A página [Telemetria e conexões de saída](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lista o conteúdo exato dos dados enviados e todas as conexões de saída.
 
 ## Suporte
 

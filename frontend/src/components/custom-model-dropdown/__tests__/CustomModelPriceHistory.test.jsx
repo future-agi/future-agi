@@ -85,7 +85,7 @@ describe("CustomModelPriceHistory", () => {
     axios.get.mockResolvedValue(respond([PAST, CURRENT, FUTURE]));
   });
 
-  it("renders history rows ascending with fallback text for blank detail rates", async () => {
+  it("renders history rows ascending with stored-only labels for blank detail rates", async () => {
     axios.get.mockResolvedValue(respond([FUTURE, PAST, CURRENT]));
     renderSection();
     await waitFor(() => expect(bodyRows()).toHaveLength(3));
@@ -94,12 +94,20 @@ describe("CustomModelPriceHistory", () => {
     expect(first).toHaveAttribute("data-price-id", "p1");
     expect(second).toHaveAttribute("data-price-id", "p2");
     expect(third).toHaveAttribute("data-price-id", "p3");
-    expect(within(first).getAllByText("Uses input rate")).toHaveLength(2);
-    expect(within(first).getByText("Uses output rate")).toBeInTheDocument();
-    // An explicit 0 is a real zero rate, not a fallback.
-    expect(within(second).queryByText(/Uses/)).not.toBeInTheDocument();
+    expect(within(first).getAllByText("Not set")).toHaveLength(3);
+    expect(
+      within(first).queryByText(/Uses (input|output) rate/),
+    ).not.toBeInTheDocument();
+    // An explicit 0 is a real zero rate, not blank.
+    expect(within(second).queryByText("Not set")).not.toBeInTheDocument();
     expect(within(second).getByText("0")).toBeInTheDocument();
     expect(within(second).getByText("0.5")).toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        "Optional · stored only, not applied to span costs yet",
+      ),
+    ).toHaveLength(3);
+    expect(screen.queryByText(/Blank uses/)).not.toBeInTheDocument();
   });
 
   it("marks only the price in effect now", async () => {
@@ -174,6 +182,65 @@ describe("CustomModelPriceHistory", () => {
       await screen.findByText("Rate must be 0 or more"),
     ).toBeInTheDocument();
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  describe("a start in the past", () => {
+    const IN_PAGE_WORDS =
+      /Choose the current time or a later one\. A price can't start in the past/;
+    // The field's own format: local time, to the minute.
+    const local = (time) => {
+      const at = new Date(time);
+      const two = (value) => String(value).padStart(2, "0");
+      return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+    };
+    const rates = {
+      "Input per 1M tokens": "1",
+      "Output per 1M tokens": "2",
+    };
+
+    it("is refused in the page's own words before anything is sent", async () => {
+      renderSection();
+      await waitFor(() => expect(bodyRows()).toHaveLength(3));
+      fillAddForm({
+        "Effective from": local(Date.now() - 24 * 60 * 60 * 1000),
+        ...rates,
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+      expect(await screen.findByText(IN_PAGE_WORDS)).toBeInTheDocument();
+      expect(axios.post).not.toHaveBeenCalled();
+    });
+
+    it("takes the current minute, whose seconds are already over", async () => {
+      axios.post.mockResolvedValue({ data: { status: true, result: {} } });
+      renderSection();
+      await waitFor(() => expect(bodyRows()).toHaveLength(3));
+      fillAddForm({ "Effective from": local(Date.now()), ...rates });
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    });
+
+    it("never shows the server's instruction for API users", async () => {
+      // BACKDATED_MESSAGE of model_hub/services/custom_model_prices.py in the
+      // error body, as src/utils/axios rejects it (without a `response`).
+      const message =
+        "effective_from is in the past. Stored span costs do not change; send late_spans_only=true to price only spans that arrive late with a start time in that window.";
+      axios.post.mockRejectedValue({
+        status: false,
+        type: "validation_error",
+        code: "invalid",
+        detail: message,
+        message,
+        error: message,
+        result: message,
+        statusCode: 400,
+      });
+      renderSection();
+      await waitFor(() => expect(bodyRows()).toHaveLength(3));
+      fillAddForm({ "Effective from": local(Date.now()), ...rates });
+      fireEvent.click(screen.getByRole("button", { name: "Add price" }));
+      expect(await screen.findByText(IN_PAGE_WORDS)).toBeInTheDocument();
+      expect(screen.queryByText(/late_spans_only/)).not.toBeInTheDocument();
+    });
   });
 
   it("shows the server validation error", async () => {

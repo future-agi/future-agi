@@ -1,7 +1,10 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { darkenColor } from "src/utils/utils";
 
 // These mirror how wavesurfer-multitrack actually behaves, which is the whole
 // reason the component is built the way it is:
@@ -117,6 +120,9 @@ beforeEach(() => {
   // Capture the elements the component creates so a test can fail them.
   window.Audio = function FakeAudio() {
     const el = new RealAudio();
+    // jsdom implements no playback; teardown pauses and reloads each element.
+    el.pause = vi.fn();
+    el.load = vi.fn();
     medias.push(el);
     return el;
   };
@@ -471,6 +477,81 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
       expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
     );
   });
+
+  // The two ways a player is torn down: rebuilt in place, which starts one
+  // replacement player, or unmounted, which starts none.
+  const TEAR_DOWNS = [
+    [
+      "rebuilt",
+      ({ rerender }) =>
+        rerender(
+          <MultiTrackAudioPlayer trackUrls={TRACKS} id="call-1" height={80} />,
+        ),
+      1,
+    ],
+    ["unmounted", ({ unmount }) => unmount(), 0],
+  ];
+
+  it.each(TEAR_DOWNS)(
+    "stops every media element it owns when the player is %s",
+    (_, tearDown, replacements) => {
+      const view = renderPlayer();
+      const owned = [...medias];
+      const sourceAtReload = new Map();
+      owned.forEach((media, index) => {
+        // The multitrack points each element at its recording.
+        media.setAttribute("src", TRACKS[index].url);
+        media.load.mockImplementation(() => {
+          sourceAtReload.set(media, media.getAttribute("src"));
+        });
+      });
+
+      tearDown(view);
+
+      owned.forEach((media) => {
+        expect(media.pause).toHaveBeenCalledTimes(1);
+        expect(media.load).toHaveBeenCalledTimes(1);
+        // Reloaded with no source, which is what drops the request.
+        expect(sourceAtReload.get(media)).toBeNull();
+        expect(media.hasAttribute("src")).toBe(false);
+      });
+      // A replacement's own elements are left playing and loading.
+      const replacementMedias = medias.slice(owned.length);
+      expect(replacementMedias).toHaveLength(replacements * TRACKS.length);
+      replacementMedias.forEach((media) => {
+        expect(media.pause).not.toHaveBeenCalled();
+        expect(media.load).not.toHaveBeenCalled();
+      });
+    },
+  );
+
+  it.each(TEAR_DOWNS)(
+    "destroys a player whose load finishes after it is %s",
+    (_, tearDown, replacements) => {
+      const view = renderPlayer();
+      const stale = latest();
+      // How many wavesurfers each destroy() reaches.
+      const reached = [];
+      vi.spyOn(stale, "destroy").mockImplementation(() => {
+        reached.push(stale.wavesurfers.length);
+      });
+
+      tearDown(view);
+      expect(reached).toEqual([0]);
+      const others = instances.filter((instance) => instance !== stale);
+      expect(others).toHaveLength(replacements);
+      others.forEach((instance) => vi.spyOn(instance, "destroy"));
+
+      // The library's load cannot be cancelled: it still builds the
+      // wavesurfers and reports canplay after teardown.
+      act(() => stale.arrive());
+      expect(reached).toEqual([0, TRACKS.length]);
+      // Any replacement is left to finish its own load.
+      others.forEach((instance) =>
+        expect(instance.destroy).not.toHaveBeenCalled(),
+      );
+    },
+  );
 });
 
 describe("MultiTrackAudioPlayer — wavesurfer readiness", () => {
@@ -682,6 +763,134 @@ describe("MultiTrackAudioPlayer — end of playback", () => {
     await user.click(button);
     expect(setTime).not.toHaveBeenCalled();
   });
+
+  it("ignores plays a pause cut short on every track", async () => {
+    const user = userEvent.setup();
+    const unhandled = vi.fn();
+    let plays = 0;
+    const elementPrototype = window.HTMLMediaElement.prototype;
+    const realPlay = elementPrototype.play;
+    elementPrototype.play = () => {
+      plays += 1;
+      return Promise.reject(
+        Object.assign(
+          new Error("The play() request was interrupted by a call to pause."),
+          { name: "AbortError" },
+        ),
+      );
+    };
+    globalThis.process.on("unhandledRejection", unhandled);
+    try {
+      renderPlayer();
+      act(() => latest().succeed());
+      const multitrack = latest();
+      multitrack.play = () =>
+        multitrack.tracks.forEach(({ options }) => {
+          options.media.play();
+        });
+      const button = await screen.findByRole("button", { name: /play-pause/i });
+      await waitFor(() => expect(button).toBeEnabled());
+
+      await user.click(button);
+      await user.click(button);
+      await user.click(button);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(plays).toBe(2 * medias.length);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      elementPrototype.play = realPlay;
+      globalThis.process.off("unhandledRejection", unhandled);
+    }
+  });
+
+  it("ignores AbortError on owned media play and rethrows other play errors", async () => {
+    const abortError = Object.assign(
+      new Error("The play() request was interrupted by a call to pause."),
+      { name: "AbortError" },
+    );
+    const otherError = Object.assign(new Error("Playback blocked"), {
+      name: "NotAllowedError",
+    });
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockRejectedValueOnce(abortError)
+      .mockRejectedValueOnce(otherError);
+    try {
+      renderPlayer();
+      await expect(medias[0].play()).resolves.toBeUndefined();
+      await expect(medias[0].play()).rejects.toBe(otherError);
+    } finally {
+      playSpy.mockRestore();
+    }
+  });
+});
+
+describe("MultiTrackAudioPlayer — dark mode waveform colors", () => {
+  it("uses alpha-softened waveColor and bright progressColor on dark surfaces", () => {
+    const darkTheme = createTheme({ palette: palette("dark") });
+    const trackColor = darkTheme.palette.status.info.fg;
+    render(
+      <ThemeProvider theme={darkTheme}>
+        <MultiTrackAudioPlayer
+          id="call-dark"
+          trackUrls={[
+            {
+              url: "https://example.test/customer.wav",
+              color: trackColor,
+              name: "Customer Audio",
+            },
+            {
+              url: "https://example.test/assistant.wav",
+              name: "Assistant Audio",
+            },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    const [coloredTrack, fallbackTrack] = latest().tracks;
+    expect(coloredTrack.options.waveColor).toBe(alpha(trackColor, 0.42));
+    expect(coloredTrack.options.progressColor).toBe(trackColor);
+    expect(fallbackTrack.options.waveColor).toBe(
+      alpha(darkTheme.palette.text.secondary, 0.42),
+    );
+    expect(fallbackTrack.options.progressColor).toBe(
+      darkTheme.palette.text.secondary,
+    );
+  });
+
+  it("preserves origin light-mode waveform colors for existing callers", () => {
+    const lightTheme = createTheme({ palette: palette("light") });
+    render(
+      <ThemeProvider theme={lightTheme}>
+        <MultiTrackAudioPlayer
+          id="call-light"
+          trackUrls={[
+            {
+              url: "https://example.test/customer.wav",
+              color: "#f00",
+              name: "Customer Audio",
+            },
+            {
+              url: "https://example.test/assistant.wav",
+              name: "Assistant Audio",
+            },
+          ]}
+        />
+      </ThemeProvider>,
+    );
+
+    const [coloredTrack, fallbackTrack] = latest().tracks;
+    expect(coloredTrack.options.waveColor).toBe("#f00");
+    expect(coloredTrack.options.progressColor).toBe(
+      darkenColor("#f00", 0.5, 0.5),
+    );
+    expect(fallbackTrack.options.waveColor).toBe("#94A3B8");
+    expect(fallbackTrack.options.progressColor).toBe(
+      darkenColor("#94A3B8", 0.5, 0.5),
+    );
+  });
 });
 
 describe("VoiceAudioBridge — transcript seeks", () => {
@@ -821,6 +1030,51 @@ describe("VoiceAudioBridge — transcript seeks", () => {
 
     expect(remountedSeek).toHaveBeenCalledTimes(1);
     expect(remountedSeek).toHaveBeenCalledWith(ROW_TIME);
+    expect(loadingSeek).not.toHaveBeenCalled();
+  });
+
+  it("drops a seek queued while a call loads when the drawer closes and reopens on the same call", async () => {
+    const user = userEvent.setup();
+    const DrawerHost = () => {
+      const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+      useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
+      return (
+        <>
+          <VoiceAudioBridge
+            data={{
+              id: CALL_A.id,
+              status: "completed",
+              recordings: { customer: CALL_A.url },
+            }}
+          />
+          <TranscriptRow />
+        </>
+      );
+    };
+
+    const { rerender } = render(
+      <VoiceAudioScope>
+        <DrawerHost />
+      </VoiceAudioScope>,
+    );
+    const loading = latest();
+    const loadingSeek = vi.spyOn(loading, "setTime");
+    await clickRow(user);
+
+    // Close the drawer (unmounts host and bridge), then reopen on the same call.
+    rerender(<VoiceAudioScope />);
+    rerender(
+      <VoiceAudioScope>
+        <DrawerHost />
+      </VoiceAudioScope>,
+    );
+
+    const reopened = latest();
+    expect(reopened).not.toBe(loading);
+    const reopenedSeek = vi.spyOn(reopened, "setTime");
+    act(() => reopened.succeed());
+
+    expect(reopenedSeek).not.toHaveBeenCalled();
     expect(loadingSeek).not.toHaveBeenCalled();
   });
 

@@ -52,7 +52,7 @@ export default function CompletionCard({ card }) {
           >
             <Iconify
               icon="solar:check-circle-bold"
-              width={16}
+              width={14}
               sx={{ color: "success.main" }}
             />
             <Typography variant="caption" color="text.secondary">
@@ -67,7 +67,7 @@ export default function CompletionCard({ card }) {
           size="small"
           variant="outlined"
           onClick={handleNavigate}
-          startIcon={<Iconify icon="solar:link-linear" width={16} />}
+          startIcon={<Iconify icon="solar:link-linear" width={14} />}
           sx={{ flexShrink: 0, ml: 1 }}
         >
           {card.action_label}

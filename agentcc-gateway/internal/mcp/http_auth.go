@@ -57,7 +57,7 @@ func (s *Server) authenticateHTTP(w http.ResponseWriter, r *http.Request) (*http
 	}
 	caller, fail := s.resolveCaller(r)
 	if fail != nil {
-		writeRPCDenial(w, json.RawMessage("null"), s.unauthorized(r, fail.code, fail.message))
+		writeRPCDenial(w, json.RawMessage("null"), s.denial(r, fail))
 		return nil, false
 	}
 	// A request the gateway's key gate handed here without a gateway key (MCP

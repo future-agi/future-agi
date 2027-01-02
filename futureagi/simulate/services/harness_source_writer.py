@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
-from uuid import uuid4
 
 from django.conf import settings
 from httpx import HTTPError
@@ -20,9 +19,12 @@ from simulate.services.hosted_sandbox import (
 )
 from simulate.services.hosted_sandbox.guest_files import (
     SandboxFileTooLargeError,
-    read_archive_bytes,
+    read_archive_to_spool,
 )
-from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+from simulate.services.reading_model_credentials import (
+    revoke as revoke_model_token,
+)
+from simulate.services.reading_model_credentials import sandbox_model_material
 
 logger = logging.getLogger(__name__)
 
@@ -83,11 +85,13 @@ def author_additions(
         raise missing_snapshot_error()
     provider = gateway.HostedHarnessGateway().client
     ttl = gateway._authoring_ttl_seconds(provider.name)
-    key_run_id = f"writer-{owner.pk}-{uuid4().hex[:12]}"
-    material = gateway._with_ephemeral_sandbox_key(
+    # The writer runs beside the environment's sources: it reaches models only through
+    # the platform's endpoint on a token for this run, never with a platform gateway key.
+    material, token = sandbox_model_material(
         gateway._platform_simulator_material(),
-        run_id=key_run_id,
-        ttl_seconds=ttl,
+        organization_id=getattr(owner, "organization_id", None),
+        run_seconds=ttl,
+        label=f"reviewed-append job={owner.pk}",
     )
     try:
         env = {
@@ -106,6 +110,10 @@ def author_additions(
         if spend_out is not None:
             spend_out["model"] = env.get("ALK_HARNESS_MODEL", "")
         domains = gateway._authoring_egress_domains(env, "", provider_profile=False)
+        # The model endpoint is on the platform; a configured domain list may not name it.
+        platform_host = gateway._hostname_from_url(env["AGENTCC_BASE_URL"])
+        if platform_host and platform_host not in domains:
+            domains = [platform_host, *domains]
         gateway._validate_resolved_egress_domains(
             domains, max_domains=provider.max_egress_domains
         )
@@ -277,19 +285,19 @@ def author_additions(
                     )
                 # The guest writes this archive, so it is streamed and cut off at the limit.
                 try:
-                    body = read_archive_bytes(
+                    with read_archive_to_spool(
                         sandbox,
                         "/work/additions.tgz",
                         limit=ADDITIONS_MAX_BYTES,
                         timeout=300,
-                    )
+                    ) as body:
+                        return archives.read_archive(body)
                 except SandboxFileTooLargeError as error:
                     raise HostedHarnessError(
                         "source_writer_failed",
                         "The ALK scenario writer's additions are larger than the size limit.",
                         status_code=422,
                     ) from error
-                return archives.read_archive(body)
         finally:
             # A provider cleanup outage must preserve both a downloaded result and
             # any original writer exception. The sandbox also has a bounded TTL.
@@ -311,4 +319,4 @@ def author_additions(
                 else:
                     release_slot(slot.id, reason="deleted")
     finally:
-        revoke_ephemeral_sandbox_key(key_run_id)
+        revoke_model_token(token)

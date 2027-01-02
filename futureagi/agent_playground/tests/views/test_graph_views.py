@@ -6,6 +6,7 @@ from time import monotonic, sleep
 
 import pytest
 from django.db import connection, connections, transaction
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
@@ -275,6 +276,16 @@ class TestGraphCreate:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["is_template"] is False
 
+    def test_create_graph_version_has_no_base_version(self, authenticated_client):
+        """Initial version created with a new graph has base_version=None."""
+        url = reverse("graph-list")
+        response = authenticated_client.post(
+            url, data={"name": "New Graph"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["result"]["active_version"]["base_version"] is None
+
 
 # ==================== Graph Retrieve Tests ====================
 
@@ -515,6 +526,56 @@ class TestGraphPartialUpdate:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["description"] is None
+
+    def test_update_max_concurrent_nodes(self, authenticated_client, graph):
+        """Test updating agent step concurrency."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 3}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["max_concurrent_nodes"] == 3
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 3
+
+    def test_update_rejects_zero_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 0}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "greater than zero" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_update_rejects_too_large_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        """A value the integer column cannot hold is a clean 400, not a 500."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 2_147_483_648}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_create_rejects_too_large_max_concurrent_nodes(self, authenticated_client):
+        url = reverse("graph-list")
+        response = authenticated_client.post(
+            url,
+            data={"name": "Too Wide", "max_concurrent_nodes": 2_147_483_648},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
 
     def test_update_does_not_touch_versions(
         self, authenticated_client, graph, graph_version, node, input_port
@@ -1327,6 +1388,48 @@ class TestGraphBulkDelete:
         assert graph1.deleted is True
         assert graph2.deleted is True
 
+    def test_bulk_delete_select_all_without_workspace_deletes_admin_org_graphs(
+        self, api_client, organization, workspace, user
+    ):
+        """An org admin with workspace=None bulk-deletes workspace-bound graphs in the org."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Workspace Graph",
+            created_by=user,
+        )
+        org_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Org Wide Graph",
+            created_by=user,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = api_client.post(url, data={"select_all": True}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_graph.refresh_from_db()
+        org_graph.refresh_from_db()
+        assert ws_graph.deleted is True
+        assert org_graph.deleted is True
+
     def test_bulk_delete_select_all_with_exclude_ids(
         self, authenticated_client, organization, workspace, user
     ):
@@ -1592,6 +1695,54 @@ class TestGraphListVersions:
         assert metadata["total_count"] == 3
         assert metadata["page_number"] == 2
 
+    def test_list_versions_includes_base_version(
+        self, authenticated_client, graph, active_graph_version, derived_graph_version
+    ):
+        """list_versions exposes base_version as {id, version_number} or None."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(derived_graph_version.id)]["base_version"] == {
+            "id": str(active_graph_version.id),
+            "version_number": 2,
+        }
+        assert by_id[str(active_graph_version.id)]["base_version"] is None
+
+    def test_list_versions_base_version_query_count_constant(
+        self, authenticated_client, graph, active_graph_version
+    ):
+        """Listing versions with base_version does not incur N+1 queries."""
+        GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=3,
+            status=GraphVersionStatus.DRAFT,
+            base_version=active_graph_version,
+        )
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+
+        # Warm-up GET
+        authenticated_client.get(url)
+
+        with CaptureQueriesContext(connection) as ctx_before:
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+
+        for version_number in (4, 5, 6):
+            GraphVersion.no_workspace_objects.create(
+                graph=graph,
+                version_number=version_number,
+                status=GraphVersionStatus.DRAFT,
+                base_version=active_graph_version,
+            )
+
+        with CaptureQueriesContext(connection) as ctx_after:
+            response = authenticated_client.get(url)
+            assert response.status_code == status.HTTP_200_OK
+
+        assert len(ctx_after) == len(ctx_before)
+
 
 # ==================== Version Retrieve Tests ====================
 
@@ -1718,6 +1869,37 @@ class TestGraphRetrieveVersion:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_retrieve_version_base_version_null_after_base_deleted(
+        self, authenticated_client, graph, active_graph_version, derived_graph_version
+    ):
+        """Soft-deleting the base version hides it as None in retrieve_version."""
+        # The version that runs cannot be deleted.
+        active_graph_version.status = GraphVersionStatus.INACTIVE
+        active_graph_version.save()
+        delete_url = reverse(
+            "graph-version-detail",
+            kwargs={
+                "pk": str(graph.id),
+                "version_id": str(active_graph_version.id),
+            },
+        )
+        delete_response = authenticated_client.delete(delete_url)
+        assert delete_response.status_code == status.HTTP_200_OK
+
+        retrieve_url = reverse(
+            "graph-version-detail",
+            kwargs={"pk": str(graph.id), "version_id": str(derived_graph_version.id)},
+        )
+        retrieve_response = authenticated_client.get(retrieve_url)
+        assert retrieve_response.status_code == status.HTTP_200_OK
+        assert retrieve_response.data["result"]["base_version"] is None
+        assert (
+            GraphVersion.no_workspace_objects.get(
+                id=derived_graph_version.id
+            ).base_version_id
+            == active_graph_version.id
+        )
+
 
 # ==================== Version Create Tests ====================
 
@@ -1763,6 +1945,206 @@ class TestGraphCreateVersion:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["result"]["version_number"] == 1
+
+    def test_create_version_without_base_version_id_has_no_base(
+        self, authenticated_client, graph, graph_version, active_graph_version
+    ):
+        """create_version stores base_version=None when base_version_id is omitted."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(url, data={}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.data["result"]
+        assert result["base_version"] is None
+        created = GraphVersion.no_workspace_objects.get(id=result["id"])
+        assert created.base_version_id is None
+
+    def test_create_version_with_explicit_base_version(
+        self, authenticated_client, graph, active_graph_version
+    ):
+        """create_version honours an explicit base_version_id on the same graph."""
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=graph,
+            version_number=3,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url, data={"base_version_id": str(inactive.id)}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.data["result"]
+        assert result["version_number"] == 4
+        assert result["base_version"] == {
+            "id": str(inactive.id),
+            "version_number": 3,
+        }
+
+    def test_create_version_null_base_version_id_has_no_base(
+        self, authenticated_client, graph, active_graph_version
+    ):
+        """Explicit null base_version_id stores base_version=None."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url, data={"base_version_id": None}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.data["result"]
+        assert result["base_version"] is None
+        created = GraphVersion.no_workspace_objects.get(id=result["id"])
+        assert created.base_version_id is None
+
+    def test_create_active_version_base_is_previous_active(
+        self, authenticated_client, graph, active_graph_version, node_template
+    ):
+        """Creating an active version with explicit base_version_id records it before demotion."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        payload = {
+            "status": GraphVersionStatus.ACTIVE,
+            "base_version_id": str(active_graph_version.id),
+            "nodes": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "type": NodeType.ATOMIC,
+                    "name": "Node A",
+                    "node_template_id": str(node_template.id),
+                }
+            ],
+        }
+        response = authenticated_client.post(url, data=payload, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        result = response.data["result"]
+        assert result["status"] == GraphVersionStatus.ACTIVE
+        assert result["base_version"] == {
+            "id": str(active_graph_version.id),
+            "version_number": active_graph_version.version_number,
+        }
+        created = GraphVersion.no_workspace_objects.get(id=result["id"])
+        assert created.base_version_id == active_graph_version.id
+        active_graph_version.refresh_from_db()
+        assert active_graph_version.status == GraphVersionStatus.INACTIVE
+
+    def test_create_version_rejects_base_from_other_graph(
+        self, authenticated_client, graph, graph_version, referenced_graph_version
+    ):
+        """Rejects base_version_id belonging to a different graph in the same org."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            data={"base_version_id": str(referenced_graph_version.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Graph version not found for this graph." in str(response.data)
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 1
+
+    def test_create_version_rejects_base_from_other_org(
+        self, authenticated_client, graph, graph_version
+    ):
+        """Rejects base_version_id belonging to another organization."""
+        other_org = Organization.objects.create(name="Other Org")
+        other_user = User.objects.create_user(
+            email="other-base@test.com",
+            password="testpass",
+            name="Other User",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            name="Other Graph",
+            created_by=other_user,
+        )
+        other_version = GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            data={"base_version_id": str(other_version.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 1
+        assert GraphVersion.no_workspace_objects.filter(graph=other_graph).count() == 1
+
+    def test_create_version_rejects_deleted_base_version(
+        self, authenticated_client, graph, graph_version, active_graph_version
+    ):
+        """Rejects a soft-deleted base_version_id."""
+        graph_version.delete()
+
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            data={"base_version_id": str(graph_version.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 1
+
+    def test_create_version_rejects_unknown_base_version(
+        self, authenticated_client, graph, graph_version
+    ):
+        """Rejects an unknown base_version_id."""
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            data={"base_version_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert GraphVersion.no_workspace_objects.filter(graph=graph).count() == 1
+
+    def test_create_version_rejects_foreign_ref_port_id(
+        self, authenticated_client, graph, foreign_org_port
+    ):
+        """Snapshot create rejects a foreign-org ref_port_id and rolls back."""
+        version_count = GraphVersion.no_workspace_objects.filter(graph=graph).count()
+        port_id = uuid.uuid4()
+        url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.post(
+            url,
+            {
+                "nodes": [
+                    {
+                        "id": str(uuid.uuid4()),
+                        "type": "subgraph",
+                        "name": "Sub",
+                        "ports": [
+                            {
+                                "id": str(port_id),
+                                "key": "custom",
+                                "display_name": "out",
+                                "direction": "output",
+                                "ref_port_id": str(foreign_org_port.id),
+                            }
+                        ],
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(response.data)
+        assert (
+            GraphVersion.no_workspace_objects.filter(graph=graph).count()
+            == version_count
+        )
+        assert not Port.no_workspace_objects.filter(id=port_id).exists()
 
 
 # ==================== Version Update Tests ====================
@@ -2544,20 +2926,21 @@ class TestGraphDeleteVersion:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_can_delete_active_version(
+    def test_cannot_delete_active_version(
         self, authenticated_client, graph, graph_version, active_graph_version
     ):
-        """Test that deleting the active version is allowed (leaves graph with no active)."""
+        """Test that the version that runs cannot be deleted."""
         url = reverse(
             "graph-version-detail",
             kwargs={"pk": str(graph.id), "version_id": str(active_graph_version.id)},
         )
         response = authenticated_client.delete(url)
 
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "active version" in response.data["result"]
 
         active_graph_version.refresh_from_db()
-        assert active_graph_version.deleted is True
+        assert active_graph_version.deleted is False
 
     def test_delete_cascades_to_nodes(
         self,
@@ -2653,13 +3036,20 @@ class TestGraphActivateVersion:
     """Tests for POST /agent-playground/graphs/{id}/versions/{version_id}/activate/"""
 
     def test_activate_inactive_version_success(
-        self, authenticated_client, graph, graph_version
+        self, authenticated_client, graph, graph_version, dynamic_node_template
     ):
         """Test that an inactive version can be activated."""
         inactive_version = GraphVersion.no_workspace_objects.create(
             graph=graph,
             version_number=2,
             status=GraphVersionStatus.INACTIVE,
+        )
+        Node.no_workspace_objects.create(
+            graph_version=inactive_version,
+            node_template=dynamic_node_template,
+            type=NodeType.ATOMIC,
+            name="Step",
+            config={},
         )
 
         url = reverse(
@@ -2677,13 +3067,20 @@ class TestGraphActivateVersion:
         assert inactive_version.status == GraphVersionStatus.ACTIVE
 
     def test_activate_demotes_current_active_version(
-        self, authenticated_client, graph, active_graph_version
+        self, authenticated_client, graph, active_graph_version, dynamic_node_template
     ):
         """Test that activating a version demotes the currently active version to inactive."""
         inactive_version = GraphVersion.no_workspace_objects.create(
             graph=graph,
             version_number=3,
             status=GraphVersionStatus.INACTIVE,
+        )
+        Node.no_workspace_objects.create(
+            graph_version=inactive_version,
+            node_template=dynamic_node_template,
+            type=NodeType.ATOMIC,
+            name="Step",
+            config={},
         )
 
         url = reverse(

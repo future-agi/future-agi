@@ -1,3 +1,4 @@
+import { SIGN_IN_EXPIRED_TITLE } from "../../shared/signInProbe";
 import { formatCheckedAt } from "./offStateCopy";
 import {
   DEPLOYMENT_ADMIN,
@@ -5,6 +6,7 @@ import {
   WORKSPACE_ADMIN,
   workspaceAdminWho,
 } from "./recipients";
+import { limitReached } from "./runningLimit";
 
 /**
  * Future AGI's words for why a template, or any create at all, is not offered.
@@ -106,7 +108,12 @@ function formatLimitCeiling(maxLimits) {
   if (!maxLimits || typeof maxLimits !== "object") return null;
   const cpus = Number(maxLimits.cpus);
   const memoryMb = Number(maxLimits.memoryMb);
-  if (!Number.isFinite(cpus) || cpus <= 0 || !Number.isFinite(memoryMb) || memoryMb <= 0) {
+  if (
+    !Number.isFinite(cpus) ||
+    cpus <= 0 ||
+    !Number.isFinite(memoryMb) ||
+    memoryMb <= 0
+  ) {
     return null;
   }
   const cpuLabel = cpus === 1 ? "1 CPU" : `${cpus} CPUs`;
@@ -129,7 +136,8 @@ export function sizeReason(size, maxLimits) {
   if (
     maxLimits &&
     (size.refusedBy === "ceiling" ||
-      (!size.refusedBy && CEILING_REASON_RE.test(String(size.reason || "").trim())))
+      (!size.refusedBy &&
+        CEILING_REASON_RE.test(String(size.reason || "").trim())))
   ) {
     const formatted = formatLimitCeiling(maxLimits);
     if (formatted) return formatted;
@@ -414,9 +422,49 @@ export function createRefusalText(refusal) {
  * or a resume past the cap with 409 quota_exceeded. The page is at the cap
  * when the sandboxes it can see reach the limit; the workspace's own count is
  * at least that, so "at its limit" holds for a member who sees only their own.
+ * `limit` is of runningLimit.js: a plan counts more than this workspace.
+ * `own` can be seen here, `others` run too; `roleText` is why the reader's role
+ * changes nothing here, when it does not.
  */
-export function capReason(max) {
-  return `This workspace is at its limit of ${max} running sandbox${max === 1 ? "" : "es"}. Hibernate or delete one to start another; hibernated and paused sandboxes don't count.`;
+export function capReason(
+  limit,
+  { own, others = 0, isAdmin = false, roleText = "" } = {},
+) {
+  // Whoever may only look can stop nothing, whatever the number.
+  if (roleText) return limitReached(limit, roleText);
+  if (others > 0 && limit.by === "plan")
+    return planReached(limit, own, isAdmin);
+  // An owner or admin sees every sandbox of the workspace.
+  if (others === 0 || isAdmin)
+    return limitReached(
+      limit,
+      "Hibernate or delete one to start another; hibernated and paused sandboxes don't count.",
+    );
+  return limitReached(
+    limit,
+    own > 0
+      ? "Hibernate or delete one of yours, or ask an owner or admin to stop another."
+      : "None of them is yours: ask an owner or admin to stop one.",
+  );
+}
+
+/**
+ * A plan counts the whole organization. Those that can't be seen here run in
+ * another workspace, where they can be the reader's own; for a member they can
+ * also be a colleague's in this one.
+ */
+function planReached(limit, own, isAdmin) {
+  if (!isAdmin)
+    return limitReached(
+      limit,
+      "Some of them can run in other workspaces of your organization. Hibernate or delete one there or here, or ask an owner or admin to stop one.",
+    );
+  return limitReached(
+    limit,
+    own > 0
+      ? "Some of them run in other workspaces of your organization. Hibernate or delete one there or here."
+      : "They run in other workspaces of your organization. Hibernate or delete one there.",
+  );
 }
 
 /** The code EE answers with when sandboxes can't run on this deployment. */
@@ -431,19 +479,31 @@ const NETWORK_ON_REASONS = new Set([
   "sandbox_network_posture",
 ]);
 
+/** caps.networkUnavailableCode when this workspace has not turned network on. */
+export const WORKSPACE_NETWORK_DISABLED = "workspace_network_disabled";
+
 /**
- * Why the create drawer offers network off only. EE leaves `full` out of
- * caps.networkModes for one of two causes: this workspace's settings (no
- * code), or this deployment cannot run a sandbox with the network on safely
- * (`networkUnavailableCode`, for example `runsc_required`: network on runs
- * only under gVisor). EE's reason for the second is written for whoever runs
- * the deployment ("an operator can install gVisor ..."), so it is worded here.
+ * Why the create drawer offers network off only, by EE's
+ * `networkUnavailableCode`: this workspace has not turned network on
+ * (`workspace_network_disabled`), the deployment does not allow it
+ * (`operator_network_disabled`), or the sandbox host lacks gVisor
+ * (`runsc_required`). An older EE sends no code for the workspace case. EE's
+ * own reason is written for whoever runs the deployment, so each cause is
+ * worded here, and an unknown code gets the general deployment sentence.
  */
 export function networkOffText(caps) {
-  if (caps?.networkUnavailableCode) {
-    return "Sandboxes with the network on can't run on this deployment right now, so new sandboxes here start with the network off: no network interface besides loopback.";
+  switch (caps?.networkUnavailableCode || null) {
+    case null:
+      return "This workspace offers sandboxes without a network only. The container has no network interface besides loopback.";
+    case WORKSPACE_NETWORK_DISABLED:
+      return "Network on is turned off for this workspace, so new sandboxes here start with the network off: no network interface besides loopback. A workspace owner or admin can turn it on in Sandbox settings.";
+    case "operator_network_disabled":
+      return "This deployment doesn't allow sandboxes with the network on, so new sandboxes here start with the network off: no network interface besides loopback. Whoever runs this deployment can allow it.";
+    case "runsc_required":
+      return "Sandboxes with the network on need the gVisor runtime, which this deployment's sandbox host doesn't have, so new sandboxes here start with the network off: no network interface besides loopback.";
+    default:
+      return "Sandboxes with the network on can't run on this deployment right now, so new sandboxes here start with the network off: no network interface besides loopback.";
   }
-  return "This workspace offers sandboxes without a network only. The container has no network interface besides loopback.";
 }
 
 // A deployment that runs its sandboxes on a separate sandbox machine answers
@@ -481,21 +541,104 @@ export function isSandboxesOff(error) {
   );
 }
 
+/**
+ * 402: billing lets no sandbox start. The server's sentence says why; an older
+ * server sends only a code word, as `reason` or as the message itself.
+ */
+export const isRefusedByBilling = (error) => error?.status === 402;
+const billingWord = (error) =>
+  [error.reason, error.message].find((text) =>
+    /^[a-z][a-z0-9_]*$/.test(text || ""),
+  );
+const CREDIT_USED_UP = "insufficient_credits";
+const PLAN_WITHOUT_SANDBOXES = "sandbox_concurrency_zero";
+// What the server says when it has no sentence for its reason.
+const SAYS_NO_CREDIT = /\binsufficient\b.*\bcredit/i;
+
+function billingText(error) {
+  const word = billingWord(error);
+  if (/\s/.test(error.message || "")) {
+    const isWrong =
+      word && word !== CREDIT_USED_UP && SAYS_NO_CREDIT.test(error.message);
+    if (!isWrong) return error.message;
+  }
+  return word === CREDIT_USED_UP
+    ? "Your organization has no credit left, so nothing was started. An owner can add credit or choose a plan."
+    : "Nothing was started: billing does not allow it at the moment. An owner can look under Billing.";
+}
+
+/** Whether another plan or more credit helps; an account on hold needs Billing. */
+export function isForPlans(error) {
+  const word = billingWord(error);
+  return word
+    ? [CREDIT_USED_UP, PLAN_WITHOUT_SANDBOXES].includes(word)
+    : SAYS_NO_CREDIT.test(error.message || "");
+}
+
 /** The message for a failed create, resume or restore, in words that fit it. */
 export function sandboxErrorText(error) {
   if (!error) return null;
+  if (error.signInExpired) {
+    return `${SIGN_IN_EXPIRED_TITLE}. Reload the page.`;
+  }
+  if (isRefusedByBilling(error)) return billingText(error);
   if (
     error.code === SANDBOXES_UNAVAILABLE &&
     NETWORK_ON_REASONS.has(error.reason)
   ) {
     return "Sandboxes with the network on can't start on this deployment right now, so nothing was started. Sandboxes with the network off are not affected.";
   }
+  if (error.detail?.managedCode === "content_too_large")
+    return "This sandbox holds more files than can be copied or saved at once. Delete large files you no longer need, then try again.";
   return error.message;
 }
 
 /** Shown under Pause: what it does and what happens after a day. */
 export const PAUSE_HELPER =
   "Stops running programs and keeps this sandbox's files. Resume starts it again quickly. After 24 hours paused, it is stopped and saved.";
+
+/**
+ * Where Pause would be, when this deployment has sandbox pause turned off: the
+ * sandbox's `actions.pause` is `{ available: false, reason }`, and a Pause call
+ * answers 409 with `detail.reason` `pause_unavailable` and Hibernate as the
+ * next step.
+ */
+export const PAUSE_UNAVAILABLE_TEXT =
+  "Pausing isn't available on this deployment. Hibernate instead: it ends the programs running in this sandbox and keeps its files, and Resume starts it again.";
+
+/** Said once a sandbox is hibernated: a job that ran in it does not go on. */
+export const hibernatedText = (name) =>
+  `Hibernated ${name}. Programs that ran in it have ended; its files are kept.`;
+
+/** True when EE refused a Pause because the deployment has pause turned off. */
+export function isPauseUnavailable(error) {
+  return (
+    error?.reason === "pause_unavailable" ||
+    error?.detail?.reason === "pause_unavailable"
+  );
+}
+
+/**
+ * True when the sandbox view says this deployment has pause turned off
+ * (`actions.pause: { available: false, reason }`), as opposed to a sandbox that
+ * cannot be paused right now (no reason) or a view without pause at all.
+ */
+export function pauseOffOnDeployment(sandbox) {
+  const pause = sandbox?.actions?.pause;
+  return (
+    pause !== null &&
+    typeof pause === "object" &&
+    pause.available === false &&
+    typeof pause.reason === "string" &&
+    pause.reason.length > 0
+  );
+}
+
+/** True when the sandbox view offers Pause (`true`, or `{ available: true }`). */
+export function pauseOffered(sandbox) {
+  const pause = sandbox?.actions?.pause;
+  return pause === true || pause?.available === true;
+}
 
 const STATE_WORDS = {
   hibernated: "hibernated",
@@ -527,6 +670,7 @@ export function pauseErrorText(error, state) {
   ) {
     return "The sandbox couldn't be paused, and it is still running.";
   }
+  if (isPauseUnavailable(error)) return PAUSE_UNAVAILABLE_TEXT;
   if (error.code === "conflict") {
     const words = STATE_WORDS[error.detail?.state ?? state] || "not running";
     return `This sandbox can't be paused while it is ${words}.`;
@@ -536,7 +680,7 @@ export function pauseErrorText(error, state) {
 
 /** The message for a failed Resume: the running-sandbox limit gets its own words. */
 export function resumeErrorText(error) {
-  if (error?.code === "quota_exceeded") {
+  if (error?.code === "quota_exceeded" && !isRefusedByBilling(error)) {
     return "You're at your running-sandbox limit. Stop or hibernate another sandbox, then resume this one.";
   }
   return sandboxErrorText(error);

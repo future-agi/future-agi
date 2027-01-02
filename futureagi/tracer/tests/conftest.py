@@ -5,6 +5,7 @@ Provides fixtures specific to tracer models and test data.
 
 import importlib.util
 import json
+import os
 import sys
 import uuid
 from datetime import timedelta
@@ -61,6 +62,28 @@ def is_metrics_suite_module(path: Path) -> bool:
     return _SUITE_PATHS.is_metrics_module(path, _BACKEND_ROOT)
 
 
+_TRACER_TESTS = Path(__file__).resolve().parent
+
+# Attachment modules that run only in their own Backend CI jobs, each with a
+# dedicated database. The value is the variable that job sets.
+ISOLATED_ATTACHMENT_MODULES = {
+    "test_attachment_simplify_review_schema_postgres.py": "ATT_SCHEMA_REVIEW_ISOLATED",
+    "test_attachment_completed_import_binding_postgres.py": "ATT_SCHEMA_REVIEW_ISOLATED",
+    "test_attachment_simplify_combined_review.py": "ATT_COMBINED_REVIEW",
+    "test_attachment_simplify_review_imports_db.py": "ATT_REVIEW_IMPORTS",
+}
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Collect an isolated attachment module only in the job that sets its
+    variable, instead of skipping it at collection in every shard."""
+    path = Path(collection_path)
+    gate = ISOLATED_ATTACHMENT_MODULES.get(path.name)
+    if gate is None or path.resolve().parent != _TRACER_TESTS:
+        return None
+    return None if os.environ.get(gate) == "1" else True
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     """Mark the Metrics suite before -m deselects and pytest-split shards."""
@@ -84,6 +107,21 @@ def _metric_schema_installed(monkeypatch):
     monkeypatch.setattr(schema_install._cache, "installed", True)
 
 
+@pytest.fixture(autouse=True)
+def _attachment_gate_trace_store(monkeypatch):
+    """The attachment reads' recording gate reads every physical row of the
+    traces it decides from the trace store (the evidence read). Here each
+    statement of that read finds no row, unless a test stands in for it with
+    spans of its own (test_attachment_recording_gate)."""
+    from tracer.services.attachments import recording_gate
+
+    monkeypatch.setattr(
+        recording_gate,
+        "execute_evidence",
+        lambda sql, params, settings, timeout_ms: [],
+    )
+
+
 @pytest.fixture
 def _debug_failures_readable(monkeypatch):
     """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure
@@ -98,6 +136,50 @@ def _debug_failures_readable(monkeypatch):
         lambda _: simulation_investigation.MIN_CONNECTED_CALLS,
     )
     monkeypatch.setattr(simulation_investigation, "failing_call_count", lambda _: 1)
+
+
+@pytest.fixture(autouse=True)
+def _stub_session_tombstone_task(monkeypatch):
+    """A CH-only session delete queues ClickHouse tombstones on commit
+    whenever ClickHouse is configured (test settings default it on); keep
+    transactional session-delete tests from reaching the Temporal server.
+    Tests that check the queueing patch ``apply_async`` themselves."""
+    from tracer.tasks import span_tombstones
+
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task,
+        "apply_async",
+        lambda *args, **kwargs: None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_stored_provider_calls(monkeypatch):
+    """A provider poll first reads which of its calls were deleted and which
+    carry saved tags whenever ClickHouse is configured (test settings default
+    it on). Here no call was stored before, unless a test patches these two
+    reads itself."""
+    from tracer.services import trace_tags
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    monkeypatch.setattr(
+        collector_tombstones, "deleted_trace_ids", lambda *args, **kwargs: set()
+    )
+    monkeypatch.setattr(
+        trace_tags, "collector_trace_tag_names", lambda *args, **kwargs: {}
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_deleted_picker_sessions(monkeypatch):
+    """The session pickers read the Postgres deletion markers of each page.
+    Many picker tests fake every read and use no database; here no session was
+    deleted, unless a test patches this read itself."""
+    from tracer.services.attachments import session_deletion
+
+    monkeypatch.setattr(
+        session_deletion, "deleted_survivor_ids", lambda *args, **kwargs: set()
+    )
 
 
 @pytest.fixture(autouse=True)

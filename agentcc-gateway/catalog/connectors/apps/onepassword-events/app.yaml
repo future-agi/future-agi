@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "onepassword-events"
-version: "1.0.0"
+version: "1.0.1"
 name: "1Password Enterprise"
 description: "Enterprise password management, Connect secrets vaults, and sign-in audit event streaming."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://developer.1password.com/docs/connect/connect-api-reference/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.1password.com/docs/connect/connect-api-reference/"

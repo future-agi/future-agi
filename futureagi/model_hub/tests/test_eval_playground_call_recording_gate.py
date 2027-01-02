@@ -32,6 +32,7 @@ from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as SimTestExecution
+from simulate.services.call_metadata_prompts import deduplicate_call_metadata_prompts
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -347,6 +348,40 @@ def test_call_metadata_holds_only_allow_listed_keys(
 def test_call_metadata_allow_list_ignores_a_non_dict():
     assert playground.playground_call_metadata(None) == {}
     assert playground.playground_call_metadata(["agent_description"]) == {}
+
+
+def test_a_large_runs_call_carries_the_agent_description(preview, call_execution):
+    # A run of 20 or more calls stores its repeated prompts once on the run.
+    execution = call_execution.test_execution
+    assert deduplicate_call_metadata_prompts(
+        execution, [call_execution], total_expected_calls=20
+    )
+    execution.save(update_fields=["execution_metadata"])
+    call_execution.save(update_fields=["call_metadata"])
+    call_execution.refresh_from_db()
+    assert "agent_description" not in call_execution.call_metadata
+
+    call_args, context = preview(call_execution)
+
+    assert context["call_metadata"] == KEPT_METADATA
+    # The simulator's own prompt moved with it and stays out of the eval.
+    sent = str(call_args)
+    assert "Simulator instructions" not in sent
+    assert "prompt_refs" not in sent
+
+
+def test_an_agent_description_the_run_no_longer_holds_is_left_out(
+    preview, call_execution
+):
+    metadata = {**call_execution.call_metadata, "prompt_refs": {}}
+    metadata["prompt_refs"]["agent_description"] = "0123456789abcdef"
+    del metadata["agent_description"]
+    call_execution.call_metadata = metadata
+    call_execution.save(update_fields=["call_metadata"])
+
+    _, context = preview(call_execution)
+
+    assert "agent_description" not in context["call_metadata"]
 
 
 # --- Recordings carried in the request's own inputs ---------------------------
@@ -1024,6 +1059,48 @@ def test_call_recording_urls_keeps_only_non_empty_url_strings():
             "recording_enabled": "yes",
             "audio_url": "   ",
         },
+    )
+
+    assert playground.call_recording_urls(call) == {url}
+
+
+def test_call_recording_urls_traverses_json_string_values():
+    nested_url = "https://recordings.example.test/json-nested.wav"
+    double_url = "https://recordings.example.test/json-double.wav"
+    list_url = "https://recordings.example.test/json-list.wav"
+    ignored_url = "https://example.test/not-a-recording.html"
+    call = SimpleNamespace(
+        recording_url=None,
+        stereo_recording_url=None,
+        provider_call_data={
+            "raw_payload": json.dumps(
+                {
+                    "artifact": {"recording_url": nested_url},
+                    "nested_json": json.dumps({"stereoRecordingUrl": double_url}),
+                    "docs_url": ignored_url,
+                }
+            ),
+        },
+        call_metadata={
+            "serialized_list": json.dumps([{"recordings": [list_url]}]),
+        },
+    )
+
+    found = playground.call_recording_urls(call)
+    assert found == {nested_url, double_url, list_url}
+    assert playground.payload_holds_any({"mapping": {"audio": nested_url}}, found)
+    assert playground.payload_holds_any({"mapping": {"audio": double_url}}, found)
+    assert playground.payload_holds_any({"mapping": {"audio": list_url}}, found)
+    assert not playground.payload_holds_any({"mapping": {"docs": ignored_url}}, found)
+
+
+def test_call_recording_urls_extracts_url_from_unparsable_json_under_recording_key():
+    url = "https://recordings.example.test/truncated-json.wav"
+    call = SimpleNamespace(
+        recording_url=None,
+        stereo_recording_url=None,
+        provider_call_data={"recording_blob": f'{{"url": "{url}"'},
+        call_metadata=None,
     )
 
     assert playground.call_recording_urls(call) == {url}

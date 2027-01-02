@@ -1,0 +1,5 @@
+model_hub/tests/test_ch25_annotation_queue_session_validation_sliceE.py
+tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py
+tracer/tests/test_ch25_session_eval_candidate_and_target_sliceC.py
+tracer/tests/test_ch25_session_trace_ids_sliceD.py
+tracer/tests/test_ch25_trace_session_fields_reader.py

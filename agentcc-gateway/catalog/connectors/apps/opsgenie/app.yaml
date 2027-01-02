@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "opsgenie"
-version: "1.0.0"
+version: "1.0.1"
 name: "Opsgenie"
 description: "Manage Opsgenie alerts, acknowledgements, incident escalation schedules, and on-call rotations."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.opsgenie.com/docs/api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.opsgenie.com/docs/api-overview"

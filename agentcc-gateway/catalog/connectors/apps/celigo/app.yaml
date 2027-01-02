@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "celigo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Celigo"
 description: "Cloud iPaaS managing ERP-to-SaaS integration flows, exports, and error queues."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.celigo.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.celigo.com"

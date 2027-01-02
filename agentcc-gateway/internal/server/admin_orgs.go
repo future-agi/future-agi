@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 
@@ -64,7 +67,43 @@ func redactOrgConfig(cfg *tenant.OrgConfig) *tenant.OrgConfig {
 		redacted.Routing = &routing
 	}
 	redacted.MCP = redactMCP(redacted.MCP)
+	redacted.Alerting = redactAlerting(redacted.Alerting)
 	return &redacted
+}
+
+// redactAlerting masks channel credentials in every admin GET.
+func redactAlerting(a *tenant.AlertingConfig) *tenant.AlertingConfig {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	if len(a.Channels) == 0 {
+		return &cp
+	}
+	cp.Channels = make([]*tenant.AlertChannelConfig, len(a.Channels))
+	for i, channel := range a.Channels {
+		if channel == nil {
+			continue
+		}
+		masked := *channel
+		if masked.URL != "" {
+			masked.URL = mcpSecretMask
+		}
+		if masked.SigningSecret != "" {
+			masked.SigningSecret = mcpSecretMask
+		}
+		if masked.RoutingKey != "" {
+			masked.RoutingKey = mcpSecretMask
+		}
+		if len(masked.Headers) > 0 {
+			masked.Headers = map[string]string{}
+			for key := range channel.Headers {
+				masked.Headers[key] = mcpSecretMask
+			}
+		}
+		cp.Channels[i] = &masked
+	}
+	return &cp
 }
 
 // mcpSecretMask replaces an MCP secret in every admin GET.
@@ -171,7 +210,43 @@ func gatewayContractOrgConfigToTenant(cfg *gatewayadmin.OrgConfig) (*tenant.OrgC
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
+	if err := validateOrgGuardrailConfig(out.Guardrails); err != nil {
+		return nil, err
+	}
 	return &out, nil
+}
+
+func validateOrgGuardrailConfig(gr *tenant.GuardrailConfig) error {
+	if gr == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(gr.Checks)) {
+		check := gr.Checks[name]
+		if check == nil {
+			return fmt.Errorf("guardrails.checks[%q] must not be null", name)
+		}
+		if err := validateConfidenceThreshold(check.ConfidenceThreshold); err != nil {
+			return fmt.Errorf("guardrails.checks[%q].confidence_threshold: %w", name, err)
+		}
+	}
+	for i, policy := range gr.KeyPolicies {
+		if policy == nil {
+			return fmt.Errorf("guardrails.key_policies[%d] must not be null", i)
+		}
+		for _, name := range slices.Sorted(maps.Keys(policy.Checks)) {
+			if policy.Checks[name] == nil {
+				return fmt.Errorf("guardrails.key_policies[%d].checks[%q] must not be null", i, name)
+			}
+		}
+	}
+	return nil
+}
+
+func validateConfidenceThreshold(t float64) error {
+	if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
+		return errors.New("must be finite and in [0, 1]")
+	}
+	return nil
 }
 
 func gatewayContractOrgConfigMapToTenant(configs map[string]*gatewayadmin.OrgConfig) (map[string]*tenant.OrgConfig, error) {
@@ -269,6 +344,18 @@ func (h *OrgConfigHandlers) refuseUnappliedPlacement(w http.ResponseWriter, orgI
 	return true
 }
 
+// notServed logs and returns, for the answer to a push, the MCP servers of the
+// config whose app has left the connector catalog or changed. They are left out
+// as at the gateway's start and at the regular sync; the rest of the config counts.
+func (h *OrgConfigHandlers) notServed(orgID string, cfg *tenant.OrgConfig) []string {
+	changed := cfg.MCPServersOfChangedApps(h.connectorCatalog)
+	ids := slices.Sorted(maps.Keys(changed))
+	for _, id := range ids {
+		slog.Warn("org config taken without one of its mcp servers", "org_id", orgID, "server", id, "reason", changed[id])
+	}
+	return ids
+}
+
 // SetOnConfigChange registers a callback invoked after any org config change.
 func (h *OrgConfigHandlers) SetOnConfigChange(fn func(orgID string)) {
 	h.onConfigChange = fn
@@ -342,7 +429,8 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := h.store.Set(orgID, cfg); err != nil {
+	applied, err := h.store.SetReturningApplied(orgID, cfg)
+	if err != nil {
 		writeOrgPublicationError(w, err)
 		return
 	}
@@ -359,6 +447,11 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 	resp := map[string]interface{}{
 		"status": "ok",
 		"org_id": orgID,
+		// false: this gateway keeps the newer config of the org that it holds.
+		"applied": applied,
+	}
+	if ids := h.notServed(orgID, cfg); len(ids) > 0 {
+		resp["mcp_servers_not_served"] = ids
 	}
 	if h.capLedgerStatus != nil {
 		if status := h.capLedgerStatus(r.Context()); status != "" {
@@ -499,12 +592,22 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"status": "ok",
 		"loaded": len(configs),
-	})
+	}
+	left := make(map[string][]string)
+	for orgID, cfg := range configs {
+		if ids := h.notServed(orgID, cfg); len(ids) > 0 {
+			left[orgID] = ids
+		}
+	}
+	if len(left) > 0 {
+		resp["mcp_servers_not_served"] = left
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
 }
 
 // SetOrgSectionsEnforced records the org config sections this node enforces,

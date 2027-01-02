@@ -13,6 +13,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/batch"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 )
@@ -85,7 +86,7 @@ func (s *Server) verifyDelegatedRequest(w http.ResponseWriter, r *http.Request) 
 			return nil, false
 		}
 	}
-	out := r.Clone(auth.WithDelegatedPrincipal(r.Context(), grant, r.Header.Get(auth.GrantHeader)))
+	out := r.Clone(middleware.WithBodyAlreadyRead(auth.WithDelegatedPrincipal(r.Context(), grant, r.Header.Get(auth.GrantHeader))))
 	out.Body = io.NopCloser(bytes.NewReader(body))
 	out.ContentLength = int64(len(body))
 	// Credentials live solely in the unexported context, not in metadata or
@@ -130,7 +131,12 @@ func (s *Server) delegatedChatHandler(w http.ResponseWriter, r *http.Request) {
 // The org's provider/guardrail config is resolved BEFORE the auth plugin.
 // Do not let a delegated request fall back to the node's org/provider here.
 func peekDelegatedKey(ctx context.Context, rc *models.RequestContext) bool {
+	isDelegated := true
 	key := auth.DelegatedPrincipal(ctx)
+	if key == nil {
+		key = auth.BundleTUIPrincipal(ctx)
+		isDelegated = false
+	}
 	if key == nil {
 		return false
 	}
@@ -142,7 +148,9 @@ func peekDelegatedKey(ctx context.Context, rc *models.RequestContext) bool {
 	recordKeyACL(rc, auth.KeyPeek{KeyType: key.KeyType, Metadata: key.Metadata})
 	// A console-run grant holds every attempt of the call to the models it
 	// names (console_run_cap.go).
-	stampConsoleRunCap(ctx, rc)
+	if isDelegated {
+		stampConsoleRunCap(ctx, rc)
+	}
 	return true
 }
 
@@ -297,11 +305,11 @@ func (s *Server) getDelegatedBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	b, err := s.batchProcessor.GetFor(batchID, caller.OrgID)
+	b, err := s.batchProcessor.GetForContext(r.Context(), batchID, caller.OrgID)
 	if writeBatchLookupError(w, err) {
 		return
 	}
-	writeBatchJSON(w, batchGetResponse(b))
+	writeBatch(w, r, b, nil, writeBatchLookupError)
 }
 
 // cancelDelegatedBatch cancels only a batch of the verified principal's org.
@@ -341,9 +349,8 @@ func consoleRunFallbackField(body []byte, r *http.Request) string {
 		return ""
 	}
 	for key, value := range fields {
-		switch strings.ToLower(key) {
-		case "models", "fallbacks", "provideroptions", "provider_options":
-			if v := strings.TrimSpace(string(value)); v != "null" && v != "[]" && v != "{}" {
+		for _, name := range []string{"models", "fallbacks", "providerOptions", "provider_options"} {
+			if v := strings.TrimSpace(string(value)); strings.EqualFold(key, name) && v != "null" && v != "[]" && v != "{}" {
 				return fmt.Sprintf("the %q field", key)
 			}
 		}

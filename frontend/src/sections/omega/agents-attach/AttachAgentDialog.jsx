@@ -241,7 +241,7 @@ export default function AttachAgentDialog({
                     value={agent.id}
                     control={<Radio size="small" />}
                     label={agent.name}
-                    sx={{ "& .MuiFormControlLabel-label": { fontSize: 14 } }}
+                    sx={{ "& .MuiFormControlLabel-label": { fontSize: 13 } }}
                   />
                 ))}
               </RadioGroup>

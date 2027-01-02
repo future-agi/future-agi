@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "robocorp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Robocorp"
 description: "Python-native Gen2 RPA Control Room for processes, work items, and vaults."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://robocorp.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://robocorp.com/docs"

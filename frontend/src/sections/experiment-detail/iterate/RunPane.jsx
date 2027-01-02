@@ -45,6 +45,12 @@ const RunPane = ({ dock, pending, onRun }) => {
   const activate = useActivateVersion();
   const external = !["agent", "prompt", "harness"].includes(kind);
   const ran = dock.draft?.ran ?? null;
+  // The answer that started it names no run (IterateResponseSerializer): its
+  // label is on its row of the runs list.
+  const ranLabel =
+    ran?.label ??
+    (dock.runs ?? []).find((r) => r.run_id === ran?.runId)?.label ??
+    "a new run";
   // K-3 (BL-06): the banner's publish gate (publishGate.js). A version the
   // banner already published reads as published here too (no second
   // activate of an active version).
@@ -130,7 +136,7 @@ const RunPane = ({ dock, pending, onRun }) => {
           color="text.secondary"
           data-testid="iterate-last-ran"
         >
-          {`Last run: ${ran.label}${ran.name ? ` (${ran.name})` : ""} · this draft is what it ran`}
+          {`Last run: ${ranLabel}${ran.versionId && ran.name ? ` (${ran.name})` : ""} · this draft is what it ran`}
         </Typography>
       ) : null}
       {/* iterate r2 G3 (P11): a draft the fix saved has a next step. */}
@@ -233,7 +239,7 @@ const RunPane = ({ dock, pending, onRun }) => {
             size="medium"
             loading={pending}
             onClick={() => onRun({ asIs: true })}
-            startIcon={<Iconify icon="mdi:replay" width={18} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={16} />}
             data-testid="iterate-rerun-as-is"
           >
             Rerun as is
@@ -253,7 +259,7 @@ const RunPane = ({ dock, pending, onRun }) => {
                 loading={pending}
                 disabled={Boolean(reason)}
                 onClick={() => onRun({ asIs: false })}
-                startIcon={<Iconify icon="mdi:play" width={18} />}
+                startIcon={<Iconify icon="solar:play-linear" width={16} />}
               >
                 {lands.newExperiment && !quickTest
                   ? "Test a fix in a new experiment"

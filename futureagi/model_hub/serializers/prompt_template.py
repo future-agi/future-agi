@@ -1,12 +1,13 @@
 import json
 import re
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import django_filters
 import structlog
 import yaml
-from django.db.models import Q
+from django.db import connection
+from django.db.models import Exists, OuterRef, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -27,8 +28,85 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
     workspace_filter,
 )
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.serializer_fields import JsonValueField
 
 logger = structlog.get_logger(__name__)
+
+PROMPT_NAME_MAX_LENGTH = cast(int, PromptTemplate._meta.get_field("name").max_length)
+
+
+def normalize_prompt_variable_names(variable_names):
+    """Represent every prompt variable as a sequence of row values.
+
+    Prompt APIs accept a scalar as a convenient one-row input.  Keeping the
+    normalization here also makes old rows safe: a string, number, boolean, or
+    null stored in a variable mapping is one value, never an iterable of
+    characters or a value that raises from ``len``. Anything but a mapping, such
+    as the plain list of names an agent step stores, holds no values.
+    """
+    if not isinstance(variable_names, dict):
+        return {}
+    return {
+        key: value if isinstance(value, list) else [value]
+        for key, value in variable_names.items()
+    }
+
+
+def prompt_variable_names_answer(variable_names):
+    """The stored values as an answer shows them.
+
+    Only a scalar inside a mapping changes. An empty value and the list that old
+    prompts hold go out as stored, because the web app and the SDKs read them.
+    """
+    if not isinstance(variable_names, dict):
+        return variable_names
+    return normalize_prompt_variable_names(variable_names)
+
+
+def prompt_name_taken(
+    request: Any, organization: Any, name: str, *, exclude_id: Any = None
+) -> bool:
+    """Whether another live prompt of the caller's workspace has exactly this name.
+
+    Prompts are fetched by name, so two prompts sharing one make both
+    unreachable that way.
+    """
+    prompts = PromptTemplate.no_workspace_objects.using("default").filter(
+        request_workspace_filter(request), name=name, organization=organization
+    )
+    if exclude_id is not None:
+        prompts = prompts.exclude(id=exclude_id)
+    return prompts.exists()
+
+
+def lock_prompt_name(organization: Any, name: str, *, wait: bool = True) -> bool:
+    """Hold ``name`` until the surrounding transaction ends.
+
+    Two requests that check a name at the same time would both find it free. The
+    lock covers the organization, not one workspace, because a default workspace
+    shares its names with the other default workspaces and with prompts that have
+    no workspace. Take it before any prompt row lock. A caller that already holds
+    row locks must pass ``wait=False``, which returns False when the name is held.
+    """
+    if connection.vendor != "postgresql":
+        return True
+    function = "pg_advisory_xact_lock" if wait else "pg_try_advisory_xact_lock"
+    key = f"prompt-name:{getattr(organization, 'pk', None)}:{name.strip()}"
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {function}(hashtextextended(%s, 0))", [key])
+        return wait or bool(cursor.fetchone()[0])
+
+
+def claim_prompt_name(
+    request: Any, organization: Any, name: str, *, exclude_id: Any = None
+) -> bool:
+    """Lock ``name`` and return whether the caller may give it to a prompt.
+
+    Call it in the transaction that writes the name.
+    """
+    lock_prompt_name(organization, name)
+    return not prompt_name_taken(request, organization, name, exclude_id=exclude_id)
 
 
 def visible_prompt_evaluators(template: PromptTemplate, *, request: Any = None):
@@ -130,12 +208,21 @@ def filter_prompt_version_evaluation_results(
 
 
 class VersionDefaultSerializer(serializers.Serializer):
-    version_name = serializers.CharField(required=True)
+    """The version to make the template's default: by its name ("v3"), or by
+    its id, which also reaches versions whose names are not "v<number>".
+    Exactly one of the two."""
+
+    version_name = serializers.CharField(required=False)
+    version_id = serializers.UUIDField(required=False)
 
     def validate(self, data):
+        if ("version_name" in data) == ("version_id" in data):
+            raise serializers.ValidationError(
+                {"version": "Send either version_name or version_id."}
+            )
         version = data.get("version_name")
         pattern = r"^v\d+$"  # Match v1, v2, v3, etc.
-        if not re.match(pattern, version):
+        if version is not None and not re.match(pattern, version):
             raise serializers.ValidationError(
                 {"version": "Version must be in the format 'v{version_num}'."}
             )
@@ -279,8 +366,8 @@ class CommitSerializer(serializers.Serializer):
 
 class DraftSerializer(serializers.Serializer):
     prompt_config = serializers.ListField()
-    variable_names = serializers.DictField()
-    evaluation_configs = serializers.ListField()
+    variable_names = serializers.DictField(required=False, default=dict)
+    evaluation_configs = serializers.ListField(required=False, default=list)
     metadata = serializers.JSONField(required=False, default=dict)
 
 
@@ -312,7 +399,8 @@ class UploadFileSerializer(serializers.Serializer):
 
 class CompareVersionsSerializer(serializers.Serializer):
     versions = serializers.ListField(child=serializers.CharField(), required=True)
-    is_run = serializers.CharField(required=False)
+    # Booleans and run-mode strings both reach the view's run-mode parser.
+    is_run = JsonValueField(required=False, allow_null=True)
 
     def validate(self, data):
         versions = data.get("versions")
@@ -335,6 +423,22 @@ class PromptTemplateSerializer(serializers.ModelSerializer):
             "created_by",
         ]
         read_only_fields = ["id", "organization", "created_by"]
+
+    def validate_name(self, value):
+        if self.instance is not None and value == self.instance.name:
+            return value
+        organization = request_organization(self.context.get("request"))
+        if organization is not None and not claim_prompt_name(
+            self.context["request"],
+            organization,
+            value,
+            exclude_id=getattr(self.instance, "pk", None),
+        ):
+            raise serializers.ValidationError(
+                get_error_message("TEMPLATE_ALREADY_EXIST"),
+                code="TEMPLATE_ALREADY_EXIST",
+            )
+        return value
 
     def validate_prompt_folder(self, value):
         if value is None:
@@ -479,9 +583,19 @@ class PromptExecutionSerializer(serializers.ModelSerializer):
 
 class PromptTemplateFilter(django_filters.FilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
-    version = django_filters.CharFilter(lookup_expr="iexact")
+    version = django_filters.CharFilter(method="filter_version")
     created_at = django_filters.DateTimeFromToRangeFilter()
     # is_default = django_filters.BooleanFilter()
+
+    def filter_version(self, queryset, name, value):
+        """Prompts that have a live version with this name, such as ``v1``."""
+        return queryset.filter(
+            Exists(
+                PromptVersion.no_workspace_objects.filter(
+                    original_template=OuterRef("pk"), template_version__iexact=value
+                )
+            )
+        )
 
     class Meta:
         model = PromptTemplate
@@ -685,17 +799,15 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
 
     @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_variable_names(self, obj):
-        var_names = obj.variable_names.copy()
-        if isinstance(var_names, list):
-            var_names = {}
+        var_names = normalize_prompt_variable_names(obj.variable_names)
+        var_names = {key: list(value) for key, value in var_names.items()}
+        stored = obj.original_template.variable_names
+        stored = stored if isinstance(stored, dict) else {}
         for key in list(var_names):
-            if isinstance(obj.original_template.variable_names, list):
-                og_temp_var_names = {}
-            else:
-                og_temp_var_names = obj.original_template.variable_names
-            value = og_temp_var_names.get(key)
+            # An empty value on the template does not hide the one of the version.
+            value = stored.get(key)
             if value is not None:
-                var_names[key] = value
+                var_names[key] = list(value) if isinstance(value, list) else [value]
         max_len = max((len(values) for values in var_names.values()), default=1)
         for _key, value in var_names.items():
             if len(value) < max_len:
@@ -737,41 +849,6 @@ class PromptHistoryExecutionFilter(django_filters.FilterSet):
         fields = ["template_name", "template_version", "created_at"]
 
 
-class SavePromptTemplateSerializer(serializers.Serializer):
-    prompt_config = serializers.ListField(child=serializers.DictField(), required=True)
-    name = serializers.CharField(max_length=255, required=False)
-    variable_names = serializers.JSONField(required=False)
-    description = serializers.CharField(max_length=255, required=False)
-
-
-class SaveNewVersionSerializer(serializers.Serializer):
-    prompt_id = serializers.UUIDField(required=True)
-    is_draft = serializers.BooleanField(required=False, default=False)
-    prompt_config = serializers.ListField(child=serializers.DictField(), required=False)
-    set_default = serializers.BooleanField(required=False, default=False)
-    version_name = serializers.CharField(required=False)
-
-    def validate(self, data):
-        set_default = data.get("set_default", False)
-        version = data.get("version_name")
-
-        # Make version required when set_default is True
-        if set_default and not version:
-            raise serializers.ValidationError(
-                {"version": "Version is required when set_default is True"}
-            )
-
-        # Validate version format if provided
-        if version is not None:
-            pattern = r"^v\d+$"  # Match v1, v2, v3, etc.
-            if not re.match(pattern, version):
-                raise serializers.ValidationError(
-                    {"version": "Version must be in the format 'v{version_num}'."}
-                )
-
-        return data
-
-
 class SingleEvaluationConfigSerializer(serializers.Serializer):
     """Serializer for a single evaluation configuration in PromptTemplate"""
 
@@ -783,6 +860,9 @@ class SingleEvaluationConfigSerializer(serializers.Serializer):
     error_localizer = serializers.BooleanField(required=False, default=False)
     kb_id = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, default=None
+    )
+    pinned_version_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
     )
 
     def validate(self, data):

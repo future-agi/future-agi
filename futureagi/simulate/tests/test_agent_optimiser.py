@@ -452,8 +452,8 @@ class TestGetCallExecutionsWithDetailsDB:
         # 1 - run_test lazy load
         # 1 - eval configs with select_related("eval_template") — fetched ONCE
         # 1 - call_executions with select_related("scenario")
-        # 2 - transcripts (per-call, separate N+1 — out of scope for this fix)
-        with django_assert_num_queries(6):
+        # 1 - transcripts prefetched in a single batch query across all calls
+        with django_assert_num_queries(5):
             result = get_call_executions_with_details(str(test_execution.id))
         assert result is not None
         assert len(result) == 2

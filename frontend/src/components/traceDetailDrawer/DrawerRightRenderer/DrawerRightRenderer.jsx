@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import AddToDataset from "../dialogue-boxes/add-to-dataset";
 import CreateNewDataset from "../dialogue-boxes/create-new-dataset";
 import ChainSpan from "./RightSpans/ChainSpan";
@@ -42,12 +42,19 @@ const DrawerRightRenderer = ({ observationSpan }) => {
     setCreateNewDatasetOpen(false);
   };
 
-  const attributes = getSpanAttributes(observationSpan);
-  const llmDataInput = getLlmData(observationSpan, "input");
-  llmDataInput.invocationParams =
-    attributes?.["llm.invocationParameters"] || null;
-
-  const llmDataOutput = getLlmData(observationSpan, "output");
+  const llmDataInput = useMemo(
+    () => ({
+      ...getLlmData(observationSpan, "input"),
+      invocationParams:
+        getSpanAttributes(observationSpan)?.["llm.invocationParameters"] ||
+        null,
+    }),
+    [observationSpan],
+  );
+  const llmDataOutput = useMemo(
+    () => getLlmData(observationSpan, "output"),
+    [observationSpan],
+  );
 
   const retrieveDocs = parseRetrieveDocs(observationSpan);
 
@@ -235,7 +242,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
           }}
           onClick={handleOpenAddToDataset}
         >
-          <Iconify icon="solar:add-linear" color="primary.main" width={20} />
+          <Iconify icon="solar:add-linear" color="primary.main" width={18} />
           Add to Dataset
         </Button> */}
 
@@ -261,7 +268,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
             <Iconify
               icon="solar:chat-square-code-linear"
               color="primary.main"
-              width={20}
+              width={18}
             />
             Prompt Playground
           </Button>
@@ -288,7 +295,7 @@ const DrawerRightRenderer = ({ observationSpan }) => {
             <Iconify
               icon="solar:graph-linear"
               color="primary.main"
-              width={20}
+              width={18}
             />
             View Embedding
           </Button>

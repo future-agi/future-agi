@@ -26,6 +26,7 @@ import {
 import { useCodeAgentEnvironments } from "src/api/errorFeed/epochFromIssue";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { AGENT_WAY_PREFIX, BUILD_PARAM } from "../buildDrawer/buildDraft";
+import { NEW_ENVIRONMENT } from "../workspace/returnToTopic";
 import { HANDOFF_COPY } from "./reviewCopy";
 
 interface EnvironmentRow {
@@ -51,6 +52,9 @@ interface LinkProjectModalProps {
   linkedAgent?: LinkedAgentRef | null;
   nonReadyEnvironments?: LinkedEnvironment[];
   onClose: () => void;
+  // Before the person leaves for an environment that takes nothing yet, or
+  // (NEW_ENVIRONMENT) to build one, so the opener can keep a way back.
+  onLeave?: (environmentId: string) => void;
   // The project is linked: go on into this environment's drawer.
   onLinked: (environmentId: string) => void;
 }
@@ -79,6 +83,7 @@ export default function LinkProjectModal({
   linkedAgent = null,
   nonReadyEnvironments = [],
   onClose,
+  onLeave,
   onLinked,
 }: LinkProjectModalProps) {
   const navigate = useNavigate();
@@ -105,8 +110,12 @@ export default function LinkProjectModal({
     ? `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=${AGENT_WAY_PREFIX}${linkedAgent!.id}`
     : `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=1`;
 
-  const onBuildEnvironment = () => {
+  const leaveFor = (environmentId: string) => {
+    onLeave?.(environmentId);
     onClose();
+  };
+  const onBuildEnvironment = () => {
+    leaveFor(NEW_ENVIRONMENT);
     navigate(buildEnvironmentTarget);
   };
 
@@ -163,7 +172,7 @@ export default function LinkProjectModal({
                 variant="outlined"
                 component={RouterLink}
                 href={paths.dashboard.simulate.environments.detail(env.id)}
-                onClick={onClose}
+                onClick={() => leaveFor(env.id)}
               >
                 {HANDOFF_COPY.openEnvironment(env.name || env.id)}
               </Button>
@@ -187,6 +196,19 @@ export default function LinkProjectModal({
         variant="no-results"
         icon="solar:link-linear"
         title={HANDOFF_COPY.noAgent}
+        description={HANDOFF_COPY.noAgentBody}
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            component={RouterLink}
+            href={buildEnvironmentTarget}
+            onClick={() => leaveFor(NEW_ENVIRONMENT)}
+          >
+            {HANDOFF_COPY.buildEnvironment}
+          </Button>
+        }
       />
     );
   } else {
@@ -229,7 +251,8 @@ export default function LinkProjectModal({
       open
       onClose={onClose}
       title={HANDOFF_COPY.linkTitle}
-      // With nothing to link, Close is the only way out.
+      // With nothing to link, the footer's one button is Close, as a
+      // secondary button: the empty state's Build environment leads on.
       actionBtnTitle={
         alreadyLinked
           ? HANDOFF_COPY.buildEnvironment
@@ -240,6 +263,7 @@ export default function LinkProjectModal({
               : HANDOFF_COPY.linkAndContinue
       }
       hideCancelBtn={none}
+      actionBtnProps={none ? { variant: "outlined", color: "inherit" } : {}}
       // The picked agent's current link must be known before it moves.
       isValid={alreadyLinked || none || Boolean(picked && detail.isSuccess)}
       isLoading={!alreadyLinked && link.isPending}

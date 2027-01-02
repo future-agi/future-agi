@@ -1,59 +1,61 @@
-schema: "connector-manifest/v1#provider"
-app: "together-ai"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: together-ai
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/together-ai/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/together-ai/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "agent"
+- agent
 auth:
-  kind: "api_key"
+  kind: api_key
   credentialParts:
-    - in: "header"
-      name: "Authorization"
-      secret: true
-      label: "Together AI API credential"
-      help: "Credential from your Together AI developer dashboard."
-      helpUrl: "https://docs.together.ai/reference/complete"
+  - in: header
+    name: Authorization
+    prefix: 'Bearer '
+    secret: true
+    label: Together AI API key
+    help: API key from your Together AI dashboard.
+    helpUrl: https://docs.together.ai/reference/complete
   verify:
-    tool: "list_models"
+    tool: list_models
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://docs.together.ai/reference/complete"
-    format: "openapi-3"
-    sha256: "1f8e369f2acf5893db455ef59a3f71bcfba72fc971406d7f5452e7738d7d5081"
-    licence: "Vendor API specification at together.xyz"
+    url: https://docs.together.ai/openapi.yaml
+    format: openapi-3
+    sha256: 77613d5006fa1606c17c10a01a536cdbde263e799fda4a48d204dbc030be2a02
+    licence: Vendor API specification at together.ai
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://docs.together.ai/reference/complete"
-    fetchedAt: "2026-12-03"
+- fact: upstream.spec
+  url: https://docs.together.ai/openapi.yaml
+  fetchedAt: '2026-12-30'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

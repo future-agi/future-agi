@@ -28,7 +28,7 @@ from agent_playground.serializers.graph_execution import (
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
-    prefetch_version_detail,
+    prefetch_run_version_detail,
 )
 from agent_playground.utils.reference_locks import (
     ReferenceChecks,
@@ -319,7 +319,7 @@ class GraphExecutionViewSet(GenericViewSet):
         """
         data = GraphExecutionSerializer(graph_execution).data
 
-        version = prefetch_version_detail(graph_execution.graph_version)
+        version = prefetch_run_version_detail(graph_execution.graph_version)
         checks: ReferenceChecks = {}
         version_data = GraphVersionDetailSerializer(
             version, context={"reference_checks": checks}
@@ -455,7 +455,9 @@ class GraphExecutionViewSet(GenericViewSet):
                 id=execution_id
             )
 
-            node_execution = NodeExecution.no_workspace_objects.get(
+            node_execution = NodeExecution.no_workspace_objects.select_related(
+                "node__node_template"
+            ).get(
                 id=node_execution_id,
                 graph_execution=graph_execution,
             )
@@ -501,6 +503,7 @@ class GraphExecutionViewSet(GenericViewSet):
                 entry = {
                     "port_id": ed.port_id,
                     "port_key": ed.port.key,
+                    "port_display_name": ed.port.display_name,
                     "port_direction": ed.port.direction,
                     "payload": None if blank else ed.payload,
                     "is_valid": True if blank else ed.is_valid,
@@ -517,6 +520,9 @@ class GraphExecutionViewSet(GenericViewSet):
                     "node_id": node.id,
                     "node_name": node.name,
                     "node_type": node.type,
+                    "node_template_name": (
+                        node.node_template.name if node.node_template else None
+                    ),
                     "status": run_status,
                     "started_at": started_at,
                     "completed_at": completed_at,

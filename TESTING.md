@@ -143,7 +143,7 @@ python3 scripts/image_size_budget.py check --image futureagi/standalone --arch a
   --ref localhost:5000/futureagi/standalone:ci --baseline futureagi/standalone:latest --standalone-install
 ```
 
-CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
+CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` (v1.68) to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
 
 ### Release image scan reports
 
@@ -182,10 +182,12 @@ and `Dockerfile.base`, `Dockerfile.simulation-runner`). What users see of them
 image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/images), whose tables are rendered from
 `deploy/images.toml`.
 
-- **One tag scheme.** `vX.Y.Z`, `vX.Y` and `latest` (`-slim` for the backend's
-  slim variant, `-gpu` for CUDA serving). A release builds every architecture,
-  checks it, and only then points all three tags at one multi-architecture
-  manifest (`build-image-multiarch.yml`). See [Tags](https://docs.futureagi.com/docs/self-hosting/images#tags).
+- **One tag scheme.** `vX.Y.Z` and `vX.Y` (`-slim` for the backend's slim
+  variant, `-gpu` for CUDA serving). A release builds every architecture,
+  checks it, and only then points both tags at one multi-architecture
+  manifest (`build-image-multiarch.yml`). `latest` stays on v1.68, for the
+  Compose files up to that release, which follow it (`move_latest` in
+  `release-images.yml`). See [Tags](https://docs.futureagi.com/docs/self-hosting/images#tags).
 - **The same OCI labels.** Every image sets the `org.opencontainers.image.*`
   labels that `deploy/images.toml` lists; `documentation` is
   `https://docs.futureagi.com/docs/self-hosting/images`. `version`, `revision` and `created` come from the `VERSION`,
@@ -197,8 +199,9 @@ image) is on [Container images](https://docs.futureagi.com/docs/self-hosting/ima
   Dockerfile, pinned by digest, so a rebuild of the same commit reuses the same
   layers. The deliberate exceptions are explained in each Dockerfile and listed
   as `floating` in the test's `IMAGES` table: `standalone`'s component images
-  and the simulation runner's backend default to `:latest` for a local build
-  (a release passes digests), and `code-executor` pins
+  and the simulation runner's backend default to `:latest`, which is v1.68, so a
+  build of this checkout passes them as build arguments (`bin/lib/build-local.sh`
+  does for Standalone, and a release passes digests), and `code-executor` pins
   `futureagi/code-executor-base` by an immutable version tag.
 - **One Go toolchain.** `fi-collector` and `agentcc-gateway` compile every
   command in one `golang` image, pinned by patch release and digest as
@@ -249,6 +252,48 @@ hadolint futureagi/Dockerfile.oss deploy/standalone/Dockerfile frontend/Dockerfi
 actionlint .github/workflows/*.yml
 ```
 
+### Code-executor base pin
+
+`futureagi/code-executor/Dockerfile` builds `FROM` the
+`futureagi/code-executor-base` tag it pins in `ARG CODE_EXECUTOR_BASE`, and
+base tags are immutable. When a pull request changes a file of the base's
+build recipe (`futureagi/code-executor/Dockerfile.base` or
+`futureagi/code-executor/requirements.sandbox.txt`; `RECIPE` in the script,
+equal to `PIN_INPUTS` in `.github/scripts/ci_scope.py`, which decides when the
+check runs), the
+`backend-ci.yml` job `code-executor base pin is new`
+(`scripts/code-executor-base-pin-check.py`, tested by
+`.github/scripts/test_code_executor_base_pin_check.py` in the Scope policy
+fixtures job) passes one of two pins:
+
+- **Unpublished**, pinned without a digest: Docker Hub's tag API and the
+  registry both answer 404 for the tag. The next release publishes it from the
+  release commit.
+- **Published first**, pinned as `vX.Y.Z@sha256:<index digest>`: the pinned
+  digest is the multi-arch index the tag resolves to, its linux platforms are
+  exactly linux/amd64 and linux/arm64 (an OCI index of OCI image manifests or
+  a Docker manifest list of Docker v2 manifests, never mixed), and it is an
+  index whose revision label is R: every platform's image carries the same
+  `org.opencontainers.image.revision` label, R. R comes from that label
+  alone; the check requires it to be a commit of the branch, an ancestor of
+  the head, at which the build recipe has the same mode and content as at
+  the head and in the merged tree. A published tag pinned without a digest
+  fails, and the message names the digest to pin.
+
+**Gate rule:** a publish-first pass is advisory until a maintainer verifies
+the `base-image-publish` run that produced the digest (run id, workflow path,
+checkout sha == R, output digest == pin). The job prints this as a
+`::warning::` annotation on every publish-first pass and appends it to the
+job summary.
+
+The test file also refuses, rather than models, what its `Dockerfile.base`
+parser cannot read the way BuildKit does: a parser directive other than a
+digest-pinned `# syntax=docker/dockerfile:<version>@sha256:<digest>`, a blank
+or comment line inside a continued instruction, a character outside
+printable ASCII (printable text in a comment line after the first
+instruction excepted), a quote or backslash in a `RUN`/`COPY`/`ADD` flag, and
+a `--from=` that is not a stage declared earlier with `FROM ... AS <name>`.
+
 ### Images, docs and the Helm chart
 
 These suites read files and need no Docker daemon and no services:
@@ -258,6 +303,12 @@ These suites read files and need no Docker daemon and no services:
 # image conventions (Image conventions above; deploy/images.toml), Standalone's
 # first-run page and boot summary.
 python3 -m unittest discover -s deploy/tests -v
+
+# unittest passes over plain test functions without a word. This runs the files that
+# hold them, and every other file no workflow names (installer secrets, overlays, chart):
+# "self-hosted install tests" in standalone-ci.yml. Needs bash, helm and docker compose.
+python3 -m pip install -r deploy/tests/selfhost-requirements.txt
+python3 deploy/tests/run_selfhost_tests.py
 
 # Reference data that must match the code, from futureagi/ in its virtualenv (uv sync --frozen):
 #   deploy/env-reference.toml has a row for every ${VAR} of the compose files and every
@@ -338,9 +389,10 @@ passwords in URLs) out, that `hack/support-bundle.sh` stops its port-forward
 when it finishes or is killed, and that `.prettierignore` keeps the
 pre-commit formatter off the templates and the files `values_docs.py` writes.
 `KUBE_VERSIONS` picks the Kubernetes versions kubeconform validates against
-(default, and CI: `1.27.0 1.37.0`), and `CRD_SCHEMAS` a mirror of the CRD
-schema catalog for the Gateway API, GKE, External Secrets, Argo CD and Flux
-kinds when CI has no network. `kind-smoke.sh` also checks that the first
+(default, and CI: `1.27.0 1.37.0`), while `KUBE_SCHEMAS` and `CRD_SCHEMAS`
+override the commit-pinned Kubernetes JSON schema and CRD schema catalog
+locations (Gateway API, GKE, External Secrets, Argo CD and Flux kinds) when
+CI has no network. `kind-smoke.sh` also checks that the first
 admin from `bootstrap.admin.existingSecret` signs in, that a resize of a
 bundled datastore's volume is refused and that `helm rollback` restores the
 chart's Secret.
@@ -404,7 +456,7 @@ refusals; real publisher verification is a separate read-only check described in
 
 After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
 unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
-from the repository root. Render the v2 schema so the live trajectory proofs
+from the repository root. Render the v2 schema so the live proofs
 exercise the readiness gate rather than skipping:
 
 ```bash
@@ -415,18 +467,15 @@ docker compose --env-file /dev/null \
 
 (
   set -e
-  schema=$(mktemp)
-  trap 'rm -f -- "$schema"' EXIT
-  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
   cd fi-collector
   OBS_TEST_CH_URL=http://127.0.0.1:18143 \
   OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
   OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
   OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
-  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
+  FI_LIVE_STAGE=ci \
   FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
+    -run '^(TestClickHouse|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
     ./cmd/fi-observed-catalog-backfill ./pkg/server
 )
 
@@ -510,7 +559,7 @@ CI covers frontend, sharded backend pytest, Go collector tests/builds, deploymen
 | `fi-collector-ci.yml`    | Collector/deployment PR changes, pushes to `dev`/`main`, merge queue, manual                                                                                              | Go race tests/builds, real observation integration, Compose/bootstrap contracts and installer syntax                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `images-ci.yml`          | PR changes and pushes on `dev`/`main` to Dockerfiles, image scripts, the build and release workflows, `deploy/images.toml` or `scripts/docs_site.py`; merge queue, manual | Image conventions (`test_image_standards.py`) and size budgets (`test_image_size_budget.py`), no image built                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `e2e-ci.yml`             | PRs into and pushes on `dev`/`main`, merge queue                                                                                                                          | Builds the changed images from PR code, boots the `futureagi-e2e` stack, runs the Playwright flows                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `standalone-ci.yml`      | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend                                                                                        | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack                                                                                                                                                                                                                                                                                                                                  |
+| `standalone-ci.yml`      | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend                                                                                        | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack. Runs the self-hosted install tests of `deploy/tests` that no other workflow runs                                                                                                                                                                                                                                                |
 | `helm-ci.yml`            | PRs into and pushes on `dev`/`main` that touch `deploy/helm/**`, the bootstrap or `create_user` command or the release-please files                                       | `hack/check.sh` (lint, template, kubeconform on Kubernetes 1.27 and 1.37, rendered invariants, values docs and schema) with Helm 3.22 and Helm 4.3, on the chart and on its package (`hack/package.sh`); fails on a subchart or a Bitnami image, and when the chart's `version` or `appVersion` drifts from the release manifest; then installs the chart on kind with bundled datastores and runs `hack/kind-smoke.sh`, including an in-place upgrade and a rollback                                                                            |
 | `release-images.yml`     | a `vX.Y.Z` tag, after one `production` review; manual, for single components (image builds: the newest release only)                                                      | Builds every image natively for amd64 and arm64 (the backend in both variants: the default tags and `-slim`), checks each against its size budget, then tags it; publishes the pinned code-executor base when it is new; then calls `helm-release.yml` for the chart                                                                                                                                                                                                                                                                             |
 | `helm-release.yml`       | called by `release-images.yml` at a `vX.Y.Z` tag once its images exist; manual retry from the tag                                                                         | Packages the chart with the images' digests, checks the package with Helm 3 and 4, installs it on kind with the published images, pushes it to GHCR (never over a published version), signs it with cosign, attests its provenance, attaches it to the GitHub Release with the images lock, the Hauler manifest and `support-bundle.sh`, and pushes the Artifact Hub metadata                                                                                                                                                                    |

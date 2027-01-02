@@ -128,7 +128,11 @@ export const filterAndSortProviders = (
   const filtered = providers.filter((p) => {
     if (!isVisibleProvider(p) && !p?.hasKey && !p?.has_key) return false;
     const providerId = String(p?.provider || "").toLowerCase();
-    if (DEPRECATED_PROVIDERS.includes(providerId) && !p?.hasKey && !p?.has_key) {
+    if (
+      DEPRECATED_PROVIDERS.includes(providerId) &&
+      !p?.hasKey &&
+      !p?.has_key
+    ) {
       return false;
     }
     const matchesSearch = providerMatchesSearch(p, search);
@@ -179,6 +183,11 @@ export const normalizeProviderStatus = (provider = {}) => {
       "",
     hasKey: provider.hasKey ?? provider.has_key ?? false,
     maskedKey: provider.maskedKey ?? provider.masked_key ?? null,
+    // A key connected in AI Gateway, managed there. Never part of hasKey: the
+    // card's edit and delete act on the key saved here.
+    gatewayConnected:
+      provider.gatewayConnected ?? provider.gateway_connected ?? false,
+    keySource: provider.keySource ?? provider.key_source ?? null,
     // The server's sentence when it marks the stored key or settings as not
     // valid; null otherwise. Cards show it as the server words it.
     configurationError:
@@ -221,12 +230,6 @@ export const getFilterOptions = ({
     },
   ];
 };
-
-// Platform calls on a saved provider key go straight to the provider, not
-// through the AI Gateway, so the gateway's logs, budgets and guardrails do
-// not cover them. Say so wherever these keys are added.
-export const DIRECT_PROVIDER_CALL_NOTICE =
-  "Prompts, evals, dataset runs and experiments call the provider directly with these keys, so AI Gateway logs, budgets and guardrails do not apply to those calls.";
 
 export const emptyStateContent = {
   all: {

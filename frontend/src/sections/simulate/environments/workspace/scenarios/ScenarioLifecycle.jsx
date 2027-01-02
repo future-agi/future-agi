@@ -128,7 +128,7 @@ export function LifecycleHeaderLine({ row }) {
         >
           <Iconify
             icon="solar:check-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.tertiary", flexShrink: 0 }}
           />
           {liveLabel}

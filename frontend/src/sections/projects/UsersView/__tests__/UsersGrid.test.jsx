@@ -11,42 +11,50 @@ vi.stubGlobal("localStorage", {
   setItem: (key, value) => storedValues.set(key, String(value)),
 });
 
-const { getMock, gridState, routeState, storeState, validated } = vi.hoisted(
-  () => {
-    const validated = [
-      {
-        column_id: "created_at",
-        filter_config: {
-          filter_type: "datetime",
-          filter_op: "between",
-          filter_value: [
-            "2026-03-01T00:00:00.000Z",
-            "2026-06-01T00:00:00.000Z",
-          ],
-        },
+const {
+  getMock,
+  gridState,
+  navigateMock,
+  routeState,
+  storeListeners,
+  storeState,
+  validated,
+} = vi.hoisted(() => {
+  const validated = [
+    {
+      column_id: "created_at",
+      filter_config: {
+        filter_type: "datetime",
+        filter_op: "between",
+        filter_value: [
+          "2026-03-01T00:00:00.000Z",
+          "2026-06-01T00:00:00.000Z",
+        ],
       },
-    ];
-    return {
-      getMock: vi.fn(),
-      gridState: { props: null, api: null },
-      routeState: { observeId: "proj-1" },
-      validated,
-      storeState: {
-        setGridApi: vi.fn(),
-        searchQuery: "",
-        selectedAll: false,
-        selectedRowsData: [],
-        setSelectedAll: vi.fn(),
-        setSelectedRowsData: vi.fn(),
-        clearSelection: vi.fn(),
-        columns: [],
-        setColumns: vi.fn(),
-        filters: validated,
-        setFilters: vi.fn(),
-      },
-    };
-  },
-);
+    },
+  ];
+  return {
+    getMock: vi.fn(),
+    navigateMock: vi.fn(),
+    gridState: { props: null, api: null },
+    routeState: { observeId: "proj-1" },
+    validated,
+    storeListeners: new Set(),
+    storeState: {
+      setGridApi: vi.fn(),
+      searchQuery: "",
+      selectedAll: false,
+      selectedRowsData: [],
+      setSelectedAll: vi.fn(),
+      setSelectedRowsData: vi.fn(),
+      clearSelection: vi.fn(),
+      columns: [],
+      setColumns: vi.fn(),
+      filters: validated,
+      setFilters: vi.fn(),
+    },
+  };
+});
 
 vi.mock("ag-grid-react", async () => {
   const ReactModule = await import("react");
@@ -72,18 +80,18 @@ vi.mock("ag-grid-react", async () => {
 vi.mock("src/styles/clean-data-table.css", () => ({}));
 vi.mock("../Store/usersStore", async () => {
   const { useSyncExternalStore } = await import("react");
-  const listeners = new Set();
   const subscribe = (listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
+    storeListeners.add(listener);
+    return () => storeListeners.delete(listener);
   };
   storeState.setFilters.mockImplementation((filters) => {
     storeState.filters = filters;
-    listeners.forEach((listener) => listener());
+    storeListeners.forEach((listener) => listener());
   });
   const useUsersStore = () => {
-    // A Zustand filter update must reach React.memo without changing props.
+    // Zustand filter or column updates must reach React.memo without changing props.
     useSyncExternalStore(subscribe, () => storeState.filters);
+    useSyncExternalStore(subscribe, () => storeState.columns);
     return storeState;
   };
   useUsersStore.setState = vi.fn();
@@ -108,11 +116,21 @@ vi.mock("../../LLMTracing/common", () => ({
 vi.mock("src/sections/project-detail/CompareDrawer/NoRowsOverlay", () => ({
   default: (content) => content,
 }));
-vi.mock("react-router", async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
-  useParams: () => ({ observeId: routeState.observeId }),
-}));
+vi.mock("react-router", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    // Record each call, then let the real router move.
+    useNavigate: () => {
+      const navigate = actual.useNavigate();
+      return (...args) => {
+        navigateMock(...args);
+        return navigate(...args);
+      };
+    },
+    useParams: () => ({ observeId: routeState.observeId }),
+  };
+});
 vi.mock("src/utils/axios", () => ({
   readQuery: (...args) => getMock(...args),
   default: { get: (...args) => getMock(...args) },
@@ -120,7 +138,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 import UsersGrid from "../UsersGrid";
-import * as listCursorPagination from "../../LLMTracing/listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
@@ -326,18 +344,95 @@ const emptyCheckpoints = (prefix) =>
     ]),
   );
 
-describe("UsersGrid deterministic pagination", () => {
-  beforeEach(() => {
-    getMock.mockReset();
-    gridState.props = null;
-    gridState.api = null;
-    routeState.observeId = "proj-1";
-    storeState.searchQuery = "";
-    storeState.filters = validated;
-    storeState.columns = [];
-    storeState.clearSelection.mockReset();
-    localStorage.clear();
+const resetGridTestState = () => {
+  getMock.mockReset();
+  navigateMock.mockReset();
+  window.history.replaceState(null, "", "/dashboard/users");
+  gridState.props = null;
+  gridState.api = null;
+  routeState.observeId = "proj-1";
+  storeState.searchQuery = "";
+  storeState.filters = validated;
+  storeState.columns = [];
+  storeState.clearSelection.mockReset();
+  localStorage.clear();
+};
+
+describe("UsersGrid row click opens user detail with the list window", () => {
+  const octWindow = JSON.stringify({
+    dateFilter: ["2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+    dateOption: "Custom",
   });
+  const novWindow = JSON.stringify({
+    dateFilter: ["2026-11-01 00:00:00", "2026-11-30 23:59:59"],
+    dateOption: "Custom",
+  });
+  const listUrl = (dateWindow) =>
+    `/dashboard/users?${new URLSearchParams({ userDateFilter: dateWindow })}`;
+  const clickRow = (handler, colId = "last_active") =>
+    act(() => {
+      handler({ colDef: { colId }, data: { user_id: "u 1" } });
+    });
+  const navigatedParams = () =>
+    new URLSearchParams(navigateMock.mock.calls[0][0].split("?")[1]);
+
+  beforeEach(() => {
+    resetGridTestState();
+    getMock.mockResolvedValue(usersResponse());
+  });
+
+  it("navigates to the detail page with the list's date window", async () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/dashboard/users/u%201"),
+    );
+    const current = new URLSearchParams(window.location.search);
+    expect(current.get("userTab")).toBe("sessions");
+    expect(current.get("sessionDateFilter")).toBe(octWindow);
+    expect(current.get("primaryTraceDateFilter")).toBe(octWindow);
+  });
+
+  it("forwards the default Past 7D window when none is in the URL", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked);
+
+    const params = navigatedParams();
+    expect(JSON.parse(params.get("sessionDateFilter")).dateOption).toBe("7D");
+    expect(params.get("primaryTraceDateFilter")).toBe(
+      params.get("sessionDateFilter"),
+    );
+  });
+
+  it("reads the window at click time from the first-render handler", () => {
+    window.history.replaceState(null, "", listUrl(octWindow));
+    renderGrid();
+    const handler = gridState.props.onCellClicked;
+
+    act(() => {
+      window.history.pushState(null, "", listUrl(novWindow));
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    clickRow(handler);
+
+    expect(navigatedParams().get("sessionDateFilter")).toBe(novWindow);
+  });
+
+  it("does not navigate from the actions column", () => {
+    renderGrid();
+
+    clickRow(gridState.props.onCellClicked, "actions");
+
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("UsersGrid deterministic pagination", () => {
+  beforeEach(resetGridTestState);
 
   it("uses project and end-user identity for cross-project AG Grid rows", () => {
     renderGrid();
@@ -975,11 +1070,11 @@ describe("UsersGrid deterministic pagination", () => {
         cursor_mode: true,
         page_size: 25,
         requested_columns: JSON.stringify([
-          "last_active",
-          "total_cost",
-          "num_sessions",
           "avg_trace_latency",
           "eval_score",
+          "last_active",
+          "num_sessions",
+          "total_cost",
         ]),
         attribute_keys: "[]",
       }),
@@ -2024,5 +2119,126 @@ describe("UsersGrid deterministic pagination", () => {
     expect(destroyedParams.fail).toHaveBeenCalledTimes(1);
     expect(currentParams.success).toHaveBeenCalledOnce();
     expect(props.setIsLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("ignores passive observe-list-refresh events when polling is off", async () => {
+    renderGrid();
+    await readPage(makeGridParams());
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId: "project-1", passive: true, reason: "interval" },
+        }),
+      );
+    });
+    expect(gridState.api.refreshServerSide).not.toHaveBeenCalled();
+  });
+
+  it("column reorder keeps the datasource and cursor page", async () => {
+    const initialCols = [
+      { id: "last_active", isVisible: true, groupBy: null },
+      { id: "total_cost", isVisible: true, groupBy: null },
+      { id: "num_sessions", isVisible: true, groupBy: null },
+      { id: "avg_trace_latency", isVisible: true, groupBy: null },
+      { id: "eval_score", isVisible: true, groupBy: null },
+    ];
+    storeState.columns = initialCols;
+    const page1Rows = Array.from({ length: 25 }, (_, i) => row(i));
+    const page2Rows = Array.from({ length: 25 }, (_, i) => row(25 + i));
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: page1Rows,
+          totalCount: 75,
+          countIsLowerBound: true,
+          hasMore: true,
+          nextCursor: "cursor-page-2",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: page2Rows,
+          totalCount: 75,
+          countIsLowerBound: true,
+          hasMore: true,
+          nextCursor: "cursor-page-3",
+        }),
+      )
+      .mockResolvedValueOnce(usersResponse({ rows: [row(50)] }));
+
+    const props = {
+      hasActiveFilter: false,
+      setHasData: vi.fn(),
+      setIsLoading: vi.fn(),
+      setSearchState: vi.fn(),
+      cellHeight: "Short",
+    };
+    render(<UsersGrid {...props} />);
+    await readPage(makeGridParams({ startRow: 0, endRow: 25 }));
+    await readPage(makeGridParams({ startRow: 25, endRow: 50 }));
+
+    const datasourceBefore = gridState.props.serverSideDatasource;
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    // Reorder the exact same visible columns (total_cost first).
+    act(() => {
+      storeState.columns = [
+        initialCols[1],
+        initialCols[0],
+        initialCols[2],
+        initialCols[3],
+        initialCols[4],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
+
+    expect(gridState.props.serverSideDatasource).toBe(datasourceBefore);
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    // Next page still uses the stored cursor and does not reset to page 0.
+    await readPage(makeGridParams({ startRow: 50, endRow: 75 }));
+    expect(getMock).toHaveBeenCalledTimes(3);
+    const [, config] = getMock.mock.calls[2];
+    expect(config.params.cursor).toBe("cursor-page-3");
+    expect(config.params).not.toHaveProperty("current_page_index");
+  });
+
+  it("hiding a column rebuilds the datasource and refetches without that column", async () => {
+    const initialCols = [
+      { id: "last_active", isVisible: true, groupBy: null },
+      { id: "total_cost", isVisible: true, groupBy: null },
+      { id: "num_sessions", isVisible: true, groupBy: null },
+    ];
+    storeState.columns = initialCols;
+    getMock.mockResolvedValue(usersResponse());
+
+    const props = {
+      hasActiveFilter: false,
+      setHasData: vi.fn(),
+      setIsLoading: vi.fn(),
+      setSearchState: vi.fn(),
+      cellHeight: "Short",
+    };
+    render(<UsersGrid {...props} />);
+    await readPage(makeGridParams());
+    const datasourceBefore = gridState.props.serverSideDatasource;
+
+    act(() => {
+      storeState.columns = [
+        initialCols[0],
+        { ...initialCols[1], isVisible: false },
+        initialCols[2],
+      ];
+      storeListeners.forEach((listener) => listener());
+    });
+
+    expect(gridState.props.serverSideDatasource).not.toBe(datasourceBefore);
+    await readPage(makeGridParams());
+    const [, config] = getMock.mock.calls.at(-1);
+    expect(config.params.requested_columns).toBe(
+      JSON.stringify(["last_active", "num_sessions"]),
+    );
   });
 });

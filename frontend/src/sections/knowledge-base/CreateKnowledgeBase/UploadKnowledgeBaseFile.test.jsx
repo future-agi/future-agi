@@ -162,7 +162,7 @@ describe("UploadKnowledgeBaseFile", () => {
     triggerDrop([], [rejection]);
 
     expect(mockEnqueue).toHaveBeenCalledWith(
-      "Unsupported file type. Please upload a TXT, MD or RTF file.",
+      "Unsupported file type. Please upload a PDF, DOCX, TXT, MD, or RTF file.",
       { variant: "error" },
     );
   });
@@ -213,6 +213,21 @@ describe("UploadKnowledgeBaseFile", () => {
         minSize: 1,
         maxSize: 5 * 1024 * 1024,
       }),
+    );
+  });
+
+  it("accepts PDF, DOCX, TXT, MD, and RTF in dropzone and displays matching copy", async () => {
+    render(React.createElement(TestWrapper));
+
+    expect(
+      screen.getByText("File formats supported: PDF, DOCX, TXT, MD, RTF"),
+    ).toBeTruthy();
+
+    const { useDropzone } = await import("react-dropzone");
+    const lastCall = useDropzone.mock.calls[useDropzone.mock.calls.length - 1][0];
+    const extensions = Object.values(lastCall.accept).flat();
+    expect(extensions).toEqual(
+      expect.arrayContaining([".pdf", ".docx", ".txt", ".md", ".rtf"]),
     );
   });
 });

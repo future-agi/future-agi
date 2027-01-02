@@ -287,6 +287,37 @@ describe("Sandbox detail: Overview", () => {
 });
 
 describe("Sandbox detail: Run", () => {
+  it("does not run the command again when it ends under a click on Cancel", async () => {
+    let handlers;
+    const api = fakeApi({
+      exec: vi.fn((_id, _input, options) => {
+        handlers = options;
+        return { close: vi.fn(), done: new Promise(() => {}) };
+      }),
+    });
+    renderSandboxes(<SandboxDetailPage />, { api, route: at("run") });
+    fireEvent.change(await screen.findByTestId("run-command"), {
+      target: { value: "./charge-once.sh" },
+    });
+    fireEvent.click(screen.getByTestId("run-submit"));
+    act(() =>
+      handlers.onEvent({
+        event: "started",
+        json: { execId: "exec_0123456789abcdef01234567" },
+      }),
+    );
+    const cancel = screen.getByTestId("run-cancel");
+    act(() =>
+      handlers.onEvent({
+        event: "exit",
+        json: { exitCode: 0, cancelled: false, timedOut: false },
+      }),
+    );
+    await screen.findByTestId("run-submit");
+    fireEvent.click(cancel);
+    expect(api.exec).toHaveBeenCalledTimes(1);
+  });
+
   it("streams a command's output and cancels it by its exec id", async () => {
     let handlers;
     let finish;
@@ -637,5 +668,41 @@ describe("Sandbox detail: tabs", () => {
       expect(screen.queryByTestId("services-unavailable")).toBeNull();
       unmount();
     }
+  });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open sandbox", async () => {
+    let expired = false;
+    const api = fakeApi({
+      get: vi.fn(async () => {
+        if (expired) {
+          throw new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          });
+        }
+        return sandboxView();
+      }),
+    });
+    const { queryClient } = renderSandboxes(<SandboxDetailPage />, {
+      api,
+      route: at(),
+    });
+    expect((await screen.findByTestId("sandbox-id")).textContent).toBe(ID);
+    expect(screen.queryByTestId("sandbox-detail-sign-in-expired")).toBeNull();
+
+    expired = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const banner = await screen.findByTestId("sandbox-detail-sign-in-expired");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("sandbox-id")).toHaveTextContent(ID);
   });
 });

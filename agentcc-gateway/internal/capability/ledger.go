@@ -21,15 +21,38 @@ const (
 	inFlightRetryAfterSec   = 2
 )
 
-// hold reserves micros on the org's managed credit for one attempt, keyed by
-// the attempt id. It returns the refusal to send instead: the credits plugin's 402
-// objects for credit that does not fit, and the 503
-// managed_billing_unavailable when the store is unreachable or has no
-// account (managed billing fails closed, never a 402).
-func (c *Core) hold(ctx context.Context, org, holdID string, micros int64, ttl time.Duration) *models.APIError {
+// SpendGuard is the managed spend guard as a capability call passes it
+// (spendguard.Guard): the pauses of the org's managed spend and its velocity
+// caps. Every admission ends in Settle or Void with the same hold id.
+type SpendGuard interface {
+	Admit(ctx context.Context, orgID, keyID string, estimateMicros int64, holdID string) *models.APIError
+	Settle(ctx context.Context, orgID, holdID string, billedMicros int64)
+	Void(ctx context.Context, orgID, holdID string)
+}
+
+// hold passes the spend guard and reserves micros on the org's managed credit
+// for one attempt, keyed by the attempt id. It returns the refusal to send
+// instead: the guard's, the credits plugin's 402 objects for credit that does
+// not fit, and the 503 managed_billing_unavailable when the store is
+// unreachable or has no account (managed billing fails closed, never a 402).
+func (c *Core) hold(ctx context.Context, org, keyID, holdID string, micros int64, ttl time.Duration) *models.APIError {
 	if c.opts.Ledger == nil {
 		return billingUnavailable(models.ReasonRedisUnavailable, 0)
 	}
+	if c.opts.SpendGuard == nil {
+		return c.reserve(ctx, org, holdID, micros, ttl)
+	}
+	if refused := c.opts.SpendGuard.Admit(ctx, org, keyID, micros, holdID); refused != nil {
+		return refused
+	}
+	refused := c.reserve(ctx, org, holdID, micros, ttl)
+	if refused != nil {
+		c.opts.SpendGuard.Void(context.Background(), org, holdID)
+	}
+	return refused
+}
+
+func (c *Core) reserve(ctx context.Context, org, holdID string, micros int64, ttl time.Duration) *models.APIError {
 	res, err := c.opts.Ledger.Reserve(ctx, org, holdID, micros, ttl, billing.ReserveNew)
 	if err != nil {
 		slog.Error("capability: managed reserve failed; refusing the call", "hold_id", holdID, "org_id", org, "error", err)
@@ -49,8 +72,8 @@ func (c *Core) hold(ctx context.Context, org, holdID string, micros int64, ttl t
 }
 
 // settle writes the attempt's spend (and releases its hold), once per hold
-// id. A failure is retried once; after that the hold expires unsettled and
-// reconciliation reports the drift, as the credits plugin does for model calls.
+// id. A failure is retried once immediately; if both tries fail, the spend
+// record is queued for durable replay rather than dropped.
 func (c *Core) settle(org, holdID string, rec billing.Settlement) {
 	res, err := c.opts.Ledger.Settle(context.Background(), org, holdID, rec)
 	if err != nil {
@@ -61,8 +84,14 @@ func (c *Core) settle(org, holdID string, rec billing.Settlement) {
 			"hold_id", holdID, "org_id", org)
 	}
 	if err != nil {
-		slog.Error("capability: settlement failed; the hold expires unsettled", "hold_id", holdID, "org_id", org,
+		if c.pendingSettlements != nil {
+			c.pendingSettlements.Enqueue(org, holdID, rec, err)
+		}
+		slog.Error("capability: settlement failed; queued for durable replay", "hold_id", holdID, "org_id", org,
 			"billed_micros", rec.BilledMicros, "error", err)
+	}
+	if c.opts.SpendGuard != nil {
+		c.opts.SpendGuard.Settle(context.Background(), org, holdID, rec.BilledMicros)
 	}
 }
 
@@ -70,6 +99,9 @@ func (c *Core) settle(org, holdID string, rec billing.Settlement) {
 func (c *Core) void(org, holdID string, rec billing.Settlement) {
 	if _, err := c.opts.Ledger.Void(context.Background(), org, holdID, rec); err != nil {
 		slog.Error("capability: void failed; the hold expires on its own", "hold_id", holdID, "org_id", org, "error", err)
+	}
+	if c.opts.SpendGuard != nil {
+		c.opts.SpendGuard.Void(context.Background(), org, holdID)
 	}
 }
 

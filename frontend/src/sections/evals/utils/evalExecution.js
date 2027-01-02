@@ -7,6 +7,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { parseRefusal, refusalMessage } from "src/utils/refusal";
 import { verifySpanReadResponse } from "src/sections/projects/LLMTracing/spanReadReference";
+import { takesContextOptions } from "src/sections/common/EvalPicker/evalPickerConfigUtils";
 
 import { resolvePath } from "./rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
@@ -57,9 +58,23 @@ export const buildAutoCtx = ({ rowType, currentRow, spanDetail }) => {
     };
   const traceId = currentRow.trace_id || currentRow.traceId;
   const sessionId = currentRow.session_id || currentRow.sessionId;
-  if (t === "Trace" && traceId) ctx.trace_id = traceId;
-  if (t === "Session" && sessionId) ctx.session_id = sessionId;
-  if (t === "VoiceCall" && traceId) ctx.trace_id = traceId;
+  const projectId =
+    currentRow.project_id ||
+    currentRow.projectId ||
+    spanDetail?.project_id ||
+    spanDetail?.projectId;
+  if (t === "Trace" && traceId) {
+    ctx.trace_id = traceId;
+    if (projectId) ctx.project_id = projectId;
+  }
+  if (t === "Session" && sessionId) {
+    ctx.session_id = sessionId;
+    if (projectId) ctx.project_id = projectId;
+  }
+  if (t === "VoiceCall" && traceId) {
+    ctx.trace_id = traceId;
+    if (projectId) ctx.project_id = projectId;
+  }
   return ctx;
 };
 
@@ -97,6 +112,72 @@ export const resolveMappingFromRow = (mapping, spanDetail, rowFields) => {
   return resolved;
 };
 
+// Maps each configured variable to the non-empty field path it was read from.
+export const mappedPaths = (mapping) => {
+  const paths = {};
+  for (const [variable, path] of Object.entries(mapping || {})) {
+    if (typeof path === "string" && path !== "") paths[variable] = path;
+  }
+  return paths;
+};
+
+export const evalTypeOf = (evalItem) =>
+  String(
+    evalItem?.evalType ??
+      evalItem?.eval_type ??
+      evalItem?.evalTemplate?.evalType ??
+      evalItem?.evalTemplate?.eval_type ??
+      "",
+  ).toLowerCase();
+
+export const evalTypeIdOf = (evalItem) =>
+  String(
+    evalItem?.evalTypeId ??
+      evalItem?.eval_type_id ??
+      evalItem?.evalTemplate?.config?.eval_type_id ??
+      evalItem?.evalTemplate?.config?.evalTypeId ??
+      "",
+  );
+
+const CALL_FIELDS = [
+  "status",
+  "call_type",
+  "started_at",
+  "duration_seconds",
+  "call_summary",
+  "ended_reason",
+];
+const CALL_AGENT_ROLES = new Set(["agent", "assistant", "bot"]);
+
+// The call a task's run hands an agent eval of a voice call (the server's
+// build_call_context): what was said, in order, and how the call went. Phone
+// numbers and recordings stay out, and so does the id, which would name a
+// simulation call. The judge reads it only where call context is on or its
+// prompt names the call.
+const buildVoiceCallCtx = (evalItem, callDetail) => {
+  if (!takesContextOptions(evalTypeOf(evalItem), evalItem?.model)) return {};
+  const said = callDetail?.transcript;
+  const transcript = (Array.isArray(said) ? said : [])
+    .filter((turn) => typeof turn?.content === "string" && turn.content.trim())
+    .map(({ role, content }) => ({
+      speaker: CALL_AGENT_ROLES.has(String(role).toLowerCase())
+        ? "agent"
+        : role || "unknown",
+      content,
+    }));
+  if (transcript.length === 0) return {};
+  const fields = CALL_FIELDS.map((key) => [key, callDetail[key]]).filter(
+    ([, value]) => value != null && value !== "",
+  );
+  return {
+    call_context: {
+      ...Object.fromEntries(fields),
+      message_count: transcript.length,
+      transcript,
+    },
+  };
+};
+
 // Returns: { ok, isComposite, output, reason, compositeResult, logId, raw, errorMessage }
 //
 // `singleEvalConfigExtras` / `compositeConfigExtras` are merged into the
@@ -109,7 +190,7 @@ export const executeEvalForRow = async ({
   spanDetail,
   mapping,
   rowFields,
-  codeParams,
+  codeParams = evalItem?.config?.params ?? evalItem?.params,
   errorLocalizerEnabled = false,
   compositeAdhocConfig = null,
   singleEvalConfigExtras = {},
@@ -128,6 +209,9 @@ export const executeEvalForRow = async ({
     ? {}
     : resolveMappingFromRow(mapping, spanDetail, rowFields);
 
+  const paths = isSession ? {} : mappedPaths(mapping);
+  const hasPaths = Object.keys(paths).length > 0;
+
   try {
     if (isComposite) {
       const compositeCtx = buildCompositeCtx({
@@ -139,6 +223,8 @@ export const executeEvalForRow = async ({
         config: compositeConfigExtras,
         codeParams,
       });
+      // The server pops `mapping_paths` from the config before the children run.
+      if (hasPaths) compositeConfig.mapping_paths = paths;
       const basePayload = {
         mapping: resolvedMapping,
         model,
@@ -175,21 +261,26 @@ export const executeEvalForRow = async ({
       };
     }
 
-    // Single-eval: sessions send `mapping_paths` (BE resolves against the
-    // real DB); other row types send the locally-resolved `mapping`.
+    // Single-eval: sessions send `mapping_paths` so the backend resolves
+    // values from `session_id`; other row types send the locally-resolved
+    // `mapping` along with the configured `mapping_paths`.
     const autoCtx = buildAutoCtx({ rowType: t, currentRow, spanDetail });
     const singleConfig = { ...singleEvalConfigExtras };
     if (!isSession) singleConfig.mapping = resolvedMapping;
     if (codeParams && Object.keys(codeParams).length > 0) {
       singleConfig.params = { ...(singleConfig.params || {}), ...codeParams };
     }
+    let singlePaths = null;
+    if (isSession) singlePaths = mapping || {};
+    else if (hasPaths) singlePaths = paths;
     const payload = {
       template_id: templateId,
       model,
       error_localizer: errorLocalizerEnabled,
       config: singleConfig,
-      ...(isSession ? { mapping_paths: mapping || {} } : {}),
+      ...(singlePaths ? { mapping_paths: singlePaths } : {}),
       ...autoCtx,
+      ...(t === "VoiceCall" ? buildVoiceCallCtx(evalItem, spanDetail) : {}),
     };
     const { data } = await axios.post(
       endpoints.develop.eval.evalPlayground,

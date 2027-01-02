@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gcp-gcs"
-version: "1.0.0"
+version: "1.0.2"
 name: "Google Cloud Storage"
 description: "List GCS buckets, enumerate and download objects, upload blobs, and delete objects via the."
 vendor:

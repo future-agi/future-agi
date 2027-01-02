@@ -105,7 +105,8 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
             identities = [builder.bounded_filter_row_identity(row) for row in rows]
             ids = list(dict.fromkeys(str(row["id"]) for row in rows))
             content = execute(
-                "content", builder.build_content_query(ids, span_identities=identities)
+                "content",
+                builder.build_content_query(ids, span_identities=identities),
             )
             if not _merge_span_page_content(
                 rows, content, builder=builder, keys=CONTENT_KEYS
@@ -121,7 +122,8 @@ def hydrate_page(reader, builder, payload, *, entity, request, timing=None):
             identities = builder.content_root_identities_for_rows(rows)
             ids = list(dict.fromkeys(str(row["trace_id"]) for row in rows))
             content = execute(
-                "content", builder.build_content_query(ids, root_identities=identities)
+                "content",
+                builder.build_content_query(ids, root_identities=identities),
             )
             if not builder.content_root_rows_match(rows, content):
                 raise replay.ReplayError("REPLAY_CONTENT_IDENTITY_OR_VERSION_DRIFT")

@@ -18,6 +18,7 @@ from simulate.models import (
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.agent_versions import (
     credentials_version,
+    discard_version,
     manual_version,
     set_production,
     upload_version,
@@ -276,6 +277,20 @@ def test_discard_refuses_production_and_retry_requeues_a_check(
         for row in auth_client.get(f"{AGENTS}{agent.id}/versions/").json()["results"]
     }
     assert rows[draft_id]["preflight_status"] == "discarded"
+
+
+def test_agents_page_discard_has_no_environment_context(auth_client, agent, production):
+    with patch(
+        "simulate.services.harness_agent_changes.github_head",
+        return_value=HeadResult("ok", "b" * 40),
+    ):
+        draft_id = _change(auth_client, agent, kind="sync").json()["version"]["id"]
+    draft = AgentVersion.objects.get(id=draft_id)
+
+    with patch("simulate.services.agent_versions.discard_agent_version") as discard:
+        discard_version(draft)
+
+    discard.assert_called_once_with(draft, by_environment=None)
 
 
 def test_an_environment_can_pin_to_a_version_and_follow_production_again(
@@ -1322,13 +1337,31 @@ class TestConfiguredAgentWithoutSideRow:
             == "Greet callers by name."
         )
 
-    def test_the_same_settings_make_no_version(self, livekit_agent):
+    def test_the_same_settings_make_one_version_that_can_be_built(self, livekit_agent):
         parent = livekit_agent.active_version
 
         version = manual_version(livekit_agent, settings={"agent_name": "old"})
+        again = manual_version(livekit_agent, settings={"agent_name": "old"})
 
-        assert version.id == parent.id
-        assert _versions(livekit_agent) == 1
+        assert version.id != parent.id
+        assert (
+            _side_row(version).source_kind
+            == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        )
+        # The repeat save makes no second version: it returns the current version.
+        assert again.id in {parent.id, version.id}
+        assert _versions(livekit_agent) == 2
+
+    def test_the_same_settings_backfill_once_for_legacy_agent(self, livekit_agent):
+        parent = livekit_agent.active_version
+
+        first = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert _side_row(first) is not None
+        assert _versions(livekit_agent) == 2
+
+        second = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert second.id in {parent.id, first.id}
+        assert _versions(livekit_agent) == 2
 
 
 PROBES = "simulate.services.harness_agent_versions._probe_values"
@@ -1409,3 +1442,175 @@ def test_only_the_changed_names_are_held_against_a_save():
             )
             == []
         )
+
+
+def test_passed_auto_version_exposes_can_settle_connector_and_settles_on_retry(
+    auth_client, agent, production
+):
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = ["VAPI_API_KEY"]
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is True
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_202_ACCEPTED, retried.content
+    assert retried.json()["message"] == "Connector settled"
+
+    runtime.refresh_from_db()
+    agent.refresh_from_db()
+    assert runtime.agent_payload["connector"] == "vapi"
+    assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert agent.provider == "vapi"
+
+    listed_after = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    row_after = next(
+        item
+        for item in listed_after.json()["results"]
+        if item["id"] == str(production.id)
+    )
+    assert row_after["can_settle_connector"] is False
+
+    second_retry = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert second_retry.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert second_retry.json()["code"] == "version_not_retryable"
+
+
+def test_passed_auto_version_without_complete_detected_provider_cannot_settle(
+    auth_client, agent, production
+):
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = []
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is False
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert retried.json()["code"] == "version_not_retryable"
+
+
+def test_passed_auto_version_with_livekit_provider_row_and_vapi_blob_cannot_settle(
+    auth_client, agent, production
+):
+    ProviderCredentials.objects.create(
+        agent_version=production,
+        provider_type="livekit",
+        server_url="wss://livekit.example.com",
+        api_key="lk-key",
+        api_secret="lk-secret",
+    )
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = ["VAPI_API_KEY"]
+    runtime.credential_fingerprints = {
+        "LIVEKIT_URL": "fp-url",
+        "LIVEKIT_API_KEY": "fp-key",
+        "LIVEKIT_API_SECRET": "fp-secret",
+        "VAPI_API_KEY": "fp-vapi",
+    }
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "credential_fingerprints",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is False
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert retried.json()["code"] == "version_not_retryable"
+
+    runtime.refresh_from_db()
+    agent.refresh_from_db()
+    assert runtime.agent_payload["connector"] == "auto"
+    assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+
+
+def test_passed_auto_version_with_legacy_provider_row_without_fingerprints_cannot_settle(
+    auth_client, agent, production
+):
+    ProviderCredentials.objects.create(
+        agent_version=production,
+        provider_type="livekit",
+        server_url="wss://livekit.example.com",
+        api_key="lk-key",
+        api_secret="lk-secret",
+    )
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = ["VAPI_API_KEY"]
+    runtime.credential_fingerprints = {}
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "credential_fingerprints",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is False
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert retried.json()["code"] == "version_not_retryable"

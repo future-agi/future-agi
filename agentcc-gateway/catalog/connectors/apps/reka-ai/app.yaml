@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "reka-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Reka AI"
 description: "Multimodal AI models reasoning natively over text, images, audio, and video."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.reka.ai"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.reka.ai"

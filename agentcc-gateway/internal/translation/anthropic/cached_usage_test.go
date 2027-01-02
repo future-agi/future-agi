@@ -84,7 +84,7 @@ func TestStream_MessageDeltaSplitsTheCachedCountFromTheInputCount(t *testing.T) 
 			Usage:   cachedUsage(80000, 120, `{"cached_tokens":40000}`),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	var deltas int
 	for _, e := range collectEvents(t, events, errs) {
 		if e["_event"] != "message_delta" {
@@ -112,7 +112,7 @@ func TestStream_MessageStartSplitsTheCachedCountFromTheInputCount(t *testing.T) 
 			Usage:   cachedUsage(300, 40, `{"cached_tokens":200}`),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	var starts int
 	for _, e := range collectEvents(t, events, errs) {
 		if e["_event"] != "message_start" {
@@ -185,7 +185,7 @@ func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T
 			Usage:   cachedUsage(300, 40, ""),
 		},
 	}
-	events, errs := tr.StreamEventsFromCanonical(context.Background(), feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
 	// Lay each event's usage over the last, as a client that merges them does.
 	overlaid := map[string]interface{}{}
 	var deltas int
@@ -213,5 +213,121 @@ func TestStream_MessageDeltaStatesTheCachedCountOnceMessageStartHas(t *testing.T
 	cached, _ := overlaid["cache_read_input_tokens"].(float64)
 	if input+cached != 300 {
 		t.Errorf("overlaid input_tokens %v + cache_read_input_tokens %v, want the last prompt count 300", input, cached)
+	}
+}
+
+func TestStream_MessageDeltaEmitsZeroCacheWriteWhenStartStatedCacheWrite(t *testing.T) {
+	startUsage := &models.Usage{
+		PromptTokens: 300,
+		TotalTokens:  300,
+		PromptDetails: models.PromptTokensDetails{
+			CachedTokens:     100,
+			CacheWriteTokens: 150,
+		},
+	}
+	finalUsage := &models.Usage{
+		PromptTokens:     300,
+		CompletionTokens: 40,
+		TotalTokens:      340,
+	}
+	chunks := []models.StreamChunk{
+		{
+			ID:      "cw",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}},
+			Usage:   startUsage,
+		},
+		{
+			ID:      "cw",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   finalUsage,
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
+	overlaid := map[string]interface{}{}
+	var deltas int
+	for _, e := range collectEvents(t, events, errs) {
+		switch e["_event"] {
+		case "message_start":
+			message, _ := e["message"].(map[string]interface{})
+			usage, _ := message["usage"].(map[string]interface{})
+			if usage["cache_creation_input_tokens"] != float64(150) {
+				t.Errorf("message_start cache_creation_input_tokens = %v, want 150", usage["cache_creation_input_tokens"])
+			}
+			for k, v := range usage {
+				overlaid[k] = v
+			}
+		case "message_delta":
+			deltas++
+			usage, _ := e["usage"].(map[string]interface{})
+			if v, ok := usage["cache_creation_input_tokens"]; !ok || v != float64(0) {
+				t.Errorf("message_delta cache_creation_input_tokens = %v (present=%v), want explicit 0", v, ok)
+			}
+			if v, ok := usage["cache_read_input_tokens"]; !ok || v != float64(0) {
+				t.Errorf("message_delta cache_read_input_tokens = %v (present=%v), want explicit 0", v, ok)
+			}
+			for k, v := range usage {
+				overlaid[k] = v
+			}
+		}
+	}
+	if deltas != 1 {
+		t.Fatalf("want one message_delta, got %d", deltas)
+	}
+	if overlaid["cache_creation_input_tokens"] != float64(0) {
+		t.Errorf("overlaid cache_creation_input_tokens = %v, want 0", overlaid["cache_creation_input_tokens"])
+	}
+	if overlaid["cache_read_input_tokens"] != float64(0) {
+		t.Errorf("overlaid cache_read_input_tokens = %v, want 0", overlaid["cache_read_input_tokens"])
+	}
+}
+
+func TestStream_MessageDeltaPreservesCacheReadWhenOnlyCacheWriteClears(t *testing.T) {
+	rawRead := json.RawMessage(`{"cached_tokens":120}`)
+	startUsage := &models.Usage{
+		PromptTokens: 300,
+		TotalTokens:  300,
+		PromptDetails: models.PromptTokensDetails{
+			CachedTokens:     120,
+			CacheWriteTokens: 80,
+		},
+	}
+	finalUsage := &models.Usage{
+		PromptTokens:        300,
+		CompletionTokens:    25,
+		TotalTokens:         325,
+		PromptTokensDetails: &rawRead,
+	}
+	chunks := []models.StreamChunk{
+		{
+			ID:      "cw-keep-read",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: strPtr("Hi")}}},
+			Usage:   startUsage,
+		},
+		{
+			ID:      "cw-keep-read",
+			Choices: []models.StreamChoice{{FinishReason: strPtr("stop")}},
+			Usage:   finalUsage,
+		},
+	}
+	events, errs := tr.StreamEventsFromCanonical(context.Background(), nil, feedChunks(chunks))
+	var deltas int
+	for _, e := range collectEvents(t, events, errs) {
+		if e["_event"] != "message_delta" {
+			continue
+		}
+		deltas++
+		usage, _ := e["usage"].(map[string]interface{})
+		if v, ok := usage["cache_read_input_tokens"]; !ok || v != float64(120) {
+			t.Errorf("message_delta cache_read_input_tokens = %v (present=%v), want 120", v, ok)
+		}
+		if v, ok := usage["cache_creation_input_tokens"]; !ok || v != float64(0) {
+			t.Errorf("message_delta cache_creation_input_tokens = %v (present=%v), want explicit 0", v, ok)
+		}
+		if usage["input_tokens"] != float64(180) {
+			t.Errorf("message_delta input_tokens = %v, want 180", usage["input_tokens"])
+		}
+	}
+	if deltas != 1 {
+		t.Fatalf("want one message_delta, got %d", deltas)
 	}
 }

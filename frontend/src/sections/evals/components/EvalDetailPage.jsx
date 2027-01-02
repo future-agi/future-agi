@@ -15,7 +15,10 @@ import {
   TextField,
   Tooltip,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
+import PropTypes from "prop-types";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { LoadingScreen } from "src/components/loading-screen";
 import React, {
@@ -38,6 +41,10 @@ import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 import {
   useEvalDetail,
@@ -52,14 +59,26 @@ import {
   useCompositeDetail,
   useUpdateCompositeEval,
 } from "../hooks/useCompositeEval";
+import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import InstructionEditor from "./InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
+import FewShotExamplesEditor, {
+  fewShotExamplesError,
+  partitionFewShotItems,
+  serializeFewShotExamples,
+} from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
+import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
+import {
+  loadDatasetPreviewSnapshot,
+  readDatasetPreviewParams,
+} from "./datasetPreviewHistory";
 import CompositeDetailPanel from "./CompositeDetailPanel";
 import {
   buildCompositeUpdatePayload,
@@ -67,12 +86,26 @@ import {
 } from "../Helpers/compositeRuntimeConfig";
 import EvalFeedbackTab from "./EvalFeedbackTab";
 import EvalGroundTruthTab from "./EvalGroundTruthTab";
+import EvalAlertsTab, { buildEvalAlertCreateUrl } from "./EvalAlertsTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
+import {
+  isTypedEvalType,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
+import NotInReleaseChip from "src/components/NotInRelease/NotInReleaseChip";
+import TypedEvalDetail from "../types/TypedEvalDetail";
+import { hasTypedDetail } from "../types/typedViews";
+import AgreementTab from "../alignment/AgreementTab";
 import BulkDeleteDialog from "./BulkDeleteDialog";
 import { EVAL_TAGS } from "../constant";
 import CustomTagInput from "./CustomTagInput";
-import { withPendingTag } from "./tagUtils";
+import {
+  categoryOf,
+  hasCategory,
+  toggleCategory,
+  withPendingTag,
+} from "./tagUtils";
 import JevOutputConfig from "./JevOutputConfig";
 import {
   buildJevMapping,
@@ -88,6 +121,8 @@ import {
   reconcileContextOptionsOnRowRefresh,
   resolveVersionEvalType,
 } from "../utils/evalUpdatePayload";
+import { resolveTestMappingSeed } from "../utils/evalTestMapping";
+import { compactDefinition } from "../utils/unsavedDefinition";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -101,16 +136,66 @@ import { buildDataInjection } from "src/sections/common/EvalPicker/evalPickerCon
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import AllowNaSwitch from "src/sections/common/EvalPicker/AllowNaSwitch";
+import { allowNaApplies } from "src/sections/common/EvalPicker/allowNaModel";
+import { isDecisionModel as isDecisionJudgeModel } from "src/sections/common/DecisionJudges/decisionModels";
+
+// A test whose result never arrives stops showing as running after this.
+const TEST_RESULT_TIMEOUT_MS = 60000;
 
 const ERROR_LOCALIZER_LOCKED_TOOLTIP =
   "Error Localization isn't enabled for this workspace.";
 
+const NO_MEDIA_MATCH = {
+  matches: false,
+  addListener: () => {},
+  removeListener: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: () => false,
+};
+const matchMediaOrWide = (query) =>
+  (typeof window !== "undefined" && window.matchMedia?.(query)) ||
+  NO_MEDIA_MATCH;
+
+// On a phone the eval form and the Test pane stack in one column, each at the
+// full page width (the page scrolls); from sm up they sit side by side in the
+// resizable split.
+const DetailsSplit = ({ stacked, leftPanel, rightPanel, ...splitProps }) =>
+  stacked ? (
+    <Box
+      data-layout="phone-stack"
+      sx={{ display: "flex", flexDirection: "column", gap: 3, pb: 2 }}
+    >
+      {leftPanel}
+      {rightPanel}
+    </Box>
+  ) : (
+    <ResizablePanels
+      {...splitProps}
+      leftPanel={leftPanel}
+      rightPanel={rightPanel}
+    />
+  );
+
+DetailsSplit.propTypes = {
+  stacked: PropTypes.bool.isRequired,
+  leftPanel: PropTypes.node.isRequired,
+  rightPanel: PropTypes.node.isRequired,
+};
+
 const EvalDetailPage = () => {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"), {
+    defaultMatches: false,
+    matchMedia: matchMediaOrWide,
+  });
   const { evalId } = useParams();
   const navigate = useNavigate();
   const { role } = useAuthContext();
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  const canCreateAlerts = useCanCreateAlerts();
   const [searchParams, setSearchParams] = useSearchParams();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so gated controls
@@ -144,6 +229,7 @@ const EvalDetailPage = () => {
   const [code, setCode] = useState("");
   const [codeLanguage, setCodeLanguage] = useState("python");
   const [model, setModel] = useState("turing_large");
+  const [reasoningEffort, setReasoningEffort] = useState(null);
   // Drop the seeded Turing default only once denial is confirmed, so entitled
   // users keep it through the capabilities fetch (and any config load).
   useEffect(() => {
@@ -153,7 +239,10 @@ const EvalDetailPage = () => {
   const [jevMapping, setJevMapping] = useState({});
   const [outputType, setOutputType] = useState("pass_fail");
   const [passThreshold, setPassThreshold] = useState(0.5);
+  const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [multiChoice, setMultiChoice] = useState(false);
   const [description, setDescription] = useState("");
   const [checkInternet, setCheckInternet] = useState(false);
@@ -166,6 +255,10 @@ const EvalDetailPage = () => {
   const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
+  const {
+    datasets: plainFewShotExamples,
+    inlineExamples: judgedFewShotExamples,
+  } = useMemo(() => partitionFewShotItems(fewShotExamples), [fewShotExamples]);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -185,7 +278,11 @@ const EvalDetailPage = () => {
   }, []);
 
   // Test state
-  const [testPassed, setTestPassed] = useState(false);
+  const [testPassed, setTestPassed] = useState(() => {
+    const preview = readDatasetPreviewParams(searchParams);
+    if (!preview.datasetId) return false;
+    return Boolean(loadDatasetPreviewSnapshot(evalId, preview.datasetId)?.result);
+  });
   const [testError, setTestError] = useState(null);
   const [isTesting, setIsTesting] = useState(false);
   const [testRanWorkingCopy, setTestRanWorkingCopy] = useState(false);
@@ -208,8 +305,23 @@ const EvalDetailPage = () => {
     return () => clearTimeout(timer);
   }, [testError]);
 
+  // Fallback for a test whose result never arrives: Save Version swaps the
+  // test panel to the Versions view, which unmounts the running tab and its
+  // onTestResult callback. Cancelled by every result so a stale timer never
+  // ends a later test.
+  const testTimeoutRef = useRef(null);
+  const clearTestTimeout = useCallback(() => {
+    if (testTimeoutRef.current) {
+      clearTimeout(testTimeoutRef.current);
+      testTimeoutRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearTestTimeout, [clearTestTimeout]);
+
   const handleTestResult = useCallback((success, result) => {
-    setTestPassed(true);
+    clearTimeout(testTimeoutRef.current);
+    testTimeoutRef.current = null;
+    setTestPassed(Boolean(success));
     setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
       success
@@ -277,8 +389,25 @@ const EvalDetailPage = () => {
   const [viewingVersion, setViewingVersion] = useState(null);
   const viewingVersionRef = useRef(null);
   viewingVersionRef.current = viewingVersion;
+  // Saved Tracing/Dataset test inputs the test panel starts from. Replaced
+  // (with a new key, which re-seeds those tabs) only when a version is
+  // loaded or saved, never by the Test button's auto-save, so a mapping the
+  // user is working on is not reset under them.
+  const [testMappingSeed, setTestMappingSeed] = useState(null);
+  const testMappingSeedCountRef = useRef(0);
+  const seedTestPanelFrom = useCallback((version) => {
+    testMappingSeedCountRef.current += 1;
+    setTestMappingSeed({
+      key: testMappingSeedCountRef.current,
+      ...resolveTestMappingSeed(version),
+    });
+  }, []);
   // The composite's live detail (children, weights).
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  // Every input its children read, a Code child's signature included.
+  const compositeUnionKeys = useCompositeChildrenUnionKeys(
+    (isComposite && compositeDetail?.children) || undefined,
+  );
   // After a save the saved form is the default version: stop viewing the
   // one it was loaded from.
   const stopViewingVersion = useCallback(() => {
@@ -316,10 +445,18 @@ const EvalDetailPage = () => {
     viewingVersionRef.current = null;
     setViewingVersion(null);
     setIsDirty(false);
-    setTestPassed(false);
+    const restoredPreview = readDatasetPreviewParams(searchParams);
+    const hasRestoredResult =
+      Boolean(restoredPreview.datasetId) &&
+      Boolean(
+        loadDatasetPreviewSnapshot(evalId, restoredPreview.datasetId)?.result,
+      );
+    setTestPassed(hasRestoredResult);
     setTestError(null);
     setTestRanWorkingCopy(false);
     setIsTesting(false);
+    clearTestTimeout();
+    setTestMappingSeed(null);
     setCustomTagInput("");
     setNavResetTick((n) => n + 1);
   }, [evalId]);
@@ -354,6 +491,7 @@ const EvalDetailPage = () => {
     setCode(nextForm.code);
     setCodeLanguage(nextForm.codeLanguage);
     setModel(nextForm.model);
+    setReasoningEffort(nextForm.reasoningEffort ?? null);
     setJevMapping(nextForm.jevMapping);
     setOutputType(nextForm.outputType);
     setPassThreshold(nextForm.passThreshold);
@@ -367,7 +505,10 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    setFewShotExamples(nextForm.fewShotExamples);
+    // One list as stored: the selector shows the datasets and plain examples,
+    // the editor those with a verdict. An untouched one is saved unchanged.
+    setFewShotExamples(nextForm.fewShotExamples || []);
+    setAllowNa(Boolean(nextForm.allowNa));
   }, []);
 
   useEffect(() => {
@@ -410,6 +551,7 @@ const EvalDetailPage = () => {
         )
           return;
       }
+      seedTestPanelFrom(versionToLoad);
 
       if (!versionToLoad) {
         // Deselect — restore to current eval data
@@ -493,6 +635,9 @@ const EvalDetailPage = () => {
       }
 
       const nextForm = deriveEvalFormStateFromVersion(versionToLoad, evalData);
+      Object.assign(nextForm, {
+        allowNa: Boolean(config.allow_na ?? evalData?.config?.allow_na),
+      });
       applyFormState(nextForm);
       if (version?.activated) {
         baselineFormStateRef.current = nextForm;
@@ -510,9 +655,16 @@ const EvalDetailPage = () => {
       evalData,
       isDirty,
       isComposite,
+      seedTestPanelFrom,
       setSearchParams,
     ],
   );
+
+  // An eval that opens on unsaved changes never loads a version; seed the
+  // test panel from the default version once the list arrives.
+  useEffect(() => {
+    if (!testMappingSeed && defaultVersion) seedTestPanelFrom(defaultVersion);
+  }, [testMappingSeed, defaultVersion, seedTestPanelFrom]);
 
   const prevDefaultRef = useRef({ evalId: null, id: null });
   useEffect(() => {
@@ -634,7 +786,16 @@ const EvalDetailPage = () => {
   const evalType = viewingVersion
     ? resolveVersionEvalType(viewingVersion, evalData)
     : evalData?.eval_type || "llm";
+  const showTypedDetail = isTypedEvalType(evalType) && hasTypedDetail(evalType);
+  const typedNotOffered = isTypedEvalType(evalType) && !showTypedDetail;
+  const agreementTabs = AgreementTab.ready ? ["agreement"] : [];
   const isSystemEval = evalData?.owner === "system";
+  const allowNaShown = allowNaApplies({
+    evalType,
+    isSystemEval,
+    decisionModel: isDecisionJudgeModel(model) ? model : null,
+    supportsNa: evalData?.supports_na,
+  });
 
   const hasDataInjection =
     evalType === "agent" &&
@@ -652,11 +813,17 @@ const EvalDetailPage = () => {
     !isComposite &&
     !hasTemplateVariable;
 
-  const variableTooltip = !instructions?.trim()
-    ? "Instructions are required"
-    : needsTemplateVariable
-      ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
-      : "";
+  // A code eval has no Instructions field: its hint is about the code.
+  const variableTooltip =
+    evalType === "code"
+      ? !code?.trim()
+        ? "Code is required"
+        : ""
+      : !instructions?.trim()
+        ? "Instructions are required"
+        : needsTemplateVariable
+          ? `Instructions must contain at least one ${templateFormat === "jinja" ? "Jinja" : "Mustache"} variable (e.g. {{input}})`
+          : "";
 
   const updateComposite = useUpdateCompositeEval(evalId);
 
@@ -707,18 +874,11 @@ const EvalDetailPage = () => {
   // Extract variables for the test panel
   const variables = useMemo(() => {
     // Composite templates have no declared required_keys of their own —
-    // the authoritative list is the union of each child's required_keys
-    // (backend surfaces these on `CompositeDetailResponse.children`).
+    // the authoritative list is the union of each child's inputs.
     // Without this path the TestPlayground would show no inputs to map
     // and Run Composite would fire with an empty mapping, causing every
     // child to fail at runtime.
-    if (isComposite) {
-      const union = new Set();
-      (compositeDetail?.children || []).forEach((child) => {
-        (child?.required_keys || []).forEach((k) => union.add(k));
-      });
-      return [...union];
-    }
+    if (isComposite) return compositeUnionKeys;
     const requiredKeys =
       evalData?.config?.required_keys || evalData?.required_keys || [];
     // For code evals the instructions field is reused by the backend to
@@ -738,7 +898,14 @@ const EvalDetailPage = () => {
       templateVars = matches.map((m) => m.replace(/\{\{|\}\}/g, "").trim());
     }
     return [...new Set([...requiredKeys, ...templateVars])];
-  }, [instructions, evalData, evalType, isComposite, compositeDetail]);
+  }, [
+    instructions,
+    templateFormat,
+    evalData,
+    evalType,
+    isComposite,
+    compositeUnionKeys,
+  ]);
 
   // The existing mapping/editor props retain their legacy names on the wire.
   const isJevModel = isDecisionModel(model);
@@ -794,6 +961,74 @@ const EvalDetailPage = () => {
   const jevError = jevErrors[0];
   const jevTestBlocked = Boolean(jevError || decisionLocked);
 
+  // What Test runs: the unsaved definition on screen, carried in the
+  // playground request's config.unsaved_definition so unsaved edits are
+  // scored directly without waiting on a saved version.
+  const unsavedDefinition = useMemo(() => {
+    if (!evalData || isSystemEval || isComposite || isViewingNonDefaultVersion)
+      return null;
+    const payload = buildEvalUpdatePayload(
+      {
+        evalType,
+        templateFormat,
+        instructions,
+        code,
+        codeLanguage,
+        model: evalType === "code" ? undefined : model,
+        reasoningEffort: evalType === "code" ? undefined : reasoningEffort,
+        jevMapping,
+        outputType,
+        passThreshold,
+        choiceScores,
+        multiChoice,
+        checkInternet,
+        agentMode,
+        summaryType,
+        connectorIds,
+        knowledgeBaseIds,
+        contextOptions,
+        errorLocalizerEnabled,
+        messages,
+        fewShotExamples,
+      },
+      { errorLocalizerAvailable, agentEvalLocked },
+    );
+    if (allowNaShown) {
+      payload.allow_na = allowNa;
+    }
+    return compactDefinition(payload);
+  }, [
+    evalData,
+    isSystemEval,
+    isComposite,
+    isViewingNonDefaultVersion,
+    evalType,
+    templateFormat,
+    instructions,
+    code,
+    codeLanguage,
+    model,
+    reasoningEffort,
+    jevMapping,
+    outputType,
+    passThreshold,
+    choiceScores,
+    multiChoice,
+    checkInternet,
+    agentMode,
+    summaryType,
+    connectorIds,
+    knowledgeBaseIds,
+    contextOptions,
+    errorLocalizerEnabled,
+    errorLocalizerAvailable,
+    agentEvalLocked,
+    messages,
+    fewShotExamples,
+    allowNaShown,
+    allowNa,
+  ]);
+
   // Save version
   const handleSaveVersion = useCallback(async () => {
     if (jevError) {
@@ -820,6 +1055,11 @@ const EvalDetailPage = () => {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
+    const exampleError = fewShotExamplesError(fewShotExamples);
+    if (exampleError) {
+      enqueueSnackbar(exampleError, { variant: "error" });
+      return;
+    }
     try {
       const dataInjection = buildDataInjection(contextOptions);
       const summary =
@@ -835,6 +1075,7 @@ const EvalDetailPage = () => {
         code,
         codeLanguage,
         model,
+        reasoningEffort,
         jevMapping,
         outputType,
         passThreshold,
@@ -856,6 +1097,7 @@ const EvalDetailPage = () => {
           errorLocalizerAvailable,
           agentEvalLocked,
         }),
+        allow_na: allowNaShown ? allowNa : undefined,
         description: description || null,
         tags: tagsToSave,
       };
@@ -891,12 +1133,17 @@ const EvalDetailPage = () => {
         error_localizer_enabled: errorLocalizerActive,
         template_format: templateFormat,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples: evalType === "llm" ? fewShotExamples : undefined,
+        few_shot_examples: ["llm", "agent"].includes(evalType)
+          ? serializeFewShotExamples(fewShotExamples)
+          : undefined,
+        allow_na: allowNaShown ? allowNa : undefined,
       };
+      const testMapping = testPlaygroundRef.current?.getTestMapping?.() ?? null;
       const newVersion = await createVersion.mutateAsync({
         config_snapshot: configSnapshot,
         criteria: evalType === "code" ? code : instructions,
         model,
+        ...(testMapping ? { test_mapping: testMapping } : {}),
       });
       enqueueSnackbar(`Version V${newVersion?.version_number ?? ""} saved`, {
         variant: "success",
@@ -904,7 +1151,15 @@ const EvalDetailPage = () => {
       setIsDirty(false);
       // Switch to viewing the newly created version
       if (newVersion?.version_number) {
-        setViewingVersion({ ...newVersion, config_snapshot: configSnapshot });
+        // The response carries the saved test inputs (merged with the tabs
+        // this save did not send), so the panel reopens with them.
+        const savedVersion = {
+          ...newVersion,
+          config_snapshot: configSnapshot,
+          test_mapping: newVersion.test_mapping ?? null,
+        };
+        seedTestPanelFrom(savedVersion);
+        setViewingVersion(savedVersion);
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
@@ -939,6 +1194,7 @@ const EvalDetailPage = () => {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     outputType,
     passThreshold,
     choiceScores,
@@ -958,9 +1214,12 @@ const EvalDetailPage = () => {
     jevMapping,
     messages,
     fewShotExamples,
+    allowNa,
+    allowNaShown,
     updateEval,
     createVersion,
     enqueueSnackbar,
+    seedTestPanelFrom,
     setSearchParams,
   ]);
 
@@ -1037,6 +1296,7 @@ const EvalDetailPage = () => {
           code,
           codeLanguage,
           model,
+          reasoningEffort,
           jevMapping,
           outputType,
           passThreshold,
@@ -1060,6 +1320,10 @@ const EvalDetailPage = () => {
           buildEvalUpdatePayload(currentFormState, buildFlags),
           evalType,
         );
+        const savedCfg = evalData?.config || {};
+        if (allowNaShown && allowNa !== Boolean(savedCfg.allow_na)) {
+          diffPayload.allow_na = allowNa;
+        }
         await updateEval.mutateAsync(diffPayload);
         baselineFormStateRef.current = currentFormState;
         stopViewingVersion();
@@ -1081,11 +1345,17 @@ const EvalDetailPage = () => {
         stopViewingVersion();
       }
       testPlaygroundRef.current?.runTest?.(evalId);
+      clearTestTimeout();
+      testTimeoutRef.current = setTimeout(() => {
+        testTimeoutRef.current = null;
+        setIsTesting(false);
+      }, TEST_RESULT_TIMEOUT_MS);
     } catch (error) {
-      handleTestResult(
-        false,
-        getSafeActionErrorMessage(error, "Failed to run test"),
-      );
+      const message = getSafeActionErrorMessage(error, "Failed to run test");
+      // The line beside the button is cut to a few words; a refused composite
+      // save says what to change, so show all of it.
+      if (isComposite) enqueueSnackbar(message, { variant: "error" });
+      handleTestResult(false, message);
       setIsTesting(false);
     }
   }, [
@@ -1107,6 +1377,7 @@ const EvalDetailPage = () => {
     code,
     codeLanguage,
     model,
+    reasoningEffort,
     outputType,
     passThreshold,
     choiceScores,
@@ -1119,9 +1390,12 @@ const EvalDetailPage = () => {
     contextOptions,
     messages,
     fewShotExamples,
+    allowNa,
+    allowNaShown,
     updateEval,
     updateComposite,
     handleTestResult,
+    clearTestTimeout,
     compositeName,
     compositeDescription,
     compositeAggEnabled,
@@ -1219,8 +1493,15 @@ const EvalDetailPage = () => {
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <Breadcrumbs>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
+            ...(isPhone && { minWidth: 0, flexWrap: "wrap", rowGap: 0.5 }),
+          }}
+        >
+          <Breadcrumbs sx={isPhone ? { minWidth: 0 } : undefined}>
             <Link
               underline="hover"
               color="text.secondary"
@@ -1229,7 +1510,11 @@ const EvalDetailPage = () => {
             >
               Evals List
             </Link>
-            <Typography color="text.primary" fontWeight={600}>
+            <Typography
+              color="text.primary"
+              fontWeight={600}
+              sx={isPhone ? { overflowWrap: "anywhere" } : undefined}
+            >
               {evalData.name}
             </Typography>
           </Breadcrumbs>
@@ -1247,7 +1532,7 @@ const EvalDetailPage = () => {
                 px: 1,
                 py: 0.25,
                 borderRadius: "4px",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 600,
                 backgroundColor: "status.warning.bg",
                 color: "status.warning.fg",
@@ -1261,7 +1546,7 @@ const EvalDetailPage = () => {
               px: 1,
               py: 0.25,
               borderRadius: "4px",
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               backgroundColor: `status.${typeRole}.bg`,
               color: `status.${typeRole}.fg`,
@@ -1273,7 +1558,7 @@ const EvalDetailPage = () => {
                   ? "Code"
                   : evalType === "agent"
                     ? "Agent"
-                    : "LLM";
+                    : typedEvalLabel(evalType) ?? "LLM";
               }
               const typeLabels = { code: "Code", agent: "Agent", llm: "LLM" };
               const kids =
@@ -1294,6 +1579,24 @@ const EvalDetailPage = () => {
           </Box>
         </Box>
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+          {evalData?.name && (
+            <Tooltip title={canCreateAlerts ? "" : VIEWER_CANT_CREATE_ALERTS}>
+              <span>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  disabled={!canCreateAlerts}
+                  startIcon={
+                    <Iconify icon="solar:bell-bing-linear" width={16} />
+                  }
+                  onClick={() => navigate(buildEvalAlertCreateUrl(evalId))}
+                >
+                  Create alert
+                </Button>
+              </span>
+            </Tooltip>
+          )}
           {isSystemEval ? (
             <Typography variant="caption" color="text.disabled">
               Read-only (system eval)
@@ -1305,7 +1608,7 @@ const EvalDetailPage = () => {
                 aria-label="More actions"
                 onClick={(e) => setMenuAnchor(e.currentTarget)}
               >
-                <Iconify icon="solar:menu-dots-bold" width={20} />
+                <Iconify icon="solar:menu-dots-bold" width={18} />
               </IconButton>
               <Menu
                 anchorEl={menuAnchor}
@@ -1345,7 +1648,7 @@ const EvalDetailPage = () => {
                       });
                     }}
                   >
-                    <Iconify icon="solar:copy-bold" width={16} sx={{ mr: 1 }} />{" "}
+                    <Iconify icon="solar:copy-bold" width={14} sx={{ mr: 1 }} />{" "}
                     Duplicate
                   </MenuItem>
                 </CustomTooltip>
@@ -1363,7 +1666,7 @@ const EvalDetailPage = () => {
                   >
                     <Iconify
                       icon="solar:trash-bin-trash-bold"
-                      width={16}
+                      width={14}
                       sx={{ mr: 1 }}
                     />{" "}
                     Delete
@@ -1389,24 +1692,55 @@ const EvalDetailPage = () => {
         onChange={handleTabChange}
         sx={{ mb: 1.5, flexShrink: 0, width: "fit-content" }}
       >
-        {(evalType === "code" || isComposite
-          ? ["details", "usage"]
-          : ["details", "usage", "feedback", "ground_truth"]
+        {(evalType === "code" || isComposite || isTypedEvalType(evalType)
+          ? ["details", "usage", "alerts", ...agreementTabs]
+          : [
+              "details",
+              "usage",
+              "alerts",
+              "feedback",
+              "ground_truth",
+              ...agreementTabs,
+            ]
         ).map((tab) => {
           const labels = {
             details: "Eval Details",
             usage: "Usage",
+            alerts: "Alerts",
             feedback: "Feedback",
             ground_truth: "Ground Truth",
+            agreement: "Agreement",
           };
           return <Tab key={tab} value={tab} label={labels[tab]} />;
         })}
       </SegmentedTabs>
 
+      {/* ═══ W7: a typed eval's own Details ═══ */}
+      {activeTab === "details" && showTypedDetail && (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <TypedEvalDetail
+            evalType={evalType}
+            templateId={evalId}
+            evalData={evalData}
+          />
+        </Box>
+      )}
+
+      {/* A typed eval this release does not offer: never the judge editor, whose
+          Save would write a judge over its definition. */}
+      {activeTab === "details" && typedNotOffered && (
+        <Box>
+          <NotInReleaseChip />
+        </Box>
+      )}
+
       {/* ═══ Eval Details Tab — playground layout ═══ */}
-      {activeTab === "details" && (
-        <Box sx={{ flex: 1, minHeight: 0 }}>
-          <ResizablePanels
+      {activeTab === "details" && !showTypedDetail && !typedNotOffered && (
+        <Box
+          sx={{ flex: 1, minHeight: 0, ...(isPhone && { overflowY: "auto" }) }}
+        >
+          <DetailsSplit
+            stacked={isPhone}
             initialLeftWidth={55}
             minLeftWidth={35}
             maxLeftWidth={75}
@@ -1418,7 +1752,7 @@ const EvalDetailPage = () => {
                   flexDirection: "column",
                   gap: 2.5,
                   px: 0.5,
-                  pr: 2,
+                  pr: isPhone ? 0.5 : 2,
                   py: 0.5,
                   height: "100%",
                   // System evals: show not-allowed cursor on all disabled MUI inputs
@@ -1449,12 +1783,12 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:eye-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "primary.main", flexShrink: 0 }}
                       />
                       <Typography
                         variant="caption"
-                        sx={{ flex: 1, fontSize: "12px" }}
+                        sx={{ flex: 1, fontSize: "11px" }}
                       >
                         Viewing{" "}
                         <strong>V{viewingVersion.version_number}</strong>{" "}
@@ -1494,6 +1828,7 @@ const EvalDetailPage = () => {
                     childWeights={compositeChildWeights}
                     editable={!isSystemEval}
                     disabled={isSaving}
+                    templateId={evalId}
                     onNameChange={(v) => {
                       setCompositeName(v);
                       markDirty();
@@ -1553,6 +1888,11 @@ const EvalDetailPage = () => {
                       setModel(v);
                       markDirty();
                     }}
+                    reasoningEffort={reasoningEffort}
+                    onReasoningEffortChange={(v) => {
+                      setReasoningEffort(v);
+                      markDirty();
+                    }}
                     templateFormat={templateFormat}
                     onTemplateFormatChange={setTemplateFormat}
                     datasetColumns={datasetColumns}
@@ -1604,8 +1944,7 @@ const EvalDetailPage = () => {
                       messages={messages}
                       onMessagesChange={(msgs) => {
                         setMessages(msgs);
-                        const sysMsg = msgs.find((m) => m.role === "system");
-                        if (sysMsg) setInstructions(sysMsg.content);
+                        setInstructions(deriveLlmInstructions(msgs));
                         markDirty();
                       }}
                       templateFormat={templateFormat}
@@ -1615,21 +1954,42 @@ const EvalDetailPage = () => {
                         setModel(v);
                         markDirty();
                       }}
+                      reasoningEffort={reasoningEffort}
+                      onReasoningEffortChange={(v) => {
+                        setReasoningEffort(v);
+                        markDirty();
+                      }}
                       datasetColumns={datasetColumns}
                       datasetJsonSchemas={datasetJsonSchemas}
                       disabled={isSystemEval}
                       modelSelectorDisabled={false}
                     />
+                  </>
+                )}
+
+                {!isComposite && ["llm", "agent"].includes(evalType) && (
+                  <>
                     <FewShotExamples
                       isJevModel={isJevModel}
                       modelLabel={decisionLabel}
-                      selectedDatasets={fewShotExamples}
+                      selectedDatasets={plainFewShotExamples}
                       onChange={(v) => {
-                        setFewShotExamples(v);
+                        setFewShotExamples([...v, ...judgedFewShotExamples]);
                         markDirty();
                       }}
                       disabled={isSystemEval}
                     />
+                    {!isJevModel && (
+                      <FewShotExamplesEditor
+                        examples={judgedFewShotExamples}
+                        outputType={outputType}
+                        disabled={isSystemEval}
+                        onChange={(v) => {
+                          setFewShotExamples([...plainFewShotExamples, ...v]);
+                          markDirty();
+                        }}
+                      />
+                    )}
                   </>
                 )}
 
@@ -1647,7 +2007,7 @@ const EvalDetailPage = () => {
                       markDirty();
                     }}
                     datasetColumns={datasetColumns}
-                    disabled={isSystemEval}
+                    disabled={isEvalTemplateReadOnly(evalData)}
                   />
                 )}
 
@@ -1726,6 +2086,8 @@ const EvalDetailPage = () => {
                         setChoiceScores(v);
                         markDirty();
                       }}
+                      onChoiceErrorChange={setChoiceError}
+                      onChoiceDraftChange={markDirty}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);
@@ -1740,6 +2102,16 @@ const EvalDetailPage = () => {
                       categoryLocked={true}
                     />
                   ))}
+
+                {allowNaShown && !isComposite && (
+                  <AllowNaSwitch
+                    checked={allowNa}
+                    onChange={(v) => {
+                      setAllowNa(v);
+                      markDirty();
+                    }}
+                  />
+                )}
 
                 {errorLocalizerAvailable &&
                   !isComposite &&
@@ -1821,27 +2193,14 @@ const EvalDetailPage = () => {
                       Tags
                     </Typography>
                     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                      {/* Selected tags (from backend) + unselected curated tags.
+                      {/* Tags outside every category + the categories.
                       All chips share the same UI (icon + outlined/filled).
                       Selected = filled + primary. Unselected = outlined + default. */}
                       {(() => {
-                        const curatedValues = new Set(
-                          EVAL_TAGS.map((t) => t.value),
-                        );
-
                         // Icon mapping for backend semantic tags. Unknown tags
                         // get a generic bookmark/tag icon.
                         const BACKEND_TAG_ICONS = {
-                          SAFETY: "solar:shield-warning-linear",
-                          RAG: "solar:database-linear",
-                          HALLUCINATION: "solar:danger-circle-linear",
-                          CONVERSATION: "solar:chat-round-line-linear",
-                          CHAT: "solar:bot-linear",
-                          AUDIO: "solar:volume-loud-linear",
-                          TEXT: "solar:notes-linear",
-                          IMAGE: "solar:gallery-linear",
                           VIDEO: "solar:videocamera-linear",
-                          PDF: "mdi:file-pdf-box",
                           FUNCTION: "solar:programming-linear",
                           LLMS: "solar:brain-linear",
                           FUTURE_EVALS: "solar:stars-minimalistic-linear",
@@ -1853,10 +2212,7 @@ const EvalDetailPage = () => {
                             .replace(/_/g, " ")
                             .replace(/\b\w/g, (m) => m.toUpperCase());
 
-                        // Extra (backend-only) tags not in the curated list
-                        const extraTags = tags.filter(
-                          (t) => !curatedValues.has(t),
-                        );
+                        const extraTags = tags.filter((t) => !categoryOf(t));
 
                         const renderChip = ({
                           key,
@@ -1868,7 +2224,7 @@ const EvalDetailPage = () => {
                         }) => (
                           <Chip
                             key={key}
-                            icon={<Iconify icon={icon} width={14} />}
+                            icon={<Iconify icon={icon} width={13} />}
                             label={label}
                             size="small"
                             variant={selected ? "filled" : "outlined"}
@@ -1901,20 +2257,17 @@ const EvalDetailPage = () => {
                                 },
                               }),
                             )}
-                            {/* Curated tags (selected or not) */}
+                            {/* A category is selected by any tag it covers;
+                                those tags are saved as they are. */}
                             {EVAL_TAGS.map((tag) => {
-                              const selected = tags.includes(tag.value);
+                              const selected = hasCategory(tags, tag);
                               return renderChip({
                                 key: tag.value,
                                 icon: tag.icon,
                                 label: tag.label,
                                 selected,
                                 onClick: () => {
-                                  setTags((prev) =>
-                                    selected
-                                      ? prev.filter((t) => t !== tag.value)
-                                      : [...prev, tag.value],
-                                  );
+                                  setTags((prev) => toggleCategory(prev, tag));
                                   markDirty();
                                 },
                               });
@@ -1947,8 +2300,8 @@ const EvalDetailPage = () => {
             rightPanel={
               <Box
                 sx={{
-                  pl: 2,
-                  height: "100%",
+                  pl: isPhone ? 0 : 2,
+                  height: isPhone ? "auto" : "100%",
                   display: "flex",
                   flexDirection: "column",
                 }}
@@ -1958,6 +2311,7 @@ const EvalDetailPage = () => {
                     key={evalId}
                     ref={testPlaygroundRef}
                     templateId={evalId}
+                    testMappingSeed={testMappingSeed}
                     model={model}
                     instructions={
                       evalType === "code"
@@ -1967,6 +2321,7 @@ const EvalDetailPage = () => {
                           : instructions
                     }
                     evalType={evalType}
+                    evalTypeId={evalData?.config?.eval_type_id || null}
                     code={code}
                     codeLanguage={codeLanguage}
                     isSystemEval={isSystemEval}
@@ -1978,6 +2333,7 @@ const EvalDetailPage = () => {
                     onColumnsLoaded={handleColumnsLoaded}
                     onVersionSelect={handleVersionSelect}
                     unsavedChanges={isDirty}
+                    unsavedDefinition={unsavedDefinition}
                     isComposite={isComposite}
                     templateFormat={templateFormat}
                     functionParamsSchema={
@@ -2024,7 +2380,7 @@ const EvalDetailPage = () => {
                     <Typography
                       variant="caption"
                       color="status.danger.fg"
-                      sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+                      sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
                       noWrap
                     >
                       {testError}
@@ -2041,13 +2397,13 @@ const EvalDetailPage = () => {
                     >
                       <Iconify
                         icon="solar:check-circle-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "status.success.fg" }}
                       />
                       <Typography
                         variant="caption"
                         color="status.success.fg"
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {testRanWorkingCopy
                           ? "Test completed (working copy)"
@@ -2086,7 +2442,7 @@ const EvalDetailPage = () => {
                           ) : (
                             <Iconify
                               icon="solar:play-circle-linear"
-                              width={16}
+                              width={14}
                             />
                           )
                         }
@@ -2101,8 +2457,8 @@ const EvalDetailPage = () => {
                   </Tooltip>
                   {!isSystemEval && !isComposite && (
                     <CustomTooltip
-                      show={!!variableTooltip}
-                      title={variableTooltip}
+                      show={!!(variableTooltip || choiceError)}
+                      title={variableTooltip || choiceError}
                       arrow
                       size="small"
                       type="black"
@@ -2115,6 +2471,7 @@ const EvalDetailPage = () => {
                           onClick={handleSaveVersion}
                           disabled={
                             Boolean(jevError) ||
+                            Boolean(choiceError) ||
                             isSaving ||
                             !hasUnsavedChanges ||
                             needsTemplateVariable ||
@@ -2126,7 +2483,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -2162,7 +2519,7 @@ const EvalDetailPage = () => {
                             ) : (
                               <Iconify
                                 icon="solar:diskette-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -2190,10 +2547,27 @@ const EvalDetailPage = () => {
         </Box>
       )}
 
+      {/* ═══ Alerts Tab ═══ */}
+      {activeTab === "alerts" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <EvalAlertsTab
+            evalId={evalId || ""}
+            evalName={evalData?.name || ""}
+          />
+        </Box>
+      )}
+
       {/* ═══ Feedback Tab ═══ */}
       {activeTab === "feedback" && (
         <Box sx={{ flex: 1, minHeight: 0 }}>
           <EvalFeedbackTab templateId={evalId} />
+        </Box>
+      )}
+
+      {/* ═══ W7: Agreement Tab ═══ */}
+      {activeTab === "agreement" && (
+        <Box sx={{ flex: 1, minHeight: 0 }}>
+          <AgreementTab templateId={evalId} evalData={evalData} />
         </Box>
       )}
 

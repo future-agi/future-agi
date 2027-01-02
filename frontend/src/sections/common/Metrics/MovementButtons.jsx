@@ -86,7 +86,7 @@ const MovementButtons = ({
                 px: 0.5,
                 borderRadius: 0.5,
                 minWidth: 0,
-                lineHeight: "18px",
+                lineHeight: "16px",
                 color: n === 0 ? "text.disabled" : theme.palette[d.color][600],
                 bgcolor: isActive ? theme.palette[d.color][600] : "transparent",
                 ...(isActive && { color: theme.palette.common.white }),

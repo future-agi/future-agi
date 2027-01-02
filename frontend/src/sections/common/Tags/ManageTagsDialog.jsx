@@ -74,7 +74,9 @@ function TagRow({ tag, tags }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => name !== tag.name && !nameErr && save({ name })}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+          onKeyDown={(e) =>
+            e.key === "Enter" && !e.nativeEvent?.isComposing && e.target.blur()
+          }
           error={Boolean(nameErr)}
           inputProps={{ "aria-label": `Name of ${tag.name}` }}
           sx={{ width: 150 }}
@@ -104,7 +106,7 @@ function TagRow({ tag, tags }) {
             aria-label={`Delete ${tag.name}`}
             onClick={() => setConfirm(true)}
           >
-            <Iconify icon="mdi:trash-can-outline" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -206,7 +208,7 @@ export default function ManageTagsDialog({ open, onClose }) {
         <Stack
           direction="row"
           gap={1}
-          sx={{ py: 1, color: "text.secondary", fontSize: 12 }}
+          sx={{ py: 1, color: "text.secondary", fontSize: 11 }}
         >
           <Box sx={{ width: 34 }}>Colour</Box>
           <Box sx={{ width: 150 }}>Name</Box>

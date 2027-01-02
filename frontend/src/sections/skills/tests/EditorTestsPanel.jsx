@@ -33,6 +33,7 @@ function EditorTestsContent({
   onSave,
   onOpenFile,
   onImproveSelection,
+  onReviseFailures,
 }) {
   const suite = useSkillTestSuite(skill.id);
   const [caseId, setCaseId] = useState("");
@@ -223,6 +224,14 @@ function EditorTestsContent({
                       }
                     : undefined
                 }
+                onReviseFailures={
+                  canWrite && onReviseFailures
+                    ? (failingIds, sourceRunId) => {
+                        setDialog(null);
+                        onReviseFailures({ sourceRunId, caseIds: failingIds });
+                      }
+                    : undefined
+                }
               />
             </Stack>
           )}
@@ -238,6 +247,8 @@ EditorTestsContent.propTypes = {
   onSave: PropTypes.func.isRequired,
   onOpenFile: PropTypes.func.isRequired,
   onImproveSelection: PropTypes.func,
+  // ({ sourceRunId, caseIds }) => void: opens revise assistance with the run's failing test cases.
+  onReviseFailures: PropTypes.func,
 };
 
 export default function EditorTestsPanel(props) {

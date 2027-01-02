@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "everhour"
-version: "1.0.0"
+version: "1.0.1"
 name: "Everhour"
 description: "Integrated team time tracking, project budgets, and task estimates."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://everhour.docs.apiary.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://everhour.docs.apiary.io"

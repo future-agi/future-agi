@@ -1,3 +1,5 @@
+import { isInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { UNITS } from "./observePopulation";
 
 // Hand-offs from the Observe views to Instant eval's Ask page (a question
@@ -5,7 +7,42 @@ import { UNITS } from "./observePopulation";
 // patterns), and between the two. Small context rides in
 // the URL; row ids, which can run to thousands, ride in session storage under
 // a short key so links stay short and survive a reload of the target page.
+//
+// With the Insights hub on, the hub is the only home of Ask and Reports, so a
+// hand-off with no target opens the hub's tab; with it off, Observe's page.
 
+export const HUB_TARGET = "hub";
+
+const toHub = (target) =>
+  target === HUB_TARGET || (target == null && isInsightsHubEnabled());
+
+// A hand-off from an Observe view into the hub says where it came from, with
+// a link back to that view (its filters and dates ride in its address), in
+// the `{label, href, from}` shape the hub's Ask composer and New report show.
+// A seed that already carries a way back keeps it.
+const VIEW_TITLE = {
+  traces: "Traces",
+  spans: "Spans",
+  sessions: "Sessions",
+  users: "Users",
+};
+
+function withObserveBack(seed, unit) {
+  if (seed?.back) return seed;
+  let href = "";
+  try {
+    const { pathname = "", search = "" } = globalThis.location || {};
+    href = `${pathname}${search}`;
+  } catch {
+    return seed;
+  }
+  if (!href.startsWith("/dashboard/observe/")) return seed;
+  const title = VIEW_TITLE[unit] || VIEW_TITLE.traces;
+  return {
+    ...seed,
+    back: { label: `Back to ${title}`, href, from: `From ${title}` },
+  };
+}
 const PREFIX = "observe-handoff:";
 export const INSIGHTS_NEW_PARAM = "new";
 export const INSIGHTS_SEED_PARAM = "seed";
@@ -84,10 +121,17 @@ export function readHandoff(key) {
  *   source?: string                      // "Instant eval: <question>"
  * }
  */
-export function insightsReportLink(projectId, seed) {
+export function insightsReportLink(projectId, seed, { target } = {}) {
+  const hub = toHub(target);
   const params = new URLSearchParams({ [INSIGHTS_NEW_PARAM]: "1" });
-  params.set(INSIGHTS_SEED_PARAM, stashHandoff(seed));
-  return `/dashboard/observe/${projectId}/insights?${params.toString()}`;
+  params.set(
+    INSIGHTS_SEED_PARAM,
+    stashHandoff(hub ? withObserveBack(seed, seed?.unit) : seed),
+  );
+  const base = hub
+    ? hubPath(projectId, HUB_TABS.REPORTS)
+    : `/dashboard/observe/${projectId}/insights`;
+  return `${base}?${params.toString()}`;
 }
 
 // The Observe tab bar entry a unit's rows come from. Spans live on the
@@ -115,13 +159,19 @@ export const UNIT_TAB = {
  *   questions?: [{question, answerType: "yes_no" | "category", categories?, definitions?}],
  * }
  */
-export function askLink(projectId, ask) {
+export function askLink(projectId, ask, { target } = {}) {
   const unit = UNITS[ask?.unit] ? ask.unit : "traces";
+  const hub = toHub(target);
+  const seed = { ...ask, unit };
   const params = new URLSearchParams({
     [ASK_NEW_PARAM]: "1",
-    [ASK_SEED_PARAM]: stashHandoff({ ...ask, unit }),
+    [ASK_SEED_PARAM]: stashHandoff(hub ? withObserveBack(seed, unit) : seed),
     unit,
-    tab: UNIT_TAB[unit],
+    // Only Observe's tab bar reads `tab`; the hub takes its tab from the path.
+    ...(!hub && { tab: UNIT_TAB[unit] }),
   });
-  return `/dashboard/observe/${projectId}/ask?${params.toString()}`;
+  const base = hub
+    ? hubPath(projectId, HUB_TABS.ASK)
+    : `/dashboard/observe/${projectId}/ask`;
+  return `${base}?${params.toString()}`;
 }

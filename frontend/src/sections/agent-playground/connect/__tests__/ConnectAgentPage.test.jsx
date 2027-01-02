@@ -10,6 +10,10 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import {
+  CONNECTING_AGENT,
+  saveReturnToTopic,
+} from "src/sections/simulate/environments/workspace/returnToTopic";
 import ConnectAgentPage from "../ConnectAgentPage";
 import {
   CATALOG_ITEMS,
@@ -20,7 +24,10 @@ import {
   COMING_SOON_FRAMEWORKS,
   LIVE_FRAMEWORKS,
   LIVE_FRAMEWORK_IDS,
+  PAGE_CATALOG_ITEMS,
 } from "../connectSources";
+import { ALK_TOGGLE_LABEL } from "src/sections/simulate/environments/buildDrawer/forms/shared/runWithAlk.constants";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mockNavigate = vi.fn();
 const mockAvailability = vi.fn();
@@ -67,6 +74,11 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", async (importOriginal) => ({
 }));
 
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: { voice_provider_import_enabled: true } }),
+}));
 
 vi.mock("../useConnectPreflight", () => ({
   default: () => ({
@@ -118,6 +130,11 @@ const row = (name) => screen.getByRole("button", { name: `Connect ${name}` });
 describe("ConnectAgentPage", () => {
   beforeEach(() => {
     auth.role = "Member";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     mockNavigate.mockReset();
     mockStartScan.mockReset();
     mockStartInstall.mockReset();
@@ -141,6 +158,32 @@ describe("ConnectAgentPage", () => {
     mockBranches.mockReturnValue({ data: [], isFetching: false });
   });
 
+  it("names the project it is for and leads back to the topic that asked", () => {
+    saveReturnToTopic({
+      href: "/dashboard/insights/p1/topics/want/t1?period=7",
+      name: "Refund status",
+      environmentId: CONNECTING_AGENT,
+      waits: true,
+      filtered: false,
+      units: "sessions",
+    });
+    renderPage(
+      "/dashboard/agents/connect?projectId=p1&projectName=Support%20bot",
+    );
+    expect(
+      screen.getByText(
+        "Connect the one that sends Support bot's traces, from where it runs today.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("return-to-topic-banner")).toHaveTextContent(
+      "Once your agent is connected, go back to “Refund status” to build its environment.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to topic" }));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/dashboard/insights/p1/topics/want/t1?period=7&action=simulate",
+    );
+  });
+
   it("opens on Code: GitHub, cloud SDK/CLI boilerplate, 9 supported + 10 coming-soon frameworks, and folder drop", () => {
     renderPage();
 
@@ -149,7 +192,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 5" }),
+      screen.getByRole("tab", { name: "Other ways 3" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -291,8 +334,14 @@ describe("ConnectAgentPage", () => {
       new Set(FRAMEWORK_ITEMS.map((item) => item.id)),
     );
     expect(
-      AGENT_CONNECT_ITEMS.slice(0, CATALOG_ITEMS.length).map((item) => item.id),
-    ).toEqual(CATALOG_ITEMS.map((item) => item.id));
+      AGENT_CONNECT_ITEMS.slice(0, PAGE_CATALOG_ITEMS.length).map(
+        (item) => item.id,
+      ),
+    ).toEqual(
+      CATALOG_ITEMS.map((item) => item.id).filter(
+        (id) => !["cua_endpoint", "url_to_gym"].includes(id),
+      ),
+    );
     for (const item of AGENT_CONNECT_ITEMS) {
       expect(item.name).not.toContain("—");
       if (item.next) expect(item.next).not.toContain("—");
@@ -523,9 +572,18 @@ describe("ConnectAgentPage", () => {
     },
   );
 
-  it("lets a viewer toggle and copy snippets and gates GitHub install when clicking a live framework", async () => {
+  it("shows a viewer banner, disables connect/upload actions, and still lets a viewer toggle and copy snippets", async () => {
     auth.role = "Viewer";
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
     renderPage();
+
+    expect(screen.getByTestId("connect-agent-viewer-banner")).toHaveTextContent(
+      /view-only access/i,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Python SDK" }));
     expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
@@ -536,13 +594,17 @@ describe("ConnectAgentPage", () => {
       await screen.findByRole("button", { name: "Copied" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(row("CrewAI"));
-    expect(new URLSearchParams(window.location.search).get("source")).toBe(
-      "github",
-    );
+    expect(row("GitHub")).toBeDisabled();
+    expect(row("CrewAI")).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Install GitHub App" }),
+      screen.getByRole("button", { name: "Browse folder" }),
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
+
+    fireEvent.click(row("CrewAI"));
+    expect(
+      new URLSearchParams(window.location.search).get("source"),
+    ).toBeNull();
   });
 
   it.each(["fw-langgraph", "fw-mastra"])(
@@ -592,7 +654,11 @@ describe("ConnectAgentPage", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: /^Continue/ }, { timeout: 5000 }),
+      await screen.findByRole(
+        "button",
+        { name: /^Continue/ },
+        { timeout: 5000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>
@@ -737,6 +803,25 @@ describe("ConnectAgentPage", () => {
     expect(screen.queryByText("Coming soon")).toBeNull();
   });
 
+  it("opens the chat endpoint form from its link and leaves out the build-only ways", () => {
+    renderPage("/dashboard/agents/connect?source=chat_endpoint");
+
+    expect(
+      screen.getByRole("textbox", { name: "Endpoint URL" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Other ways/ }));
+    expect(row("Chat endpoint")).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "Connect Remote CUA endpoint" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: "Connect Website URL (URL-to-Gym)",
+      }),
+    ).toBeNull();
+  });
+
   it("opens a hosted platform's form in the drawer", () => {
     renderPage();
     fireEvent.click(screen.getByRole("tab", { name: /Hosted platforms/ }));
@@ -817,10 +902,24 @@ describe("ConnectAgentPage", () => {
     open.mockRestore();
   });
 
-  it("won't let a viewer install the GitHub App", async () => {
+  it("won't let a viewer connect GitHub or install the GitHub App even on direct ?source=github deep link", async () => {
     auth.role = "Viewer";
-    renderPage();
-    fireEvent.click(row("GitHub"));
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    renderPage("/dashboard/agents/connect?source=github");
+
+    expect(
+      screen.getByTestId("connect-agent-viewer-banner"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Connect GitHub/ }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("radio", { name: /Paste a repo link/ }),
+    ).toBeDisabled();
 
     const install = screen.getByRole("button", { name: "Install GitHub App" });
     expect(install).toBeDisabled();
@@ -828,6 +927,7 @@ describe("ConnectAgentPage", () => {
     expect(
       await screen.findByText("You don't have permission to connect GitHub."),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Continue/ })).toBeDisabled();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
@@ -905,6 +1005,42 @@ describe("ConnectAgentPage", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it.each(["github", "upload"])(
+    "offers to run the agent locally when connecting by %s, closed at first",
+    (source) => {
+      sessionStorage.clear();
+      renderPage(`/dashboard/agents/connect?source=${source}`);
+
+      expect(
+        screen.getByRole("button", { name: ALK_TOGGLE_LABEL }),
+      ).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByText("What leaves your machine")).toBeNull();
+    },
+  );
+
+  it("uses the picked repository's name in the local run command", () => {
+    sessionStorage.clear();
+    mockGitHubConnection.mockReturnValue({
+      data: CONNECTION,
+      isLoading: false,
+      isError: false,
+    });
+    mockRepositories.mockReturnValue({
+      data: [REPOSITORY],
+      isFetching: false,
+      isError: false,
+    });
+    renderPage("/dashboard/agents/connect?source=github");
+
+    fireEvent.click(screen.getByRole("button", { name: ALK_TOGGLE_LABEL }));
+    const section = screen.getByTestId("run-with-alk");
+    expect(section).toHaveTextContent("--path ./your-repo --count");
+
+    fireEvent.mouseDown(screen.getByPlaceholderText("Choose a repository"));
+    fireEvent.click(screen.getByText("acme/support-agent"));
+    expect(section).toHaveTextContent("--path ./support-agent --count");
   });
 
   it("takes a public repository link instead of the app", () => {

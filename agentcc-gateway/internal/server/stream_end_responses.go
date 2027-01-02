@@ -154,17 +154,17 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 // item, say) and any line in it that is not SSE are redacted. Every other
 // byte, the framing included, stays as the upstream sent it, and an event
 // with no credential comes back unchanged.
-func redactResponsesStreamEvent(ev streaming.Event, failure bool) streaming.Event {
+func redactResponsesStreamEvent(ev streaming.Event, failure bool, secrets ...string) streaming.Event {
 	if failure || responsesUntypedErrorFrame(ev) || !responsesAPIEvent(ev) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
 	if !mayHoldURLCredential(ev.Raw) {
 		if containsASCIIFold(ev.Raw, "error") {
-			return redactResponsesEventErrors(ev)
+			return redactResponsesEventErrors(ev, secrets...)
 		}
 		return ev
 	}
-	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev))
+	return redactResponsesEventErrors(redactAnthropicNonSSELines(ev), secrets...)
 }
 
 // mayHoldURLCredential reports whether raw can hold a URL credential: one
@@ -214,7 +214,7 @@ func responsesAPIEvent(ev streaming.Event) bool {
 var responsesOutputEventKeys = map[string]bool{
 	"response": true, "item": true, "part": true, "delta": true, "text": true,
 	"refusal": true, "arguments": true, "input": true, "code": true,
-	"annotation": true, "logprobs": true, "obfuscation": true,
+	"command": true, "diff": true, "output": true, "annotation": true, "logprobs": true, "obfuscation": true,
 	"partial_image_b64": true, "transcript": true,
 }
 
@@ -250,6 +250,9 @@ var responsesOutputEventTypes = func() map[string]bool {
 		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
 		"response.code_interpreter_call.code.delta", "response.code_interpreter_call.code.done",
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.shell_call_command.added", "response.shell_call_command.delta", "response.shell_call_command.done",
+		"response.shell_call_output_content.delta", "response.shell_call_output_content.done",
+		"response.apply_patch_call_operation_diff.delta", "response.apply_patch_call_operation_diff.done",
 		"response.audio.delta", "response.audio.done",
 		"response.audio.transcript.delta", "response.audio.transcript.done",
 	} {
@@ -263,7 +266,7 @@ var responsesOutputEventTypes = func() map[string]bool {
 // any depth (redactAnswerErrors). A single data line is redacted in place; an
 // event whose data is split over several lines is redacted whole when its
 // error values carry a credential.
-func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
+func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming.Event {
 	dataLines := 0
 	var start, end int // the value of the one data line
 	for i := 0; i < len(ev.Raw); {
@@ -288,7 +291,7 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 		return ev
 	case 1:
 		value := ev.Raw[start:end]
-		redacted := redactAnswerErrors(value)
+		redacted := redactAnswerErrors(value, secrets...)
 		if bytes.Equal(redacted, value) {
 			return ev
 		}
@@ -299,12 +302,12 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 		return ev
 	}
 	if data := ev.Data(); len(data) > 0 {
-		if redacted := redactAnswerErrors(data); !bytes.Equal(redacted, data) {
+		if redacted := redactAnswerErrors(data, secrets...); !bytes.Equal(redacted, data) {
 			if raw, ok := replaceEventData(ev.Raw, redacted); ok {
 				ev.Raw = raw
 				return ev
 			}
-			return streaming.RedactErrorEvent(ev)
+			return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 		}
 	}
 	return ev
@@ -316,13 +319,30 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 // not a response (an upstream's {"object":"error"} or {"detail"} answered with
 // 200) is redacted whole.
 func redactResponsesBody(body []byte) []byte {
+	return redactResponsesBodyWithSecrets(body)
+}
+
+func redactResponsesBodyWithSecrets(body []byte, secrets ...string) []byte {
 	var head struct {
 		Object string `json:"object"`
 	}
 	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
-		return redactAnswerErrors(body)
+		out := redactAnswerErrors(body, secrets...)
+		if len(secrets) > 0 && containsAnySecret(out, secrets) {
+			out = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: out}, secrets...).Raw
+		}
+		return out
 	}
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+	return streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: body}, secrets...).Raw
+}
+
+func containsAnySecret(body []byte, secrets []string) bool {
+	for _, s := range secrets {
+		if models.ContainsSecretValue(body, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // responsesStreamMetadata is what x-agentcc-include-metadata adds to a
@@ -374,18 +394,19 @@ func responsesWithStreamMetadata(ev streaming.Event, meta *models.AgentccStreamM
 	return out
 }
 
-// holdResponsesTail counts n bytes the relay holds outside a held stream (the
-// terminal event x-agentcc-include-metadata waits on, and what followed it)
+// holdTail counts n bytes the relay holds outside a held stream (the terminal
+// event x-agentcc-include-metadata waits on, or a provider's error event that
+// waits for the settlement, and what followed it)
 // against the held stream's bound before its checks run, as they would have
 // counted had they been written into it: a held stream that would go over is
 // over (heldStream.beforeChecks), never cut short after the checks passed.
-func holdResponsesTail(held *heldStream, n int) {
+func holdTail(held *heldStream, n int) {
 	if held == nil || !held.holding || held.over || n == 0 {
 		return
 	}
 	if held.buf.Len()+n > maxHeldStreamBytes {
 		held.over = true
-		held.buf = bytes.Buffer{}
+		held.buf.drop()
 	}
 }
 
@@ -394,14 +415,16 @@ func holdResponsesTail(held *heldStream, n int) {
 // guardrail's error; any other gets apiErr's error event after what it sent,
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
-	if settleHeldStream(held, rc, responsesStreamErrorEvent) {
+	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(err)))
+	}) {
 		return
 	}
 	if held != nil {
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(withErrorClass(apiErr))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(withErrorClass(apiErr))))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

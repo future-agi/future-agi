@@ -122,7 +122,7 @@ export default function AnnotationTaskTableRow({ row }) {
                 width: 24,
                 height: 24,
                 "&:first-of-type": {
-                  fontSize: 12,
+                  fontSize: 11,
                 },
               },
             }}

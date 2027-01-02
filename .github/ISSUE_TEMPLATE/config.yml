@@ -3,6 +3,9 @@ contact_links:
   - name: 💬 Discord
     url: https://discord.com/invite/n2tCUKBkAw
     about: Ask questions, share what you're building, chat with the community and team
+  - name: 🗨️ GitHub Discussions
+    url: https://github.com/future-agi/future-agi/discussions
+    about: Ask a question or share an idea with the community
   - name: 📖 Documentation
     url: https://docs.futureagi.com
     about: Getting started, API reference, self-hosting guides

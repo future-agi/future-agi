@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: expenselm
+version: 1.0.0
+name: ExpenseLM
+description: Track expenses from receipt photos, then search, summarize and update them from your AI assistant.
+vendor:
+  name: ExpenseLM
+  domains:
+  - expenselm.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://expenselm.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://expenselm.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

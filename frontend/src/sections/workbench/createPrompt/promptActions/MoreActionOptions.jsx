@@ -32,8 +32,8 @@ const OptionItem = ({ onClick, icon, text, disabled, disabledText }) => {
           <SvgColor
             src={icon}
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
               color: disabled ? "text.disabled" : "text.disabled",
             }}
           />

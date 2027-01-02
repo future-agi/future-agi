@@ -19,7 +19,7 @@ pytestmark = pytest.mark.unit
 
 
 def _clear_retention_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delitem(sys.modules, _MODULE_NAME, raising=False)
+    _isolate_retention_modules(monkeypatch)
 
 
 def test_import_without_ee_cloud_logs_warning_and_exposes_none(
@@ -208,6 +208,12 @@ def test_temporal_retention_activities_warn_when_ee_cloud_absent(monkeypatch):
         return real_import(name, globals, locals, fromlist, level)
 
     _isolate_retention_modules(monkeypatch)
+    # The activity wrapper closes stale DB connections around the call. A
+    # connection left open by an earlier test in the same worker would make
+    # that touch the blocked test DB, so keep this unit test DB-free.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
 
@@ -232,3 +238,32 @@ def test_temporal_retention_activities_warn_when_ee_cloud_absent(monkeypatch):
     assert "deletion did not run" in events["hard_delete_activity_skipped"].get(
         "detail", ""
     )
+
+
+def test_clear_retention_module_restores_state_after_degraded_and_aliased_imports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Degraded or aliased retention imports must not leak into later tests."""
+    import ee.usage.tasks as tasks_pkg
+
+    _isolate_retention_modules(monkeypatch)
+    assert _MODULE_NAME not in sys.modules
+    assert not hasattr(tasks_pkg, "retention")
+
+    with pytest.MonkeyPatch.context() as inner_mp:
+        test_import_without_ee_cloud_logs_warning_and_exposes_none(inner_mp)
+    assert _MODULE_NAME not in sys.modules
+    assert not hasattr(tasks_pkg, "retention")
+
+    with pytest.MonkeyPatch.context() as inner_mp:
+        test_import_with_ee_cloud_aliases_canonical_module(inner_mp)
+    assert _MODULE_NAME not in sys.modules
+    assert not hasattr(tasks_pkg, "retention")
+
+    sentinel = ModuleType(_MODULE_NAME)
+    monkeypatch.setitem(sys.modules, _MODULE_NAME, sentinel)
+    monkeypatch.setattr(tasks_pkg, "retention", sentinel, raising=False)
+    with pytest.MonkeyPatch.context() as inner_mp:
+        test_import_without_ee_cloud_logs_warning_and_exposes_none(inner_mp)
+    assert sys.modules.get(_MODULE_NAME) is sentinel
+    assert getattr(tasks_pkg, "retention", None) is sentinel

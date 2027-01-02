@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: actera
+version: 1.0.0
+name: Actera
+description: Review AI agent decisions and approvals, and draft, test and publish Actera guardrail policies.
+vendor:
+  name: Actera
+  domains:
+  - actera.dev
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://docs.actera.dev/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://docs.actera.dev/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

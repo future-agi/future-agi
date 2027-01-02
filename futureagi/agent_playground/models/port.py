@@ -1,5 +1,8 @@
 import uuid
+from collections.abc import Iterable, Mapping
+from typing import Any
 
+import jsonschema
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -10,6 +13,10 @@ from agent_playground.models.choices import (
     PortMode,
 )
 from agent_playground.models.node import Node
+from agent_playground.utils.jsonschema import (
+    check_schema,
+    reject_external_references,
+)
 from tfc.utils.base_model import BaseModel
 
 
@@ -62,6 +69,23 @@ class Port(BaseModel):
         ]
         indexes = [models.Index(fields=["node", "direction"])]
 
+    @staticmethod
+    def duplicate_port_error(ports: Iterable[Mapping[str, Any]]) -> str | None:
+        """One node's ports checked against the unique key/display_name constraints."""
+        seen_keys: set[str] = set()
+        seen_display_names: set[str] = set()
+        for port in ports:
+            key = port["key"]
+            if key != "custom":
+                if key in seen_keys:
+                    return f"Duplicate port key '{key}'"
+                seen_keys.add(key)
+            display_name = port["display_name"]
+            if display_name in seen_display_names:
+                return f"Duplicate port display name '{display_name}'"
+            seen_display_names.add(display_name)
+        return None
+
     @property
     def routing_key(self) -> str:
         """Key used for data routing.
@@ -71,6 +95,11 @@ class Port(BaseModel):
         """
         return self.display_name if self.key == "custom" else self.key
 
+    def _validate_ref_port_allowed(self) -> None:
+        """ref_port is only allowed on subgraph node ports; never loads ref_port."""
+        if self.ref_port_id and self.node.type != NodeType.SUBGRAPH:
+            raise ValidationError("ref_port is only allowed on ports of subgraph nodes")
+
     def _validate_ref_port(self) -> None:
         """Validate ref_port constraints for subgraph node ports.
 
@@ -79,11 +108,9 @@ class Port(BaseModel):
         - ref_port must belong to a node in node.ref_graph_version
         - Direction must match (input→input, output→output)
         """
+        self._validate_ref_port_allowed()
         if not self.ref_port_id:
             return
-
-        if self.node.type != NodeType.SUBGRAPH:
-            raise ValidationError("ref_port is only allowed on ports of subgraph nodes")
 
         if not self.node.ref_graph_version_id:
             raise ValidationError(
@@ -154,6 +181,19 @@ class Port(BaseModel):
     def __str__(self):
         return f"{self.node.name}.{self.key} ({self.direction})"
 
+    def _validate_data_schema(self) -> None:
+        try:
+            check_schema(self.data_schema)
+        except (
+            jsonschema.SchemaError,
+            AttributeError,
+            TypeError,
+            ValueError,
+            RecursionError,
+        ) as e:
+            message = getattr(e, "message", str(e))
+            raise ValidationError(f"Invalid data_schema: {message}") from e
+
     def _validate_display_name_chars(self) -> None:
         """Reject output port display_names containing reserved characters.
 
@@ -170,6 +210,7 @@ class Port(BaseModel):
 
     def clean(self):
         super().clean()
+        self._validate_data_schema()
         self._validate_display_name_chars()
         self._validate_ref_port()
         self._validate_subgraph_port_key()
@@ -177,6 +218,20 @@ class Port(BaseModel):
 
     def save(self, *args, **kwargs):
         skip_validation = kwargs.pop("skip_validation", False)
-        if not skip_validation:
+        update_fields = kwargs.get("update_fields")
+        if skip_validation:
+            if update_fields is None or "data_schema" in update_fields:
+                try:
+                    reject_external_references(self.data_schema)
+                except (
+                    jsonschema.SchemaError,
+                    AttributeError,
+                    TypeError,
+                    ValueError,
+                    RecursionError,
+                ) as e:
+                    message = getattr(e, "message", str(e))
+                    raise ValidationError(f"Invalid data_schema: {message}") from e
+        else:
             self.clean()
         super().save(*args, **kwargs)

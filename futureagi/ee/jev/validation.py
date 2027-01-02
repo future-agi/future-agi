@@ -44,9 +44,9 @@ def validate_answer(
     actual_model,
 ):
     _require(isinstance(actual_model, str) and bool(actual_model.strip()))
-    if (
-        requested_model in ("jev-1.13.0", "jev-1.14.0")
-        and actual_model != requested_model
+    if requested_model in ("jev-1.13.0", "jev-1.14.0") and actual_model not in (
+        requested_model,
+        f"typesafe-ai/{requested_model}",
     ):
         raise JevResponseError("JEV_MODEL_MISMATCH")
     _require(isinstance(answer, dict) and answer.get("type") == question_type)
@@ -98,8 +98,11 @@ def validate_response(response, question_type, *, requested_model, **expected):
     _require(isinstance(answers, dict) and set(answers) == {"q1"})
     usage = response.get("usage")
     _require(isinstance(usage, dict))
-    for name in ("input_tokens", "output_tokens"):
-        _require(type(usage.get(name)) is int and usage[name] >= 0)
+    input_tokens = usage.get("input_tokens")
+    _require(type(input_tokens) is int and input_tokens >= 0)
+    if "output_tokens" in usage:
+        output_tokens = usage["output_tokens"]
+        _require(type(output_tokens) is int and output_tokens >= 0)
     return validate_answer(
         question_type,
         answers["q1"],

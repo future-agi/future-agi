@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useNavigate,
   useOutletContext,
@@ -19,9 +19,11 @@ import {
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { FilterPanel } from "src/components/filter-panel";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import {
   MAX_COMPARE_RUNS,
+  isWaitingForRun,
   useCompareRuns,
 } from "src/api/simulate-environments/compareRuns";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
@@ -55,6 +57,7 @@ import CompareScoreChart from "./CompareScoreChart";
 import CompareGrid, { CompareGridSkeleton } from "./CompareGrid";
 import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
+import VersionChangesNotice from "./version_changes_notice";
 import CompareRowDrawer from "./CompareRowDrawer";
 import { compareRunName } from "./compareCells";
 import {
@@ -120,18 +123,34 @@ export function RunCompare({ env, envState }) {
     return () => ro?.disconnect();
   }, [scroller]);
 
-  const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
-  const { data, error, isPending, isError, isPlaceholderData } = useCompareRuns(
-    env.id,
-    runIds,
-    {
-      page,
-      filters: serverFilters,
-      groupBy,
-    },
+  const { allowed: liveViewEnabled } = useFeatureAllowed(
+    CAPABILITY.SIMULATE_LIVE_VIEW,
   );
+  const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
+  const {
+    data: answered,
+    error: answeredError,
+    isPending: isUnanswered,
+    isPlaceholderData,
+  } = useCompareRuns(env.id, runIds, {
+    page,
+    filters: serverFilters,
+    groupBy,
+    ...(liveViewEnabled ? { liveViewEnabled: true } : {}),
+  });
+  // Asking again clears a refusal until the next answer, every few seconds
+  // while a run is graded. It stays up meanwhile: neither a skeleton nor the
+  // rows of an earlier question may stand in for it.
+  const isAsking = isUnanswered || isPlaceholderData;
+  const asked = JSON.stringify([runIds, page, serverFilters, groupBy]);
+  const refusalRef = useRef({ asked: "", error: null });
+  if (!isAsking || refusalRef.current.asked !== asked)
+    refusalRef.current = { asked, error: answeredError };
+  const error = answeredError ?? refusalRef.current.error;
+  const data = isPlaceholderData && error ? undefined : answered;
+  const isPending = isUnanswered && !error;
   // A failed refetch keeps the comparison it already has on screen.
-  const failed = isError && !data;
+  const failed = !!error && !data;
 
   const { runs: recentRuns = [] } = useEnvironmentRuns(env, envState, {
     page: 0,
@@ -436,14 +455,14 @@ export function RunCompare({ env, envState }) {
           startIcon={
             <Iconify
               icon="mage:filter"
-              width={15}
+              width={14}
               sx={{ color: filterCount ? "text.primary" : "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -565,7 +584,7 @@ export function RunCompare({ env, envState }) {
             variant="outlined"
             onClick={back}
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={15} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
           >
             {COMPARE_COPY.back}
@@ -616,11 +635,19 @@ export function RunCompare({ env, envState }) {
 
       <Box ref={setScroller} sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         <Stack spacing={2} sx={{ p: 2 }}>
+          {data && isWaitingForRun(error) && (
+            <Alert severity="info" data-testid="compare-waiting-for-run">
+              {COMPARE_COPY.waitingForRun(
+                runs.find((run) => run.id === error.execution_id)?.ordinal,
+              )}
+            </Alert>
+          )}
           {notComparable.length > 0 && (
             <Alert severity="warning" data-testid="compare-not-comparable">
               {COMPARE_COPY.notComparable(notComparable)}
             </Alert>
           )}
+          {data && <VersionChangesNotice envId={env.id} runs={runs} />}
           {data && <MustPassBanner runs={runs} />}
           <SectionCard
             sx={{
@@ -722,7 +749,10 @@ export function RunCompare({ env, envState }) {
         }}
         executionId={openCall?.run.id ?? null}
         agentType={openCall?.run.agentType}
-        onClose={() => setOpenCall(null)}
+        onClose={() => {
+          setOpenRowSnapshot(openCall?.row ?? null);
+          setOpenCall(null);
+        }}
       />
     </Box>
   );

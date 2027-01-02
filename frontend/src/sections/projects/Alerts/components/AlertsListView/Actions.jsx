@@ -144,13 +144,13 @@ export default function Actions() {
                   >
                     <SvgColor
                       src="/assets/icons/components/ic_filter.svg"
-                      sx={{ height: 16, width: 16 }}
+                      sx={{ height: 14, width: 14 }}
                     />
                   </Badge>
                 ) : (
                   <SvgColor
                     src="/assets/icons/components/ic_filter.svg"
-                    sx={{ height: 16, width: 16 }}
+                    sx={{ height: 14, width: 14 }}
                   />
                 )}
               </IconButton>
@@ -167,8 +167,8 @@ export default function Actions() {
               >
                 <SvgColor
                   sx={{
-                    height: 16,
-                    width: 16,
+                    height: 14,
+                    width: 14,
                   }}
                   src="/assets/icons/action_buttons/ic_column.svg"
                 />
@@ -201,7 +201,7 @@ export default function Actions() {
                       <Iconify
                         icon="solar:add-linear"
                         color="background.paper"
-                        width="20px"
+                        width="18px"
                       />
                     }
                     onClick={handleOnNewAlert}

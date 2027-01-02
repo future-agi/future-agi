@@ -34,6 +34,7 @@ from ee.agenthub.cluster_rca.types import (
     RcaStepStartEvent,
     RcaSynthesisEvent,
 )
+from evaluations.usage_step import single_run_event_id
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,7 @@ _STEP_CHECK_POLL_SECONDS = 0.2
 # longer be used.
 _WORKSPACE_REFUSAL = "Access denied to this workspace"
 _WORKSPACE_CHECK_FAILED = "Could not verify workspace access. Please try again."
+_WRITE_REFUSAL = "You need edit access to this workspace to analyse this issue."
 # How long the worker thread waits for the socket's workspace check.
 _WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
@@ -122,6 +124,48 @@ def _allows_linked_issue_comment(tool_context: Any) -> bool:
     ``None`` (unknown) also fails closed, matching ``refuse_support_session``.
     """
     return getattr(tool_context, "support_session", False) is False
+
+
+def _org_wide_access(user: Any, organization: Any) -> bool:
+    """Active org membership with Admin/Owner reach over every workspace."""
+    from ee.falcon_ai._compat import acts_in_organization
+
+    if user is None:
+        return False
+    if not acts_in_organization(user, organization):
+        return False
+    has_global = getattr(user, "has_global_workspace_access", None)
+    return bool(callable(has_global) and has_global(organization))
+
+
+def _can_write_cluster(tool_context: Any, project_uuid: str) -> bool:
+    """Whether the caller may change this cluster's saved analysis. Fails closed."""
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from tracer.models.project import Project
+
+    actor_pk = getattr(getattr(tool_context, "user", None), "pk", None)
+    org_id = getattr(getattr(tool_context, "organization", None), "pk", None)
+    if actor_pk is None or org_id is None:
+        return False
+    try:
+        user = User.objects.filter(pk=actor_pk, is_active=True).first()
+        project = (
+            Project.no_workspace_objects.filter(id=project_uuid, organization_id=org_id)
+            .only("workspace_id")
+            .first()
+        )
+        if user is None or project is None:
+            return False
+        if project.workspace_id is None:
+            return _org_wide_access(user, tool_context.organization)
+        workspace = Workspace.no_workspace_objects.filter(
+            pk=project.workspace_id, organization_id=org_id, is_active=True
+        ).first()
+        return bool(workspace and user.can_write_to_workspace(workspace))
+    except Exception:  # noqa: BLE001 - fail closed; billing still runs
+        logger.exception("cluster_rca_bridge_write_check_failed")
+        return False
 
 
 def _persist_synthesis(
@@ -277,6 +321,7 @@ def _bill_cost_from_thread(
     *,
     source_id: str | None = None,
     stopped: bool = False,
+    workspace_id: Any = None,
 ) -> None:
     """Emit the AI-credit usage event for a cluster-analysis run's spend.
 
@@ -301,6 +346,7 @@ def _bill_cost_from_thread(
 
     properties = {
         "source": "falcon_ai",
+        "workspace_id": str(workspace_id or ""),
         "model_used": "cluster-rca",
         "raw_cost_usd": str(cost_usd),
         "pricing_source": "gateway_header",
@@ -313,6 +359,7 @@ def _bill_cost_from_thread(
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
         emit(
             UsageEvent(
+                event_id=single_run_event_id(),
                 org_id=str(org_id),
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
@@ -407,15 +454,9 @@ async def run_cluster_rca(
             return None
 
     def _empty_landing_allowed() -> bool:
-        from ee.falcon_ai._compat import acts_in_organization
-
-        actor = getattr(tool_context, "user", None)
-        if actor is None:
-            return False
-        if not acts_in_organization(actor, tool_context.organization):
-            return False
-        has_global = getattr(actor, "has_global_workspace_access", None)
-        return bool(callable(has_global) and has_global(tool_context.organization))
+        return _org_wide_access(
+            getattr(tool_context, "user", None), tool_context.organization
+        )
 
     if (
         tool_context.workspace is None
@@ -444,6 +485,11 @@ async def run_cluster_rca(
         return None
 
     cluster_uuid, project_uuid, error_count = resolved
+
+    if not await sync_to_async(_can_write_cluster, thread_sensitive=False)(
+        tool_context, project_uuid
+    ):
+        return await _fail(_WRITE_REFUSAL)
 
     assistant_message_id = str(_uuid.uuid4())
     loop = asyncio.get_running_loop()
@@ -512,10 +558,14 @@ async def run_cluster_rca(
         """Release a step whose start frame is queued until the run ends.
 
         That frame is not checked as it is sent, so the worker reads the run's
-        access itself before the step is dispatched. A refusal, or a read that
-        fails, ends the run.
+        access itself before the step is dispatched. A refusal, a read that
+        fails, or a stream that has already ended stops the run.
         """
         if stop_event.is_set():
+            return False
+        if stream_ended.is_set() or loop.is_closed() or not loop.is_running():
+            access_ended.set()
+            stop_event.set()
             return False
         if access_refused is not None:
             close_old_connections()
@@ -678,36 +728,40 @@ async def run_cluster_rca(
                 # it to write — is a diagnosis and persists as it always has.
                 try:
                     close_old_connections()
-                    stored = persist_run_result(
-                        cluster_uuid,
-                        result,
-                        error_count,
-                        trace,
-                        access_ended=access_ended,
-                        access_refused=access_refused,
-                        post_linked_issue=_allows_linked_issue_comment(tool_context),
-                    )
-                    # Frames kept back for the workspace check go out only
-                    # after the persist: when its locked access read stored
-                    # the result and the read after the write still found the
-                    # access in place, or, when nothing was stored for another
-                    # reason (no synthesis, or the last-resort gate), when a
-                    # fresh read finds the access still in place (see
-                    # _access_has_ended). Access that ends at any point before
-                    # the frames go out keeps them off the socket and out of
-                    # the replay buffer.
-                    ended_after_write = (
-                        access_ended is not None and access_ended.is_set()
-                    )
-                    if pending_events and (
-                        (stored and not ended_after_write)
-                        or (
-                            not stored
-                            and not _access_has_ended(access_ended, access_refused)
+                    if not _can_write_cluster(tool_context, project_uuid):
+                        # Read access that ended too keeps the run on the
+                        # access-ended path.
+                        _access_has_ended(access_ended, access_refused)
+                        workspace_error = _WRITE_REFUSAL
+                        logger.info(
+                            "cluster_rca_bridge_skipped_persist_write_access",
+                            cluster_id=cluster_uuid,
                         )
-                    ):
-                        for event in pending_events:
-                            loop.call_soon_threadsafe(events_q.put_nowait, event)
+                    else:
+                        persist_run_result(
+                            cluster_uuid,
+                            result,
+                            error_count,
+                            trace,
+                            access_ended=access_ended,
+                            access_refused=access_refused,
+                            post_linked_issue=_allows_linked_issue_comment(
+                                tool_context
+                            ),
+                        )
+                        # Frames kept back for the workspace check go out only
+                        # after the persist when the stream is still open and
+                        # a fresh access check finds the access still in place
+                        # (see _access_has_ended). Access that ends or is
+                        # refused at any point before the flush keeps them off
+                        # the socket and out of the replay buffer.
+                        if (
+                            pending_events
+                            and not stream_ended.is_set()
+                            and not _access_has_ended(access_ended, access_refused)
+                        ):
+                            for event in pending_events:
+                                loop.call_soon_threadsafe(events_q.put_nowait, event)
                 except Exception:
                     logger.exception(
                         "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
@@ -721,6 +775,9 @@ async def run_cluster_rca(
                 getattr(result, "cost_usd", 0.0) or 0.0,
                 source_id=source_id,
                 stopped=stop_event.is_set() or access_ended.is_set(),
+                workspace_id=getattr(
+                    getattr(tool_context, "workspace", None), "id", None
+                ),
             )
             return result
         finally:

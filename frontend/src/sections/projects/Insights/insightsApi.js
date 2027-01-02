@@ -7,7 +7,11 @@ import {
   errorStatus,
 } from "src/sections/projects/requestErrors";
 import { collectPopulation } from "src/sections/projects/observePopulation";
-import { isRunActive } from "./insightsLenses";
+import {
+  creditsFrom,
+  fetchReportUnits,
+  isRunActive,
+} from "src/api/project/insightReports";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 // Reads and writes of the Insights endpoints. Every response is
@@ -42,33 +46,40 @@ const UNITS_MAX_PAGE = 200;
 
 const result = (response) => response?.data?.result;
 
-export const fetchConfigs = async (projectId, signal) =>
+// `options` are the request's own (e.g. `{ upgradeRefusalHandled: true }`
+// from a read started before the page that says a refusal is shown).
+export const fetchConfigs = async (projectId, signal, options = {}) =>
   result(
     await readQuery(endpoints.project.insightsConfigs(), {
       params: { project_id: projectId },
       signal,
+      ...options,
     }),
   )?.configs || [];
 
-export const fetchConfig = async (configId, signal) =>
+export const fetchConfig = async (configId, signal, options = {}) =>
   result(
-    await readQuery(endpoints.project.insightsConfig(configId), { signal }),
+    await readQuery(endpoints.project.insightsConfig(configId), {
+      signal,
+      ...options,
+    }),
   );
 
-export const fetchRun = async (runId, signal) =>
-  result(await readQuery(endpoints.project.insightsRun(runId), { signal }));
-
-export const fetchUnits = async (runId, params = {}, signal) =>
+export const fetchRun = async (runId, signal, options = {}) =>
   result(
-    await readQuery(endpoints.project.insightsRunUnits(runId), {
-      params: Object.fromEntries(
-        Object.entries(params).filter(
-          ([, value]) => value !== undefined && value !== null && value !== "",
-        ),
-      ),
+    await readQuery(endpoints.project.insightsRun(runId), {
       signal,
+      ...options,
     }),
-  ) || { units: [], total: 0 };
+  );
+
+// `url` lets a report kept elsewhere (a simulation run's) read its own units.
+export const fetchUnits = (
+  runId,
+  params = {},
+  signal,
+  url = endpoints.project.insightsRunUnits(runId),
+) => fetchReportUnits(url, params, signal);
 
 export const startRun = async (body, signal) =>
   result(await axios.post(endpoints.project.insightsRuns(), body, { signal }));
@@ -137,6 +148,10 @@ const USER_FACING_CODES = new Set([
   "insight_unavailable",
   "model_unavailable",
   "users_still_counting",
+  // A run this install can't complete (no license for the managed models,
+  // or their setup): its reason, not "try again", which can't help.
+  "license",
+  "model_setup",
 ]);
 
 // Refusals the capability service words for people: the feature by name and
@@ -205,9 +220,14 @@ export function insightsErrorMessage(
       ? message
       : "Insights isn't available to this organization.";
   if (shown && (status === 429 || USER_FACING_CODES.has(code))) return message;
-  // Refused for this person's role (a Viewer starting a run): the server
-  // says so.
-  if (shown && status === 403 && code === "permission_denied") return message;
+  // Refused for this person's role (a Viewer starting a run) or because the
+  // account has no workspace access: the server says so.
+  if (
+    shown &&
+    status === 403 &&
+    (code === "permission_denied" || code === "no_workspace_access")
+  )
+    return message;
   return actionErrorMessage(error, { fallback, retry });
 }
 
@@ -247,36 +267,32 @@ export function failedRunNext(run, { cloud = false } = {}) {
   };
 }
 
-const creditsFrom = (data) =>
-  data?.credits_estimate != null
-    ? {
-        estimate: data.credits_estimate,
-        limited: Boolean(data.credit_limited),
-        unavailable: Boolean(data.credit_check_unavailable),
-        left: data.credits_left ?? null,
-        maxSample: data.credit_max_sample ?? null,
-        message: data.credit_message || null,
-      }
-    : null;
-
 export const actionCreditsBlocked = (query) =>
   !query.isSuccess ||
   query.isFetching ||
-  Boolean(query.data?.limited || query.data?.unavailable);
+  Boolean(query.data?.limited || query.data?.unavailable || query.data?.setup);
 
+/**
+ * What an action (a follow-up question, a draft, a preview) costs, as
+ * `creditsFrom` reads it, and `setup` ({code, message}) when the install
+ * can't answer it at all (no license for the managed models). Null when
+ * neither applies.
+ */
 export function useActionCredits(projectId, action) {
   return useQuery({
     queryKey: ["insights", "action-credits", projectId, action],
-    queryFn: async ({ signal }) =>
-      creditsFrom(
-        result(
-          await axios.post(
-            endpoints.project.insightsEstimate(),
-            { project_id: projectId, action },
-            { signal },
-          ),
+    queryFn: async ({ signal }) => {
+      const data = result(
+        await axios.post(
+          endpoints.project.insightsEstimate(),
+          { project_id: projectId, action },
+          { signal },
         ),
-      ),
+      );
+      const credits = creditsFrom(data);
+      const setup = setupProblemFrom(data);
+      return setup ? { ...credits, setup } : credits;
+    },
     enabled: Boolean(projectId),
     staleTime: 0,
     retry: false,
@@ -337,10 +353,15 @@ export function useInsightsRun(runId) {
   const previous = useRef(status);
   useEffect(() => {
     if (isRunActive(previous.current) && status && !isRunActive(status)) {
-      if (configId)
+      if (configId) {
         queryClient.invalidateQueries({
           queryKey: insightsKeys.config(configId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["insights", "run"],
+          predicate: (q) => q.state.data?.config_id === configId,
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
     }
     previous.current = status;
@@ -367,7 +388,7 @@ export function useRunUnits(runId, params, { enabled = true } = {}) {
 export function useRunUnit(
   runId,
   unitId,
-  { content = false, enabled = true } = {},
+  { content = false, enabled = true, unitsUrl } = {},
 ) {
   const params = content
     ? { unit_ids: unitId, include_content: true }
@@ -377,11 +398,18 @@ export function useRunUnit(
     queryKey: insightsKeys.units(runId, params),
     queryFn: async ({ signal }) => {
       try {
-        return first(await fetchUnits(runId, { ...params, limit: 1 }, signal));
+        return first(
+          await fetchUnits(runId, { ...params, limit: 1 }, signal, unitsUrl),
+        );
       } catch (error) {
         if (!content || isAbort(error)) throw error;
         return first(
-          await fetchUnits(runId, { unit_ids: unitId, limit: 1 }, signal),
+          await fetchUnits(
+            runId,
+            { unit_ids: unitId, limit: 1 },
+            signal,
+            unitsUrl,
+          ),
         );
       }
     },
@@ -467,8 +495,22 @@ export const fetchScopeCount = async (
       : null,
     // What the run costs, and whether the credits left pay for it.
     credits: creditsFrom(data),
+    // Why no report can run on this install ({code, message}), or null.
+    setup: setupProblemFrom(data),
   };
 };
+
+/**
+ * Why the estimate says no report can run here until an administrator
+ * changes the setup (no license for the managed models): `{code,
+ * message}`, or null when a run can start.
+ */
+export function setupProblemFrom(data) {
+  const problem = data?.setup_problem;
+  if (!problem || typeof problem.message !== "string") return null;
+  const message = problem.message.trim();
+  return message ? { code: String(problem.code || ""), message } : null;
+}
 
 /** A count or cost the server didn't answer: another try may work. */
 export const COST_UNCHECKED =

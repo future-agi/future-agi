@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kochava"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kochava"
 description: "Omnichannel mobile and CTV attribution measurement, trackers, and analytics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.kochava.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.kochava.com"

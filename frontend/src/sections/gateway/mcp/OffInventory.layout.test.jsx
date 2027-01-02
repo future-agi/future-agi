@@ -29,7 +29,7 @@ const allCss = () => {
 };
 
 // The rules of this element's own emotion classes. jsdom 26 reports no
-// computed value for this negative margin, so the rule text is read instead.
+// computed value for this padding, so the rule text is read instead.
 function ownRules(el) {
   const css = allCss();
   const classes = Array.from(el.classList).filter((c) => c.startsWith("css-"));
@@ -37,13 +37,12 @@ function ownRules(el) {
   return classes.flatMap((c) => rule(c) || []).join("\n");
 }
 
-// With MCP off, the "All servers" text button's label sat
-// 8 px right of the content edge, a stray heading rather than a link. Its box
-// takes back the button's own 8 px padding so the label lines up.
+// With MCP off, the "All servers" link's label sat 8 px right of the content
+// edge. As a link it has no padding, so the label lines up.
 describe("MCP > Overview with MCP off (layout)", () => {
   it("lines the All servers label up with the content edge", () => {
     renderMcp(<SavedOverview gatewayId="gw-1" />);
     const button = screen.getByRole("button", { name: "All servers" });
-    expect(ownRules(button.parentElement)).toMatch(/margin-left:\s*-8px/);
+    expect(ownRules(button)).toMatch(/padding:\s*0/);
   });
 });

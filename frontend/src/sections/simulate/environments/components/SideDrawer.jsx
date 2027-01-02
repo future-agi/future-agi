@@ -32,6 +32,7 @@ import usePrefersReducedMotion from "./usePrefersReducedMotion";
  *   closeDisabled?: boolean,
  *   beside?: boolean,
  *   overlay?: boolean,
+ *   label?: string,
  *   children?: import("react").ReactNode,
  * }} props - `width` takes a breakpoint map, e.g. { xs: "100%", sm: 480 }
  */
@@ -39,12 +40,14 @@ export default function SideDrawer({
   open,
   onClose,
   width = 480,
+  maxWidth = "96vw",
   keepMounted = false,
   hideClose = false,
   closeDisabled = false,
   onExited,
   beside = false,
   overlay = false,
+  label,
   children,
 }) {
   const [host, setHost] = useState(null);
@@ -70,10 +73,15 @@ export default function SideDrawer({
       onClose={onClose}
       transitionDuration={reduce ? 0 : undefined}
       SlideProps={onExited ? { onExited } : undefined}
+      PaperProps={
+        label
+          ? { role: "dialog", "aria-modal": !beside, "aria-label": label }
+          : undefined
+      }
       sx={{
         "&& .MuiDrawer-paper": {
           width,
-          maxWidth: "96vw",
+          maxWidth,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
@@ -113,7 +121,7 @@ export default function SideDrawer({
             color: "text.subtitle",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       {children}
@@ -138,6 +146,12 @@ SideDrawer.propTypes = {
     PropTypes.string,
     PropTypes.object,
   ]),
+  // Caps the paper; a drawer that is full width on a phone passes { xs: "100vw", ... }.
+  maxWidth: PropTypes.oneOfType([
+    PropTypes.number,
+    PropTypes.string,
+    PropTypes.object,
+  ]),
   keepMounted: PropTypes.bool,
   // For a drawer whose header places its own close button.
   hideClose: PropTypes.bool,
@@ -147,5 +161,6 @@ SideDrawer.propTypes = {
   beside: PropTypes.bool,
   // Slide over the current drawer while keeping it visible underneath.
   overlay: PropTypes.bool,
+  label: PropTypes.string,
   children: PropTypes.node,
 };

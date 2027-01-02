@@ -3,15 +3,16 @@ import math
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 import structlog
 from django.db.models import Case, Count, F, FloatField, Q, Sum, Value, When
 
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.models.choices import CellStatus, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column
 from model_hub.models.evals_metric import UserEvalMetric
+from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.utils.clickhouse import ClickHouseClientSingleton
@@ -314,7 +315,7 @@ def get_numeric_choices_score_format(
             deleted=False,
             row__deleted=False,
         )
-        if row_ids:
+        if row_ids is not None:
             cells_query = cells_query.filter(row_id__in=row_ids)
 
         cells_by_column_id = {}
@@ -761,6 +762,12 @@ def get_eval_stats(
         result = {
             "name": eval_template.name,
             "total_pass_rate": response["total_pass_rate"],
+            "total_fail_rate": response.get("total_fail_rate"),
+            "total_error_rate": response.get("total_error_rate"),
+            "total_unknown_rate": response.get("total_unknown_rate"),
+            "total_error_count": response.get("total_error_count", 0),
+            "total_unknown_count": response.get("total_unknown_count", 0),
+            "status": response.get("status", "unknown"),
             "result": response["result"],
             "output_type": output_type,
             "id": str(eval_template.id),
@@ -849,6 +856,20 @@ def _scoped_metric_ids_for_org(
     return [str(mid) for mid in qs.values_list("id", flat=True)]
 
 
+def _selects_no_rows(row_ids):
+    """An empty selection, such as an empty split. ``None`` means every row."""
+    return row_ids is not None and len(row_ids) == 0
+
+
+def _scored_share(count, scored):
+    """``count`` as a percentage of the scored cells, or None when none is scored."""
+    if not scored:
+        return None
+    return (Decimal(count) * 100 / Decimal(scored)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
 def get_pass_fail_stats(
     eval_template,
     dataset_id,
@@ -856,11 +877,28 @@ def get_pass_fail_stats(
     row_ids=None,
     organization_id=None,
 ):
+    """Pass/fail figures per metric and for the template.
+
+    The pass and fail rates are shares of the scored cells, so an errored or
+    waiting cell does not move them. The error and unknown rates are shares of
+    all cells.
+    """
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
-        return {"result": [], "total_pass_rate": None}
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
+        return {
+            "result": [],
+            "total_pass_rate": None,
+            "total_fail_rate": None,
+            "total_error_rate": None,
+            "total_unknown_rate": None,
+            "total_error_count": 0,
+            "total_unknown_count": 0,
+            "status": "unknown",
+        }
 
     sql_result = SQLQueryHandler.get_cells_pass_fail_rates(
         dataset_id=dataset_id,
@@ -871,6 +909,12 @@ def get_pass_fail_stats(
 
     result = []
     total_pass_avg = None
+    total_fail_avg = None
+    total_error_avg = None
+    total_unknown_avg = None
+    total_error_overall = 0
+    total_unknown_overall = 0
+    total_cells_overall = 0
 
     for row in sql_result:
         (
@@ -881,31 +925,79 @@ def get_pass_fail_stats(
             total_cells,
             passed_count,
             failed_count,
-            pass_rate,
-            fail_rate,
-            total_cells_overall,
+            error_count,
+            unknown_count,
+            _pass_share_of_all_cells,
+            _fail_share_of_all_cells,
+            error_rate,
+            unknown_rate,
+            overall_total_cells,
             total_passed_overall,
             total_failed_overall,
-            overall_pass_rate,
+            overall_error_count,
+            overall_unknown_count,
+            _overall_pass_share_of_all_cells,
+            _overall_fail_share_of_all_cells,
+            overall_error_rate,
+            overall_unknown_rate,
         ) = row
 
-        total_pass_avg = overall_pass_rate
+        scored = passed_count + failed_count
+        total_scored = total_passed_overall + total_failed_overall
+        total_pass_avg = _scored_share(total_passed_overall, total_scored)
+        total_fail_avg = _scored_share(total_failed_overall, total_scored)
+        total_error_avg = overall_error_rate
+        total_unknown_avg = overall_unknown_rate
+        total_cells_overall = int(overall_total_cells or 0)
+        total_error_overall = int(overall_error_count or 0)
+        total_unknown_overall = int(overall_unknown_count or 0)
+
+        metric_status = (
+            "error"
+            if error_count > 0
+            else "unknown"
+            if (unknown_count > 0 or total_cells == 0)
+            else "ok"
+        )
 
         response = {
             "name": metric_name,
             "id": user_eval_metric_id,
             "total_cells": total_cells,
             "output": {
-                "pass": pass_rate,
-                "fail": fail_rate,
+                "pass": _scored_share(passed_count, scored),
+                "fail": _scored_share(failed_count, scored),
+                "error": error_rate,
+                "unknown": unknown_rate,
                 "pass_count": passed_count,
                 "fail_count": failed_count,
+                "error_count": error_count,
+                "unknown_count": unknown_count,
+                "status": metric_status,
             },
         }
 
         result.append(response)
 
-    return {"result": result, "total_pass_rate": total_pass_avg}
+    if not result or total_cells_overall == 0:
+        summary_status = "unknown"
+    elif total_error_overall > 0:
+        summary_status = "error"
+    elif total_unknown_overall > 0:
+        summary_status = "unknown"
+    else:
+        summary_status = "ok"
+
+    return {
+        "result": result,
+        "total_pass_rate": total_pass_avg,
+        "total_fail_rate": total_fail_avg,
+        "total_error_rate": total_error_avg,
+        "total_unknown_rate": total_unknown_avg,
+        "total_error_count": total_error_overall,
+        "total_unknown_count": total_unknown_overall,
+        "status": summary_status,
+    }
 
 
 def get_score_stats(
@@ -918,7 +1010,9 @@ def get_score_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": None}
 
     sql_result = SQLQueryHandler.get_cells_percentile_distribution(
@@ -996,7 +1090,9 @@ def get_choices_stats(
     scoped_metric_ids = _scoped_metric_ids_for_org(
         dataset_id, eval_template.id, user_eval_metric_ids, organization_id
     )
-    if organization_id is not None and not scoped_metric_ids:
+    if _selects_no_rows(row_ids) or (
+        organization_id is not None and not scoped_metric_ids
+    ):
         return {"result": [], "total_avg": {}}
 
     sql_result = SQLQueryHandler.get_cells_choices_analysis(
@@ -1051,6 +1147,30 @@ def get_choices_stats(
 _LEGACY_SECONDS_THRESHOLD_MS = 10.0
 
 
+def response_time_aggregates():
+    """Aggregates over run-prompt cells: their summed latency in milliseconds,
+    legacy second values converted, and how many cells have a latency."""
+    return {
+        "total_response_time": Sum(
+            Case(
+                When(
+                    response_time__gt=0,
+                    response_time__lt=_LEGACY_SECONDS_THRESHOLD_MS,
+                    then=F("response_time") * 1000.0,
+                ),
+                When(
+                    response_time__gte=_LEGACY_SECONDS_THRESHOLD_MS,
+                    then=F("response_time"),
+                ),
+                default=Value(0.0),
+                output_field=FloatField(),
+            ),
+            default=0.0,
+        ),
+        "timed_cells_count": Count("id", filter=Q(response_time__gt=0)),
+    }
+
+
 def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     result = []
     total_tokens = 0
@@ -1061,36 +1181,22 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
 
     def process_run_prompter(run_prompter):
         filter_kwargs = {}
-        if row_ids:
+        if row_ids is not None:
             filter_kwargs["row_id__in"] = row_ids
 
-        cells_stats = Cell.objects.filter(
+        cells = Cell.objects.filter(
             column__source=SourceChoices.RUN_PROMPT.value,
             column__source_id=str(run_prompter.id),
             dataset_id=dataset_id,
             deleted=False,
+            row__deleted=False,
             **filter_kwargs,
-        ).aggregate(
+        )
+        cells_stats = cells.aggregate(
             total_prompt_tokens=Sum(F("prompt_tokens"), default=0),
             total_completion_tokens=Sum(F("completion_tokens"), default=0),
-            total_response_time=Sum(
-                Case(
-                    When(
-                        response_time__gt=0,
-                        response_time__lt=_LEGACY_SECONDS_THRESHOLD_MS,
-                        then=F("response_time") * 1000.0,
-                    ),
-                    When(
-                        response_time__gte=_LEGACY_SECONDS_THRESHOLD_MS,
-                        then=F("response_time"),
-                    ),
-                    default=Value(0.0),
-                    output_field=FloatField(),
-                ),
-                default=0.0,
-            ),
-            timed_cells_count=Count("id", filter=Q(response_time__gt=0)),
             cells_count=Count("id"),
+            **response_time_aggregates(),
         )
 
         cells_count = cells_stats.get("cells_count", 0)
@@ -1126,19 +1232,23 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
             ),
         }
 
-        calculated_cost = calculate_total_cost(
-            run_prompter.model,
-            {
-                "prompt_tokens": total_prompt_tokens,
-                "completion_tokens": total_completion_tokens,
-            },
+        # Each cell at the rates in force when it was last run.
+        calculated_cost = (
+            run_prompt_cells_cost(
+                cells,
+                run_prompter.model,
+                totals={
+                    "prompt_tokens": total_prompt_tokens or 0,
+                    "completion_tokens": total_completion_tokens or 0,
+                },
+            )
+            if cells_count
+            else 0.0
         )
 
         return {
             "prompt_result": prompt_result,
-            "calculated_cost": (
-                calculated_cost.get("total_cost", 0) if calculated_cost else 0
-            ),
+            "calculated_cost": calculated_cost,
             "total_response_time": total_response_time,
             "timed_cells_count": timed_cells_count,
             "cells_count": cells_count,
@@ -1169,7 +1279,8 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
     )
     response = {
         "avg_tokens": round(total_tokens / total_cells, 2) if total_cells > 0 else 0,
-        "avg_cost": round(total_cost / total_cells, 4) if total_cells > 0 else 0,
+        # Six decimals: a short prompt on a small model costs about $0.00005.
+        "avg_cost": round(total_cost / total_cells, 6) if total_cells > 0 else 0,
         "avg_time": avg_time,
         "prompts": result,
     }

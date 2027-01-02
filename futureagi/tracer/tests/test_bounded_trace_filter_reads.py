@@ -1419,10 +1419,17 @@ def test_positive_has_annotation_candidate_seed_preserves_all_label_completeness
     assert match_params["lbl_2"] == label_b
 
 
-def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> None:
+@pytest.mark.parametrize(
+    ("wants_annotation", "expected_residual"),
+    [(True, "0 = 1"), (False, "1 = 1")],
+)
+def test_known_empty_annotation_label_set_matches_unannotated_and_rejects_annotated(
+    wants_annotation: bool,
+    expected_residual: str,
+) -> None:
     builder = TraceListQueryBuilderV2(
         project_id=PROJECT_ID,
-        filters=[_time_filter(), _has_annotation_filter(True)],
+        filters=[_time_filter(), _has_annotation_filter(wants_annotation)],
         annotation_label_ids=[],
     )
 
@@ -1432,6 +1439,10 @@ def test_known_empty_annotation_label_set_keeps_vacuous_exact_semantics() -> Non
     assert builder.recommended_filter_initial_slice_width() is None
     assert builder.recommended_filter_max_slice_width() is None
     assert "model_hub_score" not in match_sql
+    assert re.search(
+        rf"\)\s+AS\s+latest_candidates\s+WHERE\s+{re.escape(expected_residual)}\b",
+        match_sql,
+    )
 
 
 def test_has_eval_candidate_seed_requires_authoritative_project_config_metadata() -> (
@@ -4076,13 +4087,49 @@ def test_known_empty_project_label_set_never_falls_back_to_score_existence() -> 
         annotation_label_ids=[],
         annotation_label_set_known=True,
     )
+    not_equals_true = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
+    not_equals_false = ClickHouseFilterBuilder(
+        project_id=PROJECT_ID,
+        annotation_label_ids=[],
+        annotation_label_set_known=True,
+    )
 
     positive_sql, _ = positive.translate([_has_annotation_filter(True)])
     negative_sql, _ = negative.translate([_has_annotation_filter(False)])
+    not_equals_true_sql, _ = not_equals_true.translate(
+        [
+            {
+                **_has_annotation_filter(True),
+                "filter_config": {
+                    **_has_annotation_filter(True)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
+    not_equals_false_sql, _ = not_equals_false.translate(
+        [
+            {
+                **_has_annotation_filter(False),
+                "filter_config": {
+                    **_has_annotation_filter(False)["filter_config"],
+                    "filter_op": "not_equals",
+                },
+            }
+        ]
+    )
 
-    assert positive_sql == "1 = 1"
-    assert negative_sql == "0 = 1"
-    assert "model_hub_score" not in positive_sql + negative_sql
+    assert positive_sql == "0 = 1"
+    assert negative_sql == "1 = 1"
+    assert not_equals_true_sql == "1 = 1"
+    assert not_equals_false_sql == "0 = 1"
+    assert "model_hub_score" not in (
+        positive_sql + negative_sql + not_equals_true_sql + not_equals_false_sql
+    )
 
 
 def test_org_eval_residual_does_not_admit_same_trace_from_other_project() -> None:
@@ -5161,6 +5208,137 @@ def test_observe_trace_list_uses_v2_builder_when_routing_is_disabled() -> None:
     analytics.execute_ch_query.assert_not_called()
 
 
+@override_settings(CLICKHOUSE_V2={"QUERY_TYPES_DISABLED": "TRACE_LIST"})
+def test_trace_list_strict_total_refused_before_enrichment() -> None:
+    """A numbered page with allow_sampled=false and only a lower-bound total
+    is refused the same way every time. The refusal needs only the bounded
+    page, so no enrichment statement runs, it is logged, and the message does
+    not ask for a retry. Status and code are unchanged."""
+    from structlog.testing import capture_logs
+
+    from tracer.views.trace import (
+        TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+        TraceView,
+    )
+
+    view = TraceView.__new__(TraceView)
+    view._gm = SimpleNamespace(
+        success_response=lambda payload: ("ok", payload),
+        custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+    )
+    organization = SimpleNamespace(id="org-a")
+    strict_request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
+        query_params={"allow_sampled": "false"},
+    )
+    lenient_request = SimpleNamespace(
+        organization=organization,
+        user=SimpleNamespace(organization=organization),
+    )
+    filters = [
+        _short_time_filter(),
+        _attribute_filter("final_status", "Rejected"),
+    ]
+    one_more_page = BoundedFilterPage(
+        rows=[{"project_id": PROJECT_ID, "trace_id": "trace-a"}],
+        has_more=True,
+        complete=True,
+        status="complete",
+        error_code=None,
+        total_rows_lower_bound=2,
+        elapsed_ms=2.0,
+        query_count=1,
+        rows_returned=2,
+        result_payload_bytes=0,
+        attempts=(),
+    )
+    analytics = mock.MagicMock()
+    analytics.execute_ch_query.side_effect = AssertionError(
+        "a refused strict-total page must not run enrichment"
+    )
+
+    with (
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=one_more_page,
+        ) as bounded_read,
+        capture_logs() as logs,
+    ):
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        refused = view._list_traces_of_session_clickhouse(
+            strict_request,
+            project_id=PROJECT_ID,
+            validated_data={
+                "filters": filters,
+                "page_number": 0,
+                "page_size": 1,
+                "allow_sampled": False,
+            },
+            analytics=analytics,
+            org_project_ids=None,
+            org=organization,
+        )
+
+    assert bounded_read.call_count == 1
+    analytics.execute_ch_query.assert_not_called()
+    assert refused[0] == "error"
+    assert refused[1] == (503, TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE)
+    assert refused[2] == {"code": "service_unavailable"}
+    assert "retry" not in TRACE_LIST_EXACT_TOTAL_UNAVAILABLE_MESSAGE.lower()
+    assert [
+        entry for entry in logs if entry["event"] == "trace_list_strict_total_refused"
+    ] == [
+        {
+            "event": "trace_list_strict_total_refused",
+            "log_level": "warning",
+            "project_id": PROJECT_ID,
+            "page_number": 0,
+        }
+    ]
+
+    # Without the explicit opt-out the same page is served with a lower-bound
+    # total, as before.
+    empty_more_page = replace(one_more_page, rows=[], rows_returned=0)
+    analytics.execute_ch_query.side_effect = None
+    with (
+        mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+        mock.patch(
+            "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
+        ),
+        mock.patch(
+            "tracer.views.trace._build_annotation_map_from_scores", return_value={}
+        ),
+        mock.patch(
+            "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+            return_value=empty_more_page,
+        ),
+    ):
+        eval_config.objects.filter.return_value.select_related.return_value = []
+        served_status, served = view._list_traces_of_session_clickhouse(
+            lenient_request,
+            project_id=PROJECT_ID,
+            validated_data={
+                "filters": filters,
+                "page_number": 0,
+                "page_size": 1,
+            },
+            analytics=analytics,
+            org_project_ids=None,
+            org=organization,
+        )
+
+    assert served_status == "ok"
+    assert served["metadata"]["total_rows_is_lower_bound"] is True
+
+
 @override_settings(
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "TRACE_LIST"},
 )
@@ -5622,7 +5800,7 @@ def test_page_500_slow_candidate_admits_every_exact_enrichment_wave():
         ),
         mock.patch(
             "tracer.views.trace.update_span_column_config_based_on_annotations",
-            side_effect=lambda config, _labels: config,
+            side_effect=lambda config, _labels, **_kwargs: config,
         ),
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
@@ -6316,7 +6494,9 @@ def test_eval_task_project_version_enrichments_share_deadline_and_caps() -> None
         )
 
     assert status_name == "ok"
-    assert len(analytics.calls) == 3
+    # 1 page-0 aggregate query + 3 page enrichment queries (content + 2 user lookups),
+    # all sharing the same request deadline and read settings.
+    assert len(analytics.calls) == 4
     assert all(
         0 < call["timeout_ms"] <= TRACE_LIST_ENRICHMENT_TIMEOUT_MS
         for call in analytics.calls
@@ -6507,6 +6687,9 @@ def test_task_create_prompt_slug_equals_uses_bounded_span_route_contract() -> No
     assert omitted_payload["metadata"]["total_rows_is_lower_bound"] is True
     assert explicit_false_response[0] == "error"
     assert explicit_false_response[1][0] == 503
+    # The refusal says how to get an answer; a plain retry cannot succeed.
+    assert explicit_false_response[2]["code"] == "exact_total_unavailable"
+    assert "cursor_mode=true" in explicit_false_response[1][1]
     assert status == "ok"
     bounded_kwargs = bounded_read.call_args.kwargs
     assert isinstance(bounded_kwargs["builder"], SpanListQueryBuilderV2)
@@ -10806,6 +10989,18 @@ def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
         raise OperationalError("recording lookup timed out")
 
     monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    content = _trace_list_content
+
+    def url_holding_content(query: str, params: Any = None, **kwargs: Any) -> Any:
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            # A row strict mode leaves as it is needs no verdict and asks no
+            # lookup: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
+        return result
+
+    monkeypatch.setitem(globals(), "_trace_list_content", url_holding_content)
 
     response = _trace_list_page(surface)
 
@@ -16330,6 +16525,62 @@ def test_absent_identity_filter_can_use_the_full_query_budget() -> None:
     assert page.error_code is None
     assert page.query_count == 2
     assert [query for query, _ in executor.calls] == ["seed", "match_identity"]
+
+
+# A page that can be continued keeps a part of the time for its content, so its
+# traces are checked before that part begins.
+@pytest.mark.parametrize(
+    ("bounded_continuation", "checking_ms"), [(False, 250), (True, 190)]
+)
+def test_a_page_found_late_is_filled_in_what_is_left_of_the_request(
+    bounded_continuation, checking_ms
+) -> None:
+    """Its traces are found and checked, so the page is not thrown away for the
+    one small read of their content that is still missing."""
+    rows = [
+        {
+            "id": f"trace-{index}",
+            "root_span_id": f"root-{index}",
+            "start_time": END - timedelta(seconds=index + 1),
+        }
+        for index in range(3)
+    ]
+    builder = _IdentityHydrationFakeBuilder(
+        rows,
+        start=END - timedelta(minutes=5),
+        end=END,
+        recommended_batch_size=3,
+        recommended_seed_batch_size=3,
+    )
+    clock = _ManualMonotonic()
+    executor = _IdentityHydrationFakeExecutor(
+        builder,
+        clock=clock,
+        durations_ms={"seed": 500, "match_identity": checking_ms, "hydrate": 400},
+    )
+
+    with mock.patch("tracer.selectors.trace_filter_reads.monotonic", new=clock):
+        page = read_bounded_filter_page(
+            builder=builder,
+            analytics=executor,
+            filters=[_time_filter(start=builder.start, end=builder.end)],
+            key_field="id",
+            page_number=0,
+            page_size=2,
+            deadline_ms=1_000,
+            hydration_deadline_ms=30_000,
+            include_incomplete_rows=bounded_continuation,
+            bounded_continuation=bounded_continuation,
+            max_query_count=3,
+        )
+
+    assert page.complete is True
+    assert [row["id"] for row in page.rows] == ["trace-0", "trace-1"]
+    assert [query for query, _ in executor.calls] == [
+        "seed",
+        "match_identity",
+        "hydrate",
+    ]
 
 
 def test_late_first_identity_match_fails_closed_before_hydration() -> None:

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bizzabo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bizzabo"
 description: "Enterprise Event Experience OS powering B2B conferences, registrations, agendas, and lead capture."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.bizzabo.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.bizzabo.com/"

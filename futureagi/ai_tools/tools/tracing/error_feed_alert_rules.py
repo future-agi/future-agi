@@ -526,6 +526,11 @@ class StartSlackAlertInstallTool(BaseTool):
     def execute(
         self, params: StartSlackAlertInstallInput, context: ToolContext
     ) -> ToolResult:
+        from ai_tools.tools.users._membership import refuse_support_session
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
         refusal = write_refusal(context)
         if refusal is not None:
             return refusal

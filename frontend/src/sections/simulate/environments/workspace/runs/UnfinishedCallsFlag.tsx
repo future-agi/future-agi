@@ -1,23 +1,12 @@
-import type { ComponentType, ReactElement, ReactNode } from "react";
 import { ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import CustomTooltipJs from "src/components/tooltip";
+import CustomTooltip from "src/components/tooltip";
 import {
   unfinishedAriaLabel,
   unfinishedReasonMeta,
   unfinishedTooltipLines,
   type UnfinishedSummary,
 } from "./unfinishedCalls";
-
-const CustomTooltip = CustomTooltipJs as unknown as ComponentType<{
-  show: boolean;
-  arrow?: boolean;
-  describeChild?: boolean;
-  placement?: "top" | "bottom" | "left" | "right";
-  size?: string;
-  title: ReactNode;
-  children: ReactElement;
-}>;
 
 const MAX_REASON_ICONS = 2;
 
@@ -88,7 +77,7 @@ export default function UnfinishedCallsFlag({
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
         <Typography
@@ -106,7 +95,7 @@ export default function UnfinishedCallsFlag({
           <Iconify
             key={item.reason}
             icon={unfinishedReasonMeta(item.reason).icon}
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         ))}

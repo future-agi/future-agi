@@ -178,6 +178,91 @@ class TestSessions:
 
 
 @pytest.mark.django_db
+class TestChildTurns:
+    @staticmethod
+    def _read_with_children(project, trace, roots, children):
+        """``observe_evidence`` over one trace whose wrapper root has no text,
+        so its turns come from ``children`` (the child fallback read)."""
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.roots_by_trace_ids.return_value = roots
+        reader.trace_ids_for_span_ids.return_value = {}
+        reader.activity_by_trace_ids.return_value = []
+        reader.list_by_trace_ids.return_value = children
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            return observe_evidence(project, "trace", [trace])
+
+    @staticmethod
+    def _child(trace, **fields):
+        child = _root(trace, kind="llm", **fields)
+        child.parent_span_id = _id()
+        return child
+
+    def test_a_child_turn_is_read_when_its_content_is_full(self, project):
+        trace = _id()
+        child = self._child(trace, input="Where is my refund?", output="Refunded.")
+
+        found = self._read_with_children(project, trace, [_root(trace)], [child])
+
+        assert [(t.role, t.text) for t in found[trace].turns] == [
+            ("user", "Where is my refund?"),
+            ("agent", "Refunded."),
+        ]
+
+    def test_a_large_trace_leaves_the_others_their_child_turns(self, project):
+        large, small = sorted([_id(), _id()])
+
+        def child(trace, minute, kind, **fields):
+            span = _root(trace, kind=kind, at=T0 + timedelta(minutes=minute), **fields)
+            span.parent_span_id = _id()
+            return span
+
+        # The large trace sorts first and starts with more tool spans than both
+        # traces' share together.
+        stored = [
+            *(child(large, minute, "tool") for minute in range(100)),
+            child(large, 100, "llm", input="Refund order 42", output="Refunded."),
+            child(small, 0, "llm", input="Where is my order?", output="On its way."),
+        ]
+
+        def list_by_trace_ids(
+            trace_ids,
+            *,
+            limit=None,
+            child_types=None,
+            limit_per_trace=None,
+            **_scope,
+        ):
+            rows = []
+            for trace_id in sorted(trace_ids):
+                spans = [
+                    span
+                    for span in stored
+                    if span.trace_id == trace_id
+                    and (child_types is None or span.observation_type in child_types)
+                ]
+                rows.extend(spans[:limit_per_trace])
+            return rows[:limit]
+
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.roots_by_trace_ids.return_value = [_root(large), _root(small)]
+        reader.trace_ids_for_span_ids.return_value = {}
+        reader.activity_by_trace_ids.return_value = []
+        reader.list_by_trace_ids.side_effect = list_by_trace_ids
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            found = observe_evidence(project, "trace", [large, small])
+
+        assert [t.text for t in found[large].turns] == ["Refund order 42", "Refunded."]
+        assert [t.text for t in found[small].turns] == [
+            "Where is my order?",
+            "On its way.",
+        ]
+
+
+@pytest.mark.django_db
 class TestCalls:
     def test_a_call_reads_its_transcript_without_tool_messages(self, project):
         call = _id()

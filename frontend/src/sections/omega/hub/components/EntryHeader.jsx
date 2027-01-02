@@ -1,4 +1,4 @@
-import React, { useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Breadcrumbs from "@mui/material/Breadcrumbs";
@@ -10,6 +10,7 @@ import ListSubheader from "@mui/material/ListSubheader";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
+import { useSearchParams } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
 
@@ -23,6 +24,8 @@ import EntryCover, { PublisherAvatar } from "./EntryCover";
 import HubIcon from "./HubIcon";
 import LikeButton from "./LikeButton";
 import { useModeration } from "./ModerateMenu";
+import { useOwnerActions } from "./OwnerActions";
+import StartSteps from "./StartSteps";
 import TierBadge from "./TierBadge";
 import ToneChip from "./ToneChip";
 
@@ -55,7 +58,7 @@ const keylessLine = (keyless) =>
 // when the box has the room (the title block's whole width on a narrow
 // page) and stack in the side column's width. No command is cut: each
 // wraps whole.
-function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
+function TryBox({ commands, name, version, start, downloadHref, bundleBytes, keyless }) {
   const titleId = useId();
   const size = bundleBytes ? formatBytes(bundleBytes) : null;
   return (
@@ -145,6 +148,7 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
               </Typography>
             )}
           </Box>
+          <StartSteps name={name} version={version} start={start} />
         </>
       ) : (
         <>
@@ -182,6 +186,12 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
           >
             Download (.tar.gz)
           </Button>
+          <StartSteps
+            name={name}
+            version={version}
+            start={start}
+            keyless={keylessLine(keyless)}
+          />
         </>
       )}
     </Box>
@@ -190,7 +200,9 @@ function TryBox({ commands, version, downloadHref, bundleBytes, keyless }) {
 
 TryBox.propTypes = {
   commands: PropTypes.shape({ run: PropTypes.string, add: PropTypes.string }),
+  name: PropTypes.string.isRequired,
   version: PropTypes.string.isRequired,
+  start: PropTypes.object,
   downloadHref: PropTypes.string.isRequired,
   bundleBytes: PropTypes.number,
   keyless: PropTypes.string,
@@ -201,16 +213,80 @@ TryBox.propTypes = {
 const END_ICON_SX = { "& .MuiButton-endIcon": { ml: 0.75, mr: 0 } };
 
 // More: what a visitor does now and then (download the bundle, report a
-// problem), then, for a maintainer only, a labelled Maintainer group with
-// every moderation action. The pinned reference is copied from the button
+// problem), then, for the people who own the publisher, a labelled Publisher
+// group (OwnerActions), and for a maintainer only, a labelled Maintainer group
+// with every moderation action. The pinned reference is copied from the button
 // beside it under the title, so More holds no second copy of it. Escape
 // closes it and focus goes back to the More button.
-function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
+function MoreMenu({
+  entry,
+  version,
+  versionStatus,
+  yankedReason,
+  downloadHref,
+  isMaintainer,
+  isOwner,
+  onReport,
+}) {
   const [anchor, setAnchor] = useState(null);
   const buttonId = useId();
   const menuId = useId();
-  const moderation = useModeration({ entry, version });
+  const [, setSearch] = useSearchParams();
+  // The answer to a yank can come late: whoever has left the page by then is
+  // not pulled back, and whoever went to another tab stays there.
+  const follow = useRef(null);
+  useEffect(() => {
+    follow.current = setSearch;
+    return () => {
+      follow.current = null;
+    };
+  }, [setSearch]);
+  // The page stays on the version that was taken back, which says so and gives
+  // the reason. The latest one left would offer the same step again.
+  const onYanked = (taken) =>
+    follow.current?.(
+      (search) => {
+        const next = new URLSearchParams(search);
+        next.set("version", taken);
+        return next;
+      },
+      { replace: true },
+    );
+  const moderation = useModeration({
+    entry,
+    version,
+    versionStatus,
+    yankedReason,
+    onYanked,
+  });
+  // A maintainer yanks from their own group, so the item is not there twice.
+  const owner = useOwnerActions({
+    entry,
+    version,
+    canYank: Boolean(version) && versionStatus !== "yanked" && !isMaintainer,
+    onYanked,
+  });
   const close = () => setAnchor(null);
+  const group = (key, label, actions) => [
+    <Divider key={`${key}-divider`} />,
+    <ListSubheader
+      key={key}
+      sx={{ lineHeight: "25px", typography: "s3", fontWeight: 600 }}
+    >
+      {label}
+    </ListSubheader>,
+    ...actions.items.map((item) => (
+      <MenuItem
+        key={`${key}-${item.key}`}
+        onClick={() => {
+          close();
+          actions.choose(item.key);
+        }}
+      >
+        {item.label}
+      </MenuItem>
+    )),
+  ];
   const items = [
     downloadHref ? (
       <MenuItem
@@ -234,28 +310,8 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
     >
       Report a problem
     </MenuItem>,
-    ...(isMaintainer
-      ? [
-          <Divider key="maintainer-divider" />,
-          <ListSubheader
-            key="maintainer"
-            sx={{ lineHeight: "28px", typography: "s3", fontWeight: 600 }}
-          >
-            Maintainer
-          </ListSubheader>,
-          ...moderation.items.map((item) => (
-            <MenuItem
-              key={item.key}
-              onClick={() => {
-                close();
-                moderation.choose(item.key);
-              }}
-            >
-              {item.label}
-            </MenuItem>
-          )),
-        ]
-      : []),
+    ...(isOwner ? group("publisher", "Publisher", owner) : []),
+    ...(isMaintainer ? group("maintainer", "Maintainer", moderation) : []),
   ].filter(Boolean);
   return (
     <>
@@ -288,6 +344,7 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
       >
         {items}
       </Menu>
+      {isOwner && owner.dialogs}
       {isMaintainer && moderation.dialogs}
     </>
   );
@@ -296,8 +353,11 @@ function MoreMenu({ entry, version, downloadHref, isMaintainer, onReport }) {
 MoreMenu.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.string,
+  versionStatus: PropTypes.string,
+  yankedReason: PropTypes.string,
   downloadHref: PropTypes.string,
   isMaintainer: PropTypes.bool,
+  isOwner: PropTypes.bool,
   onReport: PropTypes.func.isRequired,
 };
 
@@ -312,7 +372,9 @@ export default function EntryHeader({
   entry,
   version,
   signedIn,
+  onRetryAccount,
   isMaintainer = false,
+  isOwner = false,
   onReport,
   commands,
   downloadHref,
@@ -337,7 +399,9 @@ export default function EntryHeader({
     version && downloadHref ? (
       <TryBox
         commands={commands}
+        name={entry.name}
         version={version.version}
+        start={version.start}
         downloadHref={downloadHref}
         bundleBytes={version.bundleBytes}
         keyless={manifest.models?.keyless}
@@ -565,13 +629,17 @@ export default function EntryHeader({
                   likes={entry.likes}
                   likedByMe={entry.likedByMe}
                   signedIn={signedIn}
+                  onRetryAccount={onRetryAccount}
                 />
               </Box>
               <MoreMenu
                 entry={entry}
                 version={version?.version}
+                versionStatus={version?.status}
+                yankedReason={version?.yankedReason}
                 downloadHref={downloadHref}
                 isMaintainer={isMaintainer}
+                isOwner={isOwner}
                 onReport={onReport}
               />
             </Box>
@@ -587,7 +655,9 @@ EntryHeader.propTypes = {
   entry: PropTypes.object.isRequired,
   version: PropTypes.object,
   signedIn: PropTypes.bool,
+  onRetryAccount: PropTypes.func,
   isMaintainer: PropTypes.bool,
+  isOwner: PropTypes.bool,
   onReport: PropTypes.func.isRequired,
   commands: PropTypes.shape({ run: PropTypes.string, add: PropTypes.string }),
   downloadHref: PropTypes.string,

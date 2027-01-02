@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
@@ -16,11 +15,10 @@ import {
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import {
-  runAskKey,
   runAsksKey,
-  stopAsk,
   useRunAsk,
   useRunAsks,
+  useStopAsk,
 } from "src/api/simulate-environments/runAsks";
 
 import { noteListed, requestOfAsk, settleListed } from "./askLaunch";
@@ -39,6 +37,8 @@ import useRunCallIndex from "./useRunCallIndex";
   evaluations: its result sits in the same rail and opens the same view.
 */
 const MODES = { ASK: "ask", EVALUATION: "evaluation" };
+// A composer started from nothing: a question, not an evaluation.
+const BLANK_COMPOSER = { seed: null, mode: MODES.ASK };
 
 export default function EvaluateTab({
   executionId,
@@ -64,12 +64,20 @@ export default function EvaluateTab({
   // Until the person picks, the newest result is open, or the composer when
   // there is none.
   const [picked, setPicked] = useState(null);
-  const [composing, setComposing] = useState(null);
-  const [seed, setSeed] = useState(null);
-  const [mode, setMode] = useState(MODES.ASK);
-  const [stopping, setStopping] = useState(false);
-  const isComposing = composing ?? !asks.length;
+  const handedOver = askFor?.callIds?.length ? askFor : null;
+  // The open composer; false once the person left it, null until they pick.
+  const [composer, setComposer] = useState(handedOver && BLANK_COMPOSER);
+  // Each hand-off opens one fresh composer. Ticked calls are asked about with
+  // a question, so it is a blank one.
+  const [openedFor, setOpenedFor] = useState(handedOver);
+  if (handedOver && handedOver !== openedFor) {
+    setOpenedFor(handedOver);
+    setComposer(BLANK_COMPOSER);
+  }
+  const isComposing = composer === null ? !asks.length : !!composer;
+  const { seed, mode } = composer || BLANK_COMPOSER;
   const openId = isComposing ? null : picked ?? asks[0]?.id ?? null;
+  const blankFormOpen = isComposing && !seed;
   const detail = useRunAsk(executionId, openId);
   const open = detail.data?.id === openId ? detail.data : null;
 
@@ -89,37 +97,28 @@ export default function EvaluateTab({
   const openAsk = (id) => {
     letHandOffGo();
     setPicked(id);
-    setComposing(false);
+    setComposer(false);
   };
   // A new composer opens on the mode asked for; asking again from a result
   // opens the mode that made it.
   const compose = (from = null, next = MODES.ASK) => {
     if (from) letHandOffGo();
-    setSeed(from);
-    setMode(next);
-    setComposing(true);
+    setComposer({ seed: from, mode: next });
   };
   useEffect(() => {
-    if (askFor?.callIds?.length) {
-      setSeed(null);
-      // Ticked calls are asked about with a question, not an evaluation.
-      setMode(MODES.ASK);
-      setComposing(true);
-      lostHere.current = false;
-    }
-  }, [askFor]);
+    if (handedOver) lostHere.current = false;
+  }, [handedOver]);
   // "Ask again" (a seed) never gets the handed-over calls.
   const selectedIds = seed ? null : askFor?.callIds ?? null;
   // Cancel lets the hand-off go too, from either composer.
   const cancelCompose = asks.length
     ? () => {
         letHandOffGo();
-        setComposing(false);
+        setComposer(false);
       }
     : undefined;
   const launched = (id) => {
     queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
-    setSeed(null);
     openAsk(id);
   };
   // A launch got no answer: it may have started, so the results are read
@@ -146,26 +145,15 @@ export default function EvaluateTab({
         lostHere.current = false;
         letHandOffGoRef.current();
       }
-      setSeed(null);
       setPicked(settled);
-      setComposing(false);
+      setComposer(false);
     }
   }, [executionId, listed]);
+  const stopAsk = useStopAsk(executionId);
+  // Settles either way, so the confirm closes on a failure too; the hook says why.
   const stop = async () => {
-    if (!openId || stopping) return;
-    setStopping(true);
-    try {
-      const stopped = await stopAsk(executionId, openId);
-      if (stopped?.id)
-        queryClient.setQueryData(runAskKey(executionId, openId), stopped);
-      queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
-    } catch (failure) {
-      enqueueSnackbar(failure?.message || "Couldn't stop answering", {
-        variant: "error",
-      });
-    } finally {
-      setStopping(false);
-    }
+    if (!openId || stopAsk.isPending) return;
+    await stopAsk.mutateAsync(openId).catch(() => {});
   };
 
   return (
@@ -194,19 +182,25 @@ export default function EvaluateTab({
           minHeight: { md: "calc(100vh - 142px)" },
         }}
       >
-        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          sx={{ mb: 1, minHeight: 28 }}
+        >
           <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
             Results
           </Typography>
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:add-linear" width={14} />}
-            onClick={() => compose()}
-            sx={{ color: "text.primary" }}
-          >
-            New
-          </Button>
+          {!blankFormOpen && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
+              onClick={() => compose()}
+              sx={{ color: "text.primary" }}
+            >
+              New
+            </Button>
+          )}
         </Stack>
         {isLoading && <CircularProgress size={16} />}
         {error && (
@@ -273,6 +267,7 @@ export default function EvaluateTab({
         </Stack>
         {hasNextPage && (
           <Button
+            variant="outlined"
             size="small"
             onClick={() => fetchNextPage()}
             disabled={isFetchingNextPage}
@@ -285,18 +280,22 @@ export default function EvaluateTab({
 
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5 }}>
-          {/* A saved result open: no tab is showing, so either opens. */}
-          <SegmentedTabs
-            value={isComposing ? mode : false}
-            onChange={(_, value) =>
-              (!isComposing || value !== mode) && compose(null, value)
-            }
+        {isComposing && !isLoading && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            sx={{ mb: 2.5 }}
           >
-            <Tab value={MODES.ASK} label="Ask a question" />
-            <Tab value={MODES.EVALUATION} label="Use an evaluation" />
-          </SegmentedTabs>
-        </Stack>
+            <SegmentedTabs
+              value={mode}
+              onChange={(_, value) => value !== mode && compose(null, value)}
+            >
+              <Tab value={MODES.ASK} label="Ask a question" />
+              <Tab value={MODES.EVALUATION} label="Use an evaluation" />
+            </SegmentedTabs>
+          </Stack>
+        )}
 
         {isComposing ? (
           isLoading ? null : mode === MODES.EVALUATION ? (
@@ -339,7 +338,7 @@ export default function EvaluateTab({
             runLabel={runLabel}
             calls={calls}
             canStop={canStop}
-            stopping={stopping}
+            stopping={stopAsk.isPending}
             onStop={stop}
             onAskAgain={() =>
               compose(

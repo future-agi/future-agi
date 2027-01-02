@@ -1,59 +1,60 @@
-schema: "connector-manifest/v1#provider"
-app: "finnhub"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: finnhub
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/finnhub/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/finnhub/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "agent"
+- agent
 auth:
-  kind: "api_key"
+  kind: api_key
   credentialParts:
-    - in: "header"
-      name: "X-Finnhub-Token"
-      secret: true
-      label: "Finnhub API key"
-      help: "API credential from your Finnhub developer settings."
-      helpUrl: "https://finnhub.io/docs/api"
+  - in: header
+    name: X-Finnhub-Token
+    secret: true
+    label: Finnhub API key
+    help: API key from your Finnhub dashboard, sent in the X-Finnhub-Token header.
+    helpUrl: https://finnhub.io/docs/api
   verify:
-    tool: "list_fh_news_items"
+    tool: get_quote
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://finnhub.io/docs/api"
-    format: "openapi-3"
-    sha256: "5bf266a2f58f7dcc6d44b2f5023b512084dfbc3e8a6c9706667752edf4fe6735"
-    licence: "Vendor API specification at finnhub.io"
+    url: https://finnhub.io/static/swagger.json
+    format: swagger-2
+    sha256: 341adc6ad111fdb05e34f26703b1eedbe48405111d19f403fd0a6c69edfee07a
+    licence: Vendor API specification at finnhub.io
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://finnhub.io/docs/api"
-    fetchedAt: "2026-12-04"
+- fact: upstream.spec
+  url: https://finnhub.io/static/swagger.json
+  fetchedAt: '2026-12-30'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

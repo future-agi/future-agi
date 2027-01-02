@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mockGet = vi.fn();
@@ -18,6 +24,7 @@ vi.mock("src/utils/axios", () => ({
     settings: {
       v2: {
         billingOverview: "/usage/v2/billing-overview/",
+        usageOverview: "/usage/v2/usage-overview/",
         invoices: "/usage/v2/invoices/",
         invoiceDetail: (id) => `/usage/v2/invoices/${id}/`,
         notifications: "/usage/v2/notifications/",
@@ -31,6 +38,13 @@ vi.mock("src/utils/axios", () => ({
       },
     },
   },
+}));
+
+// An organization Owner, who may use every control of the page.
+const mockMember = vi.hoisted(() => ({ orgLevel: 15 }));
+vi.mock("src/contexts/OrganizationContext", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useOrganization: () => mockMember,
 }));
 
 vi.mock("src/utils/format-number", () => ({
@@ -181,7 +195,7 @@ describe("BillingPageV2", () => {
     });
 
     // Invoice row visible
-    expect(screen.getByText("2026-03-01 — 2026-03-31")).toBeInTheDocument();
+    expect(screen.getByText("Mar 1 – 31, 2026")).toBeInTheDocument();
     expect(screen.getByText("Paid")).toBeInTheDocument();
   });
 
@@ -200,16 +214,242 @@ describe("BillingPageV2", () => {
     // Its cell and the rest of the invoice row stay recorded.
     const blocked = "[data-sentry-block], .ph-no-capture";
     expect(download.parentElement.closest(blocked)).toBeNull();
-    const period = screen.getByText("2026-03-01 — 2026-03-31");
+    const period = screen.getByText("Mar 1 – 31, 2026");
     expect(period.closest(blocked)).toBeNull();
   });
+
+  it("names an unpaid Stripe invoice Due and links to its payment page, and offers no payment on a settled one", async () => {
+    const invoice = (id, status) => ({
+      id,
+      period_start: "2026-12-01",
+      period_end: "2026-12-31",
+      plan: "team",
+      total: 29,
+      status,
+      hosted_invoice_url: `https://invoice.stripe.com/i/${id}`,
+    });
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve(MOCK_BILLING);
+      if (url.includes("invoices"))
+        return Promise.resolve({
+          data: {
+            result: {
+              invoices: [
+                invoice("in_open", "open"),
+                invoice("in_uncollectible", "uncollectible"),
+                invoice("in_paid", "paid"),
+                invoice("in_void", "void"),
+                invoice("in_draft", "draft"),
+              ],
+            },
+          },
+        });
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(await screen.findByText("Due")).toBeInTheDocument();
+    expect(screen.getByText("Uncollectible")).toBeInTheDocument();
+    expect(screen.getAllByText("Draft")).toHaveLength(1);
+    const links = screen.getAllByRole("link", { name: "Pay invoice" });
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://invoice.stripe.com/i/in_open",
+      "https://invoice.stripe.com/i/in_uncollectible",
+    ]);
+    // The address stays out of session replay.
+    expect(links[0]).toHaveAttribute("data-sentry-block", "");
+  });
+
+  it("names no plan and no empty history when the overview and the invoices can't be loaded", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ statusCode: 400 });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByText("Current period couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("Invoices couldn't be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Free plan/i)).toBeNull();
+    expect(screen.queryByText("No invoices yet")).toBeNull();
+  });
+
+  it.each([
+    [
+      "Team plan",
+      "a Team or Business plan",
+      {
+        plan: "team",
+        plan_display_name: "Team",
+        is_pricing_v2: true,
+        is_v2_subscription: true,
+      },
+      " You then move to Developer.",
+    ],
+    [
+      "Boost add-on",
+      "an older plan's add-on",
+      { plan: "boost", plan_display_name: "Boost" },
+      "",
+    ],
+  ])("says the %s is ending for %s", async (what, _label, fields, next) => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve({
+          data: {
+            result: {
+              ...MOCK_BILLING.data.result,
+              ...fields,
+              pending_cancel: true,
+              cancel_at: null,
+            },
+          },
+        });
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    renderWithQuery(<BillingPageV2 />);
+
+    expect(
+      await screen.findByText(
+        `Your ${what} stays active until the end of the paid period and does not renew.${next}`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Team", true, { plan: "team" }],
+    ["Startup Plan", true, { plan: "startup", is_custom_contract: true }],
+    [
+      "another contract",
+      false,
+      { plan: "enterprise", is_custom_contract: true },
+    ],
+    ["an older plan", false, { is_pricing_v2: false }],
+  ])(
+    "tells the budgets whether %s still records the older meters",
+    async (_label, retired, fields) => {
+      mockGet.mockImplementation((url) => {
+        if (url.includes("billing-overview"))
+          return Promise.resolve({
+            data: {
+              result: {
+                ...MOCK_BILLING.data.result,
+                is_pricing_v2: true,
+                is_v2_subscription: true,
+                ...fields,
+              },
+            },
+          });
+        if (url.includes("budgets"))
+          return Promise.resolve({
+            data: {
+              result: {
+                budgets: [
+                  {
+                    id: 1,
+                    name: "Old credits budget",
+                    scope: "ai_credits",
+                    threshold_value: "500",
+                    action: "pause",
+                  },
+                ],
+              },
+            },
+          });
+        if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+        if (url.includes("notifications"))
+          return Promise.resolve({ data: { result: { banners: [] } } });
+        if (url.includes("payment-methods"))
+          return Promise.resolve(MOCK_PAYMENT_METHODS);
+        return Promise.reject({ response: { status: 404 } });
+      });
+
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      expect(await screen.findByText("Old credits budget")).toBeInTheDocument();
+      expect(
+        screen.queryAllByText(/no longer tracks usage on your plan/),
+      ).toHaveLength(retired ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ["a new free organization", false, { plan: "free" }],
+    [
+      "the free plan from before",
+      true,
+      { plan: "free", keeps_old_free_plan: true },
+    ],
+    ["the Startup Plan", true, { plan: "startup", is_custom_contract: true }],
+  ])(
+    "offers budgets on the older meters where they count: %s",
+    async (_label, offered, fields) => {
+      mockGet.mockImplementation((url) => {
+        if (url.includes("billing-overview"))
+          return Promise.resolve({
+            data: {
+              result: {
+                ...MOCK_BILLING.data.result,
+                is_pricing_v2: true,
+                is_v2_subscription: false,
+                ...fields,
+              },
+            },
+          });
+        if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+        if (url.includes("notifications"))
+          return Promise.resolve({ data: { result: { banners: [] } } });
+        if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+        if (url.includes("payment-methods"))
+          return Promise.resolve(MOCK_PAYMENT_METHODS);
+        return Promise.reject({ response: { status: 404 } });
+      });
+
+      const { default: BillingPageV2 } = await import("../BillingPage");
+      renderWithQuery(<BillingPageV2 />);
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Add Budget" }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getAllByRole("combobox")[0].textContent).toBe(
+        offered ? "AI Credits" : "Gateway Requests",
+      );
+    },
+  );
 
   it("renders payment methods section with card details", async () => {
     const { default: BillingPageV2 } = await import("../BillingPage");
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Payment Methods")).toBeInTheDocument();
+      expect(screen.getByText(/Payment Methods/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument();
@@ -221,10 +461,79 @@ describe("BillingPageV2", () => {
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Usage Budgets")).toBeInTheDocument();
+      expect(screen.getByText(/Usage Budgets/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Add Budget")).toBeInTheDocument();
+  });
+
+  it("shows the plan price the billing overview sends from the catalog", async () => {
+    const overview = (fields) => (url) => {
+      if (url.includes("billing-overview"))
+        return Promise.resolve({
+          data: { result: { ...MOCK_BILLING.data.result, ...fields } },
+        });
+      if (url.includes("invoices")) return Promise.resolve(MOCK_INVOICES);
+      if (url.includes("notifications"))
+        return Promise.resolve({ data: { result: { banners: [] } } });
+      if (url.includes("budgets")) return Promise.resolve(MOCK_BUDGETS);
+      if (url.includes("payment-methods"))
+        return Promise.resolve(MOCK_PAYMENT_METHODS);
+      return Promise.reject({ response: { status: 404 } });
+    };
+    // The catalog Team price changed from $29 to $49.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Team",
+        billing_interval: "monthly",
+        plan_fee_interval_usd: 49,
+      }),
+    );
+    const { default: BillingPageV2 } = await import("../BillingPage");
+    const { unmount } = renderWithQuery(<BillingPageV2 />);
+
+    expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
+      "Team plan: $49.00/mo, includes $49.00 of platform usage each month",
+    );
+    expect(screen.queryByText(/\$29\.00/)).not.toBeInTheDocument();
+    unmount();
+
+    // Billed yearly: the catalog's yearly price.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Team",
+        billing_interval: "annual",
+        plan_fee_interval_usd: 312,
+      }),
+    );
+    const annual = renderWithQuery(<BillingPageV2 />);
+    expect(await screen.findByTestId("billing-plan-price")).toHaveTextContent(
+      "Team plan: $312.00/yr",
+    );
+    annual.unmount();
+
+    // No catalog price (legacy plan): no plan price line at all.
+    mockGet.mockImplementation(overview({ plan: "payg" }));
+    const legacy = renderWithQuery(<BillingPageV2 />);
+    await screen.findByText("Current Period");
+    expect(screen.queryByTestId("billing-plan-price")).not.toBeInTheDocument();
+    legacy.unmount();
+
+    // A contract on Team sets its own price: no Team list price shown.
+    mockGet.mockImplementation(
+      overview({
+        plan: "team",
+        plan_display_name: "Acme contract",
+        billing_interval: "monthly",
+        plan_fee_interval_usd: 29,
+        is_custom_contract: true,
+      }),
+    );
+    renderWithQuery(<BillingPageV2 />);
+    await screen.findByText("Current Period");
+    expect(screen.queryByTestId("billing-plan-price")).not.toBeInTheDocument();
   });
 
   it("shows free plan message when plan is free", async () => {
@@ -385,6 +694,10 @@ describe("BillingPageV2", () => {
         return Promise.resolve({
           data: { result: { hard_cap_usd: 450, alert_thresholds: [50, 80, 100] } },
         });
+      if (url.includes("usage-overview"))
+        return Promise.resolve({
+          data: { result: { total_estimated_cost: 120 } },
+        });
       return Promise.reject({ response: { status: 404 } });
     });
     mockPut.mockResolvedValue({
@@ -399,7 +712,7 @@ describe("BillingPageV2", () => {
       expect(banner).toHaveTextContent(/Suggested monthly spend limit/i);
       expect(banner).toHaveTextContent(/\$700\.00/);
 
-      const capInput = screen.getByLabelText("Monthly hard cap (USD)");
+      const capInput = screen.getByLabelText("Monthly spend limit (USD)");
       expect(capInput).toHaveValue("700");
 
       fireEvent.click(
@@ -408,7 +721,7 @@ describe("BillingPageV2", () => {
 
       await waitFor(() => {
         expect(mockPut).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
-          hard_cap_usd: 700,
+          hard_cap_usd: "700",
         });
       });
     } finally {
@@ -533,9 +846,20 @@ describe("BillingPageV2", () => {
     expect(formatInvoiceLineDescription({ description: "" })).toBe(
       "Usage charge",
     );
-    // Never expose internal pricing multipliers in the invoice label.
+    // The invoice names RL usage by its product, not its dimension key.
     expect(
       formatInvoiceLineDescription({ description: "rl_environment_model_usd" }),
     ).toBe("RL Environments");
+  });
+});
+
+describe("formatBillingPeriod", () => {
+  it("formats YYYY-MM strings into month and year and guards invalid values", async () => {
+    const { formatBillingPeriod } = await import("../BillingPage");
+    expect(formatBillingPeriod("2026-12")).toBe("December 2026");
+    expect(formatBillingPeriod("2026-04")).toBe("April 2026");
+    expect(formatBillingPeriod("2026-13")).toBe("2026-13");
+    expect(formatBillingPeriod("")).toBe("");
+    expect(formatBillingPeriod(null)).toBe("");
   });
 });

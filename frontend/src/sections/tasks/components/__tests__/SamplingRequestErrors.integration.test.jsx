@@ -5,8 +5,9 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import axios from "src/utils/axios";
 import { handleError } from "src/utils/queryErrorHandler";
 import SamplingPolicyEditor from "../SamplingPolicyEditor";
@@ -20,6 +21,10 @@ vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
 }));
+
+// The real client's answer check would otherwise load the contract on the first
+// failed request and hold its error back.
+beforeAll(() => loadOpenApiContract());
 
 const normalize = axios.interceptors.response.handlers.find(
   (h) => h.rejected,

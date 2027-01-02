@@ -539,3 +539,74 @@ func TestToolCallRecordTagsMatchTheSchema(t *testing.T) {
 		t.Fatalf("the plain record %s does not match mcp-tool-call-v1:\n%s", raw, strings.Join(errs, "\n"))
 	}
 }
+
+// TestVirtualServerGroupAccessEnforcedEndToEnd verifies that group-restricted
+// virtual bundles enforce workspace-group authorization on the real /mcp/v/{vs_id}
+// route for both expanded group-member user IDs pushed by the control plane and
+// trusted Principal.Groups claims, while denying non-members and empty groups.
+func TestVirtualServerGroupAccessEnforcedEndToEnd(t *testing.T) {
+	const (
+		aliceID = "11111111-1111-4111-8111-111111111111"
+		bobID   = "22222222-2222-4222-8222-222222222222"
+	)
+
+	// Case 1: Control plane expands group:ws-eng to include active member Alice while
+	// preserving the canonical group:ws-eng marker in access.users.
+	f := newVSFixture(t, `{"mcp":{"enabled":true,"virtual_servers":{"eng":{"id":"`+vsEng+`","members":["github"],"access":{"users":["group:ws-eng","`+aliceID+`"]}}}}}`)
+	f.Registry().RegisterServer("github", []Tool{
+		{Name: "list_repos", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	})
+	var upstreamCalls []string
+	replaceStep(t, toolsCallChain, hookCallUpstream, func(_ *Server, cc *CallContext) *Denial {
+		observeHook(cc, hookCallUpstream)
+		upstreamCalls = append(upstreamCalls, cc.Principal.UserID+":"+cc.Tool.UpstreamName)
+		cc.Result, cc.Executed = json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), true
+		return nil
+	})
+
+	// Allowed group member (no matching key/agent/direct user) succeeds on /mcp/v/eng.
+	f.principal = Principal{Kind: PrincipalKey, KeyID: "k-other", OrgID: "org-a", UserID: aliceID}
+	if got := f.toolNames(t, vsEng, nil); len(got) != 1 || got[0] != "github__list_repos" {
+		t.Fatalf("group member tools/list = %v, want [github__list_repos]", got)
+	}
+	wAllow := f.post(t, vsEng, MethodToolsCall, ToolCallParams{Name: "github__list_repos", Arguments: map[string]any{}}, nil)
+	if wAllow.Code != http.StatusOK {
+		t.Fatalf("group member tools/call status = %d, want 200: %s", wAllow.Code, wAllow.Body.String())
+	}
+
+	// Non-member caller is denied with 404 virtual_server_not_found and never reaches upstream.
+	f.principal = Principal{Kind: PrincipalKey, KeyID: "k-other", OrgID: "org-a", UserID: bobID}
+	wDeny := f.post(t, vsEng, MethodToolsCall, ToolCallParams{Name: "github__list_repos", Arguments: map[string]any{}}, nil)
+	if wDeny.Code != http.StatusNotFound {
+		t.Fatalf("non-member tools/call status = %d, want 404: %s", wDeny.Code, wDeny.Body.String())
+	}
+	if len(upstreamCalls) != 1 {
+		t.Fatalf("non-member reached upstream: calls=%v", upstreamCalls)
+	}
+
+	// Case 2: Group-only config (no expanded user IDs — e.g. after Alice is removed, or
+	// evaluated via Principal.Groups) allows a Principal carrying the group and denies
+	// Alice once she is no longer in the group (never falling back to open-for-org).
+	f.cfg = orgConfig(t, `{"mcp":{"enabled":true,"virtual_servers":{"eng":{"id":"`+vsEng+`","members":["github"],"access":{"users":["group:ws-eng"]}}}}}`)
+
+	f.principal = Principal{Kind: PrincipalOAuth, OrgID: "org-a", UserID: aliceID, Scopes: []string{scopeTools}}
+	wAfterRemoval := f.post(t, vsEng, MethodToolsCall, ToolCallParams{Name: "github__list_repos", Arguments: map[string]any{}}, nil)
+	if wAfterRemoval.Code != http.StatusNotFound {
+		t.Fatalf("removed member tools/call status = %d, want 404: %s", wAfterRemoval.Code, wAfterRemoval.Body.String())
+	}
+
+	f.principal = Principal{Kind: PrincipalOAuth, OrgID: "org-a", UserID: aliceID, Groups: []string{"ws-eng"}, Scopes: []string{scopeTools}}
+	wWithGroup := f.post(t, vsEng, MethodToolsCall, ToolCallParams{Name: "github__list_repos", Arguments: map[string]any{}}, nil)
+	if wWithGroup.Code != http.StatusOK {
+		t.Fatalf("principal with matching group status = %d, want 200: %s", wWithGroup.Code, wWithGroup.Body.String())
+	}
+
+	f.principal = Principal{Kind: PrincipalOAuth, OrgID: "org-a", UserID: bobID, Groups: []string{"ws-marketing"}, Scopes: []string{scopeTools}}
+	wWrongGroup := f.post(t, vsEng, MethodToolsCall, ToolCallParams{Name: "github__list_repos", Arguments: map[string]any{}}, nil)
+	if wWrongGroup.Code != http.StatusNotFound {
+		t.Fatalf("principal with non-matching group status = %d, want 404: %s", wWrongGroup.Code, wWrongGroup.Body.String())
+	}
+	if len(upstreamCalls) != 2 {
+		t.Fatalf("unexpected upstream calls: %v", upstreamCalls)
+	}
+}

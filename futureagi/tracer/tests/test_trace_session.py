@@ -19,6 +19,7 @@ from rest_framework import status
 from tracer.models.observation_span import EvalLogger, EvalTargetType, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession, TraceSessionOverlay
+from tracer.services.attachments import session_deletion
 from tracer.services.clickhouse.bounded_graph_reads import (
     BoundedGraphReadError,
     GraphCandidateSample,
@@ -50,6 +51,9 @@ SESSION_ROLLUP_RESULT_COLUMNS = [
 # direct dispatcher call that reads or schedules a snapshot passes both too.
 GRAPH_ORGANIZATION_ID = str(uuid.uuid4())
 GRAPH_WORKSPACE_ID = str(uuid.uuid4())
+
+# Bound at import, before the suite's autouse stub replaces it.
+deleted_survivor_ids = session_deletion.deleted_survivor_ids
 
 
 def _create_session_with_span(project, name, created_at=None):
@@ -175,6 +179,27 @@ class TestTraceSessionRetrieveAPI:
         data = get_result(response)
         assert "session_metadata" in data
         assert data["session_metadata"]["session_id"] == str(trace_session.id)
+        assert data["session_metadata"]["session_name"] == trace_session.name
+
+    @pytest.mark.parametrize(
+        ("renamed", "name"), [(None, "wc-604d983dc769"), ("Refund talk", "Refund talk")]
+    )
+    def test_retrieve_names_a_collected_session_as_the_list_does(
+        self, auth_client, observe_project, monkeypatch, renamed, name
+    ):
+        """The ID the customer's app sent, or what a person renamed it to, from
+        the read that finds the session: nothing more is asked for it."""
+        monkeypatch.setattr(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            lambda *args: {
+                "project_id": observe_project.id,
+                "display_name": renamed,
+                "external_session_id": "wc-604d983dc769",
+            },
+        )
+        response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["session_name"] == name
 
     def test_query_reads_session_aliases_once(
         self, auth_client, session_detail_aliases, monkeypatch
@@ -255,6 +280,41 @@ class TestTraceSessionRetrieveAPI:
             response = auth_client.get(f"/tracer/trace-session/{session_id}/")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize(
+        "stored,served", [("Refund flow", "Refund flow"), ("", None)]
+    )
+    def test_retrieve_session_carries_its_name(
+        self, auth_client, trace_session, stored, served
+    ):
+        """The session window names a session reached with Next or Prev, which
+        is not the row it was opened from."""
+        TraceSession.objects.filter(id=trace_session.id).update(name=stored)
+        response = auth_client.get(f"/tracer/trace-session/{trace_session.id}/")
+        assert get_result(response)["session_metadata"]["name"] == served
+
+    @pytest.mark.parametrize(
+        "display_name,external,served",
+        [
+            ("Renamed here", "sess-7", "Renamed here"),
+            (None, "sess-7", "sess-7"),
+            (None, None, None),
+        ],
+    )
+    def test_retrieve_ch_only_session_carries_its_name(
+        self, auth_client, observe_project, display_name, external, served
+    ):
+        with mock.patch(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            return_value={
+                "project_id": str(observe_project.id),
+                "external_session_id": external,
+                "display_name": display_name,
+            },
+        ):
+            response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["name"] == served
 
     def test_retrieve_session_has_navigation_fields(self, auth_client, trace_session):
         """Session detail response includes previous/next session IDs in session_metadata."""
@@ -361,6 +421,81 @@ class TestTraceSessionRetrieveAPI:
         metadata = get_result(response)["session_metadata"]
         assert metadata["previous_session_id"] == str(s2.id)
         assert metadata["next_session_id"] is None
+
+    def test_a_reader_with_neighbours_of_its_own_gets_the_words_alone(
+        self, auth_client, trace_session
+    ):
+        """'none' neither looks for the neighbours nor says there are none."""
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"page_number": 0, "page_size": 10, "navigation": "none"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        search.assert_not_called()
+        metadata = get_result(response)["session_metadata"]
+        assert metadata["session_id"] == str(trace_session.id)
+        assert "total_traces" in metadata
+        assert "next_session_id" not in metadata
+        assert "previous_session_id" not in metadata
+
+    def test_the_neighbours_alone_read_no_words(self, auth_client, trace_session):
+        """'only' looks for the neighbours in the same context and reads no trace."""
+        before, after = str(uuid.uuid4()), str(uuid.uuid4())
+        context = {"project_id": None, "filters": []}
+        with (
+            mock.patch(
+                "tracer.views.trace_session.get_session_navigation",
+                return_value=(after, before),
+            ) as search,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_aggregate_query"
+            ) as totals,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_traces_query"
+            ) as words,
+        ):
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"navigation": "only", "navigation_context": json.dumps(context)},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response) == {
+            "session_metadata": {
+                "session_id": str(trace_session.id),
+                "next_session_id": after,
+                "previous_session_id": before,
+            },
+            "response": [],
+            "next": False,
+        }
+        totals.assert_not_called()
+        words.assert_not_called()
+        assert search.call_args.args[3]["navigation_context"] == context
+
+    def test_a_session_of_another_organization_has_no_neighbours(
+        self, auth_client, trace_session
+    ):
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{uuid.uuid4()}/query/",
+                {"navigation": "only"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        search.assert_not_called()
+
+    def test_retrieve_session_rejects_an_unknown_navigation(
+        self, auth_client, trace_session
+    ):
+        response = auth_client.post(
+            f"/tracer/trace-session/{trace_session.id}/query/",
+            {"navigation": "all"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_session_rejects_legacy_navigation_aliases(
         self, auth_client, trace_session
@@ -805,8 +940,12 @@ class TestTraceSessionGraphAPI:
             "metric_id": "cost",
             # 3 retired snapshots without latest-live monetary coverage; 4
             # retires those read with whole-second window bounds; 5 retires
-            # root-only session cost and token sums.
-            "payload_version": 5,
+            # root-only session cost and token sums; 6 retires weekly-bucketed
+            # Month snapshots on windows over 90 days; 9 retires session
+            # snapshots where first/last message in/not_in compiled to 0 = 1;
+            # 10 retires snapshots where time_to_first_token and
+            # agent_talk_percentage fell back to latency.
+            "payload_version": 10,
             "organization_id": GRAPH_ORGANIZATION_ID,
             "workspace_id": GRAPH_WORKSPACE_ID,
         }
@@ -861,6 +1000,10 @@ class TestTraceSessionGraphAPI:
         assert graph["query_exact"] is False
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
+        assert analytics.execute_ch_query.call_count == 2
+        candidate_call = analytics.execute_ch_query.call_args_list[0]
+        assert "FROM spans" in candidate_call.args[0]
+        assert "is_deleted = 1" in candidate_call.args[0]
         query_call = analytics.execute_ch_query.call_args
         assert "FROM spans_per_session AS sps" in query_call.args[0]
         assert "FROM spans\n" not in query_call.args[0]
@@ -1226,7 +1369,12 @@ class TestTraceSessionGraphAPI:
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
         candidate_read.assert_not_called()
-        analytics.execute_ch_query.assert_called_once()
+        assert analytics.execute_ch_query.call_count == 2
+        exclusion_sql = analytics.execute_ch_query.call_args_list[0].args[0]
+        rollup_sql = analytics.execute_ch_query.call_args_list[1].args[0]
+        assert "FROM spans" in exclusion_sql
+        assert "is_deleted = 1" in exclusion_sql
+        assert "FROM spans_per_session" in rollup_sql
 
     def test_session_system_graph_forwards_explicit_refresh(self):
         analytics = mock.Mock()
@@ -1331,6 +1479,107 @@ class TestTraceSessionGraphAPI:
         assert "internal CH stack" not in rendered
         assert "secret deadline context" not in rendered
         pg_trace_manager.assert_not_called()
+
+    @staticmethod
+    def _post_session_catalog_metric(auth_client, project, metric_id):
+        return auth_client.post(
+            "/tracer/trace-session/get_session_graph_data/",
+            {
+                "project_id": str(project.id),
+                "interval": "day",
+                "property": "average",
+                "req_data_config": {
+                    "id": metric_id,
+                    "type": "SYSTEM_METRIC",
+                    "property_id": f"system_attribute:sessions:{metric_id}",
+                    "source": "sessions",
+                },
+                "filters": [],
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize("metric_id", ["duration", "total_traces_count"])
+    def test_session_catalog_metrics_are_graphable(
+        self, auth_client, observe_project, metric_id
+    ):
+        graph = {
+            "metric_name": metric_id,
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        }
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=mock.Mock(),
+            ),
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch",
+                return_value=graph,
+            ) as graph_read,
+        ):
+            response = self._post_session_catalog_metric(
+                auth_client, observe_project, metric_id
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        sent = graph_read.call_args.kwargs["req_data_config"]
+        assert sent["id"] == metric_id
+        assert sent["property_id"] == f"system_attribute:sessions:{metric_id}"
+
+    @pytest.mark.parametrize(
+        ("metric_id", "metric_name", "statistic"),
+        [
+            ("duration", "avg_duration", "mean"),
+            ("total_traces_count", "total_traces_count", "sum"),
+        ],
+    )
+    def test_degraded_session_catalog_metric_names_the_computed_series(
+        self, auth_client, observe_project, metric_id, metric_name, statistic
+    ):
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=mock.Mock(),
+            ),
+            mock.patch(
+                "tracer.views.trace_session.fetch_session_graph_ch",
+                side_effect=NetworkError("network down"),
+            ),
+        ):
+            response = self._post_session_catalog_metric(
+                auth_client, observe_project, metric_id
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        payload = get_result(response)
+        assert payload["query_status"] == "degraded"
+        assert payload["metric_name"] == metric_name
+        assert payload["metric_statistic"] == statistic
+
+    def test_unknown_session_system_metric_is_refused(
+        self, auth_client, observe_project
+    ):
+        with mock.patch(
+            "tracer.views.trace_session.fetch_session_graph_ch"
+        ) as graph_read:
+            response = auth_client.post(
+                "/tracer/trace-session/get_session_graph_data/",
+                {
+                    "project_id": str(observe_project.id),
+                    "interval": "day",
+                    "property": "average",
+                    "req_data_config": {"id": "bogus", "type": "SYSTEM_METRIC"},
+                    "filters": [],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Session graph metric is not valid" in str(response.data)
+        graph_read.assert_not_called()
 
     @pytest.mark.parametrize(
         "failure",
@@ -1846,6 +2095,51 @@ class TestTraceSessionWorkspaceScopeAPI:
             assert resolve_session_fields.call_args.args[0] == raw_values[:50]
         else:
             resolve_session_fields.assert_not_called()
+
+    def test_session_id_filter_values_leave_out_deleted_sessions(
+        self, auth_client, observe_project, monkeypatch
+    ):
+        # ClickHouse still holds a live row of all three: a Postgres delete
+        # does not mark it, and one more span makes a collector row live again.
+        kept = str(uuid.uuid4())
+        deleted_in_postgres = TraceSession.objects.create(
+            project=observe_project, name="deleted in Postgres"
+        )
+        TraceSession.objects.filter(id=deleted_in_postgres.id).update(deleted=True)
+        deleted_collector_session = uuid.uuid4()
+        TraceSessionOverlay._base_manager.create(
+            trace_session_id=deleted_collector_session,
+            project_id=observe_project.id,
+            deleted=True,
+        )
+        stored = [str(deleted_in_postgres.id), kept, str(deleted_collector_session)]
+        analytics = mock.Mock()
+        analytics.execute_ch_query.return_value = mock.Mock(
+            data=[{"val": value, "label": value} for value in stored]
+        )
+        monkeypatch.setattr(
+            session_deletion, "deleted_survivor_ids", deleted_survivor_ids
+        )
+        with (
+            mock.patch(
+                "tracer.views.trace_session.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.trace_session_dict_reader."
+                "resolve_session_fields",
+                return_value={},
+            ),
+        ):
+            response = auth_client.get(
+                "/tracer/trace-session/get_session_filter_values/",
+                {"project_id": str(observe_project.id), "column": "session_id"},
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        payload = get_result(response)
+        assert payload["values"] == [{"value": kept, "label": kept}]
+        assert payload["next"] is False
 
     def test_identity_filter_deadline_exhaustion_is_a_typed_sanitized_503(
         self, auth_client, observe_project
@@ -2891,6 +3185,41 @@ class TestTraceSessionCHOnlyDestroyPath:
         row = call_args.args[1][0]
         is_deleted_col_idx = 5
         assert row[is_deleted_col_idx] == 1
+
+    def test_delete_ch_only_session_retires_its_collector_spans(
+        self, auth_client, observe_project
+    ):
+        """The list, count and export aggregate live spans, so the
+        delete must tombstone the session's collector traces (keyed by the
+        survivor id), as the public thread delete does."""
+        session_id = uuid.uuid4()
+        survivor_id = str(uuid.uuid4())
+
+        with (
+            mock.patch(
+                "tracer.views.trace_session._resolve_ch_session_fields",
+                return_value={
+                    "project_id": observe_project.id,
+                    "canonical_session_id": survivor_id,
+                    "external_session_id": "ext-session-1",
+                    "first_seen": timezone.now(),
+                    "bookmarked": False,
+                    "display_name": None,
+                },
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.curated_writer._get_client"
+            ) as mock_ch_client,
+            mock.patch(
+                "tracer.services.clickhouse.v2.span_writer."
+                "retire_session_spans_on_commit"
+            ) as retire,
+        ):
+            mock_ch_client.return_value = mock.Mock()
+            response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        retire.assert_called_once_with(observe_project.id, [survivor_id])
 
     def test_delete_ch_only_session_not_found_returns_404(
         self, auth_client, observe_project

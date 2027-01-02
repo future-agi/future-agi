@@ -3,13 +3,14 @@ import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
-import { generateComparePromptData } from "./chartData";
+import { generateComparePromptData, readComparePromptStats } from "./chartData";
 import SvgColor from "src/components/svg-color";
 import { getUniqueColorPalette } from "src/utils/utils";
 import CompareDatasetSummaryIcon from "./CompareDatasetSummaryIcon";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
 import PromptCardLoading from "./Loaders/PromptCardLoading";
+import SummaryReadError from "./SummaryReadError";
 import { ShowComponent } from "src/components/show";
 
 const headerOptions = [
@@ -18,7 +19,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/database.svg",
     title: "Avg, token size",
     value: 0,
-    valueKey: "avgTokens",
+    valueKey: "avg_tokens",
     unit: "",
     backgroundColor: "status.warning.bg",
     color: "status.warning.fg",
@@ -28,7 +29,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/timmer.svg",
     title: "Avg. Response time",
     value: 0,
-    valueKey: "avgTime",
+    valueKey: "avg_time",
     unit: "ms",
     backgroundColor: "status.info.bg",
     color: "status.info.fg",
@@ -38,7 +39,7 @@ const headerOptions = [
     icon: "/assets/icons/summary/dollar.svg",
     title: "Average cost",
     value: 0,
-    valueKey: "avgCost",
+    valueKey: "avg_cost",
     unit: "$",
     backgroundColor: "status.success.bg",
     color: "status.success.fg",
@@ -56,20 +57,24 @@ const DatasetComparePromptSummary = (props) => {
     selectedDatasetData,
   } = props;
 
-  const { data, isPending } = useQuery({
-    queryKey: ["prompt-compare-Summary", "run_prompt", selectedDatasets?.[0]],
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: [
+      "prompt-compare-Summary",
+      "run_prompt",
+      selectedDatasets,
+      baseColumn,
+      commonColumn,
+    ],
     queryFn: () => {
-      return axios.post(
-        endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
-        {
-          dataset_ids: selectedDatasets?.slice(1),
-          common_column_names: commonColumn,
-          base_column_name: baseColumn,
-          stat_type: "run_prompt",
-        },
-      );
+      const [primaryDatasetId, ...otherDatasetIds] = selectedDatasets;
+      return axios.post(endpoints.dataset.getSummaryTable(primaryDatasetId), {
+        dataset_ids: otherDatasetIds,
+        common_column_names: commonColumn,
+        base_column_name: baseColumn,
+        stat_type: "run_prompt",
+      });
     },
-    select: (data) => data?.data?.result || {},
+    select: (data) => readComparePromptStats(data?.data?.result),
     enabled: Boolean(selectedDatasets?.[0]),
     refetchOnMount: true,
     staleTime: 1000,
@@ -101,9 +106,9 @@ const DatasetComparePromptSummary = (props) => {
     const headerData = [
       {
         datasetName: selectedDatasetData[selectedIndex],
-        avgTokens: data?.[currentDataset]?.avgTokens,
-        avgCost: data?.[currentDataset]?.avgCost,
-        avgTime: data?.[currentDataset]?.avgTime,
+        avg_tokens: data?.[currentDataset]?.avg_tokens,
+        avg_cost: data?.[currentDataset]?.avg_cost,
+        avg_time: data?.[currentDataset]?.avg_time,
       },
     ];
 
@@ -119,6 +124,10 @@ const DatasetComparePromptSummary = (props) => {
 
   if (isPending) {
     return <PromptCardLoading isCompare />;
+  }
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return <SummaryReadError label="Prompts" error={error} onRetry={refetch} />;
   }
   return (
     <Box display={"flex"} gap={2} flexDirection={"column"} height="97%">
@@ -159,8 +168,8 @@ const DatasetComparePromptSummary = (props) => {
                       src={item.icon}
                       sx={{
                         backgroundColor: item.color,
-                        width: "24px",
-                        height: "24px",
+                        width: "22px",
+                        height: "22px",
                       }}
                     />
                   </Box>
@@ -205,7 +214,10 @@ const DatasetComparePromptSummary = (props) => {
                             raw === undefined ||
                             raw === "" ||
                             (typeof raw === "number" && !Number.isFinite(raw));
-                          return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                          if (isMissing) return "unknown";
+                          return item.unit === "$"
+                            ? `$${raw}`
+                            : `${raw}${item.unit || ""}`;
                         })()}
                       </Typography>
                     </Box>
@@ -235,9 +247,9 @@ const DatasetComparePromptSummary = (props) => {
                 if (datasetIndex != null && datasetIndex != undefined) {
                   const { tagBackground, tagForeground } =
                     getUniqueColorPalette(datasetIndex);
-                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 12px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
+                  showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 11px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
                 }
-                return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`;
+                return `<span style="font-size: 14px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`;
               },
             }}
             colors={["pink", "orange", "blue", "purple", "green", "red"]}
@@ -263,15 +275,18 @@ const DatasetComparePromptSummary = (props) => {
             fontWeight={"fontWeightSemiBold"}
             color="status.info.fg"
           >
-            There are no common columns to compare
+            {isCompare
+              ? "No prompt results to compare"
+              : "No prompt results for this dataset"}
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
             color="status.info.fg"
           >
-            {"We've"} summarized each dataset. Please select one to view and
-            compare individually.
+            {isCompare
+              ? "Run a prompt on these datasets to compare its tokens, response time and cost here. The Data tab compares the columns side by side."
+              : "Run a prompt on it to see its tokens, response time and cost here."}
           </Typography>
         </Box>
       </ShowComponent>

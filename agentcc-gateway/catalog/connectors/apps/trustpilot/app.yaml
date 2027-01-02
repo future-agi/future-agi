@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "trustpilot"
-version: "1.0.0"
+version: "1.0.1"
 name: "Trustpilot"
 description: "Consumer review platform managing TrustScore reputation, product reviews, and invitation links."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.trustpilot.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.trustpilot.com/"

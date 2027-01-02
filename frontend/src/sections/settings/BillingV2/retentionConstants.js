@@ -1,4 +1,5 @@
 import { endpoints } from "src/utils/axios";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
 import { formatUsdCents } from "src/sections/common/format/money";
 
 // Pending OpenAPI paths for endpoints whose backends land in ee#319, ee#320,
@@ -11,6 +12,7 @@ const PENDING_BILLING_V2_PATHS = Object.freeze({
   retentionUpdate: "/usage/v2/retention/update/",
   customBilling: "/usage/custom-billing/",
   planPreview: "/usage/v2/plan/preview/",
+  addonPreview: "/usage/v2/addon/preview/",
   autoReload: "/usage/v2/auto-reload/",
   spendLimit: "/usage/v2/spend-limit/",
 });
@@ -74,7 +76,8 @@ export const DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
     label: "Off",
     usdPerGb: 0,
     rateLabel: "$0",
-    description: "Zero-data-retention passthrough. Aggregate counters only.",
+    description:
+      "Requests and responses are not stored, only usage counters. Webhooks and email alerts you set up still send request details, without prompts or answers.",
   }),
   Object.freeze({
     key: "raw_050",
@@ -91,10 +94,26 @@ export const DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS = Object.freeze([
     label: "Full Observe traces",
     usdPerGb: 1.0,
     rateLabel: "$1.00/GB",
+    // Only who has this mode sees it, and it does nothing more yet.
     description:
-      "Promoted to Observe traces, searchable and ready for evaluations.",
+      "Stores the same as Raw gateway logs at the moment. Requests are not in Observe yet.",
   }),
 ]);
+
+// Stores the same as "Raw gateway logs" until its requests reach Observe. Who has
+// it keeps it, and the server refuses it as a new choice.
+const LOG_MODES_NOT_OFFERED = new Set(["observe_100"]);
+
+/** The options somebody can choose. The mode that is saved is always among them. */
+export function offeredLogStorageOptions(options, savedMode) {
+  return options.filter(
+    ({ key }) => key === savedMode || !LOG_MODES_NOT_OFFERED.has(key),
+  );
+}
+
+/** Whether a change away from the saved mode is for good, as nobody can choose it. */
+export const leavesLogModeForGood = (savedMode, nextMode) =>
+  LOG_MODES_NOT_OFFERED.has(savedMode) && nextMode !== savedMode;
 
 const LOG_MODE_METADATA_BY_KEY = Object.freeze(
   Object.fromEntries(
@@ -168,5 +187,19 @@ export function resolveGatewayLogStorageOptions(serverModes) {
 }
 
 export function getHttpStatus(error) {
-  return error?.response?.status ?? error?.status ?? error?.statusCode ?? null;
+  // The shared axios interceptor rejects with ``{...body, statusCode}``; a raw
+  // Axios error carries ``response.status``. API bodies often include a
+  // boolean ``status`` envelope flag, so only numeric values count.
+  for (const value of [
+    error?.statusCode,
+    error?.response?.status,
+    error?.status,
+  ]) {
+    if (typeof value === "number") return value;
+  }
+  return null;
+}
+
+export function hasBillingV2DetailsWriteSupport() {
+  return !isRealBackend() || Boolean(endpoints?.settings?.v2?.spendLimit);
 }

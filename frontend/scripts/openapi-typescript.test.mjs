@@ -365,3 +365,45 @@ test("prompt folder owner fields keep readOnly after the null union", () => {
     }
   }
 });
+
+test("a comparison's grid, sides and grid cells can be null", () => {
+  const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
+  const nullType = { type: "null" };
+  const result = withNullableFields("WhyCompareResult", {
+    type: "object",
+    properties: {
+      effect: { type: "number", "x-nullable": true },
+      days: { type: "integer", minimum: 0 },
+      interaction_grid: ref("WhyInteractionGrid"),
+      sides: ref("WhySides"),
+      with: ref("WhyCompareSide"),
+    },
+  });
+  assert.deepEqual(result.properties.interaction_grid, {
+    anyOf: [ref("WhyInteractionGrid"), nullType],
+  });
+  assert.deepEqual(result.properties.sides, {
+    anyOf: [ref("WhySides"), nullType],
+  });
+  assert.deepEqual(result.properties.effect, {
+    anyOf: [{ type: "number" }, nullType],
+  });
+  // Each group's side is always sent.
+  assert.deepEqual(result.properties.with, ref("WhyCompareSide"));
+  assert.deepEqual(result.properties.days, { type: "integer", minimum: 0 });
+
+  const column = withNullableFields("WhyGridColumn", {
+    type: "object",
+    properties: {
+      level: { type: "string", minLength: 1 },
+      without: ref("WhyGridCell"),
+      with: ref("WhyGridCell"),
+    },
+  });
+  for (const side of ["with", "without"]) {
+    assert.deepEqual(column.properties[side], {
+      anyOf: [ref("WhyGridCell"), nullType],
+    });
+  }
+  assert.deepEqual(column.properties.level, { type: "string", minLength: 1 });
+});

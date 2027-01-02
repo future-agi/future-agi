@@ -1,15 +1,16 @@
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import TextField from "@mui/material/TextField";
-import Link from "@mui/material/Link";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
-import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 import { isGatewayPageHidden } from "../../shell/page-status";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -22,11 +23,12 @@ import {
 } from "../../components/frame";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
 import CopyReference from "../../logs/CopyReference";
 import { formatEventTime } from "../../utils/eventTime";
 import { formatMs } from "../../logs/logStatus";
-import { deniedByLabel, denialReason } from "../../logs/enforcement";
+import { refuserLabel, denialReason } from "../../logs/enforcement";
 import { useMCPTools } from "../hooks/useMCPConfig";
 import { useMCPToolCall, useMCPToolCalls } from "../hooks/useMCPToolCalls";
 import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
@@ -46,7 +48,9 @@ import {
   EMPTY_FILTERS,
   LATENCIES,
   OUTCOMES,
+  OWN_CALLS_ONLY,
   RANGES,
+  SCOPES,
   billingLabel,
   callOutcomeOf,
   formatMicros,
@@ -58,8 +62,7 @@ import {
   toolLabel,
   virtualServerNames,
 } from "./toolCalls";
-
-const ROW_HEIGHT = 40;
+import { PageLink } from "../../components/frame";
 
 // The Key cell: the key's label (keyLabel), with the key id behind Copy key
 // reference; copying does not open the call.
@@ -115,7 +118,9 @@ function OutcomeCell({ value, data }) {
   const chip = <GatewayStatusChip tone={outcome.tone} label={outcome.label} />;
   const held = isHeldForApproval(data);
   const layer =
-    !held && data?.outcome === "denied" ? deniedByLabel(data.denied_by) : "";
+    !held && data?.outcome === "denied"
+      ? refuserLabel(data.error_code, data.denied_by)
+      : "";
   return (
     <Box
       sx={{
@@ -154,22 +159,17 @@ OutcomeCell.propTypes = { value: PropTypes.string, data: PropTypes.object };
 
 function RunCell({ value }) {
   if (!value) return "—";
+  // No run page to open: the id stays off the screen, as elsewhere.
   if (isGatewayPageHidden("runs")) {
-    return (
-      <Box component="span" typography="s2">
-        {value}
-      </Box>
-    );
+    return <CopyReference value={value} noun="run" compact />;
   }
   return (
-    <Link
-      component={RouterLink}
+    <PageLink
       to={paths.dashboard.gateway.runDetail(value)}
       onClick={(event) => event.stopPropagation()}
-      typography="s2"
     >
       View run
-    </Link>
+    </PageLink>
   );
 }
 
@@ -179,18 +179,40 @@ RunCell.propTypes = { value: PropTypes.string };
 // which tool on which server, how it ended, how long it took and what it cost.
 // Filters go to the API; a row opens the call's detail.
 export default function ToolCallsTab({ gatewayId }) {
-  const { explorer, download, off } = useMCPToolCallFeatures(gatewayId);
+  const { explorer, download, off, failed, loading, retry } =
+    useMCPToolCallFeatures(gatewayId);
   // Unmount the entire explorer (including menu/detail/trace state) on OFF.
-  // A switch the deployment has off says so; a status still loading or failed
-  // shows nothing here (the page reports the failed read).
+  // A switch the deployment has off says so; a status that failed says it
+  // could not be read, and one still loading shows the loading state.
   if (explorer)
     return <EnabledToolCallsTab gatewayId={gatewayId} download={download} />;
-  return off ? (
-    <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are recorded or listed here." />
-  ) : null;
+  if (off)
+    return (
+      <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are listed here." />
+    );
+  if (failed)
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => retry()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Tool calls could not be loaded. The tool-call log did not answer.
+      </Alert>
+    );
+  return loading ? <StackedCardsSkeleton /> : null;
 }
 
 function EnabledToolCallsTab({ gatewayId, download }) {
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const features = useMCPReleaseFeatures(gatewayId);
   // Recorded virtual servers stay readable while the status loads or fails,
   // and after the switch is turned off.
@@ -202,8 +224,19 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const [searchParams] = useSearchParams();
   // Below 640px the rows are stacked cards and the filters fold away.
   const cards = useCardLayout();
+  const urlRangeRaw = searchParams.get("range") || "";
+  const urlRange = RANGES.some((r) => r.value === urlRangeRaw)
+    ? urlRangeRaw
+    : "";
+  const urlScopeRaw = searchParams.get("scope") || "";
+  const urlScope =
+    urlScopeRaw === "personal" || urlScopeRaw === "workspace"
+      ? urlScopeRaw
+      : "";
   const [filters, setFilters] = useState(() => ({
     ...EMPTY_FILTERS,
+    ...(urlRange ? { range: urlRange } : {}),
+    scope: urlScope,
     serverId: searchParams.get("server") || "",
     runId: searchParams.get("run") || "",
     connectorId: searchParams.get("connector_id") || "",
@@ -215,21 +248,26 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const urlApiKeyId = searchParams.get("api_key_id") || "";
   useEffect(() => {
     setFilters((prev) => {
+      const nextRange = urlRange || prev.range;
       if (
         prev.connectorId === urlConnectorId &&
         prev.userId === urlUserId &&
-        prev.apiKeyId === urlApiKeyId
+        prev.apiKeyId === urlApiKeyId &&
+        prev.range === nextRange &&
+        prev.scope === urlScope
       ) {
         return prev;
       }
       return {
         ...prev,
+        range: nextRange,
+        scope: urlScope,
         connectorId: urlConnectorId,
         userId: urlUserId,
         apiKeyId: urlApiKeyId,
       };
     });
-  }, [urlConnectorId, urlUserId, urlApiKeyId]);
+  }, [urlConnectorId, urlUserId, urlApiKeyId, urlRange, urlScope]);
   // One anchor for the displayed query and its export; pagination keeps it.
   const [timeAnchor, setTimeAnchor] = useState(() => new Date());
   // A link may open one stored call (?call=<id>, from an approval card).
@@ -463,6 +501,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
     "apiKeyId",
     "userId",
     "connectorId",
+    "scope",
     "billingMode",
     "minLatency",
   ].filter((key) => filters[key]).length;
@@ -471,20 +510,32 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   let body;
   if (isError) {
     body = (
-      <GatewayEmptyState
-        icon="monitoring"
-        title="Tool calls could not be loaded"
-        description="The tool-call log did not answer. Check the connection and try again."
-        actionLabel="Try again"
-        onAction={() => refetch()}
-      />
+      <Alert
+        severity="error"
+        action={
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
+            onClick={() => refetch()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Tool calls could not be loaded. The tool-call log did not answer.
+      </Alert>
     );
   } else if (!isLoading && rows.length === 0) {
     body = filtered ? (
       <GatewayEmptyState
         variant="no-results"
         title="No tool calls match"
-        description="No recorded call matches these filters."
+        description={
+          readsAllCalls
+            ? "No recorded call matches these filters."
+            : `None of your own calls match these filters. ${OWN_CALLS_ONLY}`
+        }
         actionLabel="Clear filters"
         onAction={() => setFilters(EMPTY_FILTERS)}
       />
@@ -492,12 +543,16 @@ function EnabledToolCallsTab({ gatewayId, download }) {
       <GatewayEmptyState
         icon="mcp"
         title="No tool calls yet"
-        description="Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+        description={
+          readsAllCalls
+            ? "Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+            : `No tool call is recorded for you. A call with a gateway key counts for the person who created the key. ${OWN_CALLS_ONLY}`
+        }
       />
     );
   } else {
     const height = Math.min(
-      Math.max(ROW_HEIGHT * (rows.length || 6) + 42, 240),
+      Math.max(ROW_HEIGHT.twoLine * (rows.length || 6) + 42, 240),
       640,
     );
     body = (
@@ -519,6 +574,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
             getRowId={(params) => String(params.data.id)}
             onRowClicked={(event) => setOpenId(event.data.id)}
             rowStyle={{ cursor: "pointer" }}
+            // The outcome of a denied or held call has a second line.
+            rowHeight={ROW_HEIGHT.twoLine}
             height={height}
           />
         )}
@@ -533,7 +590,7 @@ function EnabledToolCallsTab({ gatewayId, download }) {
         >
           <Typography typography="s2" color="text.secondary">
             {isLoading
-              ? "Loading tool calls"
+              ? ""
               : `${rows.length} ${rows.length === 1 ? "call" : "calls"} shown${hasNextPage ? ", newest first" : ""}`}
           </Typography>
           {hasNextPage && (
@@ -617,22 +674,20 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 <TextField
                   key={key}
                   size="small"
-                  placeholder={label}
-                  inputProps={{ "aria-label": label }}
+                  label={label}
                   value={filters[key]}
                   onChange={(event) => setFilter(key)(event.target.value)}
-                  // 32 px, the height of the FilterSelects beside it (the
-                  // theme's small field alone is shorter).
-                  sx={{
-                    flex: { xs: "1 1 140px", sm: "0 1 160px" },
-                    "& .MuiOutlinedInput-root": {
-                      height: "32px",
-                      borderRadius: "6px",
-                      typography: "s2",
-                    },
-                  }}
+                  sx={{ flex: { xs: "1 1 140px", sm: "0 1 160px" } }}
                 />
               ))}
+              <FilterSelect
+                label="Connection scope"
+                value={filters.scope}
+                onChange={setFilter("scope")}
+                options={SCOPES}
+                allLabel="All scopes"
+                minWidth={140}
+              />
               <FilterSelect
                 label="Billing mode"
                 value={filters.billingMode}
@@ -652,6 +707,18 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 allLabel="Any latency"
                 minWidth={130}
               />
+              {!filters.runId && displayedRuns.length > 0 && (
+                <FilterSelect
+                  label="Run guard"
+                  allLabel="Inspect a run"
+                  value={selectedRun}
+                  onChange={setSelectedRunId}
+                  options={displayedRuns.map((runId) => ({
+                    value: runId,
+                    label: runId,
+                  }))}
+                />
+              )}
             </>
           }
         >
@@ -688,26 +755,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
         </NarrowFilters>
       </GatewayFilterBar>
 
-      {download && exportError && (
-        <Typography typography="s2" color="error.main" role="alert">
-          {exportError}
-        </Typography>
-      )}
+      {download && exportError && <Alert severity="error">{exportError}</Alert>}
 
-      {!filters.runId && displayedRuns.length > 0 && (
-        <Box sx={{ display: "flex", alignSelf: "flex-start", maxWidth: 1 }}>
-          <FilterSelect
-            label="Run guard"
-            allLabel="Inspect a run"
-            value={selectedRun}
-            onChange={setSelectedRunId}
-            options={displayedRuns.map((runId) => ({
-              value: runId,
-              label: runId,
-            }))}
-          />
-        </Box>
-      )}
       {guardRunId && <RunGuardControl key={guardRunId} runId={guardRunId} />}
 
       {body}

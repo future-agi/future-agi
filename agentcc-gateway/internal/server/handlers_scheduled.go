@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
@@ -39,7 +41,12 @@ type scheduledSubmitRequest struct {
 func (h *Handlers) admitScheduledCaller(w http.ResponseWriter, r *http.Request) (asyncCallerInfo, bool) {
 	if _, inCtx := middleware.KeyIdentity(r.Context()); !inCtx && !middleware.IsLicenseAuthorized(r.Context()) && h.keyStore != nil {
 		if raw := middleware.RequestAPIKey(r); raw != "" {
-			if key := h.keyStore.Authenticate(raw); key != nil {
+			key, authErr := h.keyStore.AuthenticateContext(r.Context(), raw)
+			if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return asyncCallerInfo{}, false
+			}
+			if key != nil {
 				id := h.keyStore.Identity(key)
 				var caller asyncCallerInfo
 				caller.orgID = id.OrgID
@@ -90,11 +97,24 @@ func (h *Handlers) SubmitScheduled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req scheduledSubmitRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
+	// The replay reads the body, not these headers.
+	if refusal := capGateBatchSubmit(r); refusal != nil {
+		refusal.Message = capGateScheduledMessage
+		models.WriteError(w, refusal)
 		return
 	}
+
+	var req scheduledSubmitRequest
+	var body json.RawMessage
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err != nil {
+		models.WriteError(w, bodyReadRefusal(err, "invalid_json", "Invalid JSON: "+models.DescribeJSONError(err)))
+		return
+	}
+	req.Request = bytes.Clone(models.FieldValue(body, "request")) // as the metadata rule reads it
 
 	if len(req.Request) == 0 {
 		models.WriteError(w, models.ErrBadRequest("missing_request", "request field is required"))

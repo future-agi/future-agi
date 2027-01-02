@@ -10,23 +10,23 @@ import { sortVerdicts } from "./verdictModel";
 export const VERDICT_TONE_STYLE = Object.freeze({
   better: {
     color: "status.success.main",
-    icon: "mdi:check-circle",
+    icon: "solar:check-circle-bold",
     label: "Better than the baseline",
   },
   mixed: {
     color: "amber.500",
-    icon: "mdi:scale-balance",
+    icon: "solar:scale-linear",
     label: "Mixed: some tasks got better and some worse, or a costly win",
   },
   tie: {
     color: "text.disabled",
-    icon: "mdi:approximately-equal",
+    icon: "solar:minus-circle-linear",
     // IT-R5 G2 P5 (rule 37): the plain words, neutral grey.
     label: "Too close to call: the difference could be chance",
   },
   worse: {
     color: "status.error.main",
-    icon: "mdi:alert-circle",
+    icon: "solar:danger-circle-linear",
     label: "Worse than the baseline",
   },
 });
@@ -124,7 +124,7 @@ function VerdictAction({ action }) {
       // read as plain text: links take the dark brand accent instead.
       ...DARK_LINK_SX,
     },
-    endIcon: action.icon ? <Iconify icon={action.icon} width={14} /> : null,
+    endIcon: action.icon ? <Iconify icon={action.icon} width={13} /> : null,
   };
   const button = action.href ? (
     <Button {...common} component={RouterLink} to={action.href}>

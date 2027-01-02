@@ -81,6 +81,9 @@ vi.mock("./RequestTable", async (importOriginal) => {
 });
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
 
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("./FilterPanel", async (importOriginal) => {
@@ -96,6 +99,10 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: {} }),
 }));
 
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {
@@ -305,6 +312,7 @@ describe("Logs page frame", () => {
     );
     expect(params().get("session_id")).toBeNull();
     expect(params().get("run_id")).toBe("run-7");
+    expect(params().get("model")).toBe("gpt-4o");
     expect(table.props.onClearFilters).toBeInstanceOf(Function);
   });
 
@@ -900,7 +908,7 @@ describe("Incident investigation", () => {
       expect(rowReads).toHaveLength(1);
       expect(volumeReads).toHaveLength(1);
       expect(volumeReads[0][1].params.end).toBe(
-        snapshot ? firstVolume.end : "2026-11-09T12:00:10.000Z",
+        snapshot ? firstVolume.end : undefined,
       );
       if (snapshot) {
         expect(volumeReads[0][1].params.start).toBe(firstVolume.start);
@@ -1005,15 +1013,16 @@ describe("Incident investigation", () => {
       expect(pending.rows).toHaveLength(1);
       expect(pending.volume).toHaveLength(1);
       expect(pending.volume[0].params.end).toBe(
-        snapshot ? initialVolume.end : "2026-11-09T12:00:10.000Z",
+        snapshot ? initialVolume.end : undefined,
       );
       for (const elapsed of [20000, 30000]) {
         await advanceTo(elapsed);
         expect(pending.rows).toHaveLength(1);
         expect(pending.volume).toHaveLength(1);
       }
-      expect(screen.getByText(/Updating requests/)).toBeInTheDocument();
-      expect(screen.getByText(/Updating request volume/)).toBeInTheDocument();
+      expect(
+        screen.getByRole("progressbar", { name: "Updating requests" }),
+      ).toBeInTheDocument();
       expect(grid.props.rowData).toHaveLength(3);
       expect(
         screen.getByRole("img", { name: /3 requests, 1 errors/ }),
@@ -1030,12 +1039,13 @@ describe("Incident investigation", () => {
         expect(
           within(screen.getByTestId("ag-grid")).getByText("fresh-model"),
         ).toBeInTheDocument();
-        expect(screen.getByText(/Updating request volume/)).toBeInTheDocument();
       } else {
         expect(
           screen.getByRole("img", { name: /7 requests, 2 errors/ }),
         ).toBeInTheDocument();
-        expect(screen.getByText(/Updating requests/)).toBeInTheDocument();
+        expect(
+          screen.getByRole("progressbar", { name: "Updating requests" }),
+        ).toBeInTheDocument();
       }
       // One completed read must not let the next tick restart the slower one.
       await advanceTo(40000);
@@ -1051,16 +1061,15 @@ describe("Incident investigation", () => {
       expect(
         screen.getByRole("img", { name: /7 requests, 2 errors/ }),
       ).toBeInTheDocument();
-      expect(screen.queryByText(/Updating requests/)).not.toBeInTheDocument();
       expect(
-        screen.queryByText(/Updating request volume/),
+        screen.queryByRole("progressbar", { name: "Updating requests" }),
       ).not.toBeInTheDocument();
 
       await advanceTo(50000);
       expect(pending.rows).toHaveLength(2);
       expect(pending.volume).toHaveLength(2);
       expect(pending.volume[1].params.end).toBe(
-        snapshot ? initialVolume.end : "2026-11-09T12:00:50.000Z",
+        snapshot ? initialVolume.end : undefined,
       );
       if (snapshot) {
         expect(pending.volume[1].params.start).toBe(initialVolume.start);
@@ -1094,7 +1103,7 @@ describe("Incident investigation", () => {
         : Promise.resolve({ data: { result: { series: [] } } }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await screen.findByText(/Updating requests/);
+    await screen.findByRole("progressbar", { name: "Updating requests" });
     expect(grid.props.rowData).toHaveLength(3);
     await act(async () => reject(new Error("Read failed")));
     expect(
@@ -1334,9 +1343,13 @@ describe("Incident investigation", () => {
         : Promise.resolve({ data: { result: { series: [] } } }),
     );
     act(() => table.props.setFilter("page", "4"));
-    expect(screen.getByText(/Updating requests/)).toHaveTextContent(
-      "Showing previous results",
-    );
+    // The drawer is open, so the page behind it is aria-hidden.
+    expect(
+      screen.getByRole("progressbar", {
+        name: "Updating requests",
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next request" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Next request" }));
     expect(params().get("log")).toBe("a-middle");

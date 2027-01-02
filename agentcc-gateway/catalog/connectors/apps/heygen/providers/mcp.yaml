@@ -9,7 +9,7 @@
 schema: "connector-manifest/v1#provider"
 app: heygen
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -66,3 +66,31 @@ sources:
     url: https://api2.heygen.com/.well-known/openid-configuration
     fetchedAt: 2026-11-21
 x-omega: { ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "avatar_video.success"
+      description: "Avatar video completed successfully."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/event_data/video_id"
+        eventTypePointer: "/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.heygen.com/docs/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.heygen.com/docs/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.heygen.com/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.heygen.com/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.heygen.com/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.heygen.com/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.heygen.com/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.heygen.com/docs/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.heygen.com/docs/webhook-events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.heygen.com/docs/webhook-events", fetchedAt: 2026-12-31 }

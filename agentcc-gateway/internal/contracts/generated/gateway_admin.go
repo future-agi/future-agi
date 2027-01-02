@@ -57,6 +57,7 @@ type ProviderConfig struct {
 	Enabled            *bool    `json:"enabled,omitempty"`
 	MaxConcurrent      *int     `json:"max_concurrent,omitempty"`
 	ConnPoolSize       *int     `json:"conn_pool_size,omitempty"`
+	PassUnknownOptions *bool    `json:"pass_unknown_options,omitempty"`
 	AWSAccessKeyID     *string  `json:"aws_access_key_id,omitempty"`
 	AWSSecretAccessKey *string  `json:"aws_secret_access_key,omitempty"`
 	AWSRegion          *string  `json:"aws_region,omitempty"`
@@ -323,31 +324,32 @@ type RetryBudgetConfig struct {
 }
 
 type RolloutRoutingConfig struct {
-	Strategy              *string                   `json:"strategy,omitempty"`
-	FallbackEnabled       *bool                     `json:"fallback_enabled,omitempty"`
-	FallbackOnStatusCodes []int                     `json:"fallback_on_status_codes,omitempty"`
-	ModelFallbacks        map[string][]string       `json:"model_fallbacks,omitempty"`
-	ConditionalRoutes     []*ConditionalRoute       `json:"conditional_routes,omitempty"`
-	DefaultModel          *string                   `json:"default_model,omitempty"`
-	Complexity            *ComplexityRoutingConfig  `json:"complexity,omitempty"`
-	Fastest               *FastestResponseConfig    `json:"fastest,omitempty"`
-	Scheduled             *ScheduledConfig          `json:"scheduled,omitempty"`
-	Adaptive              *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
-	ProviderLock          *ProviderLockConfig       `json:"provider_lock,omitempty"`
-	AccessGroups          map[string]*AccessGroup   `json:"access_groups,omitempty"`
-	Failover              *FailoverConfig           `json:"failover,omitempty"`
-	CircuitBreaker        *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
-	Retry                 *RetryConfig              `json:"retry,omitempty"`
-	Mirror                *MirrorConfig             `json:"mirror,omitempty"`
-	ModelTimeouts         map[string]string         `json:"model_timeouts,omitempty"`
-	Auto                  *AutoRoutingConfig        `json:"auto,omitempty"`
-	DataPolicy            *DataPolicyConfig         `json:"data_policy,omitempty"`
-	Agents                *AgentsConfig             `json:"agents,omitempty"`
-	Presets               map[string]*RoutingPreset `json:"presets,omitempty"`
-	Idempotency           *IdempotencyConfig        `json:"idempotency,omitempty"`
-	PromptCaching         *PromptCachingConfig      `json:"prompt_caching,omitempty"`
-	MaxTotalAttempts      *int                      `json:"max_total_attempts,omitempty"`
-	RetryBudget           *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	Strategy                  *string                   `json:"strategy,omitempty"`
+	FallbackEnabled           *bool                     `json:"fallback_enabled,omitempty"`
+	FallbackOnStatusCodes     []int                     `json:"fallback_on_status_codes,omitempty"`
+	ModelFallbacks            map[string][]string       `json:"model_fallbacks,omitempty"`
+	ConditionalRoutes         []*ConditionalRoute       `json:"conditional_routes,omitempty"`
+	DefaultModel              *string                   `json:"default_model,omitempty"`
+	Complexity                *ComplexityRoutingConfig  `json:"complexity,omitempty"`
+	Fastest                   *FastestResponseConfig    `json:"fastest,omitempty"`
+	Scheduled                 *ScheduledConfig          `json:"scheduled,omitempty"`
+	Adaptive                  *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
+	ProviderLock              *ProviderLockConfig       `json:"provider_lock,omitempty"`
+	AccessGroups              map[string]*AccessGroup   `json:"access_groups,omitempty"`
+	Failover                  *FailoverConfig           `json:"failover,omitempty"`
+	CircuitBreaker            *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
+	Retry                     *RetryConfig              `json:"retry,omitempty"`
+	Mirror                    *MirrorConfig             `json:"mirror,omitempty"`
+	ModelTimeouts             map[string]string         `json:"model_timeouts,omitempty"`
+	Auto                      *AutoRoutingConfig        `json:"auto,omitempty"`
+	DataPolicy                *DataPolicyConfig         `json:"data_policy,omitempty"`
+	Agents                    *AgentsConfig             `json:"agents,omitempty"`
+	Presets                   map[string]*RoutingPreset `json:"presets,omitempty"`
+	Idempotency               *IdempotencyConfig        `json:"idempotency,omitempty"`
+	PromptCaching             *PromptCachingConfig      `json:"prompt_caching,omitempty"`
+	MaxTotalAttempts          *int                      `json:"max_total_attempts,omitempty"`
+	RetryBudget               *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	ProviderRulesAllEndpoints *bool                     `json:"provider_rules_all_endpoints,omitempty"`
 }
 
 type RolloutConfig struct {
@@ -360,32 +362,33 @@ type RolloutConfig struct {
 }
 
 type RoutingConfig struct {
-	Strategy              *string                   `json:"strategy,omitempty"`
-	FallbackEnabled       *bool                     `json:"fallback_enabled,omitempty"`
-	FallbackOnStatusCodes []int                     `json:"fallback_on_status_codes,omitempty"`
-	ModelFallbacks        map[string][]string       `json:"model_fallbacks,omitempty"`
-	ConditionalRoutes     []*ConditionalRoute       `json:"conditional_routes,omitempty"`
-	DefaultModel          *string                   `json:"default_model,omitempty"`
-	Complexity            *ComplexityRoutingConfig  `json:"complexity,omitempty"`
-	Fastest               *FastestResponseConfig    `json:"fastest,omitempty"`
-	Scheduled             *ScheduledConfig          `json:"scheduled,omitempty"`
-	Adaptive              *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
-	ProviderLock          *ProviderLockConfig       `json:"provider_lock,omitempty"`
-	AccessGroups          map[string]*AccessGroup   `json:"access_groups,omitempty"`
-	Failover              *FailoverConfig           `json:"failover,omitempty"`
-	CircuitBreaker        *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
-	Retry                 *RetryConfig              `json:"retry,omitempty"`
-	Mirror                *MirrorConfig             `json:"mirror,omitempty"`
-	ModelTimeouts         map[string]string         `json:"model_timeouts,omitempty"`
-	Auto                  *AutoRoutingConfig        `json:"auto,omitempty"`
-	DataPolicy            *DataPolicyConfig         `json:"data_policy,omitempty"`
-	Agents                *AgentsConfig             `json:"agents,omitempty"`
-	Presets               map[string]*RoutingPreset `json:"presets,omitempty"`
-	Idempotency           *IdempotencyConfig        `json:"idempotency,omitempty"`
-	PromptCaching         *PromptCachingConfig      `json:"prompt_caching,omitempty"`
-	MaxTotalAttempts      *int                      `json:"max_total_attempts,omitempty"`
-	RetryBudget           *RetryBudgetConfig        `json:"retry_budget,omitempty"`
-	Rollout               *RolloutConfig            `json:"rollout,omitempty"`
+	Strategy                  *string                   `json:"strategy,omitempty"`
+	FallbackEnabled           *bool                     `json:"fallback_enabled,omitempty"`
+	FallbackOnStatusCodes     []int                     `json:"fallback_on_status_codes,omitempty"`
+	ModelFallbacks            map[string][]string       `json:"model_fallbacks,omitempty"`
+	ConditionalRoutes         []*ConditionalRoute       `json:"conditional_routes,omitempty"`
+	DefaultModel              *string                   `json:"default_model,omitempty"`
+	Complexity                *ComplexityRoutingConfig  `json:"complexity,omitempty"`
+	Fastest                   *FastestResponseConfig    `json:"fastest,omitempty"`
+	Scheduled                 *ScheduledConfig          `json:"scheduled,omitempty"`
+	Adaptive                  *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
+	ProviderLock              *ProviderLockConfig       `json:"provider_lock,omitempty"`
+	AccessGroups              map[string]*AccessGroup   `json:"access_groups,omitempty"`
+	Failover                  *FailoverConfig           `json:"failover,omitempty"`
+	CircuitBreaker            *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
+	Retry                     *RetryConfig              `json:"retry,omitempty"`
+	Mirror                    *MirrorConfig             `json:"mirror,omitempty"`
+	ModelTimeouts             map[string]string         `json:"model_timeouts,omitempty"`
+	Auto                      *AutoRoutingConfig        `json:"auto,omitempty"`
+	DataPolicy                *DataPolicyConfig         `json:"data_policy,omitempty"`
+	Agents                    *AgentsConfig             `json:"agents,omitempty"`
+	Presets                   map[string]*RoutingPreset `json:"presets,omitempty"`
+	Idempotency               *IdempotencyConfig        `json:"idempotency,omitempty"`
+	PromptCaching             *PromptCachingConfig      `json:"prompt_caching,omitempty"`
+	MaxTotalAttempts          *int                      `json:"max_total_attempts,omitempty"`
+	RetryBudget               *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	ProviderRulesAllEndpoints *bool                     `json:"provider_rules_all_endpoints,omitempty"`
+	Rollout                   *RolloutConfig            `json:"rollout,omitempty"`
 }
 
 type DiskCacheConfig struct {
@@ -482,15 +485,39 @@ type CacheConfig struct {
 	Edge       *EdgeCacheConfig      `json:"edge,omitempty"`
 }
 
+type RateLimitBucket struct {
+	RPM           *int `json:"rpm,omitempty"`
+	TPM           *int `json:"tpm,omitempty"`
+	RPS           *int `json:"rps,omitempty"`
+	MaxConcurrent *int `json:"max_concurrent,omitempty"`
+}
+
+type RateLimitDefaults struct {
+	Team     *RateLimitBucket `json:"team,omitempty"`
+	Key      *RateLimitBucket `json:"key,omitempty"`
+	User     *RateLimitBucket `json:"user,omitempty"`
+	Model    *RateLimitBucket `json:"model,omitempty"`
+	Provider *RateLimitBucket `json:"provider,omitempty"`
+}
+
 type RateLimitConfig struct {
-	Enabled           *bool `json:"enabled,omitempty"`
-	GlobalRPM         *int  `json:"global_rpm,omitempty"`
-	GlobalTPM         *int  `json:"global_tpm,omitempty"`
-	PerKeyRPM         *int  `json:"per_key_rpm,omitempty"`
-	PerKeyTPM         *int  `json:"per_key_tpm,omitempty"`
-	PerModelRPM       *int  `json:"per_model_rpm,omitempty"`
-	PerUserRPM        *int  `json:"per_user_rpm,omitempty"`
-	PerKeyMaxParallel *int  `json:"per_key_max_parallel,omitempty"`
+	Enabled             *bool                       `json:"enabled,omitempty"`
+	GlobalRPM           *int                        `json:"global_rpm,omitempty"`
+	GlobalTPM           *int                        `json:"global_tpm,omitempty"`
+	GlobalRPS           *int                        `json:"global_rps,omitempty"`
+	GlobalMaxConcurrent *int                        `json:"global_max_concurrent,omitempty"`
+	DefaultOutputTokens *int                        `json:"default_output_tokens,omitempty"`
+	PerKeyRPM           *int                        `json:"per_key_rpm,omitempty"`
+	PerKeyTPM           *int                        `json:"per_key_tpm,omitempty"`
+	PerModelRPM         *int                        `json:"per_model_rpm,omitempty"`
+	PerUserRPM          *int                        `json:"per_user_rpm,omitempty"`
+	PerKeyMaxParallel   *int                        `json:"per_key_max_parallel,omitempty"`
+	Defaults            *RateLimitDefaults          `json:"defaults,omitempty"`
+	Teams               map[string]*RateLimitBucket `json:"teams,omitempty"`
+	Keys                map[string]*RateLimitBucket `json:"keys,omitempty"`
+	Users               map[string]*RateLimitBucket `json:"users,omitempty"`
+	Models              map[string]*RateLimitBucket `json:"models,omitempty"`
+	Providers           map[string]*RateLimitBucket `json:"providers,omitempty"`
 }
 
 type BudgetLevelConfig struct {
@@ -504,6 +531,8 @@ type BudgetLevelConfig struct {
 	IncludeByok     *bool              `json:"include_byok,omitempty"`
 	AlertThresholds []float64          `json:"alert_thresholds,omitempty"`
 	ThrottleRPM     *int               `json:"throttle_rpm,omitempty"`
+	RequestTags     *bool              `json:"request_tags,omitempty"`
+	PerModelAlone   *bool              `json:"per_model_alone,omitempty"`
 }
 
 type AdmissionCapIdentity = string
@@ -548,6 +577,7 @@ type BudgetsConfig struct {
 	Tags                 map[string]*BudgetLevelConfig  `json:"tags,omitempty"`
 	FailMode             *string                        `json:"fail_mode,omitempty"`
 	NoMaxTokens          *string                        `json:"no_max_tokens,omitempty"`
+	AdmissionEstimate    *bool                          `json:"admission_estimate,omitempty"`
 }
 
 type CustomPricing struct {
@@ -567,21 +597,30 @@ type IPACLConfig struct {
 }
 
 type AlertRuleConfig struct {
-	Name      *string  `json:"name,omitempty"`
-	Metric    *string  `json:"metric,omitempty"`
-	Condition *string  `json:"condition,omitempty"`
-	Threshold *float64 `json:"threshold,omitempty"`
-	Window    *string  `json:"window,omitempty"`
-	Cooldown  *string  `json:"cooldown,omitempty"`
-	Channels  []string `json:"channels,omitempty"`
-	Severity  *string  `json:"severity,omitempty"`
+	Name      *string          `json:"name,omitempty"`
+	Metric    *string          `json:"metric,omitempty"`
+	Condition *string          `json:"condition,omitempty"`
+	Threshold *float64         `json:"threshold,omitempty"`
+	Window    *string          `json:"window,omitempty"`
+	Cooldown  *string          `json:"cooldown,omitempty"`
+	Channels  []string         `json:"channels,omitempty"`
+	Severity  *string          `json:"severity,omitempty"`
+	Filters   *AlertRuleFilter `json:"filters,omitempty"`
+}
+
+type AlertRuleFilter struct {
+	APIKeys       []string            `json:"api_keys,omitempty"`
+	Metadata      map[string][]string `json:"metadata,omitempty"`
+	StatusClasses []string            `json:"status_classes,omitempty"`
 }
 
 type AlertChannelConfig struct {
-	Name    *string           `json:"name,omitempty"`
-	Type    *string           `json:"type,omitempty"`
-	URL     *string           `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          *string           `json:"name,omitempty"`
+	Type          *string           `json:"type,omitempty"`
+	URL           *string           `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret *string           `json:"signing_secret,omitempty"`
+	RoutingKey    *string           `json:"routing_key,omitempty"`
 }
 
 type AlertingConfig struct {
@@ -688,6 +727,8 @@ type MCPServerOrgConfig struct {
 	CatalogRef           *string               `json:"catalog_ref,omitempty"`
 	URLVariables         map[string]string     `json:"url_variables,omitempty"`
 	PartValues           map[string]string     `json:"part_values,omitempty"`
+	ManagedByPlatform    *bool                 `json:"managed_by_platform,omitempty"`
+	BillingMode          *string               `json:"billing_mode,omitempty"`
 }
 
 type MCPGuardrailOrgConfig struct {
@@ -743,6 +784,7 @@ type MCPVirtualServerAccess struct {
 type MCPApprovalConfig struct {
 	Require    *string  `json:"require,omitempty"`
 	Tools      []string `json:"tools,omitempty"`
+	AlsoTools  []string `json:"also_tools,omitempty"`
 	Validity   *string  `json:"validity,omitempty"`
 	TTLSeconds *int     `json:"ttl_seconds,omitempty"`
 }
@@ -886,13 +928,14 @@ type MCPAdminServerStatus struct {
 }
 
 type MCPAdminStatus struct {
-	Enabled    bool                    `json:"enabled"`
-	OrgEnabled bool                    `json:"org_enabled"`
-	Servers    []*MCPAdminServerStatus `json:"servers"`
-	Sessions   int                     `json:"sessions"`
-	Tools      int                     `json:"tools"`
-	Resources  int                     `json:"resources"`
-	Prompts    int                     `json:"prompts"`
+	Enabled       bool                    `json:"enabled"`
+	OrgEnabled    bool                    `json:"org_enabled"`
+	AccessDefault string                  `json:"access_default"`
+	Servers       []*MCPAdminServerStatus `json:"servers"`
+	Sessions      int                     `json:"sessions"`
+	Tools         int                     `json:"tools"`
+	Resources     int                     `json:"resources"`
+	Prompts       int                     `json:"prompts"`
 }
 
 type MCPToolPrice struct {
@@ -1252,6 +1295,7 @@ type CreateKeyRequest struct {
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
 	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type UpdateKeyRequest struct {
@@ -1261,6 +1305,7 @@ type UpdateKeyRequest struct {
 	Models              []string          `json:"models,omitempty"`
 	Providers           []string          `json:"providers,omitempty"`
 	Metadata            map[string]string `json:"metadata,omitempty"`
+	AllowedIps          []string          `json:"allowed_ips,omitempty"`
 }
 
 type KeyResponse struct {
@@ -1275,12 +1320,21 @@ type KeyResponse struct {
 	Providers        []string          `json:"providers,omitempty"`
 	AllowedModels    []string          `json:"allowed_models,omitempty"`
 	AllowedProviders []string          `json:"allowed_providers,omitempty"`
+	AllowedIps       []string          `json:"allowed_ips,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
 	CreatedAt        *string           `json:"created_at,omitempty"`
 	UpdatedAt        *string           `json:"updated_at,omitempty"`
 	LastUsedAt       *string           `json:"last_used_at,omitempty"`
 	CreditBalance    *float64          `json:"credit_balance,omitempty"`
 	ExpiresAt        *string           `json:"expires_at,omitempty"`
+	Budget           *KeyBudgetReport  `json:"budget,omitempty"`
+}
+
+type KeyBudgetReport struct {
+	LimitUSD *float64 `json:"limit_usd,omitempty"`
+	Period   string   `json:"period"`
+	SpentUSD *float64 `json:"spent_usd,omitempty"`
+	State    string   `json:"state"`
 }
 
 type KeyListResponse struct {
@@ -1289,17 +1343,21 @@ type KeyListResponse struct {
 }
 
 type SyncedKey struct {
-	MetadataEnforcement *string           `json:"metadata_enforcement,omitempty"`
-	ID                  string            `json:"id"`
-	Name                *string           `json:"name,omitempty"`
-	Owner               *string           `json:"owner,omitempty"`
-	KeyHash             string            `json:"key_hash"`
-	KeyPrefix           *string           `json:"key_prefix,omitempty"`
-	Models              []string          `json:"models,omitempty"`
-	Providers           []string          `json:"providers,omitempty"`
-	Metadata            map[string]string `json:"metadata,omitempty"`
-	CreatedAt           *string           `json:"created_at,omitempty"`
-	ExpiresAt           *string           `json:"expires_at,omitempty"`
+	KeyType              *string           `json:"key_type,omitempty"`
+	MetadataEnforcement  *string           `json:"metadata_enforcement,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 *string           `json:"name,omitempty"`
+	Owner                *string           `json:"owner,omitempty"`
+	KeyHash              string            `json:"key_hash"`
+	KeyPrefix            *string           `json:"key_prefix,omitempty"`
+	Models               []string          `json:"models,omitempty"`
+	Providers            []string          `json:"providers,omitempty"`
+	Metadata             map[string]string `json:"metadata,omitempty"`
+	CreatedAt            *string           `json:"created_at,omitempty"`
+	ExpiresAt            *string           `json:"expires_at,omitempty"`
+	PreviousKeyHash      *string           `json:"previous_key_hash,omitempty"`
+	PreviousKeyExpiresAt *string           `json:"previous_key_expires_at,omitempty"`
+	AllowedIps           []string          `json:"allowed_ips,omitempty"`
 }
 
 type ImportKeysRequest struct {

@@ -14,7 +14,8 @@
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
 //     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
-//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, FI_PII_PHONE_MATCHER, ID_TOKEN_SECRET,
+//     FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -46,18 +47,17 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer     chwriter.Config               `yaml:"writer"`
-	Server     server.Config                 `yaml:"server"`
-	Auth       auth.Config                   `yaml:"auth"`
-	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Trajectory trajectory.Config             `yaml:"trajectory"`
-	Catalog    struct {
+	Writer   chwriter.Config               `yaml:"writer"`
+	Server   server.Config                 `yaml:"server"`
+	Auth     auth.Config                   `yaml:"auth"`
+	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Catalog  struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
@@ -137,21 +137,27 @@ func main() {
 		} else {
 			log.Info("usage events off (USAGE_EVENTS_ENABLED=false): nothing writes the usage:events stream")
 		}
-		metering = auth.NewMetering(rdb, authenticator.PGRead(), log)
+		if m := buildMetering(cfg.Auth, rdb, authenticator.PGRead(), log); m != nil {
+			metering = m
+		}
 	}
 
 	priceTable := loadPriceTable(log, os.Getenv("FI_PRICING_JSON"))
 	var pricer *pricing.Pricer
+	var custom *pricing.CustomPricing
 	if priceTable != nil {
-		var custom *pricing.CustomPricing
 		if authenticator != nil && authenticator.PGRead() != nil {
-			custom = pricing.NewCustomPricing(authenticator.PGRead(), 24*time.Hour, log)
+			custom = pricing.NewCustomPricing(authenticator.PGRead(), 10*time.Minute, log)
 		}
 		pricer = pricing.New(priceTable, custom)
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if custom != nil && rdb != nil {
+		go custom.WatchInvalidations(ctx, rdb)
+	}
 
 	// Sync a newer price table in the background; boot never waits on it.
 	if pricer != nil {
@@ -167,7 +173,6 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -215,6 +220,11 @@ func main() {
 			os.Exit(1)
 		}
 		opts = append(opts, server.WithTraceNotifier(traceNotifications))
+	}
+	if deletedTraceFilterEnabled(os.Getenv) {
+		opts = append(opts, server.WithDeletedTraceLookup(writer))
+	} else {
+		log.Warn("deleted-trace lookup disabled via FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")
 	}
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
@@ -338,8 +348,6 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 		"http_addr", cfg.Server.HTTPAddr,
 		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
-		"trajectory_mode", cfg.Trajectory.Mode,
-		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -357,6 +365,22 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	}
 	if v := os.Getenv("FI_CH_PASSWORD"); v != "" {
 		c.Writer.Password = v
+	}
+	if v := os.Getenv("FI_CH_AUTH_MODE"); v != "" {
+		c.Writer.AuthMode = v
+	}
+	if v := os.Getenv("FI_CH_TOKEN_FILE"); v != "" {
+		c.Writer.TokenFile = v
+	}
+	if v := os.Getenv("FI_CH_CA_CERT_FILE"); v != "" {
+		c.Writer.CACertFile = v
+	}
+	if v := strings.TrimSpace(os.Getenv("FI_CH_ALLOW_INSECURE_HTTP")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Writer.AllowInsecureHTTP = b
+		} else {
+			log.Warn("ignoring invalid FI_CH_ALLOW_INSECURE_HTTP", "value", v)
+		}
 	}
 	for _, o := range []struct {
 		env    string
@@ -478,6 +502,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEvents = &on
 	}
+	if v, ok := os.LookupEnv("CLOUD_DEPLOYMENT"); ok {
+		c.Auth.CloudDeployment = v
+	}
 	if v := strings.TrimSpace(os.Getenv("USAGE_EVENTS_MAX_LEN")); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
@@ -492,6 +519,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPER"); ok {
+		c.Auth.APISecretPepper = v
+	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPERS_RETIRED"); ok {
+		c.Auth.APISecretPeppersRetired = v
+	}
+	if err := c.Auth.ValidateAPISecretPeppers(); err != nil {
+		return err
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
@@ -503,19 +539,23 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
-	if err != nil {
-		return err
+	return nil
+}
+
+// buildMetering creates the collector's Metering instance and gates Cloud
+// free/developer hard-cap enforcement on CLOUD_DEPLOYMENT (US|EU|DEV) so
+// self-hosted installs never hit Cloud free-tier trace caps.
+func buildMetering(cfg auth.Config, rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *auth.Metering {
+	m := auth.NewMetering(rdb, pgRead, log)
+	if m == nil {
+		return nil
 	}
-	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
-		// Pointer rows must be confirmed (and refused synchronously when a
-		// column is missing); async_insert without wait gives neither.
-		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
+	hardCaps := cfg.CloudDeploymentOn()
+	m.SetEnforceHardCaps(hardCaps)
+	if !hardCaps {
+		log.Info("cloud free-tier hard caps off (CLOUD_DEPLOYMENT not set to a Cloud region)")
 	}
-	// The store ships dormant: every enable setting stops the collector. The
-	// gate and the rest of the enable path stay wired (trajectoryOptions) for
-	// the release that lifts this.
-	return c.Trajectory.RequireDormant()
+	return m
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -573,7 +613,9 @@ func degradedReasons(stats chwriter.Stats) []string {
 // healthStatus is the /healthz status code and status: 503 "unhealthy" once
 // more than 100 span batches finished and more than half of them failed, else
 // 200 "ok". Lost rows do not make it 503: that would take the pod out of
-// service during a ClickHouse outage and refuse more data, not less.
+// service during a ClickHouse outage and refuse more data, not less. Callers
+// pass Writer.HealthSnapshot, which excludes batches whose dead-letter writes
+// failed from this readiness ratio while the full Snapshot remains observable.
 func healthStatus(s chwriter.Stats) (int, string) {
 	denom := s.BatchesInserted + s.BatchesFailed
 	if denom > 100 && s.BatchesFailed*2 > denom {
@@ -594,6 +636,21 @@ func withIngest(body map[string]any, ingest ingestReporter) map[string]any {
 		body["ingest"] = ingest.IngestStats()
 	}
 	return body
+}
+
+// deletedTraceFilterEnabled reads FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED: the
+// deleted-trace lookup is on unless the value is 0, false, no or off.
+func deletedTraceFilterEnabled(getenv func(string) string) bool {
+	raw := strings.TrimSpace(strings.ToLower(getenv("FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")))
+	if raw == "" {
+		return true
+	}
+	switch raw {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
 
 // buildInfo identifies the running binary so a benchmark report can name the
@@ -655,42 +712,48 @@ type authReporter interface {
 	AuthSnapshot() auth.AuthSnapshot
 }
 
-// adminHandler serves /healthz: writer statistics and insert policy, the
-// simulation routing counters, the build the binary identifies as, its CPU and
-// memory limits, the admission limits in force and the current backlog
-// (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters, the auth refusal
-// counters and the usage event counters in Prometheus text format
-// (metrics.go). The auth counters come from router when it is also an
-// authReporter, as the authenticator is.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
+	s := w.Snapshot()
+	code, status := healthStatus(w.HealthSnapshot())
+	body := withIngest(healthBody(status, s, router), admission)
+	body["build"] = buildInfo(os.Getenv)
+	body["runtime"] = runtimeInfo()
+	body["writer"] = w.Policy()
+	if usage != nil {
+		body["usage"] = usage.UsageSnapshot()
+	}
+	if admission != nil {
+		body["limits"] = admission.Limits()
+		body["admission"] = admission.Admission()
+	}
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(body)
+}
+
+// newAdminMux enforces Bearer token authentication on /metrics and detailed
+// /healthz output, returning minimal probe status for unauthenticated /healthz
+// checks so container and Kubernetes probes keep working without credentials.
+func newAdminMux(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, token string) http.Handler {
 	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
-		s := w.Snapshot()
-		code, status := healthStatus(s)
-		body := withIngest(healthBody(status, s, router), admission)
-		body["build"] = buildInfo(os.Getenv)
-		body["runtime"] = runtimeInfo()
-		body["writer"] = w.Policy()
-		if usage != nil {
-			body["usage"] = usage.UsageSnapshot()
+		if isAdminAuthorized(r, token) {
+			writeFullHealthz(rw, w, router, admission, usage)
+			return
 		}
-		if admission != nil {
-			body["limits"] = admission.Limits()
-			body["admission"] = admission.Admission()
-		}
+		code, status := healthStatus(w.HealthSnapshot())
+		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
-		_ = json.NewEncoder(rw).Encode(body)
+		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
+	mux.Handle("/metrics", withAdminAuth(metricsHandler(w, authStats, usage, admission), token))
 	return mux
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
+	mux := newAdminMux(w, router, admission, usage, os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

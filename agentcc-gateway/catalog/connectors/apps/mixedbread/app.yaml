@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mixedbread"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mixedbread"
 description: "High-precision search embeddings, reranking models, and multimodal vector stores."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.mixedbread.ai/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.mixedbread.ai/docs"

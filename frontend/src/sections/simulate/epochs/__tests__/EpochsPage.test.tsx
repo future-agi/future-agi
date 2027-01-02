@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { useNavigate } from "react-router-dom";
 
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import type { AgentFixRunApi } from "src/generated/api-contracts/api.schemas";
 
 const BOOKING = {
@@ -80,6 +81,9 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   },
 }));
 
+// The test setup lets everyone run; here the role decides.
+vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
+
 // The drawers have their own reads; the page only opens them.
 vi.mock("../NewEpochDrawer", () => ({
   default: ({ open }: { open: boolean }) =>
@@ -105,12 +109,16 @@ function NavbarEpochs() {
   return <button onClick={() => navigate(PAGE)}>Navbar Epochs</button>;
 }
 
-function show() {
+function show(role?: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const Providers = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <AuthContext.Provider value={{ authenticated: true, role } as never}>
+        {children}
+      </AuthContext.Provider>
+    </QueryClientProvider>
   );
   return render(
     <Providers>
@@ -135,6 +143,35 @@ describe("EpochsPage", () => {
     window.history.replaceState(null, "", PAGE);
     asked.length = 0;
   });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "keeps New epoch and Verify a change off for %s, with the reason",
+    (role) => {
+      show(role);
+      expect(screen.getByRole("button", { name: "New epoch" })).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Verify a change" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByLabelText("You don't have permission to start epochs."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByLabelText("You don't have permission to verify changes."),
+      ).toBeInTheDocument();
+      expect(rowIds()).toEqual(["fix-b2", "fix-b1", "fix-r1"]);
+    },
+  );
+
+  // Undefined: the role has not loaded yet.
+  it.each(["workspace_member", "Member", undefined])(
+    "opens New epoch for %s",
+    async (role) => {
+      const user = userEvent.setup();
+      show(role);
+      await user.click(screen.getByRole("button", { name: "New epoch" }));
+      expect(screen.getByText("New epoch drawer")).toBeInTheDocument();
+    },
+  );
 
   it("groups the workspace's epochs under their environments, newest group first", () => {
     show();
@@ -381,5 +418,30 @@ describe("EpochsPage", () => {
     expect(screen.getByTestId("epoch-queue-position-fix-q1")).toHaveTextContent(
       "· #2",
     );
+  });
+
+  it("locks both Verify a change and New epoch with ViewerLock for Viewers", async () => {
+    const user = userEvent.setup();
+    show("Viewer");
+
+    const verifyButton = screen.getByRole("button", {
+      name: "Verify a change",
+    });
+    const newEpochButton = screen.getByRole("button", { name: "New epoch" });
+    expect(verifyButton).toBeDisabled();
+    expect(newEpochButton).toBeDisabled();
+
+    await user.hover(verifyButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to verify changes."),
+    ).toBeInTheDocument();
+
+    await user.hover(newEpochButton.parentElement!);
+    expect(
+      await screen.findByText("You don't have permission to start epochs."),
+    ).toBeInTheDocument();
+
+    expect(screen.queryByText("Verify change drawer")).toBeNull();
+    expect(screen.queryByText("New epoch drawer")).toBeNull();
   });
 });

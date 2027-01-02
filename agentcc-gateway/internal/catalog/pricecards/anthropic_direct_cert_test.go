@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,7 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 				SourceURL  string `json:"source_url"`
 				VerifiedOn string `json:"verified_on"`
 				Scope      string `json:"scope"`
+				Note       string `json:"note"`
 			} `json:"price_certification"`
 		} `json:"models"`
 	}
@@ -66,13 +68,15 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 		"claude-opus-5":            {true, 1000000, [4]int64{5000000, 25000000, 500000, 6250000}},
 		"claude-fable-5":           {true, 1000000, [4]int64{10000000, 50000000, 1000000, 12500000}},
 		"claude-fable-5-1":         {true, 1000000, [4]int64{10000000, 50000000, 250000, 12500000}},
-		"claude-haiku-5-5":         {true, 1000000, [4]int64{100000, 500000, 10000, 125000}},
+		"claude-haiku-5-5":         {true, 100000, [4]int64{100000, 500000, 10000, 125000}},
 		"claude-sonnet-5-5":        {true, 1000000, [4]int64{2000000, 10000000, 100000, 2500000}},
 		"claude-opus-5-5":          {true, 1000000, [4]int64{4000000, 20000000, 200000, 5000000}},
 		"claude-fable-5-2":         {true, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
-		"claude-mythos-5":          {true, 1000000, [4]int64{10000000, 50000000, 1000000, 12500000}},
-		"claude-mythos-5-1":        {true, 1000000, [4]int64{10000000, 50000000, 250000, 12500000}},
-		"claude-mythos-5-2":        {true, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
+		// No rate source was recorded for Mythos (its tuples equal the Fable
+		// rows), so it is held out of managed endpoints until verified.
+		"claude-mythos-5":   {false, 1000000, [4]int64{10000000, 50000000, 1000000, 12500000}},
+		"claude-mythos-5-1": {false, 1000000, [4]int64{10000000, 50000000, 250000, 12500000}},
+		"claude-mythos-5-2": {false, 1000000, [4]int64{8000000, 40000000, 200000, 10000000}},
 	}
 	if len(card.Models) != len(want) {
 		t.Fatalf("models = %d, want %d", len(card.Models), len(want))
@@ -107,7 +111,8 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 				}
 			}
 			if !expect.certified {
-				if row.PriceCertification != nil {
+				// An uncertified row may carry only a note saying why.
+				if p := row.PriceCertification; p != nil && (p.SourceURL != "" || p.VerifiedOn != "" || p.Scope != "") {
 					t.Error("unverified native ID must not carry a successful certification")
 				}
 				return
@@ -121,12 +126,15 @@ func TestAnthropicDirectCertifiedPrices(t *testing.T) {
 				proof.VerifiedOn != "2026-12-10" || proof.Scope != "standard-global-5m-cache" {
 				t.Fatal("certification source, date or pricing scope drifted")
 			}
+			if row.ID == "claude-haiku-5-5" && !strings.Contains(proof.Note, "long-context (>100K prompt) rate not certified") {
+				t.Error("claude-haiku-5-5 must say why its managed context is capped at 100K")
+			}
 			if _, err := time.Parse(time.DateOnly, proof.VerifiedOn); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	if certifiedCount != 16 {
-		t.Errorf("certified rows = %d, want 16", certifiedCount)
+	if certifiedCount != 13 {
+		t.Errorf("certified rows = %d, want 13", certifiedCount)
 	}
 }

@@ -53,7 +53,7 @@ const DeleteAction = ({ onClick }) => {
       }}
     >
       <Iconify icon="solar:trash-bin-trash-bold" color="error.main" />
-      <Typography fontSize={12} fontWeight={400} color="text.primary">
+      <Typography fontSize={11} fontWeight={400} color="text.primary">
         Delete
       </Typography>
     </ButtonBase>
@@ -92,7 +92,7 @@ const StatusAction = ({ status, onStatusChange, loading, visibility }) => {
     >
       {renderIcon()}
 
-      <Typography fontSize={12} fontWeight={400} color="text.primary">
+      <Typography fontSize={11} fontWeight={400} color="text.primary">
         {status ? "Pause" : "Resume"}
       </Typography>
     </ButtonBase>

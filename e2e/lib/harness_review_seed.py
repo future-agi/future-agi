@@ -151,7 +151,9 @@ def certify_candidates(environment, *, suffix):
     entry = live_set(environment)
     if entry is None:
         raise RuntimeError("the environment has no candidate set to certify")
-    key = f"bundles/e2e-review-{suffix}.tar.gz"
+    # Archives are private objects: a stand-in bundle takes a private prefix, as
+    # simulate/tests/test_harness_candidates.py's _certify does.
+    key = f"harness-bundles/e2e-review-{suffix}.tar.gz"
     archives.put_archive(
         key,
         archives.pack_archive(

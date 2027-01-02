@@ -62,6 +62,7 @@ describe("each view's filter panel", () => {
         attributeSource: "traces",
         isSpansView: false,
         filterFields: SESSION_FILTER_FIELDS,
+        aiPlaceholder: "Ask AI — e.g. 'show sessions with errors'",
       },
       users: {
         source: "sessions",
@@ -70,8 +71,22 @@ describe("each view's filter panel", () => {
         attributeSource: "traces",
         isSpansView: false,
         filterFields: USER_FILTER_FIELDS,
+        aiPlaceholder: "Ask AI — e.g. 'show users with more than 5 sessions'",
       },
     });
+  });
+
+  it("hints at the AI filter in the unit's own words", () => {
+    const { traces, spans, sessions, users } = OBSERVE_FILTER_CONFIG;
+    // Sessions and users never suggest traces or a model; traces and spans
+    // keep the panel's own hint.
+    expect(sessions.aiPlaceholder).toMatch(/sessions/);
+    expect(users.aiPlaceholder).toMatch(/users/);
+    for (const { aiPlaceholder } of [sessions, users]) {
+      expect(aiPlaceholder).not.toMatch(/traces|gpt/);
+    }
+    expect(traces.aiPlaceholder).toBeUndefined();
+    expect(spans.aiPlaceholder).toBeUndefined();
   });
 });
 
@@ -159,6 +174,19 @@ describe("a filter moving to another unit", () => {
     expect(filtersForUnit([STATUS, TRACE_NAME], "traces", "spans")).toEqual({
       kept: [STATUS],
       dropped: [TRACE_NAME],
+    });
+  });
+
+  it("drops Bookmarked when Ask switches from Spans to Traces", () => {
+    const bookmark = filter("trace_bookmarked", {
+      col_type: "SYSTEM_METRIC",
+      filter_type: "boolean",
+      filter_op: "equals",
+      filter_value: true,
+    });
+    expect(filtersForUnit([STATUS, bookmark], "spans", "traces")).toEqual({
+      kept: [STATUS],
+      dropped: [bookmark],
     });
   });
 

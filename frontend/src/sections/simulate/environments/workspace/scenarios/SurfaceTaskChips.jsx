@@ -12,14 +12,18 @@ const CATEGORY_LABELS = {
 
 function formatCategory(raw) {
   if (!raw) return null;
-  const key = String(raw).trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const key = String(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
   return CATEGORY_LABELS[key] || String(raw).trim();
 }
 
 function categoryColor(label) {
   const lower = String(label || "").toLowerCase();
   if (lower.includes("adversarial") || lower.includes("safety")) return "error";
-  if (lower.includes("resilience") || lower.includes("curveball")) return "warning";
+  if (lower.includes("resilience") || lower.includes("curveball"))
+    return "warning";
   if (lower.includes("file") || lower.includes("cross-app")) return "secondary";
   return "info";
 }
@@ -38,8 +42,8 @@ function perturbationColor(label) {
 }
 
 export default function SurfaceTaskChips({
-  surfaceTask = null,
-  worldSurface = null,
+  surfaceTask,
+  worldSurface,
   compact = false,
 }) {
   if (!surfaceTask) return null;
@@ -71,7 +75,7 @@ export default function SurfaceTaskChips({
   const chipHeight = compact ? 20 : 22;
   const baseSx = {
     height: chipHeight,
-    fontSize: 11,
+    fontSize: 10,
     "& .MuiChip-label": { px: 0.75 },
   };
 
@@ -113,7 +117,7 @@ export default function SurfaceTaskChips({
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:user-circle-linear" width={12} />}
+            icon={<Iconify icon="solar:user-circle-linear" width={11} />}
             label={operatorRole}
             sx={{ ...baseSx, maxWidth: compact ? 180 : 320 }}
           />
@@ -125,7 +129,7 @@ export default function SurfaceTaskChips({
           size="small"
           variant="soft"
           color={perturbationColor(item)}
-          icon={<Iconify icon="solar:shield-warning-linear" width={12} />}
+          icon={<Iconify icon="solar:shield-warning-linear" width={11} />}
           label={item}
           sx={baseSx}
         />

@@ -7,10 +7,13 @@ import json
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
+from django.conf import settings
+from django.http import StreamingHttpResponse
+from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
 from jsonschema.exceptions import ValidationError
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -18,10 +21,24 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
+from accounts.permissions import RefusesSupportSession
+from mcp_server.earlier_inputs import (
+    earlier_inputs_notice,
+    with_earlier_inputs,
+    with_notice,
+)
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
-from mcp_server.response_limits import ResponseTooLargeError, bounded_response
-from mcp_server.usage_helpers import is_redacted_param, redact_params
+from mcp_server.response_limits import (
+    ResponseTooLargeError,
+    bounded_response,
+    shortened_response,
+)
+from mcp_server.usage_helpers import (
+    ARGUMENT_ERROR_PREFIX,
+    is_redacted_param,
+    redact_params,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -46,7 +63,11 @@ def ensure_urlconf_loaded() -> None:
     whose first request is an MCP call would pin those querysets to one tenant.
     A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None or no_workspace_access_bound():
+    if (
+        get_current_workspace() is not None
+        or get_current_organization() is not None
+        or no_workspace_access_bound()
+    ):
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -64,7 +85,9 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
-    if saved[0] is None and not saved[3]:
+    # An organization bound on its own also scopes workspace-scoped and opted-in
+    # models (``tenant_organization_field``), so it is cleared too.
+    if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
@@ -79,19 +102,207 @@ def load_urlconf_outside_workspace() -> None:
         )
 
 
+def _internal_host() -> str:
+    """A host the deployment accepts, for the requests the executor builds.
+
+    ``APIRequestFactory`` defaults to the host ``testserver``. Building an
+    absolute URL (as DRF pagination does for ``next`` and ``previous``) checks
+    the host against ``ALLOWED_HOSTS``, so a deployment that restricts it
+    refused the request with ``DisallowedHost``. Use the host of the public
+    URL (``BASE_URL``) when ``ALLOWED_HOSTS`` accepts it, else the first
+    configured host; a wildcard or an empty list falls back to ``localhost``.
+    """
+    allowed = list(settings.ALLOWED_HOSTS)
+    if not allowed and settings.DEBUG:
+        allowed = [".localhost", "127.0.0.1", "[::1]"]
+    candidates = []
+    try:
+        public_host = urlsplit(str(getattr(settings, "BASE_URL", "") or "")).hostname
+    except ValueError:
+        public_host = None
+    if public_host:
+        candidates.append(f"[{public_host}]" if ":" in public_host else public_host)
+    candidates += [
+        host.lstrip(".")
+        for host in allowed
+        if host and host != "*" and host.lstrip(".")
+    ]
+    candidates.append("localhost")
+    for candidate in candidates:
+        if validate_host(candidate, allowed):
+            return candidate
+    return "localhost"
+
+
+_PAGE_LINK_KEYS = ("next", "previous")
+
+
+def _is_page_link(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, str) and value.startswith(("http://", "https://"))
+    )
+
+
+# The link parameters that move between pages. Everything else a link carries
+# is the call's own arguments, which are kept as the caller sent them.
+_PAGE_POSITION_PARAMS = ("page", "cursor", "offset")
+_PAGE_SIZE_PARAMS = ("limit", "page_size")
+
+
+def _schema_type(schema: dict[str, Any]) -> str | None:
+    kind = schema.get("type")
+    if kind is None:
+        for branch in (*schema.get("anyOf", ()), *schema.get("oneOf", ())):
+            branch_type = branch.get("type") if isinstance(branch, dict) else None
+            if branch_type not in (None, "null"):
+                kind = branch_type
+                break
+    if isinstance(kind, list):
+        kind = next((item for item in kind if item != "null"), None)
+    return kind if isinstance(kind, str) else None
+
+
+def _coerce_query_value(value: str, schema: dict[str, Any]) -> Any:
+    """A query-string value as the type the tool schema declares.
+
+    Raises ``ValueError`` for a value that is not of that type.
+    """
+    kind = _schema_type(schema)
+    if kind == "integer":
+        return int(value)
+    if kind == "number":
+        try:
+            return int(value)
+        except ValueError:
+            return float(value)
+    if kind == "boolean":
+        lowered = value.lower()
+        if lowered in ("true", "1"):
+            return True
+        if lowered in ("false", "0"):
+            return False
+        raise ValueError(value)
+    return value
+
+
+def _link_arguments(
+    tool: GeneratedTool,
+    link: str,
+    arguments: dict[str, Any] | None,
+    *,
+    previous: bool,
+) -> dict[str, Any] | None:
+    """The complete tool arguments that select the page a link points to.
+
+    They are the call's own arguments, as the caller sent them (path
+    parameters, filters and body fields keep their types), with only the page
+    position and page size taken from the link and typed by the tool schema.
+    Returns None when the tool has no argument that selects a page, because
+    arguments that return the same page again would only make a caller loop.
+    """
+    properties = tool.input_schema.get("properties", {})
+    found: dict[str, Any] = {}
+    for name, value in parse_qsl(urlsplit(link).query, keep_blank_values=False):
+        if name not in (*_PAGE_POSITION_PARAMS, *_PAGE_SIZE_PARAMS):
+            continue
+        if name not in properties:
+            continue
+        try:
+            found[name] = _coerce_query_value(value, properties[name])
+        except ValueError:
+            continue
+    # DRF leaves the position out of the link to the first page.
+    if previous:
+        if "page" in properties and "page" not in found:
+            found["page"] = 1
+        if "offset" in properties and "offset" not in found:
+            found["offset"] = 0
+    if not any(name in found for name in _PAGE_POSITION_PARAMS):
+        return None
+    return {**(arguments or {}), **found}
+
+
+def _mcp_pagination(
+    tool: GeneratedTool, data: Any, arguments: dict[str, Any] | None = None
+) -> Any:
+    """Give a paginated result page arguments instead of absolute URLs.
+
+    A DRF page carries ``next`` and ``previous`` links built from the internal
+    request, which an MCP client cannot follow. They are replaced by
+    ``has_more`` and, when there is another page, ``next_arguments`` (and
+    ``previous_arguments``): the call's arguments with the ones that select
+    that page. A tool with no such argument reports ``has_more`` and
+    ``more_results_unreachable`` instead.
+    """
+    if not isinstance(data, dict):
+        return data
+    targets = [data]
+    if isinstance(data.get("result"), dict):
+        targets.append(data["result"])
+    for target in targets:
+        if (
+            not isinstance(target.get("results"), list)
+            or not all(key in target for key in _PAGE_LINK_KEYS)
+            or not all(_is_page_link(target[key]) for key in _PAGE_LINK_KEYS)
+        ):
+            continue
+        next_link = target.pop("next")
+        previous_link = target.pop("previous")
+        target["has_more"] = next_link is not None
+        if next_link is not None:
+            next_arguments = _link_arguments(tool, next_link, arguments, previous=False)
+            if next_arguments is None:
+                # The tool has no argument that reaches the next page.
+                target["more_results_unreachable"] = True
+            else:
+                target["next_arguments"] = next_arguments
+        if previous_link is not None:
+            previous_arguments = _link_arguments(
+                tool, previous_link, arguments, previous=True
+            )
+            if previous_arguments is not None:
+                target["previous_arguments"] = previous_arguments
+    return data
+
+
 _NAME_ONLY_VALIDATORS = frozenset(
     {"required", "additionalProperties", "dependentRequired", "dependencies"}
 )
 
 
-def _argument_error(exc: ValidationError) -> str:
+def _argument_error(tool: GeneratedTool, exc: ValidationError) -> str:
     path = [str(part) for part in exc.absolute_path]
+    if (
+        exc.validator == "additionalProperties"
+        and exc.validator_value is False
+        and isinstance(exc.schema, dict)
+        and "patternProperties" not in exc.schema
+    ):
+        # Often an input that the tool offered before, sent by an older client.
+        known = list(exc.schema.get("properties", {}))
+        unknown = [str(name) for name in exc.instance if name not in known]
+        what = "input" if len(unknown) == 1 else "inputs"
+        use = f"The inputs are: {', '.join(known)}." if known else "It takes none."
+        where = ".".join([tool.name, *path])
+        return (
+            f"{where} has no {what} {', '.join(unknown)}. "
+            f"Leave {'it' if len(unknown) == 1 else 'them'} out. {use}"
+        )
+    # The message quotes the value it refuses, except where it only names inputs.
     if exc.validator in _NAME_ONLY_VALIDATORS or not (
-        any(is_redacted_param(part) for part in path)
+        isinstance(exc.instance, (dict, list))
+        or any(is_redacted_param(part) for part in path)
         or redact_params(exc.instance) != exc.instance
     ):
         return str(exc.message)
-    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    message = f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    if exc.validator == "type":
+        wanted = exc.validator_value
+        wanted = [wanted] if isinstance(wanted, str) else list(wanted)
+        message += f": it must be of type {' or '.join(wanted)}"
+        if "string" in wanted and isinstance(exc.instance, (dict, list)):
+            message += "; send it as JSON text"
+    return message
 
 
 class APIExecutionError(RuntimeError):
@@ -100,6 +311,38 @@ class APIExecutionError(RuntimeError):
         self.status_code = status_code
         self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
+
+
+def _unresolved_path_error(
+    tool: GeneratedTool,
+    path_parameters: list[str],
+    arguments: dict[str, Any],
+    method: str,
+    resolved_path: str,
+) -> APIExecutionError:
+    """Say which argument is wrong when a path value matches no route.
+
+    Routes take a UUID (or one of a few fixed words) where the generated schema
+    says only "string", so a name or a label such as ``v3`` gets here. That is the
+    caller's mistake to correct, not a server error.
+    """
+    if not path_parameters or not tool.is_available():
+        return APIExecutionError(
+            f"Generated API route no longer resolves: {method} {resolved_path}"
+        )
+    wrong = []
+    for name in path_parameters:
+        try:
+            UUID(str(arguments[name]))
+        except ValueError:
+            wrong.append(name)
+    names = ", ".join(wrong or path_parameters)
+    return APIExecutionError(
+        f"{ARGUMENT_ERROR_PREFIX}{names} must be an ID (a UUID), not a name or a "
+        "label. Get the ID from the matching list tool.",
+        status_code=400,
+        data={"code": "INVALID_ID", "arguments": wrong or list(path_parameters)},
+    )
 
 
 def _verification_read(tool: GeneratedTool) -> str:
@@ -138,25 +381,85 @@ def _receipt_counts(rows: Any) -> dict | None:
             return None
         group = counts.setdefault(outcome, {"count": 0, "codes": {}})
         group["count"] += 1
+        codes = group["codes"]
         code = row.get("code")
-        if code is not None:
-            codes = group["codes"]
-            if (
-                not isinstance(code, str)
-                or len(code) > 64
-                or (code not in codes and len(codes) >= 16)
-            ):
-                code = "other"
-            codes[code] = codes.get(code, 0) + 1
+        if code is None or (isinstance(code, str) and not code.strip()):
+            bucket = "unspecified"
+        elif (
+            not isinstance(code, str)
+            or len(code) > 64
+            or (code not in codes and len(codes) >= 16)
+        ):
+            bucket = "other"
+        else:
+            bucket = code
+        codes[bucket] = codes.get(bucket, 0) + 1
     return counts
 
 
+def _oversized_cancel_receipt(
+    tool: GeneratedTool,
+    data: dict[str, Any],
+    receipt: dict[str, Any],
+    meta: dict[str, Any],
+    status: int,
+) -> dict[str, Any]:
+    job = data.get("job")
+    if isinstance(job, dict):
+        job_fields = _receipt_fields(job, "job_id", "run_id")
+        if job_fields:
+            receipt["job"] = job_fields
+    job_status = data.get("status")
+    status_fields = (
+        _receipt_fields(job_status, "state", "cancel_status")
+        if isinstance(job_status, dict)
+        else {}
+    )
+    if status_fields:
+        receipt["status"] = status_fields
+    state = status_fields.get("state")
+    cancel_state = status_fields.get("cancel_status")
+    if 200 <= status < 300 and isinstance(state, str) and state:
+        if state == "canceled" and cancel_state not in (
+            "cleanup_failed",
+            "unconfirmed",
+        ):
+            message = "Build cancellation completed."
+        elif state == "canceled":
+            message = (
+                f"Build canceled; cleanup status is {cancel_state}. "
+                f"Check {_verification_read(tool)} for details."
+            )
+        elif cancel_state == "confirmed":
+            message = "Build cancellation completed."
+        elif isinstance(cancel_state, str) and cancel_state:
+            message = (
+                "Build cancellation requested; check "
+                f"{_verification_read(tool)} for cleanup status."
+            )
+        else:
+            message = (
+                "Response exceeded the MCP size limit. Use the API for full content."
+            )
+        meta["message"] = message
+        return receipt
+    raise APIExecutionError(
+        "Response exceeded the MCP size limit. The write may or may not have "
+        f"applied. Check {_verification_read(tool)} before retrying; use the "
+        "API if the full resource exceeds the MCP limit.",
+        status_code=413,
+        data=receipt,
+    )
+
+
 def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
-    data = result if isinstance(result, dict) else {}
+    data: dict[str, Any] = result if isinstance(result, dict) else {}
     ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
     receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
     meta: dict[str, Any] = {"truncated": True, "http_status": status}
     receipt["_mcp"] = meta
+    if tool.name == "cancel_environment_build":
+        return _oversized_cancel_receipt(tool, data, receipt, meta, status)
     counts = _receipt_counts(data.get("receipts"))
     if counts is not None:
         receipt["receipt_counts"] = counts
@@ -213,6 +516,10 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``pre_split_scopes`` is ``True`` for a token of a sign-in from before the
+    online evaluation writes had a group of their own.
+    ``support_session`` is ``True`` when the caller is acting through a session
+    started by support rather than the user's own sign-in.
     """
 
     user: Any
@@ -220,6 +527,8 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    pre_split_scopes: bool = False
+    support_session: bool = False
 
 
 class DjangoAPIExecutor:
@@ -257,12 +566,41 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
+        if (
+            context is not None
+            and context.support_session
+            and not tool.annotations.get("readOnlyHint")
+        ):
+            raise APIExecutionError(
+                RefusesSupportSession.message,
+                status_code=403,
+                data={
+                    "code": "support_session",
+                    "detail": RefusesSupportSession.message,
+                },
+            )
+        earlier = None
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:
-            raise APIExecutionError(
-                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
-            ) from exc
+            # The in-app agent always has the present inputs. Only a caller from
+            # outside can hold a call that is older than the server.
+            if context is not None and (
+                context.api_key is not None or context.oauth_scopes is not None
+            ):
+                earlier = with_earlier_inputs(tool, arguments)
+            if earlier is None:
+                raise APIExecutionError(
+                    f"{ARGUMENT_ERROR_PREFIX}{_argument_error(tool, exc)}",
+                    status_code=400,
+                ) from exc
+        if earlier is not None:
+            # Outside the handler: the text of a validation error holds every
+            # argument, and would be logged with any failure of the view.
+            return with_notice(
+                self.execute_sync(earlier, arguments, context),
+                earlier_inputs_notice(tool, arguments),
+            )
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
         if annotation_detail and (
@@ -293,6 +631,7 @@ class DjangoAPIExecutor:
             request_path = f"{path}?{urlencode(query, doseq=True)}"
 
         request_kwargs: dict[str, Any] = {
+            "SERVER_NAME": _internal_host(),
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
         }
         if context.workspace is not None:
@@ -353,8 +692,8 @@ class DjangoAPIExecutor:
         try:
             match = resolve(resolved_path)
         except Resolver404 as exc:
-            raise APIExecutionError(
-                f"Generated API route no longer resolves: {method} {resolved_path}"
+            raise _unresolved_path_error(
+                tool, parameter_map.get("path", []), arguments, method, resolved_path
             ) from exc
         request.resolver_match = match
         request.mcp_response = True
@@ -398,7 +737,9 @@ class DjangoAPIExecutor:
                         and self._is_queue_member_for_item(context, arguments)
                     )
                 ):
-                    raise workspace_write_denied(request)
+                    raise workspace_write_denied(
+                        request, context.user, request.workspace
+                    )
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
@@ -419,22 +760,47 @@ class DjangoAPIExecutor:
             ) from exc
         force_authenticate(request, user=context.user)
 
-        with workspace_context(
-            workspace=request.workspace,
-            organization=request.organization,
-            user=context.user,
+        mark = None
+        if (
+            context.oauth_scopes is not None
+            or getattr(context.api_key, "type", None) == "mcp"
         ):
-            response = match.func(request, *match.args, **match.kwargs)
-            if inspect.isawaitable(response):
+            from mcp_server.held_back import agent_read_marker
 
-                async def await_response():
-                    return await response
+            try:
+                mark = agent_read_marker(context, tool.name, arguments)
+            except APIException as exc:
+                raise APIExecutionError(
+                    str(exc.detail), status_code=exc.status_code, data=exc.detail
+                ) from exc
+            if mark is not None:
+                mark()
 
-                response = async_to_sync(await_response)()
-
-        result = self._normalize_response(tool, response)
         try:
-            return bounded_response(result)
+            with workspace_context(
+                workspace=request.workspace,
+                organization=request.organization,
+                user=context.user,
+            ):
+                response = match.func(request, *match.args, **match.kwargs)
+                if inspect.isawaitable(response):
+
+                    async def await_response():
+                        return await response
+
+                    response = async_to_sync(await_response)()
+                _refuse_streaming_response(response)
+
+            result = self._normalize_response(tool, response, arguments)
+        finally:
+            # Include scenarios created while the handler could read. If this
+            # commit fails, propagate the error rather than return the result.
+            if mark is not None:
+                mark()
+        try:
+            return bounded_response(
+                result, whole_text=tool.response.get("whole_text") is True
+            )
         except ResponseTooLargeError as exc:
             # Opening a prompt template writes only when this call created its
             # first draft; opening any existing version is a read.
@@ -448,27 +814,46 @@ class DjangoAPIExecutor:
                 and not opened_without_insert
             ):
                 return _oversized_write_receipt(tool, result, response.status_code)
-            raise APIExecutionError(str(exc), status_code=413) from exc
+            try:
+                return shortened_response(
+                    result,
+                    arguments=arguments,
+                    parameters=tool.input_schema.get("properties", {}),
+                )
+            except ResponseTooLargeError:
+                raise APIExecutionError(str(exc), status_code=413) from exc
 
     @staticmethod
     def _is_queue_member_for_item(context, arguments) -> bool:
         """Allow a queue member's read to proceed to the view's item checks."""
-        from model_hub.models.annotation_queues import QueueItem
+        from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+        from tfc.utils.base_model import workspace_scope_q
 
-        try:
-            item_id = UUID(arguments["id"])
-        except ValueError:
+        if (
+            context.organization is None
+            or context.workspace is None
+            or context.workspace.organization_id != context.organization.id
+        ):
             return False
-        return QueueItem.objects.filter(
+        try:
+            item_id = UUID(str(arguments["id"]))
+            queue_id = UUID(str(arguments["queue_id"]))
+        except (KeyError, TypeError, ValueError):
+            return False
+        visible_queues = AnnotationQueue.no_workspace_objects.filter(
+            workspace_scope_q(AnnotationQueue, context.workspace),
+            pk=queue_id,
+            organization=context.organization,
+            deleted=False,
+            queue_annotators__user=context.user,
+            queue_annotators__deleted=False,
+        )
+        return QueueItem.no_workspace_objects.filter(
+            workspace_scope_q(QueueItem, context.workspace),
             pk=item_id,
             organization=context.organization,
-            workspace=context.workspace,
-            queue_id=arguments["queue_id"],
-            queue__organization=context.organization,
-            queue__workspace=context.workspace,
-            queue__deleted=False,
-            queue__queue_annotators__user=context.user,
-            queue__queue_annotators__deleted=False,
+            queue_id__in=visible_queues.values("id"),
+            deleted=False,
         ).exists()
 
     @staticmethod
@@ -524,7 +909,10 @@ class DjangoAPIExecutor:
         return path
 
     @staticmethod
-    def _normalize_response(tool: GeneratedTool, response: Any) -> Any:
+    def _normalize_response(
+        tool: GeneratedTool, response: Any, arguments: dict[str, Any] | None = None
+    ) -> Any:
+        _refuse_streaming_response(response)
         if isinstance(response, Response):
             data = response.data
             status_code = response.status_code
@@ -557,7 +945,21 @@ class DjangoAPIExecutor:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
             _omit_path(data, dotted.split("."))
-        return data
+        return _mcp_pagination(tool, data, arguments)
+
+
+def _refuse_streaming_response(response: Any) -> None:
+    """Refuse streaming HTTP responses at runtime inside MCP tool execution."""
+    if isinstance(response, StreamingHttpResponse) or (
+        getattr(response, "streaming", False) is True
+    ):
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        raise APIExecutionError(
+            "Streaming responses are not supported through MCP tool execution.",
+            status_code=406,
+        )
 
 
 def _omit_path(target: Any, parts: list[str]) -> None:

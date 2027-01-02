@@ -106,6 +106,10 @@ type CallContext struct {
 	parked     *Parked
 }
 
+// reachedTool reports whether the call was sent to a tool server, so that it may
+// have run there.
+func (cc *CallContext) reachedTool() bool { return cc.Dispatched || cc.Executed }
+
 // Principal is who is calling, resolved by hook 1.
 type Principal struct {
 	Kind  PrincipalKind
@@ -114,7 +118,9 @@ type Principal struct {
 	// UserID on a key principal is the canonical reserved user_id from
 	// trusted person-key issuance, never an owner label, caller
 	// metadata or a config seed. Identity alone grants no upstream credential.
-	UserID   string
+	UserID string
+	// Groups are trusted workspace group IDs the authenticated caller belongs to.
+	Groups   []string
 	ClientID string
 	Scopes   []string
 	Depth    int
@@ -211,7 +217,9 @@ type CallBudget struct {
 	USDRemaining   *float64
 }
 
-// GuardrailState lists the checks that ran on the call.
+// GuardrailState lists the checks that ran on the call, by name
+// (guard_verdict.go). No check masks or runs in shadow yet, so Masked and
+// Shadow stay empty.
 type GuardrailState struct {
 	Checked []string
 	Blocked []string
@@ -276,6 +284,9 @@ type legacyState struct {
 	promptArgs   map[string]string
 	prompt       *RegisteredPrompt
 	promptResult *GetPromptResult
+	// listed is the item that an admin opens from the org's lists
+	// (admin_items.go); nil for every other caller.
+	listed *listedItem
 }
 
 // Context is the request's context, cancelled when the client goes away.

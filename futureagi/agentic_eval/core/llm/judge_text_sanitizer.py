@@ -38,7 +38,83 @@ _DATA_URI_RE = re.compile(
     r"""(?i)\bdata:[a-z0-9.+-]+/[a-z0-9.+-]+(?:;[^,\s<>"'`)\]}]+)*,[^\s<>"'`)\]}]+"""
 )
 
+# The content of a file, encoded from its first to its last character. No address can
+# be read in it: base64 has no dot and no colon.
+_ENCODED_FILE_RE = re.compile(
+    r"\s*data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,[A-Za-z0-9+/=_\s-]+",
+    re.IGNORECASE,
+)
+
 _TRAILING_PUNCTUATION = ".,;:!?"
+
+
+def _configured_own_buckets() -> tuple[str, ...]:
+    """Return deduplicated configured own-storage bucket names."""
+    candidates: list[str] = []
+    with contextlib.suppress(Exception):
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
+        if UPLOAD_BUCKET_NAME:
+            candidates.append(str(UPLOAD_BUCKET_NAME).strip())
+    for env_name in ("UPLOAD_BUCKET_NAME", "S3_BUCKET_NAME"):
+        val = os.getenv(env_name, "").strip()
+        if val:
+            candidates.append(val)
+    return tuple(dict.fromkeys(b for b in candidates if b))
+
+
+def _strip_glued_own_bucket_hosts(text: str, buckets: tuple[str, ...]) -> str:
+    r"""Withhold bare or dot/escape-glued own-bucket S3/GCS host spellings.
+
+    Passes over only a hyphen or alphanumeric character immediately preceding
+    the bucket name when not preceded by a backslash (so distinct bucket names
+    like ``other-bucket.s3...`` are left untouched, while ``Listen.<bucket>.s3...``
+    and ``\x<bucket>.s3...`` are withheld).
+    """
+    if not buckets:
+        return text
+    escaped_buckets = "|".join(re.escape(b) for b in buckets)
+    s3_re = re.compile(
+        rf"""(?i)(?:(?<![A-Za-z0-9-])|(?<=\\[A-Za-z0-9]))(?:{escaped_buckets})\.s3(?:\.[a-z0-9-]+)?\.amazonaws\.com(?:/[^\s<>"'`)\]}}]*)?"""
+    )
+    gcs_re = re.compile(
+        rf"""(?i)(?:(?<![A-Za-z0-9-])|(?<=\\[A-Za-z0-9]))storage\.googleapis\.com/(?:{escaped_buckets})(?:/[^\s<>"'`)\]}}]*)?"""
+    )
+
+    def _replace_bare(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        core, suffix = _split_trailing_punctuation(raw)
+        if not core:
+            return raw
+        return f"{WITHHELD_REFERENCE_PLACEHOLDER}{suffix}"
+
+    result = s3_re.sub(_replace_bare, text)
+    result = gcs_re.sub(_replace_bare, result)
+    return result
+
+
+def is_withheld_judge_media_reference(
+    url: Any,
+    *,
+    own_storage_predicate: Callable[[str], bool] | None = None,
+) -> bool:
+    """Return True if *url* is own-storage or non-HTTP(S) and must be withheld."""
+    if not isinstance(url, str):
+        return False
+    trimmed = url.strip()
+    if not trimmed:
+        return False
+    parsed = urlparse(trimmed)
+    scheme = (parsed.scheme or "").lower()
+    if scheme and scheme not in ("http", "https"):
+        return True
+    predicate = own_storage_predicate or _default_own_storage_predicate()
+    if scheme in ("http", "https"):
+        return bool(predicate(trimmed))
+    buckets = _configured_own_buckets()
+    if buckets and _strip_glued_own_bucket_hosts(trimmed, buckets) != trimmed:
+        return True
+    return False
 
 
 def _default_own_storage_predicate() -> Callable[[str], bool]:
@@ -149,7 +225,25 @@ def withhold_judge_text_references(
     result = _SCHEME_URI_RE.sub(_replace_scheme_uri, text)
     result = _FILE_SINGLE_SLASH_RE.sub(_replace_non_http_token, result)
     result = _DATA_URI_RE.sub(_replace_non_http_token, result)
+    if own_storage_predicate is None:
+        result = _strip_glued_own_bucket_hosts(result, _configured_own_buckets())
     return result
+
+
+def _sanitize_file(
+    file: dict[str, Any], predicate: Callable[[str], bool]
+) -> dict[str, Any]:
+    """A PDF reaches the judge as an encoded data URI in ``file_data``. That is the
+    document itself, not a reference, so it stays. A ``file_id``, a name or a data URI
+    in plain text can point into our own storage and is treated like any other text."""
+    return {
+        key: val
+        if key == "file_data"
+        and isinstance(val, str)
+        and _ENCODED_FILE_RE.fullmatch(val)
+        else _sanitize_content_value(val, predicate)
+        for key, val in file.items()
+    }
 
 
 def _sanitize_content_value(
@@ -175,6 +269,8 @@ def _sanitize_content_value(
             }
         if block_type in ("image_url", "image", "input_audio", "video_url"):
             return dict(value)
+        if block_type == "file" and isinstance(value.get("file"), dict):
+            return {**value, "file": _sanitize_file(value["file"], predicate)}
         return {
             key: _sanitize_content_value(val, predicate) for key, val in value.items()
         }

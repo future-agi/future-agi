@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -7,47 +7,53 @@ import Chip from "@mui/material/Chip";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { ConfirmDialog } from "src/components/custom-dialog";
-import { statusColors } from "src/utils/runStatus";
-import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import {
-  deploymentKeys,
-  useDeployment,
-  useDeploymentHealth,
-  useScope,
-} from "./api/queries";
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
+import { statusColors } from "src/utils/runStatus";
+import { copyText } from "../code/clipboard";
+import { useCanManageDeployments } from "../code/manageRole";
+import { useDeploymentsApi } from "./api/DeploymentsApiContext";
+import { useDeployment, useDeploymentHealth } from "./api/queries";
+import AccessTokenNotice from "./components/AccessTokenNotice";
 import DeployIcon from "./components/DeployIcon";
 import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
 import { QuietTag } from "./components/StatusChip";
-import { canRollBackTo } from "./detail/RevisionsTab";
+import { RedeployDialog, RollbackDialog } from "./detail/actions";
+import DeploymentOverview from "./detail/DeploymentOverview";
+import LogsTab from "./detail/LogsTab";
+import HoldNotice from "./detail/manage/HoldNotice";
+import ManageMenu from "./detail/manage/ManageMenu";
+import RevisionsTab, { canRollBackTo } from "./detail/RevisionsTab";
+import { TestAgentDialog, TestAgentPanel } from "./detail/TestAgent";
+import { useTestRun } from "./detail/useTestRun";
 import {
   DeploymentEnvSecretsPane,
-  DeploymentLiveLogs,
-  DeploymentOverviewMetrics,
-  DeploymentRevisionsPane,
   DeploymentTracesPane,
-  TestEndpointDialog,
 } from "./detail/DeploymentLiveWorkspace";
+import SettingsTab from "./detail/SettingsTab";
+import { forgetAccessToken } from "./lib/accessTokens";
 import {
   MISSING_ENDPOINT_URL_COPY,
+  NO_ENDPOINT_URL_NOW_COPY,
   deriveDeploymentStatus,
   formatReplicaSummary,
 } from "./lib/deploymentStatus";
-import {
-  DEPLOYMENT_TABS,
-  deploymentPath,
-  deploymentsPath,
-} from "./lib/links";
+import { UNDELETED, isBusy } from "./lib/format";
+import { holdOf, mayBeGone } from "./lib/holdState";
+import { DEPLOYMENT_TABS, deploymentPath, deploymentsPath } from "./lib/links";
+import { isDeploymentGone } from "./lib/queryState";
 
 const TAB_LABELS = {
   overview: "Overview & Metrics",
-  logs: "Live Logs",
+  logs: "Logs",
   revisions: "Revisions",
   runs: "Traces & Runs",
   settings: "Settings & Scaling",
@@ -56,15 +62,21 @@ const TAB_LABELS = {
 const TAB_ORDER = ["overview", "logs", "revisions", "runs", "settings"];
 
 const BACK = { href: deploymentsPath(), label: "Deployments" };
+const COPY_URL_FAILED = "Couldn't copy. Select the address and copy it.";
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
 const pendingTitle = (id) => `Deployment · ${id}`;
 
+/** What a health answer is for: after another change, or once a replica woke, the page asks again. */
+function healthPhaseOf(deployment) {
+  const { liveRevision, operation, status, replicas } = deployment ?? {};
+  const states = Array.isArray(replicas) ? replicas.map((r) => r?.state) : [];
+  return [liveRevision, operation?.seq, status, ...states].join(":");
+}
+
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
   const api = useDeploymentsApi();
-  const queryClient = useQueryClient();
-  const scope = useScope();
   const query = useDeployment(id);
   const deployment = query.data;
   const healthQuery = useDeploymentHealth(
@@ -72,18 +84,69 @@ function DetailBody({ id, tab }) {
     Boolean(
       deployment?.id &&
         deployment?.liveRevision &&
-        !deployment?.stopped &&
+        !holdOf(deployment) &&
         typeof api?.health === "function",
     ),
+    healthPhaseOf(deployment),
   );
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
+  // One for the window and the panel: closing either forgets nothing.
+  const testRun = useTestRun(id, deployment?.test);
+  const canManage = useCanManageDeployments();
 
   const [testOpen, setTestOpen] = useState(false);
-  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [actionBusy, setActionBusy] = useState("");
-  const [actionNotice, setActionNotice] = useState("");
-  const [actionError, setActionError] = useState("");
+  const [redeployOpen, setRedeployOpen] = useState(false);
+  // The revision that was offered when the question was opened: a switch
+  // under way must not turn it into a question about the one before.
+  const [rollbackTarget, setRollbackTarget] = useState(null);
+  // null, "copied" or "failed": what really happened to the last copy.
+  const [urlCopy, setUrlCopy] = useState(null);
+
+  const leave = () => navigate(deploymentsPath());
+
+  // Somebody else deleted it while this page was open, or this person may no
+  // longer see it: the server answers both the same.
+  const gone = Boolean(deployment) && isDeploymentGone(query.error);
+  useEffect(() => {
+    if (gone) forgetAccessToken(id);
+  }, [gone, id]);
+
+  if (gone) {
+    const wasDeleted = holdOf(deployment)?.kind === "deleting";
+    return (
+      <DeploymentsFrame
+        title={deployment.name}
+        documentTitle={`${deployment.name} · Deployments`}
+        back={BACK}
+        testId="omega-tab-deployment-detail"
+      >
+        <StatePanel
+          testId="deployment-gone"
+          icon="trash"
+          title={
+            wasDeleted
+              ? `${deployment.name} is deleted`
+              : `${deployment.name} is no longer available`
+          }
+          description={
+            wasDeleted
+              ? "It is gone with its revisions, settings and stored runs. Programs that call it get an error."
+              : "It was deleted, or your access to it changed. Ask an owner or admin of the organization."
+          }
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={leave}
+            >
+              All deployments
+            </Button>
+          }
+        />
+      </DeploymentsFrame>
+    );
+  }
 
   if (query.isLoading || !deployment) {
     return (
@@ -107,80 +170,59 @@ function DetailBody({ id, tab }) {
 
   const healthProbe = healthQuery.data ?? null;
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
-  const { endpointUrl, canTest } = statusInfo;
+  const { endpointUrl, canTest, servingRevision } = statusInfo;
+  // Only a server that can pass a test call on says so (`test.available`).
+  // One that may still be running stays in sight, also when no other can start.
+  const offersTest = deployment.test?.available === true || testRun.isOpen;
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
+  const servedBefore =
+    statusInfo.isWaiting ||
+    (deployment.revisions || []).some(({ liveAt }) => Boolean(liveAt));
 
-  const copyUrl = () => {
-    if (!endpointUrl) return;
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(endpointUrl).catch(() => {});
-    }
-    setCopiedUrl(true);
-    setTimeout(() => setCopiedUrl(false), 1600);
+  const copyUrl = async () => {
+    const copied = await copyText(endpointUrl);
+    setUrlCopy(copied ? "copied" : "failed");
+    if (copied) setTimeout(() => setUrlCopy(null), 1600);
   };
+
+  const canRedeploy =
+    Number.isSafeInteger(deployment.liveRevision) &&
+    deployment.liveRevision >= 1 &&
+    // For the server that is a restart, which one that is down after a failed
+    // delete can still try.
+    [undefined, UNDELETED].includes(holdOf(deployment)?.kind) &&
+    !isBusy(deployment.status);
 
   const previousRevision =
     (deployment.revisions || []).find(
-      (r) => canRollBackTo(deployment, r) && r.revision < deployment.liveRevision,
-    )?.revision ?? null;
+      (r) =>
+        canRollBackTo(deployment, r) && r.revision < deployment.liveRevision,
+    ) ?? null;
 
-  const handleRedeploy = async () => {
-    setActionBusy("redeploy");
-    setActionNotice("");
-    setActionError("");
-    try {
-      await api.redeployLive(deployment.id, {
-        summary: "Manual redeploy triggered from Operations Workspace",
-      });
-      setActionNotice("Zero-downtime redeploy started.");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
-        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
-      ]);
-    } catch (err) {
-      setActionError(err?.message || "Failed to trigger redeploy.");
-    } finally {
-      setActionBusy("");
-    }
-  };
-
-  const handleRollback = async () => {
-    if (!previousRevision) return;
-    setRollbackConfirmOpen(false);
-    setActionBusy("rollback");
-    setActionNotice("");
-    setActionError("");
-    try {
-      await api.rollbackLive(
-        deployment.id,
-        previousRevision,
-        "Quick rollback from top bar",
-      );
-      setActionNotice(`Rolled back live traffic to ${previousRevision}.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
-        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
-      ]);
-    } catch (err) {
-      setActionError(err?.message || "Failed to roll back deployment.");
-    } finally {
-      setActionBusy("");
-    }
-  };
+  const liveRevisionRecord =
+    (deployment.revisions || []).find(
+      (r) => r.revision === deployment.liveRevision,
+    ) ?? null;
 
   const panels = {
     overview: (
-      <DeploymentOverviewMetrics
-        deployment={deployment}
-        healthProbe={healthProbe}
-      />
+      <DeploymentOverview deployment={deployment} healthProbe={healthProbe}>
+        <TestAgentPanel
+          deployment={deployment}
+          run={testRun}
+          healthProbe={healthProbe}
+        />
+      </DeploymentOverview>
     ),
-    logs: <DeploymentLiveLogs deployment={deployment} />,
-    revisions: <DeploymentRevisionsPane deployment={deployment} />,
+    logs: <LogsTab deployment={deployment} />,
+    revisions: <RevisionsTab deployment={deployment} />,
     runs: <DeploymentTracesPane deployment={deployment} />,
-    settings: <DeploymentEnvSecretsPane deployment={deployment} />,
+    settings: (
+      <>
+        <DeploymentEnvSecretsPane deployment={deployment} />
+        <SettingsTab deployment={deployment} onDeleted={leave} />
+      </>
+    ),
   };
 
   return (
@@ -219,10 +261,16 @@ function DetailBody({ id, tab }) {
               };
             }}
           />
-          <QuietTag>{deployment.region || "us-central1"}</QuietTag>
-          <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
+          {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
+          {!statusInfo.hold &&
+            !statusInfo.isWaiting &&
+            !mayBeGone(deployment) && (
+              <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
+            )}
           <QuietTag testId="live-revision">
-            {deployment.liveRevision || deployment.revision || "—"}
+            {servingRevision === null
+              ? "No live revision"
+              : `Revision ${servingRevision}`}
           </QuietTag>
           <Box
             sx={{
@@ -245,7 +293,10 @@ function DetailBody({ id, tab }) {
               }}
               data-testid="deployment-endpoint-url"
             >
-              {endpointUrl || MISSING_ENDPOINT_URL_COPY}
+              {endpointUrl ||
+                (servedBefore
+                  ? NO_ENDPOINT_URL_NOW_COPY
+                  : MISSING_ENDPOINT_URL_COPY)}
             </Typography>
             <Button
               size="small"
@@ -255,71 +306,93 @@ function DetailBody({ id, tab }) {
               sx={{ minWidth: 0, py: 0, px: 0.5 }}
               data-testid="deployment-copy-url"
             >
-              {copiedUrl ? "Copied" : "Copy"}
+              {urlCopy === "copied" ? "Copied" : "Copy"}
             </Button>
+            <Typography
+              typography="s3"
+              color="status.danger.fg"
+              role="status"
+              data-testid="deployment-copy-error"
+            >
+              {urlCopy === "failed" ? COPY_URL_FAILED : ""}
+            </Typography>
           </Box>
         </>
       }
       action={
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!canTest}
-            onClick={() => setTestOpen(true)}
-            startIcon={<DeployIcon name="rocket" size={15} />}
-            data-testid="deployment-test-endpoint-btn"
-          >
-            Test Endpoint
-          </Button>
-          <LoadingButton
-            size="small"
-            variant="outlined"
-            color="inherit"
-            loading={actionBusy === "redeploy"}
-            disabled={Boolean(actionBusy)}
-            onClick={handleRedeploy}
-            data-testid="deployment-redeploy-btn"
-          >
-            Redeploy
-          </LoadingButton>
-          {previousRevision && (
-            <LoadingButton
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
+        >
+          {offersTest && canManage && (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={!canTest && !testRun.isOpen}
+              onClick={() => setTestOpen(true)}
+              startIcon={<DeployIcon name="rocket" size={15} />}
+              data-testid="deployment-test-endpoint-btn"
+            >
+              {testRun.isGoing ? "Test running" : "Test"}
+            </Button>
+          )}
+          {canManage && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              disabled={!canRedeploy}
+              onClick={() => setRedeployOpen(true)}
+              data-testid="deployment-redeploy-btn"
+            >
+              Redeploy
+            </Button>
+          )}
+          {canManage && previousRevision && (
+            <Button
               size="small"
               variant="outlined"
               color="warning"
-              loading={actionBusy === "rollback"}
-              disabled={Boolean(actionBusy)}
-              onClick={() => setRollbackConfirmOpen(true)}
+              onClick={() => setRollbackTarget(previousRevision)}
               data-testid="deployment-rollback-btn"
             >
               Rollback
-            </LoadingButton>
+            </Button>
           )}
+          <ManageMenu deployment={deployment} onDeleted={leave} />
         </Box>
       }
     >
-      {actionError && (
+      <HoldNotice deployment={deployment} onDeleted={leave} />
+      {(query.error?.signInExpired || healthQuery.error?.signInExpired) && (
         <Alert
-          severity="error"
-          onClose={() => setActionError("")}
+          severity="warning"
           sx={{ mb: 2 }}
+          data-testid="deployment-detail-sign-in-expired"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => window.location.reload()}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
         >
-          {actionError}
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
         </Alert>
       )}
-      {actionNotice && (
-        <Alert
-          severity="success"
-          onClose={() => setActionNotice("")}
-          sx={{ mb: 2 }}
-        >
-          {actionNotice}
-        </Alert>
-      )}
+      <Box sx={{ mb: 2, "&:empty": { display: "none" } }}>
+        <AccessTokenNotice id={deployment.id} />
+      </Box>
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
+          sx={{ boxShadow: "none" }}
           value={current}
           onChange={(_, value) =>
             navigate(deploymentPath(deployment.id, value))
@@ -347,33 +420,30 @@ function DetailBody({ id, tab }) {
         {panels[current]}
       </Box>
 
-      <TestEndpointDialog
-        open={testOpen}
-        onClose={() => setTestOpen(false)}
-        deployment={deployment}
-        healthProbe={healthProbe}
-      />
+      {offersTest && testOpen && (
+        <TestAgentDialog
+          deployment={deployment}
+          run={testRun}
+          healthProbe={healthProbe}
+          onClose={() => setTestOpen(false)}
+        />
+      )}
 
-      <ConfirmDialog
-        open={rollbackConfirmOpen}
-        onClose={() => setRollbackConfirmOpen(false)}
-        title="Roll back deployment"
-        content={
-          previousRevision
-            ? `Roll back live traffic for "${deployment.name}" to revision ${previousRevision}?`
-            : ""
-        }
-        action={
-          <Button
-            variant="contained"
-            color="error"
-            onClick={handleRollback}
-            data-testid="confirm-rollback-btn"
-          >
-            Roll back
-          </Button>
-        }
-      />
+      {redeployOpen && (
+        <RedeployDialog
+          deployment={deployment}
+          onClose={() => setRedeployOpen(false)}
+        />
+      )}
+
+      {rollbackTarget && (
+        <RollbackDialog
+          deployment={deployment}
+          target={rollbackTarget}
+          liveRevisionRecord={liveRevisionRecord}
+          onClose={() => setRollbackTarget(null)}
+        />
+      )}
     </DeploymentsFrame>
   );
 }

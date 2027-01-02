@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/catalog/pricecards"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 const (
@@ -60,13 +61,14 @@ type PriceCardItem struct {
 	ID string `json:"id"`
 	// Canonical is the model's canonical id; empty is derived
 	// (catalog.Canonical).
-	Canonical           string      `json:"canonical,omitempty"`
-	Name                string      `json:"name,omitempty"`
-	ContextLength       int         `json:"context_length,omitempty"`
-	MaxOutput           int         `json:"max_output,omitempty"`
-	Prices              *CardPrices `json:"prices,omitempty"`
-	SupportedParameters []string    `json:"supported_parameters,omitempty"`
-	Modalities          *Modalities `json:"modalities,omitempty"`
+	Canonical           string            `json:"canonical,omitempty"`
+	Name                string            `json:"name,omitempty"`
+	Mode                modeldb.ModelMode `json:"mode,omitempty"`
+	ContextLength       int               `json:"context_length,omitempty"`
+	MaxOutput           int               `json:"max_output,omitempty"`
+	Prices              *CardPrices       `json:"prices,omitempty"`
+	SupportedParameters []string          `json:"supported_parameters,omitempty"`
+	Modalities          *Modalities       `json:"modalities,omitempty"`
 	// PriceCertified, when explicitly false, marks a row whose native ID or
 	// rates have not been certified yet so it stays excluded from managed
 	// endpoints even when the card itself is fresh.
@@ -79,13 +81,15 @@ type PriceCardItem struct {
 // a call by themselves (no prompt, completion or request price above zero),
 // is listed unpriced: a direct upstream reports no cost to bill it by.
 type CardPrices struct {
-	incomplete bool  // omitted token dimensions are not explicit zero prices
-	Prompt     price `json:"prompt"`
-	Completion price `json:"completion"`
-	CacheRead  price `json:"cache_read"`
-	CacheWrite price `json:"cache_write"`
-	Request    price `json:"request"`
-	Image      price `json:"image"`
+	hasPrompt     bool  // prompt key present in JSON
+	hasCompletion bool  // completion key present in JSON
+	Prompt        price `json:"prompt"`
+	Completion    price `json:"completion"`
+	CacheRead     price `json:"cache_read"`
+	CacheWrite    price `json:"cache_write"`
+	Request       price `json:"request"`
+	Image         price `json:"image"`
+	Audio         price `json:"audio"`
 }
 
 // UnmarshalJSON refuses charging dimensions this price representation cannot
@@ -103,10 +107,23 @@ func (p *CardPrices) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &fields); err != nil {
 		return err
 	}
-	_, prompt := fields["prompt"]
-	_, completion := fields["completion"]
-	p.incomplete = prompt != completion
+	_, p.hasPrompt = fields["prompt"]
+	_, p.hasCompletion = fields["completion"]
 	return nil
+}
+
+func (p *CardPrices) completeForMode(mode modeldb.ModelMode) bool {
+	if p == nil {
+		return false
+	}
+	if p.hasPrompt == p.hasCompletion {
+		return true
+	}
+	switch mode {
+	case modeldb.ModeEmbedding, modeldb.ModeAudioSpeech, modeldb.ModeRerank:
+		return p.hasPrompt && !p.hasCompletion && p.Prompt > 0
+	}
+	return false
 }
 
 // Modalities are what a card model takes in and puts out.
@@ -239,12 +256,14 @@ func (c *PriceCard) CheckCIFreshness(now time.Time, minRemainingDays int) error 
 // PriceCardExpiryStatus summarizes a price card's freshness and pre-expiry
 // warning banner/metric state for monitoring and admin inspection.
 type PriceCardExpiryStatus struct {
-	Provider          string `json:"provider"`
-	AsOf              string `json:"as_of"`
-	DaysUntilStale    int    `json:"days_until_stale"`
-	Stale             bool   `json:"stale"`
-	NearExpiryWarning bool   `json:"near_expiry_warning"`
-	WarningBanner     string `json:"warning_banner,omitempty"`
+	Provider       string `json:"provider"`
+	AsOf           string `json:"as_of"`
+	DaysUntilStale int    `json:"days_until_stale"`
+	// NearStale is true within PreExpiryWarningLead of the stale cutoff and
+	// stays true once the card is stale.
+	NearStale     bool   `json:"near_stale"`
+	Stale         bool   `json:"stale"`
+	WarningBanner string `json:"warning_banner,omitempty"`
 }
 
 // ExpiryStatus evaluates the card at now using PreExpiryWarningLead (14 days)
@@ -254,11 +273,11 @@ func (c *PriceCard) ExpiryStatus(now time.Time) PriceCardExpiryStatus {
 	stale := c.Stale(now)
 	near := c.NearStale(now, PreExpiryWarningLead)
 	status := PriceCardExpiryStatus{
-		Provider:          c.Provider,
-		AsOf:              c.AsOf,
-		DaysUntilStale:    rem,
-		Stale:             stale,
-		NearExpiryWarning: near,
+		Provider:       c.Provider,
+		AsOf:           c.AsOf,
+		DaysUntilStale: rem,
+		NearStale:      near,
+		Stale:          stale,
 	}
 	switch {
 	case stale:
@@ -286,13 +305,14 @@ func (c *PriceCard) Snapshot(providerID string, now time.Time) *catalog.Snapshot
 	snap := &catalog.Snapshot{ProviderID: providerID, Source: catalog.OriginPriceCard,
 		CatalogSource: catalog.SourcePriceCard, FetchedAt: now, Models: make(map[string]*catalog.Model, len(c.Models))}
 	for _, item := range c.Models {
-		m := &catalog.Model{ID: item.ID, Name: item.Name, Canonical: strings.ToLower(item.Canonical),
+		m := &catalog.Model{ID: item.ID, Name: item.Name, Mode: item.Mode, Canonical: strings.ToLower(item.Canonical),
 			ContextLength: item.ContextLength, MaxOutputTokens: item.MaxOutput, SupportedParameters: item.SupportedParameters}
 		if item.Modalities != nil {
 			m.InputModalities, m.OutputModalities = item.Modalities.Input, item.Modalities.Output
 		}
 		snap.Models[item.ID] = m
-		if item.Prices == nil || item.Prices.incomplete || !item.Prices.catalogPrices().BillsCall() {
+		mode := m.EffectiveMode()
+		if item.Prices == nil || !item.Prices.completeForMode(mode) || !item.Prices.catalogPrices().BillsMode(mode, catalog.SourcePriceCard) {
 			m.Unpriced = true
 			continue
 		}
@@ -327,6 +347,6 @@ func (c *PriceCard) Snapshot(providerID string, now time.Time) *catalog.Snapshot
 func (p *CardPrices) catalogPrices() catalog.Prices {
 	return catalog.Prices{
 		Prompt: float64(p.Prompt), Completion: float64(p.Completion), CacheRead: float64(p.CacheRead),
-		CacheWrite: float64(p.CacheWrite), Request: float64(p.Request), Image: float64(p.Image),
+		CacheWrite: float64(p.CacheWrite), Request: float64(p.Request), Image: float64(p.Image), Audio: float64(p.Audio),
 	}
 }

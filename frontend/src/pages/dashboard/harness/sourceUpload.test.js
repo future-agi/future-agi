@@ -68,6 +68,39 @@ describe("prepareSourceFolder", () => {
     );
     expect(() => prepareSourceFolder(exact)).not.toThrow();
   });
+
+  it("excludes build and dist only at the root level and preserves nested packages", () => {
+    const result = prepareSourceFolder([
+      file("agent/main.py", 10),
+      file("agent/build/output.js", 20),
+      file("agent/dist/bundle.js", 30),
+      file("agent/pkg/build/helper.py", 40),
+      file("agent/pkg/dist/data.py", 50),
+    ]);
+
+    expect(result.paths).toEqual([
+      "main.py",
+      "pkg/build/helper.py",
+      "pkg/dist/data.py",
+    ]);
+    expect(result.excludedCount).toBe(2);
+    expect(result.totalBytes).toBe(100);
+  });
+
+  it("computes root after filtering excluded files and drops root files named build or dist", () => {
+    const result = prepareSourceFolder([
+      file(".env", 10),
+      file("agent/main.py", 20),
+      file("agent/build", 30),
+      file("agent/dist", 40),
+      file("agent/pkg/build/helper.py", 50),
+    ]);
+
+    expect(result.name).toBe("agent");
+    expect(result.paths).toEqual(["main.py", "pkg/build/helper.py"]);
+    expect(result.excludedCount).toBe(3);
+    expect(result.totalBytes).toBe(70);
+  });
 });
 
 describe("uploadErrorText", () => {

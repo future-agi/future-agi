@@ -52,7 +52,7 @@ const CallDetailLogs = ({ callLogId, vapiId, module, callLogs }) => {
             <InputAdornment position="start">
               <SvgColor
                 src={`/assets/icons/custom/search.svg`}
-                sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                sx={{ width: "18px", height: "18px", color: "text.disabled" }}
               />
             </InputAdornment>
           ),

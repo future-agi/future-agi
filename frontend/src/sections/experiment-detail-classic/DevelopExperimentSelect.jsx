@@ -145,7 +145,7 @@ const DevelopExperimentSelect = () => {
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Iconify icon="eva:search-fill" sx={{ color: "divider" }} />
+                  <Iconify icon="solar:magnifer-linear" sx={{ color: "divider" }} />
                 </InputAdornment>
               ),
             }}
@@ -155,7 +155,7 @@ const DevelopExperimentSelect = () => {
             sx={{ paddingX: 1, paddingTop: 1 }}
             color="text.disabled"
             fontWeight={600}
-            fontSize={12}
+            fontSize={11}
           >
             All Experiments
           </Typography>

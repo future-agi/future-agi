@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, ApplicationError
 
 from tfc.temporal.imagine.types import (
     FetchTraceInput,
@@ -48,7 +49,8 @@ class ImagineAnalysisWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception:
-            # Trace missing or outside the project: record a failure, no analysis
+            # A trace that is missing or outside the project is recorded as a
+            # failure, and no analysis runs.
             await workflow.execute_activity(
                 "save_analysis_result",
                 SaveResultInput(
@@ -69,11 +71,19 @@ class ImagineAnalysisWorkflow:
                     prompt=input.prompt,
                     trace_context=trace_ctx,
                     org_id=input.org_id,
+                    analysis_id=input.analysis_id,
                 ),
                 start_to_close_timeout=timedelta(seconds=90),
                 retry_policy=LLM_RETRY_POLICY,
             )
-        except Exception:
+        except Exception as exc:
+            cause = exc.cause if isinstance(exc, ActivityError) else None
+            error_msg = "LLM analysis failed after retries"
+            if isinstance(cause, ApplicationError) and cause.type in (
+                "UsageLimitExceeded",
+                "FeatureUnavailable",
+            ):
+                error_msg = str(cause.message) or "Usage limit exceeded"
             # Save failure to DB
             await workflow.execute_activity(
                 "save_analysis_result",
@@ -81,7 +91,7 @@ class ImagineAnalysisWorkflow:
                     analysis_id=input.analysis_id,
                     content="",
                     status="failed",
-                    error="LLM analysis failed after retries",
+                    error=error_msg,
                 ),
                 start_to_close_timeout=timedelta(seconds=10),
             )

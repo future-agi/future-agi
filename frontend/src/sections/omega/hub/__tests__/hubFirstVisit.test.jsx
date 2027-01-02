@@ -157,7 +157,7 @@ describe("Hub home: a new Hub reads as new, not broken", () => {
 });
 
 describe("Hub home: the controls", () => {
-  it("the search field, trust, 'Runs without a key' and the sort share one row, with the kinds on their own line under it; a kind with nothing listed shows no count", async () => {
+  it("the search field, trust, 'Never needs a key' and the sort share one row, with the kinds on their own line under it; a kind with nothing listed shows no count", async () => {
     serveBrowse(CLI);
     openBrowse();
     await screen.findByTestId("hub-entry-card");
@@ -425,5 +425,30 @@ describe("Publishers index on a new Hub", () => {
     expect(row.textContent).not.toMatch(/likes/);
     expect(row.textContent).not.toMatch(/installs/);
     expect(row.textContent).not.toContain(DASH);
+  });
+});
+
+describe("an empty private Hub does not ask for the starter entry", () => {
+  it("opening an empty registry sends no request for future-agi/first-agent", async () => {
+    serveBrowse(CLI, [], { ...NEW_HUB_KINDS, agent: 0 });
+    openBrowse();
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.path.includes("/omega-hub/v1/entries")),
+      ).toBe(true),
+    );
+    await settle();
+    await settle();
+    const urls = calls.map((call) => call.path);
+    expect(urls.some((url) => url.includes(ENTRY))).toBe(false);
+  });
+
+  it("a registry with entries still asks for the starter entry", async () => {
+    serveBrowse(CLI);
+    openBrowse();
+    await screen.findByTestId("hub-entry-card");
+    await waitFor(() =>
+      expect(calls.some((call) => call.path.includes(ENTRY))).toBe(true),
+    );
   });
 });

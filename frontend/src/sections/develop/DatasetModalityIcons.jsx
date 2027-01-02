@@ -18,7 +18,7 @@ export const MODALITY_ICONS = [
   { kind: "audio", types: ["audio"], icon: "solar:soundwave-linear", label: "Audio" },
   {
     kind: "document",
-    types: ["document", "file"],
+    types: ["document", "file", "pdf"],
     icon: "solar:document-text-linear",
     label: "Documents",
   },
@@ -114,7 +114,7 @@ export default function DatasetModalityIcons({ datasetId, kind }) {
             aria-label={m.label}
             sx={{ display: "inline-flex" }}
           >
-            <Iconify icon={m.icon} width={15} />
+            <Iconify icon={m.icon} width={14} />
           </Box>
         </CustomTooltip>
       ))}

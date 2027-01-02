@@ -25,6 +25,9 @@ import {
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
 import VerifyChangeDrawer from "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { useAuthContext } from "src/auth/hooks";
 
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
@@ -37,6 +40,8 @@ const EPOCHS_COPY = {
   allEnvironments: "All environments",
   verifyChange: "Verify a change",
   newEpoch: "New epoch",
+  viewerVerifyChange: "You don't have permission to verify changes.",
+  viewerNewEpoch: "You don't have permission to start epochs.",
   empty: "No epochs yet. Start one with New epoch.",
   emptyFiltered: "Nothing matches.",
   failed: "We couldn't load the epochs. Try again in a moment.",
@@ -74,6 +79,10 @@ function useLastEnvironments(environments: EnvironmentRow[]) {
 // The navbar's Epochs page: every epoch of the workspace's environments, newest
 // first, grouped by environment. A row opens the epoch's page in its environment.
 export default function EpochsPage() {
+  const { role } = useAuthContext() as { role?: string };
+  const { canEdit, canRun } = useSimulationAccess();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotRun = Boolean(role) && !(canEdit && canRun);
   // The filters, the grouping and the page live in the URL, so an epoch opened
   // from here can come back to the page as it was left.
   const [params, setParams] = useSearchParams();
@@ -204,7 +213,7 @@ export default function EpochsPage() {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifer-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.subtitle" }}
                   />
                 </InputAdornment>
@@ -271,24 +280,38 @@ export default function EpochsPage() {
             ))}
           </TextField>
           <Box sx={{ flex: 1 }} />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
-            onClick={() => setVerifying(true)}
-            data-testid="epochs-page-verify-change"
-          >
-            {EPOCHS_COPY.verifyChange}
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            startIcon={<Iconify icon="solar:add-linear" width={16} />}
-            onClick={() => setCreating(true)}
-          >
-            {EPOCHS_COPY.newEpoch}
-          </Button>
+          <ViewerLock locked={cannotRun} title={EPOCHS_COPY.viewerVerifyChange}>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={cannotRun}
+              startIcon={
+                <Iconify icon="solar:check-circle-linear" width={14} />
+              }
+              onClick={() => {
+                if (cannotRun) return;
+                setVerifying(true);
+              }}
+              data-testid="epochs-page-verify-change"
+            >
+              {EPOCHS_COPY.verifyChange}
+            </Button>
+          </ViewerLock>
+          <ViewerLock locked={cannotRun} title={EPOCHS_COPY.viewerNewEpoch}>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={cannotRun}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              onClick={() => {
+                if (cannotRun) return;
+                setCreating(true);
+              }}
+            >
+              {EPOCHS_COPY.newEpoch}
+            </Button>
+          </ViewerLock>
         </ListToolbar>
         {error && !isNotFound(error) && fixes.length === 0 ? (
           <ErrorState
@@ -326,14 +349,14 @@ export default function EpochsPage() {
         )}
       </Box>
       {/* Mounted only while open: its agent list is read when someone starts one. */}
-      {creating && (
+      {creating && !cannotRun && (
         <NewEpochDrawer
           open
           onClose={() => setCreating(false)}
           backTo={backTo}
         />
       )}
-      {verifying && (
+      {verifying && !cannotRun && (
         <VerifyChangeDrawer
           open
           onClose={() => setVerifying(false)}

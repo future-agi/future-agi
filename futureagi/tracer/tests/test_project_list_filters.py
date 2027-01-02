@@ -277,6 +277,26 @@ class TestProjectListAlertCount:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestProjectListSource:
+    """Each row says where its project came from, so a project picker can
+    mark a voice (simulator) project."""
+
+    def test_rows_carry_the_project_source(self, auth_client, filter_projects):
+        checkout = filter_projects[0]
+        checkout.source = "simulator"
+        checkout.save(update_fields=["source"])
+
+        resp = auth_client.get(LIST_URL, {"project_type": "observe", "page_size": 25})
+        assert resp.status_code == status.HTTP_200_OK
+        table = (resp.json().get("result") or resp.json())["table"]
+        sources = {row["name"]: row["source"] for row in table}
+        assert sources["Checkout Service"] == "simulator"
+        assert sources["Search Service"] == "prototype"
+        assert sources["Billing API"] == "prototype"
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestProjectListFilterEndpoint:
     """The `filters` param works through the full endpoint (pagination + the
     trace_count / run_count aggregates), not just the helper in isolation —

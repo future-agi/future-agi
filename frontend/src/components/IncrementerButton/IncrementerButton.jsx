@@ -54,7 +54,7 @@ const IncrementerButton = forwardRef(
             color: "text.disabled",
           }}
           icon="solar:minus-linear"
-          width={16}
+          width={14}
         />
       </IconButton>
 
@@ -82,7 +82,7 @@ const IncrementerButton = forwardRef(
             color: "text.disabled",
           }}
           icon="solar:add-linear"
-          width={16}
+          width={14}
         />
       </IconButton>
     </Stack>

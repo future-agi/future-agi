@@ -8,10 +8,12 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/httppath"
 	"github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/ipacl"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 )
 
@@ -95,6 +97,8 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// The inspection dispatch and the pipeline check the same key again.
+			r = r.WithContext(auth.WithRequestRevocation(r.Context()))
 			// A service principal is created only by the dedicated listener gate.
 			// Keep the same global and org address checks as ordinary keys.
 			if IsInternalService(r.Context()) {
@@ -130,11 +134,14 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				return
 			}
 			apiKey := auth.DelegatedPrincipal(r.Context())
+			if apiKey == nil {
+				apiKey = auth.BundleTUIPrincipal(r.Context())
+			}
 			batchPrincipal := false
 			if apiKey == nil && keyStore != nil {
 				if bkID, bkOrg, ok := auth.BatchKeyPrincipal(r.Context()); ok {
 					batchPrincipal = true
-					if k := keyStore.Get(bkID); k != nil && k.IsActive() && keyStore.Identity(k).OrgID == bkOrg {
+					if k := keyStore.SnapshotActiveForOrg(bkID, bkOrg); k != nil {
 						apiKey = k
 					}
 				}
@@ -167,13 +174,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 					apiKey, authErr = keyStore.AuthenticateContext(r.Context(), rawKey)
 					if authErr != nil {
 						if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
-							writeGateError(w, r, &models.APIError{
-								Status:     http.StatusServiceUnavailable,
-								Type:       models.ErrTypeServer,
-								Code:       "auth_store_unavailable",
-								Message:    "Unable to verify API key state right now; please retry",
-								RetryAfter: "1",
-							})
+							writeGateError(w, r, ErrAuthStoreUnavailable())
 							return
 						}
 						writeGateError(w, r, &models.APIError{
@@ -202,7 +203,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				writeGateError(w, r, ErrUnauthorizedKeyFor(r.URL.Path, rawKey))
 				return
 			}
-			if auth.DelegatedPrincipal(r.Context()) != nil && !apiKey.IsActive() {
+			if (auth.DelegatedPrincipal(r.Context()) != nil || auth.BundleTUIPrincipal(r.Context()) != nil) && !apiKey.IsActive() {
 				writeGateError(w, r, ErrUnauthorizedKeyFor(r.URL.Path, rawKey))
 				return
 			}
@@ -210,7 +211,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 			// Then the key's org's ip_acl and the key's allowed_ips.
 			var identity auth.Identity
 			var metadata map[string]string
-			if auth.DelegatedPrincipal(r.Context()) != nil {
+			if auth.DelegatedPrincipal(r.Context()) != nil || auth.BundleTUIPrincipal(r.Context()) != nil {
 				identity = auth.Identity{KeyID: apiKey.ID, OrgID: apiKey.Metadata["org_id"]}
 				metadata = apiKey.Metadata
 			} else {
@@ -236,8 +237,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), keyIdentityContextKey{}, identity)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			next.ServeHTTP(w, r.WithContext(withKeyIdentity(r.Context(), identity)))
 		})
 	}
 }
@@ -304,10 +304,28 @@ func presentedKeys(r *http.Request) []string {
 func refuseScope(w http.ResponseWriter, r *http.Request, scopes KeyScopes, keyID string, sc keyscope.Scope) {
 	scopes.Refusals.Report(keyscope.Refusal{KeyID: keyID, Code: keyscope.CodeScopeDenied,
 		Method: r.Method, Path: httppath.Canonical(r.URL.Path)})
-	models.WriteError(w, keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path)))
+	apiErr := keyscope.ErrScopeDenied(sc, r.Method, httppath.Canonical(r.URL.Path))
+	writeKeyError(w, r, apiErr)
+	notifyGateRefusal(w, r, apiErr)
 }
 
 type keyIdentityContextKey struct{}
+
+// withKeyIdentity returns ctx for a request of the key id: its calls to a provider
+// count for the key's organization.
+func withKeyIdentity(ctx context.Context, id auth.Identity) context.Context {
+	return withProviderCaller(context.WithValue(ctx, keyIdentityContextKey{}, id))
+}
+
+// withProviderCaller names whom ctx's calls to a provider count for. The platform's own
+// keys count together, with the calls that name no one: it can have a key for each run.
+func withProviderCaller(ctx context.Context) context.Context {
+	tenant, _, _ := inFlightTenantOf(ctx)
+	if id, _ := KeyIdentity(ctx); id.Internal && id.OrgID == "" {
+		tenant = ""
+	}
+	return admission.WithCaller(ctx, tenant)
+}
 
 // KeyIdentity is the identity of the API key KeyAuth authenticated for this
 // request, as it was at that moment. ok is false when KeyAuth authenticated
@@ -325,12 +343,12 @@ func KeyIdentity(ctx context.Context) (auth.Identity, bool) {
 // request's context.
 func WithAuthorizationOf(ctx, from context.Context) context.Context {
 	if id, ok := from.Value(keyIdentityContextKey{}).(auth.Identity); ok {
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, id)
+		ctx = withKeyIdentity(ctx, id)
 	}
 	if IsLicenseAuthorized(from) {
 		ctx = context.WithValue(ctx, licenseAuthContextKey{}, true)
 		if claims, ok := from.Value(licenseClaimsContextKey{}).(*licenseClaims); ok && claims != nil {
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			ctx = withLicenseClaims(ctx, claims)
 		}
 	}
 	return ctx
@@ -349,11 +367,49 @@ func isV1Path(p string) bool {
 // pipeline's auth plugin would admit it.
 const GenAIRoot = "/v1beta"
 
+// GenAI versioned roots accepted by official Google SDKs.
+const (
+	GenAIV1Root      = "/v1"
+	GenAIV1AlphaRoot = "/v1alpha"
+)
+
 // isGenAIPath reports whether a request path is at or under GenAIRoot, judged
 // on its canonical form like isV1Path.
+func isGenAIRoot(path, root string) bool {
+	if root == GenAIRoot && path == root {
+		return true
+	}
+	if !strings.HasPrefix(path, root+"/models/") {
+		return false
+	}
+	if root == GenAIV1Root || root == GenAIV1AlphaRoot {
+		_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(path, root+"/models/"))
+		return err == nil
+	}
+	return true
+}
+
 func isGenAIPath(p string) bool {
 	c := httppath.Canonical(p)
-	return c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/")
+	return isGenAIRoot(c, GenAIRoot) || isGenAIRoot(c, GenAIV1Root) || isGenAIRoot(c, GenAIV1AlphaRoot)
+}
+
+func isGenAIRequest(r *http.Request) bool {
+	c := httppath.Canonical(r.URL.Path)
+	if c == GenAIRoot || strings.HasPrefix(c, GenAIRoot+"/") {
+		return true
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
+	for _, root := range []string{GenAIV1Root, GenAIV1AlphaRoot} {
+		prefix := root + "/models/"
+		if strings.HasPrefix(c, prefix) {
+			_, _, err := genaifmt.ExtractModelFromPath(strings.TrimPrefix(c, prefix))
+			return err == nil
+		}
+	}
+	return false
 }
 
 // GenAIRequestAPIKey is the raw API key of a native Google GenAI request, in
@@ -430,7 +486,7 @@ func SpeechRequestAPIKey(r *http.Request) string {
 // Google API and the speech relays the one their handlers read, everywhere
 // else RequestAPIKey.
 func gatedAPIKey(r *http.Request) string {
-	if isGenAIPath(r.URL.Path) {
+	if isGenAIRequest(r) {
 		return GenAIRequestAPIKey(r)
 	}
 	if isSpeechRelayPath(r.URL.Path) {
@@ -454,29 +510,56 @@ func RequestAPIKey(r *http.Request) string {
 }
 
 // AuthenticateRequestAPIKey returns the first valid candidate in KeyAuth order.
-func AuthenticateRequestAPIKey(keyStore *auth.KeyStore, r *http.Request) (*auth.APIKey, string) {
+// err wraps auth.ErrAuthStoreUnavailable when no candidate authenticated and
+// at least one could not be checked, so the caller answers 503, not 401.
+func AuthenticateRequestAPIKey(keyStore *auth.KeyStore, r *http.Request) (*auth.APIKey, string, error) {
 	if keyStore == nil || r == nil {
-		return nil, ""
+		return nil, "", nil
+	}
+	var storeErr error
+	try := func(raw string) *auth.APIKey {
+		key, err := keyStore.AuthenticateContext(r.Context(), raw)
+		if err != nil && storeErr == nil {
+			storeErr = err
+		}
+		return key
 	}
 	if raw, ok := AuthorizationAPIKey(r.Header.Get("Authorization")); ok && raw != "" {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
 	for _, raw := range presentedKeys(r) {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
 	if raw := RequestAPIKey(r); raw != "" {
-		if key := keyStore.Authenticate(raw); key != nil {
-			return key, raw
+		if key := try(raw); key != nil {
+			return key, raw, nil
 		}
 	}
-	return nil, ""
+	return nil, "", storeErr
 }
 
-// AuthorizationAPIKey parses the schemes accepted by KeyAuth.
+// CanonicalBearerScheme rewrites an Authorization header whose scheme is
+// "Bearer" in another letter case to the exact "Bearer ". Scheme names are
+// case-insensitive (RFC 7235), but the gate, the handlers, the auth plugin and
+// LicenseAuth each read a key from "Bearer " exactly. It runs once in front of
+// all of them, so they always agree on whether a request carries a key.
+func CanonicalBearerScheme(next http.Handler) http.Handler {
+	const scheme = "Bearer "
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v := r.Header.Get("Authorization"); len(v) > len(scheme) && !strings.HasPrefix(v, scheme) &&
+			strings.EqualFold(v[:len(scheme)], scheme) {
+			r.Header["Authorization"][0] = scheme + v[len(scheme):]
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// AuthorizationAPIKey parses the "Bearer" and "Token" schemes in any letter
+// case. KeyAuth itself reads the key with RequestAPIKey.
 func AuthorizationAPIKey(header string) (string, bool) {
 	for _, scheme := range []string{"Bearer ", "Token "} {
 		if len(header) >= len(scheme) && strings.EqualFold(header[:len(scheme)], scheme) {

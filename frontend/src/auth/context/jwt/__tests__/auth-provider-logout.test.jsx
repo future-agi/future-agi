@@ -110,4 +110,30 @@ describe("AuthProvider logout", () => {
     expect(getAuth().authenticated).toBe(false);
     expectPreviousUserGone(queryClient);
   });
+
+  it("forgets the stored post-login return path", async () => {
+    post.mockResolvedValue({ status: 200, data: {} });
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+
+    await act(() => getAuth().logout());
+
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
+
+  it("forgets the stored return path even when the logout request fails", async () => {
+    post.mockRejectedValue(new Error("401 Unauthorized"));
+    const { getAuth } = renderProvider();
+    await waitFor(() => expect(getAuth().loading).toBe(false));
+    localStorage.setItem("redirectUrl", "/dashboard/falcon-ai");
+
+    await act(async () => {
+      await getAuth()
+        .logout()
+        .catch(() => {});
+    });
+
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
+  });
 });

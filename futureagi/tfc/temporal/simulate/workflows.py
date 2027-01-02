@@ -22,6 +22,7 @@ from typing import Any, List
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 # Import types from separate module (no Django imports, safe for sandbox)
 with workflow.unsafe.imports_passed_through():
@@ -40,6 +41,7 @@ with workflow.unsafe.imports_passed_through():
         CreateScriptScenarioWorkflowInput,
         CreateScriptScenarioWorkflowOutput,
         ExtractIntentsInput,
+        FailUnfinishedScenarioInput,
         FinalizeGraphScenarioInput,
         GenerateCasesForIntentInput,
         GenerateColumnDataInput,
@@ -77,7 +79,7 @@ LLM_RETRY_POLICY = RetryPolicy(
     maximum_interval=timedelta(minutes=5),
     maximum_attempts=3,
     backoff_coefficient=2.0,
-    non_retryable_error_types=["ValueError"],
+    non_retryable_error_types=["ValueError", "JudgeTemplateRenderError"],
 )
 
 # For pure-transform activities (fast, minimal retries)
@@ -89,8 +91,22 @@ TRANSFORM_RETRY_POLICY = RetryPolicy(
 )
 
 # =============================================================================
+# Patch IDs
+# =============================================================================
+
+# A graph scenario fails when any of its intents fails to generate cases.
+# Histories without this marker keep building the dataset from the intents that
+# succeeded. Checked only when an intent fails, so other runs record nothing.
+FAILED_INTENTS_PATCH = "graph-scenario-failed-intents-v1"
+
+# =============================================================================
 # Helper Functions
 # =============================================================================
+
+# Limits that keep the failed-intent summary small in the workflow output.
+_MAX_REPORTED_INTENTS = 5
+_MAX_INTENT_ID_CHARS = 64
+_MAX_INTENT_ERROR_CHARS = 200
 
 
 def get_result_field(result: Any, field: str, default: Any = None) -> Any:
@@ -98,6 +114,21 @@ def get_result_field(result: Any, field: str, default: Any = None) -> Any:
     if isinstance(result, dict):
         return result.get(field, default)
     return getattr(result, field, default)
+
+
+def failed_intents_error(failures: list[tuple[str, str]], total: int) -> str:
+    """Summarize (intent ID, reason) pairs in a bounded message."""
+    details = [
+        f"{intent_id[:_MAX_INTENT_ID_CHARS]}: {reason[:_MAX_INTENT_ERROR_CHARS]}"
+        for intent_id, reason in failures[:_MAX_REPORTED_INTENTS]
+    ]
+    omitted = len(failures) - len(details)
+    if omitted:
+        details.append(f"and {omitted} more")
+    return (
+        f"Case generation failed for {len(failures)} of {total} intents: "
+        + "; ".join(details)
+    )
 
 
 # =============================================================================
@@ -348,7 +379,27 @@ class AddScenarioColumnsWorkflow:
                 columns_added=len(input.columns_info),
             )
 
-        except Exception as e:
+        except Exception:
+            # The activity failed for good (a usage refusal, or its retries are
+            # used up). The view made the new columns and their cells Running and
+            # nothing else will end them, so end them now, never on an attempt
+            # that may still be retried. Best effort: the failure below is the
+            # one that matters.
+            if workflow.patched("end-unfinished-columns-v1"):
+                try:
+                    await workflow.execute_activity(
+                        "end_unfinished_columns_activity",
+                        AddScenarioColumnsInput(
+                            dataset_id=input.dataset_id,
+                            scenario_id=input.scenario_id,
+                            columns_info=input.columns_info,
+                            column_ids=input.column_ids,
+                        ),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=RetryPolicy(maximum_attempts=3),
+                    )
+                except ActivityError:
+                    pass
             # Re-raise to mark workflow as Failed in Temporal UI
             raise
 
@@ -356,6 +407,26 @@ class AddScenarioColumnsWorkflow:
 # =============================================================================
 # Scenario Creation Workflows
 # =============================================================================
+
+
+async def _fail_unfinished_scenario(scenario_id: str) -> None:
+    """Mark a scenario FAILED once its creation activity has failed for good.
+
+    Never runs on an attempt that may still be retried: the activity's retries are
+    used up (or it failed without a retry) before this is reached. Best effort,
+    and behind a patch so a run started before it replays as it did.
+    """
+    if not workflow.patched("fail-unfinished-scenario-v1"):
+        return
+    try:
+        await workflow.execute_activity(
+            "fail_unfinished_scenario_activity",
+            FailUnfinishedScenarioInput(scenario_id=scenario_id),
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+    except ActivityError:
+        pass
 
 
 @workflow.defn
@@ -373,18 +444,22 @@ class CreateDatasetScenarioWorkflow:
     ) -> CreateDatasetScenarioWorkflowOutput:
         # NOTE: Do NOT use workflow.logger - it causes deadlocks due to stdlib logging locks
 
-        result = await workflow.execute_activity(
-            "create_dataset_scenario_activity",
-            input,
-            start_to_close_timeout=timedelta(hours=12),
-            heartbeat_timeout=timedelta(minutes=5),
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=5),
-                maximum_interval=timedelta(seconds=30),
-                maximum_attempts=3,
-                backoff_coefficient=2.0,
-            ),
-        )
+        try:
+            result = await workflow.execute_activity(
+                "create_dataset_scenario_activity",
+                input,
+                start_to_close_timeout=timedelta(hours=12),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=5),
+                    maximum_interval=timedelta(seconds=30),
+                    maximum_attempts=3,
+                    backoff_coefficient=2.0,
+                ),
+            )
+        except Exception:
+            await _fail_unfinished_scenario(input.scenario_id)
+            raise
 
         return result
 
@@ -404,18 +479,22 @@ class CreateScriptScenarioWorkflow:
     ) -> CreateScriptScenarioWorkflowOutput:
         # NOTE: Do NOT use workflow.logger - it causes deadlocks due to stdlib logging locks
 
-        result = await workflow.execute_activity(
-            "create_script_scenario_activity",
-            input,
-            start_to_close_timeout=timedelta(hours=12),
-            heartbeat_timeout=timedelta(minutes=5),
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=5),
-                maximum_interval=timedelta(seconds=30),
-                maximum_attempts=3,
-                backoff_coefficient=2.0,
-            ),
-        )
+        try:
+            result = await workflow.execute_activity(
+                "create_script_scenario_activity",
+                input,
+                start_to_close_timeout=timedelta(hours=12),
+                heartbeat_timeout=timedelta(minutes=5),
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=5),
+                    maximum_interval=timedelta(seconds=30),
+                    maximum_attempts=3,
+                    backoff_coefficient=2.0,
+                ),
+            )
+        except Exception:
+            await _fail_unfinished_scenario(input.scenario_id)
+            raise
 
         return result
 
@@ -597,19 +676,22 @@ class CreateGraphScenarioWorkflow:
                         heartbeat_timeout=timedelta(minutes=5),
                         retry_policy=LLM_RETRY_POLICY,
                     )
-                    intent_handles.append(handle)
+                    intent_handles.append((intent_id, handle))
 
                 # Await all handles — activities are already running in parallel
-                intent_results = []
-                for handle in intent_handles:
+                intent_results: list[tuple[str, Any]] = []
+                for intent_id, handle in intent_handles:
                     try:
                         result = await handle
-                        intent_results.append(result)
+                        intent_results.append((intent_id, result))
                     except Exception as e:
-                        intent_results.append(e)
+                        intent_results.append((intent_id, e))
 
-                for r in intent_results:
+                failed_intents: list[tuple[str, str]] = []
+                for intent_id, r in intent_results:
                     if isinstance(r, BaseException):
+                        # An ActivityError carries the activity's own error as cause
+                        failed_intents.append((intent_id, str(r.__cause__ or r)))
                         continue
                     if get_result_field(r, "status") == "COMPLETED":
                         # Prefer Redis key; fall back to inline cases (in-flight compat)
@@ -624,6 +706,16 @@ class CreateGraphScenarioWorkflow:
                         cb = get_result_field(r, "categorized_branches", {})
                         if cb:
                             all_categorized_branches.update(cb)
+                    else:
+                        reason = get_result_field(r, "error") or "unknown error"
+                        failed_intents.append((intent_id, str(reason)))
+
+                # Every intent is required. Raise after the merge above so the
+                # failure path also cleans up the successful intents' Redis keys.
+                if failed_intents and workflow.patched(FAILED_INTENTS_PATCH):
+                    raise RuntimeError(
+                        failed_intents_error(failed_intents, len(intent_handles))
+                    )
             else:
                 # No intents — single generation with "default" intent
                 gen_result = await workflow.execute_activity(

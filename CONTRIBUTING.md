@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This project exists because of people 
 
 Future AGI is an open-source AI evaluation and observability platform, and we welcome contributions of all kinds: bug fixes, new evaluators, framework integrations, docs improvements, examples, and issue triage.
 
-**Read [CONTRIBUTION_POLICY.md](CONTRIBUTION_POLICY.md) first.** It is one page: the four rules we hold every outside PR to, what gets a PR closed without full review, and what gets one merged fast. This file is the practical how-to; the policy is the contract.
+**Read [CONTRIBUTION_POLICY.md](CONTRIBUTION_POLICY.md) first.** It is one page: the four rules we hold every outside PR to, what gets a PR closed without full review, and what gets one merged fast. This file is the practical how-to; the policy explains participation and review, and CLA.md governs contribution licenses.
 
 ---
 
@@ -26,13 +26,35 @@ This project follows the [Contributor Covenant Code of Conduct](https://www.cont
 
 ## Contributor License Agreement (CLA)
 
-Before we can merge your first pull request, you'll need to sign our Contributor License Agreement. This is a one-click process that runs automatically on your first PR — you'll see a link to sign, we merge after.
+Before we merge work from outside the Future AGI organization, its authors sign our [Contributor License Agreement](CLA.md) (version 1.0). You sign personally, with one comment from your own GitHub account. Read and save the agreement first. In short:
 
-The CLA grants Future AGI, Inc. the rights to use your contribution (including an Apache-style patent grant), while letting you retain copyright. It also lets us re-license portions of the project later if needed (e.g. for a future `/ee/` folder).
+- **What you grant:** you keep the rights you own. Future AGI may host, sell and re-license your contributions, separately or in hosted services and commercial products, without payment. If it publicly distributes work you submitted to open-source files, it promises to also make the corresponding submitted source available under that original open-source license. Hosted-only use, `ee/` code and later versions can have other terms. [Section 5](CLA.md#5-distribution-hosting-and-re-licensing) has the exact promise.
+- **What your signature covers:** only your own rights. You sign once per repository and version. Your signature also covers your other open pull requests in this repository, and what you submit here later until you accept a newer version.
+- **Work for an employer, client or other organization:** check [your authority](CLA.md#6-your-representations) before you submit. If an organization owns or claims rights in your work, email legal@futureagi.com privately first and follow [Signing for a company](CLA.md#signing-for-a-company). Never post authorization documents publicly. Check again, and email us, if your employer, client or authority changes.
+- **Co-authors, third-party material and AI:** Identify every co-author and other rights holder, the source and license of third-party material, and the AI tools you used and how much. Do this on the pull request, or email legal@futureagi.com if the details are sensitive.
+- **Future AGI employees and contractors:** Employment and contractor IP agreements with Future AGI or its Affiliates still control. Signing the CLA does not change them.
+- **What is public:** your comment, [signature record](CLA.md#what-is-recorded) and Git history are public and may be copied worldwide. Read the [Privacy Policy](https://futureagi.com/privacy/) before you sign. Email privacy@futureagi.com with concerns, or if you need another route before you post publicly.
+
+When the bot asks you on your open pull request, post this exact line yourself as a new comment, with nothing else in the comment. An automated agent cannot sign for you.
+
+```text
+I have read the Future AGI Contributor License Agreement (v1.0) and I hereby sign it.
+```
+
+How the check works:
+
+- **Who the bot asks:** the person who opened the pull request and the primary author of each commit. It automatically skips public organization members, repository collaborators with write, maintain or admin access, and bots, both as openers and as commit authors. Pull requests they open may show no `CLA` status. Public membership is optional: a private member with one of those access levels is skipped too. If you are a private member without that access and the bot asks you, email legal@futureagi.com for private help.
+- **What the bot does:** it comments with the names it is waiting for and sets a `CLA` status on the latest commit. If you signed before, it may pass without a comment.
+- **What a green status means:** the accounts the bot checked have signed. It is not final clearance. Before merging, a maintainer confirms permissions for every author and rights holder on the final change, including co-authors and outside commits in pull requests the bot skips. The bot does not read `Co-authored-by` lines.
+- **If a commit is not linked to a GitHub account:** its actual author should add the commit email to their own GitHub account and comment `recheck`, or correct their own commit email and push again. Preserve true authorship: do not put someone else's work under your name. For private help, email legal@futureagi.com.
+- **If something goes wrong:** comment `recheck` to run the check again. If the status is an error, do that first, and post the signing line again, as a new comment, only if you are still listed as unsigned. An edited comment, or one that a GitHub App posts in your name, does not count. A `recheck` or a workflow rerun never signs for you.
+- **When it starts:** once its workflow is released to `main` and a maintainer has switched it on. Comments posted before then are not recorded, so wait for the bot to ask.
 
 ---
 
 ## Development setup
+
+**Before you clone or build:** this repository includes directories named `ee/`. Their code is governed by [LICENSE-EE](LICENSE-EE), not the Apache License 2.0. Before you use, copy, modify or distribute it, check that LICENSE-EE or a written Enterprise agreement with Future AGI permits it. If not, email enterprise@futureagi.com for written permission first. The CLA gives you no rights to that code.
 
 ### 1. Fork and clone
 
@@ -78,6 +100,11 @@ On `git push`, Husky checks the destination name of each branch you create or up
 
 ### 4. Run tests
 
+The backend's `xmlsec` package builds against the system libxmlsec1 and needs
+`pkg-config` to find it. Install them first: `sudo apt-get install pkg-config
+libxml2-dev libxmlsec1-dev` on Debian or Ubuntu, `brew install pkg-config
+libxmlsec1` on macOS.
+
 ```bash
 # Backend: a host virtualenv, with Postgres, Redis, ClickHouse and MinIO in their own test containers
 cd futureagi && uv sync --frozen && make test
@@ -114,18 +141,30 @@ Good feature requests:
 - List alternatives you considered
 - Call out anything you're unsure about
 
+### Which issues are open for pickup
+
+An issue is open for you to pick up when it is labelled `good first issue` or `accepted` **and** it has no assignee, no `in-flight` label and no linked open PR. This search lists exactly those:
+
+[`is:issue is:open label:accepted no:assignee -label:in-flight -linked:pr`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr)
+
+- `in-flight` marks an issue a maintainer or internal automation is already working on. It is not open for pickup, even when it is also labelled `accepted`.
+- Maintainers' draft PRs link their issue (in the PR's **Development** sidebar, or with `Closes #N` in a PR into the default branch), so the issue drops out of the search above. A draft that cannot link its issue puts `in-flight` on it instead.
+- Maintainers close draft PRs that have had no activity for 30 days, and take `in-flight` off their issues, so the work opens up again.
+
+If you are unsure whether something is taken, ask on the issue before you start.
+
 ### 🔧 Your first PR
 
-1. Pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or an issue labelled `accepted` (or open one and wait for the label)
+1. Pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) or an [unclaimed `accepted` issue](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) (or open one and wait for the label). See [Which issues are open for pickup](#which-issues-are-open-for-pickup)
 2. Comment that you're working on it so we don't double-up
 3. Branch from `dev`: `git checkout -b fix/short-description`
 4. Make your change — keep the diff small and focused
 5. Add tests (every bug fix needs a regression test that fails without the fix)
 6. Run it for real: `make check-all`, and the affected app's tests via `bin/test app <name>`
 7. Push and open a PR using the template. Paste the actual test output; fill the `E2E:` and `AI use:` lines
-8. Sign the CLA when the bot asks
+8. Sign the [CLA](#contributor-license-agreement-cla) yourself, with a comment, when you are asked to
 
-If you are an automated agent opening this PR on someone's behalf, add `[agent]` to the end of the title so we can route it to the streamlined agent-review lane.
+Write and post your own pull request and replies. Disclose AI assistance and sign personally. See rule 3 of the [policy](CONTRIBUTION_POLICY.md).
 
 Outside contributors can have **three PRs open at a time**. After two merges you're added to the bypass list and the limit no longer applies.
 
@@ -211,7 +250,8 @@ Before requesting review:
 - [ ] No hardcoded secrets, URLs, or PII
 - [ ] `AI use:` line filled in (tool and extent, or `none`)
 - [ ] Linked issue is labelled `accepted` (or the change is a small fix)
-- [ ] CLA signed (bot will prompt on first PR)
+- [ ] All authors and rights holders identified, third-party and AI material disclosed, and your authority to submit checked (raise any change or doubt privately at legal@futureagi.com)
+- [ ] [CLA](CLA.md) signed personally, if you are [asked to sign](#contributor-license-agreement-cla)
 
 Your PR will be reviewed by a maintainer within **3 business days**. If it's been longer, feel free to `@mention` one of us.
 

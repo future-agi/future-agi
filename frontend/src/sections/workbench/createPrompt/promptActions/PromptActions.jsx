@@ -11,6 +11,7 @@ import {
   Tabs,
   TextField,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +54,11 @@ import { getColorMap as getTagColorMap } from "../VersionHistory/common";
 
 const PromptActions = () => {
   const theme = useTheme();
+  // On a phone the buttons take lines of their own: the page hides what sticks
+  // out sideways. On a wide screen the header stays one line.
+  const flexWrap = useMediaQuery(theme.breakpoints.down("md"))
+    ? "wrap"
+    : "nowrap";
   const { id } = useParams();
   const queryClient = useQueryClient();
   const [editName, setEdit] = useState(false);
@@ -157,7 +163,8 @@ const PromptActions = () => {
     if (!RolePermission.PROMPTS[PERMISSIONS.UPDATE][userRole]) {
       return "You don't have permission to run prompts.";
     }
-    if (isAddingDraft) {
+    // The playground waits for its draft and any edits made during creation.
+    if (isAddingDraft && !isSingleVersion) {
       return "Creating new version...";
     }
     if (noModelIndex !== -1) {
@@ -176,6 +183,7 @@ const PromptActions = () => {
     isVariablesDefined,
     noModelIndex,
     isAddingDraft,
+    isSingleVersion,
     userRole,
     // areAllPlaceholdersPresent,
   ]);
@@ -201,18 +209,20 @@ const PromptActions = () => {
 
   const handleSave = (e) => {
     e.preventDefault();
-    if (!title.length) {
+    if (!title.trim()) {
       enqueueSnackbar("Name cannot be empty", { variant: "error" });
       resetEdit();
       return;
     }
     changeName({ name: title });
+    // Closed now, as on Enter: left open, a refused name would stay in it.
+    resetEdit();
   };
 
   const handleNameChange = (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      if (!title.length) {
+      if (!title.trim()) {
         enqueueSnackbar("Name cannot be empty", { variant: "error" });
         resetEdit();
         return;
@@ -228,6 +238,9 @@ const PromptActions = () => {
     }
   };
 
+  const openIdRef = useRef(id);
+  openIdRef.current = id;
+  const renameRef = useRef(null);
   const { mutate: changeName } = useMutation({
     /**
      *
@@ -236,10 +249,39 @@ const PromptActions = () => {
      */
     mutationFn: async (data) => {
       const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
-      return axios.post(
-        endpoints.develop.runPrompt.getNameChange(resolvedId),
-        data,
-      );
+      const isOpen = () => openIdRef.current === resolvedId;
+      // Enter and the blur that follows it can both send the same rename.
+      // Renames that overlap share one record, so a refused one goes back to
+      // the name the server holds, not to another unconfirmed name.
+      let rename = renameRef.current;
+      const isFirst = !rename?.pending || rename.id !== resolvedId;
+      if (isFirst) {
+        rename = { id: resolvedId, pending: 0 };
+        renameRef.current = rename;
+      }
+      rename.pending += 1;
+      if (isOpen()) {
+        setPromptName((current) => {
+          if (isFirst) rename.before = current;
+          return data.name;
+        });
+      }
+      try {
+        const response = await axios.post(
+          endpoints.develop.runPrompt.getNameChange(resolvedId),
+          data,
+        );
+        rename.accepted = response?.data?.result?.name || data.name;
+        return response;
+      } finally {
+        rename.pending -= 1;
+        // Every save and run sends promptName, so a refused name must not stay.
+        if (!rename.pending && isOpen()) {
+          setPromptName(
+            (current) => rename.accepted ?? rename.before ?? current,
+          );
+        }
+      }
     },
     onSuccess: () => {
       resetEdit();
@@ -251,9 +293,6 @@ const PromptActions = () => {
       });
 
       // enqueueSnackbar("Name Changed successfully", { variant: "success" });
-    },
-    onMutate: ({ name }) => {
-      setPromptName(name);
     },
   });
 
@@ -274,6 +313,9 @@ const PromptActions = () => {
     useMutation({
       mutationFn: (versions) => {
         const session_uuid = getStreamingIds(versions);
+        // The run has no session yet (its socket is already closed), so the
+        // server has nothing to stop.
+        if (!session_uuid.length) return Promise.resolve(null);
         return axios.get(endpoints.develop.runPrompt.stopGenerating(id), {
           params: {
             session_uuid,
@@ -335,8 +377,11 @@ const PromptActions = () => {
   return (
     <Stack width={"100%"}>
       <Box
+        data-testid="prompt-header"
         width="100%"
         display="flex"
+        flexWrap={flexWrap}
+        rowGap={1}
         justifyContent={"space-between"}
         padding={2}
         paddingBottom={1.5}
@@ -362,7 +407,7 @@ const PromptActions = () => {
               variant="M3"
               color={"text.secondary"}
               fontWeight={500}
-              fontSize={16}
+              fontSize={14}
             >
               All Prompts
             </Typography>
@@ -370,8 +415,8 @@ const PromptActions = () => {
           <span style={{ display: "inline-block", marginTop: "6px" }}>
             <Iconify
               icon="solar:alt-arrow-right-linear"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
             />
           </span>
 
@@ -391,7 +436,7 @@ const PromptActions = () => {
                 aria-label="Add new prompt"
               >
                 <ShowComponent condition={!isLoadingCreate}>
-                  <Iconify icon="solar:add-linear" width="16px" height="16px" />
+                  <Iconify icon="solar:add-linear" width="14px" height="14px" />
                 </ShowComponent>
                 <ShowComponent condition={isLoadingCreate}>
                   <CircularProgress size={16} sx={{ color: "text.primary" }} />
@@ -414,7 +459,7 @@ const PromptActions = () => {
                     sx={{
                       maxWidth: "200px",
                       flexGrow: 1,
-                      fontSize: "16px",
+                      fontSize: "14px",
                       "& .MuiInputBase-input": {
                         padding: "0px 8px",
                         border: "1px solid",
@@ -515,8 +560,8 @@ const PromptActions = () => {
                       <SvgColor
                         src="/assets/icons/ic_edit_pencil.svg"
                         sx={{
-                          width: 16,
-                          height: 16,
+                          width: 14,
+                          height: 14,
                         }}
                       />
                     </IconButton>
@@ -533,7 +578,12 @@ const PromptActions = () => {
           )}
         </Box>
 
-        <Box display="flex" gap={theme.spacing(1.5)} alignItems={"flex-start"}>
+        <Box
+          display="flex"
+          flexWrap={flexWrap}
+          gap={theme.spacing(1.5)}
+          alignItems={"flex-start"}
+        >
           {/* Hide More Actions, Variables, and Run Prompt on Simulation tab */}
           <ShowComponent condition={currentTab !== "Simulation"}>
             <ShowComponent
@@ -577,7 +627,7 @@ const PromptActions = () => {
                       });
                     }}
                     startIcon={
-                      <SvgColor width={16} src="/assets/icons/ic_commit.svg" />
+                      <SvgColor width={14} src="/assets/icons/ic_commit.svg" />
                     }
                   >
                     <Typography variant="s1" fontWeight={"fontWeightMedium"}>
@@ -653,7 +703,7 @@ const PromptActions = () => {
                 startIcon={
                   <SvgColor
                     sx={{
-                      width: "16px",
+                      width: "14px",
                       cursor: "pointer",
                       color:
                         loadingPrompt ||
@@ -780,7 +830,7 @@ const PromptActions = () => {
           <Tab
             icon={
               <SvgColor
-                width={16}
+                width={14}
                 src={"/assets/icons/navbar/ic_evaluate.svg"}
               />
             }
@@ -791,7 +841,7 @@ const PromptActions = () => {
 
           <Tab
             icon={
-              <SvgColor width={16} src={"/assets/icons/navbar/ic_eval.svg"} />
+              <SvgColor width={14} src={"/assets/icons/navbar/ic_eval.svg"} />
             }
             iconPosition="start"
             label={
@@ -819,7 +869,7 @@ const PromptActions = () => {
           />
 
           <Tab
-            icon={<SvgColor width={16} src={"/assets/icons/ic_metrics.svg"} />}
+            icon={<SvgColor width={14} src={"/assets/icons/ic_metrics.svg"} />}
             iconPosition="start"
             label={
               versions.length === 0 ||
@@ -850,8 +900,8 @@ const PromptActions = () => {
               icon={
                 <Iconify
                   icon="solar:chat-round-line-linear"
-                  width={16}
-                  height={16}
+                  width={14}
+                  height={14}
                 />
               }
               iconPosition="start"

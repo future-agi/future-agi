@@ -2,10 +2,13 @@ import { useMCPReleaseFeatures } from "../hooks/useMCPReleaseFeatures";
 import { NOT_AVAILABLE_IN_DEPLOYMENT } from "src/sections/omega/shell/agent-infrastructure-nav";
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import ContentSkeleton from "src/components/content-skeleton";
 import {
   GatewayEmptyState,
   GatewayFilterBar,
@@ -13,9 +16,14 @@ import {
 } from "../../components/frame";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
-import { useMCPServedTools } from "../hooks/useMCPServedTools";
+import { isGatewayControlHidden } from "../../shell/page-status";
+import {
+  isServedToolsRouteMissing,
+  useMCPServedTools,
+} from "../hooks/useMCPServedTools";
 import FilterSelect from "../components/FilterSelect";
 import SectionTitle from "../components/SectionTitle";
+import { orgDefaultServesNone } from "../virtual/virtualServers";
 import {
   CONNECTOR_NOT_ON_ORG_DEFAULT,
   CONNECTOR_NO_VIRTUAL_SERVERS,
@@ -76,18 +84,24 @@ export default function ServedToolsPanel({
   const virtualServers =
     features.shown?.virtualServers ?? features.virtualServers;
   const virtualServersOff = features.off?.virtualServers === true;
+  const servedToolsHidden = isGatewayControlHidden("mcpServedTools");
   const vs = virtualServers ? virtualServer || selectedVS : "";
-  const { data, isPending, isError, refetch } = useMCPServedTools(
+  const { data, isPending, isError, error, refetch } = useMCPServedTools(
     gatewayId,
     vs,
     keyId,
     serverId,
   );
-  const { data: keys, isError: keysError } = useApiKeys(gatewayId, {
-    meta: { errorHandled: true },
-  });
+  const routeUnavailable =
+    servedToolsHidden || (isError && isServedToolsRouteMissing(error));
+  const { data: keys, isError: keysError } = useApiKeys(
+    servedToolsHidden ? undefined : gatewayId,
+    {
+      meta: { errorHandled: true },
+    },
+  );
   const { data: config } = useGatewayConfig(
-    virtualServer ? undefined : gatewayId,
+    servedToolsHidden || virtualServer ? undefined : gatewayId,
   );
   const servers = Object.entries(config?.mcp?.virtual_servers || {})
     .filter(
@@ -105,13 +119,7 @@ export default function ServedToolsPanel({
   // Deny. Until a virtual server is the Organization default, the default
   // endpoint serves no tools, except to a key bound to a virtual server.
   const defaultEndpointServesNone =
-    !vs &&
-    !keyId &&
-    Boolean(config) &&
-    config.mcp?.access?.default !== "allow" &&
-    !Object.values(config.mcp?.virtual_servers || {}).some(
-      (value) => value?.access?.default_for_org === true,
-    );
+    !vs && !keyId && Boolean(config) && orgDefaultServesNone(config.mcp);
   const canOpenVirtualServers = virtualServers && !virtualServersOff;
   // A server added from the connector catalog (the connector drawer passes
   // its virtual server) is never served by the organization's access
@@ -168,7 +176,7 @@ export default function ServedToolsPanel({
       sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
     >
       <SectionTitle
-        title={`Served tools${!isPending && !isError ? ` (${own.length})` : ""}`}
+        title={`Served tools${!routeUnavailable && !isPending && !isError ? ` (${own.length})` : ""}`}
         note={
           vs
             ? "Served by this virtual server; select a key to apply its ACL."
@@ -230,27 +238,35 @@ export default function ServedToolsPanel({
         />
       </GatewayFilterBar>
       {keysError && (
-        <Typography typography="s2" color="text.secondary">
+        <Alert severity="warning">
           Keys could not be loaded. The current context has not changed.
-        </Typography>
+        </Alert>
       )}
-      {isError ? (
+      {routeUnavailable ? (
         <GatewayEmptyState
-          title="Served tools could not be loaded"
-          description="No inventory fallback is shown. Check the virtual server and key, then try again."
-          actionLabel="Try again"
-          onAction={() => refetch()}
+          title="Live served tools unavailable"
+          description="This deployment does not serve the live served-tools endpoint."
         />
+      ) : isError ? (
+        <Alert
+          severity="error"
+          action={
+            <Button variant="outlined" size="small" onClick={() => refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          Served tools could not be loaded. Check the virtual server and key,
+          then try again.
+        </Alert>
       ) : isPending ? (
-        <Typography role="status" typography="s2">
-          Loading served tools
-        </Typography>
+        <ContentSkeleton variant="rows" rows={3} label="Loading served tools" />
       ) : own.length === 0 && !vs && catalogServer ? (
         <GatewayEmptyState
           title="No tools served"
           description={catalogLine}
           actionLabel={
-            canOpenVirtualServers ? "Open Virtual servers" : undefined
+            canOpenVirtualServers ? "Open virtual servers" : undefined
           }
           onAction={
             canOpenVirtualServers
@@ -267,7 +283,7 @@ export default function ServedToolsPanel({
               : "Clients that connect to /mcp get no tools. The organization's access default is Deny, and virtual servers are not available in this deployment."
           }
           actionLabel={
-            canOpenVirtualServers ? "Open Virtual servers" : undefined
+            canOpenVirtualServers ? "Open virtual servers" : undefined
           }
           onAction={
             canOpenVirtualServers

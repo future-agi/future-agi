@@ -2,6 +2,8 @@
 traces to a running epoch, and each issue's newest job. The issue page and the `fi` CLI
 read the same routes."""
 
+from uuid import UUID
+
 from django.db import transaction
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -24,8 +26,8 @@ from simulate.selectors.agent_fix_issue import (
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
+    issue_status_page,
     issue_view,
-    jobs_of_issues,
     launch_defaults,
     linked_agent_for_project,
     open_job,
@@ -57,6 +59,11 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_verify import preview_required_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
+from simulate.views import epoch_agent_answers
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
@@ -66,7 +73,7 @@ from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 
-class AgentFixIssueJobViewSet(viewsets.ViewSet):
+class AgentFixIssueJobViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
     """Run Epoch from an Error Feed issue: plan it, start it from the picked traces,
     follow it, run it after the review, and stop it before its epoch starts."""
 
@@ -113,9 +120,13 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         return environment
 
     def _job(self, request, pk) -> AgentFixIssueJob | None:
+        try:
+            job_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         return (
             AgentFixIssueJob.no_workspace_objects.filter(
-                id=pk, environment__in=self._environments(request)
+                id=job_id, environment__in=self._environments(request)
             )
             .select_related(
                 "environment",
@@ -145,18 +156,28 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         readable = import_readable(
             request, job.environment, job.evidence_import, traces=traces
         )
-        return self._shown(job, readable, traces, status_code)
+        return self._shown(request, job, readable, traces, status_code)
 
     def _shown(
         self,
+        request,
         job: AgentFixIssueJob,
         readable: frozenset[str] | None,
         traces: SessionTraces,
         status_code: int,
     ) -> Response:
-        """The job's detail, its import read with ``readable`` (import_readable)."""
-        view = issue_job_view(job, detail=True, readable=readable, traces=traces)
-        return Response(AgentFixIssueJobDetailSerializer(view).data, status=status_code)
+        """The job's detail, its import read with ``readable`` (import_readable); an
+        agent's import is redacted and in short."""
+        agent = epoch_agent_answers.from_agent(request)
+        view = issue_job_view(
+            job, detail=True, readable=readable, traces=traces, redacted=agent
+        )
+        data = AgentFixIssueJobDetailSerializer(view).data
+        if agent:
+            data["evidence_import"] = epoch_agent_answers.evidence_import(
+                data["evidence_import"]
+            )
+        return Response(data, status=status_code)
 
     def _asked(self, request, job: AgentFixIssueJob) -> SessionTraces:
         """Observe asked now, before a call stores anything, what the detail answering
@@ -263,12 +284,12 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 target_type="error_feed",
             )
         )
-        jobs = jobs_of_issues(issues, environments=self._environments(request))
+        jobs = issue_status_page(issues, self._environments(request))
         results = [
             {
                 "cluster_id": issue.cluster_id,
                 "project_id": issue.project_id,
-                "job": issue_job_view(jobs[issue.id][0]),
+                "job": jobs[issue.id],
             }
             for issue in issues
             if jobs.get(issue.id)
@@ -320,7 +341,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             readable = import_readable(
                 request, job.environment, job.evidence_import, traces=traces
             )
-        return self._shown(job, readable, traces, status.HTTP_201_CREATED)
+        return self._shown(request, job, readable, traces, status.HTTP_201_CREATED)
 
     @validated_request(responses={200: AgentFixIssueJobDetailSerializer})
     def retrieve(self, request, pk=None):
@@ -330,6 +351,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         request_serializer=AgentFixIssueRunSerializer,
         responses={202: AgentFixIssueJobDetailSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"])
     def run(self, request, pk=None):

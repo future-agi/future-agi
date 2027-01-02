@@ -309,8 +309,8 @@ export function LinkBtn({
   );
 }
 
-export function Or() {
-  return <div className="sg-or">or</div>;
+export function Or({ label = "or" }) {
+  return <div className="sg-or">{label}</div>;
 }
 
 export function Dots({ n, at }) {
@@ -377,6 +377,7 @@ export function Provider({
   icon,
   label,
   last,
+  lastLabel = "Last used",
   onClick,
   busy,
   disabled,
@@ -389,11 +390,11 @@ export function Provider({
       onClick={onClick}
       disabled={busy || disabled}
       aria-busy={busy || undefined}
-      aria-label={`${ariaLabel || label}${last ? " (last used)" : ""}`}
+      aria-label={`${ariaLabel || label}${last ? ` (${lastLabel.toLowerCase()})` : ""}`}
     >
       {busy ? <span className="sg-mini" /> : icon}
       {label}
-      {last && <span className="sg-last">Last used</span>}
+      {last && <span className="sg-last">{lastLabel}</span>}
     </button>
   );
 }
@@ -406,6 +407,8 @@ export function Field({
   invalid = false,
   help,
   eye = false,
+  showPasswordLabel = "Show password",
+  hidePasswordLabel = "Hide password",
   readOnly = false,
   dim = false,
   type = "text",
@@ -453,7 +456,7 @@ export function Field({
             type="button"
             className="sg-eye"
             onClick={() => setShown((v) => !v)}
-            aria-label={shown ? "Hide password" : "Show password"}
+            aria-label={shown ? hidePasswordLabel : showPasswordLabel}
           >
             {shown ? Ic.eyeOff(16) : Ic.eye(16)}
           </button>
@@ -693,7 +696,8 @@ export function Select({
   useEffect(() => {
     if (!open) return undefined;
     const inside = (t) =>
-      wrap.current?.contains(t) || menu.current?.contains(t);
+      t instanceof Node &&
+      (wrap.current?.contains(t) || menu.current?.contains(t));
     const close = (e) => {
       if (!inside(e.target)) setOpen(false);
     };
@@ -702,17 +706,19 @@ export function Select({
     // also closed it on the browser's own scroll adjustments while the page
     // settles after load.) Scrolling the menu's own list is ignored.
     const follow = (e) => {
-      if (e?.target && menu.current?.contains(e.target)) return;
+      if (e?.target instanceof Node && menu.current?.contains(e.target)) return;
       const next = menuPlace(trigger.current, options.length);
       if (next) setPlace(next);
       else setOpen(false);
     };
     document.addEventListener("mousedown", close);
     window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow);
     document.addEventListener("scroll", follow, true);
     return () => {
       document.removeEventListener("mousedown", close);
       window.removeEventListener("resize", follow);
+      window.removeEventListener("scroll", follow);
       document.removeEventListener("scroll", follow, true);
     };
   }, [open, options.length]);

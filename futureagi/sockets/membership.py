@@ -29,7 +29,12 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db import transaction
 
-from sockets.org_scope import organization_membership_is_active
+from sockets.org_scope import (
+    ORG_2FA_CLOSE_CODE,
+    ORG_2FA_CLOSE_REASON,
+    check_socket_org_2fa,
+    organization_membership_is_active,
+)
 from sockets.template_scope import template_workspace_access
 from sockets.workspace_access import (
     has_global_workspace_access,
@@ -147,18 +152,24 @@ class MembershipSocketGuard:
 
     Mirrors ``SamlSocketGuard.ensure_live``: deliveries reuse a recent result
     for a short interval, and a notification forces a fresh check. SAML
-    sockets are revalidated by their own guard, which already requires an
-    active membership, so deliveries on them reuse the last result here;
-    forced checks and fresh run-boundary checks read the membership for
-    them too.
+    sockets are revalidated by their own guard, and forced checks and fresh
+    run-boundary checks read the membership here too.
 
-    A forced check that does not complete (for example a database error)
+    Any check that does not complete (for example a database error)
     leaves the socket pending: every delivery, SAML or not, then checks again
     and nothing is delivered until a check succeeds.
     """
 
-    def __init__(self, consumer):
+    def __init__(
+        self,
+        consumer,
+        *,
+        close_code: int = MEMBERSHIP_CLOSE_CODE,
+        org_2fa_close_code: int = ORG_2FA_CLOSE_CODE,
+    ):
         self.consumer = consumer
+        self._close_code = close_code
+        self._org_2fa_close_code = org_2fa_close_code
         self.closed = False
         self.template_id: UUID | None = None
         self.workspace_id: str | None = None
@@ -171,6 +182,12 @@ class MembershipSocketGuard:
         # current generation may clear a pending revalidation, so a check that
         # was already running when the membership changed cannot.
         self._generation = 0
+        self._org_2fa_allowed: bool | None = None
+        self._org_2fa_checked_at: float | None = None
+
+    def cache_org_2fa(self, allowed: bool, at: float | None = None) -> None:
+        self._org_2fa_allowed = bool(allowed)
+        self._org_2fa_checked_at = time.monotonic() if at is None else at
 
     @property
     def revalidation_pending(self) -> bool:
@@ -211,6 +228,24 @@ class MembershipSocketGuard:
     def mark_validated(self, at: float | None = None) -> None:
         self._last_validated_at = time.monotonic() if at is None else at
 
+    async def _check_org_2fa(
+        self, user, organization_id, now: float, *, force: bool = False
+    ) -> tuple[bool, float]:
+        interval = getattr(
+            settings,
+            "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS",
+            DEFAULT_REVALIDATE_SECONDS,
+        )
+        if (
+            self._org_2fa_allowed is not None
+            and self._org_2fa_checked_at is not None
+            and now - self._org_2fa_checked_at < interval
+            and not force
+        ):
+            return bool(self._org_2fa_allowed), self._org_2fa_checked_at
+        allowed = bool(await check_socket_org_2fa(user, organization_id))
+        return allowed, now
+
     async def ensure_member(self, *, force: bool = False, fresh: bool = False) -> bool:
         """Check access. A fresh read skips the cache; a change notification
         (force) also invalidates checks that were already running.
@@ -221,6 +256,15 @@ class MembershipSocketGuard:
         organization_id = getattr(self.consumer, "organization_id", None)
         user = getattr(self.consumer, "user", None)
         if organization_id is None or user is None:
+            if organization_id is None and not getattr(
+                self, "_warned_missing_org", False
+            ):
+                self._warned_missing_org = True
+                logger.warning(
+                    "socket_membership_missing_organization",
+                    consumer=type(self.consumer).__name__,
+                    has_user=user is not None,
+                )
             return False
 
         now = time.monotonic()
@@ -236,6 +280,8 @@ class MembershipSocketGuard:
         version = self.check_version
         template_id = self.template_id
         workspace_id = self._resolved_workspace_id()
+        org_2fa_allowed = True
+        org_2fa_checked_at: float | None = None
         try:
             # A positive template lookup includes organization membership. A
             # negative (including a vanished template) does not distinguish
@@ -265,8 +311,15 @@ class MembershipSocketGuard:
                 global_allowed = bool(
                     await has_global_workspace_access(user, organization_id)
                 )
+            if member:
+                if self.closed or version != self.check_version:
+                    return False
+                org_2fa_allowed, org_2fa_checked_at = await self._check_org_2fa(
+                    user, organization_id, now, force=force or fresh
+                )
         except Exception as exc:  # noqa: BLE001 - skip delivery until a check succeeds
             self._last_validated_at = None
+            self._revalidation_pending = True
             logger.warning(
                 "socket_membership_check_failed", error_type=type(exc).__name__
             )
@@ -278,6 +331,13 @@ class MembershipSocketGuard:
             return False
         if not member:
             await self._close()
+            return False
+        if org_2fa_checked_at is not None:
+            self.cache_org_2fa(org_2fa_allowed, org_2fa_checked_at)
+        if not org_2fa_allowed:
+            await self._close(
+                code=self._org_2fa_close_code, reason=ORG_2FA_CLOSE_REASON
+            )
             return False
         if (workspace_id is not None and not workspace_allowed) or (
             self.require_global_workspace_access and not global_allowed
@@ -303,14 +363,10 @@ class MembershipSocketGuard:
                 return False
             self._cached_template_frames -= 1
             return True
-        if (
-            self._resolved_workspace_id() is None
-            and not self.require_global_workspace_access
-            and self.consumer.scope.get("auth_scope") is not None
-        ):
-            return True
         interval = getattr(
-            settings, "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS", DEFAULT_REVALIDATE_SECONDS
+            settings,
+            "SOCKET_MEMBERSHIP_REVALIDATE_SECONDS",
+            DEFAULT_REVALIDATE_SECONDS,
         )
         return (
             self._last_validated_at is not None
@@ -320,14 +376,20 @@ class MembershipSocketGuard:
     def stop(self) -> None:
         self.closed = True
 
-    async def _close(self, *, code: int = MEMBERSHIP_CLOSE_CODE) -> None:
+    async def _close(
+        self, *, code: int | None = None, reason: str | None = None
+    ) -> None:
         if self.closed:
             return
         self.closed = True
+        close_code = self._close_code if code is None else code
         logger.info(
             "socket_membership_closed",
             organization_id=str(self.consumer.organization_id),
             user_id=str(self.consumer.user.id),
-            close_code=code,
+            close_code=close_code,
         )
-        await self.consumer.close(code=code)
+        if reason:
+            await self.consumer.close(code=close_code, reason=reason)
+        else:
+            await self.consumer.close(code=close_code)

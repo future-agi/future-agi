@@ -176,13 +176,31 @@ func (e *OTLPExporter) run() {
 	for {
 		select {
 		case <-e.stopCh:
-			e.flushNow()
+			e.drainOnShutdown()
 			return
 		case <-ticker.C:
 			e.flushWithBackoff()
 		case <-e.flushCh:
 			e.flushWithBackoff()
 		}
+	}
+}
+
+func (e *OTLPExporter) drainOnShutdown() {
+	deadline := time.Now().Add(otlpHTTPTimeout + e.flushInterval)
+	for time.Now().Before(deadline) {
+		if !e.flushBatch(true) {
+			break
+		}
+	}
+	e.mu.Lock()
+	remaining := len(e.buffer)
+	e.buffer = nil
+	e.bufferBytes = 0
+	e.mu.Unlock()
+	if remaining > 0 {
+		e.dropped.Add(int64(remaining))
+		slog.Warn("otlp exporter: shutdown drain left undelivered spans", "dropped", remaining)
 	}
 }
 
@@ -250,8 +268,16 @@ func (e *OTLPExporter) Shutdown() error {
 
 	select {
 	case <-e.doneCh:
-	case <-time.After(otlpHTTPTimeout + e.flushInterval):
-		slog.Warn("otlp exporter: shutdown timed out waiting for final flush")
+	case <-time.After(otlpHTTPTimeout + e.flushInterval + 250*time.Millisecond):
+		e.mu.Lock()
+		remaining := len(e.buffer)
+		e.buffer = nil
+		e.bufferBytes = 0
+		e.mu.Unlock()
+		if remaining > 0 {
+			e.dropped.Add(int64(remaining))
+		}
+		slog.Warn("otlp exporter: shutdown timed out waiting for final flush", "dropped_remaining", remaining)
 	}
 	if n := e.dropped.Load(); n > 0 {
 		slog.Warn("otlp exporter: spans dropped over process lifetime", "dropped_total", n)
@@ -269,50 +295,92 @@ func (e *OTLPExporter) flush() {
 }
 
 func (e *OTLPExporter) flushNow() {
+	for e.flushBatch(false) {
+	}
+}
+
+func (e *OTLPExporter) flushBatch(ignoreBackoff bool) bool {
 	e.mu.Lock()
 	if len(e.buffer) == 0 {
 		e.mu.Unlock()
-		return
+		return false
 	}
-	spans := e.buffer
-	e.buffer = make([]*Span, 0, otlpBatchSize)
-	e.bufferBytes = 0
+	if !ignoreBackoff && !e.backoffUntil.IsZero() && time.Now().Before(e.backoffUntil) {
+		e.mu.Unlock()
+		return false
+	}
+	count := 0
+	chunkBytes := 0
+	for count < len(e.buffer) && count < otlpBatchSize {
+		sz := spanSize(e.buffer[count])
+		if count > 0 && chunkBytes+sz > otlpMaxBatchBytes {
+			break
+		}
+		chunkBytes += sz
+		count++
+	}
+	spans := make([]*Span, count)
+	copy(spans, e.buffer[:count])
+	remaining := len(e.buffer) - count
+	if remaining == 0 {
+		e.buffer = e.buffer[:0]
+		e.bufferBytes = 0
+	} else {
+		copy(e.buffer, e.buffer[count:])
+		for i := remaining; i < len(e.buffer); i++ {
+			e.buffer[i] = nil
+		}
+		e.buffer = e.buffer[:remaining]
+		e.bufferBytes -= chunkBytes
+		if e.bufferBytes < 0 {
+			e.bufferBytes = 0
+		}
+	}
 	e.mu.Unlock()
 
-	e.send(spans)
+	if e.send(spans) {
+		return false
+	}
+	e.mu.Lock()
+	more := len(e.buffer) > 0 && (ignoreBackoff || e.backoffUntil.IsZero() || !time.Now().Before(e.backoffUntil))
+	e.mu.Unlock()
+	return more
 }
 
 // send marshals and posts one batch, halving it if the encoded payload is over
 // otlpMaxBodyBytes. Splitting locally beats learning the same thing from a 413:
 // it costs no round trip and does not depend on the collector reporting the
 // limit correctly.
-func (e *OTLPExporter) send(spans []*Span) {
+func (e *OTLPExporter) send(spans []*Span) bool {
 	body, err := proto.Marshal(e.encode(spans))
 	if err != nil {
 		// The batch is gone: count it, or the one drop path that takes out
 		// spans which were themselves fine stays invisible to Dropped().
 		e.dropped.Add(int64(len(spans)))
 		slog.Error("otlp exporter: marshal failed, dropping batch", "error", err, "count", len(spans))
-		return
+		return false
 	}
 
 	if len(body) > otlpMaxBodyBytes {
-		if len(spans) == 1 {
-			e.dropped.Add(1)
+		if len(spans) <= 1 {
+			e.dropped.Add(int64(len(spans)))
 			slog.Error("otlp exporter: single span exceeds the payload limit, dropping",
 				"bytes", len(body), "limit", otlpMaxBodyBytes)
-			return
+			return false
 		}
 		mid := len(spans) / 2
-		e.send(spans[:mid])
-		e.send(spans[mid:])
-		return
+		left := append([]*Span(nil), spans[:mid]...)
+		right := append([]*Span(nil), spans[mid:]...)
+		f1 := e.send(left)
+		f2 := e.send(right)
+		return f1 || f2
 	}
 
 	req, err := http.NewRequest(http.MethodPost, e.url, bytes.NewReader(body))
 	if err != nil {
-		slog.Error("otlp exporter: create request failed", "error", err)
-		return
+		e.dropped.Add(int64(len(spans)))
+		slog.Error("otlp exporter: create request failed, dropping spans", "error", err, "count", len(spans))
+		return false
 	}
 	req.Header.Set("Content-Type", otlpContentType)
 	for k, v := range e.headers {
@@ -322,7 +390,7 @@ func (e *OTLPExporter) send(spans []*Span) {
 	resp, err := e.client.Do(req)
 	if err != nil {
 		e.retry(spans, "send failed", slog.Any("error", err))
-		return
+		return true
 	}
 	defer resp.Body.Close()
 
@@ -330,6 +398,7 @@ func (e *OTLPExporter) send(spans []*Span) {
 	case resp.StatusCode >= 500:
 		e.applyRetryAfter(resp.Header.Get("Retry-After"))
 		e.retry(spans, "collector server error", slog.Int("status", resp.StatusCode))
+		return true
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		// Called out separately: every span will be discarded for as long as
 		// the credential is wrong, and nothing else in the gateway looks broken.
@@ -341,10 +410,12 @@ func (e *OTLPExporter) send(spans []*Span) {
 		slog.Error("otlp exporter: collector rejected the credentials, dropping spans — check otel.headers",
 			"status", resp.StatusCode, "count", len(spans), "url", e.url,
 			"header_names", headerNames(e.headers))
+		return false
 	case resp.StatusCode == http.StatusTooManyRequests:
 		// Overloaded, not wrong. Honor Retry-After if supplied.
 		e.applyRetryAfter(resp.Header.Get("Retry-After"))
 		e.retry(spans, "collector rate limited", slog.Int("status", resp.StatusCode))
+		return true
 	case resp.StatusCode >= 400:
 		// Malformed payload or wrong endpoint — a retry sends the same bytes.
 		e.mu.Lock()
@@ -354,12 +425,14 @@ func (e *OTLPExporter) send(spans []*Span) {
 		e.dropped.Add(int64(len(spans)))
 		slog.Error("otlp exporter: collector rejected batch, dropping spans",
 			"status", resp.StatusCode, "count", len(spans), "url", e.url)
+		return false
 	default:
 		e.mu.Lock()
 		e.consecutiveFails = 0
 		e.backoffUntil = time.Time{}
 		e.mu.Unlock()
 		slog.Debug("otlp exporter: sent spans", "count", len(spans), "status", resp.StatusCode)
+		return false
 	}
 }
 
@@ -442,7 +515,10 @@ func (e *OTLPExporter) retry(spans []*Span, reason string, attr slog.Attr) {
 	dropped := total - kept
 
 	// Failed spans go to the front so the oldest telemetry still leaves first.
-	e.buffer = append(spans, e.buffer...)
+	requeued := make([]*Span, 0, len(spans)+len(e.buffer))
+	requeued = append(requeued, spans...)
+	requeued = append(requeued, e.buffer...)
+	e.buffer = requeued
 	e.bufferBytes += keptBytes
 	e.mu.Unlock()
 
@@ -529,6 +605,8 @@ func encodeSpan(s *Span) *tracepb.Span {
 		if msg, ok := s.Attributes["error.message"].(string); ok {
 			pb.Status.Message = msg
 		}
+	} else if s.Status == StatusUnset.String() {
+		pb.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_UNSET}
 	} else {
 		pb.Status = &tracepb.Status{Code: tracepb.Status_STATUS_CODE_OK}
 	}

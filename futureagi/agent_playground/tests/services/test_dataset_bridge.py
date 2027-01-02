@@ -14,6 +14,7 @@ from agent_playground.models.choices import (
 from agent_playground.models.node import Node
 from agent_playground.models.port import Port
 from agent_playground.services.dataset_bridge import (
+    build_input_payload,
     commit_draft_prompt_versions,
     execute_rows,
     sync_dataset_columns,
@@ -173,6 +174,7 @@ class TestExecuteRows:
         mock_start.assert_called_once_with(
             graph_version_id=str(graph_version.id),
             input_payload={},
+            max_concurrent_nodes=10,
             task_queue="tasks_l",
         )
 
@@ -236,6 +238,57 @@ class TestExecuteRows:
             assert col.name in payload
             assert payload[col.name] == f"value for {col.name}"
 
+    @pytest.mark.parametrize(
+        "value,port_fields,expected",
+        [
+            (None, {}, None),
+            ("", {}, None),
+            (" \n\t", {}, None),
+            ("  Paris ", {}, "  Paris "),
+            ("0", {}, "0"),
+            # Blank text is a value where the input can do without one.
+            ("", {"required": False}, ""),
+            ("", {"default_value": "Rome"}, ""),
+        ],
+    )
+    def test_cleared_cell_of_a_required_input_is_sent_as_never_filled(
+        self,
+        graph_version,
+        dynamic_node,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+        value,
+        port_fields,
+        expected,
+    ):
+        """Only the cleared cell changes; the row's other input is kept."""
+        row, (cell, _) = dataset_row_with_cells
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="input_text",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+            **port_fields,
+        )
+        Port.no_workspace_objects.create(
+            node=dynamic_node,
+            key="custom",
+            display_name="context",
+            direction=PortDirection.INPUT,
+            data_schema={"type": "string"},
+        )
+        cell.value = value
+        cell.save()
+
+        with patch(self.START_EXEC_PATH, return_value="run") as mock_start:
+            execute_rows(graph_version, dataset)
+
+        payload = {"input_text": expected, "context": "value for context"}
+        assert mock_start.call_args[1]["input_payload"] == payload
+        assert build_input_payload(graph_version, row) == payload
+
     def test_with_rows_passes_requested_task_queue(
         self,
         graph_version,
@@ -266,6 +319,87 @@ class TestExecuteRows:
 
         assert result == [fake_exec_id]
         assert mock_start.call_args[1]["task_queue"] == "agent-playground-test"
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 10
+
+    def test_forwards_explicit_max_concurrent_nodes(
+        self,
+        graph_version,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+    ):
+        """The chosen step concurrency is forwarded to Temporal dispatch."""
+        port_names = [col.name for col in dataset_columns]
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, port_names),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(
+                graph_version,
+                dataset,
+                row_ids=None,
+                max_concurrent_nodes=3,
+            )
+
+        assert result == [fake_exec_id]
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 3
+
+    def test_uses_graph_stored_concurrency_when_not_passed(
+        self,
+        graph_version,
+        dataset,
+        dataset_columns,
+        dataset_row_with_cells,
+    ):
+        """If the caller omits concurrency, the agent's stored value is used."""
+        graph_version.graph.max_concurrent_nodes = 4
+        graph_version.graph.save()
+        port_names = [col.name for col in dataset_columns]
+        fake_exec_id = str(uuid.uuid4())
+
+        with (
+            patch(
+                self.EXPOSED_PORTS_PATH,
+                side_effect=self._mock_exposed_ports(graph_version.id, port_names),
+            ),
+            patch(
+                self.START_EXEC_PATH,
+                return_value=fake_exec_id,
+            ) as mock_start,
+        ):
+            result = execute_rows(graph_version, dataset, row_ids=None)
+
+        assert result == [fake_exec_id]
+        assert mock_start.call_args[1]["max_concurrent_nodes"] == 4
+
+    def test_rejects_non_positive_max_concurrent_nodes(self, graph_version, dataset):
+        """Zero/negative values are refused before any run is started."""
+        with patch(self.START_EXEC_PATH) as mock_start:
+            with pytest.raises(ValueError, match="greater than zero"):
+                execute_rows(
+                    graph_version, dataset, row_ids=None, max_concurrent_nodes=0
+                )
+            with pytest.raises(ValueError, match="greater than zero"):
+                execute_rows(
+                    graph_version, dataset, row_ids=None, max_concurrent_nodes=-2
+                )
+            with pytest.raises(ValueError, match="at most 2147483647"):
+                execute_rows(
+                    graph_version,
+                    dataset,
+                    row_ids=None,
+                    max_concurrent_nodes=2_147_483_648,
+                )
+
+        mock_start.assert_not_called()
 
 
 @pytest.mark.unit

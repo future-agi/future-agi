@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: gleap
+version: 1.0.0
+name: Gleap
+description: 'Gleap''s official MCP server: tickets, contacts, CRM, help center and support stats. OAuth sign-in.'
+vendor:
+  name: Gleap
+  domains:
+  - gleap.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.gleap.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.gleap.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

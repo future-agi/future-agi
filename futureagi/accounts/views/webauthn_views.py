@@ -2,6 +2,7 @@ import json
 
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 from rest_framework import status
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -91,11 +92,20 @@ class PasskeyRegisterVerifyView(APIView):
         credential_response = request.validated_data["credential"]
         name = request.validated_data.get("name", "")
 
+        if isinstance(credential_response, str):
+            try:
+                credential_response = json.loads(credential_response)
+            except (json.JSONDecodeError, TypeError):
+                return self._gm.bad_request("Invalid credential data.")
+        if not isinstance(credential_response, dict):
+            return self._gm.bad_request("Invalid credential data.")
+
         try:
-            # Retrieve the stored challenge
+            # Consume the one-time registration challenge atomically before verification
+            # so concurrent or replayed requests cannot reuse the same ceremony.
             challenge_key = f"webauthn_reg_challenge:{request.user.id}"
             stored_challenge = cache.get(challenge_key)
-            if not stored_challenge:
+            if not stored_challenge or not cache.delete(challenge_key):
                 return self._gm.bad_request("Registration challenge expired.")
 
             from webauthn.helpers import base64url_to_bytes
@@ -205,13 +215,18 @@ class PasskeyDetailView(APIView):
     @validated_request(responses={204: "Passkey deleted.", **ACCOUNTS_ERROR_RESPONSES})
     def delete(self, request, pk):
         try:
-            passkey = WebAuthnCredential.objects.get(id=pk, user=request.user)
+            # Sign-in locks the same row while it checks the passkey. Only the
+            # removal runs under the lock, so no other row is locked with it.
+            with transaction.atomic():
+                passkey = WebAuthnCredential.objects.select_for_update().get(
+                    id=pk, user=request.user
+                )
+                passkey.delete()
         except WebAuthnCredential.DoesNotExist:
             return self._gm.not_found("Passkey not found.")
 
         passkey_id = passkey.id
         passkey_name = passkey.name
-        passkey.delete()
 
         org = getattr(request, "organization", None) or getattr(
             request.user, "organization", None
@@ -286,14 +301,19 @@ class PasskeyAuthenticateVerifyView(APIView):
                 credential_response = json.loads(credential_response)
             except (json.JSONDecodeError, TypeError):
                 return self._gm.bad_request("Invalid credential data.")
+        if not isinstance(credential_response, dict):
+            return self._gm.bad_request("Invalid credential data.")
 
         try:
             # Get stored challenge — session_id at top level of request
             session_id = request.validated_data.get(
                 "session_id", ""
             ) or credential_response.pop("_session_id", "")
-            raw_data = cache.get(f"webauthn_auth_challenge:{session_id}")
-            if not raw_data:
+            challenge_key = f"webauthn_auth_challenge:{session_id}"
+            raw_data = cache.get(challenge_key)
+            # One use, whatever the outcome: only the request that actually removes
+            # the challenge key may proceed with verification.
+            if not raw_data or not cache.delete(challenge_key):
                 return self._gm.bad_request("Authentication challenge expired.")
 
             challenge_data = json.loads(raw_data)
@@ -305,11 +325,8 @@ class PasskeyAuthenticateVerifyView(APIView):
                 credential_response, expected_challenge
             )
 
-            # Clean up challenge
-            cache.delete(f"webauthn_auth_challenge:{session_id}")
-
-            # Issue tokens
-            tokens = issue_tokens(user)
+            # Issue tokens: the passkey was just verified.
+            tokens = issue_tokens(user, interactive=True)
             return Response(tokens)
 
         except WebAuthnCredential.DoesNotExist:

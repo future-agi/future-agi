@@ -37,7 +37,7 @@ const ImagesDatapointCard = ({ value, column }) => {
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Iconify
             icon="solar:gallery-linear"
-            sx={{ width: 20, height: 20, color: "text.secondary" }}
+            sx={{ width: 18, height: 18, color: "text.secondary" }}
           />
           <Typography
             variant="s1"

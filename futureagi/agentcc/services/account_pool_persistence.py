@@ -2,6 +2,7 @@
 
 import structlog
 from cryptography.fernet import InvalidToken
+from django.utils import timezone
 
 from agentcc.models import (
     AgentccAccountPoolOAuthConfig,
@@ -35,8 +36,8 @@ def _decrypt_payload(blob):
         return {}
 
 
-def _normalize_model_ids(values):
-    out = []
+def _normalize_model_ids(values) -> list[str]:
+    out: list[str] = []
     seen = set()
     for raw in values or []:
         item = str(raw or "").strip()
@@ -55,6 +56,193 @@ def _merge_model_ids(*groups):
                 seen.add(item)
                 merged.append(item)
     return merged
+
+
+def _effective_models(user_models, discovered_models, reported_models):
+    """The models an account serves: the chosen and the discovered ones. What
+    the gateway reported counts only while neither is known."""
+    return _merge_model_ids(user_models, discovered_models) or _normalize_model_ids(
+        reported_models
+    )
+
+
+# Every fallback list a gateway release has had, by the provider names it goes by
+# (agentcc-gateway internal/accountpool DefaultModelsForProvider).
+FALLBACK_MODELS = (
+    (
+        ("openai-codex", "codex", "chatgpt"),
+        (
+            ("gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.4"),
+            (
+                "gpt-5.3-codex",
+                "gpt-5.2-codex",
+                "gpt-5.1-codex-max",
+                "gpt-5.1-codex-mini",
+                "o4-mini",
+            ),
+        ),
+    ),
+    (
+        ("openai", "openai-oidc"),
+        (("gpt-6.2-sol", "gpt-6.1-terra", "gpt-4.1", "gpt-4o", "gpt-4o-mini"),),
+    ),
+    (
+        ("anthropic", "anthropic-oauth"),
+        (
+            (
+                "claude-opus-4-6",
+                "claude-sonnet-4-6",
+                "claude-haiku-4-5",
+                "claude-sonnet-4-5",
+            ),
+            (
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-sonnet-4-6",
+                "claude-sonnet-4-5",
+            ),
+        ),
+    ),
+    (
+        ("google", "gemini", "google-oauth", "vertex"),
+        (
+            (
+                "gemini-4-neon",
+                "gemini-4-hydrogen",
+                "gemini-4-carbon",
+                "gemini-4-argon",
+                "gemini-3-flash",
+            ),
+        ),
+    ),
+    (("xai", "grok", "xai-oauth"), (("grok-4.7", "grok-4.6", "grok-4.5"),)),
+    (
+        ("kimi", "moonshot", "kimi-oauth"),
+        (
+            ("kimi-k3.1-pro", "moonshot-v1-128k"),
+            ("kimi-for-coding", "kimi-k3.1-pro", "moonshot-v1-128k"),
+        ),
+    ),
+    (
+        ("meta", "llama"),
+        (
+            (
+                "muse-ember",
+                "muse-wonder-1.0",
+                "llama-4-maverick",
+                "llama-4-scout",
+                "llama-3.3-70b-instruct",
+            ),
+        ),
+    ),
+    (
+        ("github-models", "github"),
+        (
+            (
+                "openai/gpt-6.2-sol",
+                "openai/gpt-4.1",
+                "openai/gpt-4o",
+                "meta/llama-4-maverick",
+            ),
+        ),
+    ),
+    (
+        ("deepseek",),
+        (
+            (
+                "deepseek-v4.1-flash",
+                "deepseek-v4-pro",
+                "deepseek-chat",
+                "deepseek-reasoner",
+            ),
+        ),
+    ),
+    (
+        ("mistral",),
+        (("mistral-large-4-0", "mistral-large-latest", "codestral-latest"),),
+    ),
+    (("groq",), (("llama-3.3-70b-versatile", "qwen-qwq-32b"),)),
+    (
+        ("qwen", "dashscope", "alibaba", "qwen-oauth"),
+        (("qwen4-max", "qwen4-35b-a3b", "qwen3.8-flash"),),
+    ),
+    (
+        ("openrouter", "openrouter-oauth"),
+        (
+            (
+                "openrouter/auto",
+                "anthropic/claude-sonnet-5.5",
+                "openai/gpt-6.2-sol",
+            ),
+        ),
+    ),
+    (
+        ("azure", "azure-entra"),
+        (("gpt-6.2-sol", "gpt-4.1", "gpt-4o", "o4-mini"),),
+    ),
+    (
+        ("bedrock", "aws"),
+        (
+            (
+                "anthropic.claude-sonnet-5-5",
+                "anthropic.claude-opus-5-5",
+                "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            ),
+        ),
+    ),
+    (("custom", "custom-oidc"), (("custom/default",),)),
+)
+_FALLBACK_MODELS_BY_PROVIDER = {
+    name: lists for names, lists in FALLBACK_MODELS for name in names
+}
+
+
+def holds_a_fallback_list(user_models, *providers) -> bool:
+    """Whether ``user_models`` is exactly a fallback list of these providers.
+
+    The order does not matter. A list with one more or one fewer model is a
+    person's own choice.
+    """
+    chosen = set(_normalize_model_ids(user_models))
+    return any(
+        chosen == set(fallback)
+        for provider in providers
+        for fallback in _FALLBACK_MODELS_BY_PROVIDER.get(
+            str(provider or "").strip().lower(), ()
+        )
+    )
+
+
+def strip_polluted_fallback_user_models(
+    provider, oauth_provider, user_models
+) -> list[str]:
+    """Return ``[]`` when ``user_models`` is exactly a gateway fallback list
+    for ``provider``/``oauth_provider``; otherwise return all of the normalized
+    ``user_models``.
+    """
+    normalized = _normalize_model_ids(user_models)
+    if normalized and holds_a_fallback_list(normalized, provider, oauth_provider):
+        return []
+    return normalized
+
+
+def _saved_model_fields(rec):
+    """The model fields of a saved account, the same wherever it is sent."""
+    user_models = strip_polluted_fallback_user_models(
+        getattr(rec, "provider", ""),
+        getattr(rec, "oauth_provider", ""),
+        getattr(rec, "user_models", None),
+    )
+    discovered_models = _normalize_model_ids(getattr(rec, "discovered_models", None))
+    return {
+        "models": _effective_models(
+            user_models, discovered_models, getattr(rec, "models_list", None)
+        ),
+        "user_models": user_models,
+        "discovered_models": discovered_models,
+        "models_verified": bool(getattr(rec, "models_verified", False)),
+    }
 
 
 def persist_account_record(
@@ -81,6 +269,8 @@ def persist_account_record(
     User-chosen model IDs (`user_models`) and live-discovered model IDs
     (`discovered_models`) are stored separately so refreshes or rehydration
     never erase user-chosen IDs, and unverified states remain explicit.
+    `models_list` is only what the gateway reported, which for a new account can
+    be its fallback list: it never becomes the user's choice.
     """
     existing = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
@@ -90,11 +280,13 @@ def persist_account_record(
     if user_models is not None:
         resolved_user_models = _normalize_model_ids(user_models)
     elif existing is not None:
-        resolved_user_models = _normalize_model_ids(
-            getattr(existing, "user_models", None)
+        resolved_user_models = strip_polluted_fallback_user_models(
+            provider or getattr(existing, "provider", ""),
+            oauth_provider or getattr(existing, "oauth_provider", ""),
+            getattr(existing, "user_models", None),
         )
     else:
-        resolved_user_models = _normalize_model_ids(models_list)
+        resolved_user_models = []
 
     if discovered_models is not None:
         resolved_discovered = _normalize_model_ids(discovered_models)
@@ -114,10 +306,17 @@ def persist_account_record(
     else:
         resolved_verified = False
 
-    effective_models = _merge_model_ids(
-        resolved_user_models,
-        resolved_discovered,
-        models_list if user_models is None and discovered_models is None else [],
+    reported_models = (
+        models_list
+        if models_list is not None
+        else (
+            getattr(existing, "models_list", None)
+            if existing is not None and user_models is None
+            else None
+        )
+    )
+    effective_models = _effective_models(
+        resolved_user_models, resolved_discovered, reported_models
     )
 
     defaults = {
@@ -148,13 +347,25 @@ def persist_account_record(
 
 
 def update_persisted_account(org_id, gateway_account_id, patch):
-    rec = AgentccAccountPoolRecord.objects.filter(
+    """Save ``patch`` on a connected account; None when it is not connected.
+
+    The user's own choice arrives as ``user_models``. ``models`` is not read: the
+    gateway uses that name for everything an account serves.
+    """
+    connected = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
         deleted=False,
-    ).first()
+    )
+    rec = connected.first()
     if rec is None:
         return None
+    changed = {}
+
+    def put(field, value):
+        setattr(rec, field, value)
+        changed[field] = value
+
     for field in (
         "label",
         "scope",
@@ -166,36 +377,65 @@ def update_persisted_account(org_id, gateway_account_id, patch):
         "strategy",
     ):
         if field in patch:
-            setattr(rec, field, patch[field])
+            if field == "scope":
+                raw_scope = patch[field]
+                if raw_scope is None or not str(raw_scope).strip():
+                    continue
+                put(field, str(raw_scope).strip())
+            else:
+                put(field, patch[field])
     models_changed = False
-    if isinstance(patch.get("user_models"), list):
-        rec.user_models = _normalize_model_ids(patch["user_models"])
+    explicit_user_models = isinstance(patch.get("user_models"), list)
+    if explicit_user_models:
+        put("user_models", _normalize_model_ids(patch["user_models"]))
         models_changed = True
-    elif isinstance(patch.get("models"), list):
-        # Explicit PATCH models are user-chosen and kept separate from discovery.
-        rec.user_models = _normalize_model_ids(patch["models"])
-        models_changed = True
+    else:
+        existing_user_models = _normalize_model_ids(getattr(rec, "user_models", None))
+        cleaned_user_models = strip_polluted_fallback_user_models(
+            getattr(rec, "provider", ""),
+            getattr(rec, "oauth_provider", ""),
+            existing_user_models,
+        )
+        if existing_user_models and not cleaned_user_models:
+            put("user_models", [])
+            models_changed = True
     if isinstance(patch.get("discovered_models"), list):
-        rec.discovered_models = _normalize_model_ids(patch["discovered_models"])
-        rec.models_verified = (
+        put("discovered_models", _normalize_model_ids(patch["discovered_models"]))
+        put(
+            "models_verified",
             bool(patch["models_verified"])
             if "models_verified" in patch
-            else len(rec.discovered_models) > 0
+            else len(rec.discovered_models) > 0,
         )
         models_changed = True
     elif "models_verified" in patch:
-        rec.models_verified = bool(patch["models_verified"])
+        put("models_verified", bool(patch["models_verified"]))
     if models_changed:
-        rec.models_list = _merge_model_ids(rec.user_models, rec.discovered_models)
+        put(
+            "models_list",
+            _effective_models(
+                rec.user_models,
+                rec.discovered_models,
+                None if explicit_user_models else getattr(rec, "models_list", None),
+            ),
+        )
     if isinstance(patch.get("credentials"), dict) and patch["credentials"]:
-        rec.encrypted_credentials = _encrypt_payload(patch["credentials"])
-    rec.save()
+        put("encrypted_credentials", _encrypt_payload(patch["credentials"]))
+    # Only while the account is still connected: somebody can disconnect it
+    # between the read above and this write, for example while the gateway
+    # sends a renewed sign-in. Saving the whole row would connect it again.
+    if not connected.update(updated_at=timezone.now(), **changed):
+        return None
     return rec
 
 
 def soft_delete_persisted_account(
     org_id, gateway_account_id, *, caller_user_id="", role="admin"
 ):
+    """Disconnect an account and empty its stored sign-in in the same write.
+
+    The row stays without it, so that the account is known as disconnected.
+    """
     qs = AgentccAccountPoolRecord.objects.filter(
         organization_id=org_id,
         gateway_account_id=str(gateway_account_id),
@@ -205,7 +445,14 @@ def soft_delete_persisted_account(
         if not caller_user_id:
             return 0
         qs = qs.filter(owner_user_id=str(caller_user_id))
-    return qs.update(deleted=True)
+    disconnected = qs.update(deleted=True, encrypted_credentials=b"")
+    if disconnected:
+        # An older server can still run beside this one for a while and leave a
+        # stored sign-in on what it disconnects.
+        AgentccAccountPoolRecord.all_objects.filter(
+            organization_id=org_id, deleted=True
+        ).exclude(encrypted_credentials=b"").update(encrypted_credentials=b"")
+    return disconnected
 
 
 def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
@@ -220,16 +467,7 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
             "auth_type": r.auth_type,
             "scope": r.scope,
             "owner_user_id": r.owner_user_id,
-            "models": _merge_model_ids(
-                getattr(r, "user_models", None),
-                getattr(r, "discovered_models", None),
-                getattr(r, "models_list", None),
-            ),
-            "user_models": _normalize_model_ids(getattr(r, "user_models", None)),
-            "discovered_models": _normalize_model_ids(
-                getattr(r, "discovered_models", None)
-            ),
-            "models_verified": bool(getattr(r, "models_verified", False)),
+            **_saved_model_fields(r),
             "models_status": (
                 "verified" if getattr(r, "models_verified", False) else "unverified"
             ),
@@ -295,6 +533,28 @@ def persist_oauth_client_config(
     return cfg
 
 
+def list_persisted_oauth_client_configs(org_id):
+    """Return bounded, secret-free saved OAuth client app configs for ``org_id``."""
+    rows = (
+        AgentccAccountPoolOAuthConfig.objects.filter(
+            organization_id=org_id, deleted=False
+        )
+        .only("provider", "client_id", "redirect_uri", "encrypted_client_secret")
+        .order_by("provider")[:50]
+    )
+    return [
+        {
+            "provider": str(cfg.provider or "").strip().lower(),
+            "client_id": str(cfg.client_id or "").strip(),
+            "redirect_uri": str(cfg.redirect_uri or "").strip(),
+            "configured": bool(str(cfg.client_id or "").strip()),
+            "has_secret": bool(cfg.encrypted_client_secret),
+        }
+        for cfg in rows
+        if str(cfg.client_id or "").strip()
+    ]
+
+
 def get_persisted_pool_policy(org_id):
     policy = AgentccAccountPoolPolicy.objects.filter(
         organization_id=org_id, deleted=False
@@ -335,8 +595,9 @@ def rehydrate_org_policy_to_gateway(client, org_id, headers, gateway_policy=None
     if all(current.get(k) == v for k, v in persisted.items()):
         return {**current, **persisted}
     try:
+        # The gateway serves this path as GET and POST only; a PUT is a 405.
         gw_status, _ = client.account_pools_request(
-            "PUT",
+            "POST",
             "/-/account-pools/policy",
             headers=headers,
             json_body=persisted,
@@ -386,9 +647,14 @@ def rehydrate_oauth_configs_to_gateway(client, org_id, headers):
 
 
 def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None):
-    """Replay durable Postgres Connected Accounts missing from the gateway pool.
+    """Put back the saved shared accounts that the gateway has lost.
 
-    Only OAuth accounts with stored credentials are replayed; accounts that were
+    Each goes to the gateway's restore route, which keeps the saved ID, owner and
+    pause. The create route would make another account under a new ID on every
+    call, which no saved record names and nobody could disconnect. A gateway
+    without the restore route answers an error, and the account stays missing.
+
+    Only OAuth accounts with stored credentials are sent; accounts that were
     never mirrored (or are not OAuth) are left for the user to reconnect.
     """
     rehydrated = 0
@@ -398,46 +664,168 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
     ):
         if rec.gateway_account_id in present or not rec.encrypted_credentials:
             continue
+        # Rehydration is an organization-admin recovery path. Personal records
+        # belong to their original member and must never be replayed into the
+        # shared gateway pool during another member's visit.
+        if (str(rec.scope or "").strip().lower() or "personal") == "personal":
+            continue
         if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
             continue
-        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
-        discovered_models = _normalize_model_ids(
-            getattr(rec, "discovered_models", None)
-        )
-        effective_models = _merge_model_ids(
-            user_models, discovered_models, getattr(rec, "models_list", None)
-        )
         payload = {
             "id": rec.gateway_account_id,
             "provider": rec.provider,
             "label": rec.label,
             "auth_type": rec.auth_type,
-            "scope": rec.scope,
+            "scope": (rec.scope or "").strip() or "personal",
             "owner_user_id": rec.owner_user_id,
-            "models": effective_models,
-            "user_models": user_models,
-            "discovered_models": discovered_models,
-            "models_verified": bool(getattr(rec, "models_verified", False)),
-            "paused": rec.paused,
+            **_saved_model_fields(rec),
+            "paused": bool(rec.paused),
             "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
             "priority": rec.priority,
             "weight": rec.weight,
             "daily_token_cap": rec.daily_token_cap,
             "monthly_usd_cap": rec.monthly_usd_cap,
             "credentials": _decrypt_payload(rec.encrypted_credentials),
         }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            payload["base_url"] = base_url
         try:
             gw_status, _ = client.account_pools_request(
                 "POST",
-                "/-/account-pools",
+                "/-/account-pools/restore",
                 headers=headers,
                 json_body=payload,
                 timeout=5.0,
             )
-            if 200 <= gw_status < 300:
-                rehydrated += 1
         except (GatewayClientError, OSError):
             logger.warning(
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
             )
+            continue
+        if 200 <= gw_status < 300:
+            rehydrated += 1
+        else:
+            logger.warning(
+                "account_pool_rehydrate_rejected",
+                account_id=rec.gateway_account_id,
+                status_code=gw_status,
+            )
     return rehydrated
+
+
+def _positive_float(value, default: float) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _positive_int(value, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def export_internal_rehydration_state() -> dict[str, list[dict]]:
+    """Export active durable pool policies and encrypted OAuth accounts for gateway
+    startup rehydration after a Redis/file store wipe (served only over the
+    admin-token internal route)."""
+    policies: list[dict] = []
+    for pol in AgentccAccountPoolPolicy.objects.filter(deleted=False):
+        cfg = pol.policy_config if isinstance(pol.policy_config, dict) else {}
+        gw_pol = gateway_policy_payload(cfg)
+        strategy = (
+            str(
+                gw_pol.get("strategy")
+                or gw_pol.get("default_strategy")
+                or "cache_sticky_balanced"
+            ).strip()
+            or "cache_sticky_balanced"
+        )
+        managed_prompt_caching = gw_pol.get("managed_prompt_caching")
+        if managed_prompt_caching is None:
+            managed_prompt_caching = True
+        policies.append(
+            {
+                "workspace_id": str(pol.organization_id),
+                "fallback_to_byok": bool(gw_pol.get("fallback_to_byok", True)),
+                "strategy": strategy,
+                "managed_prompt_caching": bool(managed_prompt_caching),
+                "soft_balance_cap_pct": _positive_float(
+                    gw_pol.get("soft_balance_cap_pct"), 80.0
+                ),
+                "sticky_affinity_ttl_sec": _positive_int(
+                    gw_pol.get("sticky_affinity_ttl_sec"), 600
+                ),
+            }
+        )
+
+    oauth_client_configs: list[dict[str, object]] = []
+    for oauth_cfg in AgentccAccountPoolOAuthConfig.objects.filter(deleted=False):
+        secret = _decrypt_payload(oauth_cfg.encrypted_client_secret)
+        oauth_client_configs.append(
+            {
+                "workspace_id": str(oauth_cfg.organization_id),
+                "config": {
+                    "provider": oauth_cfg.provider,
+                    "client_id": oauth_cfg.client_id,
+                    "client_secret": secret.get("client_secret", "")
+                    if isinstance(secret, dict)
+                    else "",
+                    "redirect_uri": oauth_cfg.redirect_uri,
+                    "auth_url": oauth_cfg.auth_url,
+                    "token_url": oauth_cfg.token_url,
+                    "scopes": list(oauth_cfg.scopes or []),
+                },
+            }
+        )
+
+    accounts: list[dict] = []
+    for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
+        if not rec.encrypted_credentials:
+            continue
+        if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
+            continue
+        creds = _decrypt_payload(rec.encrypted_credentials)
+        if not isinstance(creds, dict) or not creds:
+            continue
+        account_payload = {
+            "id": rec.gateway_account_id,
+            "provider": rec.provider,
+            "label": rec.label,
+            "auth_type": rec.auth_type,
+            "scope": (rec.scope or "").strip() or "personal",
+            **_saved_model_fields(rec),
+            "paused": bool(rec.paused),
+            "oauth_provider": rec.oauth_provider,
+            "oauth_scopes": list(getattr(rec, "oauth_scopes", None) or []),
+            "priority": rec.priority,
+            "weight": rec.weight,
+            "daily_token_cap": rec.daily_token_cap,
+            "monthly_usd_cap": rec.monthly_usd_cap,
+            "credentials": creds,
+        }
+        base_url = str(getattr(rec, "base_url", "") or "").strip()
+        if base_url:
+            account_payload["base_url"] = base_url
+        accounts.append(
+            {
+                "workspace_id": str(rec.organization_id),
+                "owner_user_id": str(rec.owner_user_id or ""),
+                "account": account_payload,
+            }
+        )
+    return {
+        "policies": policies,
+        "accounts": accounts,
+        "oauth_client_configs": oauth_client_configs,
+    }

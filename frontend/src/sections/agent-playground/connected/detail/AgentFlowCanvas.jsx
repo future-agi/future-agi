@@ -117,7 +117,7 @@ function CanvasToolbar({ direction, onToggleDirection, onExpand, isFullscreen })
           >
             <Iconify
               icon={control.icon}
-              width={15}
+              width={14}
               sx={
                 control.rotate
                   ? { transform: "rotate(-90deg)", transition: "transform 160ms" }

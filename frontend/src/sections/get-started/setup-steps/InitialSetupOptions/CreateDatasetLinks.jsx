@@ -36,7 +36,7 @@ const CreateDatasetLinks = ({
           gap: "2px",
           flexDirection: "column",
           "& > ul > li::marker": {
-            fontSize: "12px",
+            fontSize: "11px",
             color: "text.disabled",
           },
         }}
@@ -48,19 +48,28 @@ const CreateDatasetLinks = ({
         >
           {heading}
         </Typography>
-        <ul style={{ paddingLeft: "26px", margin: "0" }}>
+        <Box
+          component="ul"
+          sx={{
+            pl: "20px",
+            m: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: "4px",
+          }}
+        >
           {descriptions?.map((item, index) => (
-            <li key={index} style={{ margin: 0, padding: 0, lineHeight: 0 }}>
-              <Typography
-                variant="s2"
-                fontWeight={"fontWeightMedium"}
-                color="text.secondary"
-              >
-                {item}
-              </Typography>
-            </li>
+            <Typography
+              key={index}
+              component="li"
+              variant="s2"
+              fontWeight={"fontWeightRegular"}
+              color="text.secondary"
+            >
+              {item}
+            </Typography>
           ))}
-        </ul>
+        </Box>
       </Box>
       <Box>
         <Box

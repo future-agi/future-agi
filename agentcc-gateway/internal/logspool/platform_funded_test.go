@@ -85,12 +85,12 @@ func TestAnEvictedPlatformFundedEntryLeavesNoTombstone(t *testing.T) {
 	first := batch(t, platformFundedEntry("org-a", "req-platform", 4, time.Now()), entry("org-a", "req-1", 1.5, time.Now()))
 	raw, _ := json.Marshal(first)
 	s, _ := testStore(t, "monthly", int64(len(raw))+64)
-	if n, err := s.Put(ctx, first); err != nil || n != 0 {
-		t.Fatalf("first Put = %d, %v", n, err)
+	if gone, err := s.Put(ctx, first); err != nil || gone.Batches != 0 || gone.Records != 0 {
+		t.Fatalf("first Put = %+v, %v", gone, err)
 	}
 	second := batch(t, entry("org-a", "req-2", 2.0, time.Now()))
-	if n, err := s.Put(ctx, second); err != nil || n != 1 {
-		t.Fatalf("second Put evicted %d (%v), want 1", n, err)
+	if gone, err := s.Put(ctx, second); err != nil || gone.Batches != 1 || gone.Records != 2 {
+		t.Fatalf("second Put evicted %+v, %v; want one batch with 2 records", gone, err)
 	}
 	if got := total(spendOf(t, s, "monthly"), "org-a"); got != 3.5 {
 		t.Fatalf("spool spend = %v, want 3.5 (the evicted 1.5 as a tombstone, and 2.0)", got)

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 MAX_TEMPLATE_IDS = 100
+READ_TIMEOUT_MS = 20_000
 FRESH_CACHE_SECONDS = 30
 STALE_CACHE_SECONDS = 6 * 60 * 60
 
@@ -176,8 +177,8 @@ def read_eval_list_charts(
     digest = hashlib.sha256(
         json.dumps(fingerprint, sort_keys=True).encode()
     ).hexdigest()
-    fresh_key = f"eval-list-charts:v2:fresh:{digest}"
-    stale_key = f"eval-list-charts:v2:stale:{digest}"
+    fresh_key = f"eval-list-charts:v3:fresh:{digest}"
+    stale_key = f"eval-list-charts:v3:stale:{digest}"
     cached = _cache_get(cache, fresh_key)
     if cached is not None:
         return _result(cached, query_complete=True, query_status="complete")
@@ -230,24 +231,20 @@ def read_eval_list_charts(
         else:
             scope.append("workspace_id = toUUID(%(workspace_id)s)")
 
-    failure = (
-        "status = %(error_status)s "
-        "OR lowerUTF8(eval_output_str) IN ('failed', 'fail') "
-        "OR eval_score = 0"
-    )
+    # Only a run that ended in an error is a failure. A Fail verdict or a score
+    # of 0 is a result, and eval_score is also 0 for the text a Pass/fail run
+    # stores.
     query = f"""
         SELECT
             source_id,
             toStartOfDay(created_at, 'UTC') AS bucket,
             count() AS total,
-            countIf({failure}) AS failures
+            countIf(status = %(error_status)s) AS failures
         FROM (
             SELECT
                 source_id,
                 created_at,
                 status,
-                eval_score,
-                eval_output_str,
                 deleted,
                 _peerdb_is_deleted
             FROM usage_apicalllog
@@ -262,7 +259,7 @@ def read_eval_list_charts(
     """
 
     try:
-        with application_read_context():
+        with application_read_context(execution_cap_ms=READ_TIMEOUT_MS):
             rows, _column_types, _query_time_ms = get_clickhouse_client().execute_read(
                 query,
                 params,

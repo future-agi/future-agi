@@ -1,4 +1,6 @@
 import axios from "src/utils/axios";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { OLD_API_REAUTH_CODE } from "src/utils/omega-old-api";
 
 // The keys the Console frame receives: customer Omega assertions minted by
 // Future AGI's own backend (POST /accounts/omega/session-exchange/ with
@@ -14,7 +16,9 @@ import axios from "src/utils/axios";
 //
 // Every assertion is one-use and short-lived, so nothing here caches one.
 export const OMEGA_AUDIENCE = "omega-squad";
-export const SESSION_EXCHANGE_PATH = "/accounts/omega/session-exchange/";
+export const SESSION_EXCHANGE_PATH = uncontractedApiPath(
+  "/accounts/omega/session-exchange/",
+);
 // The most keys one exchange call may mint (MAX_BATCH in
 // futureagi/accounts/omega_session.py; `want` is at most 8 in the contract).
 export const MAX_KEYS_PER_MINT = 8;
@@ -24,9 +28,14 @@ const MAX_TOKEN_LENGTH = 8192;
 // Same values as lane platform's OMEGA_STATE, plus the viewer & workspace refusals.
 export const MINT_STATE = Object.freeze({
   SIGNED_OUT: "signed-out",
+  // Support started this session for the person (403 support_session). It still
+  // works elsewhere in Future AGI, and never opens the Console.
+  SUPPORT: "support",
   REFUSED: "refused",
   // The exchange refused a viewer (403 omega_viewer_not_admitted, CP P10).
   VIEWER: "viewer",
+  // The exchange signed a key for an operator, and the Omega gateway takes none.
+  OPERATOR: "operator",
   // The user has no accessible workspace in this organization (403 workspace_required).
   NO_WORKSPACE: "no-workspace",
   UNAVAILABLE: "unavailable",
@@ -34,6 +43,7 @@ export const MINT_STATE = Object.freeze({
 
 export const VIEWER_REFUSAL_CODE = "omega_viewer_not_admitted";
 export const WORKSPACE_REQUIRED_CODE = "workspace_required";
+export const SUPPORT_SESSION_CODE = "support_session";
 
 export class AssertionMintError extends Error {
   constructor({ state, status = null, code = null, retryAfter = null }) {
@@ -63,6 +73,13 @@ function describeFailure(error) {
 }
 
 function stateFor(status, code) {
+  if ((status === 401 || status === 403) && code === SUPPORT_SESSION_CODE) {
+    return MINT_STATE.SUPPORT;
+  }
+  // The session is live and the API is about to be replaced: ask again.
+  if (status === 401 && code === OLD_API_REAUTH_CODE) {
+    return MINT_STATE.UNAVAILABLE;
+  }
   if (status === 401) return MINT_STATE.SIGNED_OUT;
   if (status === 403 && code === VIEWER_REFUSAL_CODE) return MINT_STATE.VIEWER;
   if (status === 403 && code === WORKSPACE_REQUIRED_CODE) {
@@ -78,6 +95,18 @@ const isAssertion = (value) =>
   typeof value === "string" &&
   value.startsWith(ASSERTION_PREFIX) &&
   value.length <= MAX_TOKEN_LENGTH;
+
+// The role a key was signed for, or null when it cannot be read. Only for what
+// the page says: the gateway and the Console check the signature.
+function roleOf(token) {
+  try {
+    const claims = token.slice(ASSERTION_PREFIX.length).split(".")[1];
+    const json = atob(claims.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json).role ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const clampCount = (count) =>
   Number.isInteger(count) && count > 1 ? Math.min(count, MAX_KEYS_PER_MINT) : 1;
@@ -129,6 +158,11 @@ export function createAssertionMinter({
         state: MINT_STATE.UNAVAILABLE,
         code: "invalid_session_exchange_response",
       });
+    }
+    // The gateway refuses an operator's key (services/omega-gateway/src/
+    // assertion.mjs), so it is no use to the frame, and the page says why.
+    if (roleOf(tokens[0]) === "operator") {
+      throw new AssertionMintError({ state: MINT_STATE.OPERATOR });
     }
     const lifetime = Number.isInteger(response.data.expiresIn)
       ? response.data.expiresIn

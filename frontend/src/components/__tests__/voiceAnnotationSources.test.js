@@ -120,6 +120,73 @@ describe("buildTraceAnnotationSources", () => {
     ]);
     expect(buildTraceAnnotationSources({})).toEqual([]);
   });
+
+  it("targets only the observation_span when a child span is selected", () => {
+    expect(
+      buildTraceAnnotationSources({
+        traceId: "trace-1",
+        spanId: "span-child",
+        rootSpanId: "span-root",
+        sessionId: "session-1",
+        projectId: "project-1",
+      }),
+    ).toEqual([
+      {
+        sourceType: "observation_span",
+        sourceId: "span-child",
+        projectId: "project-1",
+      },
+    ]);
+  });
+
+  it("keeps trace, span, and session sources when the root span is selected", () => {
+    expect(
+      buildTraceAnnotationSources({
+        traceId: "trace-1",
+        spanId: "span-root",
+        rootSpanId: "span-root",
+        sessionId: "session-1",
+        projectId: "project-1",
+      }),
+    ).toEqual([
+      {
+        sourceType: "trace",
+        sourceId: "trace-1",
+        spanNotesSourceId: "span-root",
+        projectId: "project-1",
+      },
+      {
+        sourceType: "observation_span",
+        sourceId: "span-root",
+        projectId: "project-1",
+      },
+      {
+        sourceType: "trace_session",
+        sourceId: "session-1",
+        spanNotesSourceId: "span-root",
+        projectId: "project-1",
+      },
+    ]);
+  });
+
+  it("targets only the observation_span when targetSpanOnly is set on the root span", () => {
+    expect(
+      buildTraceAnnotationSources({
+        traceId: "trace-1",
+        spanId: "span-root",
+        rootSpanId: "span-root",
+        sessionId: "session-1",
+        projectId: "project-1",
+        targetSpanOnly: true,
+      }),
+    ).toEqual([
+      {
+        sourceType: "observation_span",
+        sourceId: "span-root",
+        projectId: "project-1",
+      },
+    ]);
+  });
 });
 
 describe("annotation source project pin", () => {

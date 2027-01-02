@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -85,14 +86,42 @@ type orgFailover struct {
 // its providers serve the model. A request whose org configured none of
 // these allocates nothing here; its model fallback chains run as before
 // (runNonStream, the stream's tryModelFallbacks).
+func orgProviderRateLimitsOn(rl *tenant.RateLimitConfig) bool {
+	if rl == nil || !rl.Enabled {
+		return false
+	}
+	if len(rl.Providers) > 0 {
+		for _, b := range rl.Providers {
+			if b != nil && !b.IsZero() {
+				return true
+			}
+		}
+	}
+	return rl.Defaults != nil && rl.Defaults.Provider != nil && !rl.Defaults.Provider.IsZero()
+}
+
 func (h *Handlers) customerFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig) (*orgFailover, string) {
-	if orgCfg == nil || orgCfg.Routing == nil || !customerRoutingOn(orgCfg.Routing) || h.orgProviderCache == nil {
+	if orgCfg == nil || h.orgProviderCache == nil {
+		return nil, ""
+	}
+	routingOn := orgCfg.Routing != nil && customerRoutingOn(orgCfg.Routing)
+	if !routingOn && !orgProviderRateLimitsOn(orgCfg.RateLimiting) {
 		return nil, ""
 	}
 	key := rc.Metadata["org_provider_model_match"]
 	orgID := rc.Metadata["org_id"]
 	if key == "" || orgID == "" || !h.orgProvidersOnly(ctx, rc) {
 		return nil, ""
+	}
+	// Routing passes over the provider that model_map names for key when the
+	// org's rules or the key's provider list leave it out. The provider it chose
+	// instead then runs the request, under its own id for the model.
+	if mapped, _, ok := orgMappedRoute(orgCfg, key); ok && mapped != rc.Provider {
+		if own := orgCfg.Providers[rc.Provider]; orgProviderUsable(own) {
+			if listed, ok := orgProviderListing(own, rc.Provider, key); ok {
+				key = rc.Provider + "/" + listed
+			}
+		}
 	}
 	of := h.orgFailoverFor(orgID, orgCfg)
 	if of.router.TargetCount(key) == 0 {
@@ -143,6 +172,9 @@ func (h *Handlers) orgFailoverFor(orgID string, orgCfg *tenant.OrgConfig) *orgFa
 // refused.
 func (h *Handlers) buildOrgFailover(orgID string, orgCfg *tenant.OrgConfig, deps *InjectedDeps) *orgFailover {
 	r := orgCfg.Routing
+	if r == nil {
+		r = &tenant.RoutingConfig{}
+	}
 	of := &orgFailover{orgID: orgID, cfg: orgCfg, deps: deps, ids: make(map[string]string), latency: routing.NewLatencyTracker(0.3)}
 	of.health = routing.NewHealthMonitor(of.latency, nil)
 
@@ -255,17 +287,17 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 
 // record records an attempt on targetID that started at started and ended
 // with err, for the org's least-latency and adaptive strategies: a served
-// attempt's latency and success, or a failure. An attempt the client
-// cancelled (ctx) records nothing.
+// attempt's latency and success, or a failure. An attempt its caller ended
+// (ctx) or that was refused before dispatch records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if clientCancelled(ctx) {
+	if models.CallEndedByCaller(ctx, err) || models.NotTheProviders(err) || routing.DispatchRejection(err) != nil {
 		return
 	}
 	if err != nil {
 		of.health.RecordError(targetID, err)
 		return
 	}
-	of.latency.Record(targetID, time.Since(started))
+	of.latency.Record(targetID, answer.Elapsed(ctx, started))
 	of.health.RecordSuccess(targetID)
 }
 
@@ -287,6 +319,17 @@ func (of *orgFailover) stampStrategy(rc *models.RequestContext) {
 // customer key's, and key the model the failover's router knows the request
 // by.
 func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, effective *routing.Failover) (fo *routing.Failover, of *orgFailover, key string) {
+	// Dual-mode OSS bundle routing: when OSSRoutingController selected ordered
+	// targets (dedicated SGLang -> ZDR serverless spillover/failover, or ZDR
+	// serverless only in serverless mode), ALWAYS enforce that exact target
+	// chain so failover never hits dedicated GPUs in serverless mode or
+	// proprietary providers.
+	if ossTargets := bundleOSSTargetsFromContext(ctx); len(ossTargets) > 0 {
+		if bfo := h.bundleOSSFailover(rc, ossTargets, effective); bfo != nil {
+			return bfo, nil, rc.Model
+		}
+		return nil, nil, ""
+	}
 	// A provider lock or an already-resolved model fallback means only that
 	// provider: no failover re-routes the original model's targets.
 	if rc.ProviderLocked || (rc.Routing.FallbackPolicy != nil && rc.Routing.FallbackPolicy.Disabled) {
@@ -304,8 +347,12 @@ func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, 
 	if h.useProviderFailover(ctx, effective, rc) {
 		return effective, nil, rc.Model
 	}
+	// The organization has a key of its own for one of the gateway's targets: the run goes
+	// over those targets with it. A provider that only the organization has is none of
+	// them, and is called itself.
 	if rc.Metadata["org_provider_model_match"] != "" && rc.Metadata["billing_mode"] != billingManaged &&
-		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
+		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) &&
+		containsFold(h.registry.Router().PickableTargets(rc.Model, false, func(string) bool { return true }), rc.Provider) {
 		return effective, nil, rc.Model
 	}
 	return nil, nil, ""

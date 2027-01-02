@@ -130,8 +130,7 @@ def _execution(run_test, minutes, **fields):
     execution = TestExecution.objects.create(
         run_test=run_test,
         agent_definition=run_test.agent_definition,
-        status=TestExecution.ExecutionStatus.COMPLETED,
-        **fields,
+        **{"status": TestExecution.ExecutionStatus.COMPLETED, **fields},
     )
     _at(TestExecution, execution, minutes)
     return execution
@@ -312,10 +311,14 @@ def _observed(agent, user, *, enabled=True, link_production=False):
     return project
 
 
-def _names(auth_client, **filters):
+def _names_in_order(auth_client, **filters):
     response = auth_client.get(AGENTS, {"limit": 50, **filters})
     assert response.status_code == status.HTTP_200_OK, response.content
-    return sorted(row["agent_name"] for row in response.json()["results"])
+    return [row["agent_name"] for row in response.json()["results"]]
+
+
+def _names(auth_client, **filters):
+    return sorted(_names_in_order(auth_client, **filters))
 
 
 @pytest.mark.django_db
@@ -417,6 +420,8 @@ def test_the_observe_filter_reads_each_agent_the_way_its_column_does(
         {"source": ["vapi", "not-a-source"]},
         {"observe": "maybe"},
         {"agent_type": "fax"},
+        {"ordering": "organization_id"},
+        {"ordering": "--agent_name"},
     ],
 )
 def test_list_rejects_a_filter_value_it_does_not_know(auth_client, filters):
@@ -479,6 +484,106 @@ def test_a_filtered_list_counts_and_pages_only_the_matching_agents(
     assert sorted(names) == [f"Retell {index}" for index in range(5)]
     assert len(set(names)) == 5
     assert [len(page.json()["results"]) for page in pages] == [2, 2, 1]
+
+
+def _ordered_names(auth_client, ordering):
+    names = []
+    for page in (1, 2):
+        response = auth_client.get(
+            AGENTS, {"ordering": ordering, "limit": 2, "page": page}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        names += [row["agent_name"] for row in response.json()["results"]]
+    return names
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("ordering", "expected"),
+    [
+        ("agent_name", ["alpha", "Bravo", "Charlie", "delta"]),
+        ("agent_type", ["Charlie", "alpha", "Bravo", "delta"]),
+        ("source", ["Bravo", "delta", "alpha", "Charlie"]),
+        ("latest_version", ["Bravo", "alpha", "delta", "Charlie"]),
+        ("observe_project", ["delta", "alpha", "Charlie", "Bravo"]),
+        ("environment_count", ["Charlie", "Bravo", "alpha", "delta"]),
+        ("updated_at", ["alpha", "Bravo", "Charlie", "delta"]),
+        ("created_at", ["delta", "Charlie", "Bravo", "alpha"]),
+        ("-agent_name", ["delta", "Charlie", "Bravo", "alpha"]),
+        ("-agent_type", ["delta", "Bravo", "Charlie", "alpha"]),
+        ("-source", ["alpha", "delta", "Bravo", "Charlie"]),
+        ("-latest_version", ["delta", "alpha", "Bravo", "Charlie"]),
+        ("-observe_project", ["alpha", "delta", "Charlie", "Bravo"]),
+        ("-environment_count", ["delta", "alpha", "Charlie", "Bravo"]),
+        ("-updated_at", ["delta", "Charlie", "Bravo", "alpha"]),
+        ("-created_at", ["alpha", "Bravo", "Charlie", "delta"]),
+    ],
+)
+def test_ordering_ranks_every_agent_before_paging(
+    auth_client, organization, workspace, user, ordering, expected
+):
+    voice = AgentDefinition.AgentTypeChoices.VOICE
+    text = AgentDefinition.AgentTypeChoices.TEXT
+    # Name, provider, type, inbound, versions, tracing project, environments.
+    agents = [
+        ("alpha", "vapi", text, True, 2, "Zulu traces", 1),
+        ("Bravo", "bland", voice, True, 1, None, 0),
+        ("Charlie", "", text, True, 0, None, 0),
+        ("delta", "retell", voice, False, 3, "acme traces", 2),
+    ]
+    for index, row in enumerate(agents):
+        name, provider, agent_type, inbound, versions, project, environments = row
+        agent = _agent(organization, workspace, name, provider=provider)
+        for number in range(versions):
+            agent.create_version(
+                description="p", commit_message=f"v{number}", status="active"
+            )
+        for number in range(environments):
+            _environment(agent, index * 10 + number)
+        AgentDefinition.objects.filter(id=agent.id).update(
+            agent_type=agent_type,
+            inbound=inbound,
+            production_project=project
+            and _observe_project(organization, workspace, project),
+            updated_at=START + timedelta(days=index),
+            created_at=START - timedelta(days=index),
+        )
+
+    assert _ordered_names(auth_client, ordering) == expected
+
+
+@pytest.mark.django_db
+def test_ordering_by_source_ranks_a_code_agent_by_its_listed_source(
+    auth_client, organization, workspace
+):
+    _agent(organization, workspace, "Vapi Line")
+    _agent(organization, workspace, "Retell Line", provider="retell")
+    _agent(organization, workspace, "Bland Line", provider="bland")
+    upload = _agent(organization, workspace, "Harbor Hotels", provider="")
+    _environment(upload, 1, kind="archive")
+
+    assert _ordered_names(auth_client, "source") == [
+        "Bland Line",
+        "Retell Line",
+        "Harbor Hotels",
+        "Vapi Line",
+    ]
+    assert _names_in_order(
+        auth_client, ordering="-source", source=["archive", "vapi"]
+    ) == ["Vapi Line", "Harbor Hotels"]
+
+
+@pytest.mark.django_db
+def test_a_pinned_agent_stays_first_under_an_ordering(
+    auth_client, organization, workspace
+):
+    _agent(organization, workspace, "Alpha")
+    pinned = _agent(organization, workspace, "Zulu")
+    _agent(organization, workspace, "Bravo")
+
+    assert _names_in_order(
+        auth_client, ordering="agent_name", agent_definition_id=str(pinned.id)
+    ) == ["Zulu", "Alpha", "Bravo"]
 
 
 @pytest.mark.django_db
@@ -646,6 +751,8 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "run_test_name": "Old refill check",
         "run_number": 1,
         "status": "completed",
+        "stop": None,
+        "status_reason": None,
         "environment": None,
         "agent_version": None,
         "environment_version": None,
@@ -2328,3 +2435,85 @@ def test_detail_tracing_setup_returns_entry_packages_and_github_access(
         assert cache.get(_repositories_key("42")) is None
 
     cache.clear()
+
+
+def _metadata_only_build(agent, minutes, **fields):
+    job = _environment(agent, minutes)
+    HostedHarnessJob.all_objects.filter(id=job.id).update(
+        run_test=None,
+        agent_version=None,
+        state=HostedHarnessJob.State.FAILED,
+        payload={
+            "source": {"kind": "github"},
+            "metadata": {"agent_definition_id": str(agent.id)},
+        },
+        **fields,
+    )
+    job.refresh_from_db()
+    return job
+
+
+def _tab_ids(auth_client, workspace, agent):
+    response = auth_client.get(
+        ENVIRONMENTS,
+        {"agent_definition_id": str(agent.id), "limit": 50},
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return {row["id"] for row in response.json()["results"]}
+
+
+@pytest.mark.django_db
+def test_agents_page_counts_only_the_same_tenant_build_with_no_version(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    other_org = Organization.objects.create(name="Other Tenant Org")
+    sibling = Workspace.objects.create(organization=organization, name="Sibling")
+    _metadata_only_build(agent, 1, organization=other_org, workspace=None)
+    _metadata_only_build(agent, 2, workspace=sibling)
+    own = _metadata_only_build(agent, 3)
+
+    row = _rows(auth_client)["Northwind"]
+
+    assert row["environment_count"] == 1
+    assert {env["id"] for env in row["environments"]} == {str(own.id)}
+    assert _tab_ids(auth_client, workspace, agent) == {str(own.id)}
+    assert "Northwind" in _names(auth_client, environments="with")
+    assert "Northwind" not in _names(auth_client, environments="without")
+
+
+@pytest.mark.django_db
+def test_agents_page_counts_a_build_with_no_version_as_its_tab_lists_it(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    failed = _metadata_only_build(agent, 1)
+    pinned = _pinned_environment(agent, 2)
+
+    row = _rows(auth_client)["Northwind"]
+
+    tab = _tab_ids(auth_client, workspace, agent)
+    assert tab == {str(failed.id), str(pinned.id)}
+    assert row["environment_count"] == len(tab)
+    assert {env["id"] for env in row["environments"]} == tab
+    assert "Northwind" in _names(auth_client, environments="with")
+    assert "Northwind" not in _names(auth_client, environments="without")
+
+
+@pytest.mark.django_db
+def test_build_with_no_version_alone_still_lets_the_agent_be_deleted(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    failed = _metadata_only_build(agent, 1)
+
+    row = _rows(auth_client)["Northwind"]
+
+    assert row["environment_count"] == 1
+    assert {env["id"] for env in row["environments"]} == {str(failed.id)}
+    assert row["tested_by_environment"] is False
+    deleted = auth_client.delete(f"{AGENTS}{agent.id}/delete/")
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+    agent.refresh_from_db()
+    assert agent.deleted is True

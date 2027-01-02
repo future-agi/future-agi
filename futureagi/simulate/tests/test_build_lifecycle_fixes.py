@@ -248,6 +248,8 @@ class TestRetryAfterAFailedReading:
             user, workspace, django_capture_on_commit_callbacks, can_retry=True
         )
         assert retryable(job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
             retried, point = retry_failed_build(job, user=user, base_url=BASE_URL)
@@ -263,6 +265,7 @@ class TestRetryAfterAFailedReading:
         assert (job.failure, job.terminal_at) == (None, None)
         assert stored_review(job)["status"] == READING
         assert retried.state == HostedHarnessJob.State.RECEIVED
+        assert job.credentials_revoked_through == 1
 
     def test_a_reading_stuck_past_its_deadline_can_be_tried_again(
         self, user, workspace, django_capture_on_commit_callbacks
@@ -609,12 +612,18 @@ def _counted(cut):
     return f"{len(cut)}\n{base64.encodebytes(cut).decode()}"
 
 
+def _strip_system_path(command: str) -> str:
+    if command.startswith("PATH="):
+        return command.partition("; ")[2]
+    return command
+
+
 def _head_read(command, download):
     """Answers the capped read (``test -f <path> || ...; head -c <n> <path>``) from
     ``download``, as the sandbox's shell would: the byte count of the file's first
     bytes, then those bytes in base64, or exit 1 with the probe's absence line for a
     missing file. Any other failure raises."""
-    words = shlex.split(command)
+    words = shlex.split(_strip_system_path(command))
     path, limit = words[2], int(words[words.index("head") + 2])
     try:
         body = download(path)
@@ -1384,9 +1393,10 @@ class _SeedProcess(_Process):
     def exec(self, command, **kwargs):
         if " head -c " in command:
             return _head_read(command, self.fs.download_file)
-        if not command.startswith("test -f "):
+        body_cmd = _strip_system_path(command)
+        if not body_cmd.startswith("test -f "):
             return super().exec(command, **kwargs)
-        if self.fs.exists(shlex.split(command)[2]):
+        if self.fs.exists(shlex.split(body_cmd)[2]):
             return SimpleNamespace(exit_code=0, result="")
         return SimpleNamespace(exit_code=1, result="futureagi-path-absent\n")
 
@@ -2297,9 +2307,11 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         assert attempt.terminal_failure is None
 
     def _stopped_before_running(self, launch, monkeypatch, **kwargs):
-        """A launch whose worker stops in the write that marks the attempt running,
-        once the build command is submitted and its id kept: that write does not
-        commit, so the attempt is left provisioning with its dispatch waiting."""
+        """A launch from before the dispatch claim whose worker stops in the write that
+        marks the attempt running, once the build command is submitted and its id
+        kept: that write does not commit, so the attempt is left provisioning with its
+        dispatch waiting. Modelled by a launch that stops as it renews the hold after
+        the submission, with its claim then put back to provisioning."""
         stopped = {}
         launch_as_written = HostedHarnessGateway.launch
 
@@ -2309,7 +2321,7 @@ class TestBuildWaitsForTheSeedToBeAccepted:
 
         def hold_then_stop(attempt, until, *, dispatch_to=None):
             if dispatch_to is None:
-                # The hold renewed with RUNNING, after the command id is kept.
+                # The hold renewed after the command id is kept.
                 raise _WorkerStopped
             _hold_chat(attempt, until, dispatch_to=dispatch_to)
 
@@ -2321,9 +2333,14 @@ class TestBuildWaitsForTheSeedToBeAccepted:
             launch(before=before, **kwargs)
         monkeypatch.setattr(f"{GATEWAY}._hold_chat", _hold_chat)
         gateway, job = stopped["gateway"], stopped["job"]
+        HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
+            state=HostedHarnessAttempt.State.PROVISIONING
+        )
         attempt = HostedHarnessAttempt.no_workspace_objects.get(job=job)
         assert attempt.state == HostedHarnessAttempt.State.PROVISIONING
-        assert _ENTRYPOINT_COMMAND_ID_FILE in gateway.client.sandbox.fs.uploads
+        # The command id is kept, not only the mark written before the claim.
+        uploads = gateway.client.sandbox.fs.uploads
+        assert uploads[_ENTRYPOINT_COMMAND_ID_FILE] == b"command-1"
         assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "waiting"
         return gateway, job, attempt
 
@@ -2484,7 +2501,7 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         assert events == []
 
     @pytest.mark.parametrize("marked", [True, False], ids=["marked", "number-only"])
-    def test_a_launch_that_resumes_after_a_retry_replaced_it_writes_nothing(
+    def test_the_claim_is_refused_for_an_attempt_a_retry_replaced(
         self, launch, monkeypatch, marked
     ):
         seen = {}
@@ -2493,7 +2510,8 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         def replaced_on_upload(fs, content, path):
             upload(fs, content, path)
             if path == _ENTRYPOINT_COMMAND_ID_FILE:
-                # A retry supersedes the attempt while its launch is still running.
+                # A retry supersedes the attempt while its launch is still running,
+                # here at the mark written before the claim.
                 job = seen["job"]
                 if marked:
                     HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
@@ -2516,6 +2534,64 @@ class TestBuildWaitsForTheSeedToBeAccepted:
             else HostedHarnessAttempt.State.PROVISIONING
         )
         assert attempt.terminal_failure is None
+
+    @pytest.mark.parametrize(
+        ("moved_on", "left_in", "seed"),
+        [
+            ("replaced", "SUPERSEDED", b"{}"),
+            ("replaced", "RUNNING", b"{}"),
+            ("taken-back", "PROVISIONING", b"{}"),
+            ("ended", "FAILED", b"{}"),
+            ("replaced", "RUNNING", None),
+        ],
+        ids=["marked", "number-only", "taken-back", "ended", "number-only-unseeded"],
+    )
+    def test_a_claim_that_no_longer_stands_after_the_submission_asks_nothing_more(
+        self, launch, monkeypatch, moved_on, left_in, seed
+    ):
+        state = getattr(HostedHarnessAttempt.State, left_in)
+        seen = {"submitted": 0}
+        upload = _SeedFilesystem.upload_file
+        submit = _Process.execute_session_command
+
+        def counted(process, session_id, request):
+            seen["submitted"] += 1
+            return submit(process, session_id, request)
+
+        def moved_on_upload(fs, content, path):
+            upload(fs, content, path)
+            if path != _ENTRYPOINT_COMMAND_ID_FILE or content == b"pending":
+                return
+            # The claim stood and the command is in, its id kept. Then a retry
+            # replaces the attempt, its claim is taken back, or it ends.
+            job = seen["job"]
+            if moved_on == "replaced":
+                _move_to_a_later_attempt(job)
+            if state != HostedHarnessAttempt.State.RUNNING:
+                HostedHarnessAttempt.no_workspace_objects.filter(job=job).update(
+                    state=state
+                )
+
+        monkeypatch.setattr(_Process, "execute_session_command", counted)
+        monkeypatch.setattr(_SeedFilesystem, "upload_file", moved_on_upload)
+
+        _gateway, attempt, events = launch(
+            seed=seed, accepted_on=1, before=lambda job: seen.update(job=job)
+        )
+
+        # Submitted once, then the launch stops: the seed wait never polls for the
+        # mark, and a build with no seed is never asked to build.
+        assert seen["submitted"] == 1
+        assert events == []
+        attempt.refresh_from_db()
+        assert attempt.state == state
+        assert attempt.terminal_failure is None
+        assert "build_start" not in (attempt.sandbox_runtime or {})
+        if seed is not None:
+            # The dispatch is left as it was kept before the claim, undecided.
+            assert attempt.sandbox_runtime["seed_dispatch"]["state"] == "waiting"
+        job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
+        assert job.failure is None
 
     @pytest.mark.parametrize("step", ["take", "send"])
     def test_an_attempt_a_retry_replaced_is_never_asked_to_build(
@@ -2799,28 +2875,42 @@ class TestBuildWaitsForTheSeedToBeAccepted:
         # Chat stays out a little longer, until the cancel ends the attempt.
         assert chat_held(attempt)
 
-    def test_running_is_written_with_the_hold_renewed_after_the_submission(
+    def test_the_hold_comes_before_the_claim_and_is_renewed_after_the_submission(
         self, launch, monkeypatch
     ):
         holds = []
         seen = {}
 
         def hold(attempt, until, **kwargs):
-            holds.append(kwargs)
+            state = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id).state
+            submitted = hasattr(seen["process"], "session_request")
+            holds.append((kwargs, state, submitted))
             if len(holds) == 2:
                 # The worker stops as the hold is renewed after the submission.
                 raise _WorkerStopped
             _hold_chat(attempt, until, **kwargs)
 
         monkeypatch.setattr(f"{GATEWAY}._hold_chat", hold)
+        process_init = _SeedProcess.__init__
+
+        def keep_process(process, fs):
+            process_init(process, fs)
+            seen["process"] = process
+
+        monkeypatch.setattr(_SeedProcess, "__init__", keep_process)
 
         with pytest.raises(_WorkerStopped):
             launch(before=lambda job: seen.update(job=job))
 
+        # The dispatch and its hold are kept before the claim marks the attempt
+        # running, so chat never starts in it first; the hold is renewed only once
+        # the command is submitted, under the claim.
+        states = HostedHarnessAttempt.State
+        assert holds == [
+            ({"dispatch_to": BASE_URL}, states.PROVISIONING, False),
+            ({}, states.RUNNING, True),
+        ]
         attempt = HostedHarnessAttempt.no_workspace_objects.get(job=seen["job"])
-        # Neither stands alone: no poll finds the attempt running with the hold set
-        # before the submission.
-        assert attempt.state != HostedHarnessAttempt.State.RUNNING
         assert seed_decision_pending(attempt)
 
     def test_a_sandbox_that_cannot_be_looked_up_times_out_after_the_grace(
@@ -3346,7 +3436,7 @@ def test_an_existence_probe_reads_no_file_and_never_takes_unknown_for_absent(
 
     assert _sandbox_has_file(sandbox, path, 5) is expected
     [(command, timeout)] = sandbox.commands
-    assert shlex.split(command)[:3] == ["test", "-f", path]
+    assert shlex.split(_strip_system_path(command))[:3] == ["test", "-f", path]
     assert timeout == 5
 
 
@@ -3463,13 +3553,14 @@ def test_a_receipt_is_read_capped_with_head_on_every_provider(answer, expected):
 
     assert _seed_receipt_read(sandbox, 5) == expected
     [(command, timeout)] = sandbox.commands
-    words = shlex.split(command)
+    words = shlex.split(_strip_system_path(command))
     assert words[:3] == ["test", "-f", SEED_RESULT]
     assert words[words.index("head") :][:4] == ["head", "-c", "4097", SEED_RESULT]
     # The same cut is counted in the sandbox, and the count printed first, then the
     # cut in base64.
     assert f'head -c 4097 {SEED_RESULT} >"$t" 2>/dev/null; s=$?;' in command
-    assert 'wc -c <"$t"; base64 <"$t"; b=$?;' in command
+    assert 'n=$(wc -c <"$t") || { rm -f "$t"; exit 2; };' in command
+    assert 'if [ "$n" -le 4096 ]; then base64 <"$t"; b=$?; fi;' in command
     assert timeout == 5
 
 
@@ -3581,7 +3672,9 @@ def test_a_lookup_that_fails_for_another_reason_is_not_taken_for_absence(
     ls = tools / "ls"
     ls.write_text(f'#!/bin/sh\necho "ls: cannot access $3: {error}" >&2\nexit 2\n')
     ls.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    path_with_tools = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    monkeypatch.setenv("PATH", path_with_tools)
+    monkeypatch.setattr(f"{GUEST_FILES}._SYSTEM_PATH", f"PATH={path_with_tools}")
 
     assert _sandbox_has_file(_Shell(), str(path), 5) is None
     assert _seed_receipt_read(_Shell(), 5) == (None, None)
@@ -3597,6 +3690,7 @@ def test_a_sandbox_without_base64_reads_the_receipt_as_not_known(tmp_path, monke
     for name in ("sh", "dirname", "ls", "mktemp", "head", "wc", "rm"):
         (tools / name).symlink_to(shutil.which(name))
     monkeypatch.setenv("PATH", str(tools))
+    monkeypatch.setattr(f"{GUEST_FILES}._SYSTEM_PATH", f"PATH={tools}")
     sandbox = _Shell()
 
     assert _seed_receipt_read(sandbox, 5) == (None, None)
@@ -3678,8 +3772,12 @@ def test_a_receipt_read_never_takes_more_than_the_cap_and_one_byte(
     [output] = sandbox.printed
     count, _newline, encoded = output.partition(b"\n")
     cut = base64.b64decode(b"".join(encoded.split()), validate=True)
-    assert int(count) == len(cut) == min(len(body), 4097)
-    assert cut == body[:4097]
+    if len(body) > 4096:
+        assert int(count) == 4097
+        assert cut == b""
+    else:
+        assert int(count) == len(cut) == len(body)
+        assert cut == body
 
 
 class _E2BShell:
@@ -3747,9 +3845,12 @@ def test_a_receipt_past_the_cap_is_told_by_the_sandbox_count_on_e2b(
     [returned] = sandbox.returned
     count, _newline, encoded = returned.partition("\n")
     assert int(count) == min(len(body), 4097)
-    # What came back through E2B's line handling decodes to the sandbox's cut, byte
-    # for byte.
-    assert base64.b64decode("".join(encoded.split()), validate=True) == body[:4097]
+    if len(body) > 4096:
+        assert encoded.strip() == ""
+    else:
+        # What came back through E2B's line handling decodes to the sandbox's cut,
+        # byte for byte.
+        assert base64.b64decode("".join(encoded.split()), validate=True) == body
 
 
 @pytest.mark.parametrize(
@@ -3829,6 +3930,8 @@ class TestRetryACanceledBuild:
     ):
         job = _canceled(user, workspace, review=APPROVED)
         stopped_at = job.terminal_at
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with (
             patch(AUTHORING),
@@ -3845,6 +3948,7 @@ class TestRetryACanceledBuild:
             USER_CANCELED,
         )
         assert job.terminal_at == stopped_at
+        assert job.credentials_revoked_through == 1
         assert job.cancel_requested_at is not None
         assert retryable(job)
 
@@ -3959,6 +4063,8 @@ class TestRetryAnUnapprovedDesign:
         review,
     ):
         job = _failed_build(user, workspace, review)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
 
         with patch(AUTHORING), patch(START) as start:
             response = _retry(client, workspace, job)
@@ -3968,6 +4074,7 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+        assert job.credentials_revoked_through == 1
 
     @pytest.mark.parametrize("stopped", ["canceled", "failed"])
     @pytest.mark.parametrize(

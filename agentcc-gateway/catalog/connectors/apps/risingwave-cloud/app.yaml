@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "risingwave-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "RisingWave Cloud"
 description: "Manage RisingWave Cloud Postgres-compatible streaming clusters, PrivateLink links, and SQL users."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.risingwave.com/cloud/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.risingwave.com/cloud/api/"

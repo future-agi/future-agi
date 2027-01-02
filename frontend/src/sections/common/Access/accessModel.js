@@ -91,8 +91,6 @@ export function reasonFor(perm, view) {
   const askPart = ask ? ` Ask ${ask}.` : "";
   const workspace = view.workspace?.name;
   if (perm === "manage") return `${MANAGE_WHO} can change access.${askPart}`;
-  if (me.via === "ceiling" && perm === "download")
-    return `Viewers can download only when an admin grants it.${askPart}`;
   if (me.via === "ceiling")
     return `Workspace viewers can't ${perm} datasets.${askPart}`;
   if (me.via === "workspace" && workspace) {
@@ -151,7 +149,7 @@ export const requestSentence = (req) =>
 export const ACCESS_COPY = Object.freeze({
   title: "Access",
   adminsNote:
-    "Workspace admins always have full access. Viewers get download only when you grant it.",
+    "Workspace admins always have full access. Viewers can view and download unless you set access to View.",
   restricted:
     "Restricted · only the people below and workspace admins can open this dataset.",
   addPeople: "Add people",
@@ -167,6 +165,24 @@ export function viewDenialOf(error) {
   return ["view", "read_datasets"].includes(error?.missing_permission)
     ? error
     : null;
+}
+
+/**
+ * Whether someone whose role may edit can run on this dataset. A read
+ * answer from the server decides, and a refused read (403 or 404) means no.
+ * While the read is pending the answer is no. When the access read is
+ * unavailable for another reason (no access route in this build, or a
+ * failed read that is not a refusal), the role decides: the server still
+ * checks every run, and hiding Stop, Resume and Rerun with no message would
+ * lock every editor out of their own experiments. `access` is what
+ * useDatasetAccess() returns.
+ */
+export function runAllowed(access, roleEdit) {
+  if (!roleEdit) return false;
+  if (access?.status === "ready") return Boolean(access.can?.run);
+  if (access?.status === "loading") return false;
+  const status = Number(access?.error?.statusCode ?? access?.error?.status);
+  return status !== 403 && status !== 404;
 }
 
 /** The heading of the page a refused reader sees instead of the dataset. */

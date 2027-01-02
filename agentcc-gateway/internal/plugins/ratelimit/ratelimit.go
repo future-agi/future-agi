@@ -6,28 +6,48 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// Plugin is a pipeline plugin that enforces request and token rate limits:
-// each key's RPM (the key's own limit, else its org's per_key_rpm, else the
-// node's global_rpm), each key's own token limit (rate_limit_tpm), the
-// org's rate_limiting section (orglimits.go), and the node's fair share of
-// its requests per minute among the orgs (fair_share_rpm, fairshare.go).
+// Plugin is a pipeline plugin that enforces request, token, RPS, and concurrency
+// rate limits across org, team, key, user, model, and provider scopes, plus
+// config-file key limits and the node's fair share among orgs (fairshare.go).
 type Plugin struct {
-	limiter  Limiter
-	multi    redisstate.MultiLimiter
-	conc     redisstate.ConcurrencyLimiter
-	keyStore *auth.KeyStore
-	cfg      config.RateLimitConfig
-	fair     *fairShare // nil without fair_share_rpm
+	limiter     Limiter
+	multi       redisstate.MultiLimiter
+	conc        redisstate.ConcurrencyLimiter
+	multiConc   redisstate.MultiConcurrencyLimiter
+	usageReader redisstate.UsageReader
+	keyStore    *auth.KeyStore
+	cfg         config.RateLimitConfig
+	fair        *fairShare // nil without fair_share_rpm
+
+	// distributed is true when limiter is backed by a Redis client.
+	distributed bool
+	// unifiedKeyTPM is true when the caller-supplied limiter itself satisfies
+	// redisstate.MultiLimiter (both *redisstate.RateLimiter and *RateLimiter).
+	unifiedKeyTPM bool
+
+	mu                sync.RWMutex
+	tenantStore       *tenant.Store
+	modelDB           func() *modeldb.ModelDB
+	modelProviders    func(orgID, model string) []string
+	metrics           *metrics.Registry
+	operatorProviders map[string]tenant.RateLimitBucket
+
+	activeLeases atomic.Int64
 
 	// own are the in-memory limiters New made itself, which Stop stops.
 	own      []*RateLimiter
@@ -38,12 +58,8 @@ type Plugin struct {
 
 // New creates a new rate limit plugin.
 // If limiter is nil, an in-memory RateLimiter is created as the default.
-// The org's limits use the limiter too when it can check several counters at
-// once (redisstate.MultiLimiter: the in-memory and the Redis-backed limiter
-// both can); any other limiter gets an in-memory one for the org's limits,
-// which then also counts a key's RPM for the requests of an org with limits
-// (the given limiter counts it for the others). Stop stops the limiters New
-// made; the caller stops its own.
+// Stop stops only the in-memory limiters New created itself; the caller stops
+// its own limiter.
 func New(cfg config.RateLimitConfig, keyStore *auth.KeyStore, limiter Limiter) *Plugin {
 	p := &Plugin{keyStore: keyStore, cfg: cfg}
 	if limiter == nil {
@@ -51,8 +67,13 @@ func New(cfg config.RateLimitConfig, keyStore *auth.KeyStore, limiter Limiter) *
 		p.own = append(p.own, rl)
 		limiter = rl
 	}
+	if rl, ok := limiter.(*redisstate.RateLimiter); ok && rl.Distributed() {
+		p.distributed = true
+	}
 	multi, ok := limiter.(redisstate.MultiLimiter)
-	if !ok {
+	if ok {
+		p.unifiedKeyTPM = true
+	} else {
 		rl := NewRateLimiter()
 		p.own = append(p.own, rl)
 		multi = rl
@@ -65,11 +86,126 @@ func New(cfg config.RateLimitConfig, keyStore *auth.KeyStore, limiter Limiter) *
 			conc = rl
 		}
 	}
-	p.limiter, p.multi, p.conc = limiter, multi, conc
+	multiConc, _ := conc.(redisstate.MultiConcurrencyLimiter)
+	usageReader, _ := limiter.(redisstate.UsageReader)
+	if usageReader == nil {
+		usageReader, _ = multi.(redisstate.UsageReader)
+	}
+	p.limiter, p.multi, p.conc, p.multiConc, p.usageReader = limiter, multi, conc, multiConc, usageReader
 	if cfg.FairShareRPM > 0 {
 		p.fair = newFairShare(int64(cfg.FairShareRPM))
 	}
 	return p
+}
+
+// SetTenantStore wires the live per-org tenant store so rate-limit changes
+// pushed via PUT /-/orgs/{org_id}/config take effect immediately on the next
+// request without gateway restart.
+func (p *Plugin) SetTenantStore(store *tenant.Store) {
+	p.mu.Lock()
+	p.tenantStore = store
+	p.mu.Unlock()
+}
+
+// SetModelDB wires the model metadata getter used for capped per-model default
+// output-token estimation when requests omit max_tokens.
+func (p *Plugin) SetModelDB(getter func() *modeldb.ModelDB) {
+	p.mu.Lock()
+	p.modelDB = getter
+	p.mu.Unlock()
+}
+
+// SetModelProviders wires the lookup of the providers that list a model under
+// the very name given, the organization's own and the gateway's.
+func (p *Plugin) SetModelProviders(listing func(orgID, model string) []string) {
+	p.mu.Lock()
+	p.modelProviders = listing
+	p.mu.Unlock()
+}
+
+func (p *Plugin) providersListing(orgID, model string) []string {
+	p.mu.RLock()
+	listing := p.modelProviders
+	p.mu.RUnlock()
+	if listing == nil {
+		return nil
+	}
+	return listing(orgID, model)
+}
+
+// SetMetrics wires the Prometheus metrics registry and registers the
+// rate-limit gauge collector.
+func (p *Plugin) SetMetrics(reg *metrics.Registry) {
+	p.mu.Lock()
+	p.metrics = reg
+	p.mu.Unlock()
+	if reg != nil {
+		reg.SetCollector("ratelimit", p.collectMetrics)
+	}
+}
+
+// SetOperatorProviderLimits installs optional operator-level distributed
+// provider rate limits from config.yaml providers.<id>.rate_limit.
+func (p *Plugin) SetOperatorProviderLimits(provs map[string]config.ProviderConfig) {
+	next := make(map[string]tenant.RateLimitBucket)
+	for id, pc := range provs {
+		if pc.RateLimit == nil {
+			continue
+		}
+		b := tenant.RateLimitBucket{
+			RPM:           pc.RateLimit.RPM,
+			TPM:           pc.RateLimit.TPM,
+			RPS:           pc.RateLimit.RPS,
+			MaxConcurrent: pc.RateLimit.MaxConcurrent,
+		}
+		if !b.IsZero() {
+			next[id] = b
+		}
+	}
+	p.mu.Lock()
+	p.operatorProviders = next
+	p.mu.Unlock()
+}
+
+// IsDistributed reports whether the plugin was configured with a Redis backend.
+func (p *Plugin) IsDistributed() bool {
+	return p != nil && p.distributed
+}
+
+func (p *Plugin) isRedisHealthy() bool {
+	if p == nil {
+		return false
+	}
+	if rl, ok := p.limiter.(*redisstate.RateLimiter); ok {
+		return rl.Available()
+	}
+	return false
+}
+
+// LogStartup emits the startup operational summary for rate limiting, warning
+// explicitly when running with the local in-memory limiter instead of Redis.
+func (p *Plugin) LogStartup() {
+	if !p.cfg.Enabled {
+		slog.Info("rate limiting disabled")
+		return
+	}
+	backend := "memory"
+	if p.IsDistributed() {
+		backend = "redis"
+	}
+	p.mu.RLock()
+	opProviders := len(p.operatorProviders)
+	p.mu.RUnlock()
+	slog.Info("rate limiting initialized",
+		"enabled", true,
+		"backend", backend,
+		"global_rpm", p.cfg.GlobalRPM,
+		"fair_share_rpm", p.cfg.FairShareRPM,
+		"operator_provider_limits", opProviders,
+	)
+	if !p.IsDistributed() {
+		slog.Warn("rate limiting running in local in-memory mode; limits are per-replica and not shared across gateway pods")
+	}
 }
 
 // Stop stops the cleanup goroutines of the in-memory limiters New made
@@ -85,11 +221,12 @@ func (p *Plugin) Stop() {
 
 func (p *Plugin) Name() string { return "ratelimit" }
 
-// Priority 80: after validation (70). The response cache (35) runs before
-// it, so an answer served from the cache is neither counted nor refused here.
-func (p *Plugin) Priority() int { return 80 }
+// Priority 38: after cache (37), before budget (40) and validation (70).
+// An answer served from the cache is neither counted nor refused here.
+func (p *Plugin) Priority() int { return 38 }
 
-// ProcessRequest checks rate limits and rejects excess requests.
+// ProcessRequest checks rate limits across all applicable scopes and rejects
+// excess requests atomically.
 func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) (result pipeline.PluginResult) {
 	if !p.cfg.Enabled {
 		return pipeline.ResultContinue()
@@ -101,7 +238,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		org := requestOrgID(rc)
 		ok, window, resetSeconds := p.fair.admit(org, time.Now())
 		if !ok {
-			return pipeline.ResultError(rateLimitExceeded(limitFairShare, int64(p.cfg.FairShareRPM), resetSeconds))
+			p.recordRejection("fair_share", dimRPM)
+			err := rateLimitExceeded(limitFairShare, "fair_share", dimRPM, int64(p.cfg.FairShareRPM), 0, resetSeconds)
+			stampRejectionMetadata(rc, "fair_share", dimRPM)
+			return pipeline.ResultError(err)
 		}
 		defer func() {
 			if result.Error != nil {
@@ -110,23 +250,20 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}()
 	}
 
-	// Determine key ID and RPM limit.
+	orgID := requestOrgID(rc)
+	orgRL := p.resolveOrgConfig(rc, orgID)
+	byEstimate := p.admitsByEstimate(orgID)
+
+	// Determine key ID and the key's own limits.
 	keyID := rc.Metadata["auth_key_id"]
-	rpm := 0
-	source := limitKeyOwn
-
+	keyOwnRPM := 0
+	keyOwnTPM := 0
 	if keyID != "" && p.keyStore != nil {
-		// Look up per-key RPM limit.
-		key := p.keyStore.Get(keyID)
-		if key != nil {
-			rpm = key.RateLimitRPM
-		}
-	}
-
-	// Per-org per-key RPM override (from tenant config via handler metadata).
-	if rpm == 0 {
-		if n := stampedLimit(rc, metaPerKeyRPM); n > 0 {
-			rpm, source = int(n), limitPerKeyRPM
+		var onlyTighten bool
+		keyOwnRPM, keyOwnTPM, onlyTighten = p.keyStore.OwnLimits(keyID)
+		if onlyTighten && (keyOwnRPM > 0 || keyOwnTPM > 0) {
+			rpm, tpm := p.limitsOfEveryKey(rc, orgRL)
+			keyOwnRPM, keyOwnTPM = unlessLooser(keyOwnRPM, rpm), unlessLooser(keyOwnTPM, tpm)
 		}
 	}
 
@@ -135,28 +272,44 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		keyID = "global"
 	}
 
-	// The key's own token limit is read before any counter is touched: the
-	// check charges nothing, so a request it refuses spends no request slot
-	// and holds no org token reservation.
-	if res := p.checkTokens(rc, keyID); res.Error != nil {
-		return res
-	}
-
-	// Fall back to gateway-level global RPM.
-	if rpm == 0 {
-		rpm, source = p.cfg.GlobalRPM, limitNodeRPM
-	}
-
-	// The org's own limits, counted for the whole org (or for each of its
-	// keys, models or users) rather than on this key's counter.
-	if hasOrgLimits(rc) {
-		if orgID := requestOrgID(rc); orgID != "" {
-			return p.processOrg(ctx, rc, orgID, keyID, realKeyID, int64(rpm), source)
+	// A key's own token limit acts on what its calls have used: it is read here and
+	// charged when the call is done, each replica for itself, and the organization's
+	// per_key_tpm holds beside it. With default_output_tokens a call has to fit in it
+	// first, together with the other limits below. A limiter that callers inject and that
+	// counts one thing at a time (a mock) is always asked here.
+	if keyOwnTPM > 0 && !(byEstimate && p.unifiedKeyTPM) {
+		if res := p.checkUsedTokens(rc, keyID, keyOwnTPM); res.Error != nil {
+			return res
+		}
+		st := p.getOrInitState(rc)
+		st.chargesKey, st.showsKey = true, true
+		st.keyLeft, _ = strconv.Atoi(rc.Metadata["ratelimit_tokens_remaining"])
+		if !byEstimate {
+			keyOwnTPM = 0
 		}
 	}
 
-	// If no request limit configured, allow unlimited. The token limit, a
-	// separate budget that may stand alone, was checked above.
+	// Run unified multi-scope enforcement when the org has active limits, or
+	// when unified key-own TPM needs Redis-backed reservation & settlement.
+	if orgRL != nil && orgID != "" {
+		return p.processMultiScope(ctx, rc, orgID, orgRL, keyID, realKeyID, int64(keyOwnRPM), int64(keyOwnTPM))
+	}
+
+	if p.unifiedKeyTPM && keyOwnTPM > 0 { // and byEstimate
+		return p.processKeyOnlyLimits(ctx, rc, orgID, keyID, int64(keyOwnRPM), int64(keyOwnTPM))
+	}
+
+	// Simple per-key or gateway-global RPM path (no org limits, no key TPM).
+	rpm := keyOwnRPM
+	source := limitKeyOwn
+	if rpm == 0 {
+		if n := stampedLimit(rc, metaPerKeyRPM); n > 0 {
+			rpm, source = int(n), limitPerKeyRPM
+		}
+	}
+	if rpm == 0 {
+		rpm, source = p.cfg.GlobalRPM, limitNodeRPM
+	}
 	if rpm == 0 {
 		return pipeline.ResultContinue()
 	}
@@ -169,42 +322,140 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	rc.Metadata["ratelimit_reset"] = strconv.Itoa(resetSeconds)
 
 	if !allowed {
-		return pipeline.ResultError(rateLimitExceeded(source, int64(rpm), resetSeconds))
+		scopeHeader := "key:" + keyID
+		p.recordRejection(tenant.RateLimitScopeKey, dimRPM)
+		stampRejectionMetadata(rc, scopeHeader, dimRPM)
+		return pipeline.ResultError(rateLimitExceeded(source, scopeHeader, dimRPM, int64(rpm), int64(remaining), resetSeconds))
 	}
 
 	return pipeline.ResultContinue()
 }
 
-// tokenWindowKey namespaces the token budget away from the request budget, so
-// the two counters never share a window.
-func tokenWindowKey(keyID string) string { return "tpm:" + keyID }
-
-// tokenLimit is the key's own token-per-minute limit (rate_limit_tpm), 0 when
-// it has none. The organization's token limits (global_tpm, all of its keys
-// together, and per_key_tpm) are counted by processOrg (orglimits.go), across
-// the org's keys and, with Redis, across replicas; they are not a fallback
-// for this per-key window.
-func (p *Plugin) tokenLimit(keyID string) int {
-	if keyID != "" && p.keyStore != nil {
-		if key := p.keyStore.Get(keyID); key != nil && key.RateLimitTPM > 0 {
-			return key.RateLimitTPM
-		}
+// limitsOfEveryKey is what a key without limits of its own is held to, for a request.
+func (p *Plugin) limitsOfEveryKey(rc *models.RequestContext, orgRL *tenant.RateLimitConfig) (rpm, tpm int) {
+	if n := stampedLimit(rc, metaPerKeyRPM); orgRL == nil && n > 0 {
+		return int(n), 0
 	}
-	return 0
+	return limitsOfEveryKey(orgRL, p.cfg.GlobalRPM, keyLookupKeys(rc)...)
 }
 
-// checkTokens refuses a request whose token window is already spent.
-func (p *Plugin) checkTokens(rc *models.RequestContext, keyID string) pipeline.PluginResult {
-	tpm := p.tokenLimit(keyID)
-	if tpm == 0 {
-		return pipeline.ResultContinue()
+// limitsOfEveryKey is what a key without limits of its own is held to: its
+// organization's limits per key, else the node's requests per minute. 0 is none. names
+// are the key's ID, name and prefix.
+func limitsOfEveryKey(orgRL *tenant.RateLimitConfig, nodeRPM int, names ...string) (rpm, tpm int) {
+	b := orgRL.ResolveBucket(tenant.RateLimitScopeKey, names...)
+	if b.RPM == 0 {
+		b.RPM = nodeRPM
+	}
+	return b.RPM, b.TPM
+}
+
+// LimitsOfKey are the requests and tokens per minute that key is held to, of its own,
+// its organization's and the node's limits. 0 is none. key is a snapshot.
+func LimitsOfKey(cfg config.RateLimitConfig, orgRL *tenant.RateLimitConfig, key *auth.APIKey) (rpm, tpm int) {
+	if !cfg.Enabled {
+		return 0, 0
+	}
+	rpm, tpm = key.RateLimitRPM, key.RateLimitTPM
+	everyRPM, everyTPM := limitsOfEveryKey(orgRL, cfg.GlobalRPM, key.ID, key.Name, key.KeyPrefix)
+	if key.LimitsOnlyTighten() {
+		rpm, tpm = unlessLooser(rpm, everyRPM), unlessLooser(tpm, everyTPM)
+	}
+	if rpm == 0 {
+		rpm = everyRPM
+	}
+	if tpm == 0 || !orgRL.AdmitsByEstimate() && everyTPM > 0 && everyTPM < tpm { // both hold then
+		tpm = everyTPM
+	}
+	return rpm, tpm
+}
+
+// keyCounts are the limits that a call of key is held to, and the counters that
+// ProcessRequest holds its requests and its tokens in: which ones depends on what its
+// organization has set. orgRL is the organization's enabled section or nil, name what
+// the key counts under there. key is a snapshot.
+func (p *Plugin) keyCounts(orgID string, orgRL *tenant.RateLimitConfig, key *auth.APIKey) (limits tenant.RateLimitBucket, name string, rpm, tpm redisstate.CounterQuery) {
+	name = key.ID
+	if !p.cfg.Enabled {
+		return limits, name, rpm, tpm
+	}
+	names := []string{key.ID, key.Name, key.KeyPrefix}
+	limits = orgRL.ResolveBucket(tenant.RateLimitScopeKey, names...)
+	limits.RPM, limits.TPM = LimitsOfKey(p.cfg, orgRL, key)
+
+	ownTPM := key.RateLimitTPM
+	if key.LimitsOnlyTighten() {
+		_, every := limitsOfEveryKey(orgRL, p.cfg.GlobalRPM, names...)
+		ownTPM = unlessLooser(ownTPM, every)
+	}
+	multiScope := orgID != "" && orgRL.HasAnyLimits() // processMultiScope
+	fitsFirst := p.unifiedKeyTPM && orgRL.AdmitsByEstimate()
+	if multiScope {
+		name = keyCountName(orgRL, key.ID, names...)
 	}
 
+	rpm = redisstate.CounterQuery{Key: redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "rpm")}
+	if !multiScope && !(fitsFirst && ownTPM > 0) {
+		rpm = redisstate.CounterQuery{Key: key.ID, AdmitLimit: int64(limits.RPM)}
+	}
+	tpm = redisstate.CounterQuery{Key: redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, name, "tpm")}
+	if !fitsFirst && ownTPM > 0 && ownTPM == limits.TPM {
+		tpm = redisstate.CounterQuery{Key: tokenWindowKey(key.ID), PerReplica: true}
+	}
+	return limits, name, rpm, tpm
+}
+
+// keyCountName is what a key counts under in an organization with limits: the first of
+// names that has an entry in rate_limiting.keys, else its ID.
+func keyCountName(orgRL *tenant.RateLimitConfig, keyID string, names ...string) string {
+	for _, name := range names {
+		if _, ok := orgRL.Keys[name]; ok && name != "" {
+			return name
+		}
+	}
+	return keyID
+}
+
+// unlessLooser is own, or 0 when every is a tighter limit.
+func unlessLooser(own, every int) int {
+	if every > 0 && every < own {
+		return 0
+	}
+	return own
+}
+
+// tokenWindowKey is the count of a key's own tokens, apart from that of its requests.
+func tokenWindowKey(keyID string) string { return "{key:" + redisstate.KeyPart(keyID) + "}:tpm" }
+
+// tokenLimit is the key's own token-per-minute limit (rate_limit_tpm), 0 when
+// it has none.
+func (p *Plugin) tokenLimit(keyID string) int {
+	if keyID == "" || p.keyStore == nil {
+		return 0
+	}
+	_, tpm, _ := p.keyStore.OwnLimits(keyID)
+	return tpm
+}
+
+// admitsByEstimate reports whether the organization has chosen that a call has to fit under
+// a token limit before it goes out (tenant.RateLimitConfig.AdmitsByEstimate).
+func (p *Plugin) admitsByEstimate(orgID string) bool {
+	p.mu.RLock()
+	store := p.tenantStore
+	p.mu.RUnlock()
+	if store == nil || orgID == "" {
+		return false
+	}
+	org := store.Get(orgID)
+	return org != nil && org.RateLimiting.AdmitsByEstimate()
+}
+
+// checkUsedTokens refuses a call of a key whose own tokens of the minute are used up. What
+// this call uses is charged when it is done (chargeKeyTokens), so one call can pass the
+// limit before the next is refused.
+func (p *Plugin) checkUsedTokens(rc *models.RequestContext, keyID string, tpm int) pipeline.PluginResult {
 	limiter, ok := p.limiter.(TokenLimiter)
 	if !ok {
-		// A limiter with no token budget would enforce nothing, and a token
-		// limit nobody enforces is worse than one nobody set: the operator
-		// believes they have a ceiling.
 		p.warnNoTokenBudget()
 		return pipeline.ResultContinue()
 	}
@@ -212,18 +463,15 @@ func (p *Plugin) checkTokens(rc *models.RequestContext, keyID string) pipeline.P
 	allowed, remaining, resetSeconds := limiter.AllowTokens(tokenWindowKey(keyID), tpm)
 	rc.Metadata["ratelimit_tokens_limit"] = strconv.Itoa(tpm)
 	rc.Metadata["ratelimit_tokens_remaining"] = strconv.Itoa(remaining)
+	rc.SetResponseHeader("x-ratelimit-limit-tokens", strconv.Itoa(tpm))
+	rc.SetResponseHeader("x-ratelimit-remaining-tokens", strconv.Itoa(remaining))
+	rc.SetResponseHeader("x-ratelimit-reset-tokens", strconv.Itoa(resetSeconds))
 
 	if !allowed {
-		field := "rate_limit_tpm"
-		return pipeline.ResultError(&models.APIError{
-			Status:        http.StatusTooManyRequests,
-			Type:          "rate_limit_error",
-			Code:          "token_rate_limit_exceeded",
-			Message:       fmt.Sprintf("Token rate limit exceeded. Please retry after %d seconds.", resetSeconds),
-			Param:         &field,
-			RetryAfterSec: resetSeconds,
-			RetryAfter:    strconv.Itoa(resetSeconds),
-		})
+		scopeHeader := "key:" + keyID
+		p.recordRejection(tenant.RateLimitScopeKey, dimTPM)
+		stampRejectionMetadata(rc, scopeHeader, dimTPM)
+		return pipeline.ResultError(keyTokenLimitExceeded(scopeHeader, int64(tpm), int64(remaining), resetSeconds))
 	}
 	return pipeline.ResultContinue()
 }
@@ -235,74 +483,181 @@ func (p *Plugin) warnNoTokenBudget() {
 	})
 }
 
-// ProcessResponse settles the request's token reservation on the tokens it
-// used (orglimits.go), and charges them to the key's own token window. The
-// cost is only known now, which is why the key's check in ProcessRequest reads
-// the window rather than reserving against it.
+// ProcessResponse settles token reservations to actual usage and releases all
+// in-flight concurrency leases (both request-level and provider-level).
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
-	if _, ok := rc.Metadata[metaTPMHold]; ok {
-		p.settleTokens(rc)
+	p.finalizeRequest(rc)
+	if st, ok := rc.RateLimitState.(*requestState); ok && st != nil && st.chargesKey {
+		used := p.chargeKeyTokens(rc)
+		if st.showsKey && used > 0 {
+			left := strconv.Itoa(max(st.keyLeft-used, 0))
+			rc.Metadata["ratelimit_tokens_remaining"] = left
+			rc.SetResponseHeader("x-ratelimit-remaining-tokens", left)
+		}
 	}
-	if _, ok := rc.Metadata[metaParallelHold]; ok {
-		p.releaseParallel(rc)
-	}
-	p.chargeKeyTokens(rc)
 	return pipeline.ResultContinue()
 }
 
-// chargeKeyTokens adds the tokens an answered request used to its key's own
-// token window (rate_limit_tpm).
-func (p *Plugin) chargeKeyTokens(rc *models.RequestContext) {
-	if !p.cfg.Enabled {
-		return
-	}
-
-	// A served cache hit carries the usage of the provider call that filled
-	// the cache, and no new tokens were spent. Charging it again exhausts the
-	// window on repeated identical requests and refuses the next real one.
-	if rc.Flags.CacheHit {
-		return
+// chargeKeyTokens adds the tokens of an answered call to its key's own minute, and returns
+// them.
+func (p *Plugin) chargeKeyTokens(rc *models.RequestContext) (used int) {
+	if !p.cfg.Enabled || rc.Flags.CacheHit || unmeasuredCompletion(rc) {
+		return 0
 	}
 	keyID := rc.Metadata["auth_key_id"]
 	if keyID == "" {
 		keyID = "global"
 	}
 	if p.tokenLimit(keyID) == 0 {
-		return
+		return 0
 	}
 	limiter, ok := p.limiter.(TokenLimiter)
 	if !ok {
-		return
+		return 0
 	}
-	limiter.AddTokens(tokenWindowKey(keyID), tokensUsed(rc))
+	used = tokensUsed(rc)
+	limiter.AddTokens(tokenWindowKey(keyID), used)
+	return used
 }
 
-// rateLimitExceeded is the 429 for a request the limit refused. It names the
-// limit: param is the field that set it (an org config field such as
-// global_rpm, the key's rate_limit_rpm, or the node's
-// rate_limiting.global_rpm), and Retry-After is when its window rolls.
-func rateLimitExceeded(l limitName, limit int64, resetSeconds int) *models.APIError {
-	field := l.field
-	return &models.APIError{
-		Status: http.StatusTooManyRequests,
-		Type:   "rate_limit_error",
-		Code:   "rate_limit_exceeded",
-		Message: fmt.Sprintf("Rate limit exceeded: %s (%s = %d). Please retry after %d seconds.",
-			l.what, l.field, limit, resetSeconds),
-		Param:         &field,
+// keyTokenLimitExceeded builds the 429 APIError for a config-file key's own
+// rate_limit_tpm ceiling, preserving code "token_rate_limit_exceeded".
+func keyTokenLimitExceeded(scopeHeader string, limit, remaining int64, resetSeconds int) *models.APIError {
+	field := "rate_limit_tpm"
+	return (&models.APIError{
+		Status:  http.StatusTooManyRequests,
+		Type:    "rate_limit_error",
+		Code:    "token_rate_limit_exceeded",
+		Message: fmt.Sprintf("Token rate limit exceeded (%s = %d, scope = %s). Please retry after %d seconds.", field, limit, scopeHeader, resetSeconds),
+		Param:   &field,
+		Metadata: map[string]any{
+			"scope":         scopeHeader,
+			"dimension":     dimTPM,
+			"limit":         limit,
+			"retry_after_s": resetSeconds,
+		},
 		RetryAfterSec: resetSeconds,
 		RetryAfter:    strconv.Itoa(resetSeconds),
+		Headers: map[string]string{
+			"x-agentcc-ratelimit-scope":    scopeHeader,
+			"x-ratelimit-limit-tokens":     strconv.FormatInt(limit, 10),
+			"x-ratelimit-remaining-tokens": strconv.FormatInt(remaining, 10),
+			"x-ratelimit-reset-tokens":     strconv.Itoa(resetSeconds),
+		},
+	}).MarkLimitRefusal()
+}
+
+// rateLimitExceeded is the 429 for a request any scope or dimension refused.
+// It preserves code "rate_limit_exceeded", names the limit field and scope in
+// both message and structured metadata, and attaches Retry-After plus
+// x-agentcc-ratelimit-scope and dimension headers for every API dialect.
+func rateLimitExceeded(l limitName, scopeHeader, dimension string, limit, remaining int64, resetSeconds int) *models.APIError {
+	if resetSeconds < 1 {
+		resetSeconds = 1
 	}
+	if remaining < 0 {
+		remaining = 0
+	}
+	field := l.field
+	headers := map[string]string{
+		"x-agentcc-ratelimit-scope": scopeHeader,
+	}
+	switch dimension {
+	case dimRPM:
+		headers["x-ratelimit-limit-requests"] = strconv.FormatInt(limit, 10)
+		headers["x-ratelimit-remaining-requests"] = strconv.FormatInt(remaining, 10)
+		headers["x-ratelimit-reset-requests"] = strconv.Itoa(resetSeconds)
+	case dimTPM:
+		headers["x-ratelimit-limit-tokens"] = strconv.FormatInt(limit, 10)
+		headers["x-ratelimit-remaining-tokens"] = strconv.FormatInt(remaining, 10)
+		headers["x-ratelimit-reset-tokens"] = strconv.Itoa(resetSeconds)
+	case dimRPS:
+		headers["x-ratelimit-limit-rps"] = strconv.FormatInt(limit, 10)
+		headers["x-ratelimit-remaining-rps"] = strconv.FormatInt(remaining, 10)
+		headers["x-ratelimit-reset-rps"] = strconv.Itoa(resetSeconds)
+	case dimConcurrency:
+		headers["x-ratelimit-limit-concurrency"] = strconv.FormatInt(limit, 10)
+		headers["x-ratelimit-remaining-concurrency"] = strconv.FormatInt(remaining, 10)
+	}
+	code := "rate_limit_exceeded"
+	if dimension == dimConcurrency && l != limitPerKeyParallel {
+		code = "concurrency_limit_exceeded"
+	}
+	return (&models.APIError{
+		Status: http.StatusTooManyRequests,
+		Type:   "rate_limit_error",
+		Code:   code,
+		Message: fmt.Sprintf("Rate limit exceeded: %s (%s = %d). Please retry after %d seconds.",
+			l.what, l.field, limit, resetSeconds),
+		Param: &field,
+		Metadata: map[string]any{
+			"scope":         metadataScope(scopeHeader),
+			"dimension":     dimension,
+			"limit":         limit,
+			"retry_after_s": resetSeconds,
+		},
+		RetryAfterSec: resetSeconds,
+		RetryAfter:    strconv.Itoa(resetSeconds),
+		Headers:       headers,
+	}).MarkLimitRefusal()
+}
+
+// oversizedTokenLimitExceeded builds a non-retryable 429 when a single
+// request's estimated token count alone exceeds the configured TPM limit.
+// RetryAfterSec and RetryAfter are intentionally omitted so callers do not
+// spin retrying a request that can never fit without shrinking input/max_tokens.
+func oversizedTokenLimitExceeded(l limitName, scopeHeader string, limit, estimate int64, isKeyOwnTPM bool) *models.APIError {
+	field := l.field
+	code := "rate_limit_exceeded"
+	if isKeyOwnTPM {
+		code = "token_rate_limit_exceeded"
+	}
+	return (&models.APIError{
+		Status: http.StatusTooManyRequests,
+		Type:   "rate_limit_error",
+		Code:   code,
+		Message: fmt.Sprintf("Request estimated tokens (%d) exceed the configured TPM limit (%s = %d); reduce prompt size or max_tokens.",
+			estimate, l.field, limit),
+		Param: &field,
+		Metadata: map[string]any{
+			"scope":            metadataScope(scopeHeader),
+			"dimension":        dimTPM,
+			"limit":            limit,
+			"estimated_tokens": estimate,
+			"retryable":        false,
+		},
+		Headers: map[string]string{
+			"x-agentcc-ratelimit-scope":    scopeHeader,
+			"x-ratelimit-limit-tokens":     strconv.FormatInt(limit, 10),
+			"x-ratelimit-remaining-tokens": "0",
+		},
+	}).MarkLimitRefusal()
+}
+
+// metadataScope returns the scope value serialized into the 429 JSON error
+// metadata. Model-scope refusals emit "model" (never a model ID or ARN) so
+// error bodies never disclose routed target ARNs, while the
+// x-agentcc-ratelimit-scope header retains the requested model name.
+func metadataScope(scopeHeader string) string {
+	if strings.HasPrefix(scopeHeader, "model:") {
+		return tenant.RateLimitScopeModel
+	}
+	return scopeHeader
+}
+
+func stampRejectionMetadata(rc *models.RequestContext, scopeHeader, dimension string) {
+	if rc == nil || rc.Metadata == nil {
+		return
+	}
+	rc.Metadata["ratelimit_scope"] = scopeHeader
+	rc.Metadata["ratelimit_dimension"] = dimension
 }
 
 // answerUsage is the usage of the request's chat answer: the served answer's,
 // or that of an answer a post-stage check withheld (rc.WithheldUsage), which
 // the provider gave and counted all the same.
 func answerUsage(rc *models.RequestContext) *models.Usage {
-	if rc.Response != nil {
-		return rc.Response.Usage
-	}
-	return rc.WithheldUsage
+	return rc.UsageForAccounting()
 }
 
 // tokensUsed reports what the answered request cost, from whichever response
@@ -320,6 +675,7 @@ func tokensUsed(rc *models.RequestContext) int {
 			return total
 		}
 		return rc.EmbeddingResponse.Usage.PromptTokens
+	default:
+		return 0
 	}
-	return 0
 }

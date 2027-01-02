@@ -21,15 +21,15 @@ const CompareNavigateButtons = ({
         <Iconify
           icon="solar:alt-arrow-left-linear"
           color="text.primary"
-          width={14}
+          width={13}
         />
       </IconButton>
-      <Typography fontSize="12px" color="text.primary">
-        <Typography component="span" fontWeight={600} fontSize="12px">
+      <Typography fontSize="11px" color="text.primary">
+        <Typography component="span" fontWeight={600} fontSize="11px">
           {currentCount}
         </Typography>{" "}
         {" of "}
-        <Typography component="span" fontWeight={600} fontSize="12px">
+        <Typography component="span" fontWeight={600} fontSize="11px">
           {totalCount}
         </Typography>{" "}
         {" Row"}
@@ -43,7 +43,7 @@ const CompareNavigateButtons = ({
         <Iconify
           icon="solar:alt-arrow-right-linear"
           color="text.primary"
-          width={14}
+          width={13}
         />
       </IconButton>
     </Box>

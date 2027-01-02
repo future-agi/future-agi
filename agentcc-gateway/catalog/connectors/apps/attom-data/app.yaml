@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "attom-data"
-version: "1.0.0"
+version: "1.0.1"
 name: "ATTOM Property Data"
 description: "Query nationwide property tax deeds, AVM home valuations, mortgage liens, and hazard data via ATTOM."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.developer.attomdata.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.developer.attomdata.com/docs"

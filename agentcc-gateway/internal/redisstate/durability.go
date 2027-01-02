@@ -31,9 +31,18 @@ const (
 
 // DependentStores returns the gateway state stores that share the Redis client.
 func DependentStores(videoEnabled bool) []string {
+	return DependentStoresWithBundle(videoEnabled, false)
+}
+
+// DependentStoresWithBundle returns the gateway state stores that share the
+// Redis client, including "bundle_quota" when OSS bundle admission is active.
+func DependentStoresWithBundle(videoEnabled, bundleActive bool) []string {
 	stores := []string{"budget", "credit", "rate_limit", "run_charge", "batch"}
 	if videoEnabled {
 		stores = append(stores, "video")
+	}
+	if bundleActive {
+		stores = append(stores, "bundle_quota")
 	}
 	return stores
 }
@@ -52,6 +61,9 @@ type DurabilityReport struct {
 	RDBLastSaveTime         int64            `json:"rdb_last_save_time"`
 	ConfigDenied            bool             `json:"config_denied,omitempty"`
 	ProbeSource             string           `json:"probe_source"`
+	// ClusterMode is set when Redis says that it runs in cluster mode. The gateway does
+	// not support that.
+	ClusterMode bool `json:"-"`
 }
 
 // IsDurable reports true only when both noeviction and AOF persistence are confirmed.
@@ -60,9 +72,9 @@ func (r DurabilityReport) IsDurable() bool {
 	return r.Status == DurabilityDurable
 }
 
-// ProbeDurability inspects the shared Redis client once using INFO memory and
-// INFO persistence, supplemented by best-effort CONFIG GET (which managed Redis
-// providers commonly deny). It talks to the underlying client directly so a
+// ProbeDurability inspects the shared Redis client once using INFO memory, INFO
+// persistence and INFO cluster, supplemented by best-effort CONFIG GET (which managed
+// Redis providers commonly deny). It talks to the underlying client directly so a
 // denied CONFIG command never trips the state circuit breaker.
 func ProbeDurability(ctx context.Context, client *Client, stores []string) DurabilityReport {
 	if client == nil {
@@ -107,6 +119,12 @@ func ProbeDurabilityClient(ctx context.Context, rdb redis.UniversalClient, store
 	if raw, err := rdb.Info(ctx, "persistence").Result(); err == nil {
 		parseRedisInfo(raw, persistInfo)
 		hasInfo = true
+	}
+
+	if raw, err := rdb.Info(ctx, "cluster").Result(); err == nil {
+		clusterInfo := make(map[string]string)
+		parseRedisInfo(raw, clusterInfo)
+		report.ClusterMode = clusterInfo["cluster_enabled"] == "1"
 	}
 
 	// Best-effort CONFIG GET: managed Redis often disables or renames CONFIG.
@@ -234,8 +252,16 @@ func ProbeDurabilityClient(ctx context.Context, rdb redis.UniversalClient, store
 	return report
 }
 
-// LogDurability emits one structured startup log naming every dependent store.
+// clusterModeWarning is the start-up warning for a Redis in cluster mode.
+const clusterModeWarning = "The Redis at redis.address runs in cluster mode, which the gateway does not support there: " +
+	"each gateway can then count some budgets and limits alone. Use a Redis without cluster mode there."
+
+// LogDurability emits one structured startup log naming every dependent store, and one
+// more when Redis runs in cluster mode.
 func LogDurability(report DurabilityReport) {
+	if report.ClusterMode {
+		slog.Warn(clusterModeWarning)
+	}
 	attrs := []any{
 		"status", string(report.Status),
 		"reason", report.Reason,

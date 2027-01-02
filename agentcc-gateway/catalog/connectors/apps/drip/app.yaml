@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "drip"
-version: "1.0.0"
+version: "1.0.1"
 name: "Drip"
 description: "Ecommerce email and onsite marketing automation built around subscriber workflows and events."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.drip.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.drip.com/"

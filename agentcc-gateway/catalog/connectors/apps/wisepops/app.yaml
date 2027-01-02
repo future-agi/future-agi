@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "wisepops"
-version: "1.0.0"
+version: "1.0.1"
 name: "Wisepops"
 description: "Onsite marketing suite delivering targeted website popups, bars, and embedded notification feeds."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://support.wisepops.com/en/articles/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://support.wisepops.com/en/articles/api"

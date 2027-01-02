@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "paychex-flex"
-version: "1.0.0"
+version: "1.0.1"
 name: "Paychex Flex"
 description: "SMB payroll runs, pay checks, direct deposits, and HR worker administration."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.paychex.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.paychex.com"

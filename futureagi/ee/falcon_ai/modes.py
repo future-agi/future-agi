@@ -1,5 +1,7 @@
 import structlog
+
 from ai_tools.registry import registry as tool_registry
+from tfc.capabilities.optimization import allows_unlicensed_run_tool
 from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
@@ -42,6 +44,8 @@ ALL_CATEGORIES = [
     "annotations",
     "evaluations",
     "tracing",
+    # Eval tasks, alert rules and error issues, which the catalog groups apart.
+    "observability_eval_writes",
     "error_feed",
     "dashboards",
     "experiments",
@@ -74,7 +78,7 @@ MODES = {
         "description": "Dataset management",
     },
     "evaluations": {
-        "categories": ["context", "evaluations", "web"],
+        "categories": ["context", "evaluations", "observability_eval_writes", "web"],
         # 'add evals' / 'run evals' lands here on any page (keyword match), and
         # the prompt points those asks at dataset eval tools, which the catalog
         # files under `datasets`. Tool calls resolve only from the mode's list.
@@ -83,11 +87,23 @@ MODES = {
             "run_dataset_evals",
             "list_dataset_evaluations",
             "list_datasets",
+            # Changing an eval task or an alert rule starts from its ID and state.
+            "list_eval_tasks",
+            "get_eval_task",
+            "list_eval_task_errors",
+            "list_eval_configs",
+            "list_alert_rules",
         ],
         "description": "Evaluation analysis",
     },
     "tracing": {
-        "categories": ["context", "tracing", "error_feed", "dashboards"],
+        "categories": [
+            "context",
+            "tracing",
+            "observability_eval_writes",
+            "error_feed",
+            "dashboards",
+        ],
         "description": "Trace debugging",
     },
     "experiments": {
@@ -141,6 +157,9 @@ PAGE_TO_MODE = {
     "admin": "admin",
     "imagine": "imagine",
 }
+
+# What every Imagine answer needs, however the message ranks the other tools
+IMAGINE_TOOLS = {"render_widget", "get_trace", "get_span"}
 
 # Dashboard asks often name a domain; route them where create_dashboard is offered
 DASHBOARD_KEYWORDS = ["dashboard"]
@@ -197,6 +216,18 @@ def detect_mode(page_context, user_message):
         return PAGE_TO_MODE[page_context]
 
     return "general"
+
+
+def chosen_focus(mode, context_info):
+    """The context picked in an Imagine chat, or None.
+
+    The page stays "imagine", or the chat would lose its widget tool. The pick
+    arrives beside it and only adds the tools of that context.
+    """
+    focus = (context_info or {}).get("focus")
+    if mode != "imagine" or not isinstance(focus, str) or focus not in MODES:
+        return None
+    return None if focus in ("general", "imagine") else focus
 
 
 def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_tools=40):
@@ -287,14 +318,17 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
     scored.sort(key=lambda x: -x[0])
 
     # Take scored candidates to fill remaining slots
-    remaining_slots = max_tools - len(must_include)
+    remaining_slots = max(0, max_tools - len(must_include))
     top_candidates = [t for s, t in scored[:remaining_slots]]
 
     return must_include + top_candidates
 
 
-def load_tools_for_mode(mode, active_skill=None):
-    """Load tools for the detected mode. Returns deduplicated list."""
+def load_tools_for_mode(mode, active_skill=None, focus=None):
+    """Load tools for the detected mode. Returns deduplicated list.
+
+    ``focus`` adds the tools of a second mode (see ``chosen_focus``).
+    """
     tools = []
     seen = set()
 
@@ -313,15 +347,17 @@ def load_tools_for_mode(mode, active_skill=None):
             seen.add(name)
 
     # Mode-specific tools (by category)
-    mode_config = MODES.get(mode, MODES["general"])
-    for category in mode_config.get("categories", []):
+    mode_configs = [MODES.get(mode, MODES["general"])]
+    if focus:
+        mode_configs.append(MODES[focus])
+    for category in [c for config in mode_configs for c in config["categories"]]:
         for tool in tool_registry.list_by_category(category):
             if tool.name not in seen:
                 tools.append(tool)
                 seen.add(tool.name)
 
     # Extra tools for this mode (explicit tool names, not categories)
-    for name in mode_config.get("extra_tools", []):
+    for name in [n for config in mode_configs for n in config.get("extra_tools", [])]:
         tool = tool_registry.get(name)
         if tool and name not in seen:
             tools.append(tool)
@@ -331,26 +367,27 @@ def load_tools_for_mode(mode, active_skill=None):
     if active_skill and hasattr(active_skill, "tool_names"):
         skill_tool_names = active_skill.tool_names or []
         for name in skill_tool_names:
+            # The widget canvas is only offered in Imagine mode.
+            if name == "render_widget" and mode != "imagine":
+                continue
             tool = tool_registry.get(name)
             if tool and name not in seen:
                 tools.append(tool)
                 seen.add(name)
 
-    # Cap tool count to avoid exceeding LLM context limits
-    MAX_TOOLS = 300
-    if len(tools) > MAX_TOOLS:
-        logger.warning("tool_count_exceeded", count=len(tools), max=MAX_TOOLS)
-        tools = tools[:MAX_TOOLS]
-
+    # Not capped: a call by name is resolved from this list, and
+    # filter_tools_for_message picks the few the model gets with each message.
     return tools
 
 
 def drop_unentitled_tools(tools, organization):
-    """Drop catalog tools whose plan feature the organization lacks.
+    """Drop catalog tools whose plan feature or runtime flag is unavailable.
 
     The same check the MCP listing and the tool's REST view make, so a tool the
     plan lacks is not offered. A denial, including an entitlement service that
     cannot answer, hides the tool. Without an organization it is hidden too.
+    A tool whose catalog entry names a server setting (``requires_settings``) is
+    hidden while that setting is off, because its view then answers 404.
     """
     entitled = {}
 
@@ -362,11 +399,28 @@ def drop_unentitled_tools(tools, organization):
                     check_ee_feature(feature, org_id=str(organization.id))
                 except FeatureUnavailable:
                     entitled[feature] = False
+                except Exception as exc:  # noqa: BLE001 - fail closed on service outage
+                    logger.warning(
+                        "drop_unentitled_tools_entitlement_check_failed",
+                        feature=feature,
+                        error_type=type(exc).__name__,
+                    )
+                    entitled[feature] = False
         return entitled[feature]
 
     kept = []
     for tool in tools:
-        feature = getattr(getattr(tool, "generated", None), "entitlement", None)
-        if feature is None or has_entitlement(feature):
+        generated = getattr(tool, "generated", None)
+        if generated is not None and not generated.is_switched_on():
+            continue
+        feature = getattr(generated, "entitlement", None)
+        if (
+            feature is None
+            or (
+                organization is not None
+                and allows_unlicensed_run_tool(tool.name, feature)
+            )
+            or has_entitlement(feature)
+        ):
             kept.append(tool)
     return kept

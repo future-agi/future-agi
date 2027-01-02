@@ -8,6 +8,12 @@ import {
 } from "@mui/material";
 import PropTypes from "prop-types";
 import { useState } from "react";
+import {
+  CREDENTIAL_MODE,
+  PAYER,
+  PAYER_LABELS,
+  getModelEligibility,
+} from "src/sections/develop-detail/Common/modelAccess";
 import { PickerRow, PickerSectionLabel } from "./ModelPickerParts";
 import {
   chooseDecisionConnection,
@@ -58,7 +64,7 @@ export default function DecisionModelSection({
       {error && (
         <Box sx={{ px: 1.5, pb: 0.75 }} role="status">
           <Typography
-            sx={{ fontSize: 11, lineHeight: "16px", color: "text.disabled" }}
+            sx={{ fontSize: 10, lineHeight: "14px", color: "text.disabled" }}
           >
             {hasCatalog
               ? "Couldn’t refresh the catalog, showing previously loaded models."
@@ -96,10 +102,27 @@ export default function DecisionModelSection({
         const locked = jevLocked && isJevDecisionModel(connection.model_name);
         const disabledReason =
           compatibility || (locked ? "Not included in your plan" : "");
+        const eligibility = getModelEligibility(
+          connection,
+          connection.is_available,
+        );
+        const readyLabel =
+          eligibility.mode === CREDENTIAL_MODE.MANAGED
+            ? eligibility.payerLabel || PAYER_LABELS[PAYER.FUTURE_AGI_CREDITS]
+            : "Key configured";
+        const statusText =
+          disabledReason ||
+          (!eligibility.selectable
+            ? eligibility.needsProviderSetup
+              ? `Add your ${connection.label} API key`
+              : "Model access unavailable"
+            : connection.label === group.author
+              ? readyLabel
+              : `via ${connection.label} · ${readyLabel}`);
         const choose = () => {
           if (disabledReason) return;
-          if (connection.is_available) onSelect(connection.model_name);
-          else
+          if (eligibility.selectable) onSelect(connection.model_name);
+          else if (eligibility.needsProviderSetup)
             onAddKey({
               model_name: connection.model_name,
               providers: connection.provider,
@@ -120,14 +143,7 @@ export default function DecisionModelSection({
                 .filter(Boolean)
                 .join(" · ")}
               // Key and plan state get their own line so they never truncate.
-              status={
-                disabledReason ||
-                (!connection.is_available
-                  ? `Add your ${connection.label} API key`
-                  : connection.label === group.author
-                    ? "Key configured"
-                    : `via ${connection.label} · Key configured`)
-              }
+              status={statusText}
               selected={selected}
               disabled={Boolean(disabledReason)}
               tooltip={disabledReason || group.notice || ""}
@@ -136,9 +152,11 @@ export default function DecisionModelSection({
                   ? "lock"
                   : selected
                     ? "check"
-                    : connection.is_available
+                    : eligibility.selectable
                       ? undefined
-                      : "key"
+                      : eligibility.needsProviderSetup
+                        ? "key"
+                        : undefined
               }
               onClick={choose}
               menuItemProps={{
@@ -171,8 +189,8 @@ export default function DecisionModelSection({
               >
                 <Typography
                   sx={{
-                    fontSize: 11,
-                    lineHeight: "16px",
+                    fontSize: 10,
+                    lineHeight: "14px",
                     color: "text.disabled",
                   }}
                 >
@@ -191,33 +209,48 @@ export default function DecisionModelSection({
                       (jevLocked && isJevDecisionModel(route.model_name))
                     )
                       return;
-                    if (route.is_available) onSelect(route.model_name);
-                    else
+                    const routeEligibility = getModelEligibility(
+                      route,
+                      route.is_available,
+                    );
+                    if (routeEligibility.selectable) onSelect(route.model_name);
+                    else if (routeEligibility.needsProviderSetup)
                       onAddKey({
                         model_name: route.model_name,
                         providers: route.provider,
                       });
                   }}
                   sx={{
-                    fontSize: 11,
+                    fontSize: 10,
                     maxWidth: "100%",
                     "& select": { py: 0.25 },
                     "&::before": { borderColor: "divider" },
                   }}
                 >
-                  {group.connections.map((route) => (
-                    <option
-                      key={route.model_name}
-                      value={route.model_name}
-                      disabled={
-                        Boolean(compatibility) ||
-                        (jevLocked && isJevDecisionModel(route.model_name))
-                      }
-                    >
-                      {route.label}
-                      {route.is_available ? " · Key configured" : " · Add key"}
-                    </option>
-                  ))}
+                  {group.connections.map((route) => {
+                    const routeEligibility = getModelEligibility(
+                      route,
+                      route.is_available,
+                    );
+                    const routeStatus = !routeEligibility.selectable
+                      ? " · Add key"
+                      : routeEligibility.mode === CREDENTIAL_MODE.MANAGED
+                        ? ` · ${routeEligibility.payerLabel || PAYER_LABELS[PAYER.FUTURE_AGI_CREDITS]}`
+                        : " · Key configured";
+                    return (
+                      <option
+                        key={route.model_name}
+                        value={route.model_name}
+                        disabled={
+                          Boolean(compatibility) ||
+                          (jevLocked && isJevDecisionModel(route.model_name))
+                        }
+                      >
+                        {route.label}
+                        {routeStatus}
+                      </option>
+                    );
+                  })}
                 </NativeSelect>
               </Box>
             )}
@@ -228,8 +261,8 @@ export default function DecisionModelSection({
                   pl: 4.5,
                   pr: 1.5,
                   pb: 0.75,
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: "text.disabled",
                 }}
               >
@@ -244,8 +277,8 @@ export default function DecisionModelSection({
                   pl: 4.5,
                   pr: 1.5,
                   pb: 0.75,
-                  fontSize: 11,
-                  lineHeight: "16px",
+                  fontSize: 10,
+                  lineHeight: "14px",
                   color: "text.disabled",
                 }}
               >

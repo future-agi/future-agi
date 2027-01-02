@@ -147,7 +147,7 @@ def _normalized_filter(item: Any) -> Any:
     for key in _FILTER_PRESENTATION_KEYS:
         normalized.pop(key, None)
     column_id = normalized.get("column_id", normalized.get("columnId"))
-    config = normalized.get("filter_config") or normalized.get("filterConfig") or {}
+    raw_config = normalized.get("filter_config") or normalized.get("filterConfig") or {}
     canonical_config: dict[str, Any] = {}
     for snake_key, camel_key in (
         ("filter_type", "filterType"),
@@ -156,11 +156,19 @@ def _normalized_filter(item: Any) -> Any:
         ("col_type", "colType"),
         ("attribute_value_types", "attributeValueTypes"),
     ):
-        if snake_key in config:
-            canonical_config[snake_key] = config[snake_key]
-        elif camel_key in config:
-            canonical_config[snake_key] = config[camel_key]
+        if snake_key in raw_config:
+            canonical_config[snake_key] = raw_config[snake_key]
+        elif camel_key in raw_config:
+            canonical_config[snake_key] = raw_config[camel_key]
     config = canonical_config
+    # The authenticated principal is semantic for the user-relative filter:
+    # it must reach the cache key and the exact worker payload.
+    if column_id == "my_annotations":
+        user_id = raw_config.get("user_id") or raw_config.get("userId")
+        if user_id is not None:
+            normalized_user_id = str(user_id).strip()
+            if normalized_user_id:
+                config["user_id"] = normalized_user_id
     operator = config.get("filter_op") or config.get("filterOp")
     value_key = "filter_value"
     if operator in {"in", "not_in"} and isinstance(config.get(value_key), list):
@@ -233,6 +241,9 @@ def normalize_cursor_query(query: dict[str, Any]) -> dict[str, Any]:
             "allow_sampled",
             "cursor",
             "cursor_mode",
+            # Asks for a hint beside the rows and changes none of them. The
+            # trace list asks for it with the first read only.
+            "include_skill_links",
             "page",
             "page_number",
         }:
@@ -536,13 +547,25 @@ def decode_list_cursor(
     )
 
 
-def snapshot_cursor_supported(filters: list[dict[str, Any]], *, resource: str) -> bool:
-    """Whether the bounded compiler supports keyset continuation for filters."""
+def snapshot_cursor_supported(
+    filters: list[dict[str, Any]], *, resource: str, project_ids: Any = None
+) -> bool:
+    """Whether the bounded compiler supports keyset continuation for filters.
+
+    ``project_ids`` is the request's project scope (one id or several); the
+    compiler uses it to decide whether a JSON filter on a promoted content
+    key must refuse."""
 
     from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
         partition_span_filter_plans,
         partition_trace_filter_plans,
     )
+    from tracer.services.trace_bookmarks import is_span_bookmark_filter
+
+    if resource == "observe_spans":
+        # The span builder binds this scope after cursor validation. The
+        # original filter still participates in the signed query identity.
+        filters = [item for item in filters if not is_span_bookmark_filter(item)]
 
     partition = {
         "observe_traces": partition_trace_filter_plans,
@@ -551,7 +574,7 @@ def snapshot_cursor_supported(filters: list[dict[str, Any]], *, resource: str) -
     if partition is None:
         raise ValueError("unsupported cursor resource")
     try:
-        partition(filters)
+        partition(filters, project_ids=project_ids)
     except (TypeError, ValueError):
         return False
     return True

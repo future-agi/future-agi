@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import get_args
+from typing import Any, get_args
 
 from drf_yasg import openapi
 from drf_yasg.inspectors import FieldInspector, NotHandled
@@ -16,6 +16,8 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_COMPUTER,
     AGENT_TYPE_VOICE,
     ARCHIVE_KEYS_MAX,
+    HAND_EDIT_KINDS,
+    HAND_EDIT_OPS,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
     STATUS_APPLYING_SOURCES,
@@ -35,11 +37,14 @@ from simulate.constants.harness_environment import (
     HistoryKindChoice,
     ScenarioRunOutcomeChoice,
 )
+from simulate.constants.live_view import ReadinessLineStatus
 from simulate.constants.remote_browser import (
     BrowserEgressPolicy,
     RemoteBrowserProvider,
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
+from simulate.constants.run_plan import RunPlanEditableField
+from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
 from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_named_suites import MAX_SCENARIO_KEY_LENGTH
@@ -61,6 +66,7 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
+    RunStopSerializer,
 )
 from simulate.serializers.harness_named_suites import (
     HarnessScenarioNamedSuiteRefSerializer,
@@ -280,17 +286,56 @@ class HarnessEnvironmentSurfaceSitesResponseSerializer(serializers.Serializer):
     )
 
 
-class HarnessEnvironmentRenameSerializer(serializers.Serializer):
-    """The only field an environment exposes for editing.
+class HarnessEnvironmentRenameSerializer(StrictInputSerializer):
+    """Editable environment display name and single-field blocker settings for PATCH.
 
-    Blank is rejected rather than treated as a reset: clearing the name would
-    silently fall back to the derived one, which reads as the rename having been
-    ignored.
+    Provide at least one of ``name``, ``start_command``, or ``session_id``.
+    Blank values are rejected rather than treated as a reset, and omitted
+    agent/environment settings remain untouched.
     """
 
     name = serializers.CharField(
-        max_length=255, allow_blank=False, trim_whitespace=True
+        required=False,
+        max_length=255,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Updated display name for the environment.",
     )
+    start_command = serializers.CharField(
+        required=False,
+        max_length=1000,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Command that starts the agent server (fixes runtime_native_command_missing).",
+    )
+    session_id = serializers.CharField(
+        required=False,
+        max_length=255,
+        allow_blank=False,
+        trim_whitespace=True,
+        help_text="Session ID field name used to keep conversation context across turns.",
+    )
+    allowed_egress_domains = serializers.ListField(
+        child=serializers.RegexField(r"^(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]+$"),
+        required=False,
+        help_text=(
+            "Public hostnames allowed for outbound network access during agent runs."
+        ),
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        editable_fields = (
+            "name",
+            RunPlanEditableField.START_COMMAND.value,
+            RunPlanEditableField.SESSION_ID.value,
+            "allowed_egress_domains",
+        )
+        if not any(field_name in attrs for field_name in editable_fields):
+            raise serializers.ValidationError(
+                "Provide at least one of name, start_command, session_id, "
+                "or allowed_egress_domains."
+            )
+        return attrs
 
 
 class AgentVersionRefSerializer(serializers.Serializer):
@@ -382,6 +427,17 @@ class HarnessRunSummarySerializer(
     run_test_name = serializers.CharField(allow_blank=True)
     run_number = serializers.IntegerField(allow_null=True)
     status = serializers.CharField()
+    stop = RunStopSerializer(
+        allow_null=True,
+        required=False,
+        help_text="The run's Stop and how far it got confirmed; null for a run never stopped.",
+    )
+    status_reason = serializers.ChoiceField(
+        choices=RUN_STATUS_REASON_CHOICES,
+        allow_null=True,
+        required=False,
+        help_text="Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+    )
     environment = RunEnvironmentRefSerializer(allow_null=True)
     agent_version = AgentVersionRefSerializer(allow_null=True)
     environment_version = EnvironmentVersionRefSerializer(allow_null=True)
@@ -433,6 +489,11 @@ class HarnessEnvironmentAgentRefSerializer(serializers.Serializer):
 class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
     agent = HarnessEnvironmentAgentRefSerializer(allow_null=True)
     last_run = HarnessRunSummarySerializer(allow_null=True)
+    last_completed_run = HarnessRunSummarySerializer(
+        allow_null=True,
+        required=False,
+        help_text="Newest completed run of this environment, preserving completed pass rate while a newer run is live, stopping, cancelled, or failed.",
+    )
     epoch_pickable = serializers.BooleanField(
         help_text="Whether Run Epoch can be picked for it: an uploaded or GitHub agent,"
         " with or without its agent version yet. Once picked, the plan says what is"
@@ -462,6 +523,9 @@ class HarnessEnvironmentListResponseSerializer(serializers.Serializer):
     current_page = serializers.IntegerField()
     results = HarnessEnvironmentSerializer(many=True)
     status_counts = HarnessEnvironmentStatusCountsSerializer()
+    listed_total = serializers.IntegerField(
+        help_text="Every environment the list shows, before search and filters."
+    )
 
 
 class HarnessEnvironmentRunLinkSerializer(serializers.Serializer):
@@ -1345,6 +1409,9 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
     runnable = serializers.BooleanField()
     editable = serializers.BooleanField()
     required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    optional = serializers.BooleanField(
+        help_text="A failing score never fails the call: another evaluation is required and this one is not."
+    )
     pass_threshold = serializers.FloatField(min_value=0, max_value=1)
 
 
@@ -2091,17 +2158,30 @@ class HarnessScenarioListQuerySerializer(serializers.Serializer):
     )
 
     def get_fields(self):
-        """Add each scenario field the list filters on, as FIELD and FIELD_not; repeated values OR."""
-        from simulate.services.harness_scenarios import FIELDS
+        """Add each scenario field the list filters on, as FIELD and FIELD_not, a text field's
+        FIELD__contains, FIELD__not_contains and FIELD__starts_with, and the tag filter;
+        repeated values OR."""
+        from simulate.services.harness_scenario_tags import FILTER_FIELD as TAGS
+        from simulate.services.harness_scenarios import _TEXT_MATCHES, FIELDS
 
         fields = super().get_fields()
+        keys = [(TAGS, "Tag", "is"), (f"{TAGS}_not", "Tag", "is not")]
         for one in FIELDS:
-            for key, verb in ((one["value"], "is"), (f"{one['value']}_not", "is not")):
-                fields[key] = serializers.ListField(
-                    child=serializers.CharField(allow_blank=True),
-                    required=False,
-                    help_text=f"Only scenarios whose {one['label']} {verb} one of these values.",
-                )
+            keys += [
+                (one["value"], one["label"], "is"),
+                (f"{one['value']}_not", one["label"], "is not"),
+            ]
+            if one["type"] == "string":
+                keys += [
+                    (f"{one['value']}__{op}", one["label"], op.replace("_", " "))
+                    for op in _TEXT_MATCHES
+                ]
+        for key, label, verb in keys:
+            fields[key] = serializers.ListField(
+                child=serializers.CharField(allow_blank=True),
+                required=False,
+                help_text=f"Only scenarios whose {label} {verb} one of these values.",
+            )
         return fields
 
 
@@ -2532,11 +2612,10 @@ class HarnessReadyReleaseSerializer(serializers.Serializer):
     test = serializers.IntegerField(allow_null=True)
 
 
-class HarnessLockedVersionSerializer(serializers.Serializer):
+class HarnessLockedVersionSerializer(_Labelled):
     """A locked environment and suite version pair, with its split counts."""
 
     id = serializers.UUIDField()
-    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as DRF Field's own
     environment_version_id = serializers.UUIDField()
     environment_label = serializers.CharField(allow_null=True)
     suite_version_id = serializers.UUIDField()
@@ -2749,6 +2828,19 @@ class HarnessDefaultMoveValidatingSerializer(serializers.Serializer):
     validation = HarnessPairValidationSerializer()
 
 
+class HandEditSerializer(serializers.Serializer):
+    """One hand edit of the environment draft's contract, undoable until Save or Discard."""
+
+    id = serializers.RegexField(
+        r"^[0-9a-f]{32}$", help_text="Send it to undo the edit."
+    )
+    kind = serializers.ChoiceField(choices=HAND_EDIT_KINDS)
+    op = serializers.ChoiceField(choices=HAND_EDIT_OPS)
+    summary = serializers.CharField(help_text="The edit in words.")
+    at = serializers.DateTimeField()
+    by = HarnessVersionPersonSerializer(allow_null=True)
+
+
 class HarnessDraftItemSerializer(HarnessVersionSerializer):
     """An unsaved draft of the environment or the suite, as the Save bar shows it."""
 
@@ -2769,6 +2861,13 @@ class HarnessDraftItemSerializer(HarnessVersionSerializer):
         help_text=(
             "Counts against the parent: added, removed and changed for the suite;"
             " actors, tools, rules, sub_goals and world_files for the environment."
+        ),
+    )
+    hand_edits = HandEditSerializer(
+        many=True,
+        help_text=(
+            "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An"
+            " undo answers whether one still applies."
         ),
     )
 
@@ -3806,9 +3905,12 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         help_text="The split of the locked version the run would run; absent previews the scenarios "
         "selected.",
     )
-    # Trials per selected scenario; also scales the credit estimate.
     trials = serializers.IntegerField(
-        min_value=1, max_value=20, default=1, help_text="Trials per scenario."
+        min_value=1,
+        max_value=20,
+        default=1,
+        required=False,
+        help_text="Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1).",
     )
 
     def validate_scenario_keys(self, value: str) -> list[str] | None:
@@ -3835,6 +3937,48 @@ class HarnessBlockedToolSerializer(serializers.Serializer):
 
     tool = serializers.CharField()
     scenarios = HarnessBlockedScenarioSerializer(many=True)
+
+
+class HarnessRunPlanReadinessLineSerializer(serializers.Serializer):
+    """One per-check readiness summary line rendered in the run plan."""
+
+    check = serializers.CharField(
+        max_length=64,
+        help_text="Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+    )
+    status = serializers.ChoiceField(
+        choices=ReadinessLineStatus.choices,
+        help_text="Measured readiness status for this check.",
+    )
+    detail = serializers.CharField(
+        allow_blank=True,
+        max_length=500,
+        help_text="Plain-English status detail displayed in the run plan.",
+    )
+
+
+class HarnessRunPlanBlockerSerializer(serializers.Serializer):
+    """An actionable preflight or readiness blocker that can be fixed inline from the run plan."""
+
+    code = serializers.CharField(
+        max_length=128,
+        help_text="Machine-readable blocker code (e.g. runtime_native_command_missing).",
+    )
+    field = serializers.CharField(
+        allow_null=True,
+        max_length=128,
+        help_text="Inline editable agent field name (e.g. start_command, session_id), or null.",
+    )
+    message = serializers.CharField(
+        max_length=500,
+        help_text="Plain-English explanation of what blocks this run.",
+    )
+    fix = serializers.CharField(
+        allow_null=True,
+        allow_blank=True,
+        max_length=500,
+        help_text="Actionable fix instruction shown beside the inline control, or null.",
+    )
 
 
 class HarnessRunCostEstimateSerializer(serializers.Serializer):
@@ -3911,6 +4055,21 @@ class HarnessRunPlanSerializer(serializers.Serializer):
     selection = HarnessRunPlanSelectionSerializer(
         required=False,
         help_text="For ready-release environments, runnable cases and the binding proof's held-back reasons.",
+    )
+    conversations = serializers.IntegerField(
+        min_value=0,
+        required=False,
+        help_text="Total conversations this run will execute (runnable scenarios multiplied by trials).",
+    )
+    readiness_lines = HarnessRunPlanReadinessLineSerializer(
+        many=True,
+        required=False,
+        help_text="Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+    )
+    blockers = HarnessRunPlanBlockerSerializer(
+        many=True,
+        required=False,
+        help_text="Actionable preflight blockers surfaced with optional inline field repair metadata.",
     )
     trials = serializers.IntegerField(help_text="Trials per scenario, as asked.")
     calls = serializers.IntegerField(
@@ -4011,7 +4170,12 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
         min_length=2,
         max_length=2,
         allow_null=True,
-        help_text="95% range of the trial pass rate, [low, high]; null until it ends.",
+        help_text=(
+            "95% range of the mean per-case pass rate (each case is one sampling"
+            " unit), [low, high]; null until the run ends or while fewer than 10"
+            " cases have a decided trial. May differ from pooled"
+            " passed/(passed+failed)."
+        ),
     )
     limited_validation = serializers.BooleanField(
         help_text="Too few cases were held back to call a version verified."

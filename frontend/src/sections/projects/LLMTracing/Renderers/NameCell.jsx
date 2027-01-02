@@ -77,7 +77,7 @@ const NameCell = ({
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 400,
           color: "text.primary",
           overflow: "hidden",

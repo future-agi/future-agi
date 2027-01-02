@@ -13,6 +13,7 @@ import {
 import userEvent from "@testing-library/user-event";
 
 import BudgetRBACSection from "./BudgetRBACSection";
+import { lastGrid } from "../providers/__tests__/grid-mock";
 
 // The spent / limit pair is now one span per amount (so it can wrap at the
 // separator and neither amount is cut), no longer one text node; this matches
@@ -79,7 +80,10 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
 
 vi.mock("@tanstack/react-query", async (orig) => ({
   ...(await orig()),
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({
+    invalidateQueries: vi.fn(),
+    getQueryData: vi.fn(),
+  }),
 }));
 
 vi.mock("./hooks/useBudgetSpend", () => ({
@@ -152,7 +156,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     };
   });
 
-  it.each(["Change period", "Manage scopes", "Edit in Org config"])(
+  it.each(["Open in Org config", "Edit in Org config"])(
     "%s opens the real editor on Budgets without losing org or gateway",
     async (link) => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });
@@ -183,7 +187,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     mockConfig.budgets = {};
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderTab();
-    await user.click(screen.getByRole("link", { name: "Manage scopes" }));
+    await user.click(screen.getByRole("link", { name: "Open in Org config" }));
     expect(screen.getByRole("tab", { name: "Budgets" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -193,7 +197,7 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
   it("a mocked existing save updates daily spend and period after returning", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderTab("/dashboard/gateway/budgets?org=org-1&gateway=default");
-    await user.click(screen.getByRole("link", { name: "Change period" }));
+    await user.click(screen.getByRole("link", { name: "Open in Org config" }));
     await user.click(screen.getByLabelText("Budget period"));
     await user.click(screen.getByRole("option", { name: "Daily" }));
     await user.click(screen.getByRole("button", { name: "Save and activate" }));
@@ -251,6 +255,8 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     await user.click(screen.getByRole("button", { name: "Set budget" }));
     await user.click(screen.getByLabelText(/Budget level(?!s)/));
     await user.click(screen.getByRole("option", { name: "Hard limit" }));
+    await user.click(screen.getByLabelText(/When limit is exceeded/));
+    await user.click(screen.getByRole("option", { name: /^Warn/ }));
     await user.type(screen.getByLabelText(/Limit \(\$\)/), "25");
     expect(
       screen.getByText(/replaces the Organization budget.*Block/i),
@@ -268,7 +274,10 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
       mockConfig.budgets = { org_limit: 100, [field]: 0.5 };
       renderTab();
       await user.click(
-        screen.getByRole("button", { name: "Edit budget org_limit" }),
+        screen.getByRole("button", { name: "Actions for budget org_limit" }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: "Edit budget org_limit" }),
       );
       const dialog = screen.getByRole("dialog", { name: "Edit budget" });
       const draft = within(dialog);
@@ -323,7 +332,12 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
   it("says which org-level budget is in force when both are set", () => {
     mockConfig.budgets = {
       org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
-      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+      hard_limit: {
+        limit: 50,
+        on_exceed: "block",
+        saved_at: T2,
+        in_force: true,
+      },
     };
     renderTab();
     const orgRow = screen.getByTestId("budget-row-org_limit");
@@ -334,6 +348,22 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     expect(
       within(hardRow).queryByText(/Not in force/i),
     ).not.toBeInTheDocument();
+  });
+
+  it("says a Hard limit saved before the server marked saves is not enforced", () => {
+    mockConfig.budgets = {
+      org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
+      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+    };
+    renderTab();
+    const hardRow = screen.getByTestId("budget-row-hard_limit");
+    expect(
+      within(hardRow).getByText(
+        "Not in force: the Organization budget is enforced instead. Save it again to enforce this one.",
+      ),
+    ).toBeInTheDocument();
+    const orgRow = screen.getByTestId("budget-row-org_limit");
+    expect(within(orgRow).queryByText(/Not in force/i)).not.toBeInTheDocument();
   });
 
   it("team, user, key and tag budgets are listed per entry, not as one 'teams' bar", () => {
@@ -404,5 +434,40 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
       screen.queryByText(/Not enforced on this gateway/i),
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/Enforcement unknown/i)).not.toBeInTheDocument();
+  });
+
+  it("refreshes the label column on row data updates so Not in force updates right after Save", () => {
+    mockConfig.budgets = {
+      org_limit: { limit: 100, on_exceed: "warn", saved_at: T1 },
+      hard_limit: { limit: 50, on_exceed: "block", saved_at: T2 },
+    };
+    renderTab();
+    const resetRowHeights = vi.fn();
+    const refreshCells = vi.fn();
+    lastGrid.props.onRowDataUpdated({
+      api: { resetRowHeights, refreshCells },
+    });
+    expect(resetRowHeights).toHaveBeenCalledTimes(1);
+    expect(refreshCells).toHaveBeenCalledWith({
+      force: true,
+      columns: ["label"],
+    });
+  });
+
+  it("displays the matched key name when a key budget is stored under its gateway key ID", () => {
+    mockConfig.budgets = {
+      enabled: true,
+      keys: { "gk-prod-1": { limit: 25, hard: true } },
+    };
+    mockConfig.budget_key_matches = {
+      "gk-prod-1": {
+        matched: true,
+        key_id: "uuid-1",
+        gateway_key_id: "gk-prod-1",
+        key_name: "Production Key",
+      },
+    };
+    renderTab();
+    expect(screen.getByText("Key Production Key")).toBeInTheDocument();
   });
 });

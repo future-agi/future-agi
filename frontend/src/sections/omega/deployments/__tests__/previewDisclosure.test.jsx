@@ -23,8 +23,12 @@ const DISCLOSURE =
 
 /** @param {Pick<typeof screen, "getByText">} [scope] */
 function expectDisclosure(scope = screen) {
-  expect(scope.getByText(DISCLOSURE, { exact: true })).toBeVisible();
-  expect(scope.getByText("Preview", { exact: true })).toBeVisible();
+  const disclosure = scope.getByText(DISCLOSURE, { exact: true });
+  expect(disclosure).toBeVisible();
+  // The notice carries its own Preview label; framework chips elsewhere on
+  // the Source step may also read "Preview".
+  const notice = disclosure.closest('[role="alert"]');
+  expect(within(notice).getByText("Preview", { exact: true })).toBeVisible();
 }
 
 beforeEach(() => {

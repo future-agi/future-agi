@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FILTER_CONTRACT, COLUMN_TYPE_ALIASES } from "src/api/contracts/filter-contract.generated";
 import {
   CREATED_AT,
   buildDefaultDateEntry,
   combineGraphFilters,
+  createAgentNodeClickHandler,
   isCreatedAtFilter,
+  isFilterableAgentNode,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
+  toggleAgentNodeTypeFilter,
 } from "../graphFilterUtils";
 import {
   FILTER_FOR_ERRORS,
@@ -165,7 +168,7 @@ describe("combineGraphFilters", () => {
     expect(withDefault[0].filter_config.filter_op).toBe("between");
   });
 
-  it("keeps one created_at filter with deterministic source precedence", () => {
+  it("preserves all explicit created_at filters so graphs intersect bounds like the trace table", () => {
     const explicitGraphDateFilter = {
       ...createdAtFilter,
       filter_config: {
@@ -181,8 +184,13 @@ describe("combineGraphFilters", () => {
       hasEvalFilter: false,
     });
 
-    expect(result).toEqual([statusFilter, metricFilter, createdAtFilter]);
-    expect(result.filter(isCreatedAtFilter)).toHaveLength(1);
+    expect(result).toEqual([
+      statusFilter,
+      metricFilter,
+      createdAtFilter,
+      explicitGraphDateFilter,
+    ]);
+    expect(result.filter(isCreatedAtFilter)).toHaveLength(2);
   });
 
   it("appends the has-eval filter when enabled", () => {
@@ -361,5 +369,179 @@ describe("resolveAgentGraphProjectScopes", () => {
       primaryProjectId: "primary-project",
       compareProjectId: "compare-project",
     });
+  });
+});
+
+describe("isFilterableAgentNode", () => {
+  it.each([
+    ["agent node", { id: "agent:planner", type: "agent", name: "planner" }],
+    [
+      "tool node with explicit is_aggregate false",
+      { id: "tool:search", type: "tool", name: "search", is_aggregate: false },
+    ],
+    ["llm node", { id: "llm:chat", type: "llm", name: "chat" }],
+  ])("returns true for %s", (_, node) => {
+    expect(isFilterableAgentNode(node)).toBe(true);
+  });
+
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["node without type", { id: "agent:missing" }],
+    ["node with blank type", { id: "agent:blank", type: "   " }],
+    ["start sentinel", { id: "__start__", type: "start" }],
+    ["end sentinel", { id: "__end__", type: "end" }],
+    [
+      "overflow bucket with is_aggregate and aggregate type",
+      {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+        is_aggregate: true,
+        member_count: 12,
+      },
+    ],
+    [
+      "overflow bucket with aggregate type only",
+      { id: "aggregate:other", name: "Other nodes", type: "aggregate" },
+    ],
+    [
+      "overflow bucket with uppercase aggregate type",
+      { id: "aggregate:other", name: "Other nodes", type: "AGGREGATE" },
+    ],
+    [
+      "node flagged with is_aggregate true",
+      { id: "tool:grouped", name: "Grouped tools", type: "tool", is_aggregate: true },
+    ],
+  ])("returns false for %s", (_, node) => {
+    expect(isFilterableAgentNode(node)).toBe(false);
+  });
+});
+
+describe("toggleAgentNodeTypeFilter", () => {
+  const existingNonNodeFilter = {
+    column_id: "status",
+    filter_config: {
+      filter_type: "text",
+      filter_op: "in",
+      filter_value: ["error"],
+    },
+  };
+
+  it("adds and toggles off a node_type filter for a normal node", () => {
+    const added = toggleAgentNodeTypeFilter([existingNonNodeFilter], {
+      id: "tool:lookup",
+      type: "tool",
+    });
+    expect(added).toEqual([
+      existingNonNodeFilter,
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["tool"],
+        },
+      },
+    ]);
+
+    const toggledOff = toggleAgentNodeTypeFilter(added, {
+      id: "tool:lookup",
+      type: "tool",
+    });
+    expect(toggledOff).toEqual([existingNonNodeFilter]);
+  });
+
+  it("leaves existing filters untouched when given an aggregate or sentinel node", () => {
+    const existing = [
+      existingNonNodeFilter,
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["agent"],
+        },
+      },
+    ];
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+        is_aggregate: true,
+      }),
+    ).toBe(existing);
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, {
+        id: "aggregate:other",
+        name: "Other nodes",
+        type: "aggregate",
+      }),
+    ).toBe(existing);
+
+    expect(
+      toggleAgentNodeTypeFilter(existing, { id: "__start__", type: "start" }),
+    ).toBe(existing);
+  });
+});
+
+describe("createAgentNodeClickHandler", () => {
+  it("isolates primary and compare pane filter updates and ignores aggregate nodes", () => {
+    let primaryFilters = [];
+    let compareFilters = [];
+    const setPrimary = vi.fn((updater) => {
+      primaryFilters = updater(primaryFilters);
+    });
+    const setCompare = vi.fn((updater) => {
+      compareFilters = updater(compareFilters);
+    });
+
+    const onPrimaryClick = createAgentNodeClickHandler(setPrimary);
+    const onCompareClick = createAgentNodeClickHandler(setCompare);
+
+    onCompareClick({ id: "tool:search", type: "tool" });
+    expect(setCompare).toHaveBeenCalledTimes(1);
+    expect(setPrimary).not.toHaveBeenCalled();
+    expect(primaryFilters).toEqual([]);
+    expect(compareFilters).toEqual([
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["tool"],
+        },
+      },
+    ]);
+
+    onPrimaryClick({ id: "agent:planner", type: "agent" });
+    expect(setPrimary).toHaveBeenCalledTimes(1);
+    expect(primaryFilters).toEqual([
+      {
+        column_id: "node_type",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: ["agent"],
+        },
+      },
+    ]);
+    expect(compareFilters[0].filter_config.filter_value).toEqual(["tool"]);
+
+    onCompareClick({
+      id: "aggregate:other",
+      type: "aggregate",
+      is_aggregate: true,
+    });
+    onPrimaryClick({ id: "__start__", type: "start" });
+    expect(setCompare).toHaveBeenCalledTimes(1);
+    expect(setPrimary).toHaveBeenCalledTimes(1);
+
+    onCompareClick({ id: "tool:search", type: "tool" });
+    expect(compareFilters).toEqual([]);
+    expect(primaryFilters[0].filter_config.filter_value).toEqual(["agent"]);
   });
 });

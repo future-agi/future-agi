@@ -187,6 +187,10 @@
           "statuses": [403],
           "reasons": []
         },
+        "support_session": {
+          "statuses": [401],
+          "reasons": []
+        },
         "throttled": {
           "statuses": [429],
           "reasons": []

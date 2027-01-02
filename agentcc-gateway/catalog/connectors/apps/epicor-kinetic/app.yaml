@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "epicor-kinetic"
-version: "1.0.0"
+version: "1.0.1"
 name: "Epicor Kinetic"
 description: "Manufacturing and distribution cloud ERP covering AP/AR ledgers, job costing, and purchasing."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.epicor.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.epicor.com/"

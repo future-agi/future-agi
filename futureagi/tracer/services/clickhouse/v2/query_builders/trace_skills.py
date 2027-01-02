@@ -14,6 +14,7 @@ from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
 from tracer.services.clickhouse.query_builders.filters import (
+    SKILL_COHORT_KEY_LIMIT,
     SKILL_VERSION_IDS_SQL,
     SkillEvidenceWindow,
     is_skill_filter,
@@ -203,6 +204,12 @@ class TraceSkillsQueryBuilder(SkillRuntimeQueryBuilder):
         A failed-load-only cohort is still a trace population. It must not be
         restricted to verified successful versions. Date filters define the
         load window; roots and costs are never clipped to that window.
+
+        Known limit: this summary is not paged. The witness source, each
+        exclusion source and the skill filter predicates admit up to
+        SKILL_COHORT_KEY_LIMIT load keys each. Above that the read fails
+        closed with the typed 503 runtime_read_too_large (via
+        RuntimeReadSession.execute), never a partial population.
         """
         project_id = self.project_ids[0]
         try:
@@ -222,7 +229,11 @@ class TraceSkillsQueryBuilder(SkillRuntimeQueryBuilder):
         except ValueError as exc:
             raise UnsupportedFilterShapeError(str(exc)) from exc
 
-        scope = SkillEvidenceWindow.from_bounds(self.start, self.end, filters)
+        # Every load source below is compiled from this window and its limit.
+        scope = replace(
+            SkillEvidenceWindow.from_bounds(self.start, self.end, filters),
+            max_load_keys=SKILL_COHORT_KEY_LIMIT,
+        )
         in_window = scope.condition
         ctes = []
         params = {**self.params, "project_id": project_id, **scope.params}

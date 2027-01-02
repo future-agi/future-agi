@@ -3,19 +3,24 @@ import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 import ResultGroupHeader from "../results/headers/ResultGroupHeader";
 
 // Results grid groups (PRODUCT-SPEC §3.10.7) pass `resultGroup`; the
 // dataset compare grid and the legacy experiment grid pass `group`.
 const CustomExperimentGroupHeader = (props) =>
   props.resultGroup ? (
-    <ResultGroupHeader group={props.resultGroup} />
+    <ResultGroupHeader
+      group={props.resultGroup}
+      onMenu={props.context?.onHeaderMenu}
+    />
   ) : (
     <LegacyGroupHeader {...props} />
   );
 
 const LegacyGroupHeader = ({
   group,
+  col,
   displayName,
   api: _api,
   columnGroup: _columnGroup,
@@ -40,16 +45,16 @@ const LegacyGroupHeader = ({
   const renderIcon = () => {
     if (group.origin === "Evaluation" || group.origin === "evaluation") {
       return (
-        <Iconify
-          icon="solar:check-circle-linear"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col ?? group}
+          defaultIcon="solar:check-circle-linear"
         />
       );
     } else if (group.origin === "run_prompt") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
     } else if (
@@ -60,7 +65,7 @@ const LegacyGroupHeader = ({
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
     } else if (group.origin === "annotation_label") {
@@ -85,14 +90,14 @@ const LegacyGroupHeader = ({
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     } else if (group.dataType === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -114,7 +119,7 @@ const LegacyGroupHeader = ({
         {renderIcon()}
         <Typography
           fontWeight={600}
-          fontSize="12px"
+          fontSize="11px"
           color={"text.secondary"}
           sx={{
             textOverflow: "ellipsis",
@@ -142,11 +147,14 @@ const LegacyGroupHeader = ({
 
 CustomExperimentGroupHeader.propTypes = {
   resultGroup: PropTypes.object,
+  // AG Grid's context.
+  context: PropTypes.object,
 };
 
 LegacyGroupHeader.propTypes = {
   displayName: PropTypes.string,
   group: PropTypes.object,
+  col: PropTypes.object,
   api: PropTypes.object,
   columnGroup: PropTypes.object,
   showColumnMenu: PropTypes.func,

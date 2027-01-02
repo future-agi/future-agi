@@ -108,7 +108,7 @@ export default function ConnectForm({ onConnect, describedBy, focusKey }) {
             "& input": {
               fontFamily:
                 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
-              fontSize: 13,
+              fontSize: 12,
             },
           }}
         />

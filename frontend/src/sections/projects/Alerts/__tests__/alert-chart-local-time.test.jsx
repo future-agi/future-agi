@@ -61,14 +61,14 @@ const ZONES = [
     axisEnd: READ_MINUTE_END,
   },
   {
-    // The read comes late in the evening here. The preset range ends at the
-    // local end of the day, which the server reads as UTC, before these
-    // buckets; the axis still runs to the newest one.
+    // The read comes late in the evening here (23:23 local). Today's local end
+    // of day (07:59:59 UTC next morning) is after the read, so the axis runs to
+    // the end of the read minute.
     zone: "America/Los_Angeles",
     offsetMinutes: 480,
     firstLabel: "21:25",
     newestLabel: "23:15",
-    axisEnd: NEWEST_BUCKET,
+    axisEnd: READ_MINUTE_END,
   },
 ];
 
@@ -249,7 +249,7 @@ describe.each(ZONES)(
         const { options } = lastChartProps();
         expect(options.xaxis?.labels?.datetimeUTC).toBe(false);
         expect(options.xaxis?.labels?.formatter).toBeUndefined();
-        expect(options.xaxis?.labels?.style?.fontSize).toBe("12px");
+        expect(options.xaxis?.labels?.style?.fontSize).toBe("11px");
         expect(options.tooltip?.x?.format).toBe(TOOLTIP_TIME_FORMAT);
         expect(options.tooltip?.x?.formatter).toBeUndefined();
         expect(localClock(drawnLine()[0].x)).toBe(firstLabel);
@@ -302,7 +302,7 @@ describe.each(ZONES)(
         expect(drawnLine()[0].x).toBe(FIRST_BUCKET);
         expect(drawnLine().at(-1).x).toBe(NEWEST_BUCKET);
         expect(options.xaxis?.labels?.datetimeUTC).toBe(false);
-        expect(options.xaxis?.labels?.style?.fontSize).toBe("12px");
+        expect(options.xaxis?.labels?.style?.fontSize).toBe("11px");
         expect(options.tooltip?.x?.format).toBe(TOOLTIP_TIME_FORMAT);
         expect(localClock(drawnLine()[0].x)).toBe(firstLabel);
       });

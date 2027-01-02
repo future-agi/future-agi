@@ -17,7 +17,7 @@ const DefaultOutput = () => {
         gap: "16px",
         flexDirection: "column",
         "& > ul > li::marker": {
-          fontSize: "12px",
+          fontSize: "11px",
           color: "text.tertiary",
         },
         width: "100%",

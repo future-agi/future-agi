@@ -1,3 +1,4 @@
+import logging
 from functools import partial
 
 from django import forms
@@ -15,13 +16,15 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.gcp_marketplace import (
     GCPMarketplaceEntitlement,
     GCPMarketplaceUsageCheckpoint,
     GCPUsageReportStatus,
 )
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.service_grant import ServiceGrant
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.waitlist import (
     WaitlistEntry,
@@ -30,6 +33,7 @@ from accounts.models.waitlist import (
     WaitlistStatus,
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.hard_erase_admin import HardEraseAdminMixin
 from accounts.services.sos_service import build_sos_handoff_url
 from accounts.waitlist import services as waitlist_services
 from accounts.waitlist.gate import waitlist_env_enabled
@@ -137,7 +141,7 @@ class CustomUserAdminChangeForm(UserChangeForm):
 
 
 @admin.register(Organization)
-class OrganizationAdmin(admin.ModelAdmin):
+class OrganizationAdmin(HardEraseAdminMixin, admin.ModelAdmin):
     list_display = [
         "name",
         "display_name",
@@ -176,7 +180,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(HardEraseAdminMixin, UserAdmin):
     form = CustomUserAdminChangeForm
     list_display = [
         "email",
@@ -258,7 +262,60 @@ class CustomUserAdmin(UserAdmin):
             password = self.cleaned_data["password1"]
             self.user.set_password(password)
             if commit:
-                self.user.save(update_fields=["password"])
+                from django.core.cache import cache as default_cache
+
+                from accounts.services.two_factor_challenge import (
+                    invalidate_challenges,
+                )
+                from sockets.membership import revalidate_user_sockets
+
+                with transaction.atomic():
+                    User.objects.select_for_update(no_key=True).filter(
+                        pk=self.user.pk
+                    ).exists()
+                    invalidate_challenges(self.user)
+                    self.user.save(update_fields=["password"])
+
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=self.user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+                    revalidate_user_sockets(self.user.pk)
+
+                try:
+                    for refresh_id in refresh_ids:
+                        default_cache.delete(f"refresh_token_{refresh_id}")
+                    for access_id in access_ids:
+                        default_cache.delete(f"access_token_{access_id}")
+                except Exception:  # noqa: BLE001 - DB revocation already committed
+                    logging.getLogger(__name__).warning(
+                        "admin_password_change_cache_evict_failed user_id=%s",
+                        self.user.pk,
+                        exc_info=True,
+                    )
+                finally:
+                    try:
+                        invalidate_challenges(self.user)
+                    except Exception:  # noqa: BLE001 - DB revocation already committed
+                        logging.getLogger(__name__).warning(
+                            "admin_password_change_challenge_invalidate_failed user_id=%s",
+                            self.user.pk,
+                            exc_info=True,
+                        )
             return self.user
 
     change_password_form = _PasswordOnlyAdminChangeForm
@@ -317,7 +374,17 @@ class WorkspaceAdmin(admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("name", "display_name", "description")}),
         ("Organization", {"fields": ("organization", "created_by")}),
-        ("Status", {"fields": ("is_active", "is_default")}),
+        (
+            "Status",
+            {
+                "fields": ("is_active", "is_default"),
+                "description": (
+                    "Where Omega is connected, switching a workspace off also erases "
+                    "its Omega data for good 30 minutes later. Switch it back on "
+                    "before then to keep that data."
+                ),
+            },
+        ),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
 
@@ -325,6 +392,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request).select_related("organization", "created_by")
         )
+
+    # Workspaces are deactivated or soft-deleted rather than removed from the
+    # admin, so child datasets, evaluations, and usage rows are not cascaded.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(WorkspaceMembership)
@@ -400,11 +477,26 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
 
             with transaction.atomic():
                 super().save_model(request, obj, form, change)
+                deactivated_ws_ids = list(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id=obj.user_id,
+                        workspace__organization_id=obj.organization_id,
+                        is_active=True,
+                    ).values_list("workspace_id", flat=True)
+                )
                 WorkspaceMembership.no_workspace_objects.filter(
                     user_id=obj.user_id,
                     workspace__organization_id=obj.organization_id,
                     is_active=True,
                 ).update(is_active=False)
+                if deactivated_ws_ids:
+                    from accounts.signals.membership_signals import (
+                        schedule_virtual_bundle_group_resync,
+                    )
+
+                    schedule_virtual_bundle_group_resync(
+                        obj.organization_id, workspace_ids=deactivated_ws_ids
+                    )
             return
         super().save_model(request, obj, form, change)
 
@@ -419,7 +511,7 @@ class OrgApiKeyAdminForm(forms.ModelForm):
 
     class Meta:
         model = OrgApiKey
-        fields = "__all__"
+        exclude = ("secret_key", "secret_key_hash", "secret_key_hint")
 
     def clean(self):
         cleaned_data = super().clean() or {}
@@ -453,16 +545,26 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
+    readonly_fields = ["id", "api_key", "masked_secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("api_key", "secret_key")}),
+        ("Keys", {"fields": ("api_key", "masked_secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
+
+    @admin.display(description="Secret key")
+    def masked_secret_key(self, obj):
+        from model_hub.models.api_key import mask_key
+
+        if getattr(obj, "secret_key_hint", None):
+            return obj.secret_key_hint
+        if obj.secret_key:
+            return mask_key(obj.secret_key)
+        return "****"
 
     def get_queryset(self, request):
         return (
@@ -510,7 +612,7 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             pairs = list(queryset.values_list("api_key", "secret_key"))
             super().delete_queryset(request, queryset)
             for api_key, secret_key in pairs:
-                if api_key and secret_key:
+                if api_key:
                     transaction.on_commit(
                         partial(publish_key_revocation, api_key, secret_key)
                     )
@@ -1097,6 +1199,84 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
                 f"Skipped {skipped} not pending; only an unknown outcome settles here.",
                 messages.WARNING,
             )
+
+
+@admin.register(ServiceGrant)
+class ServiceGrantAdmin(admin.ModelAdmin):
+    list_display = (
+        "jti",
+        "kind",
+        "org",
+        "user",
+        "scope",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+    )
+    list_filter = ("kind", "revoked_reason")
+    search_fields = ("jti", "sub", "org", "user")
+    readonly_fields = (
+        "jti",
+        "kind",
+        "kid",
+        "aud",
+        "org",
+        "workspace",
+        "user",
+        "via",
+        "sub",
+        "scope",
+        "iat",
+        "exp",
+        "revoked_at",
+        "revoked_reason",
+        "agent_id",
+        "attempt_id",
+        "batch_ref",
+        "model_ids",
+        "ee",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(BlockedEmailDomain)
+class BlockedEmailDomainAdmin(admin.ModelAdmin):
+    """Add a domain here to stop new sign-ups from it, and its subdomains, at once.
+
+    Accounts that already exist on the domain are left alone; the "Existing
+    users" field on a domain's page links to them for review. Invites are not
+    affected, since a member chose whom to invite.
+    """
+
+    list_display = ("domain", "reason", "added_by", "created_at")
+    search_fields = ("domain", "reason")
+    readonly_fields = ("existing_users", "added_by", "created_at")
+    fields = ("domain", "reason", "existing_users", "added_by", "created_at")
+    ordering = ("domain",)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.added_by = getattr(request.user, "email", "") or ""
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description="Existing users")
+    def existing_users(self, obj):
+        # Shown on a domain's own page only: the list page would run this
+        # unindexed suffix match once per row.
+        if obj is None or not obj.pk or not obj.domain:
+            return "-"
+        count = User.objects.filter(
+            Q(email__iendswith=f"@{obj.domain}") | Q(email__iendswith=f".{obj.domain}")
+        ).count()
+        if not count:
+            return 0
+        url = reverse("admin:accounts_user_changelist")
+        return format_html('<a href="{}?q={}">{}</a>', url, obj.domain, count)
 
 
 class _WaitlistAdminMixin(admin.ModelAdmin):

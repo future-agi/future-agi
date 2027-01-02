@@ -78,7 +78,7 @@ const LabelList = ({
               {selected && (
                 <Iconify
                   icon="solar:check-linear"
-                  sx={{ width: 16, height: 16, color: "text.secondary" }}
+                  sx={{ width: 14, height: 14, color: "text.secondary" }}
                 />
               )}
             </MenuItem>

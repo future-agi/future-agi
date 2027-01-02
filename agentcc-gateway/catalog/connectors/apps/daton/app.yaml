@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: daton
+version: 1.0.0
+name: DATON Crypto Verdict, Liquidations & Hyperliquid Whale Radar
+description: Zero-lookahead crypto trading verdicts, 4-venue liquidations, DL50 orderbook & Hyperliquid whales.
+vendor:
+  name: DATON Crypto Verdict, Liquidations & Hyperliquid Whale Radar
+  domains:
+  - daton.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://daton.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://daton.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

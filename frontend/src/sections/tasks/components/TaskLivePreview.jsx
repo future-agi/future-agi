@@ -31,10 +31,12 @@ import { paths } from "src/routes/paths";
 import { useWatch } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { canonicalEntries, copyToClipboard } from "src/utils/utils";
 import { fDateTimeLocal } from "src/utils/format-time";
 import { ROW_TYPE_LABELS } from "src/utils/constants";
 import { executeEvalForRow } from "src/sections/evals/utils/evalExecution";
+import { extractTaskEvalCodeParams } from "src/sections/common/EvalPicker/evalReadOnly";
 import {
   resolvePath,
   sortSpansForMapping,
@@ -86,8 +88,9 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   serializeTaskFilterRowsForApi,
   taskFilterColumnId,
@@ -365,6 +368,8 @@ export function buildTaskPreviewListParams({ rowType, projectId, apiFilters }) {
     page_size: cursorCapable ? 1 : 50,
     filters: JSON.stringify(apiFilters),
     ...(cursorCapable ? { cursor_mode: true } : {}),
+    // Span rows are read for identity; attributes come from the span detail.
+    ...(rowType === "spans" ? { attribute_keys: "[]" } : {}),
   };
 }
 
@@ -769,7 +774,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
         try {
           const response = await requestListWithLegacyCursorFallback({
             request: (nextParams) =>
-              readQuery(url, { params: nextParams, signal: requestSignal }),
+              requestListWithLegacyAttributeKeysFallback({
+                request: (legacyParams) =>
+                  readQuery(url, {
+                    params: legacyParams,
+                    signal: requestSignal,
+                  }),
+                params: nextParams,
+              }),
             params,
             pageParam: voice ? "page" : "page_number",
             firstPage: voice ? 1 : 0,
@@ -1140,7 +1152,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           params: pin,
           signal,
         });
-        const traceResult = data?.result;
+        const traceResult = requireAllSpans(data?.result);
 
         const spans = traceResult?.observation_spans;
         const traceInfo = traceResult?.trace || {};
@@ -1190,7 +1202,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                 endpoints.project.getTrace(firstTraceId),
                 { params: pin, signal },
               );
-              const tResult = tResp.data?.result || {};
+              const tResult = requireAllSpans(tResp.data?.result) || {};
               firstTraceSpans = sortSpansForMapping(
                 flattenSpanTree(tResult.observation_spans || []),
               );
@@ -1268,12 +1280,14 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           Object.keys(diFlags).length > 0
             ? { run_config: { data_injection: diFlags } }
             : {};
+        const codeParams = extractTaskEvalCodeParams(evalItem);
         const result = await executeEvalForRow({
           evalItem,
           rowType,
           currentRow,
           spanDetail,
           mapping: evalItem?.mapping || {},
+          codeParams,
           singleEvalConfigExtras: configExtras,
           compositeConfigExtras: configExtras,
         });
@@ -1384,13 +1398,13 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
       >
         <Iconify
           icon="solar:document-text-linear"
-          width={28}
+          width={25}
           sx={{ color: "text.disabled" }}
         />
         <Typography
           variant="subtitle2"
           fontWeight={600}
-          sx={{ fontSize: "13px" }}
+          sx={{ fontSize: "12px" }}
         >
           A matching row appears here
         </Typography>
@@ -1398,7 +1412,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           >
             There are no projects to preview yet.{" "}
             <Link
@@ -1449,7 +1463,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             <Typography
               variant="subtitle2"
               fontWeight={600}
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Matching row
             </Typography>
@@ -1528,7 +1542,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               textAlign: "center",
             }}
           >
-            <Typography variant="body2" color="error" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" color="error" sx={{ fontSize: "11px" }}>
               {QUERY_FAILED_RETRY_MESSAGE}
             </Typography>
             <Button
@@ -1553,13 +1567,13 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               textAlign: "center",
             }}
           >
-            <Typography variant="body2" color="error" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" color="error" sx={{ fontSize: "11px" }}>
               Finding a row is taking longer than it should.
             </Typography>
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Nothing was changed. Try again, or adjust the filters.
             </Typography>
@@ -1575,7 +1589,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Finding a matching row…
             </Typography>
@@ -1596,13 +1610,13 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               textAlign: "center",
             }}
           >
-            <Typography variant="body2" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" sx={{ fontSize: "11px" }}>
               We couldn&apos;t finish the search.
             </Typography>
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Retry the search to continue from where it stopped.
             </Typography>
@@ -1628,7 +1642,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               textAlign: "center",
             }}
           >
-            <Typography variant="body2" color="error" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" color="error" sx={{ fontSize: "11px" }}>
               {QUERY_FAILED_RETRY_MESSAGE}
             </Typography>
             {retryableColdListError && (
@@ -1654,13 +1668,13 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               textAlign: "center",
             }}
           >
-            <Typography variant="body2" sx={{ fontSize: "12px" }}>
+            <Typography variant="body2" sx={{ fontSize: "11px" }}>
               No matching {previewRowNoun} found so far.
             </Typography>
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Only part of this project has been searched. Continue the search
               to check more {previewRowNoun}, or adjust the filters.
@@ -1699,7 +1713,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               <Typography
                 variant="caption"
                 color="text.secondary"
-                sx={{ fontSize: "12px" }}
+                sx={{ fontSize: "11px" }}
               >
                 {samplingPolicy ? (
                   "Example matching row"
@@ -1713,7 +1727,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                         {" "}
                         <Typography
                           component="span"
-                          sx={{ fontSize: "12px", color: "text.disabled" }}
+                          sx={{ fontSize: "11px", color: "text.disabled" }}
                         >
                           loaded ·{" "}
                           {matchingTotalIsLowerBound ? "at least " : ""}
@@ -1733,7 +1747,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                   onClick={() => setCurrentRowIndex((i) => Math.max(0, i - 1))}
                   sx={{ width: 24 }}
                 >
-                  <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-left-linear" width={14} />
                 </IconButton>
                 <IconButton
                   aria-label="Next row"
@@ -1746,7 +1760,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
                   onClick={handleNextRow}
                   sx={{ width: 24 }}
                 >
-                  <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                  <Iconify icon="solar:alt-arrow-right-linear" width={14} />
                 </IconButton>
               </Box>
             </Box>
@@ -1760,7 +1774,7 @@ const TaskLivePreview = forwardRef(function TaskLivePreview(
               <Typography
                 variant="body2"
                 color="error"
-                sx={{ fontSize: "12px", textAlign: "center", py: 3 }}
+                sx={{ fontSize: "11px", textAlign: "center", py: 3 }}
               >
                 {rowType === "spans"
                   ? SPAN_REFERENCE_ERROR
@@ -1931,7 +1945,7 @@ const PreviewIdValue = ({ value }) => (
         }}
         sx={{ p: 0.25, color: "text.secondary" }}
       >
-        <Iconify icon="solar:copy-linear" width={14} />
+        <Iconify icon="solar:copy-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   </Box>
@@ -2194,12 +2208,12 @@ const RowDetailTable = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
             ),
-            sx: { fontSize: "12px", height: 28 },
+            sx: { fontSize: "11px", height: 28 },
           }}
         />
       </Box>
@@ -2255,10 +2269,10 @@ const RowDetailTable = ({
               <Iconify
                 icon={
                   showDetails
-                    ? "eva:chevron-down-fill"
-                    : "eva:chevron-right-fill"
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
                 }
-                width={14}
+                width={13}
               />
               <Typography variant="caption" fontWeight={600}>
                 Details
@@ -2325,14 +2339,14 @@ const VariableMappingView = ({
         <Typography
           variant="caption"
           fontWeight={600}
-          sx={{ display: "block", fontSize: "12px" }}
+          sx={{ display: "block", fontSize: "11px" }}
         >
           Variable Mapping
         </Typography>
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ display: "block", fontSize: "12px" }}
+          sx={{ display: "block", fontSize: "11px" }}
         >
           Configured mapping for each eval against the current row&apos;s fields
         </Typography>
@@ -2380,13 +2394,13 @@ const VariableMappingView = ({
               >
                 <Iconify
                   icon="solar:test-tube-linear"
-                  width={12}
+                  width={11}
                   sx={{ color: "primary.main" }}
                 />
                 <Typography
                   variant="caption"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {name}
                 </Typography>
@@ -2422,7 +2436,7 @@ const VariableMappingView = ({
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   No variables mapped
                 </Typography>
@@ -2455,19 +2469,19 @@ const VariableMappingView = ({
                       >
                         <Iconify
                           icon="solar:code-linear"
-                          width={12}
+                          width={11}
                           sx={{ color: "text.disabled" }}
                         />
                         <Typography
                           variant="caption"
                           fontWeight={600}
-                          sx={{ fontSize: "12px" }}
+                          sx={{ fontSize: "11px" }}
                         >
                           {variable}
                         </Typography>
                         <Iconify
                           icon="solar:arrow-right-linear"
-                          width={12}
+                          width={11}
                           sx={{ color: "text.disabled" }}
                         />
                         <CustomTooltip
@@ -2481,7 +2495,7 @@ const VariableMappingView = ({
                           <Typography
                             variant="caption"
                             sx={{
-                              fontSize: "12px",
+                              fontSize: "11px",
                               fontFamily: "monospace",
                               color: showWarn ? "warning.main" : "primary.main",
                               overflow: "hidden",
@@ -2496,7 +2510,7 @@ const VariableMappingView = ({
                           <Typography
                             variant="caption"
                             color="warning.main"
-                            sx={{ fontSize: "12px", ml: 0.25 }}
+                            sx={{ fontSize: "11px", ml: 0.25 }}
                           >
                             (not in row)
                           </Typography>
@@ -2529,11 +2543,27 @@ const VariableMappingView = ({
                       <Typography
                         variant="caption"
                         color="text.secondary"
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         Running eval…
                       </Typography>
                     </Box>
+                  )}
+                  {/* The test request can name no version, so the server runs
+                      the default one. */}
+                  {evalItem?.pinned_version && (
+                    <Typography
+                      component="p"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ fontSize: "11px", mb: 0.5 }}
+                    >
+                      {`Tests here run the evaluator's default version. The task runs ${
+                        evalItem.pinned_version_number
+                          ? `V${evalItem.pinned_version_number}`
+                          : "the version chosen for it"
+                      }.`}
+                    </Typography>
                   )}
                   {testResults[idx].status === "success" && (
                     <EvalResultDisplay result={testResults[idx].result} />
@@ -2553,13 +2583,13 @@ const VariableMappingView = ({
                     >
                       <Iconify
                         icon="solar:danger-triangle-linear"
-                        width={12}
+                        width={11}
                         sx={{ color: "error.main", mt: 0.15 }}
                       />
                       <Typography
                         variant="caption"
                         color="error.main"
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {testResults[idx].error}
                       </Typography>
@@ -2593,15 +2623,15 @@ const EmptyState = ({ icon, text, subtext }) => (
       py: 6,
     }}
   >
-    <Iconify icon={icon} width={32} sx={{ color: "text.disabled" }} />
-    <Typography variant="body2" color="text.disabled" sx={{ fontSize: "12px" }}>
+    <Iconify icon={icon} width={29} sx={{ color: "text.disabled" }} />
+    <Typography variant="body2" color="text.disabled" sx={{ fontSize: "11px" }}>
       {text}
     </Typography>
     {subtext && (
       <Typography
         variant="caption"
         color="text.disabled"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {subtext}
       </Typography>

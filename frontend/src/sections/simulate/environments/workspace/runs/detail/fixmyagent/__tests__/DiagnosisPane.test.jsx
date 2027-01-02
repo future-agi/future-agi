@@ -173,3 +173,40 @@ describe("DiagnosisPane one-offs", () => {
     expect(onViewCalls).toHaveBeenLastCalledWith(["c1", "c2"]);
   });
 });
+
+describe("DiagnosisPane eval disagreements", () => {
+  it("lists issues on goals the evals passed apart from one-offs, with their own View", async () => {
+    const user = userEvent.setup();
+    const onViewCalls = vi.fn();
+    render(
+      <DiagnosisPane
+        analysis={{
+          ...analysis(SLOW),
+          evalDisagreements: [way("d-1", "asks for the PIN twice", ["c7"])],
+        }}
+        isLoading={false}
+        isRequesting={false}
+        onRetry={vi.fn()}
+        onViewCalls={onViewCalls}
+      />,
+    );
+
+    const section = screen.getByTestId("eval-disagreements");
+    expect(
+      within(section).getByText("Passed by your evals, flagged by Omega"),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText("Slow reply")).toBeNull();
+    // The summary still counts only the one-offs.
+    expect(screen.getByText(/plus 1 one-off issue/)).toBeInTheDocument();
+    const row = within(section).getByRole("button", {
+      name: "Asks for the PIN twice",
+    }).parentElement;
+    await user.click(within(row).getByRole("button", { name: "View" }));
+    expect(onViewCalls).toHaveBeenLastCalledWith(["c7"]);
+  });
+
+  it("shows no section when there are none", () => {
+    renderPane(SLOW);
+    expect(screen.queryByTestId("eval-disagreements")).toBeNull();
+  });
+});

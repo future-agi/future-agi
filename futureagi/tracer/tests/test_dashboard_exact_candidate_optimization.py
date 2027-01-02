@@ -20,11 +20,13 @@ from clickhouse_driver.errors import ServerException
 from clickhouse_driver.util.escape import escape_params
 from django.conf import settings
 from django.core.cache.backends.locmem import LocMemCache
+from rest_framework.response import Response
 
 from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.services.dashboard_result import with_series_shown
 from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.views import dashboard as view
 from tracer.views.dashboard import (
@@ -62,6 +64,7 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
+    yield
 
 
 def _filter(key, values):
@@ -264,7 +267,7 @@ def test_different_metric_populations_are_not_intersected_to_force_grouping(diff
     assert getattr(builder, "_exact_metric_presence", None) is None
 
 
-def _execute(config, *, worker=False, failure=None, rows=None):
+def _execute(config, *, worker=False, failure=None, rows=None, cached=None):
     scope = MagicMock()
     scope.filter.return_value = scope
     scope.count.return_value = len(config["project_ids"])
@@ -289,7 +292,8 @@ def _execute(config, *, worker=False, failure=None, rows=None):
         ),
         patch("tracer.views.dashboard._fetch_exact_dashboard_rows", fetch),
         patch(
-            "tracer.views.dashboard.read_or_schedule_exact_snapshot", return_value=None
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            return_value=cached,
         ) as cache,
         patch(
             "tracer.views.dashboard._read_dashboard_rollup_fast_path",
@@ -326,13 +330,19 @@ def test_public_and_worker_dispatch_latest_sql_and_exact_provenance(worker, grou
     if not worker:
         assert (
             cache.call_args.args[1]["trace_snapshot_semantics"]
-            == "physical-latest-complete-series-v3"
+            == "physical-latest-complete-series-v5"
         )
 
 
 @pytest.mark.parametrize(
     "old_tag",
-    [None, "physical-latest-v1", "physical-latest-complete-series-v2"],
+    [
+        None,
+        "physical-latest-v1",
+        "physical-latest-complete-series-v2",
+        "physical-latest-complete-series-v3",
+        "physical-latest-complete-series-v4",
+    ],
 )
 def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     old_tag, monkeypatch
@@ -341,7 +351,7 @@ def test_complete_series_cache_identity_cannot_reuse_or_mutate_old_snapshot(
     assert response.status_code == 200
     namespace, identity = probe.call_args.args
     assert namespace == "dashboard-query"
-    assert identity["trace_snapshot_semantics"] == "physical-latest-complete-series-v3"
+    assert identity["trace_snapshot_semantics"] == "physical-latest-complete-series-v5"
     old_identity = deepcopy(identity)
     if old_tag is None:
         old_identity.pop("trace_snapshot_semantics")
@@ -582,6 +592,10 @@ def test_exact_worker_caps_breakdown_series_and_declares_the_total(count, groupe
         ]
         assert metric["series_total"] == count
         assert metric["series_truncated"] is True
+        assert metric["series_shown"] == len(metric["series"]) == ceiling
+        assert metric["series_truncated"] == (
+            metric["series_shown"] < metric["series_total"]
+        )
         assert [
             point["value"]
             for point in metric["series"][-1]["data"]
@@ -592,6 +606,89 @@ def test_exact_worker_caps_breakdown_series_and_declares_the_total(count, groupe
     assert read_settings["result_overflow_mode"] == "throw"
     assert read_settings["max_result_rows"] > count
     assert read_settings["max_result_bytes"] > 0
+
+
+def _without_period_aggregate(sql):
+    sql = sql.replace(", GROUPING(time_bucket) AS is_period_aggregate", "")
+    sql = re.sub(
+        r"GROUP BY GROUPING SETS \(\(([^()]*)\), \([^()]*\)\)", r"GROUP BY \1", sql
+    )
+    return re.sub(r"optimize_aggregation_in_order = \d", "", sql)
+
+
+_COMPLETE = {"query_complete": True, "query_status": "complete", "query_sampled": False}
+
+
+def _cached_metric(aggregation, series_count, series_total):
+    return {
+        "id": f"latency_ms_{aggregation}",
+        "name": "latency_ms",
+        "aggregation": aggregation,
+        "unit": "ms",
+        "series": [{"name": f"s-{i}", "data": []} for i in range(series_count)],
+        "series_total": series_total,
+        "series_truncated": series_count < series_total,
+        **_COMPLETE,
+    }
+
+
+def test_snapshot_cached_without_series_shown_is_served_with_it():
+    # A snapshot an older build cached: the metrics carry no series_shown.
+    cached = {
+        "metrics": [_cached_metric("avg", 100, 150), _cached_metric("max", 1, 1)],
+        "time_range": {"start": "2026-08-05", "end": "2026-09-04"},
+        "granularity": "day",
+        **_COMPLETE,
+    }
+    stored = deepcopy(cached)
+
+    response, fetch, _ = _execute(
+        _config(filtered=False, aggregations=("avg", "max")), cached=cached
+    )
+
+    fetch.assert_not_called()
+    assert response.status_code == 200
+    metrics = response.data["result"]["metrics"]
+    assert [metric["series_shown"] for metric in metrics] == [100, 1]
+    assert [metric["series_truncated"] for metric in metrics] == [True, False]
+    assert cached == stored
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"status": False, "result": "Invalid dashboard query."},
+        {"status": True, "result": {"query_status": "pending"}},
+        {"status": True, "result": {"metrics": []}},
+    ],
+)
+def test_executor_passes_errors_and_metricless_payloads_through(data):
+    inner = Response(deepcopy(data), status=400 if not data["status"] else 200)
+    with patch.object(
+        DashboardWidgetViewSet, "_execute_ch_query_config_inner", return_value=inner
+    ):
+        response = DashboardWidgetViewSet()._execute_ch_query_config(
+            _config(), SimpleNamespace(id=WORKSPACE, organization_id=ORGANIZATION)
+        )
+
+    assert response is inner
+    assert response.data == data
+
+
+def test_with_series_shown_counts_returned_series_without_mutating_input():
+    capped = _cached_metric("avg", 3, 150)
+    plain = {"id": "no-count", "series": [{"name": "total", "data": []}]}
+    result = {"metrics": [capped, plain], **_COMPLETE}
+    original = deepcopy(result)
+
+    shaped = with_series_shown(result)
+
+    assert shaped["metrics"][0]["series_shown"] == 3
+    assert "series_shown" not in shaped["metrics"][1]
+    assert {k: v for k, v in shaped.items() if k != "metrics"} == _COMPLETE
+    assert result == original
+    for untouched in (None, "error", {"query_status": "pending"}):
+        assert with_series_shown(untouched) is untouched
 
 
 @pytest.mark.parametrize("worker", [False, True])
@@ -635,7 +732,15 @@ def test_exact_mixed_source_matches_the_trace_only_series(worker):
         row["breakdown_value"] for row in rows
     }
     assert original_fetch.call_count == mixed_fetch.call_count == 1
-    assert original_fetch.call_args.kwargs["sql"] == mixed_fetch.call_args.kwargs["sql"]
+    # Only the trace-only formatter publishes the whole-window row.
+    trace_only_sql = original_fetch.call_args.kwargs["sql"]
+    mixed_sql = mixed_fetch.call_args.kwargs["sql"]
+    assert "GROUPING(time_bucket) AS is_period_aggregate" in trace_only_sql
+    assert "is_period_aggregate" not in mixed_sql
+    # Apart from the window grouping set, both read the same population.
+    assert _without_period_aggregate(trace_only_sql) == _without_period_aggregate(
+        mixed_sql
+    )
     assert (
         original_fetch.call_args.kwargs["params"]
         == mixed_fetch.call_args.kwargs["params"]
@@ -952,6 +1057,8 @@ def _partial_group_config():
 
 def _prepare_partial_groups(config):
     builder = _builder(config)
+    # Mirrors the view's trace-only builder, which adds the window grouping set.
+    builder.include_period_aggregate = True
     return builder, view.DashboardViewSet._prepare_metric_queries(builder)
 
 
@@ -1185,6 +1292,7 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
         for key in ("custom_start", "custom_end")
     ]
     expected_rows = []
+    expected_periods = []
     for metric in config["metrics"]:
         grain_values = defaultdict(list)
         for row in winners:
@@ -1205,10 +1313,10 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
             grain_values[(time.date().isoformat(), strings["session.id"])].append(
                 numbers[metric["attribute_key"]]
             )
-        expected = []
-        for (day, breakdown), values in sorted(grain_values.items()):
-            op = metric["aggregation"]
-            value = (
+        op = metric["aggregation"]
+
+        def aggregate(values, op=op):
+            return (
                 sum(values) / len(values)
                 if op == "avg"
                 else min(values)
@@ -1217,10 +1325,26 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
                 if op == "max"
                 else sorted(values)[int(len(values) * {"p25": 0.25, "p50": 0.5}[op])]
             )
+
+        expected = []
+        window_values = defaultdict(list)
+        for (day, breakdown), values in sorted(grain_values.items()):
             expected.append(
-                {"time_bucket": day, "breakdown_value": breakdown, "value": value}
+                {
+                    "time_bucket": day,
+                    "breakdown_value": breakdown,
+                    "value": aggregate(values),
+                }
             )
+            window_values[breakdown].extend(values)
         expected_rows.append(expected)
+        # The window row aggregates raw values, never the bucket values.
+        expected_periods.append(
+            {
+                breakdown: aggregate(values)
+                for breakdown, values in window_values.items()
+            }
+        )
     builder, queries = _prepare_partial_groups(config)
     groups = builder.group_prepared_metric_queries(queries)
     assert [indices for indices, _ in groups] == [(0, 3), (1, 4), (2,)]
@@ -1245,9 +1369,19 @@ def test_native_disjoint_groups_against_unfiltered_whole_final(
                     .date()
                     .isoformat(),
                 }
-                for row in actual
+                for row in (
+                    {k: v for k, v in row.items() if k != "is_period_aggregate"}
+                    for row in actual
+                    if not int(row.get("is_period_aggregate") or 0)
+                )
             ]
             assert normalized == expected_rows[index]
+            periods = {
+                row["breakdown_value"]: row["value"]
+                for row in actual
+                if int(row.get("is_period_aggregate") or 0)
+            }
+            assert periods == pytest.approx(expected_periods[index])
         return rows
 
     # Session transport owns one local RMT; do not concurrently call its client.

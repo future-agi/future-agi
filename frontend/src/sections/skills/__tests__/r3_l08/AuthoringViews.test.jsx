@@ -29,10 +29,12 @@ const renderDetail = (ui) => {
   const view = render(<MemoryRouter>{ui}</MemoryRouter>);
   return { ...view, rerender: (next) => view.rerender(<MemoryRouter>{next}</MemoryRouter>) };
 };
+// The library's Filter button mounts Tracing's filter panel, which runs React Query hooks even while it is closed.
+const withQueryClient = (ui) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>;
 
 describe("scope-safe context library", () => {
   it("shows independent production/latest/draft and leaves unobserved delivery unknown", () => {
-    render(<ContextLibraryView scopeKey={scopeKey} query={query} />);
+    render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} />));
     // The Production and Latest columns carry their names; cells show the bare version.
     expect(screen.getByText("v3")).toBeVisible(); expect(screen.getByText("v6")).toBeVisible(); expect(screen.getByText("Your draft")).toBeVisible(); expect(screen.queryByText(/Delivered/)).not.toBeInTheDocument();
   });
@@ -42,12 +44,12 @@ describe("scope-safe context library", () => {
     expect(screen.queryByText(/1–1/)).not.toBeInTheDocument();
   });
   it("resets pagination on a new search without storing private data in the browser", () => {
-    const change = vi.fn(); render(<ContextLibraryView scopeKey={scopeKey} query={query} filters={{ page: 4, tag: "policy" }} onFilterChange={change} />);
+    const change = vi.fn(); render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} filters={{ page: 4, tag: "policy" }} onFilterChange={change} />));
     fireEvent.change(screen.getByLabelText("Search agent contexts"), { target: { value: "refund" } });
     expect(change).toHaveBeenCalledWith({ page: 1, tag: "policy", search: "refund" });
   });
   it.each(["loading", "error", "empty"])("supports the %s review fixture", (state) => {
-    render(<ContextLibraryView scopeKey={scopeKey} query={query} state={state} />);
+    render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} state={state} />));
     expect(screen.queryByText("support-agent")).not.toBeInTheDocument();
     if (state === "error") expect(screen.getByText("Couldn't load agent contexts.")).toBeVisible();
     if (state === "empty") expect(screen.getByText("Create your first agent context")).toBeVisible();
@@ -121,9 +123,10 @@ describe("page wrappers require scoped integration", () => {
     expect(screen.getByText("Context editor unavailable")).toBeVisible();
   });
   it("composes a scoped query and remounts private state when the principal changes", () => {
-    const view = render(<HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey={scopeKey} bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey={scopeKey} bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider></QueryClientProvider>);
     expect(screen.getByText("support-agent")).toBeVisible();
-    view.rerender(<HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey="new-principal" bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider>);
+    view.rerender(<QueryClientProvider client={client}><HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey="new-principal" bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider></QueryClientProvider>);
     expect(screen.queryByText("support-agent")).not.toBeInTheDocument();
   });
 });

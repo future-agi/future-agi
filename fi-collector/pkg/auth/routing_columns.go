@@ -31,11 +31,13 @@ const (
 	columnsMissing
 )
 
-// routingColumns is the last known state of the two columns, shared by the
-// key resolver (which picks its statement by it) and the router.
+// routingColumns is the last known state of the probed schema columns, shared
+// by the key resolver (which picks its statement by it) and the router.
 type routingColumns struct {
-	v   atomic.Int32
-	log *slog.Logger
+	v         atomic.Int32
+	scope     atomic.Int32
+	retiredAt atomic.Int32
+	log       *slog.Logger
 }
 
 func newRoutingColumns(log *slog.Logger) *routingColumns {
@@ -71,9 +73,70 @@ func (c *routingColumns) set(next columnState) {
 	}
 }
 
+func (c *routingColumns) scopeState() columnState {
+	if c == nil {
+		return columnsUnknown
+	}
+	return columnState(c.scope.Load())
+}
+
+func (c *routingColumns) setScope(next columnState) {
+	if c == nil {
+		return
+	}
+	prev := columnState(c.scope.Swap(int32(next)))
+	if prev == next {
+		return
+	}
+	log := c.log
+	if log == nil {
+		log = slog.Default()
+	}
+	switch next {
+	case columnsMissing:
+		log.Info("api key scope column absent; waiting for migration")
+	case columnsPresent:
+		log.Info("api key scope column present")
+	}
+}
+
+func (c *routingColumns) retiredAtState() columnState {
+	if c == nil {
+		return columnsUnknown
+	}
+	return columnState(c.retiredAt.Load())
+}
+
+func (c *routingColumns) setRetiredAt(next columnState) {
+	if c == nil {
+		return
+	}
+	prev := columnState(c.retiredAt.Swap(int32(next)))
+	if prev == next {
+		return
+	}
+	log := c.log
+	if log == nil {
+		log = slog.Default()
+	}
+	switch next {
+	case columnsMissing:
+		log.Info("api key retired_at column absent; waiting for migration")
+	case columnsPresent:
+		log.Info("api key retired_at column present")
+	}
+}
+
 // columnChecker answers whether both routing columns exist.
 type columnChecker interface {
 	RoutingColumnsPresent(context.Context) (bool, error)
+}
+
+// keyPolicyColumnChecker is an optional extension of columnChecker (PGResolver
+// implements it) that checks whether accounts_orgapikey carries the scope and
+// retired_at columns introduced by migration 0051.
+type keyPolicyColumnChecker interface {
+	KeyPolicyColumnsPresent(context.Context) (hasScope, hasRetiredAt bool, err error)
 }
 
 // CheckRoutingColumns looks for the columns once. A failed check keeps the
@@ -92,12 +155,32 @@ func (a *Authenticator) CheckRoutingColumns(ctx context.Context) {
 			level = slog.LevelWarn
 		}
 		a.logger().Log(ctx, level, "simulation routing column check failed", "err", err)
-		return
-	}
-	if present {
+	} else if present {
 		a.columns.set(columnsPresent)
 	} else {
 		a.columns.set(columnsMissing)
+	}
+
+	if kc, ok := a.checker.(keyPolicyColumnChecker); ok {
+		hasScope, hasRetiredAt, err := kc.KeyPolicyColumnsPresent(ctx)
+		if err != nil {
+			level := slog.LevelDebug
+			if a.columns.scopeState() == columnsUnknown || a.columns.retiredAtState() == columnsUnknown {
+				level = slog.LevelWarn
+			}
+			a.logger().Log(ctx, level, "api key policy column check failed", "err", err)
+			return
+		}
+		if hasScope {
+			a.columns.setScope(columnsPresent)
+		} else {
+			a.columns.setScope(columnsMissing)
+		}
+		if hasRetiredAt {
+			a.columns.setRetiredAt(columnsPresent)
+		} else {
+			a.columns.setRetiredAt(columnsMissing)
+		}
 	}
 }
 
@@ -108,10 +191,12 @@ func (a *Authenticator) WatchRoutingColumns(ctx context.Context) {
 	if a == nil || a.columns == nil || a.checker == nil {
 		return
 	}
+	_, checkPolicy := a.checker.(keyPolicyColumnChecker)
 	for {
 		a.CheckRoutingColumns(ctx)
 		wait := time.Duration(columnCheckSeconds) * time.Second
-		if a.columns.state() == columnsUnknown {
+		if a.columns.state() == columnsUnknown ||
+			(checkPolicy && (a.columns.scopeState() == columnsUnknown || a.columns.retiredAtState() == columnsUnknown)) {
 			wait = columnRetryInterval
 		}
 		timer := time.NewTimer(wait)
@@ -138,4 +223,36 @@ func (r *PGResolver) RoutingColumnsPresent(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("check routing columns: %w", err)
 	}
 	return n == 2, nil
+}
+
+const keyPolicyColumnsQuery = `
+	SELECT column_name FROM information_schema.columns
+	WHERE table_schema = current_schema()
+	  AND table_name = 'accounts_orgapikey'
+	  AND column_name IN ('scope', 'retired_at')`
+
+// KeyPolicyColumnsPresent reports whether accounts_orgapikey has the scope and
+// retired_at columns, read on the pool that key validation reads from.
+func (r *PGResolver) KeyPolicyColumnsPresent(ctx context.Context) (hasScope, hasRetiredAt bool, err error) {
+	rows, err := r.credentialPool().Query(ctx, keyPolicyColumnsQuery)
+	if err != nil {
+		return false, false, fmt.Errorf("check key policy columns: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return false, false, fmt.Errorf("scan key policy column: %w", err)
+		}
+		switch name {
+		case "scope":
+			hasScope = true
+		case "retired_at":
+			hasRetiredAt = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, false, fmt.Errorf("iterate key policy columns: %w", err)
+	}
+	return hasScope, hasRetiredAt, nil
 }

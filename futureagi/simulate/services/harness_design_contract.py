@@ -8,22 +8,90 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 KINDS = ("table", "tool", "rule", "use_case")
+# The longest rule, use case or tool text a person may write.
+MAX_RULE_CHARS = 2000
 
 SETTINGS_SOURCE_KINDS = frozenset({"provider", "phone", "livekit"})
 
 
-def _columns(schema: Any) -> list[str]:
-    if not isinstance(schema, dict):
-        return []
-    properties = schema.get("properties")
-    if isinstance(properties, dict):
-        return sorted(str(name) for name in properties)
-    items = schema.get("items")
-    if isinstance(items, dict) and isinstance(items.get("properties"), dict):
-        return sorted(str(name) for name in items["properties"])
-    if schema and all(isinstance(kind, str) for kind in schema.values()):
-        return [str(name) for name in schema]
-    return []
+_COLUMN_WRAPPERS = frozenset({"fields", "columns", "properties"})
+_KEY_METADATA = frozenset({"primary_key", "foreign_keys", "indexes"})
+_TABLE_METADATA = _KEY_METADATA | {"key", "type", "description"}
+_SCHEMA_TEXTS = frozenset({"type", "title"})
+_SCHEMA_KEYWORDS = _TABLE_METADATA - {"type"} | {"additionalProperties"}
+
+
+def _listed_columns(entries: list[object]) -> dict[str, object]:
+    named = [one if isinstance(one, dict) else {"name": one} for one in entries]
+    return {
+        name: one.get("type")
+        for one in named
+        if isinstance(name := one.get("name"), str)
+    }
+
+
+def _schema_columns(table: dict[str, object]) -> dict[str, object] | None:
+    wrapper, properties = "properties", table.get("properties")
+    if not isinstance(properties, dict):
+        wrapper, items = "items", table.get("items")
+        properties = items.get("properties") if isinstance(items, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    typed = (
+        wrapper == "items"
+        or isinstance(table.get("required"), list)
+        or all(isinstance(one, dict) for one in properties.values())
+    )
+    columns = {
+        name
+        for name, value in table.items()
+        if not isinstance(value, (list, bool))
+        and not (typed and name in _SCHEMA_TEXTS and not isinstance(value, dict))
+    }
+    return properties if columns <= _SCHEMA_KEYWORDS | {wrapper} else None
+
+
+def declared_columns(table: object) -> dict[str, object]:
+    if not isinstance(table, dict):
+        return {}
+    kind = table.get("type")
+    items = table.get("items")
+    properties = table.get("properties")
+    if kind == "array" and isinstance(items, dict):
+        columns = declared_columns({**items, "type": "object"})
+        if "type" not in items and columns.get("type") == "object":
+            columns = {name: one for name, one in columns.items() if name != "type"}
+        return columns
+    kinds = column_type(table).lower().split(" | ")
+    if "object" in kinds and isinstance(properties, dict):
+        return properties
+    schema_columns = _schema_columns(table)
+    if schema_columns is not None:
+        return schema_columns
+    others = set(table) - _TABLE_METADATA
+    if kind in ("object", "array") and not others:
+        return {}
+    if kind in (None, "object") and len(others) == 1 and others <= _COLUMN_WRAPPERS:
+        (wrapper,) = others
+        inner = table[wrapper]
+        if isinstance(inner, dict):
+            return inner
+        if isinstance(inner, list):
+            return _listed_columns(inner)
+    return {
+        str(name): declaration
+        for name, declaration in table.items()
+        if name not in _KEY_METADATA or isinstance(declaration, str)
+    }
+
+
+def column_type(declaration: object) -> str:
+    if isinstance(declaration, dict):
+        kind = declaration.get("type")
+        if isinstance(kind, list):
+            return " | ".join(one for one in kind if isinstance(one, str))
+        declaration = kind
+    return declaration.strip() if isinstance(declaration, str) else ""
 
 
 def _tool(spec: dict[str, Any], status: str, source: str) -> dict[str, Any]:
@@ -95,6 +163,18 @@ def unsupported_tools(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
         for row in tool_status(dict(contract))
         if row["status"] == "unsupported"
     ]
+
+
+def require_use_case_kept(remaining: int) -> None:
+    """Refuse `design_keep_one_use_case` (422) when an edit would leave no use case to test."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if remaining < 1:
+        raise HostedHarnessError(
+            "design_keep_one_use_case",
+            "Keep at least one use case, or there is nothing to test",
+            status_code=422,
+        )
 
 
 def _mentions(text: str, name: str) -> bool:
@@ -269,7 +349,7 @@ def build_proposal(
             {
                 "id": str(name),
                 "name": str(name),
-                "columns": _columns(body),
+                "columns": sorted(declared_columns(body)),
                 "source": "agent_reading",
             }
             for name, body in (schema.items() if isinstance(schema, dict) else [])
@@ -326,6 +406,31 @@ def _without_origins(inputs_from: Any, removed: set[str]) -> Any:
     }
 
 
+def drop_tool_links(edited: dict[str, Any], tools: set[str]) -> None:
+    """Drop the removed tools' entrypoints and their names from the dependencies that list them."""
+    for field in ("tool_entrypoints", "tool_entrypoint_details"):
+        if isinstance(edited.get(field), list):
+            edited[field] = [
+                entry
+                for entry in edited[field]
+                if not (isinstance(entry, dict) and entry.get("tool") in tools)
+            ]
+    if isinstance(edited.get("dependencies"), list):
+        edited["dependencies"] = [
+            (
+                {**dependency, "used_by": _without(dependency["used_by"], tools)}
+                if isinstance(dependency, dict)
+                and isinstance(dependency.get("used_by"), list)
+                and any(
+                    isinstance(one, str) and one in tools
+                    for one in dependency["used_by"]
+                )
+                else dependency
+            )
+            for dependency in edited["dependencies"]
+        ]
+
+
 def _drop_tools_and_tables(
     edited: dict[str, Any], tools: set[str], tables: set[str]
 ) -> None:
@@ -344,22 +449,7 @@ def _drop_tools_and_tables(
         for tool in edited.get("tools") or []
         if not (isinstance(tool, dict) and tool.get("name") in tools)
     ]
-    for field in ("tool_entrypoints", "tool_entrypoint_details"):
-        if isinstance(edited.get(field), list):
-            edited[field] = [
-                entry
-                for entry in edited[field]
-                if not (isinstance(entry, dict) and entry.get("tool") in tools)
-            ]
-    if isinstance(edited.get("dependencies"), list):
-        edited["dependencies"] = [
-            (
-                {**dependency, "used_by": _without(dependency.get("used_by"), tools)}
-                if isinstance(dependency, dict)
-                else dependency
-            )
-            for dependency in edited["dependencies"]
-        ]
+    drop_tool_links(edited, tools)
     for field in ("data_schema", "data_schema_columns"):
         if isinstance(edited.get(field), dict):
             edited[field] = {
@@ -372,6 +462,7 @@ def _review_amendments(
     cases: list[tuple[str, str]],
     removed: dict[str, set[str]],
     rewording: dict[str, str],
+    added_rules: list[tuple[str, str]] | None = None,
 ) -> list[str]:
     return [
         *(
@@ -390,6 +481,11 @@ def _review_amendments(
             for item_id, text in rules
             if item_id in rewording and item_id not in removed["rule"]
         ),
+        *(
+            f"rule added - {rewording.get(item_id, text)}: added in the design review"
+            for item_id, text in (added_rules or [])
+            if item_id not in removed["rule"]
+        ),
     ]
 
 
@@ -402,11 +498,18 @@ def apply_edits_to_contract(
     cases = numbered_items(edited.get("real_use_cases"), "use-case")
     removed: dict[str, set[str]] = {kind: set() for kind in KINDS}
     rewording: dict[str, str] = {}
+    added_rules: list[tuple[str, str]] = []
+    seen_added: set[str] = set()
     for edit in edits:
         if edit["op"] == "remove":
             removed[edit["kind"]].add(str(edit.get("id")))
         elif edit["op"] == "edit" and edit["kind"] == "rule":
             rewording[str(edit.get("id"))] = edit["text"]
+        elif edit["op"] == "add" and edit["kind"] == "rule":
+            item_id = str(edit.get("id") or "")
+            if item_id and item_id not in seen_added:
+                seen_added.add(item_id)
+                added_rules.append((item_id, edit["text"]))
     removed_rules = _removed_texts(rules, removed["rule"])
     reworded = {
         text: rewording[item_id]
@@ -414,9 +517,16 @@ def apply_edits_to_contract(
         if item_id in rewording and item_id not in removed["rule"]
     }
     edited["hard_constraints"] = [
-        rewording.get(item_id, text)
-        for item_id, text in rules
-        if item_id not in removed["rule"]
+        *(
+            rewording.get(item_id, text)
+            for item_id, text in rules
+            if item_id not in removed["rule"]
+        ),
+        *(
+            rewording.get(item_id, text)
+            for item_id, text in added_rules
+            if item_id not in removed["rule"]
+        ),
     ]
     edited["hard_constraint_details"] = _kept_details(
         edited.get("hard_constraint_details"), removed_rules, reworded
@@ -430,7 +540,7 @@ def apply_edits_to_contract(
         {},
     )
     _drop_tools_and_tables(edited, removed["tool"], removed["table"])
-    changes = _review_amendments(rules, cases, removed, rewording)
+    changes = _review_amendments(rules, cases, removed, rewording, added_rules)
     if changes:
         held = edited.get("amendments")
         edited["amendments"] = [*(held if isinstance(held, list) else []), *changes]

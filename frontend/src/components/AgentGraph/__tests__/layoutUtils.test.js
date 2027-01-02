@@ -142,6 +142,7 @@ describe("buildExecutionGraph", () => {
                 id: "inner-a",
                 name: "Inner A",
                 type: "atomic",
+                node_template_name: "llm_prompt",
                 nodeExecution: { id: "ne-ia", status: "success" },
               },
               {
@@ -180,6 +181,8 @@ describe("buildExecutionGraph", () => {
     const innerB = findNode(nodes, "sg1__inner-b");
     expect(innerB).toBeDefined();
     expect(innerB.parentId).toBe("sg1");
+    // No template name: shown as unknown, not as an llm_prompt step.
+    expect(innerB.data.frontendNodeType).toBe("unknown");
 
     // Inner edge should be prefixed
     const innerEdge = edges.find(
@@ -266,6 +269,7 @@ describe("buildExecutionGraph", () => {
                 id: "c1",
                 name: "Child",
                 type: "atomic",
+                node_template_name: "llm_prompt",
                 nodeExecution: { id: "ne-c1", status: "success" },
                 subGraph: { id: "nested", nodes: [{ id: "deep" }] },
               },
@@ -414,5 +418,106 @@ describe("buildExecutionGraph", () => {
       (e) => e.source !== START_ID && e.target !== END_ID,
     );
     expect(mainEdges).toHaveLength(0);
+  });
+
+  // -----------------------------------------------------------------------
+  // Parallel branches align on the same row instead of sinking toward End
+  // -----------------------------------------------------------------------
+  it("places parallel leaf and non-leaf branches on the same row", () => {
+    const data = {
+      nodes: ["a", "b", "c", "d", "e"].map((id) => makeApiNode(id)),
+      node_connections: [
+        makeConnection("a", "b"),
+        makeConnection("a", "c"),
+        makeConnection("c", "d"),
+        makeConnection("d", "e"),
+      ],
+    };
+    const { nodes, edges } = buildExecutionGraph(data);
+    const start = findNode(nodes, START_ID);
+    const a = findNode(nodes, "a");
+    const b = findNode(nodes, "b");
+    const c = findNode(nodes, "c");
+    const d = findNode(nodes, "d");
+    const e = findNode(nodes, "e");
+    const end = findNode(nodes, END_ID);
+
+    expect(b.position.y).toBe(c.position.y);
+    expect(start.position.y).toBeLessThan(a.position.y);
+    expect(a.position.y).toBeLessThan(b.position.y);
+    expect(c.position.y).toBeLessThan(d.position.y);
+    expect(d.position.y).toBeLessThan(e.position.y);
+    expect(e.position.y).toBeLessThan(end.position.y);
+
+    expect(
+      edges.some((edge) => edge.source === "b" && edge.target === END_ID),
+    ).toBe(true);
+    expect(
+      edges.some((edge) => edge.source === "e" && edge.target === END_ID),
+    ).toBe(true);
+  });
+
+  it("ranks every node in random trees at its exact depth with End below the deepest node", () => {
+    let seed = 42;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    for (let trial = 0; trial < 25; trial += 1) {
+      const count = 4 + (trial % 12);
+      const nodes = Array.from({ length: count }, (_, i) =>
+        makeApiNode(`n${i}`),
+      );
+      const depths = { n0: 0 };
+      const connections = [];
+      for (let i = 1; i < count; i += 1) {
+        const parentIdx = Math.floor(nextRand() * i);
+        const parentId = `n${parentIdx}`;
+        const childId = `n${i}`;
+        depths[childId] = depths[parentId] + 1;
+        connections.push(makeConnection(parentId, childId));
+      }
+
+      const { nodes: rfNodes } = buildExecutionGraph({
+        nodes,
+        node_connections: connections,
+      });
+
+      const yByDepth = new Map();
+      let maxNodeY = -Infinity;
+      for (const n of nodes) {
+        const rfNode = findNode(rfNodes, n.id);
+        const depth = depths[n.id];
+        maxNodeY = Math.max(maxNodeY, rfNode.position.y);
+        if (yByDepth.has(depth)) {
+          expect(rfNode.position.y).toBe(yByDepth.get(depth));
+        } else {
+          yByDepth.set(depth, rfNode.position.y);
+        }
+      }
+
+      const sortedDepths = [...yByDepth.keys()].sort((a, b) => a - b);
+      for (let i = 1; i < sortedDepths.length; i += 1) {
+        expect(yByDepth.get(sortedDepths[i - 1])).toBeLessThan(
+          yByDepth.get(sortedDepths[i]),
+        );
+      }
+
+      const end = findNode(rfNodes, END_ID);
+      expect(end.position.y).toBeGreaterThan(maxNodeY);
+    }
+  });
+
+  it("types each atomic node by its served template name", () => {
+    const { nodes } = buildExecutionGraph({
+      nodes: [
+        { ...makeApiNode("h"), node_template_name: "http_request" },
+        { ...makeApiNode("p"), node_template_name: "llm_prompt" },
+      ],
+      node_connections: [makeConnection("h", "p")],
+    });
+    expect(findNode(nodes, "h").data.frontendNodeType).toBe("http_request");
+    expect(findNode(nodes, "p").data.frontendNodeType).toBe("llm_prompt");
   });
 });

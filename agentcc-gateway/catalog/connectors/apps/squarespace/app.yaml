@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "squarespace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Squarespace"
 description: "Website building and publishing platform API for site profiles, pages, forms, and webhooks."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.squarespace.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.squarespace.com/"

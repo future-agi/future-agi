@@ -115,7 +115,7 @@ export default function ProposalItem({
           {item.blocking && kind && (
             <Iconify
               icon={kind.icon}
-              width={14}
+              width={13}
               sx={{ color: "status.warning.fg", flexShrink: 0, mt: "2px" }}
             />
           )}
@@ -161,7 +161,7 @@ export default function ProposalItem({
                     "&:hover": { color: "text.primary" },
                   }}
                 >
-                  <Iconify icon="solar:pen-linear" width={14} />
+                  <Iconify icon="solar:pen-linear" width={13} />
                 </IconButton>
               )}
             </CustomTooltip>
@@ -281,7 +281,7 @@ export default function ProposalItem({
                     icon={
                       on ? "solar:check-circle-bold" : "solar:circle-linear"
                     }
-                    width={14}
+                    width={13}
                     sx={{ flexShrink: 0 }}
                   />
                   {COPY.conflictOption(option)}

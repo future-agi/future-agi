@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 _Rows = TypeVar("_Rows", "QuerySet[HostedHarnessScenario]", "ScenarioRows")
 
 MAX_TAGS_PER_SCENARIO = 20
+MAX_TAGS_PER_REPLACEMENT = 100
 MAX_TAG_LENGTH = 64
 MAX_SCENARIOS_PER_CHANGE = 1000
 FILTER_FIELD = "tags"
@@ -31,8 +32,11 @@ def _invalid(message: str) -> HostedHarnessError:
     return HostedHarnessError("scenario_tags_invalid", message, status_code=400)
 
 
-def clean_tags(values: Iterable[Any]) -> list[str]:
-    """The tags as stored: trimmed, without blanks or repeats, in the order given."""
+def _too_many_tags() -> HostedHarnessError:
+    return _invalid(f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags")
+
+
+def _trimmed_tags(values: Iterable[Any]) -> list[str]:
     cleaned: list[str] = []
     for value in values:
         tag = str(value or "").strip()
@@ -41,8 +45,14 @@ def clean_tags(values: Iterable[Any]) -> list[str]:
         if len(tag) > MAX_TAG_LENGTH:
             raise _invalid(f"A tag can be at most {MAX_TAG_LENGTH} characters")
         cleaned.append(tag)
+    return cleaned
+
+
+def clean_tags(values: Iterable[Any]) -> list[str]:
+    """The tags as stored: trimmed, without blanks or repeats, in the order given."""
+    cleaned = _trimmed_tags(values)
     if len(cleaned) > MAX_TAGS_PER_SCENARIO:
-        raise _invalid(f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags")
+        raise _too_many_tags()
     return cleaned
 
 
@@ -70,6 +80,20 @@ def require_known_scenarios(environment: HostedHarnessJob, keys: Iterable[str]) 
             f"No scenario {unknown[0]} in this environment",
             status_code=404,
         )
+
+
+def archived_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` are archived scenarios in ``environment``."""
+    wanted = {str(one) for one in keys if one}
+    if not wanted:
+        return set()
+    return set(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment,
+            scenario_key__in=wanted,
+            archived_at__isnull=False,
+        ).values_list("scenario_key", flat=True)
+    )
 
 
 def _rows(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioTags]:
@@ -143,10 +167,15 @@ def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
 
 
 def set_tags(environment: HostedHarnessJob, key: str, tags: Iterable[Any]) -> list[str]:
-    cleaned = clean_tags(tags)
+    """Replace one scenario's tags; one already over the limit can lose tags but not gain any."""
+    cleaned = _trimmed_tags(tags)
     require_known_scenarios(environment, [key])
     with transaction.atomic():
         hold_environment(environment)
+        if len(cleaned) > MAX_TAGS_PER_SCENARIO:
+            held = tags_by_key(environment, [key]).get(key, [])
+            if not set(cleaned) <= set(held):
+                raise _too_many_tags()
         _store(environment, key, cleaned)
         _drop_label_tags(environment, [key])
     return cleaned
@@ -176,12 +205,26 @@ def change_tags(
     with transaction.atomic():
         hold_environment(environment)
         held = tags_by_key(environment, wanted)
-        stored: list[str] = []
+        planned: list[tuple[str, list[str], list[str]]] = []
+        over_limit: list[str] = []
         for key in wanted:
             before = list(held.get(key) or [])
             remaining = [one for one in before if one not in dropping]
             next_tags = remaining + [one for one in adding if one not in remaining]
+            if adding and len(next_tags) > MAX_TAGS_PER_SCENARIO:
+                over_limit.append(key)
+                continue
             after = clean_tags(next_tags) if adding else next_tags
+            planned.append((key, before, after))
+        if over_limit:
+            shown = ", ".join(over_limit[:5])
+            if len(over_limit) > 5:
+                shown = f"{shown} and {len(over_limit) - 5} more"
+            raise _invalid(
+                f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags (exceeded by: {shown})"
+            )
+        stored: list[str] = []
+        for key, before, after in planned:
             if after != before:
                 _store(environment, key, after)
                 stored.append(key)

@@ -308,6 +308,65 @@ func TestTranslateRequest_ToolsTranslation(t *testing.T) {
 	}
 }
 
+func TestTranslateRequest_ParallelToolResultsCoalesced(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Run both tools"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{
+				{ID: "functions.get_weather:0", Type: "function", Function: models.FunctionCall{Name: "get_weather", Arguments: `{}`}},
+				{ID: "functions.get_time:0", Type: "function", Function: models.FunctionCall{Name: "get_time", Arguments: `{}`}},
+			}},
+			{Role: "tool", ToolCallID: "functions.get_weather:0", Content: json.RawMessage(`"sunny"`)},
+			{Role: "tool", ToolCallID: "functions.get_time:0", Content: json.RawMessage(`"noon"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(ar.Messages); got != 3 {
+		t.Fatalf("messages = %d, want 3 (user, assistant, coalesced tool turn)", got)
+	}
+	if ar.Messages[2].Role != "user" {
+		t.Fatalf("coalesced role = %q, want user", ar.Messages[2].Role)
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[2].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "tool_result" || blocks[1].Type != "tool_result" {
+		t.Fatalf("coalesced blocks = %#v", blocks)
+	}
+	if blocks[0].ToolUseID == blocks[1].ToolUseID || len(blocks[0].ToolUseID) > 64 || len(blocks[1].ToolUseID) > 64 {
+		t.Fatalf("tool IDs not distinct and bounded: %q %q", blocks[0].ToolUseID, blocks[1].ToolUseID)
+	}
+}
+
+func TestTranslateRequest_ToolResultMergesImmediatelyPrecedingUser(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Prompt"`)},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ar.Messages) != 1 {
+		t.Fatalf("messages = %d, want 1", len(ar.Messages))
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[0].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "text" || blocks[1].Type != "tool_result" {
+		t.Fatalf("merged blocks = %#v", blocks)
+	}
+}
+
 // decodeTool reads back one entry of the raw tools array.
 func decodeTool(t *testing.T, raw json.RawMessage) anthropicTool {
 	t.Helper()
@@ -1213,7 +1272,7 @@ func TestTranslateVisionContent_WithImages(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks for content with images")
 	}
@@ -1251,7 +1310,7 @@ func TestTranslateVisionContent_NoImages(t *testing.T) {
 	// Content array with only text parts should return nil (falls through to text extraction).
 	content := json.RawMessage(`[{"type":"text","text":"Just text, no images"}]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks != nil {
 		t.Errorf("expected nil for text-only content array, got %d blocks", len(blocks))
 	}
@@ -1262,7 +1321,7 @@ func TestTranslateVisionContent_DataURI(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,/9j/4AAQSkZJRg=="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks")
 	}
@@ -1291,7 +1350,7 @@ func TestTranslateVisionContent_HTTPURL(t *testing.T) {
 		{"type":"image_url","image_url":{"url":"https://example.com/image.png"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks == nil {
 		t.Fatal("expected non-nil blocks")
 	}
@@ -1313,19 +1372,19 @@ func TestTranslateVisionContent_HTTPURL(t *testing.T) {
 }
 
 func TestTranslateVisionContent_EmptyContent(t *testing.T) {
-	blocks := translateVisionContent(nil)
+	blocks, _ := translateVisionContent(nil)
 	if blocks != nil {
 		t.Errorf("expected nil for nil content, got %d blocks", len(blocks))
 	}
 
-	blocks = translateVisionContent(json.RawMessage(""))
+	blocks, _ = translateVisionContent(json.RawMessage(""))
 	if blocks != nil {
 		t.Errorf("expected nil for empty content, got %d blocks", len(blocks))
 	}
 }
 
 func TestTranslateVisionContent_InvalidJSON(t *testing.T) {
-	blocks := translateVisionContent(json.RawMessage(`{not valid`))
+	blocks, _ := translateVisionContent(json.RawMessage(`{not valid`))
 	if blocks != nil {
 		t.Errorf("expected nil for invalid JSON, got %d blocks", len(blocks))
 	}
@@ -1339,7 +1398,7 @@ func TestTranslateVisionContent_NilImageURL(t *testing.T) {
 	]`)
 
 	// No valid image_url parts, so should return nil (hasImage is false).
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if blocks != nil {
 		t.Errorf("expected nil for content with null image_url, got %d blocks", len(blocks))
 	}
@@ -1688,6 +1747,9 @@ func TestMapStopReason(t *testing.T) {
 		{"max_tokens", "length"},
 		{"stop_sequence", "stop"},
 		{"tool_use", "tool_calls"},
+		{"refusal", "content_filter"},
+		{"model_context_window_exceeded", "length"},
+		{"schema_enforcement_failed", "length"},
 		{"", "stop"},
 		{"something_unknown", "stop"},
 	}
@@ -1995,7 +2057,7 @@ func TestTranslateVisionContent_FileDataPDF(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x","filename":"sample.pdf"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 2 {
 		t.Fatalf("blocks length = %d, want 2", len(blocks))
 	}
@@ -2017,7 +2079,7 @@ func TestTranslateVisionContent_FileDataImageMime(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:image/png;base64,iVBORw0KGgo="}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 1 || blocks[0].Type != "image" {
 		t.Fatalf("blocks = %+v, want a single image block", blocks)
 	}
@@ -2033,7 +2095,7 @@ func TestTranslateVisionContent_MixedTextImageFilePreserved(t *testing.T) {
 		{"type":"file","file":{"file_data":"data:application/pdf;base64,JVBERi0x"}}
 	]`)
 
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 3 {
 		t.Fatalf("blocks length = %d, want 3", len(blocks))
 	}
@@ -2054,7 +2116,7 @@ func TestTranslateVisionContent_UnusableFileDataKeepsFileID(t *testing.T) {
 			content := json.RawMessage(`[
 				{"type":"file","file":{"file_data":"` + fileData + `","file_id":"https://example.com/doc.pdf","format":"application/pdf"}}
 			]`)
-			blocks := translateVisionContent(content)
+			blocks, _ := translateVisionContent(content)
 			if len(blocks) != 1 || blocks[0].Source == nil {
 				t.Fatalf("blocks = %+v, want the file_id block", blocks)
 			}
@@ -2072,7 +2134,7 @@ func TestTranslateVisionContent_InlineFileOtherThanPDFOrImageIsNotADocument(t *t
 		{"type":"text","text":"Read this"},
 		{"type":"file","file":{"file_data":"data:text/plain;base64,aGVsbG8="}}
 	]`)
-	blocks := translateVisionContent(content)
+	blocks, _ := translateVisionContent(content)
 	if len(blocks) != 1 || blocks[0].Type != "text" {
 		t.Fatalf("blocks = %+v, want only the text block", blocks)
 	}
@@ -2083,7 +2145,7 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 	upper := json.RawMessage(`[
 		{"type":"file","file":{"file_data":"DATA:APPLICATION/PDF;BASE64,JVBERi0x"}}
 	]`)
-	blocks := translateVisionContent(upper)
+	blocks, _ := translateVisionContent(upper)
 	if len(blocks) != 1 || blocks[0].Type != "document" || blocks[0].Source == nil || blocks[0].Source.MediaType != "application/pdf" {
 		t.Fatalf("expected normalized document block, got %+v", blocks)
 	}
@@ -2100,5 +2162,119 @@ func TestTranslateVisionContent_InlineFileBlockValidatesMediaTypeAndBase64(t *te
 				t.Fatalf("inlineFileBlock(%q) = %+v, want nil", fileData, got)
 			}
 		})
+	}
+}
+
+func TestTranslateRequest_PreservesCacheControl(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-sonnet-4-5",
+		Messages: []models.Message{
+			{
+				Role: "system",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Static instructions.","cache_control":{"type":"ephemeral"}},
+					{"type":"text","text":"Session context."}
+				]`),
+			},
+			{
+				Role: "user",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Large prefix.","cache_control":{"type":"ephemeral"}},
+					{"type":"text","text":"Question"}
+				]`),
+			},
+			{
+				Role: "user",
+				Content: json.RawMessage(`[
+					{"type":"text","text":"Describe this","cache_control":{"type":"ephemeral"}},
+					{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}
+				]`),
+			},
+			{
+				Role:       "tool",
+				ToolCallID: "call_1",
+				Content:    json.RawMessage(`[{"type":"text","text":"tool output","cache_control":{"type":"ephemeral"}}]`),
+			},
+		},
+	}
+
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatalf("translateRequest error: %v", err)
+	}
+	bodyBytes, err := json.Marshal(ar)
+	if err != nil {
+		t.Fatalf("marshal error: %v", err)
+	}
+
+	var decoded struct {
+		System   []anthropicContentBlock `json:"system"`
+		Messages []struct {
+			Role    string                  `json:"role"`
+			Content []anthropicContentBlock `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(bodyBytes, &decoded); err != nil {
+		t.Fatalf("unmarshal error: %v (body=%s)", err, string(bodyBytes))
+	}
+
+	if len(decoded.System) != 2 {
+		t.Fatalf("system blocks = %d, want 2", len(decoded.System))
+	}
+	if string(decoded.System[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("system[0].cache_control = %s, want ephemeral", decoded.System[0].CacheControl)
+	}
+	if len(decoded.System[1].CacheControl) != 0 {
+		t.Errorf("system[1].cache_control = %s, want empty", decoded.System[1].CacheControl)
+	}
+
+	if len(decoded.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(decoded.Messages))
+	}
+	if len(decoded.Messages[0].Content) != 2 || string(decoded.Messages[0].Content[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("user text cache_control not preserved: %+v", decoded.Messages[0].Content)
+	}
+	if len(decoded.Messages[1].Content) != 3 || string(decoded.Messages[1].Content[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("vision text cache_control not preserved: %+v", decoded.Messages[1].Content)
+	}
+
+	var toolBlocks []anthropicContentBlock
+	if len(decoded.Messages[1].Content) != 3 || decoded.Messages[1].Content[2].Type != "tool_result" {
+		t.Fatalf("merged user/tool blocks = %+v", decoded.Messages[1].Content)
+	}
+	if err := json.Unmarshal(decoded.Messages[1].Content[2].Content, &toolBlocks); err != nil {
+		t.Fatalf("unmarshal tool_result content: %v", err)
+	}
+	if len(toolBlocks) != 1 || string(toolBlocks[0].CacheControl) != `{"type":"ephemeral"}` {
+		t.Errorf("tool_result cache_control not preserved: %+v", toolBlocks)
+	}
+}
+
+func TestTranslateRequest_UserFollowupAfterToolResultCoalesced(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-7-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Initial"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_1", Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: `{}`}}}},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+			{Role: "user", Content: json.RawMessage(`"Follow up"`)},
+		},
+	}
+	ar, err := translateRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(ar.Messages); got != 3 {
+		t.Fatalf("messages = %d, want 3 (user, assistant, coalesced user turn)", got)
+	}
+	if ar.Messages[2].Role != "user" {
+		t.Fatalf("coalesced role = %q, want user", ar.Messages[2].Role)
+	}
+	var blocks []anthropicContentBlock
+	if err := json.Unmarshal(ar.Messages[2].Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Type != "tool_result" || blocks[1].Type != "text" || blocks[1].Text != "Follow up" {
+		t.Fatalf("coalesced blocks = %#v", blocks)
 	}
 }

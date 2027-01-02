@@ -10,9 +10,11 @@
 
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
+import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import { Helmet } from "react-helmet-async";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -36,15 +38,45 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency } from "src/utils/format-number";
-import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import { paths } from "src/routes/paths";
 import { replayBlockProps } from "src/utils/replay-block";
+import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import BillingDetails from "./BillingDetails";
 import BudgetManager from "./BudgetManager";
+import ContractPriceNote from "./ContractPriceNote";
+import { formatUtcDate, formatUtcRange } from "./contractDates";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
+import WorkspaceCostSection from "./WorkspaceCostSection";
+import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import { hasReloadForm } from "./gateway-credits/reloadForm";
+import InvoiceDetails from "./InvoiceDetails";
+import {
+  formatInvoiceLineDescription,
+  hasProviderInvoice,
+  invoicePayment,
+  invoicePaymentText,
+} from "./invoiceLines";
+import BankPaymentNotice from "../PricingV3/BankPaymentNotice";
+import { forgetBankPayment, useBankPayment } from "../PricingV3/bankPayment";
+import LatePaymentNotice from "../PricingV3/LatePaymentNotice";
+import PendingCancelNotice from "./PendingCancelNotice";
+import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
+import { useInvoiceHistory } from "./useInvoiceHistory";
+import KeptDataNotMeasured from "../UsageSummaryV2/KeptDataNotMeasured";
+import { StatementTotalLines } from "../UsageSummaryV2/StatementTotals";
+import {
+  hasStatementTotals,
+  periodDue,
+  yearlyFeeText,
+} from "../UsageSummaryV2/statement-figures";
+import { fMoney } from "../UsageSummaryV2/usage-pricing";
+
+// eslint-disable-next-line react-refresh/only-export-components
+export { formatInvoiceLineDescription };
 
 // Status badge colors
 const STATUS_CONFIG = {
@@ -65,68 +97,129 @@ const STATUS_CONFIG = {
     label: "Failed",
   },
   void: { color: "default", icon: "solar:danger-circle-linear", label: "Void" },
+  // A closed month with nothing to pay, and one that is on no card invoice.
+  settled: {
+    color: "success",
+    icon: "solar:check-circle-bold",
+    label: "Settled",
+  },
+  closed: {
+    color: "default",
+    icon: "solar:check-circle-linear",
+    label: "Closed",
+  },
+  credit: { color: "default", icon: "solar:undo-left-linear", label: "Credit" },
+  // Stripe's own statuses, on invoices read from Stripe: issued and not paid
+  // yet, and given up on after the retries.
+  open: { color: "warning", icon: "solar:danger-circle-linear", label: "Due" },
+  uncollectible: {
+    color: "error",
+    icon: "solar:danger-circle-linear",
+    label: "Uncollectible",
+  },
 };
+
+// Invoices nobody can or needs to pay.
+const NOT_PAYABLE = new Set(["paid", "void", "draft"]);
+
+// A payment stays "paid" when it is given back, in whole or in part, and when
+// the bank questioned it. The list does not say how a dispute stands, so the
+// words hold for an open one and for one that is over.
+function invoiceStatus(inv) {
+  const refund =
+    inv.amount_refunded > 0 &&
+    (inv.amount_refunded < inv.total ? "Partly refunded" : "Refunded");
+  if (inv.disputed) {
+    return {
+      ...STATUS_CONFIG.open,
+      label: refund ? `${refund}, dispute raised` : "Dispute raised",
+    };
+  }
+  if (refund) {
+    return { color: "default", icon: "solar:undo-left-linear", label: refund };
+  }
+  // An invoice below zero is "paid" at once, and nobody paid it.
+  if (inv.status === "paid" && invoicePayment(inv).kept > 0) {
+    return STATUS_CONFIG.credit;
+  }
+  // Nobody has to do anything about these, so they are not "Pending".
+  if (inv.settled === true) {
+    return Number(inv.total) > 0 ? STATUS_CONFIG.paid : STATUS_CONFIG.settled;
+  }
+  if (inv.status === "finalized" && !hasProviderInvoice(inv)) {
+    if (!(Number(inv.total) > 0)) return STATUS_CONFIG.settled;
+    return STATUS_CONFIG.closed;
+  }
+  if (STATUS_CONFIG[inv.status]) return STATUS_CONFIG[inv.status];
+  // A status this build does not know is named as it is, not called a draft.
+  const words = String(inv.status || "draft").replace(/_/g, " ");
+  return {
+    ...STATUS_CONFIG.draft,
+    label: words.charAt(0).toUpperCase() + words.slice(1),
+  };
+}
+
+/** What the invoice list says about older rows that are not in it, or "". */
+function olderRowsText(history) {
+  const invoices = history?.older_invoices_left_out === true;
+  const payments = history?.older_payments_left_out === true;
+  if (invoices && payments)
+    return "Only the most recent invoices and payments are listed. Ask support for an older one.";
+  if (invoices)
+    return "Only the most recent invoices are listed. Ask support for an older one.";
+  if (payments)
+    return "Only the most recent payments are listed. Ask support for the receipt of an older one.";
+  return "";
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function formatBillingPeriod(period) {
+  if (typeof period !== "string") return period ?? "";
+  const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  if (!match) return period;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return period;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
 
 // ── Current Period Summary ─────────────────────────────────────────────────
 
-// Readable names for Pricing V2 meter keys, used when an invoice line's
-// description is a raw meter key (e.g. "sandbox_vcpu_hours"). Unknown
-// snake_case keys are turned into words; anything else is shown as-is.
-const INVOICE_METER_DISPLAY_NAMES = {
-  observe_ingest_gb: "Observe Trace Ingest",
-  gateway_logs_gb: "Gateway Log Storage",
-  eval_code_checks: "Hosted Code Checks",
-  eval_judge_runs: "Hosted Judge Runs",
-  protect_checks: "Protect Checks",
-  voice_sim_minutes: "Voice Simulation",
-  real_call_scoring_minutes: "Real-Call Scoring",
-  sandbox_vcpu_hours: "Sandbox Compute (vCPU-hr)",
-  sandbox_ram_gib_hours: "Sandbox Memory (GiB-hr)",
-  deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
-  deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
-  deployment_edge_requests: "Deployment Edge Requests",
-  rl_environment_model_usd: "RL Environments",
-  mcp_byo_calls: "MCP Tool Calls",
-  mcp_managed_calls: "Managed MCP Calls",
-  retention_traces_gb_month: "Extended Trace Retention",
-  retention_gateway_logs_gb_month: "Extended Gateway Log Retention",
-  retention_eval_results_gb_month: "Extended Eval Results Retention",
-  retention_sim_recordings_gb_month: "Extended Simulation Recording Retention",
-};
-
-const SNAKE_CASE_KEY_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
-
-function humanizeMeterKey(raw) {
-  const key = String(raw || "").toLowerCase();
-  if (INVOICE_METER_DISPLAY_NAMES[key]) return INVOICE_METER_DISPLAY_NAMES[key];
-  if (SNAKE_CASE_KEY_RE.test(key)) {
-    return key
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(" ");
-  }
-  return null;
-}
-
-export function formatInvoiceLineDescription(item) {
-  const raw = String(item?.description || item?.dimension || "").trim();
-  if (!raw) return "Usage charge";
-  const whole = humanizeMeterKey(raw);
-  if (whole) return whole;
-  // Backend format "{dimension} ({meter}): {qty} {unit} ({period})" — show a
-  // readable meter name and keep the quantity details.
-  const m = raw.match(/^([a-z0-9_]+) \(([a-z0-9_]+)\)(:.*)?$/i);
-  if (m) {
-    const name = humanizeMeterKey(m[2]) || humanizeMeterKey(m[1]) || m[2];
-    return `${name}${m[3] || ""}`;
-  }
-  return raw;
+// The plan's own price, as the billing overview sends it from the pricing_v2
+// catalog (plan_fee_interval_usd is the catalog monthly or annual price for
+// the billing interval). No catalog price, no line: Billing keeps no price
+// list of its own to drift from the Plans page. A contract sets its own
+// price (shown in the contract card), so a contract org gets no list price.
+// eslint-disable-next-line react-refresh/only-export-components
+export function billingPlanPriceLabel(data) {
+  if (data?.is_custom_contract || data?.custom_contract?.active) return null;
+  const fee = Number(data?.plan_fee_interval_usd);
+  if (!(fee > 0)) return null;
+  const isYearly = data?.billing_interval === "annual";
+  // The price is not on top of the usage: it is usage that is already bought.
+  const included = Number(
+    data?.plan_fee_monthly_equivalent_usd ?? (isYearly ? 0 : fee),
+  );
+  const price = `${fMoney(fee)}/${isYearly ? "yr" : "mo"}${
+    included > 0
+      ? `, includes ${fMoney(included)} of platform usage each ${
+          data.plan_minimum_prorated === true ? "full month" : "month"
+        }`
+      : ""
+  }`;
+  return data?.plan_display_name
+    ? `${data.plan_display_name} plan: ${price}`
+    : price;
 }
 
 function CurrentPeriodSummary({ data }) {
-  if (!data || data.plan === "free") {
+  if (data.plan === "free") {
     return (
-      <Section variant="panel" sx={{ p: 3 }}>
+      <Section variant="panel">
         <Typography variant="subtitle1" fontWeight={600} mb={1}>
           Current Period
         </Typography>
@@ -139,14 +232,27 @@ function CurrentPeriodSummary({ data }) {
           href="/dashboard/settings/pricing"
           sx={{ mt: 2 }}
         >
-          Upgrade to Pay-as-you-go
+          View plans
         </Button>
       </Section>
     );
   }
 
+  const planPrice = billingPlanPriceLabel(data);
+  // On these plans `line_items` are last month's older meters, which do not add
+  // up to this total.
+  const inStatement = hasStatementTotals(data);
+  const due = periodDue(data);
+  // An older plan's invoice of this month holds the usage of the month before.
+  const usageMonth = inStatement
+    ? null
+    : data.line_items
+        ?.map((item) => /\((\d{4}-\d{2})\)$/.exec(item.description || "")?.[1])
+        .find(Boolean);
+  const isEarlierUsage = Boolean(usageMonth && usageMonth !== data.period);
+
   return (
-    <Section variant="panel" sx={{ p: 3 }}>
+    <Section variant="panel">
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -157,22 +263,67 @@ function CurrentPeriodSummary({ data }) {
           <Typography variant="subtitle1" fontWeight={600}>
             Current Period
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {data.period}
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            data-testid="billing-current-period"
+          >
+            {formatBillingPeriod(data.period)}
+            {isEarlierUsage &&
+              ` invoice, for the usage of ${formatBillingPeriod(usageMonth)}`}
           </Typography>
+          {planPrice && (
+            <Typography
+              variant="body2"
+              color="text.primary"
+              mt={0.5}
+              data-testid="billing-plan-price"
+            >
+              {planPrice}
+            </Typography>
+          )}
+          {data.plan_renews_on && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              data-testid="billing-plan-renews"
+            >
+              Renews {formatUtcDate(data.plan_renews_on) ?? data.plan_renews_on}
+            </Typography>
+          )}
         </Box>
         <Box textAlign="right">
           <Typography variant="caption" color="text.secondary">
             Estimated total
           </Typography>
           <Typography variant="h4" fontWeight={600}>
-            {fCurrency(data.total || 0)}
+            {fMoney(due.total)}
           </Typography>
+          {due.isYearly && yearlyFeeText(data) && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              display="block"
+              data-testid="billing-yearly-plan"
+            >
+              {yearlyFeeText(data)}
+            </Typography>
+          )}
+          <ContractPriceNote contract={data.custom_contract} />
         </Box>
       </Stack>
 
+      {inStatement && (
+        <>
+          <StatementTotalLines overview={data} />
+          <Button size="small" href={paths.dashboard.settings.usageSummary}>
+            See usage by family
+          </Button>
+        </>
+      )}
+
       {/* Line items */}
-      {data.line_items?.length > 0 && (
+      {!inStatement && data.line_items?.length > 0 && (
         <TableContainer>
           <Table size="small">
             <TableBody>
@@ -196,7 +347,7 @@ function CurrentPeriodSummary({ data }) {
                       color={item.amount < 0 ? "success.main" : "text.primary"}
                     >
                       {item.amount < 0 ? "-" : ""}
-                      {fCurrency(Math.abs(item.amount))}
+                      {fMoney(Math.abs(item.amount))}
                     </Typography>
                   </TableCell>
                 </TableRow>
@@ -216,7 +367,7 @@ function CurrentPeriodSummary({ data }) {
                   }}
                 >
                   <Typography variant="subtitle2" fontWeight={600}>
-                    {fCurrency(data.total || 0)}
+                    {fMoney(data.total || 0)}
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -231,6 +382,12 @@ function CurrentPeriodSummary({ data }) {
 CurrentPeriodSummary.propTypes = {
   data: PropTypes.shape({
     plan: PropTypes.string,
+    plan_display_name: PropTypes.string,
+    plan_fee_interval_usd: PropTypes.number,
+    billing_interval: PropTypes.string,
+    plan_renews_on: PropTypes.string,
+    is_custom_contract: PropTypes.bool,
+    custom_contract: PropTypes.object,
     period: PropTypes.string,
     total: PropTypes.number,
     line_items: PropTypes.arrayOf(
@@ -239,7 +396,7 @@ CurrentPeriodSummary.propTypes = {
         amount: PropTypes.number,
       }),
     ),
-  }),
+  }).isRequired,
 };
 
 // ── Invoice History ────────────────────────────────────────────────────────
@@ -280,20 +437,36 @@ function formatInvoicePlans(inv, detail = null) {
       return labels.join(" → ");
     }
   }
+  if (inv?.kind === "credits") return "Credits";
   const single = formatPlanLabel(detail?.plan ?? inv?.plan);
   return single || "—";
 }
 
+// A single payment has one date and no period.
+function formatInvoicePeriod({ period_start: start, period_end: end }) {
+  return formatUtcRange(start, end) ?? start;
+}
+
 function InvoiceRow({ inv }) {
   const [expanded, setExpanded] = useState(false);
-  const status = STATUS_CONFIG[inv.status] || STATUS_CONFIG.draft;
+  const status = invoiceStatus(inv);
+  const paymentText = invoicePaymentText(invoicePayment(inv));
+  // Paid invoices keep their Stripe page too (the receipt is on it), so the
+  // status decides, not the address.
+  const payUrl = NOT_PAYABLE.has(inv.status) ? null : inv.hosted_invoice_url;
+  const receiptUrl =
+    inv.status === "paid" && inv.total > 0
+      ? inv.receipt_url || inv.hosted_invoice_url
+      : null;
 
-  const { data: detail, isFetching } = useQuery({
+  const detailQuery = useQuery({
     queryKey: ["v2-invoice-detail", inv.id],
     queryFn: () => axios.get(endpoints.settings.v2.invoiceDetail(inv.id)),
     select: (res) => res.data?.result,
     enabled: expanded,
+    meta: { errorHandled: true },
   });
+  const detail = detailQuery.data;
 
   const planDisplay = formatInvoicePlans(inv, detail);
   const effectivePlans =
@@ -318,14 +491,23 @@ function InvoiceRow({ inv }) {
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={20}
+              width={18}
             />
           </IconButton>
         </TableCell>
         <TableCell>
-          <Typography variant="body2">
-            {inv.period_start} — {inv.period_end}
-          </Typography>
+          <Typography variant="body2">{formatInvoicePeriod(inv)}</Typography>
+          {inv.invoice_number && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ whiteSpace: "nowrap", cursor: "text" }}
+              // Selecting the number to copy it must not open the row.
+              onClick={(event) => event.stopPropagation()}
+            >
+              {inv.invoice_number}
+            </Typography>
+          )}
         </TableCell>
         <TableCell>
           <Typography
@@ -338,12 +520,17 @@ function InvoiceRow({ inv }) {
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
           <Typography variant="body2" fontWeight={500}>
-            {fCurrency(inv.total)}
+            {fMoney(inv.total)}
           </Typography>
+          {paymentText && (
+            <Typography variant="caption" color="text.secondary">
+              {paymentText}
+            </Typography>
+          )}
         </TableCell>
         <TableCell align="center">
           <Chip
-            icon={<Iconify icon={status.icon} width={16} />}
+            icon={<Iconify icon={status.icon} width={14} />}
             label={status.label}
             size="small"
             color={status.color}
@@ -351,8 +538,40 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
-          {/* The link holds the invoice's own address, so replay records it
+          {/* Each link holds the invoice's own address, so replay records it
               as a blocked box. */}
+          {payUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              variant="outlined"
+              href={payUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              sx={{ whiteSpace: "nowrap" }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              Pay invoice
+            </Button>
+          )}
+          {receiptUrl && (
+            <Button
+              {...replayBlockProps()}
+              size="small"
+              href={receiptUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              aria-label={`Receipt of ${formatInvoicePeriod(inv)}`}
+            >
+              Receipt
+            </Button>
+          )}
+          {inv.kind === "credits" && !receiptUrl && (
+            <Typography variant="caption" color="text.secondary">
+              No receipt available
+            </Typography>
+          )}
           {inv.stripe_pdf_url && (
             <IconButton
               {...replayBlockProps("row-hover-action")}
@@ -362,7 +581,7 @@ function InvoiceRow({ inv }) {
               title="Download PDF"
               onClick={(e) => e.stopPropagation()}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           )}
         </TableCell>
@@ -385,87 +604,17 @@ function InvoiceRow({ inv }) {
                   Plan transition: {planDisplay}
                 </Typography>
               )}
-              {isFetching ? (
-                <Skeleton variant="rounded" height={60} />
-              ) : detail?.line_items?.length > 0 ? (
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Item</TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Qty
-                      </TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Rate
-                      </TableCell>
-                      <TableCell
-                        sx={{ fontVariantNumeric: "tabular-nums" }}
-                        align="right"
-                      >
-                        Amount
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {detail.line_items.map((item, i) => (
-                      <TableRow
-                        key={`${item.line_type}-${item.dimension || ""}-${i}`}
-                      >
-                        <TableCell>
-                          <Typography variant="caption">
-                            {formatInvoiceLineDescription(item)}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography variant="caption">
-                            {item.quantity
-                              ? `${Number(item.quantity).toLocaleString()} ${item.unit || ""}`
-                              : "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography variant="caption">
-                            {item.unit_price
-                              ? fCurrency(item.unit_price, true)
-                              : "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography
-                            variant="caption"
-                            fontWeight={500}
-                            color={
-                              item.amount < 0 ? "success.main" : "text.primary"
-                            }
-                          >
-                            {item.amount < 0 ? "-" : ""}
-                            {fCurrency(Math.abs(item.amount))}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              ) : (
-                <Typography variant="caption" color="text.secondary">
-                  No line item details available.
+              {inv.amount_refunded > 0 && (
+                <Typography variant="caption" display="block" mb={1}>
+                  {fMoney(inv.amount_refunded)} was given back.
                 </Typography>
               )}
+              {inv.payment_id && (
+                <Typography variant="caption" display="block" mb={1}>
+                  Payment ID {inv.payment_id}
+                </Typography>
+              )}
+              <InvoiceDetails inv={inv} query={detailQuery} />
             </Box>
           </Collapse>
         </TableCell>
@@ -477,36 +626,86 @@ function InvoiceRow({ inv }) {
 InvoiceRow.propTypes = {
   inv: PropTypes.shape({
     id: PropTypes.string,
+    invoice_number: PropTypes.string,
     period_start: PropTypes.string,
     period_end: PropTypes.string,
     plan: PropTypes.string,
     plans: PropTypes.arrayOf(PropTypes.string),
     total: PropTypes.number,
     status: PropTypes.string,
+    hosted_invoice_url: PropTypes.string,
     stripe_pdf_url: PropTypes.string,
+    kind: PropTypes.string,
+    receipt_url: PropTypes.string,
+    payment_id: PropTypes.string,
+    amount_refunded: PropTypes.number,
+    amount_paid_usd: PropTypes.number,
+    balance_applied_usd: PropTypes.number,
+    kept_for_next_invoice_usd: PropTypes.number,
+    disputed: PropTypes.bool,
   }).isRequired,
 };
 
 function InvoiceHistory() {
-  const { data: invoiceData, isLoading } = useQuery({
-    queryKey: ["v2-invoices"],
-    queryFn: () => axios.get(endpoints.settings.v2.invoices),
-    select: (res) => res.data?.result?.invoices || [],
-  });
+  const {
+    data: history,
+    isLoading,
+    refetch,
+    isRefetching,
+  } = useInvoiceHistory();
 
   if (isLoading) {
     return <Skeleton variant="rounded" height={200} />;
   }
 
-  const invoices = invoiceData || [];
+  // Known also where some invoices, or all of them, could not be read.
+  const heldCredit = history?.held_credit_usd;
+  return (
+    <>
+      {heldCredit > 0 && (
+        <Typography variant="body2" color="text.secondary" mb={1.5}>
+          {fMoney(heldCredit)} is kept from earlier invoices and comes off your
+          next one.
+        </Typography>
+      )}
+      <InvoiceList
+        history={history}
+        refetch={refetch}
+        isRefetching={isRefetching}
+      />
+    </>
+  );
+}
+
+function InvoiceList({ history, refetch, isRefetching }) {
+  const invoices = history?.invoices || [];
+  const olderText = olderRowsText(history);
+  // The payment provider's own invoices, or only card payments, are missing.
+  const incomplete = !history || history.incomplete === true;
+  const missing = history?.missing === "payments" ? "payments" : "invoices";
+
+  // A list that could not be read must not say "No invoices yet".
+  if (incomplete && invoices.length === 0) {
+    return (
+      <LoadFailedState
+        title={`${missing === "payments" ? "Payments" : "Invoices"} couldn't be loaded`}
+        onRetry={refetch}
+        retrying={isRefetching}
+      />
+    );
+  }
 
   if (invoices.length === 0) {
     return (
       <Section variant="panel" sx={{ p: 0 }}>
         <EmptyState
           icon="solar:document-text-linear"
-          title="No invoices yet"
-          description="Your first invoice will appear at the end of the billing period."
+          title={
+            olderText ? "No recent invoices or payments" : "No invoices yet"
+          }
+          description={
+            olderText || "An invoice appears here as soon as it is issued."
+          }
           sx={{ pt: 6, pb: 6 }}
         />
       </Section>
@@ -519,6 +718,23 @@ function InvoiceHistory() {
       variant="outlined"
       sx={{ borderRadius: 2 }}
     >
+      {incomplete && (
+        <Alert
+          severity="warning"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => refetch()}
+              disabled={isRefetching}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Some {missing} couldn&apos;t be loaded.
+        </Alert>
+      )}
       <Table size="small">
         <TableHead>
           <TableRow>
@@ -546,6 +762,11 @@ function InvoiceHistory() {
           ))}
         </TableBody>
       </Table>
+      {olderText && (
+        <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+          {olderText}
+        </Typography>
+      )}
     </TableContainer>
   );
 }
@@ -559,6 +780,7 @@ const REFUSES_UNTIL_CREDIT_RE =
  * Suppress contradicting "$0 / gateway refuses requests" credit warnings when
  * the gateway currently serves no Future AGI models ("no credit is being spent").
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function filterContradictingCreditBanners(
   banners,
   { gatewayWarning = null } = {},
@@ -587,6 +809,7 @@ export function filterContradictingCreditBanners(
  * already explains that no credit is being spent, so showing an out-of-credit
  * refusal warning alongside it would contradict it.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function shouldShowOutOfCreditBanner(
   summary,
   { purchasePaused = false } = {},
@@ -599,13 +822,55 @@ export function shouldShowOutOfCreditBanner(
   return Number.isFinite(available) && available <= 0;
 }
 
+InvoiceList.propTypes = {
+  history: PropTypes.object,
+  refetch: PropTypes.func.isRequired,
+  isRefetching: PropTypes.bool,
+};
+
 // ── Main Page ──────────────────────────────────────────────────────────────
 
-export default function BillingPageV2() {
-  const { data: billingData, isLoading } = useQuery({
+const PLANS_WITHOUT_A_CARD = new Set(["free", "developer"]);
+
+/**
+ * Whether the server refuses to remove the only card, or undefined while the
+ * plan is not known. A contract, such as the free Startup Plan, is shown as the
+ * plan and needs no card; a subscription next to it does. An old contract that
+ * is paid by card looks the same here, and there the server's refusal is shown.
+ */
+function needsCard(billing) {
+  if (!billing?.plan) return undefined;
+  if (billing.is_v2_subscription === true) {
+    return !PLANS_WITHOUT_A_CARD.has(billing.plan_v2 || billing.plan);
+  }
+  return !(
+    PLANS_WITHOUT_A_CARD.has(billing.plan) ||
+    billing.plan === "startup" ||
+    billing.is_custom_contract ||
+    billing.custom_contract?.active
+  );
+}
+
+function BillingPageContent() {
+  const {
+    platformWalletAvailable,
+    wallet,
+    creditsError,
+    retryCredits,
+    creditsRetrying,
+    isLoading: areCreditsLoading,
+  } = useCentralBilling();
+  const {
+    data: billingData,
+    dataUpdatedAt: overviewReadAt,
+    isLoading,
+    refetch: refetchOverview,
+    isRefetching: isRefetchingOverview,
+  } = useQuery({
     queryKey: ["v2-billing-overview"],
     queryFn: () => axios.get(endpoints.settings.v2.billingOverview),
     select: (res) => res.data?.result,
+    meta: { errorHandled: true },
   });
 
   const { data: notifications } = useQuery({
@@ -627,6 +892,16 @@ export default function BillingPageV2() {
   );
 
   const [dismissedBanners, setDismissedBanners] = useState(new Set());
+  const { payment: bankPayment } = useBankPayment(
+    billingData?.amounts_unavailable === true ? undefined : billingData,
+    overviewReadAt,
+  );
+  const isBankAwaited = Boolean(bankPayment);
+  useEffect(() => {
+    if (!isBankAwaited) return undefined;
+    const timer = setInterval(refetchOverview, 30_000);
+    return () => clearInterval(timer);
+  }, [isBankAwaited, refetchOverview]);
 
   if (isLoading) {
     return (
@@ -651,8 +926,17 @@ export default function BillingPageV2() {
     gatewayWarning: billingData?.gateway_warning ?? null,
   }).filter((b) => !dismissedBanners.has(b.id));
 
+  // One reload, one form: that of the credits, which saves the low-balance alert
+  // with it. The card stands in where that form does not offer the reload.
+  const showsCredits = platformWalletAvailable && !creditsError;
+  const showsReloadCard =
+    !areCreditsLoading && !(showsCredits && hasReloadForm(wallet));
+
   return (
     <Box>
+      {bankPayment && (
+        <BankPaymentNotice payment={bankPayment} onClose={forgetBankPayment} />
+      )}
       <PageHeader
         title="Billing"
         description="Manage your billing, view invoices, and update payment methods."
@@ -692,17 +976,8 @@ export default function BillingPageV2() {
         </Stack>
       )}
 
-      {/* Pending add-on cancellation notice */}
-      {billingData?.pending_cancel && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          You&apos;ve requested to cancel your add-on. Your plan will become
-          inactive
-          {billingData.cancel_at
-            ? ` on ${new Date(billingData.cancel_at).toLocaleDateString()}`
-            : " at the end of the current billing cycle"}
-          .
-        </Alert>
-      )}
+      <PendingCancelNotice overview={billingData} sx={{ mb: 3 }} />
+      <LatePaymentNotice payment={billingData?.late_payment} />
 
       {/* Custom contract & category-scoped monthly credits */}
       {hasCustomContractOrCredits ? (
@@ -722,39 +997,120 @@ export default function BillingPageV2() {
         </Box>
       ) : null}
 
-      {/* Current period cost breakdown */}
-      <CurrentPeriodSummary data={billingData} />
+      {/* Current period cost breakdown. Without its amounts neither a plan
+          nor a total is named. */}
+      {billingData && billingData.amounts_unavailable !== true ? (
+        <>
+          <KeptDataNotMeasured months={billingData.kept_data_not_measured} />
+          <CurrentPeriodSummary data={billingData} />
+        </>
+      ) : (
+        <LoadFailedState
+          title={
+            billingData?.plan_display_name
+              ? "Billing data cannot be read at the moment"
+              : "Current period couldn't be loaded"
+          }
+          detail={
+            billingData?.plan_display_name
+              ? `Your plan is ${billingData.plan_display_name}. Its amounts appear here when they can be read again.`
+              : undefined
+          }
+          onRetry={refetchOverview}
+          retrying={isRefetchingOverview}
+        />
+      )}
+
+      {/* The credit balance is served by the managed-credits API. The
+          central billing availability check keeps this section out of builds
+          that do not serve that endpoint. */}
+      {showsCredits && (
+        <Box mt={4}>
+          <GatewayCreditsSection />
+        </Box>
+      )}
+      {creditsError && (
+        <LoadFailedState
+          title="Your credit balance couldn't be loaded"
+          onRetry={retryCredits}
+          retrying={creditsRetrying}
+          sx={{ mt: 4 }}
+        />
+      )}
 
       {/* Automatic credit reload */}
-      <Box mt={4}>
-        <AutoReloadSettingsCard />
-      </Box>
+      {showsReloadCard && (
+        <Box mt={4}>
+          <AutoReloadSettingsCard />
+        </Box>
+      )}
 
-      {/* Monthly spend limit (OME-1822: reads ?suggested_hard_cap=) */}
+      {/* Monthly spend limit (reads ?suggested_hard_cap=) */}
       <Box mt={4}>
         <SpendLimitCard />
       </Box>
 
       {/* Usage budgets */}
       <Box mt={4}>
-        <BudgetManager />
+        {/* Budgets on the older meters go on counting for a contract
+            organization, so its form is left as it is. The Startup Plan is a
+            contract too: next to a paid subscription they no longer count. */}
+        <BudgetManager
+          isPricingV2={
+            billingData?.is_pricing_v2 === true &&
+            (!billingData.is_custom_contract ||
+              (billingData.plan === "startup" &&
+                billingData.is_v2_subscription === true))
+          }
+          isV2Subscription={billingData?.is_v2_subscription === true}
+          keepsOldFreePlan={billingData?.keeps_old_free_plan === true}
+        />
       </Box>
 
-      {/* Data retention & log storage */}
+      {/* Payment methods */}
+      <Box id="billing-payment-methods" mt={4}>
+        <PaymentMethods isPaidPlan={needsCard(billingData)} />
+      </Box>
+
+      {/* Billing details */}
       <Box mt={4}>
-        <DataRetentionSection plan={billingData?.plan} />
+        <BillingDetails />
       </Box>
 
       {/* Invoice history */}
-      <Typography variant="subtitle1" fontWeight={600} mt={4} mb={2}>
+      <Typography
+        id="billing-invoices"
+        variant="subtitle1"
+        fontWeight={600}
+        mt={4}
+        mb={2}
+      >
         Invoice History
       </Typography>
       <InvoiceHistory />
 
-      {/* Payment methods */}
+      {/* Cost by workspace (collapsed by default on Billing) */}
+      {billingData &&
+        billingData.amounts_unavailable !== true &&
+        billingData.plan !== "free" && (
+          <WorkspaceCostSection defaultCollapsed />
+        )}
+
+      {/* Data retention & log storage (collapsed by default on Billing) */}
       <Box mt={4}>
-        <PaymentMethods />
+        <DataRetentionSection plan={billingData?.plan} defaultCollapsed />
       </Box>
     </Box>
+  );
+}
+
+export default function BillingPageV2() {
+  return (
+    <>
+      <Helmet>
+        <title>Billing</title>
+      </Helmet>
+      <BillingPageContent />
+    </>
   );
 }

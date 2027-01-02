@@ -2,16 +2,22 @@
 // strip sentence for one of them. Pure.
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { fmtTimeRelative } from "src/sections/common/format/fmt";
-import { runFlagsOf } from "src/sections/common/RunSources/snippets/lines";
-import { catalogEntry } from "src/sections/common/RunSources/catalog";
 import {
-  connectLang,
-  specOf,
-} from "src/sections/common/Connect/connectSteps";
+  runFlagsOf,
+  runnerCommand,
+} from "src/sections/common/RunSources/snippets/lines";
+import { catalogEntry } from "src/sections/common/RunSources/catalog";
+import { connectLang, specOf } from "src/sections/common/Connect/connectSteps";
 import {
   CI_FILE,
   ciPathOfYaml,
+  ciPlanOf,
 } from "src/sections/common/RunSources/snippets/ci";
+import {
+  HARNESS_FILE,
+  HARNESS_PACKAGES,
+} from "src/sections/common/RunSources/snippets/prototypeHarness";
+import { cliCommands } from "src/sections/common/RunSources/snippets/sdkShort";
 import { sandboxSummary } from "src/sections/common/RunSources/sourceModel";
 import {
   WAIT_NOUNS,
@@ -22,10 +28,12 @@ import {
   SDK_UPLOAD_NEEDS_CLI_LINE,
   sdkCommandsAvailable,
   sdkWaitingRunCommands,
+  sdkWaitingShortCommand,
 } from "./sdkRunner";
 
-// Never revive the generated upload runner or CI workflow. Created local
-// framework runs use the shared SDK command composer with their existing id.
+// Created local framework runs use the shared command composer with their
+// existing id: `fagi eval run … --run-id <id>`, or the short SDK script. The
+// full script's lines ride along for the panel's closed standalone section.
 
 /**
  * What a local run shows where its SDK command would be, while the command
@@ -73,13 +81,21 @@ export function waitTitleOf(wait, arrival) {
 
 /**
  * How a created run waits, by mode and kind (options-truth L1 G2):
- *   local   → `#4A waits for your terminal` (SDK command for a created framework run;
- *             while the runner is unreleased, no command and `unavailable`)
- *   ci      → `#4A waits for the CI job` (no workflow, dataset integration FE-0)
+ *   local   → `#4A waits for your terminal` (`command`: the short way for a
+ *             created framework run, `standalone`: the full script's lines;
+ *             a harness run: `way: "harness"`, its runner's command)
+ *   ci      → `#4A waits for the CI job` (`command`: the workflow, `commit`:
+ *             the files it runs, `setup`: the `gh` lines that set its secrets
+ *             and this run's id)
  *   sandbox → `Starting sandbox · <repo@branch or image>` (no command)
  *   remote  → null (nothing to wait for)
- *   upload  → `#4A waits for results` (no command)
- * @returns {{mode, title, as, simulate, command, unavailable?, lang}|null}
+ *   upload  → `#4A waits for results` (`command`: the upload line)
+ * While the commands are held, `command` is null and `unavailable` says why.
+ * @param {object} run
+ * @param {object|null} draft  the run's Level 3 draft, when it is at hand
+ * @param {{datasetId?, datasetName?, experimentId?, inputColumn?}} opts
+ * @returns {{mode, title, as, simulate, command, way?, install?, fileName?,
+ *   standalone?, commit?, setup?, unavailable?, lang}|null}
  */
 export function waitingOf(run = {}, draft = null, opts = {}) {
   const cfg = draft?.config ?? run?.config ?? {};
@@ -106,34 +122,48 @@ export function waitingOf(run = {}, draft = null, opts = {}) {
       command: null,
     };
   }
-  if (kind === "upload" || mode === "upload")
+  // While the runner is unreleased, the place of a command says
+  // SDK_RUNNER_UNAVAILABLE instead (only where a command would be).
+  const open = sdkCommandsAvailable();
+  if (kind === "upload" || mode === "upload") {
+    const upload = uploadLineOf(run, opts);
     return {
       mode: "upload",
       title: `${label} waits for ${WAIT_NOUNS.upload}`,
       ...waitPart("upload"),
-      command: null,
+      command: open ? upload : null,
+      unavailable: !open && upload ? SDK_RUNNER_UNAVAILABLE : null,
+      lang: "bash",
     };
-  if (mode === "ci")
+  }
+  if (mode === "ci") {
+    const plan = ciRunOf({ ...run, config: cfg }, draft, opts);
+    const shown = open ? plan : null;
     return {
       mode,
       title: `${label} waits for the CI job`,
       ...waitPart("ci"),
-      command: null,
+      command: shown?.yaml ?? null,
+      commit: shown?.commit ?? [],
+      setup: shown?.secretLines ?? null,
+      unavailable: !open && plan ? SDK_RUNNER_UNAVAILABLE : null,
       lang: "yaml",
     };
-  // The line this run would print; while the runner is unreleased the same
-  // place says SDK_RUNNER_UNAVAILABLE instead (only where a line would be).
+  }
   const sdk = sdkRunOf(
     { ...run, config: { ...cfg, execution: { ...cfg.execution, mode } } },
     { ...opts, entryId: draft?.entryId, lang: draft?.lang },
   );
-  const open = sdkCommandsAvailable();
+  const shown = open ? sdk : null;
   return {
     mode: "local",
     title: `${label} waits for your terminal`,
     ...waitPart("local"),
-    command: open ? sdk?.command ?? null : null,
-    resumeCommand: open ? sdk?.resumeCommand ?? null : null,
+    command: shown?.command ?? null,
+    way: shown?.way ?? null,
+    install: shown?.install ?? null,
+    fileName: shown?.fileName ?? null,
+    standalone: shown?.standalone ?? null,
     scriptLang: sdk?.lang ?? null,
     unavailable: !open && sdk ? SDK_RUNNER_UNAVAILABLE : null,
     lang: "bash",
@@ -168,7 +198,7 @@ export function launchedHowLine(drafts = []) {
     return "The sandbox starts each run itself; each row lands here as it finishes and is scored.";
   if (only === "local")
     return sdkCommandsAvailable()
-      ? "Run the script below on your machine; each row lands here as it finishes and is scored."
+      ? "Run the command below on your machine; each row lands here as it finishes and is scored."
       : `Run script: ${SDK_RUNNER_UNAVAILABLE} Each row lands here as it finishes and is scored.`;
   return "Start each run as shown below; each row lands here as it finishes and is scored.";
 }
@@ -274,31 +304,94 @@ export function commandArgsOf(run = {}) {
 }
 
 /**
- * The SDK command for a created local framework run, never a generated
- * runner; null while the runner is unreleased (sdkCommandsAvailable).
+ * How a created local framework run is started: the short command, and the
+ * full script's lines under `standalone`; null while the commands are held
+ * (sdkCommandsAvailable).
  */
 export function terminalRunOf(run = {}, opts = {}) {
   return sdkCommandsAvailable() ? sdkRunOf(run, opts) : null;
 }
 
-/** The script line terminalRunOf prints once the door is open (pure). */
+/** The line that fills a created run with results the user already has. */
+function uploadLineOf(run = {}, opts = {}) {
+  const runId = run.run_id ?? run.id;
+  if (!runId) return null;
+  return cliCommands({ datasetId: opts.datasetId ?? run.dataset_id, runId })
+    .upload;
+}
+
+/** A created CI run's job (ciPlanOf), or null when its source is unknown. */
+function ciRunOf(run = {}, draft = null, opts = {}) {
+  const cfg = run.config ?? {};
+  const runId = run.run_id ?? run.id;
+  const entry = catalogEntry(
+    draft?.entryId ?? cfg.framework?.id ?? cfg.harness?.id,
+  );
+  if (!runId || !["code", "harness"].includes(entry?.kind)) return null;
+  const args = commandArgsOf(run);
+  return ciPlanOf({
+    entry,
+    ids: {
+      datasetId: opts.datasetId ?? run.dataset_id,
+      datasetName: opts.datasetName,
+      experimentId: opts.experimentId ?? run.experiment_id,
+      runId,
+      runLabel: run.label,
+      inputColumn: opts.inputColumn,
+      tries: args.tries,
+      rowIds: run.row_ids,
+    },
+    ci: draft?.slot?.ci ?? cfg.ci,
+    limits: { ...args.limits, tries: args.tries },
+    models: (cfg.models ?? []).map((m) => m?.id ?? m?.name ?? m),
+    recipe:
+      entry.kind === "harness"
+        ? draft?.slot?.harness ?? cfg.harness
+        : undefined,
+    flags: args.flags,
+  });
+}
+
+/** What terminalRunOf prints once the door is open (pure). */
 function sdkRunOf(run = {}, opts = {}) {
   const cfg = run.config ?? {};
   const runId = run.run_id ?? run.id;
-  const entry = catalogEntry(opts.entryId ?? cfg.framework?.id);
-  if (
-    !runId ||
-    entry?.kind !== "code" ||
-    (cfg.execution?.mode ?? "local") !== "local"
-  )
-    return null;
+  const entry = catalogEntry(
+    opts.entryId ?? cfg.framework?.id ?? cfg.harness?.id,
+  );
+  if (!runId || (cfg.execution?.mode ?? "local") !== "local") return null;
+  if (entry?.kind === "harness") {
+    // the harness's own runner: its file has the ids inside, the command
+    // names the run and carries the limits the run was added with
+    const { flags } = commandArgsOf(run);
+    return {
+      way: "harness",
+      command: runnerCommand({ lang: "harness", ...flags }),
+      install: `pip install ${HARNESS_PACKAGES}`,
+      fileName: HARNESS_FILE,
+      lang: "python",
+      standalone: null,
+    };
+  }
+  if (entry?.kind !== "code") return null;
   const lang = connectLang(entry, opts.lang ?? cfg.framework?.language);
-  const lines = sdkWaitingRunCommands({
+  const full = sdkWaitingRunCommands({
     target: specOf(entry, lang),
     runId,
     lang,
   });
-  return { command: lines.run, resumeCommand: lines.resume, lang };
+  return {
+    ...sdkWaitingShortCommand({
+      lang,
+      runId,
+      datasetId: opts.datasetId ?? run.dataset_id,
+      experimentId: opts.experimentId ?? run.experiment_id,
+      tries: cfg.limits?.tries ?? run.trials,
+      rowIds: run.row_ids,
+    }),
+    lang,
+    standalone: { command: full.run, resumeCommand: full.resume },
+  };
 }
 
 /**
@@ -310,13 +403,29 @@ export const terminalCommandOf = (run, opts) =>
   terminalRunOf(run, opts)?.command ?? null;
 
 /**
- * L3 G5 (S2): the stand-in a waiting run offers, by its execution mode:
- * `Simulate your terminal` (local), `Simulate the CI job` (CI), `Simulate
- * the upload` (uploads); null for a run that starts itself. Pure.
+ * What the waiting banner copies for a run whose drawer is closed (pure):
+ * always its id; then the one line that works without a file from the
+ * drawer: `fagi eval run` where the CLI starts the run, else the upload of a
+ * results file. A CI run adds its workflow and the `gh` lines that set it up.
+ * A run that starts itself has only its id.
+ * @returns {{text: string, label: string}[]}
  */
-export function standInOf(run = {}) {
-  const w = waitingOf(run);
-  return w?.simulate ?? null;
+export function waitingCopiesOf(run = {}, opts = {}) {
+  const runId = run.run_id ?? run.id;
+  if (!runId) return [];
+  const wait = waitingOf(run, null, opts);
+  const copies = [{ label: "Copy run ID", text: runId }];
+  if (!wait || wait.mode === "sandbox" || !sdkCommandsAvailable())
+    return copies;
+  if (wait.way === "cli")
+    copies.push({ label: "Copy run command", text: wait.command });
+  if (wait.mode === "ci" && wait.command)
+    copies.push(
+      { label: "Copy CI workflow", text: wait.command },
+      { label: "Copy CI setup commands", text: wait.setup },
+    );
+  copies.push({ label: "Copy upload command", text: uploadLineOf(run, opts) });
+  return copies;
 }
 
 /** Where the CI workflow lives (the same path the YAML's header names). */
@@ -362,24 +471,6 @@ export function ciStepsOf(yaml) {
     vars.length ? `Set the repository variables ${vars.join(", ")}` : null,
     `${how}; each row lands here as the job uploads it and is scored.`,
   ].filter(Boolean);
-}
-
-/**
- * The body a stand-in (`Simulate your terminal`, `Simulate the CI job`)
- * posts for a created run: the same as the drawer's Simulate (C15), so
- * the run fills with its own config, tries and scope. Pure.
- */
-export function standInBodyOf(run = {}, { datasetId, config } = {}) {
-  const cfg = run?.config ?? config ?? {};
-  const wait = waitingOf({ ...run, config: cfg });
-  return {
-    rows: "all",
-    as: wait?.as ?? "terminal",
-    dataset_id: datasetId ?? run?.dataset_id ?? null,
-    entry_id: cfg.framework?.id ?? cfg.harness?.id ?? null,
-    tries: cfg.limits?.tries ?? run?.trials ?? 1,
-    ...(run?.config || config ? { config: cfg } : {}),
-  };
 }
 
 /**

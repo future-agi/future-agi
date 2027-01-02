@@ -223,6 +223,20 @@ beforeEach(() => {
 });
 
 describe("agent reading availability", () => {
+  it("does not ask whether agent reading is on while the drawer is closed", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    baseRender(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDrawer open={false} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(client.getQueryState(availabilityKey)?.fetchStatus ?? "idle").toBe(
+      "idle",
+    );
+  });
+
   it("hides Code from tabs and search while leaving hosted agents available", () => {
     render({}, false);
     expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
@@ -376,6 +390,9 @@ describe("agent reading availability", () => {
     ).toBeVisible();
     expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect Vapi" })).toBeNull();
+    expect(
+      screen.getByText("Vapi chat agents can't be connected yet."),
+    ).toBeVisible();
     // Modal accessibility hides the background from interaction, but its
     // pixels must remain visible under the incoming slide.
     expect(worldTab).toBeVisible();
@@ -554,31 +571,42 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(screen.queryByRole("listitem", { name: "Returns chat" })).toBeNull();
   });
 
-  it("always shows Build from code and gates From your container image behind CONTAINER_IMAGE_WORLDS_ENABLED", () => {
+  it("shows Build from code and From your container image by default, and hides container images when disabled", () => {
     const first = render();
     const fromCodeRow = row("Build from code");
     expect(within(fromCodeRow).queryByText("UI only")).toBeNull();
     expect(
       within(fromCodeRow).getByRole("button", { name: "Open setup" }),
     ).toBeEnabled();
-    expect(
-      screen.queryByRole("listitem", { name: "From your container image" }),
-    ).toBeNull();
-    first.unmount();
-
-    window.__FUTURE_AGI_CONFIG__ = {
-      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "true",
-    };
-    render();
-    expect(row("Build from code")).toBeInTheDocument();
     const imageRow = row("From your container image");
     expect(within(imageRow).queryByText("UI only")).toBeNull();
     expect(
       within(imageRow).getByRole("button", { name: "Inspect an image" }),
     ).toBeEnabled();
+    first.unmount();
+
+    // docker-entrypoint.sh writes "" for unset vars; treat empty as default-on.
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "",
+    };
+    const emptyRuntime = render();
+    expect(row("From your container image")).toBeInTheDocument();
+    emptyRuntime.unmount();
+
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "false",
+    };
+    render();
+    expect(row("Build from code")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("listitem", { name: "From your container image" }),
+    ).toBeNull();
   });
 
   it("ignores container-image deep links while CONTAINER_IMAGE_WORLDS_ENABLED is off", () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "false",
+    };
     const onWayChange = vi.fn();
     render({ way: "container-image", onWayChange });
     expect(screen.queryByText("World from your image")).toBeNull();

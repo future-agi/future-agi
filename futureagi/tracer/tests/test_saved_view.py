@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 
 import pytest
-from rest_framework import serializers
+from rest_framework import serializers, status
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
@@ -293,6 +293,85 @@ class TestSavedViewCreate:
         )
         assert response.status_code == 200
         assert response.json()["result"]["tab_type"] == "voice"
+
+    @pytest.mark.django_db
+    def test_trace_drawer_default_is_stored_beside_the_list_default(
+        self, auth_client, project
+    ):
+        """The trace drawer's display for everyone is a view of its own, so
+        setting it leaves the person's "Default View" of the list alone."""
+
+        def create(name, tab_type, display):
+            response = auth_client.post(
+                f"{BASE_URL}/",
+                {
+                    "project_id": str(project.id),
+                    "name": name,
+                    "tab_type": tab_type,
+                    "visibility": "project",
+                    "config": {"display": display, "filters": []},
+                },
+                format="json",
+            )
+            assert response.status_code == 200, response.json()
+            return response.json()["result"]
+
+        listed = create("Default View", "traces", {"viewMode": "graph"})
+        drawer = create(
+            "Default trace drawer view", "trace_drawer", {"viewMode": "timeline"}
+        )
+        assert drawer["tab_type"] == "trace_drawer"
+        # The drawer goes by the time a default was set.
+        assert drawer["updated_at"]
+
+        response = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+        views = {v["id"]: v for v in response.json()["result"]["custom_views"]}
+        assert views[listed["id"]]["config"]["display"] == {"viewMode": "graph"}
+        assert views[drawer["id"]]["visibility"] == "project"
+        assert views[drawer["id"]]["config"]["display"] == {"viewMode": "timeline"}
+
+    @pytest.mark.django_db
+    def test_trace_drawer_default_keeps_its_span_filters(self, auth_client, project):
+        """The drawer's filter rows are no list filters, so they are stored as
+        part of its display, when a default is set and when it is replaced."""
+
+        def display(value):
+            row = {
+                "field": "status",
+                "fieldName": "Status",
+                "fieldType": "categorical",
+                "operator": "equals",
+                "value": [value],
+            }
+            return {"viewMode": "timeline", "spanTypeFilter": None, "filters": [row]}
+
+        def stored():
+            response = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+            [view] = response.json()["result"]["custom_views"]
+            return view["config"]
+
+        response = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Default trace drawer view",
+                "tab_type": "trace_drawer",
+                "visibility": "project",
+                "config": {"display": display("ERROR")},
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        assert stored() == {"display": display("ERROR")}
+
+        view_id = response.json()["result"]["id"]
+        response = auth_client.put(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"visibility": "project", "config": {"display": display("OK")}},
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        assert stored() == {"display": display("OK")}
 
     # -----------------------------------------------------------------
     # Duplicate-name rejection
@@ -842,8 +921,7 @@ class TestSavedViewRetrieve:
     def test_retrieve_nonexistent_returns_error(self, auth_client):
         fake_id = uuid.uuid4()
         response = auth_client.get(f"{BASE_URL}/{fake_id}/", format="json")
-        # DRF returns 400 via our exception handler (not 404)
-        assert response.status_code in (400, 404)
+        assert response.status_code == 404
 
 
 class TestSavedViewUpdate:
@@ -1172,13 +1250,16 @@ class TestSavedViewReorder:
         )
         assert response.status_code == 200
 
-        # Verify positions updated
+        # Source positions never change; ordering is personal.
         views[0].refresh_from_db()
         views[1].refresh_from_db()
         views[2].refresh_from_db()
-        assert views[0].position == 2
+        assert views[0].position == 0
         assert views[1].position == 1
-        assert views[2].position == 0
+        assert views[2].position == 2
+        assert response.json()["result"]["tab_order"]["order"] == [
+            str(v.id) for v in reversed(views)
+        ]
 
     @pytest.mark.django_db
     def test_reorder_with_invalid_ids_fails(self, auth_client, project):
@@ -1302,25 +1383,26 @@ class TestSavedViewWorkspaceScope:
         assert create_response.status_code == 404
 
         detail_response = auth_client.get(_view_url(hidden_view), format="json")
-        assert detail_response.status_code in (400, 404)
+        assert detail_response.status_code == 404
 
         patch_response = auth_client.patch(
             _view_url(hidden_view),
-            {"name": "Leaked Update"},
+            {"expected_revision": 1, "name": "Leaked Update"},
             format="json",
         )
-        assert patch_response.status_code in (400, 404)
+        assert patch_response.status_code == 404
 
         duplicate_response = auth_client.post(
             _view_url(hidden_view, "duplicate/"),
             {"name": "Leaked Duplicate"},
             format="json",
         )
-        assert duplicate_response.status_code in (400, 404)
+        assert duplicate_response.status_code == 404
 
         reorder_response = auth_client.post(
             f"{BASE_URL}/reorder/",
             {
+                "expected_revision": 0,
                 "project_id": str(other_workspace_project.id),
                 "order": [{"id": str(hidden_view.id), "position": 9}],
             },
@@ -1328,8 +1410,10 @@ class TestSavedViewWorkspaceScope:
         )
         assert reorder_response.status_code == 400
 
-        delete_response = auth_client.delete(_view_url(hidden_view), format="json")
-        assert delete_response.status_code in (400, 404)
+        delete_response = auth_client.delete(
+            _view_url(hidden_view) + "&expected_revision=1", format="json"
+        )
+        assert delete_response.status_code == 404
 
         hidden_view.refresh_from_db()
         assert hidden_view.name == "Hidden Other Workspace"
@@ -1478,3 +1562,207 @@ class TestSavedViewEdgeCases:
         views = response.json()["result"]["custom_views"]
         names = [v["name"] for v in views]
         assert names == ["First", "Second", "Third"]
+
+
+@pytest.mark.django_db
+class TestSavedViewDisplayTemplate:
+    def test_create_retrieve_list_update_and_duplicate_persist_display_template(
+        self, auth_client, project
+    ):
+        template_cfg = {
+            "enabled": True,
+            "mode": "template",
+            "template": "{{name}} :: {{input}} -> {{output}}",
+            "fields": ["name", "status", "input", "output"],
+            "match_field": "name",
+            "match_value": "chat",
+            "fallback_mode": "raw",
+        }
+        create_resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Templated Traces",
+                "tab_type": "traces",
+                "visibility": "project",
+                "config": {
+                    "display": {"viewMode": "graph"},
+                    "display_template": template_cfg,
+                },
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.json()
+        created = create_resp.json()["result"]
+        view_id = created["id"]
+        assert created["config"]["display_template"] == template_cfg
+
+        # Survives list (page reload) and retrieve (reopen).
+        list_resp = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+        assert list_resp.status_code == status.HTTP_200_OK
+        listed = next(
+            v for v in list_resp.json()["result"]["custom_views"] if v["id"] == view_id
+        )
+        assert listed["config"]["display_template"] == template_cfg
+
+        detail_resp = auth_client.get(
+            f"{BASE_URL}/{view_id}/", {"project_id": str(project.id)}
+        )
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert (
+            detail_resp.json()["result"]["config"]["display_template"] == template_cfg
+        )
+
+        # Update to structured mode and verify persistence.
+        updated_cfg = {
+            "enabled": True,
+            "mode": "structured",
+            "template": "",
+            "fields": ["name", "model", "latency"],
+            "match_field": "",
+            "match_value": "",
+            "fallback_mode": "raw",
+        }
+        patch_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": updated_cfg}},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.json()
+        assert patch_resp.json()["result"]["config"]["display_template"] == updated_cfg
+
+        # Duplicate preserves display_template.
+        dup_resp = auth_client.post(
+            f"{BASE_URL}/{view_id}/duplicate/?project_id={project.id}",
+            {"name": "Templated Traces Copy"},
+            format="json",
+        )
+        assert dup_resp.status_code == status.HTTP_200_OK, dup_resp.json()
+        assert dup_resp.json()["result"]["config"]["display_template"] == updated_cfg
+
+        # Clearing display_template with null succeeds.
+        clear_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": None}},
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK
+        assert clear_resp.json()["result"]["config"]["display_template"] is None
+
+    @pytest.mark.parametrize(
+        "bad_template",
+        [
+            "not-an-object",
+            {"unknown_key": True},
+            {"enabled": "yes"},
+            {"mode": "eval"},
+            {"fallback_mode": "drop"},
+            {"enabled": True, "mode": "template", "template": "{{name"},
+            {"enabled": True, "mode": "template", "template": "name}}"},
+            {"enabled": True, "mode": "template", "template": "{{}}"},
+            {"enabled": True, "mode": "template", "template": "bad\x00value"},
+            {"enabled": True, "mode": "template", "template": "x" * 4001},
+            {"enabled": True, "mode": "structured", "fields": "name"},
+            {"enabled": True, "mode": "structured", "fields": [""]},
+            {
+                "enabled": True,
+                "mode": "structured",
+                "fields": [f"f{i}" for i in range(21)],
+            },
+        ],
+    )
+    def test_rejects_invalid_display_template_payloads(
+        self, auth_client, project, bad_template
+    ):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Invalid Template View",
+                "tab_type": "traces",
+                "config": {"display_template": bad_template},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_rejects_display_template_on_workspace_scoped_view(self, auth_client):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "name": "Workspace View With Template",
+                "tab_type": "users",
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}}",
+                    }
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_rejects_display_template_on_spans_view(self, auth_client, project):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Spans View With Template",
+                "tab_type": "spans",
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}} -> {{output}}",
+                    }
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert not SavedView.objects.filter(
+            project=project, name="Spans View With Template"
+        ).exists()
+
+    @pytest.mark.parametrize("tab_type", ["spans", "voice"])
+    def test_update_rejects_display_template_on_non_trace_view(
+        self, auth_client, project, tab_type
+    ):
+        create_resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": f"{tab_type} view",
+                "tab_type": tab_type,
+                "config": {"display": {"viewMode": "graph"}},
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.json()
+        view_id = create_resp.json()["result"]["id"]
+
+        reject_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}}",
+                    }
+                }
+            },
+            format="json",
+        )
+        assert reject_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        # A stale template can still be cleared.
+        clear_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": None}},
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.json()
+        assert clear_resp.json()["result"]["config"]["display_template"] is None

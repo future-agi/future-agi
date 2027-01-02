@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: buzzmark
+version: 1.0.0
+name: Buzzmark
+description: A ghostwriter that writes, plans and schedules social media posts in your business's own voice.
+vendor:
+  name: Buzzmark
+  domains:
+  - buzzmark.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://buzzmark.ai/ai-apps/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://buzzmark.ai/ai-apps/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

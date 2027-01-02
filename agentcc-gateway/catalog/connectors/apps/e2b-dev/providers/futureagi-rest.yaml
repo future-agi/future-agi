@@ -1,59 +1,60 @@
-schema: "connector-manifest/v1#provider"
-app: "e2b-dev"
-id: "futureagi-rest"
-version: "1.0.0"
-kind: "rest"
-publisher: "futureagi"
+schema: connector-manifest/v1#provider
+app: e2b-dev
+id: futureagi-rest
+version: 2.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
 vendorStatus:
-  label: "unknown"
+  label: unknown
 transport:
-  kind: "http"
-  url: "https://{connectorsHost}/e2b-dev/mcp"
-  variant: "streamable"
+  kind: http
+  url: https://{connectorsHost}/e2b-dev/mcp
+  variant: streamable
 hosted: true
 trusted: false
 accountModes:
-  - "agent"
+- agent
 auth:
-  kind: "api_key"
+  kind: api_key
   credentialParts:
-    - in: "header"
-      name: "X-API-Key"
-      secret: true
-      label: "E2B API key"
-      help: "API credential from your E2B developer settings."
-      helpUrl: "https://e2b.dev/docs"
+  - in: header
+    name: X-API-Key
+    secret: true
+    label: E2B API key
+    help: API key from your E2B developer dashboard, sent in the X-API-Key header.
+    helpUrl: https://e2b.dev/docs
   verify:
-    tool: "list_e2b_sandboxes"
+    tool: list_e2b_sandboxes
 tools:
-  source: "operations"
-  defaultPosture: "ask"
-  generated: "tools.generated.json"
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
 pricing:
-  model: "vendor_plan"
+  model: vendor_plan
 upstream:
   spec:
-    url: "https://e2b.dev/docs"
-    format: "openapi-3"
-    sha256: "9a33d042946bcc6630b2d6704b198a11b257b0d364362864622e2d4db27e884d"
-    licence: "Vendor API specification at e2b.dev"
+    url: https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml
+    format: openapi-3
+    sha256: 09628ab529292af1f924b38079e23aa1f4d8796f02dfdf5b10484a2aa9722c59
+    licence: Vendor API specification at e2b.dev
 quality:
-  tier: "listed"
-  owner: "connectors"
+  tier: listed
+  owner: connectors
 lifecycle:
-  status: "active"
+  status: active
 sources:
-  - fact: "upstream.spec"
-    url: "https://e2b.dev/docs"
-    fetchedAt: "2026-12-04"
+- fact: upstream.spec
+  url: https://raw.githubusercontent.com/e2b-dev/infra/main/spec/openapi.yml
+  fetchedAt: '2026-12-30'
 x-omega:
-  ee: "exclude"
-  oss: "exclude"
+  ee: exclude
+  oss: exclude
 x-gateway:
   connectionEnablement:
     schemaVersion: 1
     enabled: true
     operations:
-      - "connect"
-      - "list_tools"
-      - "invoke"
+    - connect
+    - list_tools
+    - invoke

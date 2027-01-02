@@ -65,14 +65,21 @@ def validate_saml_credential(
     generation = token_row["origin_idp_generation"]
     if org_id is None or idp_id is None or generation is None:
         raise SamlCredentialInvalid("scope_incomplete")
-    if not User.objects.filter(id=token_row["user_id"], is_active=True).exists():
+    if (
+        not User.objects.using("default")
+        .filter(id=token_row["user_id"], is_active=True)
+        .exists()
+    ):
         raise SamlCredentialInvalid("user_inactive")
-    if not OrganizationMembership.no_workspace_objects.filter(
-        user_id=token_row["user_id"], organization_id=org_id, is_active=True
-    ).exists():
+    if (
+        not OrganizationMembership.no_workspace_objects.using("default")
+        .filter(user_id=token_row["user_id"], organization_id=org_id, is_active=True)
+        .exists()
+    ):
         raise SamlCredentialInvalid("membership_missing")
     current_generation = (
-        SAMLMetadataModel.no_workspace_objects.filter(
+        SAMLMetadataModel.no_workspace_objects.using("default")
+        .filter(
             id=idp_id,
             is_enabled=True,
             organization_id=org_id,

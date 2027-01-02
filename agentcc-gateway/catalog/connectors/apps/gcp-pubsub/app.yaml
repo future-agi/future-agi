@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gcp-pubsub"
-version: "1.0.0"
+version: "1.0.2"
 name: "Google Cloud Pub/Sub"
 description: "List topics and subscriptions, publish messages, pull batches, and acknowledge deliveries via."
 vendor:

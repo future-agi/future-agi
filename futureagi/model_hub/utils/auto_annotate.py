@@ -8,6 +8,11 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import AnnotationTypeChoices, CellStatus, StatusType
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -355,7 +360,10 @@ class AutoAnnotation:
                         organization_id=str(org_ref) if org_ref else None,
                         workspace_id=str(ws_ref) if ws_ref else None,
                     )
-                    self.run_model(agent, payload, row)
+                    # No model ran on a row whose cells a person already set or
+                    # verified, so there is nothing to bill.
+                    if not self.run_model(agent, payload, row):
+                        continue
 
                     # Emit cost-based usage event after agent completes
                     try:
@@ -408,9 +416,21 @@ class AutoAnnotation:
                                         "source": "auto_annotate",
                                         "annotation_id": str(self.annotation.id),
                                         "row_id": str(row.id),
+                                        "workspace_id": str(
+                                            getattr(dataset, "workspace_id", None) or ""
+                                        ),
                                         "raw_cost_usd": str(actual_cost),
                                         **llm_usage_properties(agent),
                                     },
+                                    **usage_event_id_kwargs(
+                                        activity_event_id(
+                                            scheduled_activity(),
+                                            "auto_annotate",
+                                            self.annotation.id,
+                                            self.annotation_label.id,
+                                            row.id,
+                                        )
+                                    ),
                                 )
                             )
                     except Exception:
@@ -459,10 +479,12 @@ class AutoAnnotation:
                         cell.save()
             logger.error("Error in auto annotation", error=str(e))
 
-    def run_model(self, agent, payload, row):
+    def run_model(self, agent, payload, row) -> bool:
+        """Annotate the row's open cells; returns whether the model was called."""
         if row.dataset_id != self.annotation.dataset_id:
             raise ValueError("Row does not belong to the annotation dataset")
         response = None
+        model_called = False
         column = list(
             Column.objects.filter(
                 source_id=f"{self.annotation.id}-sourceid-{self.annotation_label.id}",
@@ -481,6 +503,7 @@ class AutoAnnotation:
                 cell.save()
 
                 if not response:
+                    model_called = True
                     response = agent.evaluate(payload)
                 cell.value = response["choices"]
                 cell.status = CellStatus.PASS.value
@@ -498,3 +521,4 @@ class AutoAnnotation:
                 logger.error(
                     f"Auto Annotation done for row {row.id} {cell} {cell.value}"
                 )
+        return model_called

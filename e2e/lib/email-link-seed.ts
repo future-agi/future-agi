@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { runDocker } from './docker-command';
 import { E2E } from './env';
 import { resolveBackendContainer } from './simulate-seed';
 
@@ -38,9 +38,10 @@ export const EMAIL_LINK_PATHS = {
 } as const;
 
 function mint(args: Record<string, unknown>): string {
-  const stdout = execFileSync('docker', ['exec', '-e', `SEED_ARGS=${JSON.stringify(args)}`,
-    resolveBackendContainer(), 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${MINT}'`,
-  ], { encoding: 'utf-8' });
+  const container = resolveBackendContainer();
+  const stdout = runDocker(`Mint email link in ${container}`, ['exec', '-e', `SEED_ARGS=${JSON.stringify(args)}`,
+    container, 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${MINT}'`,
+  ], { privateDiagnostics: true });
   return (JSON.parse(stdout.trim().split('\n').pop() ?? '') as { token: string }).token;
 }
 

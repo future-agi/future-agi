@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 )
 
 // vercelSnapshot is Vercel AI Gateway's public /v1/models list, trimmed to the
@@ -66,6 +67,7 @@ type vercelModelEntry struct {
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	Description         string `json:"description"`
+	Type                string `json:"type"`
 	Created             int64  `json:"created"`
 	ContextWindow       int    `json:"context_window"`
 	ContextLength       int    `json:"context_length"`
@@ -76,10 +78,30 @@ type vercelModelEntry struct {
 		Output []string `json:"output"`
 	} `json:"modalities"`
 	SupportedParameters []string       `json:"supported_parameters"`
+	NoTraining          string         `json:"no_training,omitempty"`
 	Pricing             map[string]any `json:"pricing"`
 }
 
-// ParseVercel reads a Vercel AI Gateway GET /v1/models response.
+// vercelMode is the mode of a model that Vercel lists as typ. A type without a
+// mode of its own is kept as Vercel names it, so that it never passes for chat.
+func vercelMode(typ string) modeldb.ModelMode {
+	switch typ = strings.ToLower(strings.TrimSpace(typ)); typ {
+	case "language":
+		return modeldb.ModeChat
+	case "image":
+		return modeldb.ModeImageGeneration
+	case "audio", "speech":
+		return modeldb.ModeAudioSpeech
+	case "transcription":
+		return modeldb.ModeAudioTranscription
+	case "reranking":
+		return modeldb.ModeRerank
+	}
+	return modeldb.ModelMode(typ)
+}
+
+// ParseVercel reads a Vercel AI Gateway GET /v1/models response. A model's type
+// gives its Mode (vercelMode), priced or not.
 //
 // Pricing lines map directly: input->Prompt, output->Completion,
 // input_cache_read->CacheRead, input_cache_write->CacheWrite, image->Image,
@@ -103,7 +125,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 
 	out := make(map[string]*catalog.Model, len(resp.Data))
 	for _, d := range resp.Data {
-		if d.ID == "" {
+		if d.ID == "" || strings.HasPrefix(strings.ToLower(strings.TrimSpace(d.ID)), "vercel/") {
 			continue
 		}
 		ctxLen := d.ContextWindow
@@ -118,6 +140,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 			ID:                  d.ID,
 			Name:                d.Name,
 			Description:         d.Description,
+			Mode:                vercelMode(d.Type),
 			Created:             d.Created,
 			ContextLength:       ctxLen,
 			MaxOutputTokens:     maxOut,
@@ -153,7 +176,7 @@ func ParseVercel(body []byte) (map[string]*catalog.Model, error) {
 			Prices:           prices,
 			PriceTiers:       tiers,
 			SupportedParams:  d.SupportedParameters,
-			DataCollection:   catalog.DataCollectionUnknown,
+			DataCollection:   vercelDataCollection(m.Mode, d.NoTraining),
 		}}
 		out[d.ID] = m
 	}
@@ -345,5 +368,102 @@ func vercelNumber(v any) (float64, bool) {
 		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
 	default:
 		return 0, false
+	}
+}
+
+// vercelDataCollection maps the upstream no_training summary ("all", "some",
+// "none") to catalog.Endpoint.DataCollection. Strict ZDR is intentionally never
+// populated here (Endpoint.ZDR remains nil so ZDR policies fail closed).
+//
+// Models with no_training "all" or "some" are marked DataCollectionDeny only
+// for chat-compatible modes where managed dispatch pins
+// providerOptions.gateway.disallowPromptTraining=true on the wire. Non-chat
+// modes (including evaluation / System One) never send providerOptions.gateway
+// and stay fail-closed.
+func vercelDataCollection(mode modeldb.ModelMode, noTraining string) string {
+	switch strings.ToLower(strings.TrimSpace(noTraining)) {
+	case "none":
+		return catalog.DataCollectionAllow
+	case "all", "some":
+		if mode == "" || mode == modeldb.ModeChat {
+			return catalog.DataCollectionDeny
+		}
+		return catalog.DataCollectionUnknown
+	default:
+		return catalog.DataCollectionUnknown
+	}
+}
+
+// VercelEndpoint is one row of GET /v1/models/endpoints.
+type VercelEndpoint struct {
+	ModelID       string `json:"model_id"`
+	Provider      string `json:"provider"`
+	HasNoTraining *bool  `json:"has_no_training"`
+	HasZDR        *bool  `json:"has_zdr"`
+}
+
+// ParseVercelEndpoints reads a GET /v1/models/endpoints response.
+func ParseVercelEndpoints(body []byte) ([]VercelEndpoint, error) {
+	var resp struct {
+		Data []VercelEndpoint `json:"data"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("parsing vercel endpoints: %w", err)
+	}
+	return resp.Data, nil
+}
+
+// ApplyVercelEndpoints reconciles parsed models against /v1/models/endpoints
+// conservatively. If a model has listed endpoints and none disallow prompt
+// training, its DataCollection is downgraded to DataCollectionAllow. Unknown
+// chat models with at least one no-training endpoint are marked
+// DataCollectionDeny (enforced on the wire via disallowPromptTraining). Non-chat
+// modes never become DataCollectionDeny, and ZDR always stays nil.
+func ApplyVercelEndpoints(models map[string]*catalog.Model, endpoints []VercelEndpoint) {
+	if len(models) == 0 || len(endpoints) == 0 {
+		return
+	}
+	type agg struct {
+		seen          bool
+		anyNoTraining bool
+	}
+	byModel := make(map[string]agg, len(endpoints))
+	for _, ep := range endpoints {
+		if ep.ModelID == "" {
+			continue
+		}
+		cur := byModel[ep.ModelID]
+		cur.seen = true
+		if ep.HasNoTraining != nil && *ep.HasNoTraining {
+			cur.anyNoTraining = true
+		}
+		byModel[ep.ModelID] = cur
+	}
+	for id, m := range models {
+		st, ok := byModel[id]
+		if !ok || !st.seen || m == nil {
+			continue
+		}
+		pinnableChat := m.Mode == "" || m.Mode == modeldb.ModeChat
+		for i := range m.Endpoints {
+			ep := &m.Endpoints[i]
+			if ep.Source != catalog.SourceVercel {
+				continue
+			}
+			ep.ZDR = nil
+			if !st.anyNoTraining {
+				ep.DataCollection = catalog.DataCollectionAllow
+				continue
+			}
+			if !pinnableChat {
+				if ep.DataCollection == catalog.DataCollectionDeny {
+					ep.DataCollection = catalog.DataCollectionUnknown
+				}
+				continue
+			}
+			if ep.DataCollection == catalog.DataCollectionUnknown {
+				ep.DataCollection = catalog.DataCollectionDeny
+			}
+		}
 	}
 }

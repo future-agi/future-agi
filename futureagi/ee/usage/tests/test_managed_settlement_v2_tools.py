@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import OperationalError
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from ee.usage.models.managed_credits import ManagedCreditEntry
@@ -521,6 +522,28 @@ def test_a_young_shallow_dead_letter_stream_raises_no_alarm(rds, make_org):
     assert _named(logs, "managed_settlement_dead_letter") == []
 
 
+def _policy_reply(rds, reply):
+    import redis
+
+    if reply is not None:
+        return patch.object(rds, "config_get", return_value=reply)
+    return patch.object(
+        rds, "config_get", side_effect=redis.ResponseError("unknown command")
+    )
+
+
+# The shared REDIS_URL fallback of a single-host install: alarmed, never refused.
+_SHARED_FALLBACK = override_settings(
+    AGENTCC_BILLING_REDIS_URL="",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+)
+# A dedicated billing Redis: its policy is enforced.
+_DEDICATED = override_settings(
+    AGENTCC_BILLING_REDIS_URL="redis://billing-redis.invalid:6379/3",
+    AGENTCC_BILLING_REDIS_REQUIRED=False,
+)
+
+
 @pytest.mark.parametrize(
     "reply, expected",
     [
@@ -529,24 +552,77 @@ def test_a_young_shallow_dead_letter_stream_raises_no_alarm(rds, make_org):
         (None, []),  # an unreadable policy has its own event (r2)
     ],
 )
-def test_an_evictable_redis_is_warned_about_once_per_run(rds, reply, expected):
-    import redis
+def test_an_evictable_dedicated_billing_redis_is_refused(rds, reply, expected):
+    with _DEDICATED, _policy_reply(rds, reply), capture_logs() as logs:
+        if expected:
+            with pytest.raises(ms.BillingRedisEvictableError):
+                ms.drain_managed_settlements(rds)
+        else:
+            ms.drain_managed_settlements(rds)
 
-    config = (
-        patch.object(rds, "config_get", return_value=reply)
-        if reply is not None
-        else patch.object(
-            rds, "config_get", side_effect=redis.ResponseError("unknown command")
-        )
-    )
-    with config, capture_logs() as logs:
-        ms.drain_managed_settlements(rds)
-
-    warned = _named(logs, "managed_settlement_redis_evictable")
-    assert [w["maxmemory_policy"] for w in warned] == expected
+    refused = _named(logs, "managed_settlement_redis_evictable")
+    assert [w["maxmemory_policy"] for w in refused] == expected
     unknown = _named(logs, "managed_settlement_redis_policy_unknown")
     assert len(unknown) == (1 if reply is None else 0)
-    assert all(w["log_level"] == "warning" for w in warned)
+    assert all(w["log_level"] == "error" for w in refused)
+    assert all(w["billing_redis"] == "dedicated" for w in refused)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({"maxmemory-policy": "allkeys-lru"}, ["allkeys-lru"]),
+        ({"maxmemory-policy": "noeviction"}, []),
+        (None, []),
+    ],
+)
+def test_an_evictable_shared_fallback_redis_alarms_and_still_drains(
+    rds, make_org, reply, expected
+):
+    org = make_org()
+    _xadd(rds, org, _v2(org, "req_shared_evict", "ik:req_shared_evict"))
+
+    with _SHARED_FALLBACK, _policy_reply(rds, reply), capture_logs() as logs:
+        result = ms.drain_managed_settlements(rds)
+
+    # The drain ran: the spend is in the ledger.
+    assert (result["settled"], result["dead"]) == (1, 0)
+    assert -_entry(org).amount_micros == V2_BILLED
+    alarmed = _named(logs, "managed_settlement_redis_evictable")
+    assert [w["maxmemory_policy"] for w in alarmed] == expected
+    assert all(w["log_level"] == "error" for w in alarmed)
+    assert all(w["billing_redis"] == "shared" for w in alarmed)
+
+
+def test_the_shared_fallback_evictable_alarm_is_rate_limited(rds, make_org):
+    org = make_org()
+    reply = {"maxmemory-policy": "allkeys-lru"}
+    with _SHARED_FALLBACK, _policy_reply(rds, reply), capture_logs() as logs:
+        ms.drain_managed_settlements(rds)
+        _xadd(rds, org, _v2(org, "req_shared_evict_2", "ik:req_shared_evict_2"))
+        second = ms.drain_managed_settlements(rds)
+
+    assert second["settled"] == 1
+    assert len(_named(logs, "managed_settlement_redis_evictable")) == 1
+
+
+def test_an_evictable_dedicated_billing_redis_settles_nothing(rds, make_org):
+    org = make_org()
+    _xadd(rds, org, _v2(org, "req_dedicated_evict", "ik:req_dedicated_evict"))
+
+    with (
+        _DEDICATED,
+        _policy_reply(rds, {"maxmemory-policy": "allkeys-lru"}),
+        pytest.raises(ms.BillingRedisEvictableError),
+    ):
+        ms.drain_managed_settlements(rds)
+
+    assert not _spends(org).exists()
+    assert len(_outbox_entries(rds, org)) == 1
+
+
+def _outbox_entries(rds, org):
+    return rds.xrange(_outbox(org))
 
 
 # --- booked keys (the usage view) -------------------------------------------------------

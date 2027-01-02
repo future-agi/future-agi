@@ -56,12 +56,13 @@ export default function BudgetCapForm({
             <CopyReference value={target.id} label={target.title} />
           </Typography>
           <Alert severity="info">{target.notice}</Alert>
-          <Typography variant="body2" color="text.secondary">
-            Raise-only adjustment; this form does not activate admission caps.
-            Use Org config &gt; Budgets &gt; Admission cap activation to
-            activate, edit-and-activate or deactivate agent/key caps and the run
-            ceiling.
-          </Typography>
+          {target.mode !== "workspace" && (
+            <Typography variant="body2" color="text.secondary">
+              Raise-only: this form does not activate admission caps. To turn
+              caps on or off, use Org config &gt; Budgets &gt; Admission cap
+              activation.
+            </Typography>
+          )}
           {target.inactive && (
             <Alert severity="warning">
               This policy is not enabled. Raising its limit does not turn
@@ -99,7 +100,11 @@ export default function BudgetCapForm({
         <Button onClick={onClose} disabled={mutation.isPending}>
           Cancel
         </Button>
-        <Button onClick={onReload} disabled={busy || mutation.isPending}>
+        <Button
+          variant="outlined"
+          onClick={onReload}
+          disabled={busy || mutation.isPending}
+        >
           Reload cap
         </Button>
         <Button

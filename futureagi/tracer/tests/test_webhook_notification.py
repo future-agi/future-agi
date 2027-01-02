@@ -118,6 +118,89 @@ class TestWebhookMonitorAPI:
         assert "****" in result["webhook_url"]
         assert "secret-token-1234" not in result["webhook_url"]
 
+    @pytest.mark.requires_ee
+    def test_pagerduty_and_dynatrace_masked_on_list_details_alerts_and_preserved_on_patch(
+        self, auth_client, user_alert_monitor
+    ):
+        """OME-1927 AC2/AC3: PagerDuty and Dynatrace secrets are never returned in clear,
+        expose *_configured flags, preserve stored values on masked/blank PATCH, and duplicate cleanly."""
+        pd_secret = "pd-routing-secret-key-99887766"
+        dt_secret = "dt0c01.PUBLIC.TOKENSECRET554433"
+        dt_url = "https://env999.live.dynatrace.com"
+
+        patch_resp = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {
+                "pagerduty_routing_key": pd_secret,
+                "dynatrace_environment_url": dt_url,
+                "dynatrace_api_token": dt_secret,
+            },
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK
+
+        # 1. GET /details/ must never return raw credentials, and must expose configured flags
+        details_resp = auth_client.get(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/details/"
+        )
+        assert details_resp.status_code == status.HTTP_200_OK
+        details = get_result(details_resp)
+        assert pd_secret not in str(details)
+        assert dt_secret not in str(details)
+        assert "****" in details["pagerduty_routing_key"]
+        assert "****" in details["dynatrace_api_token"]
+        assert details["pagerduty_configured"] is True
+        assert details["dynatrace_configured"] is True
+
+        # 2. GET /tracer/user-alerts/ list must never return raw credentials
+        list_resp = auth_client.get("/tracer/user-alerts/")
+        assert list_resp.status_code == status.HTTP_200_OK
+        assert pd_secret not in list_resp.content.decode("utf-8")
+        assert dt_secret not in list_resp.content.decode("utf-8")
+
+        # 2b. Unified /tracer/alerts/ surface must also mask all four credentials
+        alerts_resp = auth_client.get("/tracer/alerts/")
+        assert alerts_resp.status_code == status.HTTP_200_OK
+        assert pd_secret not in alerts_resp.content.decode("utf-8")
+        assert dt_secret not in alerts_resp.content.decode("utf-8")
+
+        # 3. Masked round-trip PATCH and blank/whitespace PATCH preserve stored secrets
+        masked_patch = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {
+                "name": "Updated PD DT Name",
+                "pagerduty_routing_key": details["pagerduty_routing_key"],
+                "dynatrace_api_token": "   ",
+            },
+            format="json",
+        )
+        assert masked_patch.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.pagerduty_routing_key == pd_secret
+        assert user_alert_monitor.dynatrace_api_token == dt_secret
+
+        blank_patch = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {"pagerduty_routing_key": "", "dynatrace_api_token": ""},
+            format="json",
+        )
+        assert blank_patch.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.pagerduty_routing_key == pd_secret
+        assert user_alert_monitor.dynatrace_api_token == dt_secret
+
+        # 4. Duplicate copies PagerDuty and Dynatrace credentials cleanly
+        dup_resp = auth_client.post(
+            "/tracer/user-alerts/duplicate/",
+            {"id": str(user_alert_monitor.id), "name": "PD DT Copy"},
+            format="json",
+        )
+        assert dup_resp.status_code == status.HTTP_200_OK
+        copied = UserAlertMonitor.objects.get(name="PD DT Copy")
+        assert copied.pagerduty_routing_key == pd_secret
+        assert copied.dynatrace_environment_url == dt_url
+        assert copied.dynatrace_api_token == dt_secret
+
 
 # ── Unit Tests: _send_webhook_notification ─────────────────────────────
 

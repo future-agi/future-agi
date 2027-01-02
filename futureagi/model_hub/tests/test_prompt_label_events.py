@@ -162,9 +162,12 @@ def test_event_admin_refuses_its_own_deletes_but_not_parent_cascades(
 
     label_delete = admin_request("model_hub_promptlabel_delete", label.pk)
     _, _, perms_needed, _ = get_deleted_objects([label], label_delete, admin.site)
-    assert perms_needed == set()
+    # PromptLabelAdmin itself refuses admin deletes; PromptLabelEventAdmin does not
+    # block parent-cascade permission checks.
+    assert perms_needed == {"prompt label"}
 
     event_admin = admin.site._registry[PromptLabelEvent]
+    assert event_admin.has_delete_permission(label_delete, event) is True
     own_pages = [
         admin_request("model_hub_promptlabelevent_changelist"),
         admin_request("model_hub_promptlabelevent_delete", event.pk),

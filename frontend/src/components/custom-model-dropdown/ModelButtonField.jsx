@@ -1,65 +1,63 @@
-import { localProviderLogo } from "src/utils/localProviderLogo";
-import React from "react";
-import CustomTooltip from "src/components/tooltip";
-import ModelHoverState from "./ModelHoverState";
-import { Box, Button, IconButton, Typography, useTheme } from "@mui/material";
-import Image from "../image";
-import Iconify from "../iconify";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
-import SvgColor from "../svg-color";
-import { providerMarkSx } from "./common";
+import React from "react";
+import Iconify from "../iconify";
+import CustomTooltip from "../tooltip";
+import ModelHoverState from "./ModelHoverState";
+import ProviderLogo from "src/components/provider-logo";
 
 const ModelButtonField = ({
-  isModalContainer,
-  disabledHover,
-  openDropdown,
-  value,
-  modelDetail,
-  hoverPlacement,
-  disabledClick,
+  isModalContainer = false,
+  disabledHover = false,
+  openDropdown = false,
+  value = "",
+  modelDetail = {},
+  hoverPlacement = "bottom",
+  disabledClick = false,
   setOpenDropdown,
   buttonIcon,
-  buttonTitle,
+  buttonTitle = "Select Model",
   onClick,
 }) => {
-  const theme = useTheme();
+  const hasSelectedValue = typeof value === "string" && value.length > 0;
+  const tooltipModelName =
+    (typeof value === "string" && value) || modelDetail?.model_name || "";
+  const logoModel =
+    modelDetail && typeof modelDetail === "object" && !Array.isArray(modelDetail)
+      ? { ...modelDetail, model_name: modelDetail.model_name || value }
+      : value;
+
+  const leadingIcon = hasSelectedValue ? (
+    <ProviderLogo model={logoModel} size={16} />
+  ) : (
+    buttonIcon || (
+      <Iconify
+        icon="solar:graph-linear"
+        width={14}
+        sx={{ cursor: disabledClick ? "default" : "pointer", color: "text.primary", flexShrink: 0 }}
+      />
+    )
+  );
+
   return (
     <Box
       sx={{
-        height: "24px",
         display: "flex",
-        flexDirection: "row",
+        alignItems: "center",
         justifyContent: "space-between",
-        gap: 1,
-      }}
-      onClick={() => {
-        if (!disabledClick) {
-          setOpenDropdown(true);
-          onClick?.();
-        }
+        minWidth: 0,
+        ...(isModalContainer && {
+          width: "100%",
+        }),
       }}
     >
       <CustomTooltip
         card
-        show={
-          !disabledHover && !openDropdown && (value || modelDetail?.model_name)
-        }
+        show={!disabledHover && !openDropdown && Boolean(tooltipModelName)}
+        title={<ModelHoverState modelName={tooltipModelName} />}
         placement={hoverPlacement}
-        title={<ModelHoverState modelName={value || modelDetail?.model_name} />}
         enterDelay={300}
         enterNextDelay={300}
-        // slotProps={{
-        //   popper: {
-        //     modifiers: [
-        //       {
-        //         name: "offset",
-        //         options: {
-        //           offset: [0, -10],
-        //         },
-        //       },
-        //     ],
-        //   },
-        // }}
         sx={{
           "& .MuiTooltip-tooltip": {
             padding: 0,
@@ -69,146 +67,113 @@ const ModelButtonField = ({
       >
         {isModalContainer ? (
           <Box
+            role="button"
+            tabIndex={disabledClick ? -1 : 0}
+            aria-disabled={disabledClick || undefined}
+            aria-haspopup="menu"
+            aria-expanded={openDropdown}
+            onClick={() => {
+              if (!disabledClick) {
+                setOpenDropdown(true);
+                onClick?.();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (
+                !disabledClick &&
+                (e.key === "Enter" || e.key === " ")
+              ) {
+                e.preventDefault();
+                setOpenDropdown(true);
+                onClick?.();
+              }
+            }}
             sx={{
               display: "flex",
-              flexDirection: "row",
               alignItems: "center",
               gap: 1,
-              padding: 0.5,
-              cursor: "pointer",
+              flex: 1,
+              minWidth: 0,
+              pl: 1.5,
+              pr: 0.5,
+              cursor: disabledClick ? "default" : "pointer",
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+                outlineOffset: 1,
+                borderRadius: "4px",
+              },
             }}
           >
-            {value && modelDetail?.logoUrl ? (
-              <Image
-                ratio="1/1"
-                src={localProviderLogo(modelDetail)}
-                alt={modelDetail?.model_name}
-                flexShrink={0}
-                disabledEffect
-                sx={providerMarkSx(theme, localProviderLogo(modelDetail))}
-                style={{
-                  width: "16px",
-                  height: "16px",
-                }}
-              />
-            ) : (
-              buttonIcon || (
-                <Iconify
-                  icon="solar:graph-linear"
-                  width="16px"
-                  height="16px"
-                  sx={{
-                    cursor: "pointer",
-                    color: "text.primary",
-                  }}
-                />
-              )
-            )}
+            {leadingIcon}
             <Typography
               typography="s1"
-              fontWeight={"fontWeightMedium"}
+              fontWeight="fontWeightMedium"
               color="text.primary"
+              noWrap
               sx={{
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                minWidth: "200px",
+                flex: 1,
+                minWidth: 0,
                 textAlign: "left",
               }}
             >
-              {typeof value === "string" && value ? value : buttonTitle}
+              {hasSelectedValue ? value : buttonTitle}
             </Typography>
           </Box>
         ) : (
           <Button
             size="small"
+            variant="outlined"
+            color="inherit"
+            aria-disabled={disabledClick || undefined}
+            onClick={() => {
+              if (!disabledClick) {
+                setOpenDropdown(true);
+                onClick?.();
+              }
+            }}
+            startIcon={leadingIcon}
             sx={{
               backgroundColor: "background.paper",
-              border: "1px solid",
               borderColor: "divider",
-              display: "flex",
-              // flexDirection: "row",
-              // alignItems: "center",
-              // justifyContent: "flex-start",
-              cursor: "pointer",
+              minWidth: 0,
+              cursor: disabledClick ? "default" : "pointer",
             }}
-            startIcon={
-              value && modelDetail?.logoUrl ? (
-                <Image
-                  ratio="1/1"
-                  src={localProviderLogo(modelDetail)}
-                  alt={modelDetail?.model_name}
-                  flexShrink={0}
-                  disabledEffect
-                  sx={providerMarkSx(theme, localProviderLogo(modelDetail))}
-                  style={{
-                    width: "16px",
-                    height: "16px",
-                  }}
-                />
-              ) : (
-                buttonIcon || (
-                  <Iconify
-                    icon="solar:graph-linear"
-                    width="16px"
-                    height="16px"
-                    sx={{
-                      cursor: "pointer",
-                      color: "text.primary",
-                    }}
-                  />
-                )
-              )
-            }
           >
             <Typography
               typography="s3"
-              fontWeight={"fontWeightMedium"}
+              fontWeight="fontWeightMedium"
               color="text.primary"
-              sx={{
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-              }}
+              noWrap
             >
-              {typeof value === "string" && value ? value : buttonTitle}
+              {hasSelectedValue ? value : buttonTitle}
             </Typography>
           </Button>
         )}
       </CustomTooltip>
 
       {isModalContainer && (
-        <>
-          {openDropdown ? (
-            <IconButton
-              aria-label="Close model list"
-              sx={{
-                transition: "transform 0.2s ease",
-                transform: openDropdown ? "rotate(180deg)" : "rotate(0deg)",
-              }}
-            >
-              <SvgColor
-                src="/assets/icons/custom/lucide--chevron-down.svg"
-                sx={{ width: "16px", height: "16px" }}
-              />
-            </IconButton>
-          ) : (
-            <IconButton
-              aria-label="Choose a model"
-              onClick={() => {
-                if (!disabledClick) {
-                  setOpenDropdown(true);
-                  onClick?.();
-                }
-              }}
-            >
-              <SvgColor
-                src="/assets/icons/custom/lucide--chevron-down.svg"
-                sx={{ width: "16px", height: "16px" }}
-              />
-            </IconButton>
-          )}
-        </>
+        <IconButton
+          size="small"
+          disabled={disabledClick}
+          aria-label={openDropdown ? "Close model list" : "Choose a model"}
+          onClick={() => {
+            if (!disabledClick) {
+              setOpenDropdown(!openDropdown);
+              if (!openDropdown) onClick?.();
+            }
+          }}
+        >
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={14}
+            sx={{
+              color: "text.secondary",
+              transform: openDropdown ? "rotate(180deg)" : "none",
+              transition: "transform 0.15s ease",
+            }}
+          />
+        </IconButton>
       )}
     </Box>
   );
@@ -220,9 +185,7 @@ ModelButtonField.propTypes = {
   isModalContainer: PropTypes.bool,
   disabledHover: PropTypes.bool,
   openDropdown: PropTypes.bool,
-  // A model name, or the selected models when `multiple` is set.
   value: PropTypes.oneOfType([PropTypes.string, PropTypes.array]),
-  // Multi-select fields (TTS / STT / image models) pass one detail per model.
   modelDetail: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
   hoverPlacement: PropTypes.string,
   disabledClick: PropTypes.bool,

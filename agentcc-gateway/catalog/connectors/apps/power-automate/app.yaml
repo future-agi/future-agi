@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "power-automate"
-version: "1.0.0"
+version: "1.0.1"
 name: "Microsoft Power Automate"
 description: "Microsoft enterprise cloud flows, desktop RPA flows, and approval connectors."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/power-automate"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/power-automate"

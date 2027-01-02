@@ -7,12 +7,13 @@ import IconButton from "@mui/material/IconButton";
 import Typography from "@mui/material/Typography";
 
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { smallFieldSx, transparentBackdropModalProps } from "./fieldRow";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 
 // The detail panel a gateway table row opens: a right-hand drawer with a
 // title, optional subtitle and actions, and a scrolling body. Full width on
-// a phone, 560 px on a desktop.
+// a phone, 640 px on a desktop (DS drawer widths: 480, 640, 960).
 export default function GatewayDetailDrawer({
   open,
   onClose,
@@ -21,7 +22,7 @@ export default function GatewayDetailDrawer({
   title,
   subtitle,
   actions,
-  width = 560,
+  width = 640,
   children,
 }) {
   const titleId = useId();
@@ -34,7 +35,10 @@ export default function GatewayDetailDrawer({
       anchor="right"
       open={open}
       onClose={onClose}
-      ModalProps={returnLabel ? { disableRestoreFocus: true } : undefined}
+      ModalProps={{
+        ...transparentBackdropModalProps,
+        ...(returnLabel && { disableRestoreFocus: true }),
+      }}
       PaperProps={{
         ref: paperRef,
         role: "dialog",
@@ -45,6 +49,7 @@ export default function GatewayDetailDrawer({
           display: "flex",
           flexDirection: "column",
           backgroundColor: "background.paper",
+          ...smallFieldSx,
         },
       }}
     >
@@ -65,8 +70,8 @@ export default function GatewayDetailDrawer({
           <Typography
             id={titleId}
             component="h2"
-            typography="m3"
-            fontWeight="fontWeightMedium"
+            typography="m1"
+            fontWeight="fontWeightSemiBold"
             color="text.primary"
             sx={{ overflowWrap: "anywhere" }}
           >

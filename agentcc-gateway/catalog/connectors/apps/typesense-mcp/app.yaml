@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "typesense-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Typesense Search MCP"
 description: "Remote MCP server for inspecting Typesense Cloud collections, synonyms, and typo-tolerant queries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://typesense.org/docs/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://typesense.org/docs/api/"

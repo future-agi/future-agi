@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   TracerEvalTaskGetEvalDetailsQueryParams,
   TracerEvalTaskGetEvalDetailsResponse,
+  TracerEvalTaskGetEvalTaskLogsResponse,
+  TracerEvalTaskPartialUpdateBody,
+  TracerEvalTaskReadResponse,
 } from "src/generated/api-contracts/api.zod";
 import swagger from "../../../../../api_contracts/openapi/swagger.json";
 
@@ -44,6 +47,10 @@ const payload = (samplingPolicy) => ({
     last_run: null,
     run_type: "historical",
     row_type: "spans",
+    weekly_spend_limit_usd: null,
+    run_condition: null,
+    webhook_configured: false,
+    webhook_condition: null,
   },
 });
 
@@ -100,6 +107,64 @@ describe("generated task-details contract", () => {
       run_type: value,
       filters_applied: null,
     });
+  });
+
+  it.each([
+    ["failed", "Narrow the time range."],
+    ["pending", null],
+  ])("preserves the %s diagnosis in details and Logs", (status, reason) => {
+    expect(TracerEvalTaskPartialUpdateBody.shape).not.toHaveProperty(
+      "failure_reason",
+    );
+    expect(TracerEvalTaskReadResponse.shape.failure_reason.parse(reason)).toBe(
+      reason,
+    );
+    const details = payload(null);
+    Object.assign(details.result, { status, failure_reason: reason });
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.parse(details).result.failure_reason,
+    ).toBe(reason);
+    const logs = {
+      status: true,
+      result: {
+        status,
+        failure_reason: reason,
+        start_time: null,
+        end_time: null,
+        run_type: "historical",
+        row_type: "spans",
+        errors_count: 0,
+        success_count: 0,
+        skipped_count: 0,
+        warnings_count: 0,
+        total_count: 0,
+        target_count: 0,
+        error_groups: [],
+        warning_groups: [],
+        error_groups_truncated: false,
+        warning_groups_truncated: false,
+        counts_sampled: false,
+        counts_row_limit: 10000,
+      },
+    };
+    expect(TracerEvalTaskGetEvalTaskLogsResponse.parse(logs)).toEqual(logs);
+  });
+
+  it.each(["5.000000", null])("carries the weekly spend limit %j", (limit) => {
+    const response = payload(null);
+    response.result.weekly_spend_limit_usd = limit;
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.parse(response).result
+        .weekly_spend_limit_usd,
+    ).toBe(limit);
+  });
+
+  it("requires the weekly spend limit key", () => {
+    const response = payload(null);
+    delete response.result.weekly_spend_limit_usd;
+    expect(
+      TracerEvalTaskGetEvalDetailsResponse.safeParse(response).success,
+    ).toBe(false);
   });
 
   it("rejects paginated envelopes and malformed sampling policies", () => {

@@ -62,7 +62,7 @@ var canonical39Catalog = []canonical39Model{
 	// Google (5)
 	{"gemini-3-pro", "google", "gemini", 2.00, 12.00, true},
 	{"gemini-3-flash", "google", "gemini", 0.50, 3.00, true},
-	{"gemini-2.5-pro", "google", "gemini", 1.25, 10.00, true},
+	{"gemini-2.5-pro", "google", "gemini", 1.50, 7.50, true},
 	{"gemini-2.5-flash", "google", "gemini", 0.30, 2.50, true},
 	{"gemini-2.5-flash-lite", "google", "gemini", 0.10, 0.40, true},
 	// DeepSeek (4)
@@ -78,7 +78,7 @@ var canonical39Catalog = []canonical39Model{
 	{"llama-4-maverick", "groq", "groq", 0.20, 0.60, true},
 	{"llama-4-scout", "groq", "groq", 0.11, 0.34, true},
 	{"llama-3.3-70b", "groq", "groq", 0.59, 0.79, true},
-	{"mistral-large", "mistral", "mistral", 2.00, 6.00, true},
+	{"mistral-large", "mistral", "mistral", 0.70, 2.10, true},
 	{"codestral", "mistral", "mistral", 0.30, 0.90, true},
 	{"qwen3-235b", "together", "together", 0.20, 0.60, true},
 	{"qwen3-coder", "together", "together", 0.22, 0.95, true},
@@ -1393,7 +1393,7 @@ func TestDirectCloudExampleConfig_ValidatesZeroErrorsAndCoversAll39Models(t *tes
 		"api.x.ai":                                {"93.184.216.34"},
 		"api.groq.com":                            {"93.184.216.34"},
 		"api.mistral.ai":                          {"93.184.216.34"},
-		"api.together.xyz":                        {"93.184.216.34"},
+		"api.together.ai":                         {"93.184.216.34"},
 		"api.fireworks.ai":                        {"93.184.216.34"},
 		"api.cohere.com":                          {"93.184.216.34"},
 		"api.perplexity.ai":                       {"93.184.216.34"},

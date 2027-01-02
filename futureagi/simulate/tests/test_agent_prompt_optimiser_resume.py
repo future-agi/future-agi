@@ -150,10 +150,10 @@ class TestComputeTotalTrialsPromptwizard:
     def test_default_config(self):
         """Should calculate correct total with default config.
 
-        Default: refine_iterations=2, mutate_rounds=3, beam_size=1, thinking_styles=2
+        Default: refine_iterations=2, mutate_rounds=3, beam_size=1
 
         Per iteration:
-          - Mutation phase: 1 + (3*2) = 7 evaluations
+          - Mutation phase: 1 + (3 rounds * 2 styles) = 7 evaluations
           - Refinement phase: 1 + 1 = 2 evaluations
           Total per iteration: 9
 
@@ -163,35 +163,40 @@ class TestComputeTotalTrialsPromptwizard:
         assert result == 18
 
     def test_single_iteration(self):
-        """Should calculate correct total for single iteration."""
+        """Should calculate correct total for single iteration.
+
+        Mutation: 1 + (3 rounds * 1 style) = 4
+        Refinement: 1 + 1 = 2
+        Total = 6
+        """
         result = _compute_total_trials("promptwizard", {"refine_iterations": 1})
-        assert result == 9
+        assert result == 6
 
     def test_custom_mutate_rounds(self):
         """Should use custom mutate_rounds in calculations.
 
         refine_iterations=1, mutate_rounds=5, beam_size=1
-        Mutation: 1 + (5*2) = 11
+        Mutation: 1 + (5 rounds * 1 style) = 6
         Refinement: 1 + 1 = 2
-        Total = 13
+        Total = 8
         """
         result = _compute_total_trials(
             "promptwizard", {"refine_iterations": 1, "mutate_rounds": 5}
         )
-        assert result == 13
+        assert result == 8
 
     def test_custom_beam_size(self):
         """Should use custom beam_size in calculations.
 
         refine_iterations=1, mutate_rounds=3, beam_size=3
-        Mutation: 1 + (3*2) = 7
+        Mutation: 1 + (3 rounds * 1 style) = 4
         Refinement: 1 + 3 = 4
-        Total = 11
+        Total = 8
         """
         result = _compute_total_trials(
             "promptwizard", {"refine_iterations": 1, "beam_size": 3}
         )
-        assert result == 11
+        assert result == 8
 
 
 @pytest.mark.unit
@@ -456,6 +461,7 @@ class TestResumeFlowIntegration:
 
         test_execution = TestExecution.objects.create(
             run_test=run_test,
+            agent_optimiser=agent_optimiser,
             status=TestExecution.ExecutionStatus.COMPLETED,
             simulator_agent=simulator_agent,
             agent_definition=agent_definition,
@@ -541,6 +547,7 @@ class TestResumeFlowIntegration:
 
         test_execution = TestExecution.objects.create(
             run_test=run_test,
+            agent_optimiser=agent_optimiser,
             status=TestExecution.ExecutionStatus.COMPLETED,
             simulator_agent=simulator_agent,
             agent_definition=agent_definition,

@@ -295,17 +295,25 @@ export async function seedTwoDays(
     ...identity(names.yesterdaySession, oneUser ? names.todayUser : names.yesterdayUser),
     startTimeUnixNano: yesterdayNs, endTimeUnixNano: yesterdayNs + 50_000_000n,
   });
+  // The collector creates the project row while it handles the send, so the
+  // id is known before the spans land. project_id leads the spans sorting key:
+  // with it the FINAL probes below read this project only, not every project.
+  let projects: { id: string }[] = [];
+  await expect.poll(async () => (projects = await probe.pg<{ id: string }>(
+    'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
+    [projectName, actor.organizationId])), POLL.SPAN_VISIBLE).toHaveLength(1);
+  const projectId = projects[0].id;
   // The two traces are independent, so their ClickHouse waits run together.
   await Promise.all([today, yesterday].map((t) => expect.poll(async () => {
     const rows = await probe.ch<{ n: string }>(
-      'SELECT count() AS n FROM spans FINAL WHERE trace_id = {t:String}',
-      { t: t.traceId });
+      'SELECT count() AS n FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String}',
+      { p: projectId, t: t.traceId });
     return Number(rows[0].n);
   }, POLL.SPAN_VISIBLE).toBe(t.spanIds.length)));
   const sessionOf = async (t: SeededTrace) => {
     const rows = await probe.ch<{ s: string }>(
-      'SELECT DISTINCT toString(trace_session_id) AS s FROM spans FINAL WHERE trace_id = {t:String} AND trace_session_id IS NOT NULL',
-      { t: t.traceId });
+      'SELECT DISTINCT toString(trace_session_id) AS s FROM spans FINAL WHERE project_id = {p:UUID} AND trace_id = {t:String} AND trace_session_id IS NOT NULL',
+      { p: projectId, t: t.traceId });
     return rows.map((r) => r.s);
   };
   const [todaySession, yesterdaySession] = await Promise.all([today, yesterday].map(async (t) => {
@@ -314,11 +322,7 @@ export async function seedTwoDays(
     return found[0];
   }));
   const sessionIds = { today: todaySession, yesterday: yesterdaySession };
-  const projects = await probe.pg<{ id: string }>(
-    'SELECT id FROM tracer_project WHERE name = $1 AND organization_id = $2',
-    [projectName, actor.organizationId]);
-  expect(projects).toHaveLength(1);
-  return { projectId: projects[0].id, today, yesterday, names, sessionIds };
+  return { projectId, today, yesterday, names, sessionIds };
 }
 
 // A null project creates a workspace view: the /dashboard/users tabs

@@ -61,6 +61,8 @@ const tableSx = {
 const leadSx = { ...bodyCellSx, minWidth: 280, width: "40%" };
 // Figures read right-aligned, on one line, as the design has them.
 const FIGURE_SX = {
+  width: "auto",
+  maxWidth: "none",
   textAlign: "right",
   whiteSpace: "nowrap",
   "& .MuiStack-root": { justifyContent: "flex-end" },
@@ -323,7 +325,7 @@ function CompareGrid({
                   >
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={14}
+                      width={13}
                       sx={chevronSx(open)}
                     />
                   </ButtonBase>
@@ -555,7 +557,7 @@ function CompareGrid({
                     >
                       <Iconify
                         icon="solar:alt-arrow-right-linear"
-                        width={13}
+                        width={12}
                         sx={chevronSx(!collapsed.has(g.key))}
                       />
                       <Typography

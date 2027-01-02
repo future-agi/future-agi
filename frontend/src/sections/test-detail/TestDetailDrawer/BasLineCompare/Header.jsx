@@ -77,7 +77,7 @@ export default function Header({
         separator={
           <SvgColor
             src="/assets/icons/custom/lucide--chevron-right.svg"
-            sx={{ width: 20, height: 20, bgcolor: "text.primary" }}
+            sx={{ width: 18, height: 18, bgcolor: "text.primary" }}
           />
         }
         aria-label="breadcrumb"
@@ -93,8 +93,8 @@ export default function Header({
       >
         <SvgColor
           sx={{
-            height: "24px",
-            width: "24px",
+            height: "22px",
+            width: "22px",
           }}
           src="/assets/icons/ic_close.svg"
         />

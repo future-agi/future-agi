@@ -153,7 +153,7 @@ function expectCoreOffShell(clientOAuth = false, statusKnown = true) {
     : "MCP client status could not be checked.";
   const contents = [
     ...offContents,
-    ...(clientOAuth ? [["Manage MCP clients", clientContent]] : []),
+    ...(clientOAuth ? [["MCP clients", clientContent]] : []),
   ];
   expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
     contents.map(([label]) => label),

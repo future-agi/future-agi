@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pinterest"
-version: "1.0.0"
+version: "1.0.1"
 name: "Pinterest"
 description: "Pinterest organic API for creating Pins, organizing Boards, sections, and creator analytics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.pinterest.com/docs/api/v5/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.pinterest.com/docs/api/v5/"

@@ -7,6 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import EvalsStep from "../EvalsStep";
 import { EVALS_COPY } from "../evals.constants";
@@ -492,7 +493,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
 
     expect(await screen.findByText("no_misselling")).toBeInTheDocument();
     expect(screen.getByText("· Library")).toBeInTheDocument();
-    expect(screen.getByText("0.5 credits / call")).toBeInTheDocument();
+    expect(screen.getByText("0.001 credits / call")).toBeInTheDocument();
     expect(screen.getByText("conversation")).toBeInTheDocument();
     expect(screen.getByText("Call recording")).toBeInTheDocument();
     expect(screen.getByText("agent_prompt")).toBeInTheDocument();
@@ -710,6 +711,15 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
     });
   });
 
+  it("prefetches the run test so Add evaluations opens straight into the picker", async () => {
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: EVALS_COPY.add }));
+    expect(screen.getByTestId("eval-picker")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
   it("holds edits while the environment is still building", async () => {
     render(
       <Harness
@@ -866,6 +876,102 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
     await waitFor(() => expect(screen.queryByTestId("eval-picker")).toBeNull());
     expect(updateAppliedEvaluation).not.toHaveBeenCalled();
     expect(screen.getAllByRole("button", { name: ROW_EDIT })[0]).toBeEnabled();
+  });
+
+  it("seeds pass_threshold from top-level config into initialEval.run_config and strips required on save", async () => {
+    const rowWithRequirement = {
+      ...FULL_ROW,
+      config: {
+        required: true,
+        pass_threshold: 0.8,
+        run_config: { model: "turing_large" },
+      },
+    };
+    axios.get.mockResolvedValue({
+      data: { simulate_eval_configs_detail: [rowWithRequirement] },
+    });
+    updateAppliedEvaluation.mockResolvedValue(rowWithRequirement);
+
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await openEditor();
+
+    expect(picker.calls.at(-1).initialEval.run_config).toMatchObject({
+      model: "turing_large",
+      pass_threshold: 0.8,
+    });
+    expect(picker.calls.at(-1).initialEval.config).toMatchObject({
+      required: true,
+      pass_threshold: 0.8,
+    });
+
+    await picker.calls.at(-1).onEvalAdded({
+      templateId: "tpl-1",
+      name: "no_misselling",
+      mapping: { conversation: "call.transcript" },
+      pass_threshold: 0.8,
+      config: { required: false },
+    });
+
+    const sentBody = updateAppliedEvaluation.mock.calls[0][2];
+    expect(sentBody.config.run_config.pass_threshold).toBe(0.8);
+    expect(sentBody.config).not.toHaveProperty("required");
+  });
+
+  it("prefers run_config.pass_threshold over top-level config and preserves a 0 threshold", async () => {
+    const zeroThresholdRow = {
+      ...FULL_ROW,
+      config: {
+        required: true,
+        pass_threshold: 0.7,
+        run_config: { model: "turing_large", pass_threshold: 0 },
+      },
+    };
+    axios.get.mockResolvedValue({
+      data: { simulate_eval_configs_detail: [zeroThresholdRow] },
+    });
+
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await openEditor();
+
+    expect(picker.calls.at(-1).initialEval.run_config.pass_threshold).toBe(0);
+  });
+
+  it("neither opens on nor saves the computed threshold when none was saved", async () => {
+    getHarnessEnvironment.mockResolvedValue({
+      overview: { agent_type: "voice", run: { run_test_id: "rt-1" } },
+      evaluations: {
+        selected: [
+          {
+            ...selectedEntry(NO_MISSELLING, "cfg-1"),
+            editable: true,
+            required: true,
+            pass_threshold: 0.75,
+          },
+        ],
+      },
+    });
+    updateAppliedEvaluation.mockResolvedValue(FULL_ROW);
+
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await openEditor();
+
+    expect(picker.calls.at(-1).initialEval.run_config).toEqual({
+      model: "turing_large",
+    });
+
+    await picker.calls.at(-1).onEvalAdded({
+      templateId: "tpl-1",
+      name: "no_misselling",
+      mapping: { conversation: "call.transcript" },
+      versionId: null,
+      evalTemplate: { id: "tpl-1", pass_threshold: 0.75 },
+      pass_threshold: 0.75,
+      config: { pass_threshold: 0.75 },
+    });
+
+    const sentBody = updateAppliedEvaluation.mock.calls[0][2];
+    expect(sentBody.config).not.toHaveProperty("pass_threshold");
+    expect(sentBody.config.run_config).not.toHaveProperty("pass_threshold");
   });
 });
 
@@ -1081,6 +1187,53 @@ describe("EvalsStep - Required and threshold on an added eval", () => {
         passThreshold: 0.75,
       }),
     );
+  });
+
+  it("commits a typed percent and closes the editor on Enter", async () => {
+    const user = userEvent.setup();
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    const label = EVALS_COPY.thresholdLabel("no_misselling");
+
+    await user.click(await screen.findByRole("button", { name: label }));
+    const input = screen.getByRole("textbox", { name: label });
+    await user.clear(input);
+    await user.type(input, "85{Enter}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(setEvaluationRequirement).toHaveBeenCalledTimes(1),
+    );
+    expect(setEvaluationRequirement).toHaveBeenCalledWith("env-1", "cfg-1", {
+      passThreshold: 0.85,
+    });
+  });
+
+  it("cancels a typed percent on Escape and closes without saving on invalid Enter", async () => {
+    const user = userEvent.setup();
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    const label = EVALS_COPY.thresholdLabel("no_misselling");
+
+    await user.click(await screen.findByRole("button", { name: label }));
+    const escapeInput = screen.getByRole("textbox", { name: label });
+    await user.clear(escapeInput);
+    await user.type(escapeInput, "90{Escape}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toHaveTextContent(
+      "pass ≥ 60%",
+    );
+
+    await user.click(screen.getByRole("button", { name: label }));
+    const invalidInput = screen.getByRole("textbox", { name: label });
+    await user.clear(invalidInput);
+    await user.type(invalidInput, "abc{Enter}");
+
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    expect(screen.getByRole("button", { name: label })).toHaveTextContent(
+      "pass ≥ 60%",
+    );
+    expect(setEvaluationRequirement).not.toHaveBeenCalled();
   });
 
   it("sends nothing when the typed percent is unchanged or not a number", async () => {

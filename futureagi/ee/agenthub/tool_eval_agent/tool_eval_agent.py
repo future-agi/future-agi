@@ -28,11 +28,14 @@ try:
 except ImportError:
     TranscriptMessage = None
 from ee.agenthub.tool_eval_agent.adapters import (
+    extract_recorded_tool_call_entries,
     is_stored_tool_activity,
     is_stored_tool_result,
+    recorded_call_chat_turns,
     stored_tool_call_function,
     stored_tool_result_call_id,
 )
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 
@@ -63,16 +66,24 @@ class ToolEvalAgent:
             max_tokens: Maximum tokens for LLM response
             llm: Optional pre-configured LLM instance
         """
-        if llm:
-            self.llm = llm
-        else:
-            self.llm = LLM(
-                is_judge=True,
-                model_name=model_name,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                provider=provider,
-            )
+        self._llm: Any = llm
+        self._llm_config: dict[str, Any] = {
+            "is_judge": True,
+            "model_name": model_name,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "provider": provider,
+        }
+
+    @property
+    def llm(self) -> Any:
+        if self._llm is None:
+            self._llm = LLM(**self._llm_config)
+        return self._llm
+
+    @llm.setter
+    def llm(self, value: Any) -> None:
+        self._llm = value
 
     @property
     def vapi_service(self):
@@ -191,16 +202,20 @@ class ToolEvalAgent:
                     )
                     evaluations.append(evaluation)
                 except Exception as e:
+                    from model_hub.views.utils.evals import failed_evaluation_reason
+
                     logger.error(
-                        f"Error evaluating tool call {tool_call.get('tool_call_id')}: {str(e)}"
+                        "tool_eval_agent_single_call_failed",
+                        tool_call_id=tool_call.get("tool_call_id"),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
                     evaluations.append(
                         {
                             "tool_call_id": tool_call.get("tool_call_id"),
                             "tool_name": tool_call.get("tool_name"),
                             "result": False,
-                            "summary": f"Evaluation error: {str(e)}",
+                            "summary": failed_evaluation_reason(e),
                         }
                     )
 
@@ -498,7 +513,7 @@ class ToolEvalAgent:
                 call_execution=call_execution,
                 role=ChatMessageModel.RoleChoices.ASSISTANT,
                 deleted=False,
-            ).order_by("created_at")
+            ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
             if not user_chat_messages.exists():
                 logger.warning(
@@ -667,6 +682,81 @@ class ToolEvalAgent:
                         )
 
                     message_idx += 1
+
+            if not any(m.get("role") == "tool_calls" for m in messages_list):
+                recorded_entries = extract_recorded_tool_call_entries(
+                    call_execution, allow_null_arguments=True
+                )
+                if recorded_entries:
+                    conversation_context = [
+                        item
+                        for item in conversation_context
+                        if item["speaker_role"] not in ("user", "assistant")
+                    ]
+                    conversation_context.extend(
+                        {
+                            "timestamp_ms": int(round(time_sec * 1000)),
+                            "speaker_role": role,
+                            "content": content,
+                        }
+                        for time_sec, role, content in recorded_call_chat_turns(
+                            call_execution, recorded_entries
+                        )
+                    )
+
+                    for entry in recorded_entries:
+                        start_sec = entry["start_sec"]
+                        start_ms = int(round(start_sec * 1000))
+                        tool_calls_list = [
+                            {
+                                "id": entry["tool_call_id"],
+                                "function": {
+                                    "name": entry["name"],
+                                    "arguments": entry["arguments"],
+                                },
+                            }
+                        ]
+                        conversation_context.append(
+                            {
+                                "timestamp_ms": start_ms,
+                                "speaker_role": "tool_calls",
+                                "content": json.dumps(tool_calls_list),
+                            }
+                        )
+                        messages_list.append(
+                            {
+                                "role": "tool_calls",
+                                "toolCalls": tool_calls_list,
+                                "time": start_ms,
+                                "secondsFromStart": start_sec,
+                            }
+                        )
+                        if entry["has_result"]:
+                            end_sec = entry["end_sec"]
+                            end_ms = int(round(end_sec * 1000))
+                            result_val = entry["result"]
+                            result_text = (
+                                result_val
+                                if isinstance(result_val, str)
+                                else json.dumps(result_val)
+                            )
+                            conversation_context.append(
+                                {
+                                    "timestamp_ms": end_ms,
+                                    "speaker_role": "tool_call_result",
+                                    "content": result_text,
+                                }
+                            )
+                            messages_list.append(
+                                {
+                                    "role": "tool_call_result",
+                                    "toolCallId": entry["tool_call_id"],
+                                    "name": entry["name"],
+                                    "result": result_val,
+                                    "time": end_ms,
+                                    "secondsFromStart": end_sec,
+                                }
+                            )
 
             # IMPORTANT: Sort by timestamp to maintain correct chronological order
             conversation_context.sort(key=lambda x: x["timestamp_ms"])
@@ -840,13 +930,13 @@ class ToolEvalAgent:
                 "summary": summary,
             }
         except Exception as e:
-            logger.error(f"Error parsing evaluation response: {str(e)}")
-            return {
-                "tool_call_id": tool_call.get("tool_call_id"),
-                "tool_name": tool_call.get("tool_name"),
-                "result": False,
-                "summary": f"Failed to evaluate: {str(e)}",
-            }
+            logger.error(
+                "tool_eval_agent_response_parse_failed",
+                tool_call_id=tool_call.get("tool_call_id"),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            raise
 
     def _format_tool_call_for_eval(self, tool_call: dict[str, Any]) -> str:
         """Format tool call data for LLM evaluation."""

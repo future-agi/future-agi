@@ -235,9 +235,16 @@ const cardScore = (def, score) => {
   if (isTimeDef(def)) return [landingSeconds(value), null];
   let verdict = null;
   const threshold = def.output_type === "pass_fail" ? 0.5 : def.pass_threshold;
-  if (Number.isFinite(threshold)) {
+  // Without a declared direction a score neither passes nor fails.
+  if (
+    Number.isFinite(threshold) &&
+    (def.output_type === "pass_fail" || def.higher_is_better != null)
+  ) {
+    // The stored 1 of a pass/fail evaluator is the pass in either direction.
     verdict = (
-      def.higher_is_better === false ? value <= threshold : value >= threshold
+      def.output_type !== "pass_fail" && def.higher_is_better === false
+        ? value <= threshold
+        : value >= threshold
     )
       ? "Pass"
       : "Fail";
@@ -247,7 +254,8 @@ const cardScore = (def, score) => {
       ? verdict
       : score?.override
         ? formatValue(def, value, { agg: "value" })
-        : choiceRowText(def, score) ??
+        : score?.display ??
+          choiceRowText(def, score) ??
           formatValue(def, value, { agg: "value" });
   return [text, text === verdict ? null : verdict];
 };
@@ -434,21 +442,21 @@ const RowHoverActions = ({ data, context, text }) => (
     {context?.onSideBySide && (
       <CellAction
         title="Open side by side: every run's steps in lanes"
-        icon="mdi:compare-horizontal"
+        icon="solar:transfer-horizontal-linear"
         onClick={() => context.onSideBySide(data)}
       />
     )}
     {context?.onOpenRow && (
       <CellAction
         title="Open row (Enter)"
-        icon="mdi:arrow-expand"
+        icon="solar:maximize-square-linear"
         onClick={() => context.onOpenRow(data)}
       />
     )}
     {text ? (
       <CellAction
         title="Copy input"
-        icon="mdi:content-copy"
+        icon="solar:copy-linear"
         onClick={async () => {
           const ok = await copyText(text);
           notify(ok ? "Input copied" : "Couldn't copy the input", {
@@ -578,7 +586,7 @@ export const InputCell = ({ data, context }) => {
           flexShrink: 0,
           color: "text.secondary",
           whiteSpace: "normal",
-          lineHeight: "16px",
+          lineHeight: "14px",
           // At most the two lines the row keeps for it, cut at a whole line.
           display: "-webkit-box",
           WebkitLineClamp: 2,
@@ -838,7 +846,7 @@ export const ExpectedCell = ({ data, context }) => {
       size="small"
       placement="top"
       arrow
-      title="This experiment has no Expected answers column. Choose one in Edit › Data, under Expected answers column."
+      title="This experiment has no Expected answers column. Choose one in Edit › Data, under Baseline or expected answers column."
     >
       <Box sx={{ minWidth: 0 }} data-testid="expected-no-column">
         <MutedText>No expected column · choose one in Edit › Data</MutedText>

@@ -7,7 +7,9 @@ import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import IconButton from "@mui/material/IconButton";
+import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import TextField from "@mui/material/TextField";
@@ -20,19 +22,22 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
 import { useManagedModelsStatus } from "../models/hooks/useManagedModels";
 import { setupReadiness } from "../onboarding/setupReadiness";
 import {
   API_KEY_ENV,
   configuredRouteCandidates,
+  hasUnhealthyProvider,
   quickstartSnippets,
 } from "../overview/quickstart";
 import FaIcon from "../providers/ui/FaIcon";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { GATEWAY_MONO } from "../utils/fonts";
 
-import { permits } from "./keyRouteAccess";
+import { routesForKey } from "./keyRouteAccess";
 
 // Keep desktop button sizes and give rotation controls a larger hit area on phones.
 const ROTATION_TOUCH_TARGET_SX = {
@@ -128,6 +133,7 @@ export function Secret({
         <Typography
           component="code"
           typography="s2_1"
+          {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
           sx={{
             flex: 1,
             minWidth: 0,
@@ -235,13 +241,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const failed = query.isError || Boolean(query.error);
   const routes =
     failed || query.isLoading ? [] : configuredRouteCandidates(providers);
-  const candidates = routes.filter(
-    (route) =>
-      permits(reveal.allowedModels, route.id) &&
-      permits(reveal.allowedProviders, route.provider) &&
-      permits(reveal.requestedModels ?? [], route.id) &&
-      permits(reveal.requestedProviders ?? [], route.provider),
-  );
+  const candidates = routesForKey(routes, reveal);
   // With no own-provider route at all, the next step depends on whether
   // Future AGI credits are ready; read that only when it is shown.
   const noOwnRoutes = !failed && !query.isLoading && !routes.length;
@@ -280,7 +280,14 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const code = codeWith(exportCommand);
 
   if (query.isLoading) {
-    return <Typography typography="s2">Loading configured models…</Typography>;
+    return (
+      <Skeleton
+        variant="rounded"
+        height={120}
+        role="status"
+        aria-label="Loading configured models…"
+      />
+    );
   }
   if (failed) {
     return (
@@ -288,6 +295,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         severity="warning"
         action={
           <Button
+            variant="outlined"
             color="inherit"
             onClick={() => query.refetch()}
             disabled={query.isFetching}
@@ -307,18 +315,23 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         <Typography typography="s2" color="text.secondary">
           {routes.length
             ? "No configured route matches this key's access lists. Discover an allowed model before sending a request."
-            : creditsReady
-              ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
-              : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
+            : hasUnhealthyProvider(providers)
+              ? "Most recent requests to your own providers failed, so no model is suggested here. Check them on Providers."
+              : creditsReady
+                ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
+                : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
-        <Button
+        <Link
+          color="text.link"
           component={RouterLink}
           href={paths.dashboard.gateway.models}
           onClick={onNavigate}
+          underline="always"
+          typography="s1"
           sx={{ alignSelf: "flex-start" }}
         >
           Discover models
-        </Button>
+        </Link>
       </Stack>
     );
   }
@@ -565,29 +578,34 @@ export default function OneTimeKeyReveal({
             ) : (
               <Typography typography="s2" color="text.secondary">
                 A copy-ready request needs a confirmed gateway URL and an
-                allowed model. Open request setup for endpoint and SDK
-                instructions.
+                allowed model; see request setup.
               </Typography>
             )}
             <Typography typography="s2" color="text.secondary">
               Copy your key before leaving. Opening setup, models or logs
               forgets the secret here.
             </Typography>
-            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-              <Button
+            <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap">
+              <Link
+                color="text.link"
                 component={RouterLink}
                 href={paths.dashboard.gateway.overview}
                 onClick={onNavigate}
+                underline="always"
+                typography="s1"
               >
                 Open request setup
-              </Button>
-              <Button
+              </Link>
+              <Link
+                color="text.link"
                 component={RouterLink}
                 href={logsHref}
                 onClick={onNavigate}
+                underline="always"
+                typography="s1"
               >
                 {gatewayKeyId ? "View logs for this key" : "View logs"}
-              </Button>
+              </Link>
             </Stack>
           </Stack>
         </DialogContent>

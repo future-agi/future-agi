@@ -434,7 +434,7 @@ function MapRow({
 
         <Iconify
           icon="solar:arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: derived ? "text.disabled" : "text.subtitle",
             justifySelf: "center",

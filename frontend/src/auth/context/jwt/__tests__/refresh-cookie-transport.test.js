@@ -7,8 +7,10 @@ vi.mock("src/utils/recaptchaService", () => ({
 
 import axiosInstance, {
   endpoints,
+  startsProviderSignIn,
   usesCookieTokenTransport,
 } from "src/utils/axios";
+import { getRecaptchaToken } from "src/utils/recaptchaService";
 
 import {
   adoptRefreshCookie,
@@ -24,6 +26,7 @@ import { TOKEN_TRANSPORT_HEADER } from "../refresh-credential";
 describe("refresh token transport", () => {
   beforeEach(() => {
     localStorage.clear();
+    getRecaptchaToken.mockClear();
   });
 
   afterEach(() => {
@@ -41,7 +44,7 @@ describe("refresh token transport", () => {
 
     expect(post).toHaveBeenCalledWith(
       endpoints.auth.refreshToken,
-      { recaptcha_response: "synthetic-captcha" },
+      {},
       expect.objectContaining({
         withCredentials: true,
         headers: expect.objectContaining({
@@ -49,6 +52,7 @@ describe("refresh token transport", () => {
         }),
       }),
     );
+    expect(getRecaptchaToken).not.toHaveBeenCalled();
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(hasRefreshCredential()).toBe(true);
   });
@@ -63,8 +67,8 @@ describe("refresh token transport", () => {
 
     expect(post.mock.calls[0][1]).toEqual({
       refresh: "synthetic-legacy-refresh",
-      recaptcha_response: "synthetic-captcha",
     });
+    expect(getRecaptchaToken).not.toHaveBeenCalled();
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(hasRefreshCredential()).toBe(true);
   });
@@ -154,5 +158,43 @@ describe("refresh token transport", () => {
       false,
     );
     expect(other.withCredentials).toBeUndefined();
+  });
+
+  // Without this header the API answers as it did for a page from before
+  // one-time codes: with the session token in the address.
+  it.each([
+    ["Google", () => endpoints.auth.service("google")],
+    ["GitHub", () => endpoints.auth.service("github")],
+    ["Microsoft", () => endpoints.auth.service("microsoft")],
+    ["SAML", () => endpoints.auth.ssoLogin("user@example.com")],
+  ])("starts a %s sign-in as a page that redeems a code", async (_, url) => {
+    const fulfilled = axiosInstance.interceptors.request.handlers.find(
+      (handler) => handler.fulfilled,
+    )?.fulfilled;
+
+    const start = await fulfilled({
+      url: url(),
+      method: "get",
+      withCredentials: true,
+      headers: new AxiosHeaders(),
+    });
+
+    expect(AxiosHeaders.from(start.headers).get(TOKEN_TRANSPORT_HEADER)).toBe(
+      "code",
+    );
+    // A header only: the API refuses a query parameter it does not know.
+    expect(start.url).toBe(url());
+  });
+
+  it.each([
+    ["get", "/saml2_auth/login/?provider=google", true],
+    ["get", "/saml2_auth/idp-login/?email=user%40example.com", true],
+    ["get", "https://api.example.com/saml2_auth/login/", true],
+    [undefined, "/saml2_auth/login/?provider=google", true],
+    ["post", "/saml2_auth/login/", false],
+    ["get", "/saml2_auth/idp-uploads/", false],
+    ["get", "/accounts/user-info/", false],
+  ])("%s %s starts a provider sign-in: %s", (method, url, expected) => {
+    expect(startsProviderSignIn({ method, url })).toBe(expected);
   });
 });

@@ -87,9 +87,6 @@ vi.mock("@monaco-editor/react", () => ({
 vi.mock("src/hooks/useDashboards", () => ({
   useDashboardList: () => ({ data: [] }),
 }));
-vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ user: { id: "owner" } }),
-}));
 vi.mock("notistack", () => ({
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
@@ -199,6 +196,8 @@ const savedQuery = {
   chart: { type: "table" },
   visibility: "project",
   created_by_id: "owner",
+  is_owner: true,
+  can_manage: true,
 };
 const chooseWindow = (label) => {
   fireEvent.mouseDown(screen.getByRole("combobox", { name: /Time window/ }));
@@ -857,7 +856,7 @@ describe("SQL review regressions", () => {
     expect(editorState.actionDispose).not.toHaveBeenCalled();
     expect(editorState.options.automaticLayout).toBe(true);
     expect(editorState.options.scrollBeyondLastLine).toBe(false);
-    expect(editorState.options.fontSize).toBe(14);
+    expect(editorState.options.fontSize).toBe(13);
     expect(editorState.action.keybindings).toEqual([2051]);
     expect(screen.getByText("Ctrl+Space for suggestions")).toBeVisible();
   });
@@ -889,7 +888,10 @@ describe("SQL workbench page", () => {
           outlineOffset: style.outlineOffset,
         });
       };
-      await user.tab();
+      for (let i = 0; i < 5 && document.activeElement !== catalog; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await user.tab();
+      }
       observeFocus(catalog);
       await user.keyboard("{ArrowRight}");
       observeFocus(examples);
@@ -1153,6 +1155,8 @@ describe("SQL workbench page", () => {
       id: "saved",
       project_id: "project",
       created_by_id: "owner",
+      is_owner: true,
+      can_manage: true,
       name: "My query",
       visibility: "private",
       sql: "SELECT name FROM spans",
@@ -1185,6 +1189,71 @@ describe("SQL workbench page", () => {
     );
     expect(sqlApi.update).not.toHaveBeenCalled();
   });
+  it.each([
+    { is_owner: false, can_manage: true, created_by_id: "removed-member" },
+    { is_owner: true, can_manage: false, created_by_id: "owner" },
+  ])(
+    "shows Delete saved query only when the API says can_manage ($can_manage)",
+    async (access) => {
+      sqlApi.saved.mockResolvedValue({
+        items: [{ ...savedQuery, ...access }],
+        has_more: false,
+      });
+      renderPage();
+      await screen.findByText(schema.identity_semantics);
+      await openSaved();
+      await screen.findByRole("button", {
+        name: "Copy query link",
+        exact: true,
+      });
+      const remove = screen.queryByRole("button", {
+        name: "Delete saved query",
+        exact: true,
+      });
+      if (access.can_manage) {
+        expect(remove).toBeInTheDocument();
+      } else {
+        expect(remove).toBeNull();
+      }
+    },
+  );
+  it.each([
+    { is_owner: true, button: "Save changes" },
+    { is_owner: false, button: "Save" },
+  ])(
+    "saves an opened query in place only when is_owner ($is_owner)",
+    async ({ is_owner: isOwner, button }) => {
+      const row = { ...savedQuery, is_owner: isOwner, can_manage: true };
+      sqlApi.saved.mockResolvedValue({ items: [row], has_more: false });
+      sqlApi.update.mockResolvedValue(row);
+      sqlApi.save.mockResolvedValue({ ...row, id: "copy", is_owner: true });
+      renderPage();
+      await screen.findByText(schema.identity_semantics);
+      await openSaved();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Save query", exact: true }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: button, exact: true }),
+      );
+      if (isOwner) {
+        await waitFor(() =>
+          expect(sqlApi.update).toHaveBeenCalledWith(
+            savedQuery.id,
+            expect.objectContaining({ project_id: "project" }),
+          ),
+        );
+        expect(sqlApi.save).not.toHaveBeenCalled();
+      } else {
+        await waitFor(() =>
+          expect(sqlApi.save).toHaveBeenCalledWith(
+            expect.objectContaining({ project_id: "project" }),
+          ),
+        );
+        expect(sqlApi.update).not.toHaveBeenCalled();
+      }
+    },
+  );
   it("shows an over-limit estimate as a warning but never disables Run", async () => {
     sqlApi.estimate.mockResolvedValue({
       status: "ok",
@@ -1244,6 +1313,8 @@ describe("SQL workbench page", () => {
         chart: { type: "table" },
         visibility: "private",
         created_by_id: "owner",
+        is_owner: true,
+        can_manage: true,
       };
       sqlApi.saved.mockResolvedValue({ items: [saved], has_more: false });
       sqlApi.runSaved.mockResolvedValue({

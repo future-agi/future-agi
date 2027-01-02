@@ -1,4 +1,8 @@
-import { MAX_RUN_CREDITS } from "src/api/simulate-environments/runCost";
+import {
+  formatCreditLimit,
+  parseCreditLimitInput,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import type { HarnessRunCostEstimateApi } from "src/generated/api-contracts/api.schemas";
 
 export interface RunMaxCreditsValidation {
@@ -20,9 +24,10 @@ export function validateRunMaxCredits(
   if (!cost || cost.reason === "billing_off") {
     return { value: null, error: null };
   }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    if (cost.reason === "no_price" && cost.max_allowed != null) {
+  const maxAllowed = parseCredits(cost.max_allowed);
+  const typed = parseCreditLimitInput(raw);
+  if (!raw.trim()) {
+    if (cost.reason === "no_price" && maxAllowed != null) {
       return {
         value: null,
         error: `No price is set for ${noPriceLabel(voice)}. A workspace per-run limit cannot be enforced until an admin sets a rate.`,
@@ -30,23 +35,14 @@ export function validateRunMaxCredits(
     }
     return { value: null, error: null };
   }
-  if (!/^\d+$/.test(trimmed)) {
-    return {
-      value: null,
-      error: "Enter a whole number of credits (1 or more).",
-    };
+  if (typed.error || typed.value == null) {
+    return { value: null, error: typed.error };
   }
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_RUN_CREDITS) {
-    return {
-      value: null,
-      error: "Enter a whole number of credits (1 or more).",
-    };
-  }
-  if (cost.max_allowed != null && parsed > cost.max_allowed) {
+  const parsed = typed.value;
+  if (maxAllowed != null && parsed > maxAllowed) {
     return {
       value: parsed,
-      error: `Cannot exceed the workspace maximum of ${cost.max_allowed.toLocaleString("en-US")} credits per run.`,
+      error: `Cannot exceed the workspace maximum of ${formatCreditLimit(maxAllowed)} credits per run.`,
     };
   }
   if (cost.reason === "no_price") {

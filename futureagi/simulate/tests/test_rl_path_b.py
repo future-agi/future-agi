@@ -610,7 +610,7 @@ def test_each_grading_names_its_reward_definition_and_provenance(
         "grading"
     ]
 
-    assert grading["reward_definition"] == "futureagi.reward.v2"
+    assert grading["reward_definition"] == "futureagi.reward.v3"
     assert grading["status"] == "passed"
     assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
@@ -795,7 +795,7 @@ def test_a_receipt_scored_under_either_known_reward_definition_earns_its_reward(
     # so a receipt ALK stamped v1 before it rolled forward keeps its reward.
     assert rl_runs.reward("passed", 1, "futureagi.reward.v1") == (1.0, None)
     assert rl_runs.reward("failed", 1, "futureagi.reward.v2") == (0.0, None)
-    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v2"
+    assert rl_runs.REWARD_DEFINITION == "futureagi.reward.v3"
 
 
 def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
@@ -946,6 +946,40 @@ def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, star
         live.payload["metadata"]["policy_endpoint"]["secret"]
     ]
     assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY, "header")
+
+
+def test_sweep_queries_use_positive_active_state_filter_and_single_stop_runs_read(
+    trainer, chat_agent, started
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    live = HostedHarnessJob.no_workspace_objects.get(
+        id=_start(trainer, HTTP_IDEMPOTENCY_KEY="sweep-live").json()["run_id"]
+    )
+    assert live.state in rl_runs._ACTIVE_JOB_STATES
+
+    with CaptureQueriesContext(connection) as stop_queries:
+        stopped = rl_runs.stop_runs()
+    assert stopped == {"rl_unlocked": 0, "rl_key_revoked": 0}
+    job_queries = [
+        q["sql"]
+        for q in stop_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    assert len(job_queries) == 1
+    assert "NOT (" not in job_queries[0]
+
+    with CaptureQueriesContext(connection) as forget_queries:
+        assert rl_runs.forget_ended_policy_keys() == 0
+    forget_job_queries = [
+        q["sql"]
+        for q in forget_queries.captured_queries
+        if "simulate_hosted_harness_job" in q["sql"]
+    ]
+    # All stored keys are in use by the live job, so no terminal-job scan runs.
+    assert len(forget_job_queries) == 1
+    assert "NOT (" not in forget_job_queries[0]
 
 
 @pytest.mark.parametrize(
@@ -1689,7 +1723,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
 
     sim_secrets = json.loads(uploads["/run/futureagi/simulator-secrets.json"])
     assert sim_secrets["AGENTCC_BASE_URL"] == "https://gateway.example.test"
-    assert sim_secrets["AGENTCC_API_KEY"] == "sim-agentcc"
+    assert sim_secrets["AGENTCC_API_KEY"] != "sim-agentcc"
+    assert sim_secrets["AGENTCC_API_KEY"].startswith("sk-ephemeral-")
 
     # Sandbox firewall keeps simulator hosts; agent egress_allowed_hosts drops them
     # while keeping customer tool hosts.
@@ -3798,6 +3833,21 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
+        "agent": {
+            **(run.payload.get("agent") or {}),
+            "secret_refs": {
+                alias: {
+                    "manager": "platform-vault",
+                    "key": f"k-{alias.lower()}",
+                    "purpose": "target_provider",
+                }
+                for alias in (
+                    "GOOGLE_GENERATIVE_AI_API_KEY",
+                    "GOOGLE_GENERATIVE_AI_BASE_URL",
+                    "CRM_API_KEY",
+                )
+            },
+        },
     }
     run.save(update_fields=["payload", "updated_at"])
     monkeypatch.setattr(
@@ -3810,6 +3860,8 @@ def test_path_b_closes_model_base_url_egress_hosts(
             "DEEPSEEK_BASE_URL": "https://api.deepseek.com/v1",
             "TOGETHER_BASE_URL": "https://api.together.xyz/v1",
             "MODEL_BASE_URL": "https://custom-model.example.test/v1",
+            "GOOGLE_GENERATIVE_AI_API_KEY": "google-key",
+            "GOOGLE_GENERATIVE_AI_BASE_URL": "https://google-model.example.test/v1beta",
             "CRM_BASE_URL": "https://crm.example.test",
         },
     )
@@ -3839,10 +3891,21 @@ def test_path_b_closes_model_base_url_egress_hosts(
         "api.deepseek.com",
         "api.together.xyz",
         "custom-model.example.test",
+        "google-model.example.test",
+        "generativelanguage.googleapis.com",
     ):
         assert closed_host not in sandbox_allowed
         assert closed_host not in agent_allowed
     assert "crm.example.test" in agent_allowed
+    secrets = json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"])
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in secrets
+    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in secrets
+    # The refs were seeded, so this fails if the Google ones are not stripped; the
+    # ordinary ref staying shows the check is not just an empty dict.
+    dispatched_refs = job["agent"]["secret_refs"]
+    assert "GOOGLE_GENERATIVE_AI_API_KEY" not in dispatched_refs
+    assert "GOOGLE_GENERATIVE_AI_BASE_URL" not in dispatched_refs
+    assert "CRM_API_KEY" in dispatched_refs
 
 
 def test_path_b_simulator_only_hosts_keeps_agent_and_customer_egress(

@@ -12,13 +12,10 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  EMBED_STATUS,
-  HELLO_TIMEOUT_MS,
-  NO_KEY_GATE_TIMEOUT_MS,
-} from "src/sections/omega/embed";
+import { EMBED_STATUS, HELLO_TIMEOUT_MS } from "src/sections/omega/embed";
 
 import ConsoleFramePage from "../ConsoleFramePage";
+import { CONSOLE_KEY_CHECK_TIMEOUT_MS } from "../console-config";
 import { AssertionMintError, MINT_STATE } from "../session-assertion";
 
 const chrome = vi.hoisted(() => ({ setFrameShown: null }));
@@ -27,6 +24,9 @@ vi.mock("../console-chrome-link", () => ({
     frameShown: false,
     setFrameShown: chrome.setFrameShown,
   }),
+}));
+vi.mock("../useConsoleSignInExpired", () => ({
+  useConsoleSignInExpired: () => ({ expired: false }),
 }));
 // The viewer's levels and role names, as ConsoleFramePage.host.test.jsx sets
 // the levels. null (the contexts' own default: not loaded) unless a test says
@@ -146,9 +146,15 @@ const connect = async () => {
 beforeEach(() => {
   chrome.setFrameShown = vi.fn();
   Object.assign(levels, NOT_LOADED);
+  // No Console is served at the frame's address (console-answer.js asks it).
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("Not found", { status: 404 })),
+  );
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -245,8 +251,56 @@ describe("ConsoleFramePage", () => {
 
     await post({ type: "embed.host-page", version: 1, target: "skills" });
 
-    expect(currentLocation.pathname).toBe("/dashboard/falcon-ai");
+    expect(currentLocation.pathname).toBe("/dashboard/skills");
     expect(screen.getByTestId("future-agi-page")).toBeInTheDocument();
+  });
+
+  it.each([
+    "/dashboard/skills",
+    "/dashboard/skills/new",
+    "/dashboard/skills/5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11",
+    "/dashboard/skills/5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11/edit",
+  ])("opens %s when the Console links to it", async (path) => {
+    renderPage({ path: "/dashboard/console/chat" });
+    await connect();
+
+    await post({ type: "embed.navigate", path });
+
+    expect(currentLocation.pathname).toBe(path);
+    expect(screen.getByTestId("future-agi-page")).toBeInTheDocument();
+  });
+
+  it("opens the Console's chat with the skill a link names", () => {
+    const query =
+      "?platformSkill=5b0f3f0c-7a55-4b1e-9d0a-0c6a2f7f1b11&skillName=refund-policy&skill=refund-policy";
+    renderPage({ path: `/dashboard/console/chat${query}` });
+
+    expect(frame().getAttribute("src")).toBe(
+      `${ORIGIN}/omega/console/?embed=1#/chat${query}`,
+    );
+  });
+
+  it("answers the Console's ask for skills only once its key is confirmed", async () => {
+    renderPage({ path: "/dashboard/console/chat" });
+    const ask = { type: "embed.skills.list", requestId: "r-1" };
+    const answers = (posted) =>
+      posted
+        .map((entry) => entry.message)
+        .filter((message) => message.type === "embed.skills.list.result");
+    const early = spyOnFrame();
+    await post(ask);
+    expect(answers(early)).toEqual([]);
+
+    const posted = await connect();
+    // No workspace is known in this test, so the answer is a refusal.
+    expect(answers([...early, ...posted])).toEqual([
+      {
+        type: "embed.skills.list.result",
+        requestId: "r-1",
+        ok: false,
+        error: "unavailable",
+      },
+    ]);
   });
 
   it("ignores host-page requests that are not exactly one from the keyed frame", async () => {
@@ -418,7 +472,7 @@ describe("ConsoleFramePage handshake", () => {
     await post(HELLO);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(NO_KEY_GATE_TIMEOUT_MS - 1000);
+      await vi.advanceTimersByTimeAsync(CONSOLE_KEY_CHECK_TIMEOUT_MS - 1000);
     });
     expect(pageState()).toBe(EMBED_STATUS.checking);
     expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
@@ -500,13 +554,14 @@ describe("ConsoleFramePage handshake", () => {
       return states;
     };
 
-    // Hellos at 0 .. 7000 ms; the clock is at 7500 ms.
-    const before = await helloFor(NO_KEY_GATE_TIMEOUT_MS - HELLO_EVERY_MS);
+    // The last hello comes one HELLO_EVERY_MS before the bound.
+    const before = await helloFor(
+      CONSOLE_KEY_CHECK_TIMEOUT_MS - HELLO_EVERY_MS,
+    );
     expect(new Set(before)).toEqual(new Set([EMBED_STATUS.checking]));
     expect(screen.getByText("Opening Omega Console…")).toBeInTheDocument();
 
-    // The bound runs from the first key: it passes at 8000 ms, however many
-    // keys came after it.
+    // The bound runs from the first key, however many keys came after it.
     await helloFor(2 * HELLO_EVERY_MS);
     expect(pageState()).toBe(EMBED_STATUS.needsKey);
     expect(
@@ -514,7 +569,7 @@ describe("ConsoleFramePage handshake", () => {
     ).toBeInTheDocument();
 
     // More hellos, each handed another key, never bring "pending" back.
-    const after = await helloFor(NO_KEY_GATE_TIMEOUT_MS);
+    const after = await helloFor(CONSOLE_KEY_CHECK_TIMEOUT_MS);
     expect(new Set(after)).toEqual(new Set([EMBED_STATUS.needsKey]));
     expect(
       screen.getByRole("button", { name: "Reconnect" }),
@@ -561,6 +616,21 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
     });
     await waitFor(() => expect(pageState()).toBe(EMBED_STATUS.timeout));
   };
+
+  it("does not issue an unsolicited HEAD probe on mount; EmbeddedSurface handles 404s via its gate", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderPage();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(pageState()).toBe(EMBED_STATUS.connecting);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("shows the timeout panel, not the spinner, for a 404 that refuses to be framed: its load fires and no hello comes", async () => {
     Object.assign(levels, { org: 8, ws: null }); // an organization admin
@@ -697,7 +767,9 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
 
     expect(await screen.findByText("No workspace access")).toBeInTheDocument();
     expect(
-      screen.getByText(/Ask an organization owner or admin to add you to a workspace/i),
+      screen.getByText(
+        /Ask an organization owner or admin to add you to a workspace/i,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Future AGI is unavailable/i)).toBeNull();
     expect(screen.queryByTitle("Omega Console")).toBeNull();
@@ -705,6 +777,8 @@ describe("ConsoleFramePage when nothing at /omega/console/ is the Console", () =
 
     // Once granted a workspace seat, "Check again" restores the Console frame.
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(screen.getByTitle("Omega Console")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTitle("Omega Console")).toBeInTheDocument(),
+    );
   });
 });

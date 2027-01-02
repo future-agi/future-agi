@@ -14,6 +14,7 @@ const mockTemplateNodes = [
   {
     id: "llm_prompt",
     node_template_id: "tpl-1",
+    order: 10,
     title: "LLM Prompt",
     description: "Run a prompt against an LLM",
     iconSrc: "/assets/icons/ic_chat_single.svg",
@@ -22,6 +23,7 @@ const mockTemplateNodes = [
   {
     id: "eval",
     node_template_id: "tpl-2",
+    order: 30,
     title: "Eval Node",
     description: "Run an evaluation",
     iconSrc: "/assets/icons/ic_eval.svg",
@@ -69,7 +71,7 @@ vi.mock("../../utils/constants", async () => {
     ...actual,
     AGENT_NODE: {
       id: "agent",
-      title: "Agent Node",
+      title: "Agent node",
       description: "Run an agent through LLM",
       iconSrc: "/assets/icons/navbar/ic_agents.svg",
       color: "blue.600",
@@ -644,14 +646,14 @@ describe("NodeSelectionPopper — edge cases", () => {
     expect(screen.queryByTestId("prompt-node-popper")).not.toBeInTheDocument();
   });
 
-  it("renders all three nodes in order (templates + agent)", () => {
+  it("renders all three nodes in palette order (templates + agent)", () => {
     render(<NodeSelectionPopper {...defaultProps} />);
 
     const cards = screen.getAllByTestId(/^node-card-/);
     expect(cards).toHaveLength(3);
-    // Templates come first, AGENT_NODE is appended last
+    // The Agent entry slots in by its palette order, after llm_prompt.
     expect(cards[0]).toHaveAttribute("data-testid", "node-card-llm_prompt");
-    expect(cards[1]).toHaveAttribute("data-testid", "node-card-eval");
-    expect(cards[2]).toHaveAttribute("data-testid", "node-card-agent");
+    expect(cards[1]).toHaveAttribute("data-testid", "node-card-agent");
+    expect(cards[2]).toHaveAttribute("data-testid", "node-card-eval");
   });
 });

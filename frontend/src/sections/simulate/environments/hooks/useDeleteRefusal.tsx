@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   environmentVersionsKey,
   lockPreviewKey,
-  unlockVersion as unlockVersionJs,
+  unlockVersion,
 } from "src/api/simulate-environments/versions";
 import type { HarnessVersionsApi } from "src/generated/api-contracts/api.schemas";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
@@ -15,6 +15,8 @@ import UnlockConfirm, {
   type UnlockTarget,
 } from "../workspace/overview/UnlockConfirm";
 import useSimulationAccess from "./useSimulationAccess";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
+import { getApiErrorData } from "src/utils/apiError";
 
 // The lock a refused delete names, with the pair its confirmation names.
 interface LockedVersionRef extends UnlockTarget {
@@ -29,8 +31,8 @@ interface PendingUnlock {
 
 interface DeleteRefusal {
   showDeleteRefusal: (envId: string, error: unknown) => void;
-  // The unlock's confirmation, rendered by the caller while one is open.
-  unlockConfirm: ReactElement | null;
+  // The unlock's confirmation, always rendered by the caller so it animates.
+  unlockConfirm: ReactElement;
 }
 
 // The lock's label rides along, so the outcome can name it.
@@ -39,25 +41,17 @@ interface UnlockArgs {
   target: LockedVersionRef;
 }
 
-const unlockVersion = unlockVersionJs as unknown as (
-  envId: string,
-  lockedVersionId: string,
-) => Promise<HarnessVersionsApi | null>;
-
 // The locked version a refused delete names, when the refusal is one. Both its id
 // and its label are optional in the contract, so the action needs both.
 const lockedVersionOf = (error: unknown): LockedVersionRef | null => {
-  const failure = error as { response?: { data?: unknown } } | null;
-  const body = (failure?.response?.data ?? error) as {
+  const body = getApiErrorData(error) as {
     error?: string;
     locked_version_id?: string | null;
     label?: string | null;
     environment_label?: string | null;
     suite_label?: string | null;
-  } | null;
-  return body?.error === "version_locked" &&
-    body.locked_version_id &&
-    body.label
+  };
+  return body.error === "version_locked" && body.locked_version_id && body.label
     ? {
         id: body.locked_version_id,
         label: body.label,
@@ -83,6 +77,7 @@ export default function useDeleteRefusal(): DeleteRefusal {
     onSuccess: (data, { envId, target }) => {
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
       queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      invalidateRlTraining(queryClient, envId);
       // The answer's history names the pair the lock covered.
       const unlocked = data?.locked_versions.find(
         (one) => one.id === target.id,
@@ -99,11 +94,12 @@ export default function useDeleteRefusal(): DeleteRefusal {
   });
 
   const [pending, setPending] = useState<PendingUnlock | null>(null);
-  const unlockConfirm = pending && (
+  const unlockConfirm = (
     <UnlockConfirm
-      target={pending.target}
+      target={pending?.target ?? null}
       onClose={() => setPending(null)}
       onConfirm={() => {
+        if (!pending) return;
         setPending(null);
         unlock.mutate(pending);
       }}
@@ -121,6 +117,7 @@ export default function useDeleteRefusal(): DeleteRefusal {
       ...(lockedVersion && {
         action: (key: SnackbarKey) => (
           <Button
+            variant="outlined"
             size="small"
             color="inherit"
             onClick={() => onUnlock(key, lockedVersion)}

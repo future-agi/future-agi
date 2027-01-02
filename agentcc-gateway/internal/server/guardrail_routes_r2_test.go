@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,11 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.paths = append(u.paths, r.URL.Path)
 	u.bodies = append(u.bodies, append([]byte(nil), body...))
 	u.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, ":embedContent") {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/completions":
 		fmt.Fprint(w, `{"id":"r2","object":"text_completion","model":"gpt-5.5","choices":[{"index":0,"text":"safe reply","finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`)
@@ -59,9 +65,6 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/audio/speech":
 		w.Header().Set("Content-Type", "audio/mpeg")
 		fmt.Fprint(w, routeR2Audio)
-	case "/v1beta/models/gemini-3.8-flash:embedContent":
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
 	default:
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		(&dialectUpstream{reply: "safe reply"}).ServeHTTP(w, r)
@@ -99,7 +102,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5", "gpt-3.5-turbo-instruct", "text-embedding-3-small", "tts-1"}}
 	if opts.nativeGenAI {
-		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
+		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash", "team/gemini-3.8-flash:next"}}
 	}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 	static := map[string]guardrails.Guardrail{}
@@ -163,6 +166,23 @@ func routeR2Send(srv *Server, path, body, key string) *httptest.ResponseRecorder
 	return w
 }
 
+// routeR2Hook serves handler on a path that only this test knows and returns its
+// URL. The system can reuse a port, so a late call of another test may arrive
+// here; it gets a 404 and handler does not see it.
+func routeR2Hook(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	path := "/" + t.Name()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		handler(w, r)
+	}))
+	t.Cleanup(hook.Close)
+	return hook.URL + "/" + url.PathEscape(t.Name())
+}
+
 func routeR2JSON(t *testing.T, value interface{}) string {
 	t.Helper()
 	b, err := json.Marshal(value)
@@ -209,9 +229,10 @@ func routeR2AssertOutcome(t *testing.T, audit *runtimePolicyAudit, name, mode, o
 	return models.GuardrailResult{}
 }
 
-// Native projections are inspection-only; translated completion remediation is
-// wire-backed. In particular an earlier remediator must not conceal an email
-// from a later Block while forwarding the unchanged native CompletionRequest.
+// Both native pass-through and translated completions write Pre-stage
+// remediations (static, org, and key-policy) to the upstream wire body, while
+// native key-policy blocks still read the client projection so an earlier
+// remediator never conceals PII from a later Block.
 func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 	for _, source := range []string{"static", "org", "key"} {
 		for _, path := range []string{"native", "translated", "translated-stream"} {
@@ -445,7 +466,7 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 						t.Run(evaluator+"/"+route+"/user="+user+"/"+mode+"/key="+key, func(t *testing.T) {
 							var hookMu sync.Mutex
 							var hookBodies [][]byte
-							hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							hookURL := routeR2Hook(t, func(w http.ResponseWriter, r *http.Request) {
 								body, _ := io.ReadAll(r.Body)
 								hookMu.Lock()
 								hookBodies = append(hookBodies, body)
@@ -462,11 +483,10 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 								} else {
 									fmt.Fprint(w, `{"pass":true,"score":0}`)
 								}
-							}))
-							defer hook.Close()
+							})
 							checkCfg := map[string]interface{}{"expression": "request.user == 'restricted'"}
 							if evaluator == "webhook" {
-								checkCfg = map[string]interface{}{"url": hook.URL}
+								checkCfg = map[string]interface{}{"url": hookURL}
 							}
 							srv, wire, audit := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy(mode, "block", "r2-user", checkCfg))})
 							path, body := "/v1/responses", `{"model":"gpt-5.5","input":"hello"`
@@ -628,7 +648,7 @@ func TestGuardrailRoutesR2ResponsesWebhookSupportedContext(t *testing.T) {
 		t.Run(fmt.Sprintf("stream=%v", stream), func(t *testing.T) {
 			var mu sync.Mutex
 			var requests []models.ChatCompletionRequest
-			hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hookURL := routeR2Hook(t, func(w http.ResponseWriter, r *http.Request) {
 				var payload struct {
 					Request models.ChatCompletionRequest `json:"request"`
 				}
@@ -640,9 +660,8 @@ func TestGuardrailRoutesR2ResponsesWebhookSupportedContext(t *testing.T) {
 				requests = append(requests, payload.Request)
 				mu.Unlock()
 				fmt.Fprint(w, `{"pass":true,"score":0}`)
-			}))
-			defer hook.Close()
-			srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "r2-user", map[string]interface{}{"url": hook.URL}))})
+			})
+			srv, wire, _ := routeR2Server(t, routeR2Options{org: routeR2Org(routeR2Policy("enforce", "block", "r2-user", map[string]interface{}{"url": hookURL}))})
 			body := fmt.Sprintf(`{"model":"gpt-5.5","input":"hello","instructions":"synthetic instruction","user":"allowed","stream":%v,"temperature":0.25,"top_p":0.75,"max_output_tokens":17,"metadata":{"case":"r2"},"store":false}`, stream)
 			w := routeR2Send(srv, "/v1/responses", body, "a")
 			routeR2AssertWire(t, wire, 200, w, "/v1/responses", body)

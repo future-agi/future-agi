@@ -286,8 +286,14 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 	if err := c.Connect(ctx); err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+	// The first start is Connect's; each later one follows a delay the client
+	// chose. The delay is read from the client: the time between two starts
+	// also holds a child start, which a busy machine makes long and uneven.
 	var starts []int64
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(starts) < 4; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); len(starts) < 4; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d child starts in a minute; the crash loop was not reconnected", len(starts))
+		}
 		starts = starts[:0]
 		for _, l := range readMarker(marker) {
 			if f := strings.Split(l, "_"); f[0] == "start" && len(f) == 3 {
@@ -296,14 +302,17 @@ func TestStdioReconnectBackoffPersists(t *testing.T) {
 			}
 		}
 	}
-	if len(starts) < 4 {
-		t.Fatalf("%d child starts in 15 s; the crash loop was not reconnected", len(starts))
+	c.backoffMu.Lock()
+	next := c.backoff
+	c.backoffMu.Unlock()
+	// Three delays doubled the base three times. A backoff that restarts with
+	// each reconnect never gets past twice the base.
+	if want := 8 * c.reconnectBase; next < want {
+		t.Errorf("after three reconnects the next delay is %s, want at least %s: the backoff did not grow across reconnects", next, want)
 	}
-	// Delays 200, 400 and 800 ms: the third gap is about 600 ms longer than
-	// the first. A backoff that restarts at 200 ms keeps the gaps equal.
-	first, third := starts[1]-starts[0], starts[3]-starts[2]
-	if third-first < 400 {
-		t.Errorf("gaps between child starts %d ms then %d ms: the backoff did not grow across reconnects", first, third)
+	// The client also waited: a slow machine only makes this gap longer.
+	if gap, want := starts[3]-starts[2], (4 * c.reconnectBase).Milliseconds(); gap < want {
+		t.Errorf("%d ms between the last two child starts, want at least %d ms", gap, want)
 	}
 }
 
@@ -319,6 +328,7 @@ type fakeUpstream struct {
 	path string
 
 	mu         sync.Mutex
+	closed     bool   // stops accepting new notification streams during shutdown
 	era2026    bool   // stateless 2026-07-28; else legacy sessions
 	version    string // the revision a legacy initialize gets (default ProtocolVersion)
 	refuse2026 bool   // answer 2026 _meta requests 400 -32022 and discover as legacy
@@ -373,10 +383,7 @@ func newFakeUpstream(t *testing.T, path string, configure func(f *fakeUpstream))
 		h = f.wrap(h)
 	}
 	f.Server = httptest.NewServer(h)
-	t.Cleanup(func() {
-		f.closeStreams()
-		f.Server.Close()
-	})
+	t.Cleanup(f.shutdown)
 	return f
 }
 
@@ -417,6 +424,19 @@ func (f *fakeUpstream) closeStreams() {
 		close(ch)
 		delete(f.streams, ch)
 	}
+}
+
+// shutdown prevents new notification streams from staying open, closes all
+// existing streams, and closes the underlying test HTTP server.
+func (f *fakeUpstream) shutdown() {
+	f.mu.Lock()
+	f.closed = true
+	for ch := range f.streams {
+		close(ch)
+		delete(f.streams, ch)
+	}
+	f.mu.Unlock()
+	f.Server.Close()
 }
 
 // broadcast sends a notification on every open stream.
@@ -605,6 +625,11 @@ func (f *fakeUpstream) answer(w http.ResponseWriter, r *http.Request, req fakeRe
 func (f *fakeUpstream) stream(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan []byte, 16)
 	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	f.streams[ch] = true
 	f.mu.Unlock()
 	defer func() {
@@ -815,9 +840,19 @@ func TestUpstreamTimeoutFromServerConfig(t *testing.T) {
 	g, _ := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.1"}})
 	for name, d := range map[string]Dialer{"plain": nil, "egress": g} {
 		hc := upstreamHTTPClient(d, AuthConfig{})
-		tr, _ := hc.Transport.(*http.Transport)
+		near, ok := hc.Transport.(interface{ Unwrap() http.RoundTripper })
+		if !ok {
+			t.Fatalf("%s client: %T does not bound what a near connection holds", name, hc.Transport)
+		}
+		tr, _ := near.Unwrap().(*http.Transport)
 		if hc.Timeout != 0 || tr == nil || tr.ResponseHeaderTimeout != 0 {
 			t.Errorf("%s client: Timeout %s, ResponseHeaderTimeout set: a fixed bound would cut a long tool", name, hc.Timeout)
+		}
+		governed := upstreamHTTPClient(d, GuardClientAuth(AuthConfig{}, nil))
+		if near, ok := governed.Transport.(interface{ Unwrap() http.RoundTripper }); !ok {
+			t.Errorf("%s client with a governed credential: %T does not bound what a near connection holds", name, governed.Transport)
+		} else if _, ok := near.Unwrap().(credentialTransport); !ok {
+			t.Errorf("%s client: %T has no governed credential", name, near.Unwrap())
 		}
 	}
 }
@@ -1060,6 +1095,62 @@ func TestTTLRefresh(t *testing.T) {
 	}
 	f.set(func(f *fakeUpstream) { f.tools = fakeTools(2) })
 	waitTools(t, events, 2, 2*time.Second)
+}
+
+// A new interval counts from then on, on the connection that is there, and whoever keeps
+// a copy of the lists hears of each reading.
+func TestANewIntervalAndEachReadingAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	read := make(chan struct{}, 64)
+	c.SetOnListsRead(func() { read <- struct{}{} })
+	time.Sleep(200 * time.Millisecond)
+	if len(read) != 0 {
+		t.Fatalf("%d readings before the interval was over", len(read))
+	}
+	for _, d := range []time.Duration{time.Minute, 50 * time.Millisecond} {
+		c.SetToolsCacheTTL(d)
+	}
+	for range 3 {
+		select {
+		case <-read:
+		case <-time.After(2 * time.Second):
+			t.Fatal("no reading at the new interval")
+		}
+	}
+	c.SetToolsCacheTTL(0)
+	if got := time.Duration(c.toolsCacheTTL.Load()); got != defaultToolsCacheTTL {
+		t.Errorf("an empty interval is %v, want %v", got, defaultToolsCacheTTL)
+	}
+}
+
+// A connection can be renewed more often than the interval is long, and the lists that
+// come with a new one, or when a fault is over, are readings too.
+func TestTheListsOfANewConnectionAreTold(t *testing.T) {
+	f := newFakeUpstream(t, "/mcp", nil)
+	c := connectFake(t, f, ClientConfig{ToolsCacheTTL: time.Hour})
+	var read atomic.Int32
+	c.SetOnListsRead(func() {
+		if read.Add(1); !c.healthy.Load() { // the pool takes no lists of a client that is not healthy
+			t.Error("told before the new connection is in use")
+		}
+	})
+	for want := int32(1); want <= 3; want++ {
+		c.healthy.Store(false)
+		renewed, err := c.dial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mu.Lock()
+		c.install(renewed)
+		c.mu.Unlock()
+		if got := read.Load(); got != want {
+			t.Fatalf("told %d times after %d new connections", got, want)
+		}
+	}
+	if c.relistTools(t.Context(), c.currentTransport()); read.Load() != 4 {
+		t.Errorf("told %d times, want once more after a fault", read.Load())
+	}
 }
 
 // TestPerCallAuthOverride: CallOptions.Auth replaces the server's configured
@@ -1386,8 +1477,7 @@ func TestUpstreamErrorCodeKept(t *testing.T) {
 	d := &flipDialer{refused: refusedAddr(t), d: net.Dialer{Timeout: 30 * time.Second}}
 	s3, session3 := gatewayWith(t, "gone", gone, ClientConfig{Dialer: d}, 5*time.Second)
 	d.refuse() // drain normal-route dials while the original listener is held
-	gone.closeStreams()
-	gone.Server.Close()
+	gone.shutdown()
 	if _, obj := denialOf(t, callGateway(t, s3, session3, "gone_echo", "", nil)); obj.Metadata.(map[string]any)["attribution"] != "network" {
 		t.Errorf("a call to a closed upstream: %+v, want attribution network", obj)
 	}

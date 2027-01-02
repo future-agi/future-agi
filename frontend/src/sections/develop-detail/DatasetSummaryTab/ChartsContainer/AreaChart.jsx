@@ -1,5 +1,6 @@
 import { Box, Radio, Typography, useTheme } from "@mui/material";
 import { chartAxisColors } from "src/theme/data-colors";
+import { chartText, escapedTooltip } from "src/components/charts/chartTextOptions";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
 import SvgColor from "src/components/svg-color/svg-color";
@@ -9,7 +10,7 @@ import { palette } from "src/theme/palette";
 import CompareDatasetSummaryIcon from "../CompareDatasetSummaryIcon";
 import TotalRowCount from "./TotalRowCount";
 
-const getDefaultOptions = (isDark, axis) => ({
+const getDefaultOptions = (isDark, axis, graphLabels) => ({
   chart: {
     height: 350,
     type: "area",
@@ -25,7 +26,13 @@ const getDefaultOptions = (isDark, axis) => ({
     foreColor: axis.foreColor,
   },
   theme: { mode: isDark ? "dark" : "light" },
-  tooltip: { theme: isDark ? "dark" : "light" },
+  tooltip: {
+    theme: isDark ? "dark" : "light",
+    x: {
+      formatter: (v, o) => chartText(graphLabels?.[o?.dataPointIndex] ?? v),
+    },
+    y: { title: escapedTooltip.y.title },
+  },
   grid: {
     show: true,
     strokeDashArray: 10,
@@ -55,8 +62,8 @@ const AreaChart = ({ data, graphLabels, datasetIndex, height = 250 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const defaultOptions = useMemo(
-    () => getDefaultOptions(isDark, chartAxisColors(theme)),
-    [isDark, theme],
+    () => getDefaultOptions(isDark, chartAxisColors(theme), graphLabels),
+    [graphLabels, isDark, theme],
   );
   const chartRef = useRef(null);
   const containerRef = useRef(null);
@@ -156,7 +163,7 @@ const AreaChart = ({ data, graphLabels, datasetIndex, height = 250 }) => {
                 value={item.total_cells}
                 sx={{ marginTop: "4px" }}
               />
-              <SvgColor width={24}
+              <SvgColor width={22}
                 // @ts-ignore
                 src="/assets/icons/summary/bar-graph.svg"
                 color={generateAllColors(palette)[index]}

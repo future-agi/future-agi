@@ -24,13 +24,26 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, Count, DecimalField, F, Q, QuerySet, Sum, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from pydantic import ValidationError
 
 from integrations.services.github_app import installation_connected
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -71,6 +84,7 @@ from simulate.selectors.agent_fix import (
     ENGINE_SLOT_Q,
     FINISHED_RUN_STATES,
     PLATFORM_FAILURE_CODES,
+    TRANSCRIPT_CHARS,
     OrgEpochQuotaUsage,
     _source_run_result_blocker,
     agent_identity,
@@ -125,6 +139,7 @@ from simulate.services.harness_verify import (
     preview_required_held_back,
     read_held_back,
     require_held_back,
+    retry_on_deadlock,
 )
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
@@ -180,19 +195,42 @@ def counts_as_attempt(fix_run: AgentFixRun) -> bool:
     )
 
 
+def fix_runs_for_verdict(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Slim queryset for the verdict poll: only the attempt, its source run (and
+    environment for reader visibility), and its candidates."""
+    return runs.select_related("source_run__environment").prefetch_related("candidates")
+
+
+def used_attempts_queryset(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
+    """Outside attempts and sandbox-free verify runs on ``source_run`` that use one of
+    the baseline's attempts (``counts_as_attempt``), oldest first.
+
+    Filters in SQL with ``EXISTS`` so unchecked retries are never loaded and no
+    ``candidates`` prefetch runs.
+    """
+    has_verdict = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run_id=OuterRef("pk"),
+        verdict__isnull=False,
+    )
+    return AgentFixRun.no_workspace_objects.filter(
+        Q(request__outside_candidate__number__isnull=False)
+        | Q(request__verify_change__number__isnull=False),
+        ~Q(state__in=AgentFixRun.UNCHECKED_ENDINGS) | Exists(has_verdict),
+        source_run=source_run,
+    ).order_by("created_at", "id")
+
+
+def used_attempts_count(
+    source_run: HostedHarnessJob, *, limit: int = OUTSIDE_ATTEMPTS_MAX
+) -> int:
+    """Count used attempts up to ``limit`` with an ordered LIMIT/EXISTS query."""
+    return used_attempts_queryset(source_run)[:limit].count()
+
+
 def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
     """Every outside attempt and sandbox-free verify run on ``source_run`` that uses one
     of the baseline's attempts (counts_as_attempt), oldest first."""
-    all_verify = AgentFixRun.no_workspace_objects.filter(
-        Q(request__outside_candidate__number__isnull=False)
-        | Q(request__verify_change__number__isnull=False),
-        source_run=source_run,
-    ).order_by("created_at", "id")
-    return [
-        attempt
-        for attempt in all_verify.prefetch_related("candidates")
-        if counts_as_attempt(attempt)
-    ]
+    return list(used_attempts_queryset(source_run))
 
 
 def attempts_used(
@@ -273,11 +311,15 @@ def read_then_mark(
     served = read(readable)
     if readable is None:
         return served
-    with transaction.atomic():
-        marked = cases_readable(request, environment)
-        if marked != readable:
-            served = read(marked)
-    return served
+
+    def _mark() -> _Served:
+        with transaction.atomic():
+            marked = cases_readable(request, environment)
+            if marked != readable:
+                return read(marked)
+            return served
+
+    return retry_on_deadlock(_mark)
 
 
 def import_readable(
@@ -309,16 +351,20 @@ def import_readable(
         traces = SessionTraces(environment.id)
     seen = frozenset(preview_required_held_back(environment).seen_keys)
     keys = _shown_keys(environment, evidence_import, seen, traces)
+
     # Marked only now, as before: first every case it may read, then the cases the
     # read shows.
-    with transaction.atomic():
-        marked = frozenset(require_held_back(environment).seen_keys)
-        if marked != seen:
-            # Changed since the preview, by another call: followed again with the
-            # cases marked; a refusal now rolls the marking back.
-            keys = _shown_keys(environment, evidence_import, marked, traces)
-        readable = frozenset(require_held_back(environment, keys).seen_keys)
-    return readable
+    def _mark() -> Readable:
+        with transaction.atomic():
+            marked = frozenset(require_held_back(environment).seen_keys)
+            marked_keys = keys
+            if marked != seen:
+                # Changed since the preview, by another call: followed again with the
+                # cases marked; a refusal now rolls the marking back.
+                marked_keys = _shown_keys(environment, evidence_import, marked, traces)
+            return frozenset(require_held_back(environment, marked_keys).seen_keys)
+
+    return retry_on_deadlock(_mark)
 
 
 def resolve_import_readable(
@@ -490,7 +536,7 @@ def _attempt_scope(
             ),
             surfaces=allowed_surfaces,
             locked_paths=list(constraints.locked_paths),
-            budget_usd=BUDGET_CREDITS_MAX / 100,
+            budget_usd=float(BUDGET_CREDITS_MAX),
             max_minutes=default_max_minutes(len(ran)),
             evidence=evidence_origins(environment, targets),
             allowed_models=seen,
@@ -632,7 +678,7 @@ def outside_attempt_request(
     number: int,
     summary: str,
     locked_paths: list[str] | None,
-    budget_credits: int | None,
+    budget_credits: Decimal | int | None,
     reader: CodingAgentReader | None,
 ) -> FixRequest:
     """The request of the next outside attempt on a run, sent by ``reader`` (None for a
@@ -662,7 +708,7 @@ def outside_attempt_request(
                 "locked_paths": merge_locked_paths(
                     constraints.locked_paths, scope.locked_paths, locked_paths
                 ),
-                "budget_usd": budget_credits / 100,
+                "budget_usd": float(budget_credits),
                 "outside_candidate": OutsideCandidate(
                     summary=summary, number=number, reader=reader
                 ).model_dump(mode="json"),
@@ -676,22 +722,21 @@ def attempt_budget_credits(
     source_run: HostedHarnessJob,
     scope: FixRequest,
     previous: AgentFixRun | None,
-    given: int | None = None,
-) -> int:
+    given: Decimal | int | None = None,
+) -> Decimal | int:
     """An attempt's limit in credits. Left out, its worst-case hold with BUDGET_HEADROOM
     on top, since a check run holds its actual cost once that is more than the estimate,
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(
-        1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous) * 100)
-    )
+    hold_usd = outside_attempt_hold_usd(source_run, scope, previous)
+    hold = max(1, math.ceil(hold_usd))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",
             f"An attempt on this run could need {hold:,} credits, more than the"
-            f" {BUDGET_CREDITS_MAX:,} an Epoch may use. Run the environment on fewer"
-            " scenarios, then fix the new run.",
+            f" {BUDGET_CREDITS_MAX:,} credits an Epoch may use. Run the environment on"
+            " fewer scenarios, then fix the new run.",
             status_code=422,
         )
     credits = (
@@ -699,7 +744,7 @@ def attempt_budget_credits(
         if given is None
         else given
     )
-    if credits < hold:
+    if credits < hold_usd:
         raise HostedHarnessError(
             "fix_budget_below_hold",
             f"This attempt's check runs can hold up to {hold:,} credits. Give a budget"
@@ -1031,13 +1076,29 @@ def _source_archive_file_paths(
     return paths
 
 
+def both_ends(text: str, limit: int) -> str:
+    """``text`` cut in the middle to ``limit`` characters, most of them from its end:
+    that is where a conversation mostly goes wrong."""
+    if len(text) <= limit:
+        return text
+    mark = "\n[middle left out]\n"
+    kept = max(0, limit - len(mark))
+    head = kept // 4
+    return f"{text[:head]}{mark}{text[len(text) - (kept - head) :]}"
+
+
 def coding_agent_brief(
-    source_run: HostedHarnessJob, *, reader: CodingAgentReader | None
+    source_run: HostedHarnessJob,
+    *,
+    reader: CodingAgentReader | None,
+    mcp: bool = False,
 ) -> CodingAgentBrief:
     """What a person's own coding agent reads to fix a finished run, as ``reader`` (None
     for a caller that reads every case): its failing cases (never a held-back one), the
     agent's files, the rules, and how to submit. A run still going names no case: its
-    failing cases change as more fail, and launch refuses it."""
+    failing cases change as more fail, and launch refuses it. ``mcp``: read through an MCP
+    tool, so it says which tools to call, not commands, and keeps both ends of a long
+    conversation."""
     environment = source_run.environment
     if environment is None:
         raise HostedHarnessError(
@@ -1128,6 +1189,7 @@ def coding_agent_brief(
         raw_blocked = _source_run_result_blocker(ran, source_run=source_run)
 
     blocked = _launch_blocked(raw_blocked)
+    attempts_refused = attempts_used(used, reader=reader)
     request, files = None, []
     try:
         if permanent is None:
@@ -1144,15 +1206,21 @@ def coding_agent_brief(
                     version=version,
                 )
                 attempt_budget_credits(source_run, request, previous)
-            files = _source_archive_file_paths(source_run, kind=kind)
+            if attempts_refused is None:
+                files = _source_archive_file_paths(source_run, kind=kind)
     except HostedHarnessError as exc:
         if blocked is None or blocked.code in _ACTIVE_EPOCH_CODES:
             blocked = _launch_blocked(exc)
-    if (blocked is None or blocked.code in _ACTIVE_EPOCH_CODES) and (
-        refused := attempts_used(used, reader=reader)
-    ):
-        blocked = _launch_blocked(refused)
-    held_back = set(request.held_back_scenario_keys) if request else set()
+    if (
+        blocked is None or blocked.code in _ACTIVE_EPOCH_CODES
+    ) and attempts_refused is not None:
+        blocked = _launch_blocked(attempts_refused)
+    attempt_held_back = set(request.held_back_scenario_keys) if request else set()
+    held_back = (
+        attempt_held_back | run_held_back(source_run, ran)
+        if request and reader is not None
+        else attempt_held_back
+    )
     scenarios = {one.key: one for one in ran}
     targets = [
         CodingAgentTarget(
@@ -1165,7 +1233,20 @@ def coding_agent_brief(
         for key in (request.target_scenario_keys if request else [])
         if key not in held_back
     ]
-    failures = source_failures(source_run, request) if request else []
+    brief_request = (
+        request.model_copy(update={"held_back_scenario_keys": sorted(held_back)})
+        if request and held_back != attempt_held_back
+        else request
+    )
+    failures: list[CheckRecord] = []
+    if brief_request and mcp:
+        failures = source_failures(
+            source_run,
+            brief_request,
+            clip=lambda text: both_ends(text, TRANSCRIPT_CHARS),
+        )
+    elif brief_request:
+        failures = source_failures(source_run, brief_request)
     commit = base_commit(source_run)
     environment_version = (
         source_run.environment_version or environment.environment_version
@@ -1190,7 +1271,11 @@ def coding_agent_brief(
         base_commit=commit,
         files=files,
         targets=targets,
-        protected_scenario_keys=request.protected_scenario_keys if request else [],
+        protected_scenario_keys=(
+            [key for key in request.protected_scenario_keys if key not in held_back]
+            if request
+            else []
+        ),
         locked_paths=request.locked_paths if request else [],
         failures=failures,
         attempts=OutsideAttempts(used=used, max=OUTSIDE_ATTEMPTS_MAX),
@@ -1203,8 +1288,8 @@ def coding_agent_brief(
             commit=commit,
             used=used,
             locked=request.locked_paths if request else [],
-            held_back=bool(held_back) if request else None,
-            reader=reader,
+            held_back=bool(attempt_held_back) if request else None,
+            mcp=mcp,
         ),
     )
 
@@ -1219,13 +1304,21 @@ def _instructions(
     used: int,
     locked: list[str],
     held_back: bool | None,
-    reader: CodingAgentReader | None,
+    mcp: bool,
 ) -> str:
     """The brief as the prompt a coding agent follows, in markdown. It promises a check
     on cases the coding agent was not given only when the attempt holds some back, and
-    says nothing of them when the brief has no attempt scope (``held_back`` is None). A
-    coding agent signed in through MCP submits with MCP tools, never the CLI."""
-    mcp = reader == "coding_agent_mcp"
+    says nothing of them when the brief has no attempt scope (``held_back`` is None). One
+    read through ``mcp`` submits with MCP tools, never the CLI; it leaves each failure to
+    the brief's ``failures``, so MCP never has to cut the rules out of a long prompt."""
+    if mcp:
+        return _mcp_instructions(
+            source_run_id=source_run_id,
+            environment=environment,
+            commit=commit,
+            used=used,
+            held_back=held_back,
+        )
     reasons = {
         record.scenario_key: {
             name: record.reasons.get(name, "")[:REASON_CHARS]
@@ -1256,22 +1349,13 @@ def _instructions(
         )
     lines += [
         "",
-        "Each failed conversation is in the brief's `failures`."
-        + (
-            ""
-            if mcp
-            else f" To read them, run `fagi epoch brief --run {source_run_id} --json`."
-        ),
+        "Each failed conversation is in the brief's `failures`. To read them, run"
+        f" `fagi epoch brief --run {source_run_id} --json`.",
         "",
         "## Rules for your change",
         "",
         "- Change the agent's files that the brief lists in `files`. You can add new"
-        + (
-            " files. Send each file you change or add in full, and name each file you"
-            " delete. Send the exact files you tested."
-            if mcp
-            else " files. A file you leave out of the tree is deleted."
-        ),
+        " files. A file you leave out of the tree is deleted.",
         "- Do not change or delete a locked file. Future AGI refuses an attempt that does."
         + (
             f" Earlier attempts on this run locked: {', '.join(f'`{one}`' for one in locked)}."
@@ -1282,52 +1366,26 @@ def _instructions(
     ]
     if commit:
         lines.append(f"- Start from commit `{commit}`. This is the commit the run ran.")
-    elif mcp:
-        lines.append(
-            "- Change text files only. A binary file needs `fagi epoch submit` instead."
-        )
     else:
         lines.append(
             "- Work in a git working tree of the agent's files, and submit from it."
             " `fagi epoch submit` sends the files git tracks, and new files git would"
             " track."
         )
-    left = max(0, OUTSIDE_ATTEMPTS_MAX - used)
-    attempts = (
-        f"A run takes at most {OUTSIDE_ATTEMPTS_MAX} attempts. This run has {left} left."
-        " Each attempt runs the agent on the run's cases and uses credits. A verdict can"
-        " take tens of minutes."
-    )
-    if mcp:
-        lines += [
-            "",
-            "## Submit your fix",
-            "",
-            f"Call `submit_epoch_attempt` with `source_run_id` `{source_run_id}`, a"
-            " `summary` of what you changed and why, each changed or new file in `files`"
-            " (its path and full content) and each deleted path in `deleted_paths`. Then"
-            " call `get_epoch_attempt_verdict` with the attempt's ID until it ends. Its"
-            " `changed_files` counts each file's lines: compare them with"
-            " `git diff --numstat` on what you tested.",
-            "",
-            attempts,
-            "",
-        ]
-    else:
-        lines += [
-            "",
-            "## Submit your fix",
-            "",
-            "```sh",
-            f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
-            "fagi epoch verdict <attempt-id> --wait",
-            "```",
-            "",
-            attempts,
-            "",
-            "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
-            "",
-        ]
+    lines += [
+        "",
+        "## Submit your fix",
+        "",
+        "```sh",
+        f'fagi epoch submit --run {source_run_id} --summary "<what you changed and why>"',
+        "fagi epoch verdict <attempt-id> --wait",
+        "```",
+        "",
+        _attempts_left(used),
+        "",
+        "The command is `fagi`. To install it, run `npm install -g @future-agi/cli`.",
+        "",
+    ]
     if held_back is not None:
         lines += [
             "## Held-back cases",
@@ -1335,6 +1393,61 @@ def _instructions(
             HELD_BACK_RULE if held_back else NONE_HELD_BACK,
             "",
         ]
+    return "\n".join(lines)
+
+
+def _attempts_left(used: int) -> str:
+    left = max(0, OUTSIDE_ATTEMPTS_MAX - used)
+    return (
+        f"A run takes at most {OUTSIDE_ATTEMPTS_MAX} attempts. This run has {left} left."
+        " Each attempt runs the agent on the run's cases and uses credits. A verdict can"
+        " take tens of minutes."
+    )
+
+
+def _mcp_instructions(
+    *,
+    source_run_id: str,
+    environment: str,
+    commit: str,
+    used: int,
+    held_back: bool | None,
+) -> str:
+    base = (
+        f" Start from commit `{commit}`, which the run ran, and send it as `base_commit`."
+        if commit
+        else ""
+    )
+    lines = [
+        f"# Fix the failed run on {environment}",
+        "",
+        "The cases in `targets` failed. `failures` has why, and each conversation with its"
+        " middle left out when it is long. Change the agent so that they pass, and keep"
+        " the cases that pass today passing. Future AGI checks your change as an Epoch and"
+        " gives a verdict. `failures_left_out` and `files_left_out` count what a long brief"
+        " does not list.",
+        "",
+        "## Rules for your change",
+        "",
+        "- Change the agent's files that the brief lists in `files`, or add new ones."
+        f"{base}",
+        "- Send each file you change or add in full, and name each file you delete. A file"
+        " you don't send stays as it is. Send the exact files you tested.",
+        "- Do not change or delete a file in `locked_paths`: the attempt is refused.",
+        "- Text files only. Keep the change under"
+        f" {MAX_PATCH_BYTES // (1024 * 1024)} MB as a patch.",
+        "",
+        "## Submit your fix",
+        "",
+        f"Call `submit_epoch_attempt` with `source_run_id` `{source_run_id}`, a `summary`"
+        " of what you changed and why, `files` (each path and full content) and"
+        " `deleted_paths`. Then call `get_epoch_attempt_verdict` with the attempt's ID"
+        " until it ends, and compare its `changed_files` with `git diff --numstat`.",
+        "",
+        _attempts_left(used),
+    ]
+    if held_back is not None:
+        lines += ["", HELD_BACK_RULE if held_back else NONE_HELD_BACK]
     return "\n".join(lines)
 
 

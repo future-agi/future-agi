@@ -3,7 +3,8 @@
 // version), so the experiment draft and the session stay where they are.
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 import TypedEvalDetail from "./TypedEvalDetail";
@@ -16,15 +17,15 @@ export default function TypedEvalPanel({
   evalData,
 }) {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: "min(880px, 92vw)", p: 2 } }}
+      PaperProps={{ sx: { p: 2 } }}
     >
       <Stack data-testid="typed-eval-panel" gap={1.5}>
         <Stack direction="row" alignItems="center" gap={1}>
-          <Typography typography="s1" fontWeight={700} noWrap>
+          <Typography typography="s1" fontWeight={600} noWrap>
             {evalData?.name ?? "Evaluation"}
           </Typography>
           <Typography typography="s3" color="text.secondary">
@@ -32,7 +33,7 @@ export default function TypedEvalPanel({
           </Typography>
           <Box sx={{ flex: 1 }} />
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="mingcute:close-line" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         {open ? (
@@ -44,7 +45,7 @@ export default function TypedEvalPanel({
           />
         ) : null}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

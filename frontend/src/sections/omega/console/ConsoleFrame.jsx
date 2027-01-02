@@ -6,38 +6,55 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
 import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
 import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
+import { useSignInAgain } from "src/sections/omega/shared/useSignInAgain";
+import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
+import {
   badgeText,
+  keepConsoleInbox,
   readConsoleInbox,
   reportConsoleInbox,
   useConsoleInbox,
 } from "src/sections/omega/shell/console-inbox";
 import { maybeNotifyInbox } from "src/sections/omega/shell/console-notify";
 
+import { explainConsoleNoHello } from "./console-answer";
 import { useConsoleChrome } from "./console-chrome-link";
 import {
   CONSOLE_BASE_PATH,
+  CONSOLE_KEY_CHECK_TIMEOUT_MS,
   CONSOLE_NO_KEY_TIMEOUT_MS,
   CONSOLE_ROUTE_MODE,
-  consoleAddress,
+  CONSOLE_SLOW_AFTER_MS,
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import {
+  CONSOLE_LABEL,
+  CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  SIGN_IN_LABELS,
+  consoleExpiredSignInCopy,
+  consoleGateCopy,
+} from "./console-copy";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
+import { useConsoleSignInExpired } from "./useConsoleSignInExpired";
 import { useHostNavigateMessages } from "./use-host-navigate";
+import { useHostSkillsMessages } from "./use-host-skills";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
 // The Omega Console in a full-width frame. The frame gets fresh Omega session
@@ -81,8 +98,7 @@ export default function ConsoleFrame({
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
-  const [notConfigured, setNotConfigured] = useState(false);
-  const [probeAttempt, setProbeAttempt] = useState(0);
+  const { expired: signInExpired } = useConsoleSignInExpired({ status });
   const key = useConsoleKey(mintAssertion ? { mintAssertion } : undefined);
   const { setFrameShown } = useConsoleChrome();
   const telemetry = useMemo(() => createConsoleTelemetry(), []);
@@ -96,16 +112,36 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
-  const copy = useMemo(() => {
+  const reloadPage = useCallback(() => {
+    window.location.reload();
+  }, []);
+  const { onStatusChange: keyStatusChange } = key;
+  const signIn = useSignInAgain();
+  const words = useMemo(() => {
     // The no-answer panel names, for an admin, where this frame looked for
     // the Console.
-    const words = consoleGateCopy(key.mintFailure, { src, admin });
+    const gate = consoleGateCopy(key.mintFailure, { src, admin });
     // Waiting for the Console to confirm its key is still part of opening it,
     // so the pending panel keeps the same words.
-    return { ...words, checking: words.connecting };
+    return { ...gate, checking: gate.connecting };
   }, [key.mintFailure, src, admin]);
+  // Reconnect brings no key back while the person has to sign in first.
+  const signInLabel = SIGN_IN_LABELS[key.mintFailure];
+  // An expired sign-in to this site goes first, since only a reload gets past
+  // it.
+  let copy = words;
+  if (signInExpired) {
+    copy = consoleExpiredSignInCopy({ onReload: reloadPage });
+  } else if (signInLabel) {
+    copy = {
+      ...words,
+      action: (shown) =>
+        shown === EMBED_STATUS.needsKey
+          ? { label: signInLabel, onClick: signIn }
+          : undefined,
+    };
+  }
 
-  const { onStatusChange: keyStatusChange } = key;
   const onStatusChange = useCallback(
     (next) => {
       setStatus(next);
@@ -128,19 +164,30 @@ export default function ConsoleFrame({
     expectedOrigin,
     enabled: connected,
   });
+  // The workspace's skills from /dashboard/skills (use-host-skills.js).
+  useHostSkillsMessages({ containerRef, expectedOrigin, enabled: connected });
+  // The bridge the Console uses to open the app palette (mounted once for the
+  // whole route by its layout) and to hand it its commands.
+  useConsolePaletteBridge({ containerRef, expectedOrigin, enabled: connected });
 
   useEffect(() => {
     setFrameShown(connected);
   }, [connected, setFrameShown]);
   useEffect(() => () => setFrameShown(false), [setFrameShown]);
+  // The count in the tab's title holds for as long as the Console is open.
+  useEffect(() => (connected ? keepConsoleInbox() : undefined), [connected]);
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
-  const viewerRefused = key.mintFailure === MINT_STATE.VIEWER;
+  const viewerRefused =
+    key.mintFailure === MINT_STATE.VIEWER ||
+    key.mintFailure === MINT_STATE.OPERATOR
+      ? key.mintFailure
+      : null;
   const noWorkspaceRefused = key.mintFailure === MINT_STATE.NO_WORKSPACE;
   const [workspaceRetried, setWorkspaceRetried] = useState(false);
   useEffect(() => {
-    if (viewerRefused) onViewerRefused?.();
+    if (viewerRefused) onViewerRefused?.(viewerRefused);
   }, [viewerRefused, onViewerRefused]);
   useEffect(() => {
     if (noWorkspaceRefused) {
@@ -153,41 +200,9 @@ export default function ConsoleFrame({
     [mintAssertion],
   );
 
-  // When the Console points at a same-origin path (default /omega/console/),
-  // probe it so an unconfigured deployment that returns 404 degrades
-  // immediately to an honest configuration panel instead of hanging on a 404 iframe.
-  useEffect(() => {
-    if (frame.crossOrigin || typeof fetch !== "function") {
-      setNotConfigured(false);
-      return undefined;
-    }
-    const controller =
-      typeof AbortController !== "undefined" ? new AbortController() : null;
-    let cancelled = false;
-    const { address } = consoleAddress(src);
-    fetch(address, {
-      method: "HEAD",
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: controller?.signal,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        if (res && (res.status === 404 || res.status === 410)) {
-          setNotConfigured(true);
-        } else {
-          setNotConfigured(false);
-        }
-      })
-      .catch(() => {
-        // Network or aborted probe: let EmbeddedSurface's own handshake/diagnosis handle it.
-      });
-    return () => {
-      cancelled = true;
-      controller?.abort();
-    };
-  }, [src, frame.crossOrigin, probeAttempt]);
-
+  // Written at once (defer={false} below): Helmet's default waits for the next
+  // animation frame, and a browser draws none in a tab that is behind another
+  // one, which is where this count is read.
   const title =
     inbox > 0 ? `(${badgeText(inbox)}) ${CONSOLE_LABEL}` : CONSOLE_LABEL;
 
@@ -198,7 +213,7 @@ export default function ConsoleFrame({
         data-state="no-workspace"
         sx={{ flex: "1 1 auto", display: "flex", minHeight: 0 }}
       >
-        <Helmet>
+        <Helmet defer={false}>
           <title>{title}</title>
         </Helmet>
         <ConsoleViewerPanel
@@ -206,67 +221,6 @@ export default function ConsoleFrame({
           checkAccess={checkWorkspaceAccess}
           onAllowed={() => setWorkspaceRetried(true)}
         />
-      </Box>
-    );
-  }
-
-  if (notConfigured) {
-    const { address } = consoleAddress(src);
-    return (
-      <Box
-        data-testid="omega-tab-console"
-        data-state="not-configured"
-        sx={{
-          flex: "1 1 auto",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          px: 2,
-          bgcolor: "background.default",
-        }}
-      >
-        <Helmet>
-          <title>{title}</title>
-        </Helmet>
-        <Stack
-          spacing={2}
-          alignItems="center"
-          sx={{ maxWidth: 460, textAlign: "center" }}
-        >
-          <Typography
-            variant="m3"
-            fontWeight="fontWeightSemiBold"
-            color="text.primary"
-          >
-            Omega Console is not configured on this deployment
-          </Typography>
-          <Typography variant="s1" color="text.secondary">
-            {admin
-              ? `No Omega Console service answered at ${address}. Set VITE_OMEGA_CONSOLE_URL (or route ${address} to your Omega Enterprise Console service) and try again.`
-              : "Ask your workspace admin to configure Omega Console for this deployment."}
-          </Typography>
-          <Button
-            variant="contained"
-            color="inherit"
-            size="small"
-            sx={(theme) => ({
-              bgcolor: "background.inverse",
-              color: "background.paper",
-              "&:hover": {
-                bgcolor:
-                  theme.palette.mode === "light"
-                    ? theme.palette.grey[800]
-                    : theme.palette.grey[200],
-              },
-            })}
-            onClick={() => {
-              setNotConfigured(false);
-              setProbeAttempt((n) => n + 1);
-            }}
-          >
-            Try again
-          </Button>
-        </Stack>
       </Box>
     );
   }
@@ -289,9 +243,29 @@ export default function ConsoleFrame({
         minHeight: 0,
       }}
     >
-      <Helmet>
+      <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
+      {connected && signInExpired ? (
+        <Alert
+          severity="warning"
+          data-testid="omega-console-sign-in-expired"
+          sx={{ flexShrink: 0, minWidth: 0 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={reloadPage}
+              data-testid={CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      ) : null}
       <EmbeddedSurface
         src={src}
         expectedOrigin={expectedOrigin || undefined}
@@ -306,6 +280,13 @@ export default function ConsoleFrame({
         // "open it directly" link (an empty string turns it off).
         openHref=""
         noKeyTimeoutMs={CONSOLE_NO_KEY_TIMEOUT_MS}
+        // A slow line or a busy server is a wait, not a broken installation:
+        // the panel says so and keeps going. A frame left with an error page
+        // is loaded once more, and so is one that found no Console, when the
+        // Console is back.
+        keyCheckTimeoutMs={CONSOLE_KEY_CHECK_TIMEOUT_MS}
+        explainNoHello={explainConsoleNoHello}
+        slowAfterMs={CONSOLE_SLOW_AFTER_MS}
         // Handing the key over proves nothing: the Console may turn it down
         // or never answer. It is connected only once its gate says "ready";
         // until then the panel stays pending, then shows why it is not.

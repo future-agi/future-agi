@@ -9,6 +9,7 @@ from rest_framework import status as http_status
 from accounts.models.workspace import Workspace
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tfc.utils.api_errors import ApiErrorCode
 
 
 def _repo_root():
@@ -69,6 +70,35 @@ def test_prompt_label_validation_errors_use_general_envelope(auth_client):
     data = response.json()
     assert data["status"] is False
     assert data["result"] == "'name' is required"
+
+
+@pytest.mark.django_db
+def test_get_by_name_requires_version_or_label_with_stable_code(
+    auth_client, organization, workspace, user
+):
+    template = PromptTemplate.objects.create(
+        name="Prompt Label Missing Selector",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    PromptVersion.objects.create(
+        original_template=template,
+        template_version="v1",
+        is_default=True,
+    )
+
+    response = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/",
+        {"name": template.name},
+    )
+
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    data = response.json()
+    assert data["status"] is False
+    assert data["code"] == ApiErrorCode.PROMPT_VERSION_OR_LABEL_REQUIRED.value
+    assert data["result"] == "Provide either 'version' or 'label'"
+    assert data["message"] == "Provide either 'version' or 'label'"
 
 
 def _label_rows(response):
@@ -402,6 +432,10 @@ def test_assign_multiple_labels_rejects_version_from_other_workspace(
     )
 
     assert own_response.status_code == http_status.HTTP_200_OK
+    assert _result(own_response) == {
+        "message": "Labels assigned successfully",
+        "moved_from_versions": {"Production": ["v1"]},
+    }
     assert _version_label_ids(own_v1) == set()
     assert _version_label_ids(own_v2) == {production_label.id}
     assert _version_label_ids(other_v1) == {production_label.id}
@@ -497,12 +531,15 @@ def test_assign_labels_locks_parent_template_before_version(
     locking = [
         query["sql"]
         for query in captured.captured_queries
-        if "FOR UPDATE" in query["sql"]
+        if "FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"]
     ]
-    assert len(locking) == 2, locking
+    assert len(locking) >= 3, locking
     assert 'FROM "model_hub_prompttemplate"' in locking[0]
-    assert 'FOR UPDATE OF "model_hub_prompttemplate"' in locking[0]
+    assert 'FOR NO KEY UPDATE OF "model_hub_prompttemplate"' in locking[0]
     assert 'FROM "model_hub_promptversion"' in locking[1]
+    assert 'FOR NO KEY UPDATE OF "model_hub_promptversion"' in locking[1]
+    assert 'FROM "model_hub_promptlabelhead"' in locking[-1]
+    assert "FOR UPDATE" in locking[-1]
     assert _label_version_ids(label) == {second.id}
 
 
@@ -994,3 +1031,30 @@ def test_set_default_twice_leaves_one_default_and_locks_template(
             ).values_list("id", flat=True)
         )
         assert defaults == [target.id]
+
+
+@pytest.mark.django_db
+def test_request_checks_keep_the_error_texts_of_the_web_calls(
+    auth_client, organization, workspace, user
+):
+    """The declared serializers now check these bodies before the view runs."""
+    template, _ = _three_version_template(
+        organization, workspace, user, "Prompt Template Error Texts"
+    )
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/set_default/", {}, format="json"
+    )
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert response.json()["result"] == (
+        "{'version': [ErrorDetail(string='Send either version_name or version_id.', "
+        "code='invalid')]}"
+    )
+
+    response = auth_client.post(
+        "/tracer/dataset/add_to_existing_dataset/", {}, format="json"
+    )
+    assert response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert response.json()["result"] == (
+        "Error adding to existing dataset {'dataset_id': "
+        "[ErrorDetail(string='This field is required.', code='required')]}"
+    )

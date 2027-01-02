@@ -15,7 +15,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 
-import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
+import { GatewayDetailDrawer } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { apiErrorMessage } from "../api";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
@@ -25,6 +25,7 @@ import SectionTitle from "../components/SectionTitle";
 import {
   NAMING,
   deleteVirtualServerPatch,
+  extractDirectUserIds,
   toolCandidates,
   formFromEntry,
   mcpEndpoint,
@@ -39,6 +40,7 @@ import { SavedButNotAppliedError } from "../../providers/hooks/useGatewayConfig"
 import ToolLimitsFields from "./ToolLimitsFields";
 import ToolInventoryNotice from "./ToolInventoryNotice";
 import ApprovalPolicyFields from "./ApprovalPolicyFields";
+import { approvalStoreMissing } from "../approvals/approvalStore";
 import { keyPrefixLabel } from "../../keys/key-format";
 import { useMCPStatus } from "../hooks/useMCPConfig";
 import { useMCPWriteHold } from "../hooks/useMCPReleaseFeatures";
@@ -54,7 +56,7 @@ function Field({ title, note, children }) {
 }
 
 Field.propTypes = {
-  title: PropTypes.string.isRequired,
+  title: PropTypes.node.isRequired,
   note: PropTypes.node,
   children: PropTypes.node,
 };
@@ -71,6 +73,7 @@ function ListInput({
   return (
     <Autocomplete
       multiple
+      disableCloseOnSelect
       disabled={disabled}
       freeSolo={!getOptionLabel}
       size="small"
@@ -133,6 +136,7 @@ export default function VirtualServerDrawer({
   tools,
   inventory = { known: true },
   keys,
+  groups = [],
   takenSlugs,
 }) {
   const { canEdit, disabledReason } = useGatewayAdmin();
@@ -142,6 +146,8 @@ export default function VirtualServerDrawer({
   const isNew = !slug;
   const [form, setForm] = useState(() => formFromEntry(entry, slug || ""));
   const [slugTouched, setSlugTouched] = useState(false);
+  const [slugLeft, setSlugLeft] = useState(false);
+  const [createPressed, setCreatePressed] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const patch = useMCPConfigPatch(gatewayId);
@@ -151,6 +157,8 @@ export default function VirtualServerDrawer({
     if (!open) return;
     setForm(formFromEntry(entry, slug || ""));
     setSlugTouched(false);
+    setSlugLeft(false);
+    setCreatePressed(false);
     setError("");
   }, [open, entry, slug]);
 
@@ -167,6 +175,9 @@ export default function VirtualServerDrawer({
   const slugProblem = isNew ? slugError(form.slug, takenSlugs) : "";
   const membersProblem =
     form.members.length === 0 ? "Choose at least one server." : "";
+  const shownSlugProblem =
+    slugTouched || slugLeft || createPressed ? slugProblem : "";
+  const shownMembersProblem = !isNew || createPressed ? membersProblem : "";
 
   // Stored members that are not one of the org's servers today (removed, or
   // an account member) stay listed so a save does not drop them silently,
@@ -183,11 +194,17 @@ export default function VirtualServerDrawer({
   );
 
   // A connector's server joins only its own virtual server, the one whose
-  // slug is the server's id: the API refuses a save that adds it to another.
+  // slug is the server's id, and the organization default, which gets its
+  // approvals and denied tools: the API refuses a save that adds it to another.
   // One saved here before stays checked until unchecked, then cannot return.
   const memberNote = (id, checked) => {
     const { server } = parseMember(id);
-    if (!connectorIds.includes(server) || server === form.slug) return "";
+    if (
+      !connectorIds.includes(server) ||
+      server === form.slug ||
+      form.defaultForOrg
+    )
+      return "";
     return checked
       ? `Only ${server}'s own virtual server should include it. Uncheck it to remove it.`
       : `Connector: only its own virtual server (${server}) can include it.`;
@@ -238,7 +255,8 @@ export default function VirtualServerDrawer({
       const id = key.gatewayKeyId || key.gateway_key_id;
       if (!id) return;
       const prefix = key.keyPrefix ? keyPrefixLabel(key.keyPrefix) : "";
-      labels[id] = key.name || (prefix ? `Unnamed key ${prefix}` : "Unnamed key");
+      labels[id] =
+        key.name || (prefix ? `Unnamed key ${prefix}` : "Unnamed key");
     });
     return labels;
   }, [keys]);
@@ -248,15 +266,35 @@ export default function VirtualServerDrawer({
   if (entry?.overrides && Object.keys(entry.overrides).length) {
     kept.push(`${Object.keys(entry.overrides).length} tool overrides`);
   }
+  const groupLabels = useMemo(() => {
+    const labels = {};
+    (Array.isArray(groups) ? groups : []).forEach((group) => {
+      const id = String(group?.id ?? group?.value ?? group ?? "").trim();
+      if (!id) return;
+      labels[id] = group?.name || group?.label || id;
+    });
+    return labels;
+  }, [groups]);
+  const groupOptions = useMemo(
+    () => [
+      ...new Set([
+        ...Object.keys(groupLabels),
+        ...(Array.isArray(form.groups) ? form.groups : []),
+      ]),
+    ],
+    [groupLabels, form.groups],
+  );
+
   if (entry?.access?.rules?.length)
     kept.push(`${entry.access.rules.length} access rules`);
-  if (entry?.access?.users?.length)
-    kept.push(`${entry.access.users.length} user ids`);
+  const directUsers = extractDirectUserIds(entry?.access?.users);
+  if (directUsers.length) kept.push(`${directUsers.length} user ids`);
 
   const endpoint =
     form.slug && !slugProblem ? mcpEndpoint(baseUrl, form.slug) : null;
 
   const save = async () => {
+    setCreatePressed(true);
     if (
       !canEdit ||
       slugProblem ||
@@ -320,8 +358,8 @@ export default function VirtualServerDrawer({
 
   const canSave =
     canEdit &&
-    !slugProblem &&
-    !membersProblem &&
+    !shownSlugProblem &&
+    !shownMembersProblem &&
     !form.limitsError &&
     !(approvalsEnabled && form.approvalError) &&
     !patch.isPending &&
@@ -333,7 +371,7 @@ export default function VirtualServerDrawer({
       onClose={onClose}
       title={isNew ? "New virtual server" : form.title || slug}
       subtitle={isNew ? "Virtual server" : `Virtual server · ${slug}`}
-      width={600}
+      width={640}
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5, pb: 1 }}>
         {!canEdit && <Alert severity="info">{disabledReason}</Alert>}
@@ -356,10 +394,12 @@ export default function VirtualServerDrawer({
               setSlugTouched(true);
               set("slug")(event.target.value);
             }}
+            onBlur={() => setSlugLeft(true)}
             disabled={!canEdit || !isNew}
-            error={Boolean(slugProblem)}
+            required={isNew}
+            error={Boolean(shownSlugProblem)}
             helperText={
-              slugProblem ||
+              shownSlugProblem ||
               (isNew
                 ? "Part of the endpoint URL. It cannot change once created."
                 : "The slug and id of a virtual server never change.")
@@ -388,8 +428,23 @@ export default function VirtualServerDrawer({
         </Box>
 
         <Field
-          title="Servers"
-          note={membersProblem || "Tools come from these servers."}
+          title={
+            <>
+              Servers
+              <Box component="span" aria-hidden color="error.main">
+                {"\u2009*"}
+              </Box>
+            </>
+          }
+          note={
+            shownMembersProblem ? (
+              <Box component="span" role="alert" color="error.main">
+                {shownMembersProblem}
+              </Box>
+            ) : (
+              membersProblem || "Tools come from these servers."
+            )
+          }
         >
           {memberChoices.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
@@ -508,7 +563,7 @@ export default function VirtualServerDrawer({
 
         <Field
           title="Who can use it"
-          note="With no keys or agents named, every key in the organization can."
+          note="With no keys, agents, or groups named, every key in the organization can."
         >
           <ListInput
             disabled={!canEdit}
@@ -525,6 +580,19 @@ export default function VirtualServerDrawer({
             onChange={set("agents")}
             options={[]}
             placeholder="The x-agentcc-agent-id a caller sends"
+          />
+          <ListInput
+            disabled={!canEdit}
+            label="Workspace groups / teams"
+            value={form.groups}
+            onChange={set("groups")}
+            options={groupOptions}
+            getOptionLabel={
+              Object.keys(groupLabels).length > 0
+                ? (id) => groupLabels[id] || id
+                : undefined
+            }
+            placeholder="Select workspace groups or enter a group id"
           />
           <FormControlLabel
             control={
@@ -555,6 +623,7 @@ export default function VirtualServerDrawer({
           <ApprovalPolicyFields
             policy={entry?.approval}
             disabled={!canEdit || patch.isPending}
+            storeMissing={approvalStoreMissing(status)}
             toolsPreview={inventory.known ? approvalPreview : undefined}
             onChange={(approvalPatch, approvalError) =>
               setForm((prev) => ({ ...prev, approvalPatch, approvalError }))
@@ -578,71 +647,57 @@ export default function VirtualServerDrawer({
             note="These settings are saved on this virtual server, but this gateway does not apply them. Calls are not held or limited by them."
           >
             {unenforced.map((item) => (
-              <Box
-                key={item.key}
-                sx={{
-                  display: "flex",
-                  alignItems: { xs: "flex-start", sm: "center" },
-                  flexDirection: { xs: "column", sm: "row" },
-                  gap: 1,
-                  justifyContent: "space-between",
-                  p: 1.25,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography typography="s1">{item.label}</Typography>
-                  <Typography
-                    typography="s2"
-                    color="text.secondary"
-                    sx={{ overflowWrap: "anywhere" }}
-                  >
-                    {item.detail}
-                  </Typography>
-                </Box>
-                <GatewayStatusChip
-                  tone="neutral"
-                  label="Not enforced on this gateway"
-                />
+              <Box key={item.key} sx={{ minWidth: 0 }}>
+                <Typography typography="s1">{item.label}</Typography>
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  sx={{ overflowWrap: "anywhere" }}
+                >
+                  {item.detail}
+                </Typography>
               </Box>
             ))}
           </Field>
         )}
 
         <Field
-          title={inventory.known
-            ? `${preview.length} tool ${preview.length === 1 ? "candidate" : "candidates"}${inventory.error ? " (stale)" : ""}`
-            : inventory.error ? "Tool candidates unavailable" : "Tool candidates not loaded"}
-          note="Uncomposed upstream inventory, not the served tool set. The gateway normalizes names and excludes reserved names, collisions and quarantined tools; the served count may be lower."
+          title={
+            inventory.known
+              ? `${preview.length} tool ${preview.length === 1 ? "candidate" : "candidates"}${inventory.error ? " (stale)" : ""}`
+              : inventory.error
+                ? "Tool candidates unavailable"
+                : "Tool candidates not loaded"
+          }
+          note="Upstream tools before the gateway normalizes names and drops reserved, colliding or quarantined ones."
         >
           <ToolInventoryNotice {...inventory} />
-          {inventory.known && (preview.length > 0 ? (
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 0.75,
-                maxHeight: 180,
-                overflow: "auto",
-              }}
-            >
-              {preview.map((tool) => (
-                <Chip
-                  key={tool.ref}
-                  size="small"
-                  variant="outlined"
-                  label={tool.ref}
-                  sx={{ fontFamily: GATEWAY_MONO }}
-                />
-              ))}
-            </Box>
-          ) : (
-            <Typography typography="s2" color="text.secondary">
-              No candidate matches yet.
-            </Typography>
-          ))}
+          {inventory.known &&
+            (preview.length > 0 ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 0.75,
+                  maxHeight: 180,
+                  overflow: "auto",
+                }}
+              >
+                {preview.map((tool) => (
+                  <Chip
+                    key={tool.ref}
+                    size="small"
+                    variant="outlined"
+                    label={tool.ref}
+                    sx={{ fontFamily: GATEWAY_MONO }}
+                  />
+                ))}
+              </Box>
+            ) : (
+              <Typography typography="s2" color="text.secondary">
+                No candidate matches yet.
+              </Typography>
+            ))}
         </Field>
 
         {hold.failed && <MCPStatusBanner isError onRetry={hold.retry} />}
@@ -659,7 +714,6 @@ export default function VirtualServerDrawer({
         >
           {!isNew && (
             <Button
-              color="error"
               variant="outlined"
               onClick={() => setConfirmDelete(true)}
               disabled={!canEdit || patch.isPending || hold.held}
@@ -688,8 +742,13 @@ export default function VirtualServerDrawer({
         onConfirm={remove}
         title="Delete virtual server?"
         showClose
-        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.`}
+        message={`Clients of /mcp/v/${slug} get a 404 once the deletion is saved and synced; its tool calls stay in the log.${
+          connectorIds.includes(slug)
+            ? ` ${slug}'s tools leave /mcp too, because its approvals and denied tools are stored only here.`
+            : ""
+        }`}
         confirmLabel="Delete virtual server"
+        confirmColor="error"
         isLoading={patch.isPending}
       />
     </GatewayDetailDrawer>
@@ -709,5 +768,6 @@ VirtualServerDrawer.propTypes = {
   tools: PropTypes.array.isRequired,
   inventory: PropTypes.shape(ToolInventoryNotice.propTypes),
   keys: PropTypes.array.isRequired,
+  groups: PropTypes.array,
   takenSlugs: PropTypes.arrayOf(PropTypes.string).isRequired,
 };

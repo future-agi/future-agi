@@ -120,8 +120,18 @@ test(
 
     await test.step('open Upload transcript or file', async () => {
       await page.goto(`/dashboard/simulate/environments/${env}?tab=scenarios`);
-      await page.getByRole('button', { name: ADD_SCENARIOS }).click({ timeout: UI_READY });
-      await page.getByRole('button', { name: UPLOAD_SOURCE }).click({ timeout: UI_READY });
+      const addBtn = page.getByRole('button', { name: ADD_SCENARIOS });
+      const uploadTile = page.getByRole('button', { name: UPLOAD_SOURCE });
+      await expect(addBtn).toBeVisible({ timeout: UI_READY });
+      await expect(async () => {
+        if (!(await uploadTile.isVisible())) {
+          // Dismiss any transient tooltip overlay before clicking Add scenarios.
+          await page.keyboard.press('Escape');
+          await addBtn.click({ timeout: 10_000 });
+        }
+        await expect(uploadTile).toBeVisible({ timeout: 10_000 });
+      }).toPass({ timeout: UI_READY });
+      await uploadTile.click({ timeout: UI_READY });
       await expect(page.getByLabel('Transcript', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(drawer).toBeVisible();
       await onEnvironment();

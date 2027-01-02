@@ -190,7 +190,7 @@ export default function ReviewPanel({
           fullWidth
           disabled={isPending}
           onClick={() => onApprove(notes)}
-          startIcon={<Iconify icon="solar:check-circle-bold" width={20} />}
+          startIcon={<Iconify icon="solar:check-circle-bold" width={18} />}
           sx={{
             bgcolor: "text.primary",
             color: "background.paper",
@@ -206,7 +206,7 @@ export default function ReviewPanel({
           fullWidth
           disabled={isPending}
           onClick={() => onReject(notes)}
-          startIcon={<Iconify icon="solar:close-circle-bold" width={20} />}
+          startIcon={<Iconify icon="solar:close-circle-bold" width={18} />}
           sx={{
             borderColor: (theme) => statusTone(theme, "error").border,
             bgcolor: (theme) => statusTone(theme, "error").bg,

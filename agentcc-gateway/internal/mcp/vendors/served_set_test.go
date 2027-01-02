@@ -2,7 +2,6 @@ package vendors
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
@@ -21,7 +20,7 @@ func servedSetCatalog(t *testing.T, sources []string) *manifest.Catalog {
 	var bundle struct {
 		Providers []map[string]any `json:"providers"`
 	}
-	if err := json.Unmarshal(connectors.BundleJSON, &bundle); err != nil {
+	if err := json.Unmarshal(connectors.BundleJSON(), &bundle); err != nil {
 		t.Fatal(err)
 	}
 	cat := &manifest.Catalog{}
@@ -73,12 +72,8 @@ func TestK2ServedSetSourceMatrix(t *testing.T) {
 			for _, item := range servedSetApps {
 				p := cat.App(item.app).Provider("futureagi-rest")
 				result := gate.AdmitClient(mcp.ClientAdmissionRequest{OrgID: "org-a", CatalogRef: item.app + "/futureagi-rest@" + p.Version, URL: "https://runtime.example.test/" + item.app + "/mcp", CredentialMode: "per_user"})
-				want := tc.admit
-				if slices.Contains(tc.sources, "platform") && !googlePlatformPilots[item.app] {
-					want = false // only the Google pilot records understand a platform client
-				}
-				if (result.Denial == nil) != want {
-					t.Errorf("%s admit=%v want %v", item.app, result.Denial == nil, want)
+				if (result.Denial == nil) != tc.admit {
+					t.Errorf("%s admit=%v want %v", item.app, result.Denial == nil, tc.admit)
 				}
 			}
 		})

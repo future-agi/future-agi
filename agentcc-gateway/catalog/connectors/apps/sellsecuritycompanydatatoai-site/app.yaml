@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sellsecuritycompanydatatoai-site
+version: 1.0.0
+name: Sellsecuritycompanydatatoai Site
+description: 'Sell Security Company Data to AI: the site''s own MCP server — enquiry = a human...'
+vendor:
+  name: Sellsecuritycompanydatatoai Site
+  domains:
+  - sellsecuritycompanydatatoai.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://sellsecuritycompanydatatoai.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sellsecuritycompanydatatoai.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

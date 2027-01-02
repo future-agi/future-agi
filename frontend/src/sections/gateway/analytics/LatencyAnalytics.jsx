@@ -1,13 +1,16 @@
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
+import MetricStrip from "src/components/metric-strip";
 import { Box, Skeleton, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
 import { useAnalyticsLatency } from "./hooks/useAnalyticsLatency";
 import { formatMs } from "../logs/logStatus";
 import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
+import { unstoredLatencyNote } from "./unstoredNote";
 import { isWholeTick } from "./axisLabels";
 import { EMPTY } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import {
   UTC_DAYS_NOTE,
   bucketTime,
@@ -22,7 +25,7 @@ import {
 function formatLatency(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 }
@@ -42,7 +45,12 @@ const SUMMARY_STATS = [
 // Chart builder
 // ---------------------------------------------------------------------------
 
-function buildLatencyChartOptions(theme, time) {
+function buildLatencyChartOptions(theme, time, series) {
+  const colors = [
+    theme.palette.success.main, // P50
+    theme.palette.warning.main, // P95
+    theme.palette.error.main, // P99
+  ];
   return {
     chart: {
       type: "line",
@@ -50,11 +58,12 @@ function buildLatencyChartOptions(theme, time) {
       zoom: { enabled: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: [
-      theme.palette.success.main, // P50
-      theme.palette.warning.main, // P95
-      theme.palette.error.main, // P99
-    ],
+    colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: {
       curve: "smooth",
@@ -63,12 +72,12 @@ function buildLatencyChartOptions(theme, time) {
     },
     xaxis: localTimeAxis({
       color: theme.palette.text.secondary,
-      fontSize: "12px",
+      fontSize: "11px",
       utc: time.utc,
     }),
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         // Whole milliseconds only (axisLabels.js); the tooltip shows each
         // point's own value.
         formatter: (val) =>
@@ -80,7 +89,7 @@ function buildLatencyChartOptions(theme, time) {
         text: "Latency (ms)",
         style: {
           color: theme.palette.text.secondary,
-          fontSize: "12px",
+          fontSize: "11px",
           fontWeight: 500,
         },
       },
@@ -155,11 +164,19 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
   const timeseries = data?.timeseries;
 
   const chartSeries = useMemo(() => buildSeries(timeseries), [timeseries]);
+  const hasRequests = timeseries?.some(
+    (point) => Number(point.request_count) > 0,
+  );
+  const hasPercentiles = chartSeries.some(({ data: points }) =>
+    points.some(({ y }) => y != null),
+  );
+  const note =
+    isLoading || isPlaceholderData ? null : unstoredLatencyNote(summary);
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const chartOptions = useMemo(
-    () => buildLatencyChartOptions(theme, { day, utc }),
-    [theme, day, utc],
+    () => buildLatencyChartOptions(theme, { day, utc }, chartSeries),
+    [theme, day, utc, chartSeries],
   );
 
   return (
@@ -170,57 +187,42 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
       isFetching={isFetching}
       onRetry={() => refetch()}
     >
-      <Box
-        component="ul"
-        aria-label="Latency summary"
-        sx={{
-          m: 0,
-          p: 1.5,
-          listStyle: "none",
-          display: "grid",
-          gridTemplateColumns: {
-            xs: "repeat(2, minmax(0, 1fr))",
-            sm: "repeat(4, minmax(0, 1fr))",
-          },
-          gap: 1.5,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-        }}
-      >
-        {SUMMARY_STATS.map((stat) => (
-          <Box component="li" key={stat.key} sx={{ minWidth: 0 }}>
-            <Typography
-              typography="s3"
-              color="text.secondary"
-              sx={{ display: "block" }}
-            >
-              {stat.label}
-            </Typography>
-            {isLoading || isPlaceholderData ? (
-              <Skeleton width="50%" height={22} />
-            ) : (
-              <Typography
-                typography="m3"
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {/* No request, no latency: "—", never "0 ms". */}
-                {formatMs(
+      <Box role="group" aria-label="Latency summary">
+        <MetricStrip
+          wrap
+          items={SUMMARY_STATS.map((stat) => ({
+            key: stat.key,
+            label: stat.label,
+            value:
+              isLoading || isPlaceholderData ? (
+                <Skeleton width="50%" height={22} />
+              ) : (
+                // No request, no latency: "—", never "0 ms".
+                formatMs(
                   Number(summary?.total_requests) === 0
                     ? null
                     : summary?.[stat.key],
-                )}
-              </Typography>
-            )}
-          </Box>
-        ))}
+                )
+              ),
+          }))}
+        />
       </Box>
+      {note && (
+        <Typography typography="s2" color="text.secondary">
+          {note}
+        </Typography>
+      )}
       <ChartPanel
         title="Latency percentiles over time"
         caption={utc ? UTC_DAYS_NOTE : undefined}
         loading={isLoading || isPlaceholderData}
         height={320}
-        empty={!timeseries?.some((point) => Number(point.request_count) > 0)}
+        empty={!hasPercentiles}
+        emptyText={
+          hasRequests
+            ? "No log is stored for the requests in this range."
+            : undefined
+        }
       >
         <Chart
           type="line"

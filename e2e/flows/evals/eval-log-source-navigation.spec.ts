@@ -266,6 +266,8 @@ test('EVAL-E2E-014: an eval log opens the exact trace span it evaluated from the
       await expect(page.getByText(UNAVAILABLE, { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(viewTrace).toHaveCount(0);
       await expect(drawer).toHaveCount(0);
+      // The evaluation is a full page, not a drawer, and no dialog opens over it.
+      await expect(page.getByTestId('evaluation-full-page')).toBeVisible();
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.locator(`a[href*="${projectId}"]`)).toHaveCount(0);
       // The evaluation itself stays on screen.

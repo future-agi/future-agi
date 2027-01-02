@@ -1,12 +1,41 @@
 import { describe, expect, it } from "vitest";
 import {
+  bySeverity,
+  checksText,
   citationBudget,
+  distinctHighlights,
   highlightTitle,
   normalizeFindings,
   refsInText,
+  shortTitle,
   splitFirstSentence,
   verificationNote,
 } from "../insightsFindings";
+
+// The hub's highlight cards: six-word titles, each quote once.
+describe("hub highlights", () => {
+  it("cuts a title to six words, marking the cut", () => {
+    expect(shortTitle("Asked for a refund, got none")).toBe(
+      "Asked for a refund, got none",
+    );
+    expect(
+      shortTitle("The agent said the refund was done while the tool said no"),
+    ).toBe("The agent said the refund was…");
+    expect(shortTitle("One, two, three, four, five, six, seven")).toBe(
+      "One, two, three, four, five, six…",
+    );
+  });
+
+  it("shows a quote repeated word for word once", () => {
+    const same = { title: "Late parcel", quote: "Where is my order?" };
+    const again = { title: "Still late", quote: " where is  my order? " };
+    const other = { title: "Refund", quote: "I want my money back" };
+    const untitled = { summary: "No quote here." };
+    expect(
+      distinctHighlights([same, again, other, untitled], (h) => h.quote),
+    ).toEqual([same, other, untitled]);
+  });
+});
 import runFixture from "./fixtures/run_sessions_failures.json";
 import enrichedFixture from "./fixtures/run_sessions_failures_enriched.json";
 import omegaFixture from "./fixtures/run_sessions_failures_omega.json";
@@ -14,6 +43,38 @@ import omegaFixture from "./fixtures/run_sessions_failures_omega.json";
 const legacy = runFixture.result.result.summary;
 const enriched = enrichedFixture.result.result.summary;
 const omega = omegaFixture.result.result.summary;
+
+// `result.engine` of a run on the Insights agent's v1 and v2 contracts.
+const V1 = { kind: "omega", contract: "insights-agent/v1" };
+const V2 = { kind: "omega", contract: "insights-agent/v2" };
+
+// What the v2 writer stores when its verifier failed: no finding shown, the
+// findings kept apart under `unverified` (ee/agenthub/insights/report.py).
+const failedV2 = {
+  title: "Where does the agent fall short?",
+  findings: [],
+  key_points: [],
+  highlights: [],
+  examples: [],
+  dropped_points: 0,
+  verification: {
+    status: "failed",
+    reason: "verifier_failed",
+    numbers: true,
+    quotes: false,
+    audit: false,
+  },
+  unverified: {
+    findings: [
+      { headline: "Refunds stall at lookup.", severity: "medium", refs: [] },
+      { headline: "Second finding", severity: "medium", refs: [] },
+    ],
+    category_insights: {},
+    status: "failed",
+    reason: "verifier_failed",
+  },
+  status: "unverified",
+};
 
 describe("splitFirstSentence", () => {
   it("splits at the first sentence end", () => {
@@ -204,6 +265,177 @@ describe("real Omega summaries", () => {
         6,
       ).text,
     ).toMatch(/· 1 dropped · 2 could not be investigated$/);
+  });
+});
+
+describe("checksText", () => {
+  it("says how many findings were checked and dropped", () => {
+    expect(checksText(legacy)).toBe("5 findings checked · 0 dropped");
+    expect(checksText(enriched)).toBe("5 findings checked · 1 dropped");
+  });
+
+  it("says verified only when the independent verifier passed them", () => {
+    expect(checksText(omega)).toBe("6 findings verified · 0 dropped");
+    expect(
+      checksText({ ...omega, verification: { model_verifier: "failed" } }),
+    ).toBe("6 findings not confirmed · 0 dropped");
+    expect(
+      checksText({
+        ...omega,
+        verification: {
+          model_verifier: "passed",
+          investigations_failed: 2,
+          request_evidence_discarded: 1,
+        },
+      }),
+    ).toBe("6 findings verified · 1 dropped · 2 could not be investigated");
+  });
+
+  it("reads a v2 run's verifier status before the older verdict", () => {
+    expect(
+      checksText(
+        {
+          ...omega,
+          verification: { status: "verified", numbers: true, quotes: true },
+        },
+        V2,
+      ),
+    ).toBe("6 findings verified · 0 dropped");
+    // Some claims went unjudged: checked, not verified.
+    expect(
+      checksText(
+        {
+          ...omega,
+          verification: { status: "incomplete", model_verifier: "passed" },
+        },
+        V2,
+      ),
+    ).toBe("6 findings checked · 0 dropped");
+  });
+
+  it("reads the verdict where the report's engine records it when the fields disagree", () => {
+    const passedByStatus = {
+      ...omega,
+      verification: { status: "verified", model_verifier: "failed" },
+    };
+    const failedByStatus = {
+      ...omega,
+      verification: { status: "failed", model_verifier: "passed" },
+    };
+    // A v1 report, or one with no engine contract: its model_verifier.
+    [V1, undefined].forEach((engine) => {
+      expect(checksText(passedByStatus, engine)).toBe(
+        "6 findings not confirmed · 0 dropped",
+      );
+      expect(verificationNote(passedByStatus, 6, engine).checked).toBe(false);
+      expect(checksText(failedByStatus, engine)).toBe(
+        "6 findings verified · 0 dropped",
+      );
+      expect(verificationNote(failedByStatus, 6, engine)).toMatchObject({
+        checked: true,
+        verifier: true,
+      });
+    });
+    // A v2 report: its status.
+    expect(checksText(passedByStatus, V2)).toBe(
+      "6 findings verified · 0 dropped",
+    );
+    expect(verificationNote(passedByStatus, 6, V2)).toMatchObject({
+      checked: true,
+      verifier: true,
+    });
+    // A failed v2 verdict keeps every finding apart, as the writer stores it.
+    const failedDespiteVerifier = {
+      ...failedV2,
+      verification: { ...failedV2.verification, model_verifier: "passed" },
+    };
+    expect(checksText(failedDespiteVerifier, V2)).toBe(
+      "0 findings retained · 2 not confirmed · 0 dropped",
+    );
+    // The note's own contract, for findings that are shown.
+    expect(verificationNote(failedByStatus, 6, V2).checked).toBe(false);
+  });
+
+  it("keeps a failed v2 verdict when every finding was kept apart", () => {
+    // Nothing shown, so nothing retained; the two kept apart are named.
+    expect(checksText(failedV2, V2)).toBe(
+      "0 findings retained · 2 not confirmed · 0 dropped",
+    );
+    expect(checksText({ ...failedV2, unverified: { findings: [] } }, V2)).toBe(
+      "0 findings retained · not confirmed · 0 dropped",
+    );
+  });
+
+  it("says what was dropped when the checks left no finding", () => {
+    expect(
+      checksText({
+        findings: [],
+        key_points: [],
+        dropped_points: 3,
+        verification: { numbers: true, quotes: false },
+      }),
+    ).toBe("0 findings retained · 3 dropped");
+    expect(
+      checksText({
+        findings: [],
+        key_points: [],
+        dropped_points: 0,
+        verification: { investigations_failed: 2 },
+      }),
+    ).toBe("0 findings retained · 0 dropped · 2 could not be investigated");
+  });
+
+  it("tells what could not be checked apart from what was dropped", () => {
+    const left = (findings, highlights) => ({
+      ...legacy,
+      checks: { status: "incomplete", unchecked: { findings, highlights } },
+    });
+    expect(checksText(left(4, 2))).toBe(
+      "5 findings checked · 0 dropped · 4 findings and 2 highlights could not be checked in full",
+    );
+    expect(checksText(left(1, 0))).toMatch(
+      /· 0 dropped · 1 finding could not be checked in full$/,
+    );
+    expect(checksText(left(0, 1))).toMatch(
+      /· 1 highlight could not be checked in full$/,
+    );
+    expect(checksText(left(0, 0))).toBe("5 findings checked · 0 dropped");
+    expect(verificationNote(left(4, 2), 5)).toMatchObject({
+      checked: true,
+      text: "5 findings checked against the report's statistics · 4 findings and 2 highlights could not be checked in full",
+    });
+  });
+
+  it("is empty when there are no findings and nothing was dropped", () => {
+    expect(checksText({ error: "unavailable" })).toBeNull();
+    expect(checksText(undefined)).toBeNull();
+    expect(
+      checksText({ findings: [], key_points: [], dropped_points: 0 }),
+    ).toBeNull();
+    expect(
+      checksText({ findings: [], key_points: [], dropped_points: 0 }, V2),
+    ).toBeNull();
+  });
+});
+
+describe("bySeverity", () => {
+  it("puts high first, then medium, low and none, keeping ties in order", () => {
+    const findings = [
+      { headline: "a", severity: "low" },
+      { headline: "b", severity: null },
+      { headline: "c", severity: "high" },
+      { headline: "d", severity: "medium" },
+      { headline: "e", severity: "high" },
+    ];
+    expect(bySeverity(findings).map((f) => f.headline)).toEqual([
+      "c",
+      "e",
+      "d",
+      "a",
+      "b",
+    ]);
+    // The input is not reordered in place.
+    expect(findings[0].headline).toBe("a");
   });
 });
 

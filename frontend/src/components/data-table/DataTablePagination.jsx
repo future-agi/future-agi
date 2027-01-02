@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { Box, CircularProgress, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useClassicDensity } from "src/theme/classic-density";
 
 /**
  * Pagination footer for DataTable.
@@ -16,9 +17,12 @@ import Iconify from "src/components/iconify";
  * Optional:
  *  pageCount — known page count when the server has no exact total (cursor
  *              paging). Replaces "from–to of total" with "Page N of M".
+ *  totalIsLowerBound — the server stopped counting: shows "of N+" and keeps
+ *              Next enabled past `total`'s pages.
  *  disabled  — freeze every control (a page is in flight).
  *  loading   — show a "Loading page…" status next to the controls.
  *  leading   — node pinned to the left edge (e.g. a Stop button).
+ *  sx        — extra styles for the footer.
  *
  * @param {{
  *   page?: number,
@@ -28,9 +32,11 @@ import Iconify from "src/components/iconify";
  *   onPageSizeChange?: (newSize: number) => void,
  *   pageSizeOptions?: number[],
  *   pageCount?: number | null,
+ *   totalIsLowerBound?: boolean,
  *   disabled?: boolean,
  *   loading?: boolean,
  *   leading?: import("react").ReactNode,
+ *   sx?: import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>,
  * }} props
  */
 export default function DataTablePagination({
@@ -41,20 +47,25 @@ export default function DataTablePagination({
   onPageSizeChange,
   pageSizeOptions = [10, 25, 50],
   pageCount,
+  totalIsLowerBound = false,
   disabled = false,
   loading = false,
   leading,
+  sx,
 }) {
+  const classic = useClassicDensity();
   const from = total > 0 ? page * pageSize + 1 : 0;
   const to = Math.min((page + 1) * pageSize, total);
   const isFirstPage = page === 0;
   const isLastPage =
-    pageCount != null ? page + 1 >= pageCount : (page + 1) * pageSize >= total;
+    pageCount != null
+      ? page + 1 >= pageCount
+      : !totalIsLowerBound && (page + 1) * pageSize >= total;
   const summary =
     pageCount != null
       ? `Page ${page + 1} of ${pageCount}`
       : total > 0
-        ? `${from}–${to} of ${total}`
+        ? `${from}–${to} of ${total}${totalIsLowerBound ? "+" : ""}`
         : "0 of 0";
 
   return (
@@ -73,6 +84,7 @@ export default function DataTablePagination({
         flexShrink: 0,
         borderTop: "1px solid",
         borderColor: "divider",
+        ...sx,
       }}
     >
       {leading}
@@ -130,7 +142,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page - 1)}
         aria-label="Previous page"
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={classic ? 20 : 18} />
       </IconButton>
       <IconButton
         size="small"
@@ -138,7 +150,10 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page + 1)}
         aria-label="Next page"
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+        <Iconify
+          icon="solar:alt-arrow-right-linear"
+          width={classic ? 20 : 18}
+        />
       </IconButton>
     </Box>
   );

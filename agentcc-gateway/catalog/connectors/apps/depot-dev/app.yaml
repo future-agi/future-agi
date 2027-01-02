@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "depot-dev"
-version: "1.0.0"
+version: "1.0.1"
 name: "Depot"
 description: "Accelerate Docker image builds and manage Depot BuildKit projects, caches, and build tokens."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://depot.dev/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://depot.dev/docs/api"

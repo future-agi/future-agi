@@ -3,23 +3,23 @@ import PropTypes from "prop-types";
 import React, { useEffect } from "react";
 
 const CustomCheckboxEditor = (props) => {
-  const { value, onValueChange } = props;
+  const { value, onValueChange, stopEditing } = props;
   const handleChange = (event) => {
     event.stopPropagation();
     event.preventDefault();
     onValueChange(event.target.checked);
-    props.stopEditing();
+    stopEditing();
   };
 
   useEffect(() => {
     const handleEscape = () => {
-      props.stopEditing();
+      stopEditing();
     };
     window.addEventListener("keydown", handleEscape);
     return () => {
       window.removeEventListener("keydown", handleEscape);
     };
-  }, []);
+  }, [stopEditing]);
   return (
     <Box
       sx={{

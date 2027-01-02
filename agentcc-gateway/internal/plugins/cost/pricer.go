@@ -2,6 +2,7 @@ package cost
 
 import (
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -34,11 +35,29 @@ func NewPricer(modelDB func() *modeldb.ModelDB, lookup func() models.PriceLookup
 // default does not carry. A model database price filed under the provider's
 // own "<provider>/<model>" entry, where a managed provider's catalog is
 // filed, is recorded as catalog for a managed attempt; any other is modeldb.
+//
+// An own-key attempt on a model whose listing has a price beyond text
+// (PriceCard.BeyondText) is priced from the gateway's own table, when that has
+// the model.
+//
+// A price the model database dates is read as of now (CardAt).
 func (p *Pricer) Card(providerID, model, endpointID string, managed bool) (models.PriceCard, models.CostSource, bool) {
+	return p.CardAt(providerID, model, endpointID, managed, modeldb.Now())
+}
+
+// CardAt is Card with the model database's prices in force at at, the
+// request's start when billing.
+func (p *Pricer) CardAt(providerID, model, endpointID string, managed bool, at time.Time) (models.PriceCard, models.CostSource, bool) {
+	db := p.modelDB()
 	if card, ok := p.injected(providerID, model, endpointID); ok && card.Source != models.PriceSourceModelDB {
+		if !managed && card.BeyondText() {
+			if prices, ok := db.WithoutManaged().PricesAt(providerID, model, at); ok {
+				return prices.Card, models.CostSourceModelDB, true
+			}
+		}
 		return card, costSourceOf(card.Source), true
 	}
-	prices, ok := p.modelDB().Prices(providerID, model)
+	prices, ok := db.PricesAt(providerID, model, at)
 	if !ok {
 		return models.PriceCard{}, models.CostSourceUnpriced, false
 	}
@@ -46,6 +65,14 @@ func (p *Pricer) Card(providerID, model, endpointID string, managed bool) (model
 		return prices.Card, models.CostSourceCatalog, true
 	}
 	return prices.Card, models.CostSourceModelDB, true
+}
+
+// ownKeyDB is db as CardAt reads it for an own-key attempt.
+func (p *Pricer) ownKeyDB(db *modeldb.ModelDB, providerID, model, endpointID string) *modeldb.ModelDB {
+	if card, ok := p.injected(providerID, model, endpointID); ok && card.BeyondText() {
+		return db.WithoutManaged()
+	}
+	return db
 }
 
 func (p *Pricer) injected(providerID, model, endpointID string) (models.PriceCard, bool) {
@@ -146,11 +173,15 @@ func cardPrices(card models.PriceCard, kind endpointKind) bool {
 	case kindTokens:
 		return card.Prompt > 0 || card.Completion > 0 || card.Request > 0
 	case kindEmbedding:
-		return card.Prompt > 0
+		return card.Prompt > 0 || card.Request > 0
 	case kindImage:
-		return card.Image > 0
+		return card.Image > 0 && !card.ImagePerToken
+	case kindSpeech:
+		return (card.Prompt > 0 && card.Completion == 0) || card.Request > 0
+	case kindSeconds:
+		return card.Audio > 0 || card.Request > 0 || (card.Prompt > 0 && card.Completion > 0)
 	case kindRerank:
-		return card.Request > 0
+		return card.Request > 0 || (card.Prompt > 0 && card.Completion == 0)
 	default:
 		return false
 	}

@@ -1,5 +1,6 @@
 /* eslint-disable no-restricted-syntax -- ds: data colours (span-type encodings) */
 import { isIncompleteCost, monetaryCostLabel } from "./common";
+import { isFilterableAgentNode } from "./graphFilterUtils";
 /**
  * AgentGraph — Aggregate agent DAG visualization
  *
@@ -194,7 +195,7 @@ export const AggregateMemberCount = ({ data }) => {
         border: "1px solid",
         borderColor: "divider",
         color: "text.secondary",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         lineHeight: 1.2,
       }}
@@ -222,6 +223,7 @@ const handleStyle = {
 export const AgentNode = ({ data }) => {
   const color = getColor(data.type);
   const isSentinel = data.type === "start" || data.type === "end";
+  const isFilterable = isFilterableAgentNode(data);
   const isStart = data.type === "start";
   const isEnd = data.type === "end";
   const isVertical = data._direction === "TB";
@@ -287,8 +289,8 @@ export const AgentNode = ({ data }) => {
           borderBottom: "1px solid rgba(255,255,255,0.1)",
         }}
       >
-        <Iconify icon={color.icon} width={14} color={color.border} />
-        <Typography sx={{ fontWeight: 600, fontSize: 12, color: "#fff" }}>
+        <Iconify icon={color.icon} width={13} color={color.border} />
+        <Typography sx={{ fontWeight: 600, fontSize: 11, color: "#fff" }}>
           {data.name}
         </Typography>
       </Box>
@@ -298,28 +300,28 @@ export const AgentNode = ({ data }) => {
         <Box>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Duration
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {fmtMs(data.avg_latency_ms) || "0ms"}
           </Typography>
         </Box>
         <Box>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Total Tokens
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {data.total_tokens > 0
               ? `${data.total_tokens.toLocaleString()} tok`
               : "—"}
@@ -332,14 +334,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Estimated LLM cost
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {monetaryCostLabel(
               (data.total_cost || data.avg_cost || 0).toFixed(4),
               data.cost_coverage,
@@ -353,14 +355,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Runs
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {data.span_count}
           </Typography>
         </Box>
@@ -371,14 +373,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Errors
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#f87171", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#f87171", fontWeight: 600 }}>
             {data.error_count} {errorRate && `(${errorRate}%)`}
           </Typography>
         </Box>
@@ -397,7 +399,7 @@ export const AgentNode = ({ data }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
               mb: 0.5,
@@ -416,11 +418,11 @@ export const AgentNode = ({ data }) => {
                     mb: 0.15,
                   }}
                 >
-                  <Typography sx={{ fontSize: 12, color: "#fff" }}>
+                  <Typography sx={{ fontSize: 11, color: "#fff" }}>
                     {ev.name}
                   </Typography>
                   <Typography
-                    sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}
+                    sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}
                   >
                     {Math.round(ev.score)}%
                   </Typography>
@@ -465,7 +467,7 @@ export const AgentNode = ({ data }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
               mb: 0.25,
@@ -482,19 +484,19 @@ export const AgentNode = ({ data }) => {
                 py: 0.15,
               }}
             >
-              <Typography sx={{ fontSize: 12, color: "#fff" }}>
+              <Typography sx={{ fontSize: 11, color: "#fff" }}>
                 {ann.label_name ||
                   ann.annotation_label_name ||
                   `Annotation ${i + 1}`}
               </Typography>
-              <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+              <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
                 {ann.score != null ? `${ann.score}` : ann.value || "—"}
               </Typography>
             </Box>
           ))}
           {annotations.length > 3 && (
             <Typography
-              sx={{ fontSize: 12, color: "rgba(255,255,255,0.4)", mt: 0.25 }}
+              sx={{ fontSize: 11, color: "rgba(255,255,255,0.4)", mt: 0.25 }}
             >
               +{annotations.length - 3} more
             </Typography>
@@ -566,16 +568,16 @@ export const AgentNode = ({ data }) => {
             },
             minWidth: isSentinel ? 44 : 80,
             justifyContent: isSentinel ? "center" : "flex-start",
-            cursor: isSentinel ? "default" : "pointer",
+            cursor: isFilterable ? "pointer" : "default",
             // Ghosts read as semi-transparent without losing the badge.
             opacity: isGhost ? 0.6 : isDimmed ? 0.3 : 1,
             transition: "all 150ms ease",
-            "&:hover": isSentinel
-              ? {}
-              : {
+            "&:hover": isFilterable
+              ? {
                   boxShadow: `0 0 0 2px ${diffRingColor ?? color.border}`,
                   opacity: 1,
-                },
+                }
+              : {},
           }}
         >
           {/* Diff badge (top-right) — only rendered when this node was tagged
@@ -598,7 +600,7 @@ export const AgentNode = ({ data }) => {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 lineHeight: 1,
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -636,9 +638,10 @@ export const AgentNode = ({ data }) => {
             {/* Show span count directly on the node for non-sentinel */}
             {!isSentinel && data.span_count > 0 && (
               <Typography
-                sx={{ fontSize: 12, color: "text.disabled", lineHeight: 1 }}
+                sx={{ fontSize: 11, color: "text.disabled", lineHeight: 1 }}
               >
-                {data.span_count.toLocaleString()} spans
+                {data.span_count.toLocaleString()}{" "}
+                {data.span_count === 1 ? "span" : "spans"}
               </Typography>
             )}
           </Box>
@@ -956,7 +959,7 @@ export const buildFlowData = (
         },
         label: "SKIPPED PATH",
         labelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fill: "#fff",
           fontWeight: 600,
           letterSpacing: 0,
@@ -991,7 +994,7 @@ export const buildFlowData = (
           ? `×${count} · ${monetaryCostLabel(null, edge.cost_coverage)}`
           : `×${count}`,
         labelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fill: edgeColor,
           fontWeight: 500,
           ...(showObserved && { opacity: dimOpacity }),
@@ -1069,21 +1072,21 @@ const ZoomControls = ({ isFullscreen, onToggleFullscreen }) => {
         onClick={() => zoomIn({ duration: 200 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:add-linear" width={14} />
+        <Iconify icon="solar:add-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
         onClick={() => zoomOut({ duration: 200 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:minus-linear" width={14} />
+        <Iconify icon="solar:minus-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
         onClick={() => fitView({ duration: 300, padding: 0.3 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:target-linear" width={14} />
+        <Iconify icon="solar:target-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
@@ -1097,7 +1100,7 @@ const ZoomControls = ({ isFullscreen, onToggleFullscreen }) => {
               ? "solar:quit-full-screen-linear"
               : "solar:full-screen-linear"
           }
-          width={14}
+          width={13}
         />
       </IconButton>
     </Box>
@@ -1160,6 +1163,7 @@ const AgentGraphInner = ({
   data,
   isLoading,
   isError,
+  refusal,
   pollingPaused,
   direction = "LR",
   onNodeClick,
@@ -1265,7 +1269,7 @@ const AgentGraphInner = ({
         <Typography
           variant="body2"
           color="text.secondary"
-          sx={{ fontSize: 12 }}
+          sx={{ fontSize: 11 }}
         >
           {GRAPH_LOADING_MESSAGE}
         </Typography>
@@ -1284,8 +1288,9 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography variant="body2" sx={{ fontSize: 12 }}>
-          We couldn&apos;t load the agent graph. Please retry in a moment.
+        <Typography variant="body2" sx={{ fontSize: 11 }}>
+          {refusal ||
+            "We couldn't load the agent graph. Please retry in a moment."}
         </Typography>
       </Box>
     );
@@ -1302,7 +1307,7 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography role="status" variant="body2" sx={{ fontSize: 12 }}>
+        <Typography role="status" variant="body2" sx={{ fontSize: 11 }}>
           {AGGREGATION_POLLING_PAUSED_MESSAGE}
         </Typography>
       </Box>
@@ -1320,7 +1325,7 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography variant="body2" sx={{ fontSize: 12 }}>
+        <Typography variant="body2" sx={{ fontSize: 11 }}>
           No agent graph data available
         </Typography>
       </Box>
@@ -1397,11 +1402,7 @@ const AgentGraphInner = ({
         elementsSelectable={false}
         zoomOnScroll={false}
         onNodeClick={(_, node) => {
-          if (
-            node.data?.type !== "start" &&
-            node.data?.type !== "end" &&
-            onNodeClick
-          ) {
+          if (isFilterableAgentNode(node?.data) && onNodeClick) {
             onNodeClick(node.data);
           }
         }}
@@ -1426,6 +1427,7 @@ AgentGraphInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,
@@ -1454,6 +1456,7 @@ AgentGraph.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,

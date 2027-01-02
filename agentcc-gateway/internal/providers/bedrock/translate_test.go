@@ -3,8 +3,10 @@ package bedrock
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,17 +40,17 @@ func mockImageDownloadClient(t *testing.T, mediaType, body string) {
 
 // An image URL in a request must not reach an internal address, including
 // the metadata services outside link-local.
-func TestDownloadImageAsBase64_RefusesInternalAddresses(t *testing.T) {
+func TestNamedFile_RefusesInternalAddresses(t *testing.T) {
 	for _, url := range []string{
 		"http://127.0.0.1/cat.png",
 		"http://100.64.0.1/cat.png",
 		"http://100.100.100.200/latest/meta-data", // Alibaba Cloud metadata
 		"http://168.63.129.16/machine",            // Azure WireServer
 	} {
-		_, _, err := downloadImageAsBase64(url)
+		_, _, err := newNamedFiles(t.Context()).load(url)
 		var blocked *netguard.BlockedError
 		if !errors.As(err, &blocked) {
-			t.Errorf("downloadImageAsBase64(%q) = %v, want the connection refused", url, err)
+			t.Errorf("load(%q) = %v, want the connection refused", url, err)
 		}
 	}
 }
@@ -635,8 +637,8 @@ func TestTranslateMessage_ToolResult(t *testing.T) {
 
 	bm := translateMessage(msg)
 
-	if bm.Role != "tool" {
-		t.Errorf("role = %q, want %q", bm.Role, "tool")
+	if bm.Role != "user" {
+		t.Errorf("role = %q, want %q", bm.Role, "user")
 	}
 
 	var blocks []bedrockContentBlock
@@ -903,7 +905,7 @@ func TestConvertImageToBedrock_DataURI_JPEG(t *testing.T) {
 func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
 	mockImageDownloadClient(t, "image/jpeg", "photo-bytes")
 
-	block := convertImageToBedrock("https://example.com/photo.jpg")
+	block := newNamedFiles(t.Context()).image("https://example.com/photo.jpg")
 	if block == nil {
 		t.Fatal("expected non-nil block")
 	}
@@ -1301,6 +1303,13 @@ func TestTranslateResponse_StopReasonMapping(t *testing.T) {
 		{"max_tokens", "max_tokens", "length"},
 		{"stop_sequence", "stop_sequence", "stop"},
 		{"tool_use", "tool_use", "tool_calls"},
+		{"context full", "model_context_window_exceeded", "length"},
+		{"refusal", "refusal", "content_filter"},
+		{"content filtered", "content_filtered", "content_filter"},
+		{"guardrail", "guardrail_intervened", "content_filter"},
+		{"malformed output", "malformed_model_output", "length"},
+		{"malformed call", "malformed_tool_use", "length"},
+		{"paused", "pause_turn", "length"},
 		{"unknown_reason", "unknown_reason", "stop"},
 		{"empty_reason", "", "stop"},
 	}
@@ -1770,11 +1779,10 @@ func TestExtractTextContent(t *testing.T) {
 // ===========================================================================
 
 func TestTranslateRequest_MergesConsecutiveToolMessages(t *testing.T) {
-	// translate.go merges by role only; it does not rewrite "tool" to "user"
-	// (that's a separate concern owned by the Messages API path, which is
-	// defensive — Converse is the primary). What we assert here is that the
-	// two consecutive same-role messages collapse into one, with both
-	// tool_result blocks preserved.
+	// translate.go merges consecutive tool results by role. A tool result is sent
+	// as a user message (the Messages API has no tool role), and the two
+	// consecutive results collapse into one message with both tool_result blocks
+	// preserved.
 	req := &models.ChatCompletionRequest{
 		Model: "claude-3-sonnet",
 		Messages: []models.Message{
@@ -1881,10 +1889,9 @@ func TestTranslateRequest_DoesNotMergeUserFollowingToolResult(t *testing.T) {
 
 	br, _ := translateRequest(req)
 
-	// Expect: user(do X), assistant(tool_use), tool(tool_result), user(and now Y)
-	// Note: translate.go does not rewrite "tool" to "user", so tool stays
-	// distinct. The key invariant is that the trailing user turn is NOT
-	// merged into the tool message.
+	// Expect: user(do X), assistant(tool_use), user(tool_result), user(and now Y)
+	// The key invariant is that the trailing user turn is NOT merged into the
+	// tool-result message.
 	if len(br.Messages) != 4 {
 		t.Fatalf("expected 4 messages (no bundling of trailing user turn), got %d", len(br.Messages))
 	}
@@ -1924,6 +1931,7 @@ func TestBuildConverseRequest_DoesNotMergeUserFollowingToolResult(t *testing.T) 
 			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
 			{Role: "user", Content: json.RawMessage(`"and now Y"`)},
 		},
+		Tools: []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "f"}}},
 	}
 
 	cr, _ := buildConverseRequest(req)
@@ -1966,5 +1974,114 @@ func TestBuildConverseRequest_MergesConsecutiveToolMessages(t *testing.T) {
 	}
 	if len(cr.Messages[2].Content) != 2 {
 		t.Errorf("merged content blocks = %d, want 2", len(cr.Messages[2].Content))
+	}
+}
+
+func TestTranslateRequest_ToolResultIsSentAsAUserMessage(t *testing.T) {
+	req := &models.ChatCompletionRequest{
+		Model: "claude-3-sonnet",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"do X"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{
+				{ID: "call_1", Type: "function", Function: models.FunctionCall{Name: "f", Arguments: `{}`}},
+			}},
+			{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+		},
+	}
+
+	br, _ := translateRequest(req)
+
+	if len(br.Messages) != 3 {
+		t.Fatalf("expected 3 messages, got %d", len(br.Messages))
+	}
+	for i, m := range br.Messages {
+		if m.Role != "user" && m.Role != "assistant" {
+			t.Errorf("message[%d] role = %q, want user or assistant", i, m.Role)
+		}
+	}
+	if br.Messages[2].Role != "user" || !messageContentHasToolResult(br.Messages[2].Content) {
+		t.Errorf("message[2] = %+v, want a user message holding the tool_result", br.Messages[2])
+	}
+}
+
+// Very many tool results in a row are merged in one pass: what it allocates
+// grows with their number, not with its square.
+func TestTranslateRequest_MergesManyToolMessages(t *testing.T) {
+	const n = 1_000
+	req := &models.ChatCompletionRequest{Model: "claude-3-sonnet"}
+	for i := range n {
+		req.Messages = append(req.Messages, models.Message{Role: "tool", ToolCallID: fmt.Sprintf("call_%d", i), Content: json.RawMessage(`"r"`)})
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	br, _ := translateRequest(req)
+	runtime.ReadMemStats(&after)
+	var blocks []bedrockContentBlock
+	if len(br.Messages) != 1 || json.Unmarshal(br.Messages[0].Content, &blocks) != nil || len(blocks) != n {
+		t.Fatalf("%d messages with %d blocks, want one with %d", len(br.Messages), len(blocks), n)
+	}
+	for i, block := range blocks {
+		if block.Type != "tool_result" || block.ToolUseID != fmt.Sprintf("call_%d", i) {
+			t.Fatalf("block %d is a %s for %s", i, block.Type, block.ToolUseID)
+		}
+	}
+	if used, limit := after.TotalAlloc-before.TotalAlloc, uint64(10_000*n); used > limit {
+		t.Errorf("%d results: %d bytes allocated, want at most %d", n, used, limit)
+	}
+}
+
+// An ARN is asked for as it stands, also when the provider's name is not in front.
+func TestAskedModelID(t *testing.T) {
+	const profile = "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123"
+	for model, want := range map[string]string{
+		profile: profile, "bedrock/" + profile: profile,
+		"bedrock/amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0": "amazon.nova-pro-v1:0",
+		// The ARN that names a Claude: Bedrock is asked for the plain id, as before.
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0":         "apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0":               "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+		"bedrock/arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0": "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.anthropic.claude-sonnet-4-20250514-v1:0",
+		"arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0":                            "arn:aws:bedrock:ap-southeast-1:123456789012:inference-profile/apac.amazon.nova-pro-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20240620-v1:0":                              "anthropic.claude-3-5-sonnet-20240620-v1:0",
+		"arn:aws-us-gov:bedrock:us-gov-west-1::foundation-model/anthropic.claude-3-haiku-20240307-v1:0":                      "anthropic.claude-3-haiku-20240307-v1:0",
+		"arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0":                                                   "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0",
+	} {
+		if got := askedModelID(model); got != want {
+			t.Errorf("askedModelID(%q) = %q, want %q", model, got, want)
+		}
+	}
+}
+
+// The body of a call is what json.Marshal gives for the request, also when its system text
+// goes as blocks.
+func TestInvokeBodyIsWhatJSONMarshalGives(t *testing.T) {
+	for name, c := range map[string]struct {
+		system string
+		blocks int
+	}{
+		"system text":   {`"a < b & c \u2028"`, 0},
+		"system blocks": {`[{"type":"text","text":"a < b & c \u2028","cache_control":{ "type": "ephemeral" }},{"type":"text","text":"d"}]`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{Model: "anthropic.claude-haiku-4-5-20251001-v1:0", Messages: []models.Message{
+				{Role: "system", Content: json.RawMessage(c.system)},
+				{Role: "user", Content: json.RawMessage(`"<b>hi</b>"`)},
+			}}
+			br, _ := translateRequest(req)
+			if len(br.SystemBlocks) != c.blocks {
+				t.Fatalf("%d system blocks, want %d", len(br.SystemBlocks), c.blocks)
+			}
+			want, err := json.Marshal(br)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := newInvokeBody(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer body.close()
+			if string(body.data) != string(want) {
+				t.Errorf("body\n%s\nwant\n%s", body.data, want)
+			}
+		})
 	}
 }

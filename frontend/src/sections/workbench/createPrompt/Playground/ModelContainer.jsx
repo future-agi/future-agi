@@ -274,8 +274,8 @@ const ModelContainer = ({
             buttonIcon={
               <Iconify
                 icon="solar:graph-linear"
-                width="16px"
-                height="16px"
+                width="14px"
+                height="14px"
                 sx={{
                   cursor: "pointer",
                   color: "text.primary",
@@ -371,8 +371,8 @@ const ModelContainer = ({
           >
             <SvgColor
               sx={{
-                height: 16,
-                width: 16,
+                height: 14,
+                width: 14,
                 color: "text.primary",
               }}
               src={"/assets/icons/ic_import.svg"}

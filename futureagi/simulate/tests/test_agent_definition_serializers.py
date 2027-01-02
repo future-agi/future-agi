@@ -561,6 +561,7 @@ class TestAgentDefinitionResponseSerializer:
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "has_vapi_public_key",
             "epoch_constraints",
         }
         assert set(data.keys()) == expected_fields
@@ -655,6 +656,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "can_settle_connector",
             "reading_environment",
             "environments_count",
             "no_code_changes_from",
@@ -1140,3 +1142,143 @@ class TestAgentTracingSetupUnit:
             "github_app_configured": False,
         }
         assert AgentTracingSetupSerializer(payload).data == payload
+
+
+@pytest.mark.unit
+class TestAgentWebsocketUrlSchemeValidation:
+    """Validate allowed URL schemes for websocket_url across create, edit, and model serializers."""
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "ftp://agent.example.com/chat",
+            "ftps://agent.example.com/chat",
+            "file:///etc/passwd",
+            "gopher://agent.example.com/chat",
+            "javascript:alert(1)",
+        ],
+    )
+    def test_rejects_disallowed_schemes_on_create_edit_and_model(self, bad_url):
+        from simulate.serializers.agent_definition import AgentDefinitionSerializer
+
+        create_serializer = AgentDefinitionCreateRequestSerializer(
+            data={
+                "agent_name": "Chat Agent",
+                "agent_type": "text",
+                "provider": "others",
+                "description": "Helpful assistant.",
+                "commit_message": "Initial version",
+                "websocket_url": bad_url,
+            }
+        )
+        assert not create_serializer.is_valid()
+        assert "websocket_url" in create_serializer.errors
+
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": bad_url}
+        )
+        assert not edit_serializer.is_valid()
+        assert "websocket_url" in edit_serializer.errors
+
+        model_serializer = AgentDefinitionSerializer(
+            data={
+                "agent_name": "Chat Agent",
+                "agent_type": "text",
+                "provider": "others",
+                "websocket_url": bad_url,
+            }
+        )
+        assert not model_serializer.is_valid()
+        assert "websocket_url" in model_serializer.errors
+
+    @pytest.mark.parametrize(
+        ("url", "chat_transport"),
+        [
+            ("http://agent.example.com/chat", None),
+            ("https://agent.example.com/chat", None),
+            ("ws://agent.example.com/ws", {"transport": "websocket"}),
+            ("wss://agent.example.com/ws", {"transport": "websocket"}),
+        ],
+    )
+    def test_allows_http_and_websocket_schemes_on_create_and_edit(
+        self, url, chat_transport
+    ):
+        create_payload = {
+            "agent_name": "Chat Agent",
+            "agent_type": "text",
+            "provider": "others",
+            "description": "Helpful assistant.",
+            "commit_message": "Initial version",
+            "websocket_url": url,
+        }
+        if chat_transport is not None:
+            create_payload["chat_transport"] = chat_transport
+        create_serializer = AgentDefinitionCreateRequestSerializer(data=create_payload)
+        assert create_serializer.is_valid(), create_serializer.errors
+
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": url}
+        )
+        assert edit_serializer.is_valid(), edit_serializer.errors
+
+    @pytest.mark.parametrize("empty_value", ["", None])
+    def test_edit_allows_blank_and_null_websocket_url(self, empty_value):
+        edit_serializer = AgentDefinitionEditRequestSerializer(
+            data={"websocket_url": empty_value}
+        )
+        assert edit_serializer.is_valid(), edit_serializer.errors
+
+    def test_mask_websocket_url_masks_unreadable_url_without_raising(self):
+        from simulate.services.agent_definition import MASKED_VALUE, mask_websocket_url
+
+        unreadable = "https://user:secret@[::1/v1/chat/completions?token=abc"
+        masked = mask_websocket_url(unreadable)
+        assert masked == MASKED_VALUE
+        assert "secret" not in masked
+        assert "abc" not in masked
+
+    @pytest.mark.parametrize(
+        ("stored_url", "valid_url", "invalid_url"),
+        [
+            (
+                "https://[::1/v1/chat/completions",
+                "https://elsewhere.example.test/v1/chat/completions",
+                "wss://elsewhere.example.test/chat",
+            ),
+            (
+                "wss://[::1/chat",
+                "wss://elsewhere.example.test/chat",
+                "https://elsewhere.example.test/chat",
+            ),
+        ],
+    )
+    def test_edit_change_validation_handles_unreadable_stored_websocket_url(
+        self, stored_url, valid_url, invalid_url
+    ):
+        from types import SimpleNamespace
+
+        from rest_framework import serializers as drf_serializers
+
+        from simulate.serializers.requests.agent_definition import (
+            validate_agent_edit_changes,
+        )
+        from simulate.services.agent_definition import MASKED_VALUE
+
+        agent = SimpleNamespace(
+            provider="others",
+            agent_type="text",
+            websocket_url=stored_url,
+            active_version=None,
+            latest_version=None,
+        )
+
+        validate_agent_edit_changes(agent, {"websocket_url": valid_url})
+
+        with pytest.raises(drf_serializers.ValidationError) as exc:
+            validate_agent_edit_changes(agent, {"websocket_url": invalid_url})
+        assert "websocket_url" in exc.value.detail
+
+        if stored_url.startswith("wss://"):
+            with pytest.raises(drf_serializers.ValidationError) as masked_exc:
+                validate_agent_edit_changes(agent, {"websocket_url": MASKED_VALUE})
+            assert "websocket_url" in masked_exc.value.detail

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zalando"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zalando Partner"
 description: "European fashion marketplace API managing partner product feeds, EAN stock, prices, and orders."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.merchants.zalando.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.merchants.zalando.com/"

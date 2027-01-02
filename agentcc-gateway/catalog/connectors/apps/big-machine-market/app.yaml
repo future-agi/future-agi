@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: big-machine-market
+version: 1.0.0
+name: BIG Machine Market
+description: AI-native metered.001 interpretation and state-deviation checks over x402.
+vendor:
+  name: BIG Machine Market
+  domains:
+  - bruengerinvestmentgroup.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://market.bruengerinvestmentgroup.com/market
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://market.bruengerinvestmentgroup.com/market
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

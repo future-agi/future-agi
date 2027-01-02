@@ -5,9 +5,13 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
+from mcp_server.generated_registry import registry
 from mcp_server.tool_generation import (
     ToolGenerationError,
+    _apply_guide,
+    _drop_repeated_words,
     _json_schema,
+    _load_document,
     generate_tool_manifest,
 )
 
@@ -19,9 +23,11 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 def test_committed_catalog_generates_expected_tools():
     manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
 
-    assert manifest["tool_count"] == 249
+    catalog_tools = _load_document(CATALOG_PATH)["tools"]
+    assert manifest["tool_count"] == len(manifest["tools"]) == len(catalog_tools) > 0
     tool_names = [tool["name"] for tool in manifest["tools"]]
     assert len(tool_names) == len(set(tool_names))
+    assert set(tool_names) == {tool["name"] for tool in catalog_tools}
     assert {
         "whoami",
         "list_datasets",
@@ -134,11 +140,20 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
     }
     assert external == {
         "run_prompt",
+        "update_agent",
         "add_dataset_prompt",
         "update_dataset_prompt",
         "run_dataset_prompts",
         "run_dataset_evals",
         "test_evaluation",
+        "run_evaluation",
+        # run=true scores every row at once.
+        "configure_dataset_evaluation",
+        # An AI agent reads the trace.
+        "start_error_cluster_analysis",
+        # A rule sends email and Slack messages.
+        "create_alert_rule",
+        "update_alert_rule",
         # Read the agent's source in a sandbox, or reach GitHub or the provider.
         "scan_agent_source",
         # Reads a Vapi or Retell assistant and checks its credentials with the provider.
@@ -370,13 +385,16 @@ def test_catalog_exposes_actual_pagination_and_typed_dataset_rows():
     for name in [
         "list_projects",
         "list_eval_groups",
-        "list_spans",
         "search_traces",
         "list_sessions",
     ]:
         fields = tools[name]["inputSchema"]["properties"]
         assert {"page_number", "page_size"} <= fields.keys(), name
         assert not {"page", "limit"} & fields.keys(), name
+    # Spans have no numbered page for an agent: a cursor reads on.
+    spans = tools["list_spans"]["inputSchema"]["properties"]
+    assert {"cursor", "page_size"} <= spans.keys()
+    assert not {"page_number", "page", "limit"} & spans.keys()
     assert {"page", "limit", "search", "status"} <= tools["list_test_executions"][
         "inputSchema"
     ]["properties"].keys()
@@ -505,3 +523,182 @@ def test_a_list_query_filter_takes_one_value_a_list_or_null():
     assert not agents.is_valid({"agent_type": "fax"})
     assert not agents.is_valid({"agent_type": ["voice", "fax"]})
     assert not agents.is_valid({"source": "not-a-source"})
+
+
+def test_guide_takes_a_harmful_default_out_of_the_schema():
+    schema = {
+        "properties": {
+            "cursor_mode": {"type": "boolean", "default": False},
+            "page_number": {
+                "anyOf": [{"type": "integer", "default": 0}, {"type": "null"}],
+                "default": 0,
+            },
+            "page_size": {"type": "integer", "default": 30},
+        }
+    }
+    mapping = {"path": [], "query": ["cursor_mode", "page_number", "page_size"]}
+    mapping["body"] = []
+
+    _apply_guide(
+        "tool", {"no_default": ["cursor_mode", "page_number"]}, schema, mapping
+    )
+
+    assert schema["properties"] == {
+        "cursor_mode": {"type": "boolean"},
+        "page_number": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "page_size": {"type": "integer", "default": 30},
+    }
+    assert mapping["query"] == ["cursor_mode", "page_number", "page_size"]
+
+
+def test_no_tool_shows_a_default_that_it_refuses():
+    wrong = [
+        (tool.name, name)
+        for tool in registry.list_all()
+        for name, node in tool.input_schema["properties"].items()
+        if "enum" in node and node.get("default", node["enum"][0]) not in node["enum"]
+    ]
+    assert wrong == []
+    paging = registry.get("list_trace_properties").input_schema["properties"]
+    assert "default" not in paging["cursor_mode"]
+
+
+def test_guide_refuses_no_default_for_an_unknown_input():
+    schema = {"properties": {"page_size": {"type": "integer", "default": 30}}}
+
+    with pytest.raises(ToolGenerationError, match="Cannot take the default of 'page'"):
+        _apply_guide(
+            "tool",
+            {"no_default": ["page"]},
+            schema,
+            {"query": ["page_size"], "body": []},
+        )
+
+
+def test_guide_drops_nested_inputs_and_the_definitions_only_they_used():
+    item = {
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "string"},
+            "label": {"$ref": "#/definitions/Label"},
+        },
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "model": {"type": "string"},
+            "items": {"type": "array", "items": {"$ref": "#/definitions/Item"}},
+        },
+        "definitions": {"Item": item, "Label": {"type": "string"}},
+    }
+    mapping = {"path": [], "query": [], "body": ["model", "items"]}
+
+    _apply_guide("tool", {"drop": ["items.label"]}, schema, mapping)
+
+    assert set(schema["definitions"]) == {"Item"}
+    assert set(schema["definitions"]["Item"]["properties"]) == {"id"}
+    assert mapping["body"] == ["model", "items"]
+    with pytest.raises(ToolGenerationError, match="Cannot drop"):
+        _apply_guide("tool", {"drop": ["items.id"]}, schema, mapping)
+
+
+def test_online_evaluation_tools_are_wired_for_an_agent():
+    tools = {
+        tool["name"]: tool
+        for tool in generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)["tools"]
+    }
+
+    assert "project_id" in tools["list_eval_configs"]["inputSchema"]["properties"]
+    for name in ("create_eval_task", "update_eval_task"):
+        schema = tools[name]["inputSchema"]
+        assert len(json.dumps(schema, separators=(",", ":"))) < 5000
+        assert not {"status", "webhook_url"} & set(schema["properties"])
+
+
+def test_words_that_say_the_same_twice_leave_the_schema():
+    schema = {
+        "properties": {
+            "trace_id": {"title": "Trace id", "type": "string"},
+            "title": {"title": "Heading", "type": "string"},
+            "label": {
+                "anyOf": [
+                    {"title": "Label", "type": "string", "description": "Old words"},
+                    {"type": "null"},
+                ],
+                "description": "Words of the guide",
+            },
+            "mode": {
+                "anyOf": [
+                    {"type": "string", "description": "Only text here"},
+                    {"type": "null"},
+                ]
+            },
+        }
+    }
+
+    _drop_repeated_words(schema)
+
+    assert schema["properties"] == {
+        "trace_id": {"type": "string"},
+        "title": {"title": "Heading", "type": "string"},
+        "label": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "description": "Words of the guide",
+        },
+        "mode": {
+            "anyOf": [
+                {"type": "string", "description": "Only text here"},
+                {"type": "null"},
+            ]
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("surface", "message"),
+    [
+        ({"core": ["one"], "short": {"two": []}}, "Only a core tool can be short"),
+        ({"core": ["one"], "short": {"one": ["nope"]}}, "Cannot leave 'nope' out"),
+    ],
+)
+def test_short_names_optional_inputs_of_core_tools(tmp_path, surface, message):
+    catalog = _catalog_with(tmp_path, "one", "two")
+    (tmp_path / "surface.yaml").write_text(json.dumps(surface))
+    with pytest.raises(ToolGenerationError, match=message):
+        generate_tool_manifest(CONTRACT_PATH, catalog)
+
+
+def test_a_required_input_stays_in_the_default_list(tmp_path):
+    catalog = tmp_path / "tools.json"
+    tool = {
+        "name": "get_dataset",
+        "group": "datasets",
+        "description": "Read a dataset",
+        "operation": {
+            "method": "GET",
+            "path": "/model-hub/develops/{dataset_id}/get-dataset-table/",
+        },
+    }
+    catalog.write_text(json.dumps({"version": 1, "tools": [tool]}))
+    for field, fails in (("dataset_id", True), ("sort", False)):
+        surface = {"core": ["get_dataset"], "short": {"get_dataset": [field]}}
+        (tmp_path / "surface.yaml").write_text(json.dumps(surface))
+        if fails:
+            with pytest.raises(ToolGenerationError, match="Cannot leave"):
+                generate_tool_manifest(CONTRACT_PATH, catalog)
+        else:
+            [made] = generate_tool_manifest(CONTRACT_PATH, catalog)["tools"]
+            assert made["short"] == ["sort"]
+            assert "sort" in made["inputSchema"]["properties"]
+
+
+def test_an_edit_of_a_prompt_column_requires_its_config():
+    # The API refuses a request without it; an empty object keeps all settings.
+    schema = registry.get("update_dataset_prompt").input_schema
+    assert "config" in schema["required"]
+
+
+def test_a_credit_limit_says_what_a_credit_is_worth():
+    text = registry.get("run_environment").input_schema["properties"]["max_credits"]
+    assert "100 credits are $1" in text["description"]

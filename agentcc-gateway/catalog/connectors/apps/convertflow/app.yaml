@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "convertflow"
-version: "1.0.0"
+version: "1.0.1"
 name: "ConvertFlow"
 description: "No-code funnel, quiz, and personalized website CTA builder syncing leads with marketing tools."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.convertflow.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.convertflow.com/"

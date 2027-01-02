@@ -56,6 +56,126 @@ import copy
 MAX_CONCURRENT_LLM_CALLS = 100
 _PROMPT_VARIABLE_CHUNK_SIZE = 10
 _PROMPT_VARIABLE_FALLBACK = "Could not generate this datapoint"
+_MAX_EMPTY_BATCH_RETRIES = 2
+_MAX_SINGLE_ROW_RETRIES = 2
+_BATCH_CONTAINER_KEYS = (
+    "datapoints",
+    "data",
+    "items",
+    "rows",
+    "results",
+    "records",
+)
+
+
+def _extract_batch_records(
+    validated_batch: Any,
+    schema_definitions: dict[str, Any],
+    *,
+    fallback_text: str = _PROMPT_VARIABLE_FALLBACK,
+) -> list[dict[str, Any]]:
+    """Normalize validated LLM batch output into schema-aligned row dicts.
+
+    Unwraps common container envelopes (e.g. ``{"datapoints": [...]}``), accepts
+    both digit-keyed and non-digit-keyed row dicts, and resolves case/space vs.
+    underscore field name variations before falling back to placeholder text.
+    """
+    schema_fields = list(schema_definitions.keys())
+    normalized_schema = [
+        (field, field.replace(" ", "_"), field.lower(), field.replace(" ", "_").lower())
+        for field in schema_fields
+    ]
+    schema_key_set = {
+        key
+        for field, underscored, lowered, underscored_lower in normalized_schema
+        for key in (field, underscored, lowered, underscored_lower)
+    }
+
+    source_iterable: Any
+    if isinstance(validated_batch, dict):
+        digit_key_records = {
+            str(key): value
+            for key, value in validated_batch.items()
+            if str(key).isdigit() and isinstance(value, dict)
+        }
+        if digit_key_records:
+            source_iterable = digit_key_records.values()
+        else:
+            unwrapped = None
+            for container_key in _BATCH_CONTAINER_KEYS:
+                if (
+                    container_key in validated_batch
+                    and container_key not in schema_definitions
+                ):
+                    candidate = validated_batch[container_key]
+                    if isinstance(candidate, list):
+                        unwrapped = candidate
+                        break
+                    if isinstance(candidate, dict):
+                        nested_dicts = [
+                            v for v in candidate.values() if isinstance(v, dict)
+                        ]
+                        if nested_dicts:
+                            unwrapped = nested_dicts
+                            break
+            if unwrapped is not None:
+                source_iterable = unwrapped
+            elif (
+                validated_batch
+                and all(isinstance(v, dict) for v in validated_batch.values())
+                and not any(
+                    str(k).strip().lower() in schema_key_set for k in validated_batch
+                )
+            ):
+                source_iterable = validated_batch.values()
+            else:
+                source_iterable = [validated_batch]
+    elif isinstance(validated_batch, list):
+        source_iterable = validated_batch
+    else:
+        source_iterable = [validated_batch]
+
+    records_to_add: list[dict[str, Any]] = []
+    for item in source_iterable:
+        if not isinstance(item, dict):
+            continue
+        record = item.copy()
+        lower_map = {str(k).strip().lower(): v for k, v in item.items()}
+        replaced_all_with_placeholder = True
+        for field, underscored, lowered, underscored_lower in normalized_schema:
+            if field in record:
+                value = record[field]
+            elif underscored in record:
+                value = record[underscored]
+            elif lowered in lower_map:
+                value = lower_map[lowered]
+            elif underscored_lower in lower_map:
+                value = lower_map[underscored_lower]
+            else:
+                value = None
+
+            if value is None or (isinstance(value, str) and value.strip() == ""):
+                field_def = schema_definitions.get(field)
+                schema_type = (
+                    field_def.get("type", "")
+                    if isinstance(field_def, dict)
+                    else (field_def if isinstance(field_def, str) else "")
+                )
+                if schema_type in {"json", "object", "dict"}:
+                    record[field] = {}
+                elif schema_type in {"array", "list"}:
+                    record[field] = []
+                else:
+                    record[field] = fallback_text
+            else:
+                record[field] = value
+
+            if record.get(field) != fallback_text:
+                replaced_all_with_placeholder = False
+        if schema_fields and replaced_all_with_placeholder:
+            continue
+        records_to_add.append(record)
+    return records_to_add
 
 
 class AbortFlow(Exception):
@@ -1467,6 +1587,8 @@ class SyntheticDataAgent:
                 fix_batch_size = remaining_data_points
             else:
                 remaining_data_points = fix_batch_size
+            consecutive_empty_batches = 0
+            single_row_failures = 0
             while remaining_data_points > 0:
                 # Adjust batch size dynamically based on remaining data points
                 batch_size = min(remaining_data_points, max_batch_size)
@@ -1557,57 +1679,31 @@ INSTRUCTION: """ + str(ins_subset[i])
                     )
                     try:
                         # Add validated data to plan_data while filtering out metadata entries
-                        fallback_text = "Could not generate this datapoint"
                         schema_definitions = params.get("schema", {}) or {}
-                        schema_fields = list(schema_definitions.keys())
-                        records_to_add: List[Dict[str, Any]] = []
-
-                        if isinstance(validated_batch, dict):
-                            digit_key_records = {
-                                str(key): value
-                                for key, value in validated_batch.items()
-                                if str(key).isdigit()
-                            }
-                            source_iterable = (
-                                digit_key_records.values()
-                                if digit_key_records
-                                else [validated_batch]
-                            )
-                        elif isinstance(validated_batch, list):
-                            source_iterable = validated_batch
-                        else:
-                            source_iterable = [validated_batch]
-
-                        for item in source_iterable:
-                            if not isinstance(item, dict):
-                                continue
-                            record = item.copy()
-                            replaced_all_with_placeholder = True
-                            for field in schema_fields:
-                                value = record.get(field)
-                                if value is None or (
-                                    isinstance(value, str) and value.strip() == ""
-                                ):
-                                    schema_type = (
-                                        schema_definitions.get(field) or {}
-                                    ).get("type", "")
-                                    if schema_type in {"json", "object", "dict"}:
-                                        record[field] = {}
-                                    elif schema_type in {"array", "list"}:
-                                        record[field] = []
-                                    else:
-                                        record[field] = fallback_text
-                                if record.get(field) != fallback_text:
-                                    replaced_all_with_placeholder = False
-                            if schema_fields and replaced_all_with_placeholder:
-                                continue
-                            records_to_add.append(record)
-
-                        plan_data.extend(records_to_add)
-                        actual_added = len(records_to_add)
-                        remaining_data_points -= (
-                            actual_added if actual_added > 0 else batch_size
+                        records_to_add = _extract_batch_records(
+                            validated_batch, schema_definitions
                         )
+
+                        actual_added = len(records_to_add)
+                        if actual_added > 0:
+                            plan_data.extend(records_to_add)
+                            remaining_data_points -= actual_added
+                            consecutive_empty_batches = 0
+                            single_row_failures = 0
+                        elif consecutive_empty_batches < _MAX_EMPTY_BATCH_RETRIES:
+                            consecutive_empty_batches += 1
+                            logger.warning(
+                                "Batch produced no usable datapoints; retrying",
+                                plan_id=plan_id,
+                                batch_size=batch_size,
+                                attempt=consecutive_empty_batches,
+                                max_retries=_MAX_EMPTY_BATCH_RETRIES,
+                            )
+                            if max_batch_size > 1:
+                                max_batch_size -= 1
+                        else:
+                            consecutive_empty_batches = 0
+                            remaining_data_points -= batch_size
                         batch_try += 1
                     except Exception as e:
                         logger.exception(
@@ -1618,6 +1714,15 @@ INSTRUCTION: """ + str(ins_subset[i])
                         f"Error generating data with batch size {batch_size}: {e}. Reducing batch size."
                     )
                     if batch_size <= 1:
+                        if single_row_failures < _MAX_SINGLE_ROW_RETRIES:
+                            single_row_failures += 1
+                            logger.warning(
+                                "Single-row batch failed; retrying",
+                                plan_id=plan_id,
+                                attempt=single_row_failures,
+                                max_retries=_MAX_SINGLE_ROW_RETRIES,
+                            )
+                            continue
                         logger.error(
                             "Error: Unable to generate valid data even with batch size 1. Please increase token limit."
                         )
@@ -1707,6 +1812,8 @@ INSTRUCTION: """ + str(ins_subset[i])
                 fix_batch_size = remaining_data_points
             else:
                 remaining_data_points = fix_batch_size
+            consecutive_empty_batches = 0
+            single_row_failures = 0
             while remaining_data_points > 0:
                 batch_size = min(remaining_data_points, max_batch_size)
                 start_idx = (
@@ -1788,57 +1895,31 @@ INSTRUCTION: """ + str(ins_subset[i])
                         generated_batch, params
                     )
                     try:
-                        fallback_text = "Could not generate this datapoint"
                         schema_definitions = params.get("schema", {}) or {}
-                        schema_fields = list(schema_definitions.keys())
-                        records_to_add: List[Dict[str, Any]] = []
-
-                        if isinstance(validated_batch, dict):
-                            digit_key_records = {
-                                str(key): value
-                                for key, value in validated_batch.items()
-                                if str(key).isdigit()
-                            }
-                            source_iterable = (
-                                digit_key_records.values()
-                                if digit_key_records
-                                else [validated_batch]
-                            )
-                        elif isinstance(validated_batch, list):
-                            source_iterable = validated_batch
-                        else:
-                            source_iterable = [validated_batch]
-
-                        for item in source_iterable:
-                            if not isinstance(item, dict):
-                                continue
-                            record = item.copy()
-                            replaced_all_with_placeholder = True
-                            for field in schema_fields:
-                                value = record.get(field)
-                                if value is None or (
-                                    isinstance(value, str) and value.strip() == ""
-                                ):
-                                    schema_type = (
-                                        schema_definitions.get(field) or {}
-                                    ).get("type", "")
-                                    if schema_type in {"json", "object", "dict"}:
-                                        record[field] = {}
-                                    elif schema_type in {"array", "list"}:
-                                        record[field] = []
-                                    else:
-                                        record[field] = fallback_text
-                                if record.get(field) != fallback_text:
-                                    replaced_all_with_placeholder = False
-                            if schema_fields and replaced_all_with_placeholder:
-                                continue
-                            records_to_add.append(record)
-
-                        plan_data.extend(records_to_add)
-                        actual_added = len(records_to_add)
-                        remaining_data_points -= (
-                            actual_added if actual_added > 0 else batch_size
+                        records_to_add = _extract_batch_records(
+                            validated_batch, schema_definitions
                         )
+
+                        actual_added = len(records_to_add)
+                        if actual_added > 0:
+                            plan_data.extend(records_to_add)
+                            remaining_data_points -= actual_added
+                            consecutive_empty_batches = 0
+                            single_row_failures = 0
+                        elif consecutive_empty_batches < _MAX_EMPTY_BATCH_RETRIES:
+                            consecutive_empty_batches += 1
+                            logger.warning(
+                                "Batch produced no usable datapoints; retrying",
+                                plan_id=plan_id,
+                                batch_size=batch_size,
+                                attempt=consecutive_empty_batches,
+                                max_retries=_MAX_EMPTY_BATCH_RETRIES,
+                            )
+                            if max_batch_size > 1:
+                                max_batch_size -= 1
+                        else:
+                            consecutive_empty_batches = 0
+                            remaining_data_points -= batch_size
                         batch_try += 1
                     except Exception as e:
                         logger.exception(
@@ -1849,6 +1930,15 @@ INSTRUCTION: """ + str(ins_subset[i])
                         f"Error generating data with batch size {batch_size}: {e}. Reducing batch size."
                     )
                     if batch_size <= 1:
+                        if single_row_failures < _MAX_SINGLE_ROW_RETRIES:
+                            single_row_failures += 1
+                            logger.warning(
+                                "Single-row batch failed; retrying",
+                                plan_id=plan_id,
+                                attempt=single_row_failures,
+                                max_retries=_MAX_SINGLE_ROW_RETRIES,
+                            )
+                            continue
                         logger.error(
                             "Error: Unable to generate valid data even with batch size 1. Please increase token limit."
                         )

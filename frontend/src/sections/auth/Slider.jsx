@@ -61,8 +61,8 @@ export default function MUIWithSwiper() {
             >
               <Typography
                 sx={{
-                  fontSize: "24px",
-                  lineHeight: "32px",
+                  fontSize: "22px",
+                  lineHeight: "29px",
                   fontWeight: 500,
                   mb: 1,
                 }}
@@ -72,8 +72,8 @@ export default function MUIWithSwiper() {
               <Typography
                 sx={{
                   fontWeight: 400,
-                  fontSize: "20px",
-                  lineHeight: "30px",
+                  fontSize: "18px",
+                  lineHeight: "27px",
                   mb: 4,
                 }}
               >

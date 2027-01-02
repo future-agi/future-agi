@@ -82,7 +82,7 @@ export default function LogViewer({
           px: 1.5,
           py: 1,
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.65,
           color: "text.primary",
           bgcolor: "background.subtle",
@@ -96,9 +96,11 @@ export default function LogViewer({
           >
             {state === LOG_STATE.CONNECTING
               ? "Waiting for the first line…"
-              : source === "build" && hiddenCount > 0
-                ? "No build output yet."
-                : emptyText}
+              : state === LOG_STATE.ERROR
+                ? "This log could not be read."
+                : source === "build" && hiddenCount > 0
+                  ? "No build output yet."
+                  : emptyText}
           </Typography>
         ) : (
           entries.map((entry) => (

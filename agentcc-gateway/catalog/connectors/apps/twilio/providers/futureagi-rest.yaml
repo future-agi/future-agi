@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "twilio"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "1.2.0"
 kind: "rest"
+hostKind: "vendor_saas"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -57,3 +58,108 @@ x-gateway:
       - "connect"
       - "list_tools"
       - "invoke"
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Twilio-Signature: the vendor signs the public request URL and sorted form parameters with HMAC-SHA1; without server.connector_trigger_public_url the endpoint is unavailable.
+triggers:
+  events:
+    - event: "delivered"
+      description: "Status callback for an outbound message whose MessageStatus is delivered."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Twilio-Signature"
+        prefix: ""
+        format: twilio-sha1
+        encoding: base64
+      payload:
+        eventIdPointer: "/MessageSid"
+        eventTypePointer: "/MessageStatus"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+    - event: "undelivered"
+      description: "Status callback for an outbound message whose MessageStatus is undelivered."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Twilio-Signature"
+        prefix: ""
+        format: twilio-sha1
+        encoding: base64
+      payload:
+        eventIdPointer: "/MessageSid"
+        eventTypePointer: "/MessageStatus"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+    - event: "failed"
+      description: "Status callback for an outbound message whose MessageStatus is failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Twilio-Signature"
+        prefix: ""
+        format: twilio-sha1
+        encoding: base64
+      payload:
+        eventIdPointer: "/MessageSid"
+        eventTypePointer: "/MessageStatus"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.twilio.com/docs/messaging/guides/track-outbound-message-status", fetchedAt: 2026-12-31 }
+    - event: "completed"
+      description: "Voice status callback for a call whose CallStatus is completed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Twilio-Signature"
+        prefix: ""
+        format: twilio-sha1
+        encoding: base64
+      payload:
+        eventIdPointer: "/CallSid"
+        eventTypePointer: "/CallStatus"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.twilio.com/docs/voice/twiml", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.twilio.com/docs/voice/twiml", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.twilio.com/docs/voice/twiml", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.twilio.com/docs/voice/twiml", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.twilio.com/docs/voice/twiml", fetchedAt: 2026-12-31 }

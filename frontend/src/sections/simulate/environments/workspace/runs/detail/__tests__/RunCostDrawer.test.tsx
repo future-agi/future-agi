@@ -24,7 +24,7 @@ function renderDrawer(
   );
 }
 
-const FINAL_DETAIL: RunCostDetailApi = {
+const FINAL_DETAIL: NonNullable<RunCostDetailApi> = {
   credits: 965,
   basis: "list_rate",
   state: "final",
@@ -70,6 +70,9 @@ describe("RunCostDrawer", () => {
     expect(screen.getByTestId("run-cost-drawer-meta")).toHaveTextContent(
       "Final · Run limit 1,000 credits · reached · standard rates",
     );
+    // Run cost copy must not promise list rates or a monthly free tier.
+    expect(document.body).not.toHaveTextContent(/list rates/i);
+    expect(document.body).not.toHaveTextContent(/monthly free tier/i);
 
     const simRow = screen.getByTestId("run-cost-action-simulation");
     expect(simRow).toHaveTextContent("Simulation");
@@ -174,6 +177,48 @@ describe("RunCostDrawer", () => {
       "Cost unavailable",
     );
     expect(screen.getByTestId("run-cost-unavailable")).toBeVisible();
+  });
+
+  it.each([
+    [
+      "names its memory",
+      { memory_gib_hours: 48, memory_rate_credits: 0.008 },
+      "Credits include memory: 48 GiB-hours at 0.008 / GiB-hour.",
+    ],
+    ["has an older server", {}, "Credits include memory."],
+    [
+      "has no memory figures",
+      { memory_gib_hours: null, memory_rate_credits: null },
+      "Credits include memory.",
+    ],
+    [
+      "has no memory rate",
+      { memory_gib_hours: 48, memory_rate_credits: null },
+      "Credits include memory.",
+    ],
+  ])("shows sandbox compute in hours when it %s", (_name, memory, says) => {
+    // The generated contract does not name this action, unit and memory yet.
+    const sandboxCompute = {
+      action: "sandbox compute",
+      quantity: 0.1234,
+      unit: "vcpu_hours",
+      rate_credits: 0.048,
+      credits: 0.02,
+      ...memory,
+    } as unknown as NonNullable<RunCostDetailApi>["by_action"][number];
+    renderDrawer({
+      ...FINAL_DETAIL,
+      by_action: [...FINAL_DETAIL.by_action, sandboxCompute],
+    });
+
+    const row = screen.getByTestId("run-cost-action-sandbox compute");
+    expect(row).toHaveTextContent("Sandbox compute");
+    expect(row).toHaveTextContent("0.12 vCPU-hours");
+    expect(row).toHaveTextContent("0.048 / vCPU-hour");
+    expect(
+      within(row).getByText(`Quantity and rate are for vCPU. ${says}`),
+    ).toBeVisible();
+    expect(row).not.toHaveTextContent(/\bmin\b/);
   });
 
   it("renders nothing when billing_off", () => {

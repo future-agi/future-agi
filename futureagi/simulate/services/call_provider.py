@@ -6,10 +6,16 @@ from django.db.models import Case, F, Func, JSONField, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, NullIf
 
-from simulate.models import AgentVersion, CallExecution, TestExecution
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    CallExecution,
+    TestExecution,
+)
 from tracer.models.observability_provider import ProviderChoices
 
 HOSTED_TARGET_PROVIDER = "hosted_target_provider"
+CHAT_ENDPOINT_LABEL = "Chat endpoint"
 # Legacy call-detail order, used only when no target provider was recorded or configured.
 _PAYLOAD_PROVIDER_ORDER = (
     ProviderChoices.VAPI.value,
@@ -20,6 +26,16 @@ _PAYLOAD_PROVIDER_ORDER = (
     ProviderChoices.TWILIO.value,
 )
 _GENUINE_LIVEKIT_KEYS = ("room_name", "egress_id", "usage", "tool_calls")
+
+
+def public_provider_call_data(data):
+    """Project LiveKit retention state without changing the stored provider payload."""
+    key = ProviderChoices.LIVEKIT.value
+    livekit = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(livekit, dict):
+        return data
+    private = {"recording_cleanup_intent", "recording_history", "recording_scope"}
+    return {**data, key: {k: v for k, v in livekit.items() if k not in private}}
 
 
 def record_hosted_voice_target(calls, version, provider: str) -> None:
@@ -140,6 +156,48 @@ def call_agent_provider(call: CallExecution) -> str | None:
         or _surface_provider_label(metadata if isinstance(metadata, dict) else None)
         or _payload_provider(call.provider_call_data)
     )
+
+
+def call_provider_label(call: CallExecution) -> str | None:
+    """The provider as a person reads it on one call. An agent reached at its own
+    endpoint is stored as "others", which covers a chat endpoint, a browser or
+    desktop agent, and anything else; this says which. It reads the run's job and
+    the version's runtime, so it is for one call, not a page of them."""
+    from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
+    from simulate.services.agent_definition import ENDPOINT_CONNECTORS
+
+    provider = call_agent_provider(call)
+    if provider != ProviderChoices.OTHERS.value:
+        return provider
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=call.test_execution_id
+        )
+        .only("id", "payload")
+        .first()
+    )
+    metadata = call.call_metadata if isinstance(call.call_metadata, dict) else None
+    if surface := _surface_provider_label(metadata, job=job):
+        return surface
+    version_id = call.agent_version_id or call.test_execution.agent_version_id
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=version_id
+        )
+        .only("id", "agent_payload")
+        .first()
+        if version_id
+        else None
+    )
+    connector = ((runtime.agent_payload if runtime else None) or {}).get("connector")
+    if connector:
+        is_chat = connector in ENDPOINT_CONNECTORS
+    else:
+        definition = call.test_execution.agent_definition
+        is_chat = getattr(definition, "agent_type", None) == (
+            AgentDefinition.AgentTypeChoices.TEXT
+        )
+    return CHAT_ENDPOINT_LABEL if is_chat else provider
 
 
 class _FirstObjectPayloadKey(Func):

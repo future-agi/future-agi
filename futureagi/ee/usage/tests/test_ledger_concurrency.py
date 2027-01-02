@@ -12,6 +12,7 @@ import pytest
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
 from ee.usage.models.billing_ledger import StripeEventLog
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
@@ -25,10 +26,6 @@ from ee.usage.tests.ledger_support import (
     run_concurrently,
     spend_record,
 )
-
-AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
-    "agentcc.auto_reload_terms"
-).AUTO_RELOAD_CONSENT_VERSION
 
 Kind = ManagedCreditEntry.Kind
 
@@ -152,7 +149,6 @@ def test_two_drain_workers_settle_and_credit_without_a_lost_update(schema_curren
 
 @pytest.mark.django_db(transaction=True)
 def test_two_workers_claim_auto_topup_once(schema_current):
-    pytest.importorskip("agentcc.services.auto_reload_consent")
     org = Organization.objects.create(name="Two auto top-up workers")
     from tfc.constants.roles import OrganizationRoles
 
@@ -178,3 +174,29 @@ def test_two_workers_claim_auto_topup_once(schema_current):
     assert errors == []
     claims = [c for c in results if c is not None]
     assert len(claims) == 1 and claims[0].seq == 1
+
+
+@pytest.mark.parametrize("already_low", [False, True], ids=["crossing", "already_low"])
+@pytest.mark.django_db(transaction=True)
+def test_two_debits_at_once_send_one_low_balance_mail(
+    schema_current, monkeypatch, already_low
+):
+    org = Organization.objects.create(name="Two debits, one mail")
+    queued = []
+    monkeypatch.setattr(
+        mc, "queue_low_balance_alert", lambda *args: queued.append(args)
+    )
+    mc.grant(org, 100_000_000, idempotency_key=new_id(), actor=None, note="test")
+    if already_low:
+        # As the update finds it: below the $20 level, and no mail sent.
+        mc.settle_spend(spend_record(org, new_id(), billed=85_000_000))
+        ManagedCreditAccount.objects.filter(organization=org).update(
+            last_credit_micros=None, low_balance_alerted=False
+        )
+        queued.clear()
+    billed = 1_000_000 if already_low else 85_000_000
+    results, errors = _two_workers(
+        lambda i: mc.settle_spend(spend_record(org, f"two-debits-{i}", billed=billed))
+    )
+    assert errors == [] and len(results) == 2
+    assert len(queued) == 1

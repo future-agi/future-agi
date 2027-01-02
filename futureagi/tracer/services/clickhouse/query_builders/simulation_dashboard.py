@@ -14,14 +14,20 @@ Breakdowns:
 - scenario, agent_definition, agent_version, call_type (voice/text), status
 """
 
+from __future__ import annotations
+
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from tracer.services.clickhouse.query_builders.dashboard import (
+    _PRESENCE_FILTER_OP_ALIAS,
     InvalidMetricCombinationError,
 )
 from tracer.services.clickhouse.query_builders.dashboard_base import (
+    CALENDAR_PRESETS,
     FILTER_OPERATORS,
     GRANULARITY_TO_CH,
     PRESET_RANGES,
@@ -30,7 +36,15 @@ from tracer.services.clickhouse.query_builders.dashboard_base import (
     _generate_time_buckets,
     _parse_dt,
     rescale_rate_to_percent,
+    resolve_calendar_preset,
 )
+from tracer.services.clickhouse.query_builders.filters import (
+    build_null_test_predicate,
+)
+
+if TYPE_CHECKING:
+    from simulate.models.eval_config import SimulateEvalConfig
+    from simulate.services.run_results_v3_scoring import EvalScoringSpec
 
 _SAFE_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
 
@@ -60,6 +74,194 @@ _STRING_DIMENSION_METRICS = frozenset(
         "persona_conversation_speed",
     }
 )
+
+
+def _sql_string_list(values: Iterable[str]) -> str:
+    """Format constant string tokens as SQL string literals."""
+    return ", ".join(
+        "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+        for value in values
+    )
+
+
+def _json_text(src: str, *path: str) -> str:
+    """ClickHouse twin of PostgreSQL ``->>`` over a pre-extracted JSON string.
+
+    ``JSONType`` returns the Enum8 value ``'Null'`` for missing paths and invalid
+    JSON (never ``''``), so comparing against ``'String'`` and ``'Null'`` covers
+    every branch safely.
+    """
+    if not path:
+        return (
+            f"multiIf(JSONType({src}) = 'String', JSONExtractString({src}), "
+            f"JSONType({src}) = 'Null', CAST(NULL, 'Nullable(String)'), {src})"
+        )
+    path_args = ", ".join(f"'{key}'" for key in path)
+    return (
+        f"multiIf(JSONType({src}, {path_args}) = 'String', "
+        f"JSONExtractString({src}, {path_args}), "
+        f"JSONType({src}, {path_args}) = 'Null', "
+        "CAST(NULL, 'Nullable(String)'), "
+        f"JSONExtractRaw({src}, {path_args}))"
+    )
+
+
+def _norm_text(expr: str) -> str:
+    return f"lower(trimBoth({expr}))"
+
+
+def _eval_measured_sql() -> str:
+    from simulate.services.run_results_v3_scoring import UNMEASURED_EVAL_STATUSES
+
+    status_expr = _norm_text(f"ifNull({_json_text('entry', 'status')}, '')")
+    return f"{status_expr} NOT IN ({_sql_string_list(UNMEASURED_EVAL_STATUSES)})"
+
+
+def _normalized_eval_number_sql(norm_expr: str, *, pass_fail: bool) -> str:
+    from simulate.services.run_results_v3_expressions import (
+        MAX_SCORE_TEXT_LENGTH,
+        RANGE_CHECKED_TEXT_PATTERN,
+        SCORE_MAGNITUDE_RANGE,
+    )
+
+    text_expr = f"ifNull({norm_expr}, '')"
+    pattern_sql = RANGE_CHECKED_TEXT_PATTERN.replace("\\", "\\\\").replace("'", "\\'")
+    low, high = SCORE_MAGNITUDE_RANGE
+    num_expr = f"toFloat64OrNull({text_expr})"
+    in_range = (
+        f"(length({text_expr}) <= {MAX_SCORE_TEXT_LENGTH} "
+        f"AND match({text_expr}, '{pattern_sql}') "
+        f"AND (NOT match(splitByChar('e', {text_expr})[1], '[1-9]') "
+        f"OR (isFinite({num_expr}) "
+        f"AND abs({num_expr}) >= {float(low)!r} "
+        f"AND abs({num_expr}) <= {float(high)!r})))"
+    )
+    if pass_fail:
+        converted = f"if({num_expr} > 0.0, 1.0, 0.0)"
+    else:
+        converted = (
+            f"least(greatest(if({num_expr} > 1.0, {num_expr} / 100.0, {num_expr}), "
+            "0.0), 1.0)"
+        )
+    return f"multiIf({in_range}, {converted}, CAST(NULL, 'Nullable(Float64)'))"
+
+
+def _raw_eval_score_sql(spec: EvalScoringSpec | None) -> str:
+    from simulate.services.run_results_v3_scoring import score_tokens
+
+    raw_text = (
+        "coalesce("
+        f"{_json_text('out', 'score')}, "
+        f"{_json_text('out', 'result')}, "
+        f"{_json_text('out', 'output')}, "
+        f"{_json_text('out', 'choice')}, "
+        f"{_json_text('out', 'value')}, "
+        f"{_json_text('out')}"
+        ")"
+    )
+    norm_raw = _norm_text(raw_text)
+    positive, negative = score_tokens(spec)
+    numeric_score = _normalized_eval_number_sql(
+        norm_raw,
+        pass_fail=spec is not None and spec.output_type == "pass_fail",
+    )
+    base_score = (
+        "multiIf("
+        f"ifNull({norm_raw} IN ({_sql_string_list(positive)}), 0), "
+        "CAST(1.0, 'Nullable(Float64)'), "
+        f"ifNull({norm_raw} IN ({_sql_string_list(negative)}), 0), "
+        "CAST(0.0, 'Nullable(Float64)'), "
+        f"{numeric_score})"
+    )
+    if spec is None:
+        return (
+            "multiIf("
+            "JSONType(out) = 'Object', "
+            "multiIf("
+            "JSONType(out, 'score') IN ('Int64', 'UInt64', 'Double'), "
+            f"{numeric_score}, "
+            "CAST(NULL, 'Nullable(Float64)')), "
+            f"{base_score})"
+        )
+    return base_score
+
+
+# Twin: cell_expressions in simulate/services/run_results_v3_queries.py; change both.
+# TODO: deterministic binding choice_scores weighting is not yet ported here.
+def _eval_cell_sql(spec: EvalScoringSpec | None) -> tuple[str, str, str]:
+    """Return ``(score_sql, passed_sql, failed_sql)`` over inner ``entry`` / ``out``."""
+    from simulate.services.run_results_v3_scoring import NATIVE_FAILED, NATIVE_PASSED
+
+    out_norm = _norm_text(_json_text("out"))
+    if spec is None:
+        score_sql = _raw_eval_score_sql(None)
+        passed_sql = f"ifNull({out_norm} IN ({_sql_string_list(NATIVE_PASSED)}), 0)"
+        failed_sql = f"ifNull({out_norm} IN ({_sql_string_list(NATIVE_FAILED)}), 0)"
+        return score_sql, passed_sql, failed_sql
+
+    final_pass = (
+        f"(ifNull({out_norm} = 'passed', 0) "
+        "OR JSONExtractRaw(out, 'failure') = 'false')"
+    )
+    final_fail = (
+        f"(ifNull({out_norm} = 'failed', 0) OR JSONExtractRaw(out, 'failure') = 'true')"
+    )
+    if spec.output_type != "pass_fail":
+        stored_verdict = (
+            f"ifNull({_norm_text(_json_text('entry', 'output_type'))} "
+            "IN ('pass/fail', 'pass_fail'), 0)"
+        )
+        final_pass = f"({final_pass} AND {stored_verdict})"
+        final_fail = f"({final_fail} AND {stored_verdict})"
+
+    if spec.threshold is None:
+        score_sql = (
+            f"multiIf({final_pass}, CAST(1.0, 'Nullable(Float64)'), "
+            f"{final_fail}, CAST(0.0, 'Nullable(Float64)'), "
+            "CAST(NULL, 'Nullable(Float64)'))"
+        )
+        return score_sql, final_pass, final_fail
+
+    raw_score = _raw_eval_score_sql(spec)
+    default_score = f"(1.0 - ({raw_score}))" if spec.reverse_output else raw_score
+    score_sql = (
+        f"multiIf({final_pass}, CAST(1.0, 'Nullable(Float64)'), "
+        f"{final_fail}, CAST(0.0, 'Nullable(Float64)'), "
+        f"{default_score})"
+    )
+    if spec.output_type == "pass_fail":
+        raw_pass = f"ifNull(({raw_score}) > 0.0, 0)"
+        raw_fail = f"ifNull(({raw_score}) <= 0.0, 0)"
+    else:
+        threshold_lit = repr(float(spec.threshold))
+        raw_pass = f"ifNull(({raw_score}) >= {threshold_lit}, 0)"
+        raw_fail = f"ifNull(({raw_score}) < {threshold_lit}, 0)"
+    passed_default = raw_fail if spec.reverse_output else raw_pass
+    failed_default = raw_pass if spec.reverse_output else raw_fail
+    passed_sql = f"multiIf({final_pass}, 1, {final_fail}, 0, {passed_default})"
+    failed_sql = f"multiIf({final_fail}, 1, {final_pass}, 0, {failed_default})"
+    return score_sql, passed_sql, failed_sql
+
+
+def _choice_labels_sql() -> str:
+    return (
+        "arrayFilter(x -> x != '', arrayMap(x -> trimBoth(x), multiIf("
+        "JSONType(out) = 'Array', JSONExtract(out, 'Array(String)'), "
+        "JSONType(out) = 'Object' AND JSONType(out, 'choices') = 'Array', "
+        "JSONExtract(out, 'choices', 'Array(String)'), "
+        "JSONType(out) = 'Object' AND JSONHas(out, 'choices') = 0, "
+        f"[ifNull({_json_text('out', 'choice')}, '')], "
+        "JSONType(out) = 'String', [JSONExtractString(out)], "
+        "CAST([], 'Array(String)'))))"
+    )
+
+
+def _is_uuid_text(value: str) -> bool:
+    try:
+        UUID(str(value))
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _sanitize_key(key: str) -> str:
@@ -118,14 +320,15 @@ SIMULATION_SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     # Rate metrics emit a 0/1 indicator per row. ``avg`` is rescaled to a
     # percentage in ``_build_system_metric_query`` so users see 42% rather
     # than 0.42; ``sum`` / ``count`` keep their natural meaning (count of
-    # successful or failed calls).
+    # successful or failed calls). ``status`` needs the ``c.``: the tables
+    # joined by ``_replace_dictionary_dimensions`` have a status of their own.
     "success_rate": (
         "simulate_call_execution",
-        "CASE WHEN status = 'completed' THEN 1.0 ELSE 0.0 END",
+        "CASE WHEN c.status = 'completed' THEN 1.0 ELSE 0.0 END",
     ),
     "failure_rate": (
         "simulate_call_execution",
-        "CASE WHEN status IN ('failed', 'cancelled') THEN 1.0 ELSE 0.0 END",
+        "CASE WHEN c.status IN ('failed', 'cancelled') THEN 1.0 ELSE 0.0 END",
     ),
     # Duration & timing
     "duration": ("simulate_call_execution", "duration_seconds"),
@@ -406,24 +609,27 @@ class SimulationQueryBuilder(DashboardQueryBuilderBase):
         self.workspace_id = query_config.get("workspace_id", "")
         self.agent_definition_ids = query_config.get("agent_definition_ids", [])
 
-    def _resolve_eval_output_key(self, metric: dict, fallback_identifier: str) -> str:
-        """Resolve a registry eval definition to its stored simulation JSON key."""
+    def _resolve_eval_binding(
+        self, metric: dict, fallback_identifier: str
+    ) -> tuple[str, SimulateEvalConfig | None]:
+        """Resolve a simulation eval metric to ``(eval_key, config | None)``."""
+
+        explicit_key = str(metric.get("eval_key") or "")
+        if explicit_key and not _is_uuid_text(explicit_key):
+            return explicit_key, None
 
         property_id = str(metric.get("property_id") or "")
-        if not property_id:
-            # Non-UUID legacy values were already stored JSON keys. Preserve
-            # that compatibility path without touching tenant metadata.
-            from uuid import UUID
-
-            try:
-                UUID(str(fallback_identifier))
-            except (TypeError, ValueError):
-                return str(fallback_identifier)
+        if (
+            not explicit_key
+            and not property_id
+            and not _is_uuid_text(str(fallback_identifier))
+        ):
+            return str(fallback_identifier), None
 
         from simulate.models.eval_config import SimulateEvalConfig
         from tracer.utils.property_registry import parse_property_registry_id
 
-        configs = SimulateEvalConfig.objects.filter(
+        configs = SimulateEvalConfig.objects.select_related("eval_template").filter(
             deleted=False,
             run_test__deleted=False,
         )
@@ -436,6 +642,11 @@ class SimulationQueryBuilder(DashboardQueryBuilderBase):
                 run_test__agent_definition_id__in=self.agent_definition_ids
             )
 
+        if explicit_key:
+            config = configs.filter(id=explicit_key).first()
+            if config is not None:
+                return str(config.id), config
+            return explicit_key, None
         if property_id:
             try:
                 decoded = parse_property_registry_id(property_id)
@@ -445,34 +656,26 @@ class SimulationQueryBuilder(DashboardQueryBuilderBase):
                 ) from exc
             definition_id = decoded["metric_name"]
             if decoded["property_kind"] == "eval_config":
-                configs = configs.filter(id=definition_id)
-                rows = list(configs.values("id", "mapping")[:2])
+                rows = list(configs.filter(id=definition_id)[:2])
             elif decoded["property_kind"] in {"eval_template", "eval"}:
-                configs = configs.filter(eval_template_id=definition_id)
-                rows = list(configs.values("id", "mapping")[:3])
+                rows = list(configs.filter(eval_template_id=definition_id)[:3])
             else:
                 rows = []
         else:
             # Explicit compatibility path for pre-registry saved widgets: the
             # identifier historically meant a template UUID.
-            configs = configs.filter(eval_template_id=fallback_identifier)
-            rows = list(configs.values("id", "mapping")[:3])
+            rows = list(configs.filter(eval_template_id=fallback_identifier)[:3])
 
         if not rows:
             raise InvalidMetricCombinationError(
                 "The selected simulation evaluation is not available in this workspace."
             )
-        keys = {
-            str(row["mapping"].get("key") or row["id"])
-            if isinstance(row.get("mapping"), dict)
-            else str(row["id"])
-            for row in rows
-        }
+        keys = {str(row.id) for row in rows}
         if len(keys) != 1:
             raise InvalidMetricCombinationError(
                 "The selected evaluation maps to multiple simulation outputs."
             )
-        return keys.pop()
+        return str(rows[0].id), rows[0]
 
     # ------------------------------------------------------------------
     # Time range
@@ -488,14 +691,8 @@ class SimulationQueryBuilder(DashboardQueryBuilderBase):
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:
@@ -695,82 +892,96 @@ LEFT JOIN simulate_run_test AS exact_run_test FINAL
     ) -> tuple[str, dict]:
         """Query eval results stored in eval_outputs JSONB on call_execution.
 
-        eval_outputs format: {"eval-key": {"score": ..., "result": ...}, ...}
-        The eval_key (e.g. "eval-empathy") is the actual JSON key in eval_outputs.
-        Falls back to config_id (template UUID) for backward compatibility.
+        eval_outputs format:
+        {"<eval_config_id>": {"output": ..., "output_type": ..., "status": ..., ...}}
         """
-        eval_key = metric.get("eval_key", "") or ""
-        if not eval_key:
-            config_id = (
-                metric.get("config_id", "")
-                or metric.get("id")
-                or metric.get("name", "")
-            )
-            eval_key = self._resolve_eval_output_key(metric, config_id)
+        config_id = (
+            metric.get("config_id", "") or metric.get("id") or metric.get("name", "")
+        )
+        eval_key, eval_config = self._resolve_eval_binding(metric, config_id)
         eval_key = _sanitize_key(eval_key)
         output_type = metric.get("output_type", "SCORE")
         params["eval_config_id"] = eval_key
 
-        # Extract value from eval_outputs JSON
+        spec: EvalScoringSpec | None = None
+        if (
+            eval_config is not None
+            and getattr(eval_config, "eval_template", None) is not None
+        ):
+            from simulate.services.run_results_v3_scoring import (
+                resolve_eval_scoring_spec,
+            )
+
+            spec = resolve_eval_scoring_spec(eval_config)
+
+        score_sql, passed_sql, failed_sql = _eval_cell_sql(spec)
+
         if output_type == "PASS_FAIL":
-            col_expr = f"JSONExtractString(c.eval_outputs, '{eval_key}', 'result')"
-            PASS_FAIL_AGGS = ("pass_rate", "fail_rate", "pass_count", "fail_count")
-            if aggregation not in (*PASS_FAIL_AGGS, "count"):
+            pass_fail_aggs = ("pass_rate", "fail_rate", "pass_count", "fail_count")
+            if aggregation not in (*pass_fail_aggs, "count"):
                 aggregation = "pass_rate"
-            # Add pass/fail aggregations
-            if aggregation not in SIMULATION_AGGREGATIONS:
-                # Extend with pass/fail support inline
-                pass
+            if aggregation == "pass_rate":
+                agg_expr = (
+                    f"countIf({passed_sql}) * 100.0 "
+                    f"/ nullIf(countIf(({passed_sql}) OR ({failed_sql})), 0)"
+                )
+            elif aggregation == "fail_rate":
+                agg_expr = (
+                    f"countIf({failed_sql}) * 100.0 "
+                    f"/ nullIf(countIf(({passed_sql}) OR ({failed_sql})), 0)"
+                )
+            elif aggregation == "pass_count":
+                agg_expr = f"countIf({passed_sql})"
+            elif aggregation == "fail_count":
+                agg_expr = f"countIf({failed_sql})"
+            else:
+                agg_expr = "count()"
         elif output_type == "CHOICE":
-            col_expr = f"JSONExtractString(c.eval_outputs, '{eval_key}', 'result')"
-            if aggregation not in ("count", "count_distinct"):
-                aggregation = "count"
+            if aggregation == "count_distinct":
+                agg_expr = f"length(groupUniqArrayArray({_choice_labels_sql()}))"
+            else:
+                agg_expr = "count()"
         else:
-            # SCORE — numeric
-            col_expr = f"JSONExtract(c.eval_outputs, '{eval_key}', 'score', 'Nullable(Float64)')"
+            agg_expr = SIMULATION_AGGREGATIONS.get(aggregation, "avg({col})").format(
+                col=score_sql
+            )
 
-        # Build aggregation with pass/fail support. Rate aggregations
-        # are scaled to 0–100 so widgets that render them with a ``%``
-        # suffix don't show 0.42% for a 42% pass rate.
-        EVAL_AGGREGATIONS = {
-            **SIMULATION_AGGREGATIONS,
-            "pass_rate": (
-                "countIf(lower({col}) IN ('true', 'pass', 'passed', '1')) * 100.0 "
-                "/ nullIf(count(), 0)"
-            ),
-            "fail_rate": (
-                "countIf(lower({col}) IN ('false', 'fail', 'failed', '0')) * 100.0 "
-                "/ nullIf(count(), 0)"
-            ),
-            "pass_count": "countIf(lower({col}) IN ('true', 'pass', 'passed', '1'))",
-            "fail_count": "countIf(lower({col}) IN ('false', 'fail', 'failed', '0'))",
-        }
-
-        agg_expr = EVAL_AGGREGATIONS.get(aggregation, "avg({col})").format(col=col_expr)
-
-        select_parts = [f"{bucket_fn}(c.created_at) AS time_bucket"]
+        inner_select_parts = [f"{bucket_fn}(c.created_at) AS time_bucket"]
+        outer_select_parts = ["time_bucket"]
         group_parts = ["time_bucket"]
         order_parts = ["time_bucket"]
 
         breakdown_expr = self._breakdown_select()
         if breakdown_expr:
-            select_parts.append(f"{breakdown_expr} AS breakdown_value")
+            inner_select_parts.append(f"{breakdown_expr} AS breakdown_value")
+            outer_select_parts.append("breakdown_value")
             group_parts.append("breakdown_value")
             order_parts.append("breakdown_value")
 
-        select_parts.append(f"{agg_expr} AS value")
+        inner_select_parts.append(
+            f"JSONExtractRaw(c.eval_outputs, '{eval_key}') AS entry"
+        )
+        inner_select_parts.append("JSONExtractRaw(entry, 'output') AS out")
+        outer_select_parts.append(f"{agg_expr} AS value")
 
         where_clauses = self._build_base_where(params)
-        # Only include rows that have this eval in eval_outputs
-        where_clauses.append(f"JSONHas(c.eval_outputs, '{eval_key}') = 1")
         where_clauses = self._apply_filters(
             where_clauses, self.global_filters + per_metric_filters, params
         )
 
+        inner_query = (
+            f"SELECT {', '.join(inner_select_parts)}\n"
+            "FROM simulate_call_execution AS c FINAL\n"
+            f"WHERE {' AND '.join(where_clauses)}"
+        )
+        outer_where = [
+            "entry != ''",
+            _eval_measured_sql(),
+        ]
         query = (
-            f"SELECT {', '.join(select_parts)}\n"
-            f"FROM simulate_call_execution AS c FINAL\n"
-            f"WHERE {' AND '.join(where_clauses)}\n"
+            f"SELECT {', '.join(outer_select_parts)}\n"
+            f"FROM (\n{inner_query}\n)\n"
+            f"WHERE {' AND '.join(outer_where)}\n"
             f"GROUP BY {', '.join(group_parts)}\n"
             f"ORDER BY {', '.join(order_parts)}"
         )
@@ -913,9 +1124,17 @@ LEFT JOIN simulate_run_test AS exact_run_test FINAL
                 )
 
             if op in ("is_set", "is_not_set"):
-                op_tpl = FILTER_OPERATORS.get(op)
-                if op_tpl:
-                    clauses.append(f"{col} {op_tpl}")
+                null_test = (
+                    build_null_test_predicate(col, _PRESENCE_FILTER_OP_ALIAS[op])
+                    or "0 = 1"
+                )
+                if f_name not in _STRING_DIMENSION_METRICS:
+                    clauses.append(null_test)
+                elif op == "is_set":
+                    # Nullable string columns (ended_reason) hold NULL or ''.
+                    clauses.append(f"({null_test} AND {col} {FILTER_OPERATORS[op]})")
+                else:
+                    clauses.append(f"({null_test} OR {col} {FILTER_OPERATORS[op]})")
                 continue
 
             if val is None or val == "" or val == []:

@@ -21,7 +21,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.http import JsonResponse
@@ -109,11 +111,14 @@ def _configure_cloud() -> None:
 EXPECTED_ENTERPRISE_LOCKED = frozenset(
     {
         "error_feed",
+        "optimization",
         "falcon_ai",
         "turing_models",
         "protect",
         "instant_eval",
         "insights",
+        # Granted with Insights, so Enterprise-only like it.
+        "topics",
         "fix_my_agent",
         "audit_logs",
         "scim",
@@ -198,7 +203,13 @@ class TestCapabilitiesEndpointOSSvsEnterprise:
         assert data["display_mode"] == DisplayMode.ENTERPRISE.value
         features = data["features"]
         for fid, fdef in FEATURE_REGISTRY.items():
-            if fdef.rollout_product is not None or fdef.readiness_part is not None:
+            # Rollout products, readiness parts and flag-gated (dark launched)
+            # features follow their own switch, not the license.
+            if (
+                fdef.rollout_product is not None
+                or fdef.readiness_part is not None
+                or fdef.flag_setting is not None
+            ):
                 continue
             assert features[fid]["allowed"] is True, f"{fid} should unlock with EE key"
 
@@ -464,54 +475,8 @@ class TestBackendViewAndMiddlewareEnforcement:
             is True
         )
 
-    def test_gateway_data_masking_and_protect_deny_402_in_oss_and_unlock_with_ee(self):
-        from agentcc.views.org_config import AgentccOrgConfigViewSet
-
-        _configure_oss_image()
-        view = AgentccOrgConfigViewSet()
-        req = MagicMock()
-        req.organization = SimpleNamespace(id="org-1")
-        req.user = SimpleNamespace(id="user-1", organization=req.organization)
-
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {"privacy": {"enabled": True}}
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.DATA_MASKING.value
-
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {
-                "guardrails": {
-                    "checks": {
-                        "futureagi-eval": {"enabled": True, "provider": "futureagi"}
-                    }
-                }
-            }
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.PROTECT.value
-
-        _configure_self_hosted_ee(
-            _snapshot(
-                state=LicenseState.ACTIVE,
-                features=frozenset({"data_masking", "protect", "audit_logs"}),
-            )
-        )
-        check_ee_feature(EEFeature.DATA_MASKING, org_id="org-1")
-        check_ee_feature(EEFeature.PROTECT, org_id="org-1")
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")
-
-    def test_gateway_audit_export_denies_402_in_oss_and_unlocks_with_ee(self):
-        from agentcc.views.org_config import (
-            AgentccOrgConfigViewSet,
-            _has_active_audit_export,
-        )
+    def test_gateway_audit_export_helper_distinguishes_oss_vs_ee(self):
+        from agentcc.views.org_config import _has_active_audit_export
 
         assert _has_active_audit_export(None) is False
         assert _has_active_audit_export({}) is False
@@ -524,30 +489,106 @@ class TestBackendViewAndMiddlewareEnforcement:
             is True
         )
 
-        _configure_oss_image()
-        view = AgentccOrgConfigViewSet()
-        req = MagicMock()
-        req.organization = SimpleNamespace(id="org-1")
-        req.user = SimpleNamespace(id="user-1", organization=req.organization)
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "feature,sections",
+        [
+            (EEFeature.DATA_MASKING, {"privacy": {"enabled": True}}),
+            (
+                EEFeature.PROTECT,
+                {
+                    "guardrails": {
+                        "checks": {
+                            "futureagi-eval": {"enabled": True, "provider": "futureagi"}
+                        }
+                    }
+                },
+            ),
+            (
+                EEFeature.AUDIT_LOGS,
+                {"audit": {"enabled": True, "sinks": [{"type": "stdout"}]}},
+            ),
+        ],
+        ids=lambda value: getattr(value, "value", ""),
+    )
+    def test_gateway_settings_deny_402_in_oss_and_unlock_with_ee(
+        self, feature, sections
+    ):
+        from accounts.authentication import custom_exception_handler
+        from agentcc.models import AgentccOrgConfig
+        from agentcc.services.config_licence import require_licence_to_turn_on
 
-        with patch(
-            "agentcc.views.org_config.AgentccOrgConfigWriteSerializer"
-        ) as mock_ser:
-            mock_ser.return_value.is_valid.return_value = True
-            mock_ser.return_value.validated_data = {
-                "audit": {
-                    "enabled": True,
-                    "sinks": [{"type": "webhook", "url": "https://siem.example.test"}],
-                }
-            }
-            with pytest.raises(FeatureUnavailable) as exc_info:
-                view.create(req)
-        assert exc_info.value.feature == EEFeature.AUDIT_LOGS.value
+        config = AgentccOrgConfig(organization_id=uuid4(), **sections)
+
+        _configure_oss_image()
+        with pytest.raises(FeatureUnavailable) as exc_info:
+            require_licence_to_turn_on(None, config, self_hosted=[feature])
+        response = custom_exception_handler(exc_info.value, context={})
+        assert response.status_code == 402
+        assert response.data["error"]["detail"]["feature"] == feature.value
+        # A version that already runs it is kept. Other routes of a self-hosted
+        # install check audit export only.
+        require_licence_to_turn_on(config, config, self_hosted=[feature])
+        if feature is EEFeature.AUDIT_LOGS:
+            with pytest.raises(FeatureUnavailable):
+                require_licence_to_turn_on(None, config)
+        else:
+            require_licence_to_turn_on(None, config)
 
         _configure_self_hosted_ee(
-            _snapshot(
-                state=LicenseState.ACTIVE,
-                features=frozenset({"audit_logs"}),
-            )
+            _snapshot(state=LicenseState.ACTIVE, features=frozenset({feature.value}))
         )
-        check_ee_feature(EEFeature.AUDIT_LOGS, org_id="org-1")
+        require_licence_to_turn_on(None, config, self_hosted=[feature])
+
+
+class TestOptimizationPolicy:
+    def test_rest_editor_preserves_job_binding_and_cloud_plan(self) -> None:
+        from model_hub.views.prompt_template import PromptTemplateViewSet
+
+        request = SimpleNamespace(organization=SimpleNamespace(id="org-a"))
+        view: Any = PromptTemplateViewSet()
+        _configure_oss_image()
+        # Only the socket binds live jobs. REST must keep its existing refusal.
+        for action in (view.generate_prompt, view.improve_prompt):
+            response = action(request)
+            assert response.status_code == 503
+            assert response.data["code"] == "prompt_job_unavailable"
+
+        plan = MagicMock()
+        plan.has_feature.return_value = False
+        plan.get_upgrade_cta.return_value = None
+        service.configure(
+            flavor=DeploymentFlavor.CLOUD,
+            location=DeploymentLocation.CLOUD,
+            cloud_plan_resolver=plan,
+        )
+        with pytest.raises(FeatureUnavailable):
+            view.improve_prompt(request)
+        plan.has_feature.assert_called_once_with("org-a", "optimization")
+        assert view.generate_prompt(request).status_code == 503
+
+    def test_cloud_history_keeps_its_plan_check(self) -> None:
+        from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+        from tfc.capabilities.optimization import check_self_hosted_optimization
+
+        plan = MagicMock()
+        plan.has_feature.return_value = False
+        plan.get_upgrade_cta.return_value = None
+        service.configure(
+            flavor=DeploymentFlavor.CLOUD,
+            location=DeploymentLocation.CLOUD,
+            cloud_plan_resolver=plan,
+        )
+        # Simulation never had a Cloud optimization plan gate.
+        check_self_hosted_optimization()
+        check_self_hosted_optimization(activity=True)
+        plan.has_feature.assert_not_called()
+        view = DatasetOptimizationViewSet()
+        view.action = "list"
+        request = SimpleNamespace(organization=SimpleNamespace(id="org-a"))
+        with (
+            patch("rest_framework.views.APIView.initial"),
+            pytest.raises(FeatureUnavailable),
+        ):
+            view.initial(request)
+        plan.has_feature.assert_called_once_with("org-a", "optimization")

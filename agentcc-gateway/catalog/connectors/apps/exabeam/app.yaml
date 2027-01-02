@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "exabeam"
-version: "1.0.0"
+version: "1.0.1"
 name: "Exabeam Security Operations"
 description: "AI SIEM and UEBA platform detecting insider threats, lateral movement, and anomalous sessions."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.exabeam.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.exabeam.com/"

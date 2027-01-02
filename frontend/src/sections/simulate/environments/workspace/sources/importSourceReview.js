@@ -18,6 +18,10 @@ export const SOURCE_DIAGNOSTIC_MESSAGES = {
     "This file couldn't be sent to the reader. Remove it and add it again.",
   source_processor_invalid:
     "The document reader returned an unreadable response. Try again.",
+  source_processor_failed:
+    "The document reader encountered an error while reading this file. Try again, or remove this file.",
+  source_processor_empty_response:
+    "The document reader returned no response for this file. Try again, or remove this file.",
   source_snapshot_invalid:
     "The saved source snapshot couldn't be verified. Remove the file and add it again.",
   source_content_unavailable:

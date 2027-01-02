@@ -13,13 +13,23 @@ import { Box, Typography } from "@mui/material";
 import { useParams, useLocation, useNavigate } from "react-router";
 import { Helmet } from "react-helmet-async";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useAuthContext } from "src/auth/hooks";
 import { endpoints } from "src/utils/axios";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
-import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
 import {
+  ATTRIBUTE_KEY_BUDGET,
+  hydrateStoredFilterList,
+} from "src/api/contracts/filter-contract";
+import {
+  classifySavedViewError,
+  useGetSavedViews,
+  useGetWorkspaceSavedViews,
+  useRefreshSavedViews,
   useUpdateSavedView,
   useUpdateWorkspaceSavedView,
 } from "src/api/project/saved-views";
+import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
+import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
 import { enqueueSnackbar } from "notistack";
 
 const USERS_TAB_TYPE = "users";
@@ -28,20 +38,28 @@ const USERS_TAB_TYPE = "users";
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
+import {
+  filterSupportedUsersAttributes,
+  filterSupportedUsersCustomColumns,
+  isUnsupportedUsersAttributeKey,
+} from "./userAttributeFilter";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
+import { isCreatedAtFilter } from "../LLMTracing/GraphSection/graphFilterUtils";
 import {
   reorderColumns,
   columnStateToOrder,
   isColumnOrderDirty,
 } from "../LLMTracing/savedViewColumns";
+import { savedViewStorageKeys } from "../LLMTracing/savedViewStorage";
 import ColumnConfigureDropDown from "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown";
 
 // Lazy-load graph
-const PrimaryGraph = lazy(
-  () => import("../LLMTracing/GraphSection/PrimaryGraph"),
+const CompareGraphPair = lazy(
+  () => import("../LLMTracing/GraphSection/CompareGraphPair"),
 );
 
 // Instant eval / Insights
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { USER_FILTER_FIELDS } from "../observeFilterConfig";
 import { dateLabel, viewSeed } from "../observeScope";
@@ -53,7 +71,8 @@ import UsersGrid from "./UsersGrid";
 import { sanitizeUserColumnState } from "./userSortContract";
 import UsersEmptyScreen from "./UsersEmptyScreen";
 import { useShallow } from "zustand/react/shallow";
-import { filtersContentEqual } from "../saved-view-utils";
+import { dateFilterEqual, filtersContentEqual } from "../saved-view-utils";
+import { resolvePresetDateFilter } from "../timeWindowPresets";
 import { useCursorAttributeInventory } from "../LLMTracing/useCursorAttributeInventory";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
@@ -92,6 +111,7 @@ const UsersView = ({
   // Cross-project page (no project in the route): rows carry a Project column.
   const includeProject = !observeId;
   const { currentWorkspaceId } = useWorkspace();
+  const { user } = useAuthContext();
   const location = useLocation();
   const navigate = useNavigate();
   const isObservePath = location.pathname.includes("observe");
@@ -154,7 +174,7 @@ const UsersView = ({
       (columns || [])
         .filter((column) => column?.groupBy === "Custom Columns")
         .map((column) => column.id)
-        .filter(Boolean),
+        .filter((key) => Boolean(key) && !isUnsupportedUsersAttributeKey(key)),
     [columns],
   );
   const { attributes, inventoryControlProps } = useCursorAttributeInventory({
@@ -166,6 +186,10 @@ const UsersView = ({
     preservedKeys: preservedCustomAttributeKeys,
     enabled: openCustomColumnDialog && Boolean(observeId || currentWorkspaceId),
   });
+  const selectableAttributes = useMemo(
+    () => filterSupportedUsersAttributes(attributes),
+    [attributes],
+  );
 
   // --- Observe header refresh wiring (TH-4023) ---
   // Expose a refresh callback to the shared ObserveHeader so the refresh
@@ -218,12 +242,35 @@ const UsersView = ({
     false,
   );
   const [showCompare, setShowCompare] = useUrlState("userShowCompare", false);
+  const [compareDateFilter, setCompareDateFilter] = useState(defaultDateFilter);
+  const [compareExtraFilters, setCompareExtraFilters] = useState([]);
+  const [filterTarget, setFilterTarget] = useState("primary");
+
+  const handleCompareFilterToggle = useCallback(
+    (e, target = "primary") => {
+      if (isFilterOpen && filterTarget === target) {
+        setIsFilterOpen(false);
+        setExternalFilterAnchor(null);
+      } else {
+        setFilterTarget(target);
+        setExternalFilterAnchor(e?.currentTarget || null);
+        setIsFilterOpen(true);
+      }
+    },
+    [filterTarget, isFilterOpen, setIsFilterOpen],
+  );
 
   // Combine canonical filter arrays. Both sources already use the API shape.
   const finalFilters = useMemo(() => {
     if (!extraFilters.length) return validatedFilters;
     return [...validatedFilters, ...extraFilters];
   }, [validatedFilters, extraFilters]);
+
+  const compareFinalFilters = useMemo(() => {
+    const base = validatedFilters.filter((f) => !isCreatedAtFilter(f));
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
+  }, [validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the users the grid lists (UsersGrid sends
@@ -254,10 +301,27 @@ const UsersView = ({
   const [isLoading, setIsLoading] = useState(true);
   const [searchState, setSearchState] = useState("loading");
 
-  // Pass finalFilters into the users store so UsersGrid can use them
+  // Pass finalFilters into the users store so UsersGrid can use them.
+  // UsersGrid mounts only once the store holds them: its first datasource
+  // would otherwise query the store's placeholder, with no date window.
+  const [storeHasFilters, setStoreHasFilters] = useState(false);
   useEffect(() => {
     useUsersStore.setState({ filters: finalFilters });
+    setStoreHasFilters(true);
   }, [finalFilters]);
+
+  const resetUserFilters = useCallback(() => {
+    setExtraFilters([]);
+    setCompareExtraFilters([]);
+  }, []);
+
+  const prevObserveIdRef = useRef(observeId);
+  useEffect(() => {
+    if (prevObserveIdRef.current !== observeId) {
+      prevObserveIdRef.current = observeId;
+      resetUserFilters();
+    }
+  }, [observeId, resetUserFilters]);
 
   // Must live after finalFilters so the export button sees the current filter set.
   // search + sort ride along too, so the CSV matches a searched/sorted grid.
@@ -269,8 +333,16 @@ const UsersView = ({
       searchUsers: searchQuery,
       sortUsers: sortParams,
       refreshData: refreshUsers,
+      resetFilters: resetUserFilters,
     }));
-  }, [refreshUsers, finalFilters, searchQuery, sortParams, setHeaderConfig]);
+  }, [
+    refreshUsers,
+    finalFilters,
+    searchQuery,
+    sortParams,
+    resetUserFilters,
+    setHeaderConfig,
+  ]);
 
   // Saved-view api — populates a ref the parent UsersPageTabBar drives.
   const getConfig = useCallback(() => {
@@ -292,6 +364,7 @@ const UsersView = ({
     return {
       display: {
         cellHeight,
+        showCompare,
         showErrors,
         showNonAnnotated,
         hasEvalFilter,
@@ -301,15 +374,24 @@ const UsersView = ({
         ...(customColumns.length > 0 ? { customColumns } : {}),
       },
       extra_filters: extraFilters || [],
+      ...(showCompare
+        ? {
+            compare_date_filter: compareDateFilter,
+            compare_extra_filters: compareExtraFilters || [],
+          }
+        : {}),
     };
   }, [
     columns,
     cellHeight,
+    showCompare,
     showErrors,
     showNonAnnotated,
     hasEvalFilter,
     extraFilters,
     dateFilter,
+    compareDateFilter,
+    compareExtraFilters,
     gridApi,
   ]);
 
@@ -321,7 +403,13 @@ const UsersView = ({
   // Armed on switch-to-default; the [columns] effect resets order to the default.
   const pendingDefaultReorderRef = useRef(false);
 
-  const displayStorageKey = `observe-users-display-${observeId}`;
+  const displayStorageKey = savedViewStorageKeys(
+    user?.id,
+    currentWorkspaceId,
+    observeId ?? "workspace",
+    null,
+    "users",
+  ).display;
 
   // hydratedKeyRef gates the hydrate to once per project. The columns gate
   // below ensures UsersGrid's schema seed has landed first — without it,
@@ -331,7 +419,7 @@ const UsersView = ({
   // closure can't overwrite what we just loaded.
   const skipNextSaveRef = useRef(false);
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (!columns || columns.length === 0) return;
     if (hydratedKeyRef.current === displayStorageKey) return;
     hydratedKeyRef.current = displayStorageKey;
@@ -352,11 +440,11 @@ const UsersView = ({
       if (saved.visibleColumns && typeof saved.visibleColumns === "object") {
         updateColumnVisibility(saved.visibleColumns);
       }
-      if (
-        Array.isArray(saved.customColumns) &&
-        saved.customColumns.length > 0
-      ) {
-        addCustomColumns(saved.customColumns);
+      const supportedSavedCustomColumns = filterSupportedUsersCustomColumns(
+        saved.customColumns,
+      );
+      if (supportedSavedCustomColumns.length > 0) {
+        addCustomColumns(supportedSavedCustomColumns);
       }
     } catch {
       /* ignore corrupted localStorage */
@@ -367,7 +455,7 @@ const UsersView = ({
   // Default tab only — saved views own their persistence via the explicit
   // Save view button.
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current !== displayStorageKey) return;
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
@@ -409,10 +497,13 @@ const UsersView = ({
         // Reset to defaults
         setExtraFilters([]);
         setCellHeight("Short");
+        setShowCompare(false);
         setShowErrors(false);
         setShowNonAnnotated(false);
         setHasEvalFilter(false);
         setDateFilter(getDefaultDateRange());
+        setCompareDateFilter(getDefaultDateRange());
+        setCompareExtraFilters([]);
         pendingColumnStateRef.current = null;
         const currentCustomIds = (columns || [])
           .filter((c) => c.groupBy === "Custom Columns")
@@ -434,7 +525,9 @@ const UsersView = ({
         // displayStorageKey and won't re-fire on a same-project saved-view
         // → default transition.
         try {
-          const raw = localStorage.getItem(displayStorageKey);
+          const raw = displayStorageKey
+            ? localStorage.getItem(displayStorageKey)
+            : null;
           if (raw) {
             skipNextSaveRef.current = true;
             const saved = JSON.parse(raw);
@@ -454,11 +547,10 @@ const UsersView = ({
             ) {
               updateColumnVisibility(saved.visibleColumns);
             }
-            if (
-              Array.isArray(saved.customColumns) &&
-              saved.customColumns.length > 0
-            ) {
-              addCustomColumns(saved.customColumns);
+            const supportedSavedCustomColumns =
+              filterSupportedUsersCustomColumns(saved.customColumns);
+            if (supportedSavedCustomColumns.length > 0) {
+              addCustomColumns(supportedSavedCustomColumns);
             }
           }
         } catch {
@@ -468,6 +560,7 @@ const UsersView = ({
       }
       const display = config.display || {};
       if (display.cellHeight) setCellHeight(display.cellHeight);
+      setShowCompare(Boolean(display.showCompare));
       if (typeof display.showErrors === "boolean")
         setShowErrors(display.showErrors);
       if (typeof display.showNonAnnotated === "boolean")
@@ -482,9 +575,9 @@ const UsersView = ({
       if (existingCustomIds.length > 0) {
         removeCustomColumns(existingCustomIds);
       }
-      const savedCustomCols = Array.isArray(display.customColumns)
-        ? display.customColumns
-        : [];
+      const savedCustomCols = filterSupportedUsersCustomColumns(
+        display.customColumns,
+      );
       if (savedCustomCols.length > 0) {
         addCustomColumns(savedCustomCols);
       }
@@ -524,13 +617,26 @@ const UsersView = ({
       if (display.dateFilter) {
         setDateFilter(display.dateFilter);
       }
+      if (config.compare_date_filter) {
+        setCompareDateFilter(
+          resolvePresetDateFilter(config.compare_date_filter),
+        );
+      } else {
+        setCompareDateFilter(getDefaultDateRange());
+      }
+      setCompareExtraFilters(
+        hydrateStoredFilterList(config.compare_extra_filters),
+      );
     },
     [
       setCellHeight,
+      setShowCompare,
       setShowErrors,
       setShowNonAnnotated,
       setHasEvalFilter,
       setDateFilter,
+      setCompareDateFilter,
+      setCompareExtraFilters,
       setExtraFilters,
       updateColumnVisibility,
       addCustomColumns,
@@ -593,7 +699,6 @@ const UsersView = ({
     const baselineExtraFilters = hydrateStoredFilterList(
       activeViewConfig.extra_filters,
     );
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     // The `actions` column is an always-present UI column (not user data); its
     // visibility/position must not count toward "modified" (TH-6119).
@@ -602,12 +707,30 @@ const UsersView = ({
     );
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
     ) {
       return true;
+    }
+    if (Boolean(baselineDisplay.showCompare) !== Boolean(showCompare)) {
+      return true;
+    }
+    if (showCompare) {
+      const baselineCompareDate =
+        activeViewConfig.compare_date_filter ?? defaultDateFilter;
+      if (!dateFilterEqual(compareDateFilter, baselineCompareDate)) {
+        return true;
+      }
+      const baselineCompareExtraFilters = hydrateStoredFilterList(
+        activeViewConfig.compare_extra_filters,
+      );
+      if (
+        !filtersContentEqual(compareExtraFilters, baselineCompareExtraFilters)
+      ) {
+        return true;
+      }
     }
     if (
       baselineDisplay.showErrors !== undefined &&
@@ -675,6 +798,10 @@ const UsersView = ({
     extraFilters,
     dateFilter,
     cellHeight,
+    showCompare,
+    compareDateFilter,
+    compareExtraFilters,
+    defaultDateFilter,
     showErrors,
     showNonAnnotated,
     hasEvalFilter,
@@ -693,28 +820,63 @@ const UsersView = ({
     return key?.startsWith("view-") ? key.slice(5) : null;
   }, [activeViewConfig, isObservePath]);
 
+  const [viewConflict, setViewConflict] = useState(null);
+  const { data: projectSavedViews } = useGetSavedViews(
+    isObservePath ? observeId : null,
+  );
+  const { data: workspaceSavedViews } = useGetWorkspaceSavedViews(
+    isObservePath ? null : USERS_TAB_TYPE,
+  );
+  const refreshSavedViews = useRefreshSavedViews(
+    isObservePath ? observeId : null,
+    isObservePath ? undefined : USERS_TAB_TYPE,
+  );
+  const { loadedViewRef, activeSavedView } = useLoadedSavedView(
+    activeViewTabId,
+    isObservePath ? projectSavedViews : workspaceSavedViews,
+    { liveRevision: !isObservePath },
+  );
+
   const handleSaveView = useCallback(() => {
     if (!activeViewTabId) return;
     const config = getConfig();
     const mutate = isObservePath ? updateSavedView : updateWorkspaceSavedView;
     mutate(
-      { id: activeViewTabId, config },
+      {
+        id: activeViewTabId,
+        config,
+        expected_revision: loadedViewRef.current?.revision,
+      },
       {
         onSuccess: (response) => {
+          loadedViewRef.current =
+            response?.data?.result ?? loadedViewRef.current;
           // Refresh context baseline (Observe path) — UserList path's
           // activeViewConfig prop refreshes via the mutation's optimistic
           // setQueryData on the workspace cache.
           setActiveViewConfig(response?.data?.result?.config ?? config);
           enqueueSnackbar("View updated", { variant: "success" });
         },
-        onError: () =>
-          enqueueSnackbar("Failed to update view", { variant: "error" }),
+        onError: (err) => {
+          const { kind, current } = classifySavedViewError(err);
+          if (kind === "conflict") {
+            setViewConflict(current);
+          } else {
+            enqueueSnackbar(
+              kind === "precondition"
+                ? "Refresh the page and try again."
+                : "Failed to update view",
+              { variant: "error" },
+            );
+          }
+        },
       },
     );
   }, [
     activeViewTabId,
     getConfig,
     isObservePath,
+    loadedViewRef,
     updateSavedView,
     updateWorkspaceSavedView,
     setActiveViewConfig,
@@ -790,12 +952,16 @@ const UsersView = ({
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
         onSaveView={handleSaveView}
-        graphFilters={extraFilters}
+        graphFilters={
+          filterTarget === "compare" ? compareExtraFilters : extraFilters
+        }
+        filterTarget={filterTarget}
         isFilterOpen={isFilterOpen}
         externalFilterAnchor={externalFilterAnchor}
         onFilterToggle={() => {
           // Clear any chip-row anchor so the popover re-anchors to the
           // toolbar Filter button on the next open.
+          setFilterTarget("primary");
           setExternalFilterAnchor(null);
           setIsFilterOpen(!isFilterOpen);
         }}
@@ -804,6 +970,11 @@ const UsersView = ({
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
         }}
+        onApplyCompareExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setCompareExtraFilters(filters);
+        }}
+        onClearCompareExtraFilters={() => setCompareExtraFilters([])}
         // Columns (Display panel)
         columns={columns}
         onColumnVisibilityChange={(e) => {
@@ -826,7 +997,11 @@ const UsersView = ({
         showEvalToggle
         // Compare
         isCompareActive={showCompare}
-        onCompareToggle={() => setShowCompare(!showCompare)}
+        onCompareToggle={() => {
+          const next = !showCompare;
+          setShowCompare(next);
+          if (!next) setFilterTarget("primary");
+        }}
         // Group
         groupBy="users"
         onGroupByChange={
@@ -858,6 +1033,12 @@ const UsersView = ({
         }
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
+        // With the Insights hub and Topics on, this project's Topics is a
+        // click away, in the toolbar as on Query; the page itself works as
+        // it always has.
+        endActions={
+          observeId ? <OpenTopicsButton projectId={observeId} /> : null
+        }
       />
 
       {/* Filter chips. Inject `display_name` so chips render the column's
@@ -894,13 +1075,26 @@ const UsersView = ({
       {observeId && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
-            <PrimaryGraph
-              filters={finalFilters}
-              dateFilter={dateFilter}
+            <CompareGraphPair
+              showCompare={showCompare}
+              observeId={observeId}
               graphEndpoint={endpoints.project.getUsersAggregateGraphData()}
               defaultMetric="latency"
-              graphLabel="User Metrics"
+              primaryGraphLabel="User Metrics"
               trafficLabel="users"
+              primaryFilters={finalFilters}
+              primaryExtraFilters={extraFilters}
+              primaryDateFilter={dateFilter}
+              onPrimaryDateFilterChange={(update) => {
+                startObserveDateRangeTimer();
+                setDateFilter(update);
+              }}
+              compareFilters={compareFinalFilters}
+              compareExtraFilters={compareExtraFilters}
+              compareDateFilter={compareDateFilter}
+              onCompareDateFilterChange={setCompareDateFilter}
+              onCompareFilterToggle={handleCompareFilterToggle}
+              hasEvalFilter={hasEvalFilter}
             />
           </Suspense>
         </Box>
@@ -934,14 +1128,17 @@ const UsersView = ({
             flexDirection: "column",
           }}
         >
-          <UsersGrid
-            ref={usersGridRef}
-            setHasData={setHasData}
-            setIsLoading={setIsLoading}
-            setSearchState={setSearchState}
-            hasActiveFilter={hasActiveFilter}
-            cellHeight={cellHeight}
-          />
+          {storeHasFilters && (
+            <UsersGrid
+              ref={usersGridRef}
+              setHasData={setHasData}
+              setIsLoading={setIsLoading}
+              setSearchState={setSearchState}
+              hasActiveFilter={hasActiveFilter}
+              cellHeight={cellHeight}
+              onEditCustomColumns={() => setOpenCustomColumnDialog(true)}
+            />
+          )}
         </Box>
       </Box>
 
@@ -960,12 +1157,25 @@ const UsersView = ({
       <CustomColumnDialog
         open={openCustomColumnDialog}
         onClose={() => setOpenCustomColumnDialog(false)}
-        attributes={attributes}
+        attributes={selectableAttributes}
         existingColumns={columns}
         onAddColumns={addCustomColumns}
         onRemoveColumns={removeCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
+      />
+
+      <ConflictDialog
+        open={Boolean(viewConflict)}
+        viewName={activeSavedView?.name}
+        onClose={() => setViewConflict(null)}
+        onReload={() => {
+          loadedViewRef.current = viewConflict;
+          setActiveViewConfig(viewConflict?.config ?? null);
+          setViewConflict(null);
+          refreshSavedViews();
+        }}
       />
     </>
   );

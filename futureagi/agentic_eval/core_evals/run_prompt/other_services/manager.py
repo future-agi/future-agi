@@ -23,7 +23,12 @@ from .cartesia_response import (
 from .lmnt_response import lmnt_speech_response, get_lmnt_tts_parameters
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     handle_api_error,
+)
+from model_hub.utils.custom_model_credentials import (
+    CUSTOM_BASE_URL_NOT_SUPPORTED,
+    CustomModelCredentialError,
 )
 import structlog
 from functools import wraps
@@ -43,6 +48,9 @@ def wrap_handler_with_error_handling(handler, provider_name):
     @wraps(handler)
     def wrapped_handler(run_prompt_instance, start_time, api_key, *args, **kwargs):
         try:
+            if isinstance(api_key, dict) and api_key.get("api_base"):
+                # These handlers only call the vendor's own address.
+                raise CustomModelCredentialError(CUSTOM_BASE_URL_NOT_SUPPORTED)
             return handler(run_prompt_instance, start_time, api_key, *args, **kwargs)
         except Exception as e:
             # Build context for error logging
@@ -59,7 +67,7 @@ def wrap_handler_with_error_handling(handler, provider_name):
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     return wrapped_handler
 
@@ -110,7 +118,7 @@ class OtherServicesManager:
         return self.voice_validators.get(provider)
 
 
-def get_llm_parameters(model_name: str):
+def get_llm_parameters(model_name: str, provider: str | None = None):
     """
     Returns parameters for LLM models, based on the project's supported API conventions.
 
@@ -172,41 +180,52 @@ def get_llm_parameters(model_name: str):
         ],
     }
 
-    # Add reasoning parameters if the model supports reasoning
+    # Add reasoning parameters with exact per-model effort levels
     try:
-        if litellm.supports_reasoning(model_name):
+        from agentic_eval.core.utils.reasoning_capabilities import (
+            get_model_reasoning_capabilities,
+            is_explicitly_non_reasoning_model,
+        )
+
+        supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
+            model_name,
+            provider=provider,
+            mode="chat",
+        )
+        if not (supports_reasoning and reasoning_levels):
+            if not is_explicitly_non_reasoning_model(
+                model_name, provider=provider, mode="chat"
+            ) and litellm.supports_reasoning(model_name):
+                supports_reasoning = True
+                reasoning_levels = [
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                ]
+        if supports_reasoning and reasoning_levels:
+            default_level = (
+                "medium"
+                if "medium" in reasoning_levels
+                else reasoning_levels[len(reasoning_levels) // 2]
+            )
             params["reasoning"] = {
                 "dropdowns": [
                     {
                         "label": "reasoning_effort",
-                        "options": [
-                            "none",
-                            "minimal",
-                            "low",
-                            "medium",
-                            "high",
-                            "xhigh",
-                        ],
-                        "default": "medium",
+                        "options": reasoning_levels,
+                        "default": default_level,
                         "description": "Controls the intensity of reasoning. Higher effort = more thorough analysis.",
                     },
                 ],
-                # "sliders": [
-                #     {
-                #         "label": "thinking_budget",
-                #         "min": 1024,
-                #         "max": 8192,
-                #         "step": 512,
-                #         "default": 2048,
-                #         "description": "Maximum tokens for reasoning/thinking (Anthropic models). Higher = deeper reasoning.",
-                #     },
-                # ],
             }
             logger.info(
                 f"Model {model_name} supports reasoning. Added reasoning parameters."
             )
     except Exception as e:
-        # If litellm.supports_reasoning fails, log and continue without reasoning params
+        # If reasoning capability lookup fails, log and continue without reasoning params
         logger.warning(f"Could not check reasoning support for {model_name}: {str(e)}")
 
     return params
@@ -833,7 +852,7 @@ def get_model_parameters(provider: str, model_name: str, model_type: str):
         )
         return handler(model_name)
     elif model_type == "llm":
-        return get_llm_parameters(model_name)
+        return get_llm_parameters(model_name, provider=provider)
     elif model_type == "image":
         handler = IMAGE_PARAMETER_HANDLERS.get(
             provider, IMAGE_PARAMETER_HANDLERS["default"]

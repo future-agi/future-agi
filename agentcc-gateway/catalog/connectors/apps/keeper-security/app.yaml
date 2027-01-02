@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "keeper-security"
-version: "1.0.0"
+version: "1.0.1"
 name: "Keeper Security PAM"
 description: "Zero-knowledge enterprise password vault, secrets manager, and privileged connection manager."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.keeper.io/en/secrets-manager"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.keeper.io/en/secrets-manager"

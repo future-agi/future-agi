@@ -11,6 +11,7 @@ import { act } from "@testing-library/react";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import BuilderConsole from "../console/BuilderConsole";
+import { FIX_VARIATIONS_LINE } from "src/api/simulate-environments/conversationProjection";
 import { CONSOLE_COPY } from "../build.constants";
 import { SOURCES_COPY } from "../../workspace/sources/sources.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
@@ -137,6 +138,33 @@ describe("BuilderConsole", () => {
     expect(
       screen.getAllByRole("status").map((status) => status.textContent),
     ).toContain(line);
+    expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
+  });
+
+  it("says it is writing scenario variations while an epoch prompt runs", () => {
+    render(
+      <BuilderConsole
+        turns={[
+          {
+            id: "b1",
+            role: "builder",
+            steps: [
+              {
+                id: "f1",
+                kind: "nudge-line",
+                text: FIX_VARIATIONS_LINE,
+                statusLine: FIX_VARIATIONS_LINE,
+              },
+            ],
+          },
+        ]}
+        running
+        onStop={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContain(FIX_VARIATIONS_LINE);
     expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
   });
 
@@ -586,7 +614,7 @@ describe("BuilderConsole", () => {
     }
   });
 
-  it("renders a builder turn: title, prose, tool, file and expandable json", () => {
+  it("renders a builder turn: title, prose, collapsed activity group, and expandable json", () => {
     render(<BuilderConsole turns={[builderTurn]} running={false} />);
 
     const title = screen.getByText("Understanding the agent");
@@ -596,6 +624,16 @@ describe("BuilderConsole", () => {
     expect(screen.getByText("Let me read the repository")).toBeInTheDocument();
     expect(screen.getByText("a plain note")).toBeInTheDocument();
 
+    // Consecutive build activity steps collapse by default between messages.
+    const groupToggle = screen.getByTestId("step-group-toggle");
+    expect(groupToggle).toHaveTextContent("Ran 3 steps");
+    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("list_files")).toBeNull();
+    expect(screen.queryByText("contract.json")).toBeNull();
+
+    // Expanding reveals every step in order, including expandable json.
+    fireEvent.click(groupToggle);
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("list_files")).toBeInTheDocument();
     expect(screen.getByText("42 files scanned")).toBeInTheDocument();
 
@@ -746,6 +784,41 @@ describe("BuilderConsole", () => {
     expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("keep this draft", []);
+  });
+
+  it("keeps the composer disabled for a chat that is permanently unavailable", () => {
+    const onSend = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        frozen
+        unavailable
+        frozenReason="No saved workspace"
+      />,
+    );
+    const field = screen.getByPlaceholderText("No saved workspace");
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("starts from the draft it is given and reports every change", () => {
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        initialDraft="carried over"
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried over");
+    fireEvent.change(field, { target: { value: "carried over, plus more" } });
+    expect(onDraftChange).toHaveBeenLastCalledWith("carried over, plus more");
   });
 
   it("shows the default building message when sending during a running build", () => {

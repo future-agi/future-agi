@@ -6,7 +6,6 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from accounts.models import Organization, Workspace
 from sdk.serializers.eval_ci_cd import CICDEvaluationRunsQuerySerializer
@@ -213,5 +212,6 @@ def test_cicd_eval_runs_query_enforces_org_and_workspace_scope(user, workspace):
             data={"project_name": "checkout", "versions": "v1"},
             context={"request": other_ws_req},
         )
-        with pytest.raises(DRFValidationError):
-            s_other_ws.is_valid(raise_exception=True)
+        assert s_other_ws.is_valid(), s_other_ws.errors
+        assert s_other_ws.validated_data["evaluation_runs"] == []
+        assert s_other_ws.validated_data["missing_versions"] == ["v1"]

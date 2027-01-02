@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Link, Menu, MenuItem, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { notify } from "src/sections/common/ux/toast";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
 import {
@@ -54,15 +55,26 @@ const Dot = () => (
 const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
   const [menu, setMenu] = useState(null);
   const [assignRows, setAssignRows] = useState(null);
-  const comments = useDatasetComments(datasetId, { status: "open" });
-  const mine = useAssignments(datasetId, { assignee: "me", status: "open" });
+  // Every link and `Show rows…` command here is a grid filter. Without that
+  // surface only the read behind `Assign selected rows` is needed.
+  const viewsShown = isSurfaceShown("dataset.filtersSystem.pills");
+  const viewReads = { enabled: Boolean(datasetId) && viewsShown };
+  const comments = useDatasetComments(datasetId, { status: "open" }, viewReads);
+  const mine = useAssignments(
+    datasetId,
+    { assignee: "me", status: "open" },
+    viewReads,
+  );
   const anyone = useAssignments(datasetId, {
     assignee: "anyone",
     status: "open",
   });
-  const open = comments.data?.total_open ?? 0;
-  const mentions = comments.data?.mentions_of_me ?? 0;
-  const assigned = footerAssignedText(mine.data?.counts, mine.data?.open_rows);
+  const open = viewsShown ? comments.data?.total_open ?? 0 : 0;
+  const mentions = viewsShown ? comments.data?.mentions_of_me ?? 0 : 0;
+  const myOpen = viewsShown ? mine.data?.counts?.open ?? 0 : 0;
+  const assigned = viewsShown
+    ? footerAssignedText(mine.data?.counts, mine.data?.open_rows)
+    : null;
   const people = anyone.data?.people ?? [];
   const meId = mine.data?.me?.id;
   const canAssign = Boolean(anyone.data?.me?.perms?.edit);
@@ -77,7 +89,12 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
     }
     try {
       const ids = await read();
-      gridView.setRowIds(ids ?? [], label);
+      if (!ids?.length) {
+        // Naming no row is no filter: the grid would show every row.
+        notify(`No rows to show: ${label}.`, { variant: "info" });
+        return;
+      }
+      gridView.setRowIds(ids, label);
     } catch (e) {
       notify(collabError(e, "Couldn't read those rows."), { variant: "error" });
     }
@@ -143,7 +160,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showOpenComments",
             group: "Rows",
             label: "Show rows with open comments",
-            icon: "mdi:comment-outline",
+            icon: "solar:chat-round-line-linear",
             keywords: ["comments", "threads", "discussion"],
             run: showOpen,
             when: () => open > 0,
@@ -152,7 +169,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showMentions",
             group: "Rows",
             label: "Show rows that mention you",
-            icon: "mdi:at",
+            icon: "solar:user-id-linear",
             keywords: ["mentions", "@"],
             run: showMentions,
             when: () => mentions > 0,
@@ -161,23 +178,23 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
             id: "rows.showAssignedToMe",
             group: "Rows",
             label: "Show rows assigned to me",
-            icon: "mdi:account-arrow-right-outline",
+            icon: "solar:user-check-linear",
             keywords: ["assigned", "todo", "mine"],
             run: () => showAssigned("me", ASSIGNED_VIEW.me),
-            when: () => (mine.data?.counts?.open ?? 0) > 0,
+            when: () => myOpen > 0,
           },
           {
             id: "rows.assignSelected",
             group: "Rows",
             label: `Assign ${selected.toLocaleString("en-US")} selected row${selected === 1 ? "" : "s"}…`,
-            icon: "mdi:account-plus-outline",
+            icon: "solar:user-plus-linear",
             keywords: ["assign", "teammate", "due"],
             run: assignSelected,
             when: () => canAssign && selected > 0,
           },
         ]
       : [],
-    [datasetId, open, mentions, selected, canAssign, mine.data?.counts?.open],
+    [datasetId, open, mentions, selected, canAssign, myOpen],
   );
 
   const parts = [];
@@ -229,7 +246,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
         {assigned}
       </Link>,
     );
-  if (people.length || (anyone.data?.counts?.open ?? 0) > 0)
+  if (viewsShown && (people.length || (anyone.data?.counts?.open ?? 0) > 0))
     parts.push(
       <Link
         key="menu"
@@ -243,7 +260,7 @@ const CollabFooterLinks = ({ datasetId, gridView, selection }) => {
         sx={{ ...linkSx, display: "inline-flex", alignItems: "center" }}
       >
         Assigned
-        <Iconify icon="eva:chevron-down-fill" width={14} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={13} />
       </Link>,
     );
 

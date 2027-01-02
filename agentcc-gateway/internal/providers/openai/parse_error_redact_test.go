@@ -162,7 +162,6 @@ func TestParseProviderErrorRedactionIsIdempotentAcrossWriters(t *testing.T) {
 	}
 }
 
-
 func TestParseProviderErrorWithholdsCutNonJSONAndReadCapBodies(t *testing.T) {
 	t.Run("registered_credential_straddling_500_byte_cut", func(t *testing.T) {
 		straddling := "org-custom-cred-prefix-998877665544332211"

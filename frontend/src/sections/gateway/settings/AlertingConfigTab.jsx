@@ -1,6 +1,6 @@
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React from "react";
 import {
   Box,
   Stack,
@@ -8,15 +8,17 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
-  Alert,
+  Checkbox,
+  FormControl,
+  FormGroup,
+  FormLabel,
   MenuItem,
   Chip,
   IconButton,
   Button,
-  Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
 import {
   ALERT_CHANNEL_TYPE_OPTIONS,
   ALERT_METRIC_OPTIONS,
@@ -30,6 +32,24 @@ import {
   isAlertDuration,
 } from "../constants/alerting";
 import SecretField, { isMaskedSecret } from "../components/SecretField";
+import {
+  extractAlertRules,
+  extractChannels,
+} from "../monitoring/alertingModel";
+import { useTyped } from "./typedEntries";
+import {
+  channelNameProblem,
+  invalidSecureAlertUrl,
+  lacksUrl,
+} from "./valueProblems";
+import { replayBlockProps } from "src/utils/replay-block";
+
+// The API can also return a bare sentinel. Keep it in the draft until the
+// user types a replacement, and never put the sentinel in an editable input.
+const secretProps = (value) =>
+  value === "__encrypted__"
+    ? { value: "", placeholder: "Saved value kept" }
+    : { value };
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -43,13 +63,21 @@ const CONDITIONS = [
 const durationInvalid = (value) =>
   typeof value === "string" && value.trim() !== "" && !isAlertDuration(value);
 
-const AlertingConfigTab = ({ alerting, onChange }) => {
+const AlertingConfigTab = ({
+  alerting,
+  onChange,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
+}) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const config = alerting || {};
-  const rules = config.rules || [];
-  const channels = config.channels || [];
+  const rules = extractAlertRules({ alerting: config }).filter(Boolean);
+  const channels = extractChannels({ alerting: config }).filter(Boolean);
 
-  const [newChannelName, setNewChannelName] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newChannelName = typed.channel ?? "";
+  const nameProblem = channelNameProblem(config, newChannelName);
 
   const update = (key, value) => {
     onChange({ ...config, [key]: value });
@@ -97,12 +125,12 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
 
   // Channel handlers
   const handleAddChannel = () => {
-    if (!newChannelName.trim()) return;
+    if (!newChannelName.trim() || nameProblem) return;
     update("channels", [
       ...channels,
       { name: newChannelName.trim(), type: "webhook", url: "" },
     ]);
-    setNewChannelName("");
+    type({ channel: "" });
   };
 
   const handleChannelChange = (idx, field, value) => {
@@ -122,17 +150,20 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
   return (
     <Box>
       {confirmation}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bell-linear" width={24} />
-        <Typography variant="h6">Alerting</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 1 }}>
+        Alerting
+      </Typography>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization alert rules and notification channels. A rule
-        fires when its metric over the window meets the condition, sends its
-        severity to each channel, then waits its cooldown (default{" "}
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        component="p"
+        sx={{ mb: 2 }}
+      >
+        A rule fires when its metric over the window meets the condition, sends
+        its severity to each channel, then waits its cooldown (default{" "}
         {DEFAULT_ALERT_COOLDOWN}) before it can fire again.
-      </Alert>
+      </Typography>
 
       <FormControlLabel
         control={
@@ -148,39 +179,36 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
       {config.enabled && (
         <Stack spacing={3}>
           {/* ===== CHANNELS ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ mb: 2 }}
-            >
-              <Typography variant="subtitle1" fontWeight="600">
-                Notification channels
-              </Typography>
-            </Stack>
+          <Box>
+            <Typography variant="m3" component="h4" sx={{ mb: 1 }}>
+              Notification channels
+            </Typography>
 
             {channels.length === 0 && (
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                No channels configured. Add webhook or Slack channels to receive
-                alerts.
+              <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
+                No channels configured. Add webhook, Slack, Microsoft Teams,
+                Google Chat, or PagerDuty channels to receive alerts.
               </Typography>
             )}
 
             {channels.map((ch, idx) => (
-              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1 }}>
+              <Box
+                key={idx}
+                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+              >
+                {/* A stored URL shows helper text below its field, so the
+                    row is top-aligned and the chip and remove button sit
+                    level with the fields' boxes. */}
                 <Stack
                   direction="row"
                   spacing={1.5}
-                  alignItems="center"
+                  alignItems="flex-start"
                   flexWrap="wrap"
+                  useFlexGap
                 >
-                  <Chip
-                    label={ch.name}
-                    size="small"
-                    color="primary"
-                    variant="outlined"
-                  />
+                  <Box sx={atFieldSx}>
+                    <Chip label={ch.name} size="small" variant="outlined" />
+                  </Box>
                   <TextField
                     select
                     size="small"
@@ -197,13 +225,19 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       </MenuItem>
                     ))}
                   </TextField>
-                  {(ch.type === "webhook" || ch.type === "slack") &&
+                  {[
+                    "webhook",
+                    "slack",
+                    "teams",
+                    "google_chat",
+                    "pagerduty",
+                  ].includes(ch.type) &&
                     (isMaskedSecret(ch.url) ? (
-                      // A URL that carries a credential (a Slack incoming
-                      // webhook, a token in its path or query) is stored
+                      // A URL that carries a credential (a provider webhook or
+                      // token in its path or query) is stored
                       // write-only and reads back as a mask: dots with
-                      // Replace, never the mask as a value. Leaving it, or a
-                      // blank after Replace, keeps the stored URL.
+                      // Replace, never the mask as a value. Leaving it keeps
+                      // the stored URL; a blank after Replace does not.
                       <SecretField
                         label="URL"
                         value={ch.url}
@@ -211,14 +245,26 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                           handleChannelChange(idx, "url", value)
                         }
                         removable={false}
-                        helperText="Stored and never shown. Replace to change it, or leave it to keep."
+                        helperText={
+                          "Stored and never shown. Replace to change it, or " +
+                          "leave it to keep."
+                        }
                         sx={{ flex: 1, minWidth: 250 }}
                       />
                     ) : (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="URL"
                         value={ch.url || ""}
+                        error={lacksUrl(ch) || invalidSecureAlertUrl(ch)}
+                        helperText={
+                          lacksUrl(ch)
+                            ? "Without a URL its alerts go nowhere"
+                            : invalidSecureAlertUrl(ch)
+                              ? "This channel requires an https URL."
+                              : undefined
+                        }
                         onChange={(e) =>
                           handleChannelChange(idx, "url", e.target.value)
                         }
@@ -230,24 +276,63 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         }
                       />
                     ))}
-                  <IconButton
-                    sx={{ color: "status.danger.fg" }}
-                    size="small"
-                    aria-label={`Remove alert channel ${ch.name || idx + 1}`}
-                    onClick={() => handleRemoveChannel(idx)}
-                  >
-                    <Icon icon="solar:trash-bin-trash-linear" width={18} />
-                  </IconButton>
+                  {ch.type === "webhook" && (
+                    <SecretField
+                      label="Signing secret"
+                      {...secretProps(ch.signing_secret ?? ch.signingSecret)}
+                      onChange={(value) =>
+                        handleChannelChange(
+                          idx,
+                          "signingSecret" in ch ? "signingSecret" : "signing_secret",
+                          value,
+                        )
+                      }
+                      helperText="Used for X-Signature-256 request signing."
+                      sx={{ flex: 1, minWidth: 250 }}
+                    />
+                  )}
+                  {ch.type === "pagerduty" && (
+                    <SecretField
+                      label="PagerDuty routing key"
+                      {...secretProps(ch.routing_key ?? ch.routingKey)}
+                      onChange={(value) =>
+                        handleChannelChange(
+                          idx,
+                          "routingKey" in ch ? "routingKey" : "routing_key",
+                          value,
+                        )
+                      }
+                      removable={false}
+                      helperText="Required to deliver PagerDuty events."
+                      sx={{ flex: 1, minWidth: 250 }}
+                    />
+                  )}
+                  <Box sx={atFieldSx}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Remove alert channel ${ch.name || idx + 1}`}
+                      onClick={() => handleRemoveChannel(idx)}
+                    >
+                      <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                    </IconButton>
+                  </Box>
                 </Stack>
-              </Paper>
+              </Box>
             ))}
 
-            <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ ...fieldRowSx, mt: 1 }}
+            >
               <TextField
                 size="small"
-                placeholder="Channel name"
+                label="Channel name"
                 value={newChannelName}
-                onChange={(e) => setNewChannelName(e.target.value)}
+                error={Boolean(nameProblem)}
+                helperText={nameProblem}
+                onChange={(e) => type({ channel: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -264,46 +349,52 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 Add channel
               </Button>
             </Stack>
-          </Paper>
-
-          <Divider />
+          </Box>
 
           {/* ===== RULES ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Box>
             <Stack
               direction="row"
               justifyContent="space-between"
               alignItems="center"
               sx={{ mb: 2 }}
             >
-              <Typography variant="subtitle1" fontWeight="600">
+              <Typography variant="m3" component="h4">
                 Alert rules
               </Typography>
               <Button
                 size="small"
                 variant="outlined"
                 onClick={handleAddRule}
-                startIcon={<Icon icon="solar:add-linear" width={16} />}
+                startIcon={<Icon icon="solar:add-linear" width={14} />}
               >
                 Add rule
               </Button>
             </Stack>
 
             {rules.length === 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="s1" color="text.secondary">
                 No alert rules defined. Add rules to trigger alerts based on
                 metrics.
               </Typography>
             )}
 
             {rules.map((rule, idx) => (
-              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+              <Box
+                key={idx}
+                data-testid="alert-rule-row"
+                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+              >
                 <Stack spacing={1.5}>
+                  {/* Window and Cooldown show helper text below, so the row
+                      is top-aligned and the remove button sits level with
+                      the boxes. */}
                   <Stack
                     direction="row"
                     spacing={1.5}
-                    alignItems="center"
+                    alignItems="flex-start"
                     flexWrap="wrap"
+                    useFlexGap
                   >
                     <TextField
                       size="small"
@@ -368,7 +459,8 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         handleRuleChange(idx, "window", e.target.value)
                       }
                       placeholder={GATEWAY_EMPTY_ALERT_WINDOW}
-                      sx={{ width: 120 }}
+                      // Width on the box, so the helper runs its full length.
+                      sx={{ "& .MuiInputBase-root": { width: 120 } }}
                       error={durationInvalid(rule.window)}
                       helperText={
                         durationInvalid(rule.window)
@@ -384,7 +476,7 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         handleRuleChange(idx, "cooldown", e.target.value)
                       }
                       placeholder={DEFAULT_ALERT_COOLDOWN}
-                      sx={{ width: 130 }}
+                      sx={{ "& .MuiInputBase-root": { width: 130 } }}
                       error={durationInvalid(rule.cooldown)}
                       helperText={
                         durationInvalid(rule.cooldown)
@@ -408,55 +500,51 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                         </MenuItem>
                       ))}
                     </TextField>
-                    <IconButton
-                      sx={{ color: "status.danger.fg" }}
-                      size="small"
-                      aria-label={`Remove alert rule ${rule.name || idx + 1}`}
-                      onClick={() => handleRemoveRule(idx)}
-                    >
-                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
-                    </IconButton>
+                    <Box sx={atFieldSx}>
+                      <IconButton
+                        size="small"
+                        aria-label={`Remove alert rule ${rule.name || idx + 1}`}
+                        onClick={() => handleRemoveRule(idx)}
+                      >
+                        <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                      </IconButton>
+                    </Box>
                   </Stack>
 
                   {channels.length > 0 && (
-                    <Stack
-                      direction="row"
-                      spacing={0.5}
-                      alignItems="center"
-                      flexWrap="wrap"
-                    >
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ mr: 1 }}
-                      >
-                        Notify:
-                      </Typography>
-                      {channels.map((ch) => (
-                        <Chip
-                          key={ch.name}
-                          label={ch.name}
-                          size="small"
-                          color={
-                            (rule.channels || []).includes(ch.name)
-                              ? "primary"
-                              : "default"
-                          }
-                          variant={
-                            (rule.channels || []).includes(ch.name)
-                              ? "filled"
-                              : "outlined"
-                          }
-                          onClick={() => handleToggleRuleChannel(idx, ch.name)}
-                          sx={{ cursor: "pointer" }}
-                        />
-                      ))}
-                    </Stack>
+                    <FormControl component="fieldset" variant="standard">
+                      <FormLabel component="legend">
+                        <Typography variant="label_md" color="text.primary">
+                          Notify
+                        </Typography>
+                      </FormLabel>
+                      <FormGroup row>
+                        {channels.map((ch) => (
+                          <FormControlLabel
+                            key={ch.name}
+                            control={
+                              <Checkbox
+                                size="small"
+                                checked={(rule.channels || []).includes(
+                                  ch.name,
+                                )}
+                                onChange={() =>
+                                  handleToggleRuleChannel(idx, ch.name)
+                                }
+                              />
+                            }
+                            label={
+                              <Typography variant="s1">{ch.name}</Typography>
+                            }
+                          />
+                        ))}
+                      </FormGroup>
+                    </FormControl>
                   )}
                 </Stack>
-              </Paper>
+              </Box>
             ))}
-          </Paper>
+          </Box>
         </Stack>
       )}
     </Box>

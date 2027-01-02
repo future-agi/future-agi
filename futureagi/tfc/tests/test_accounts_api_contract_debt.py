@@ -119,7 +119,7 @@ def test_accounts_endpoints_have_response_contracts():
         ("POST", "/accounts/me/timezone/"): "TimezoneResponse",
         ("POST", "/accounts/organization/invite/"): "InviteCreateResponse",
         ("DELETE", "/accounts/organization/invite/cancel/"): "RBACMessageResponse",
-        ("POST", "/accounts/organization/invite/resend/"): "RBACMessageResponse",
+        ("POST", "/accounts/organization/invite/resend/"): "InviteResendResponse",
         ("GET", "/accounts/organization/members/"): "MemberListResponse",
         ("DELETE", "/accounts/organization/members/remove/"): (
             "MemberUserMutationResponse"

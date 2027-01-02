@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -28,16 +29,17 @@ import (
 
 // streamState tracks the evolving state of one Anthropic stream.
 type streamState struct {
-	messageStarted    bool
-	messageID         string
-	currentBlockIdx   int
-	currentBlockType  string // "text" | "tool_use" | ""
-	tools             map[int]*streamTool
-	toolOrder         []int
-	toolBytes         int
-	pendingStopReason string
-	pendingUsage      *models.Usage
-	startStatedCache  bool
+	messageStarted        bool
+	messageID             string
+	currentBlockIdx       int
+	currentBlockType      string // "text" | "tool_use" | ""
+	tools                 map[int]*streamTool
+	toolOrder             []int
+	toolBytes             int
+	pendingStopReason     string
+	pendingUsage          *models.Usage
+	startStatedCache      bool
+	startStatedCacheWrite bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -56,9 +58,10 @@ type streamState struct {
 // same time as the error channel.
 func (t *Translator) StreamEventsFromCanonical(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 ) (<-chan []byte, <-chan error) {
-	return streamEvents(ctx, chunks, nil)
+	return streamEvents(ctx, rc, chunks, nil)
 }
 
 // StreamEventsFromCanonicalWithMapping is the streaming counterpart of
@@ -69,17 +72,20 @@ func (t *Translator) StreamEventsFromCanonical(
 // can use StreamEventsFromCanonical.
 func (t *Translator) StreamEventsFromCanonicalWithMapping(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 	toolNameMapping map[string]string,
 ) (<-chan []byte, <-chan error) {
-	return streamEvents(ctx, chunks, toolNameMapping)
+	return streamEvents(ctx, rc, chunks, toolNameMapping)
 }
 
 func streamEvents(
 	ctx context.Context,
+	rc *models.RequestContext,
 	chunks <-chan models.StreamChunk,
 	toolNameMapping map[string]string,
 ) (<-chan []byte, <-chan error) {
+	redactForCaller := models.CallerRedactor(ctx, rc)
 	events := make(chan []byte, 64)
 	errs := make(chan error, 1)
 
@@ -107,10 +113,14 @@ func streamEvents(
 					// End every indexed tool, including split identity/name prefixes.
 					if err := finishTools(ctx, state, events); err != nil {
 						errs <- err
-						emitStreamError(ctx, events, err)
+						emitStreamError(ctx, redactForCaller, events, err)
 						return
 					}
-					// Stream closed — flush any pending stop reason.
+					// Stream closed — flush any pending stop reason. One that never got
+					// a reason says so when a call was cut: older tool runners run it.
+					if state.pendingStopReason == "" && state.cutInACall() {
+						state.pendingStopReason = "max_tokens"
+					}
 					if state.pendingStopReason != "" {
 						flushPendingStop(ctx, state, events)
 					} else if state.currentBlockType != "" {
@@ -130,7 +140,7 @@ func streamEvents(
 				if err := handleChunk(ctx, state, chunk, events); err != nil {
 					errs <- err
 					// Emit a format-native error event before closing.
-					emitStreamError(ctx, events, err)
+					emitStreamError(ctx, redactForCaller, events, err)
 					return
 				}
 			}
@@ -148,10 +158,25 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 	// can be partial or superseded. Only canonical EOF seals the final report.
 	// If a later chunk restates prompt tokens with zero cached tokens, clear
 	// any earlier cached token count so it is not double-counted.
-	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && chunk.Usage.CachedTokens() == 0 && state.pendingUsage != nil && state.pendingUsage.CachedTokens() > 0 {
+	if chunk.Usage != nil && chunk.Usage.PromptTokens > 0 && state.pendingUsage != nil {
+		chunkCached := max(chunk.Usage.CachedTokens(), chunk.Usage.PromptDetails.CachedTokens)
+		pendingCached := max(state.pendingUsage.CachedTokens(), state.pendingUsage.PromptDetails.CachedTokens)
+		clearRead := chunkCached == 0 && pendingCached > 0
+		clearWrite := chunk.Usage.PromptDetails.CacheWriteTokens == 0 && state.pendingUsage.PromptDetails.CacheWriteTokens > 0
 		merged := models.MergeUsage(state.pendingUsage, chunk.Usage)
-		merged.PromptDetails.CachedTokens = 0
-		merged.PromptTokensDetails = nil
+		if clearRead {
+			merged.PromptDetails.CachedTokens = 0
+			merged.PromptTokensDetails = nil
+		} else if clearWrite {
+			if merged.PromptDetails.CachedTokens == 0 && chunkCached > 0 {
+				merged.PromptDetails.CachedTokens = chunkCached
+			}
+			merged.PromptDetails.CacheWriteTokens = 0
+			merged.PromptTokensDetails = nil
+		}
+		if clearRead && clearWrite {
+			merged.PromptDetails.CacheWriteTokens = 0
+		}
 		state.pendingUsage = merged
 	} else {
 		state.pendingUsage = models.MergeUsage(state.pendingUsage, chunk.Usage)
@@ -171,6 +196,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		}
 		startUsage := dialectUsage(start)
 		state.startStatedCache = startUsage.CacheReadInputTokens != nil
+		state.startStatedCacheWrite = startUsage.CacheCreationInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -239,7 +265,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		if err := finishTools(ctx, state, events); err != nil {
 			return err
 		}
-		state.pendingStopReason = reverseMapFinishReasonForStream(*choice.FinishReason)
+		state.pendingStopReason = streamStopReason(state, *choice.FinishReason)
 		// Flush once when chunks close, after every trailing usage report.
 		// This does not wait for the provider's auxiliary error channel.
 	}
@@ -263,6 +289,10 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 		zero := 0
 		deltaUsage.CacheReadInputTokens = &zero
 	}
+	if state.startStatedCacheWrite && deltaUsage.CacheCreationInputTokens == nil {
+		zero := 0
+		deltaUsage.CacheCreationInputTokens = &zero
+	}
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
 		Type: "message_delta",
 		Delta: MessageDelta{
@@ -281,12 +311,15 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 }
 
 // emitStreamError sends a format-native error event onto the events channel.
-func emitStreamError(ctx context.Context, events chan<- []byte, err error) {
+func emitStreamError(ctx context.Context, redact func(string) string, events chan<- []byte, err error) {
+	if redact == nil {
+		redact = models.RedactForCaller
+	}
 	evt := StreamErrorEvent{
 		Type: "error",
 		Error: StreamError{
 			Type:    "api_error",
-			Message: models.RedactForCaller(err.Error()),
+			Message: redact(err.Error()),
 		},
 	}
 	emit(ctx, events, sseFrame("error", evt))
@@ -323,4 +356,5 @@ func emit(ctx context.Context, ch chan<- []byte, frame []byte) {
 	case ch <- frame:
 	case <-ctx.Done():
 	}
+	answer.Taken(ctx, ch, len(frame))
 }

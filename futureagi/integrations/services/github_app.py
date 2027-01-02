@@ -50,6 +50,10 @@ PAGE_SIZE = 50
 SUSPENDED_MESSAGE = "The GitHub App installation is suspended on GitHub."
 _GITHUB_PER_PAGE = 100
 _GITHUB_MAX_PAGES = 10
+# Only the installation's repository list may page this deep: it is cached and
+# an org can grant the app far more than 1,000 repositories. Branches and the
+# user's installations are read inside one web request and keep the 10-page cap.
+_GITHUB_REPOSITORY_MAX_PAGES = 200
 _READ_TOKEN_SECONDS = 55 * 60
 _READ_TOKEN_RETRY_SECONDS = 60
 _read_tokens: dict[str, tuple[str, float]] = {}
@@ -129,26 +133,62 @@ def _json(response: requests.Response, *, code: str, message: str) -> object:
         raise GitHubAppError(code, message, retryable=True) from exc
 
 
+def _next_page_url(response: requests.Response) -> tuple[bool, str | None]:
+    links = getattr(response, "links", None)
+    if isinstance(links, dict) and links:
+        next_link = links.get("next")
+        next_url = next_link.get("url") if isinstance(next_link, dict) else None
+        if isinstance(next_url, str) and next_url.startswith(f"{API_URL}/"):
+            return True, next_url
+        return True, None
+    headers = getattr(response, "headers", None)
+    if headers:
+        link_header = headers.get("Link") or headers.get("link")
+        if isinstance(link_header, str) and link_header.strip():
+            for entry in requests.utils.parse_header_links(link_header):
+                if entry.get("rel") == "next":
+                    next_url = entry.get("url")
+                    if isinstance(next_url, str) and next_url.startswith(f"{API_URL}/"):
+                        return True, next_url
+                    return True, None
+            return True, None
+    return False, None
+
+
 def _paged(
-    url: str, token: str, *, key: str | None, code: str, message: str
+    url: str,
+    token: str,
+    *,
+    key: str | None,
+    code: str,
+    message: str,
+    max_pages: int = _GITHUB_MAX_PAGES,
 ) -> Iterator[dict[str, Any]]:
-    for page in range(1, _GITHUB_MAX_PAGES + 1):
-        body = _json(
-            _send(
-                "get",
-                url,
-                headers=_headers(token),
-                params={"per_page": _GITHUB_PER_PAGE, "page": page},
-            ),
-            code=code,
-            message=message,
-        )
+    next_url: str | None = url
+    params: dict[str, int] | None = {"per_page": _GITHUB_PER_PAGE, "page": 1}
+    seen: set[tuple[str, int | None]] = set()
+    for page in range(1, max_pages + 1):
+        if next_url is None:
+            return
+        visit_key = (next_url, params["page"] if params else None)
+        if visit_key in seen:
+            return
+        seen.add(visit_key)
+        response = _send("get", next_url, headers=_headers(token), params=params)
+        body = _json(response, code=code, message=message)
         items = body.get(key) if key and isinstance(body, dict) else body
         if not isinstance(items, list):
             raise GitHubAppError(code, message)
         yield from (item for item in items if isinstance(item, dict))
+        has_links, link_next = _next_page_url(response)
+        if has_links:
+            next_url = link_next
+            params = None
+            continue
         if len(items) < _GITHUB_PER_PAGE:
             return
+        next_url = url
+        params = {"per_page": _GITHUB_PER_PAGE, "page": page + 1}
 
 
 def _app_jwt() -> str:
@@ -501,7 +541,7 @@ def _save_connection(
         # Serialize concurrent GitHub installs across all workspaces of the
         # same organization so only one live GitHub connection is created per
         # organization.
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
         org_connections = list(
             IntegrationConnection.no_workspace_objects.select_for_update()
             .filter(
@@ -768,7 +808,7 @@ def disconnect_org_github_connections(organization: Organization) -> int:
     """
     now = timezone.now()
     with transaction.atomic():
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
         connections = (
             IntegrationConnection.no_workspace_objects.select_for_update().filter(
                 organization=organization,
@@ -951,6 +991,7 @@ def _installation_repositories(installation_id: str) -> list[Repository]:
                 key="repositories",
                 code="github_repositories_unreadable",
                 message="GitHub did not list the installation's repositories",
+                max_pages=_GITHUB_REPOSITORY_MAX_PAGES,
             )
             if item.get("id") and item.get("full_name")
         ]

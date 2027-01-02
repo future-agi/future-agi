@@ -35,9 +35,10 @@ class InsightsProxyTests(unittest.TestCase):
                 self.assertIsNone(self.route.fullmatch(path))
         self.assertIn("proxy_read_timeout 210s;", self.ask["body"])
         self.assertEqual(self.template.count("proxy_read_timeout 210s;"), 1)
+        # The OTLP traces location, the skills collection and the default location.
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
 
     def test_preserves_other_deadlines_and_never_replays_paid_post(self):
@@ -82,7 +83,7 @@ class EpochModelProxyTests(unittest.TestCase):
         self.assertEqual(self.template.count("proxy_read_timeout 960s;"), 1)
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
 
     def test_preserves_other_deadlines_and_never_replays_paid_epoch_model_post(self):
@@ -142,7 +143,7 @@ class WebSocketProxyTests(unittest.TestCase):
         self.assertEqual(self.template.count("proxy_send_timeout 3600s;"), 1)
         self.assertEqual(
             self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
-            2,
+            3,
         )
         self.assertNotIn("proxy_set_header Upgrade", self.default_location["body"])
 
@@ -159,6 +160,95 @@ class WebSocketProxyTests(unittest.TestCase):
         self.assertNotIn("proxy_hide_header Sec-WebSocket-Protocol", body)
         self.assertNotIn("proxy_pass_request_headers off", body)
         self.assertNotIn("proxy_set_header Authorization", body)
+
+
+class ReadingModelProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.template = TEMPLATE.read_text()
+        self.reading = re.search(
+            r'location ~ "(?P<route>\^/simulate/api/agent-reading-model/[^"\n]+)" \{(?P<body>.*?)\n    \}',
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.reading)
+        self.route = re.compile(self.reading["route"])
+
+    def test_only_exact_reading_model_routes_get_660s_unbuffered_timeout(self):
+        for path in (
+            "/simulate/api/agent-reading-model/v1/messages",
+            "/simulate/api/agent-reading-model/v1/messages/count_tokens",
+            "/simulate/api/agent-reading-model/v1/chat/completions",
+        ):
+            with self.subTest(match=path):
+                self.assertIsNotNone(self.route.fullmatch(path))
+        for path in (
+            "/simulate/api/agent-reading-model/",
+            "/simulate/api/agent-reading-model/v1/messages/",
+            "/simulate/api/agent-reading-model/v1/messages/extra",
+            "/simulate/api/agent-reading-model/v1/models",
+            "/simulate/api/harness-jobs/",
+        ):
+            with self.subTest(non_match=path):
+                self.assertIsNone(self.route.fullmatch(path))
+        body = self.reading["body"]
+        self.assertIn("client_max_body_size 0;", body)
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_read_timeout 660s;", body)
+        self.assertIn("proxy_buffering off;", body)
+        self.assertIn("proxy_next_upstream off;", body)
+        self.assertIn("proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};", body)
+        self.assertIn("proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};", body)
+        self.assertIn("proxy_set_header Host $host;", body)
+        self.assertNotIn("proxy_set_header Authorization", body)
+        self.assertEqual(self.template.count("proxy_read_timeout 660s;"), 1)
+        self.assertEqual(
+            self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
+            3,
+        )
+
+
+class HarnessJobsProxyTests(unittest.TestCase):
+    def setUp(self):
+        self.template = TEMPLATE.read_text()
+        self.jobs = re.search(
+            r'location ~ "(?P<route>\^/simulate/api/harness-jobs[^"\n]+)" \{(?P<body>.*?)\n    \}',
+            self.template,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(self.jobs)
+        self.route = re.compile(self.jobs["route"])
+
+    def test_only_submit_and_preflight_routes_get_180s_timeout(self):
+        for path in (
+            "/simulate/api/harness-jobs",
+            "/simulate/api/harness-jobs/",
+            "/simulate/api/harness-jobs/preflight",
+            "/simulate/api/harness-jobs/preflight/",
+        ):
+            with self.subTest(match=path):
+                self.assertIsNotNone(self.route.fullmatch(path))
+        for path in (
+            f"/simulate/api/harness-jobs/{RUN}/",
+            f"/simulate/api/harness-jobs/{RUN}/cancel/",
+            "/simulate/api/harness-jobs/preflight/extra",
+            "/simulate/api/agent-reading-model/v1/messages",
+        ):
+            with self.subTest(non_match=path):
+                self.assertIsNone(self.route.fullmatch(path))
+        body = self.jobs["body"]
+        self.assertIn("client_max_body_size 0;", body)
+        self.assertIn("proxy_pass http://dev_backend;", body)
+        self.assertIn("proxy_read_timeout 180s;", body)
+        self.assertIn("proxy_next_upstream off;", body)
+        self.assertIn("proxy_connect_timeout ${DEV_API_PROXY_CONNECT_TIMEOUT};", body)
+        self.assertIn("proxy_send_timeout ${DEV_API_PROXY_SEND_TIMEOUT};", body)
+        self.assertIn("proxy_set_header Host $host;", body)
+        self.assertNotIn("proxy_set_header Authorization", body)
+        self.assertEqual(self.template.count("proxy_read_timeout 180s;"), 1)
+        self.assertEqual(
+            self.template.count("proxy_read_timeout ${DEV_API_PROXY_READ_TIMEOUT};"),
+            3,
+        )
 
 
 if __name__ == "__main__":

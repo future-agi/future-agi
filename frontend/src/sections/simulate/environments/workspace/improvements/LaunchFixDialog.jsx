@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -16,6 +16,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -34,12 +35,12 @@ import {
   NO_MODELS_NOTE,
   UNMEASURED_NOTE,
   UNTRACED_NOTE,
+  addCasesMessage,
   approvedModelsOf,
   blockerOf,
   costLimitOf,
   excludedWithoutSubGoalNote,
   heldBackNote,
-  initialAllowedModels,
   isTraced,
   callsUnmeasured,
   seesModels,
@@ -49,7 +50,6 @@ import {
   isBelowScenariosMin,
   launchBlockNotice,
   launchError,
-  modelKeyOf,
   mustPassSummaryLine,
   reviewSentence,
   scenariosSummaryLine,
@@ -63,6 +63,7 @@ import {
   heldBackOf,
   shipHeadline,
 } from "./epochBlockers";
+import { useLaunchDraft } from "./useLaunchDraft";
 
 const LAUNCH_NOTE =
   "A winner comes back for you to review. Nothing changes until you ship it.";
@@ -162,7 +163,7 @@ export const RunEpochButton = (props) => (
     size="small"
     variant="contained"
     color="primary"
-    startIcon={<Iconify icon="solar:play-bold" width={16} />}
+    startIcon={<Iconify icon="solar:play-bold" width={14} />}
     {...props}
   >
     Run Epoch
@@ -198,6 +199,7 @@ export function LaunchFixSetup({
   lead,
   idle,
   navigateState,
+  launch: heldLaunch,
 }) {
   const navigate = useNavigate();
   const go = (to) => {
@@ -209,83 +211,20 @@ export function LaunchFixSetup({
   const { options, error: optionsError } = useFixLaunchOptions(sourceRunId, {
     enabled: open,
   });
-  const launch = useLaunchFix(envId);
-  const [targets, setTargets] = useState([]);
-  const [protectedKeys, setProtectedKeys] = useState([]);
-  const [surfaces, setSurfaces] = useState([]);
-  const [locked, setLocked] = useState([]);
-  const [budget, setBudget] = useState(0);
-  const [minutes, setMinutes] = useState(0);
-  const [models, setModels] = useState([]);
-  const [proposerModel, setProposerModel] = useState("");
-  const [latencyMargin, setLatencyMargin] = useState(0);
-  const [costMargin, setCostMargin] = useState(0);
-  const [costLimit, setCostLimit] = useState("");
-  const [picking, setPicking] = useState(false);
+  const ownLaunch = useLaunchFix(envId);
+  const launch = heldLaunch ?? ownLaunch;
+  const { values, setValue } = useLaunchDraft({
+    open: Boolean(open),
+    options,
+    sourceRunId,
+    initialTargets,
+  });
+  const [confirmingAddCases, setConfirmingAddCases] = useState(false);
   const [more, setMore] = useState(false);
   const casesId = useId();
   const moreId = useId();
 
-  const seededRun = useRef(null);
-  useEffect(() => {
-    if (!open || !options) {
-      if (!open || seededRun.current !== sourceRunId) seededRun.current = null;
-      return;
-    }
-    if (seededRun.current !== sourceRunId) {
-      seededRun.current = sourceRunId;
-      setPicking(false);
-      setTargets(
-        initialTargets?.length
-          ? initialTargets
-          : options.suggested.target_scenario_keys,
-      );
-      setProtectedKeys(options.suggested.protected_scenario_keys);
-      setSurfaces(options.defaults.surfaces);
-      setLocked(options.defaults.locked_paths ?? []);
-      setBudget(options.defaults.budget_credits);
-      setMinutes(options.defaults.max_minutes);
-      setModels(initialAllowedModels(options));
-      setProposerModel("");
-      // `?? 0` (No increase) only covers a backend older than dev, which leaves the
-      // margin defaults out; remove once every environment runs current dev.
-      setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
-      setCostMargin(options.defaults.cost_margin_pct ?? 0);
-      setCostLimit("");
-      return;
-    }
-    // Reconcile against refreshed options (for example after Edit agent rules)
-    // so stale cached rules can never widen surfaces, locks, or models on submit.
-    const allowedIds = new Set(
-      options.surfaces.filter((s) => s.allowed).map((s) => s.id),
-    );
-    setSurfaces((prev) => {
-      const kept = prev.filter((id) => allowedIds.has(id));
-      if (kept.length) return kept;
-      return options.defaults.surfaces.filter((id) => allowedIds.has(id));
-    });
-    const requiredLocks = options.defaults.locked_paths ?? [];
-    if (requiredLocks.length) {
-      setLocked((prev) => [...new Set([...requiredLocks, ...prev])]);
-    }
-    const freshMode = options.agent_constraints?.model?.mode ?? null;
-    const freshApproved = approvedModelsOf(options);
-    const freshSeen = seenModelsOf(options);
-    if (freshMode === "locked") {
-      setModels(initialAllowedModels(options));
-    } else if (Array.isArray(freshApproved)) {
-      const permitted = new Set([
-        ...freshSeen.map(modelKeyOf),
-        ...freshApproved.map(modelKeyOf),
-      ]);
-      setModels((prev) => {
-        const kept = prev.filter((name) => permitted.has(modelKeyOf(name)));
-        return kept.length ? kept : initialAllowedModels(options);
-      });
-    }
-  }, [options, open, initialTargets, sourceRunId]);
-
-  if (!options) {
+  if (!options || !values) {
     const loadNote = optionsError ? (
       <Typography sx={{ typography: "s2", flex: 1 }}>
         {fixErrorOf(optionsError).message ||
@@ -329,6 +268,20 @@ export function LaunchFixSetup({
     );
   }
 
+  const {
+    picking,
+    targets,
+    protectedKeys,
+    surfaces,
+    locked,
+    budget,
+    minutes,
+    models,
+    proposerModel,
+    latencyMargin,
+    costMargin,
+    costLimit,
+  } = values;
   const { agent, environment, limits } = options;
   const targetSet = new Set(targets);
   const showOpeningNote =
@@ -367,6 +320,7 @@ export function LaunchFixSetup({
     : null;
   const next = blocker ? blockerAction(blocker.code, envId, blocker) : null;
   const variations = variationsNote(targets.length, limits, agent?.kind);
+  const addCases = addCasesMessage(options);
   const heldBack = heldBackOf(options, targets);
   const nameOf = (key) =>
     options.scenarios.find((one) => one.key === key)?.name || key;
@@ -449,25 +403,34 @@ export function LaunchFixSetup({
 
   const start = async () => {
     try {
-      const fix = await launch.mutateAsync({
-        source_run_id: sourceRunId,
-        target_scenario_keys: targets,
-        protected_scenario_keys: protectedKeys,
-        surfaces,
-        locked_paths: locked,
-        budget_credits: budget,
-        max_minutes: minutes,
-        // A form that saw no model leaves the default to the platform.
-        ...(lockable ? { allowed_models: models } : {}),
-        ...(proposerModel ? { proposer_model: proposerModel } : {}),
-        reply_latency_margin_pct: latencyMargin,
-        cost_margin_pct: costMargin,
-        cost_limit_usd: costLimitOf(costLimit),
-        // On by default; the epoch's own header turns it off.
-        notify_me: true,
-      });
-      onClose();
-      go(paths.dashboard.simulate.environments.improvement(envId, fix.id));
+      await launch.mutateAsync(
+        {
+          source_run_id: sourceRunId,
+          target_scenario_keys: targets,
+          protected_scenario_keys: protectedKeys,
+          surfaces,
+          locked_paths: locked,
+          budget_credits: budget,
+          max_minutes: minutes,
+          // A form that saw no model leaves the default to the platform.
+          ...(lockable ? { allowed_models: models } : {}),
+          ...(proposerModel ? { proposer_model: proposerModel } : {}),
+          reply_latency_margin_pct: latencyMargin,
+          cost_margin_pct: costMargin,
+          cost_limit_usd: costLimitOf(costLimit),
+          // On by default; the epoch's own header turns it off.
+          notify_me: true,
+        },
+        {
+          // Not run once the form is closed: the epoch starts, the person stays put.
+          onSuccess: (fix) => {
+            onClose();
+            go(
+              paths.dashboard.simulate.environments.improvement(envId, fix.id),
+            );
+          },
+        },
+      );
     } catch (e) {
       const failure = fixErrorOf(e);
       // Another epoch started here first: read the options again, so the form
@@ -493,7 +456,30 @@ export function LaunchFixSetup({
       }
       footer={
         <SetupFooter
-          note={footerNote}
+          note={
+            // With too few in the run and any picked, the error is the case minimum.
+            addCases && !blockedReason && targets.length > 0 ? (
+              <>
+                {footerNote}{" "}
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  onClick={() => setConfirmingAddCases(true)}
+                  sx={{
+                    typography: "s3",
+                    color: "text.primary",
+                    fontWeight: 600,
+                    verticalAlign: "baseline",
+                  }}
+                >
+                  Add cases with the builder
+                </Link>
+              </>
+            ) : (
+              footerNote
+            )
+          }
           onCancel={onClose}
           before={
             next ? (
@@ -575,7 +561,7 @@ export function LaunchFixSetup({
               component="button"
               type="button"
               underline="hover"
-              onClick={() => setPicking((v) => !v)}
+              onClick={() => setValue("picking", !picking)}
               aria-expanded={picking}
               aria-controls={casesId}
               sx={{ typography: "s2" }}
@@ -652,8 +638,8 @@ export function LaunchFixSetup({
                 options={options}
                 targets={targets}
                 protectedKeys={protectedKeys}
-                onTargets={setTargets}
-                onProtected={setProtectedKeys}
+                onTargets={(next) => setValue("targets", next)}
+                onProtected={(next) => setValue("protectedKeys", next)}
               />
             </Box>
           )}
@@ -661,7 +647,7 @@ export function LaunchFixSetup({
         <MayChangeRow
           surfaces={options.surfaces}
           value={surfaces}
-          onChange={setSurfaces}
+          onChange={(next) => setValue("surfaces", next)}
           modelMode={agentModelMode ?? "locked"}
           agentId={agent?.id ?? null}
           onEditAgentRules={onClose}
@@ -671,9 +657,9 @@ export function LaunchFixSetup({
         <LaunchBudget
           limits={limits}
           budget={budget}
-          onBudget={setBudget}
+          onBudget={(next) => setValue("budget", next)}
           minutes={minutes}
-          onMinutes={setMinutes}
+          onMinutes={(next) => setValue("minutes", next)}
         />
       </Box>
       <Button
@@ -689,7 +675,7 @@ export function LaunchFixSetup({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         sx={{ typography: "s2", mt: 1.5, ml: -1, color: "text.secondary" }}
@@ -711,7 +697,7 @@ export function LaunchFixSetup({
                 size="small"
                 value={proposerModel}
                 displayEmpty
-                onChange={(e) => setProposerModel(e.target.value)}
+                onChange={(e) => setValue("proposerModel", e.target.value)}
                 sx={PROPOSER_SELECT_SX}
                 inputProps={{ "aria-label": "Proposer model" }}
               >
@@ -730,7 +716,7 @@ export function LaunchFixSetup({
             <ChipsInput
               values={locked}
               lockedValues={agentLockedPaths}
-              onChange={setLocked}
+              onChange={(next) => setValue("locked", next)}
               label="Add a locked file"
               placeholder="Files or globs it must never edit, like prompts/*.md. Press Enter to add each."
               testId="locked-files"
@@ -751,16 +737,45 @@ export function LaunchFixSetup({
                         : UNTRACED_NOTE
             }
             models={models}
-            onModels={setModels}
+            onModels={(next) => setValue("models", next)}
             latencyMargin={latencyMargin}
-            onLatencyMargin={setLatencyMargin}
+            onLatencyMargin={(next) => setValue("latencyMargin", next)}
             costMargin={costMargin}
-            onCostMargin={setCostMargin}
+            onCostMargin={(next) => setValue("costMargin", next)}
             costLimit={costLimit}
-            onCostLimit={setCostLimit}
+            onCostLimit={(next) => setValue("costLimit", next)}
           />
         </Box>
       </Collapse>
+      <ConfirmDialog
+        open={confirmingAddCases}
+        onClose={() => setConfirmingAddCases(false)}
+        title="Add cases in the builder?"
+        content={
+          <Typography component="span" sx={{ typography: "s1" }}>
+            You&apos;ll leave this page, and your choices here won&apos;t be
+            kept. Once the builder adds cases, save them, run the environment
+            again, then improve from the new run.
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={() => {
+              onClose();
+              // The workspace pins it in the builder chat, for the user to send.
+              navigate(
+                `${paths.dashboard.simulate.environments.detail(envId)}?tab=scenarios`,
+                { state: { ...navigateState, builderMessage: addCases } },
+              );
+            }}
+          >
+            Open the builder
+          </Button>
+        }
+      />
     </SetupFrame>
   );
 }
@@ -779,6 +794,8 @@ LaunchFixSetup.propTypes = {
   lead: PropTypes.node,
   idle: PropTypes.shape({ body: PropTypes.node, action: PropTypes.node }),
   navigateState: PropTypes.object,
+  // Passed by a drawer that can swap this form out while the start is on its way.
+  launch: PropTypes.object,
 };
 
 // Run Epoch from a run: the setup in its own drawer.

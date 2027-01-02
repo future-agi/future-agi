@@ -58,6 +58,7 @@ from tfc.temporal.eval_tasks.types import (
     TaskStateInput,
     WorkflowLabelsInput,
 )
+from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 # Control activities are quick PG reads/writes. One exhausted control activity
 # fails the whole workflow, so their retries (~7 min of backoff) outlast a
@@ -262,6 +263,17 @@ _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # the same reason as ``_MAX_IDLE_FINALIZE_WAITS``.
 _HISTORICAL_CLAIM_OUTCOME_UNKNOWN_PATCH = "historical-eval-claim-outcome-unknown-v1"
 _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
+# Retained solely for deterministic replay of previously recorded workflow
+# histories. Current reconcile activities no longer raise
+# ``_SELECTION_DEFERRED_TYPE`` or pause tasks for unreadable selections; the
+# error type, patch markers, and backoff bounds stay so recorded histories
+# continue to replay unchanged.
+_SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
+_HISTORICAL_UNREADABLE_SELECTION_PATCH = "historical-eval-unreadable-selection-v1"
+_CONTINUOUS_SELECTION_DEFERRAL_PATCH = "continuous-eval-selection-deferral-v1"
+_CONTINUOUS_SELECTION_PAUSE_PATCH = "continuous-eval-unreadable-selection-pause-v1"
+_SELECTION_DEFER_INITIAL_SECONDS = 30
+_SELECTION_DEFER_MAX_SECONDS = 300
 # Explicit bound even when no batch can finish and the server has not suggested
 # CAN yet. All deferred paths, including pause cleanup, pass this checkpoint.
 _MAX_CONTINUOUS_POLLS = 100
@@ -326,7 +338,11 @@ def _set_status(status: str) -> None:
 
 
 async def _set_db_status(
-    task_id: str, status: str, expected_status: str | None = None
+    task_id: str,
+    status: str,
+    expected_status: str | None = None,
+    *,
+    failure_reason: str | None = None,
 ) -> dict:
     """Persist ``status`` on the task's DB row (the UI's source of truth).
 
@@ -336,7 +352,12 @@ async def _set_db_status(
     """
     ack: dict = await workflow.execute_activity(
         "set_eval_task_status_activity",
-        SetStatusInput(task_id=task_id, status=status, expected_status=expected_status),
+        SetStatusInput(
+            task_id=task_id,
+            status=status,
+            expected_status=expected_status,
+            failure_reason=failure_reason,
+        ),
         start_to_close_timeout=_CONTROL_TIMEOUT,
         heartbeat_timeout=_CONTROL_HEARTBEAT,
         retry_policy=CONTROL_RETRY_POLICY,
@@ -351,12 +372,33 @@ async def _mark_running(task_id: str) -> dict:
     return await _set_db_status(task_id, STATUS_RUNNING, expected_status=STATUS_PENDING)
 
 
-async def _fail_task(task_id: str) -> None:
-    """Persist FAILED to the DB row (the UI's source of truth) and the Temporal
-    Search Attribute. Forced (unguarded) — the run only reaches here on a genuine
-    error, since paused / deleted exit through the graceful state check."""
+async def _fail_task(task_id: str, exc: Exception | None = None) -> None:
+    """Mark the run failed without publishing arbitrary activity error text."""
+    reason = None
+    if (
+        isinstance(exc, ActivityError)
+        and exc.activity_type == "reconcile_eval_task_activity"
+    ):
+        # Only fixed selector messages may reach task Logs. Other reconcile
+        # failures can contain filter values, query text or internal details.
+        cause = exc.cause
+        if isinstance(cause, ApplicationError):
+            try:
+                selection = SelectionFailure(cause.message)
+            except ValueError:
+                selection = None
+            if cause.type == "EvalTaskSelectionRejected":
+                # A rejected selection always gets a reason; text outside the
+                # catalog becomes the generic filters message.
+                reason = (selection or SelectionFailure.SELECTOR_ERROR).name
+            elif cause.type == "EvalTaskReadBudgetExceeded" and selection is not None:
+                # The same type also carries a busy or lost sampling lease and
+                # read pressure (their exceptions subclass the budget error).
+                # Only a catalog message names the cause; anything else has no
+                # reason rather than a wrong "check the filters".
+                reason = selection.name
     _set_status(STATUS_FAILED)
-    await _set_db_status(task_id, STATUS_FAILED)
+    await _set_db_status(task_id, STATUS_FAILED, failure_reason=reason)
 
 
 async def _reconcile(task_id: str, *, first_closed: bool = False) -> dict:
@@ -380,14 +422,28 @@ async def _reconcile(task_id: str, *, first_closed: bool = False) -> dict:
 
 
 def _is_retryable_reconcile_budget_error(exc: Exception) -> bool:
-    """Return whether an exhausted reconcile was transient CH read pressure."""
+    """Return whether an exhausted reconcile was transient: CH read pressure,
+    or a row selection deferred because span content is not readable yet."""
 
     if not isinstance(exc, ActivityError):
         return False
     cause = exc.cause
     return bool(
         isinstance(cause, ApplicationError)
-        and cause.type == "EvalTaskReadBudgetExceeded"
+        and cause.type in ("EvalTaskReadBudgetExceeded", _SELECTION_DEFERRED_TYPE)
+        and not cause.non_retryable
+    )
+
+
+def _is_selection_deferred_error(exc: BaseException) -> bool:
+    """Return whether an exhausted reconcile was a deferred row selection."""
+
+    if not isinstance(exc, ActivityError):
+        return False
+    cause = exc.cause
+    return bool(
+        isinstance(cause, ApplicationError)
+        and cause.type == _SELECTION_DEFERRED_TYPE
         and not cause.non_retryable
     )
 
@@ -397,24 +453,44 @@ async def _reconcile_continuous(task_id: str) -> bool:
 
     The activity already used the bounded five-attempt reconcile policy.  A
     continuous task has a durable cursor and another poll boundary, so killing
-    it after momentary ClickHouse pressure loses future work. Returning False
-    parks before any claim/drain, then retries from the unchanged cursor. Every
-    other exception propagates: ``_run_with_database_backoff`` still defers an
-    exhausted ``EvalTaskDatabaseUnavailable``, and anything else reaches the
-    workflow's terminal fail path.
+    it after momentary ClickHouse pressure, or while span content is not
+    readable yet, loses future work. Returning False parks before any
+    claim/drain, then retries from the unchanged cursor. Every other exception
+    propagates: ``_run_with_database_backoff`` still defers an exhausted
+    ``EvalTaskDatabaseUnavailable``, and anything else reaches the workflow's
+    terminal fail path.
+
+    A deferred row selection consults its own marker, never the read-budget
+    one: a history that recorded the read-budget marker and later failed the
+    task on a deferred selection (an older workflow worker) replays that
+    failure unchanged.
+
+    A reconcile that paused the task (its row selection can never be read
+    exactly) returns an ``inactive_status`` and proves no row set, so it also
+    returns False: nothing is claimed, and the next state check ends the run.
+    The marker is consulted only on such a result, which no continuous
+    reconcile returned before, so recorded histories replay unchanged.
     """
 
     try:
-        await _reconcile(task_id)
+        reconciled = await _reconcile(task_id)
     except Exception as exc:
-        if not _is_retryable_reconcile_budget_error(exc):
+        if _is_selection_deferred_error(exc):
+            marker = _CONTINUOUS_SELECTION_DEFERRAL_PATCH
+        elif _is_retryable_reconcile_budget_error(exc):
+            marker = _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH
+        else:
             raise
         # Old histories that already observed the terminal activity failure
         # must retain the pre-fix fail-task command sequence during replay.
         # New/open executions record this marker at the first divergent failure
         # and may safely enter the durable defer/retry loop.
-        if not workflow.patched(_CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH):
+        if not workflow.patched(marker):
             raise
+        return False
+    if reconciled.get("inactive_status") is not None and workflow.patched(
+        _CONTINUOUS_SELECTION_PAUSE_PATCH
+    ):
         return False
     return True
 
@@ -508,6 +584,7 @@ async def _drain_batch(
     *,
     heartbeat: timedelta | None = None,
     lost: set | None = None,
+    run_entry_timeout: timedelta | None = None,
 ) -> list[str]:
     """Run a claimed batch, capping concurrent eval activities at the per-task
     bound. run_entry self-converges to a terminal state, so retries
@@ -522,6 +599,12 @@ async def _drain_batch(
     in-flight evals finish but starts no new ones; the unstarted entries are
     returned for the caller to requeue. Lost-worker recovery persists its retry
     before returning an entry here; ``lost`` also caches IDs for legacy hops.
+
+    ``run_entry_timeout`` bounds one attempt (the run's own ceiling, default
+    ``_RUN_ENTRY_TIMEOUT``): an attempt that outlives it is retried, and an
+    entry whose last attempt does is marked errored like any other exhausted
+    one, so a batch whose last rows keep failing or wedging still ends.
+    Only the activity's options change, which replays unchanged.
     """
     semaphore = asyncio.Semaphore(max_concurrent)
     skipped: list[str] = []
@@ -540,7 +623,7 @@ async def _drain_batch(
                 await workflow.execute_activity(
                     "run_eval_entry_activity",
                     RunEntryInput(entry_id=entry_id),
-                    start_to_close_timeout=_RUN_ENTRY_TIMEOUT,
+                    start_to_close_timeout=run_entry_timeout or _RUN_ENTRY_TIMEOUT,
                     heartbeat_timeout=heartbeat or _HEARTBEAT,
                     retry_policy=RUN_ENTRY_RETRY_POLICY,
                 )
@@ -655,11 +738,11 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
     async def run(self, input: EvalTaskWorkflowInput) -> EvalTaskWorkflowOutput:
         try:
             return await self._run(input)
-        except Exception:
+        except Exception as exc:
             # Persist FAILED so a failed run doesn't stay stuck ``running``,
             # then re-raise. continue_as_new / cancellation are BaseException,
             # not caught here.
-            await _fail_task(input.task_id)
+            await _fail_task(input.task_id, exc)
             raise
 
     def _stopped(
@@ -668,6 +751,59 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
         _set_status(status)
         self._phase = PHASE_DONE
         return EvalTaskWorkflowOutput(input.task_id, WF_STATUS_PAUSED, input.processed)
+
+    async def _reconcile_selected(
+        self, input: EvalTaskWorkflowInput, *, first_closed: bool
+    ) -> dict:
+        """Reconcile, waiting out a deferred row selection instead of failing.
+
+        A selection deferred because span content is not readable yet (lag,
+        the read kill switch) is tried again with the same input after a wait
+        that starts at ``_SELECTION_DEFER_INITIAL_SECONDS`` and doubles up to
+        ``_SELECTION_DEFER_MAX_SECONDS``, for as long as the task stays
+        active: the task state is read after each wait, and a task that
+        stopped meanwhile is returned as ``{"inactive_status": status}``. A
+        pause signal ends a wait early. Each wait adds one timer, one state
+        read and one reconcile to the history; when the server suggests it,
+        the run continues as new and selects again from its first step. The
+        marker is consulted only on that failure, so a history that never saw
+        one replays unchanged.
+        """
+        wait_seconds = _SELECTION_DEFER_INITIAL_SECONDS
+        while True:
+            try:
+                return await _reconcile(input.task_id, first_closed=first_closed)
+            except ActivityError as exc:
+                if not _is_selection_deferred_error(exc) or not workflow.patched(
+                    _HISTORICAL_UNREADABLE_SELECTION_PATCH
+                ):
+                    raise
+            self._phase = PHASE_SLEEPING
+            await self._sleep_or_recheck(wait_seconds)
+            wait_seconds = min(wait_seconds * 2, _SELECTION_DEFER_MAX_SECONDS)
+            self._phase = PHASE_MATERIALIZING
+            state = await _task_state(input.task_id)
+            if not state["active"]:
+                return {"inactive_status": state["status"]}
+            if workflow.info().is_continue_as_new_suggested():
+                # Not reconciled yet, so the next run starts from its first
+                # step: marking a running row running changes nothing, it
+                # selects again, and its reap applies the blind floor (the
+                # describe taken before this execution started is not
+                # carried).
+                workflow.continue_as_new(
+                    EvalTaskWorkflowInput(
+                        task_id=input.task_id,
+                        task_queue=input.task_queue,
+                        batch_size=input.batch_size,
+                        max_concurrent=input.max_concurrent,
+                        heartbeat_s=input.heartbeat_s,
+                        processed=input.processed,
+                        continue_as_new_after_batches=input.continue_as_new_after_batches,
+                        lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
+                    )
+                )
 
     async def _run(self, input: EvalTaskWorkflowInput) -> EvalTaskWorkflowOutput:
         self._lost.update(input.lost_entry_ids or ())
@@ -694,8 +830,15 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     self._phase = PHASE_SLEEPING
                     await workflow.sleep(remaining)
                     self._phase = PHASE_MATERIALIZING
-            result = await _reconcile(input.task_id, first_closed=first_closed)
-            if first_closed and result.get("inactive_status") is not None:
+            result = await self._reconcile_selected(input, first_closed=first_closed)
+            # A checked first pass that found the task inactive, a selection
+            # that paused the task, or a task that stopped while its selection
+            # waited. Workflows without the marker only ever stopped on the
+            # first, so the others stop behind it (see
+            # ``_HISTORICAL_UNREADABLE_SELECTION_PATCH``).
+            if result.get("inactive_status") is not None and (
+                first_closed or workflow.patched(_HISTORICAL_UNREADABLE_SELECTION_PATCH)
+            ):
                 return self._stopped(input, result["inactive_status"])
             # Reclaim entries left RUNNING by a crashed prior execution. Only
             # on a genuine first start: a continue-as-new hop takes the
@@ -797,6 +940,11 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     timedelta(seconds=input.heartbeat_s) if input.heartbeat_s else None
                 ),
                 lost=self._lost,
+                run_entry_timeout=(
+                    timedelta(seconds=input.run_entry_timeout_s)
+                    if input.run_entry_timeout_s
+                    else None
+                ),
             )
             if skipped:
                 # Pause landed mid-batch: return the unstarted entries to pending
@@ -820,6 +968,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                         processed=processed,
                         continue_as_new_after_batches=input.continue_as_new_after_batches,
                         lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
                     )
                 )
 
@@ -855,9 +1004,9 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                     self._phase = "waiting_for_database"
                     await self._sleep_or_recheck(max(1, state.poll_interval_seconds))
                     await self._run_with_database_backoff(state)
-        except Exception:
+        except Exception as exc:
             # Same fail-then-reraise as HistoricalEvalTaskWorkflow.run.
-            await _fail_task(state.task_id)
+            await _fail_task(state.task_id, exc)
             raise
 
     async def _run_with_database_backoff(self, state: ContinuousDrainState) -> None:

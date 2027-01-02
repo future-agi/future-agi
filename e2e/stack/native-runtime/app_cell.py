@@ -26,6 +26,10 @@ def run_cell(*, registry_url, credential, binding_id, runtime_digest, order_id, 
         "CTXHUB_BINDING_ID": binding_id, "CTXHUB_RUNTIME_DIGEST": runtime_digest,
         "CTXHUB_PROVIDER_URL": measure.PROVIDER_URL, "CTXHUB_PROVIDER_KEY": os.environ.get("CTXHUB_PROVIDER_KEY", ""),
         "CTXHUB_BUSINESS_URL": business_url, "CTXHUB_MODEL": model,
+        # The isolated stack serves plain http on the internal native-net (http://app:8000), and the
+        # SDK refuses to send the context credential over plain http to a non-loopback host unless
+        # told to. Test container only; the same opt-in the TypeScript runtime already has.
+        "FI_ALLOW_INSECURE_HTTP": "1",
     }
     proc = subprocess.run([sys.executable, "-m", "ctxhub_support.entrypoint", str(request_path),
         "--state", str(workdir / f"{stem}.sqlite"), "--output", str(output)],

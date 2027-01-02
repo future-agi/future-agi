@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
@@ -58,7 +58,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     const load = async () => {
       try {
         const response = await axios.get(
-          uncontractedApiPath(
+          apiPath(
             "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
             { experiment_id: experimentId },
           ),
@@ -102,7 +102,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
       try {
         const [detail, totals] = await Promise.all([
           axios.get(
-            uncontractedApiPath(
+            apiPath(
               "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/",
               { experiment_id: experimentId, job_id: job.id },
             ),
@@ -111,7 +111,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
             },
           ),
           axios.get(
-            uncontractedApiPath(
+            apiPath(
               "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/",
               { experiment_id: experimentId },
             ),
@@ -150,7 +150,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     setError("");
     try {
       const response = await axios.post(
-        uncontractedApiPath(
+        apiPath(
           "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/",
           { experiment_id: experimentId },
         ),
@@ -177,7 +177,7 @@ function JudgeForm({ experimentId, runA, runB, readOnly, onClose }) {
     setBusy(true);
     try {
       const response = await axios.post(
-        uncontractedApiPath(
+        apiPath(
           "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/",
           { experiment_id: experimentId, job_id: job.id },
         ),

@@ -56,9 +56,10 @@ from simulate.services.harness_releases import (
     design_world_outputs,
     index_suite_release_scenarios,
     register_release,
+    world_cache_value,
 )
 from simulate.services.harness_storage import put_private, read_private
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, attempt_superseded
 
 logger = logging.getLogger(__name__)
 
@@ -303,12 +304,22 @@ def dispatch_reviewed_design(job_id, base_url):
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=job_id)
+    # PENDING_DISPATCH marks one approval waiting to start; dispatching it moves the
+    # job on, so each approval starts the build once.
     if (
         job.current_stage != PENDING_DISPATCH
-        or job.current_attempt_number
         or job.state != HostedHarnessJob.State.QUEUED
     ):
         return
+    # The build's gateway workflow may have run before even with no attempt on
+    # record, since a run can end before it registers one. So every approval asks
+    # first: while that run is still returning, starting the same workflow id would
+    # attach to it and launch nothing, so the approval stays pending. Once no run is
+    # open, the start may replay a closed one. The stage check above, under the row
+    # lock, starts each approval once, so only a new approval can replay the run.
+    from simulate.services.harness_build_retry import _refuse_while_workflow_exits
+
+    _refuse_while_workflow_exits(job)
     retry = job.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
@@ -317,7 +328,7 @@ def dispatch_reviewed_design(job_id, base_url):
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
-            allow_completed_replay=False,
+            allow_completed_replay=True,
         )
     except WorkflowAlreadyStartedError:
         pass
@@ -891,6 +902,7 @@ def _register(
         output / "environment",
         output / "suite",
         organization=job.organization,
+        workspace=job.workspace,
         expected_design=_expected_design(job, result),
     )
     return {
@@ -957,7 +969,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
         pk=attempt.job_id
     )
-    if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
+    if (
+        job.current_attempt_number != attempt.attempt_number
+        or job.terminal_at
+        # By a launch that has not registered the next attempt yet.
+        or attempt_superseded(job.pk, attempt.attempt_number)
+    ):
         return job
     design_result: dict[str, Any] = {}
     failure: dict | None
@@ -1009,11 +1026,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             for item in world
             if isinstance(item, dict) and item.get("kind")
         }
-        job.stage_outputs = [
+        outputs = [
             output
             for output in (job.stage_outputs or [])
             if output.get("kind") not in replaced_kinds
         ] + world
+        job.stage_outputs = world_cache_value(outputs)
     sealed_scenarios = (design_result.get("suite") or {}).get("scenarios")
     if isinstance(sealed_scenarios, int) and sealed_scenarios >= 0:
         job.scenario_count = sealed_scenarios
@@ -1037,6 +1055,13 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
             "updated_at",
         ]
     )
+    if world:
+        job.stage_outputs = outputs
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     if design_result and (design_result.get("suite") or {}).get("id"):
         from simulate.models import HarnessSuiteRelease
 

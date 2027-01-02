@@ -46,9 +46,11 @@ describe("createAssertionMinter", () => {
       expiresAt: 46_000,
     });
     expect(SESSION_EXCHANGE_PATH).toBe("/accounts/omega/session-exchange/");
-    expect(post).toHaveBeenCalledWith("/accounts/omega/session-exchange/", {
-      audience: "omega-squad",
-    });
+    expect(post).toHaveBeenCalledWith(
+      "/accounts/omega/session-exchange/",
+      { audience: "omega-squad" },
+      { timeout: 60_000 },
+    );
   });
 
   it("mints a new assertion on every call (one-use credentials are never cached)", async () => {
@@ -116,6 +118,52 @@ describe("createAssertionMinter", () => {
       });
       await expect(mint()).rejects.toMatchObject({ name: "OmegaError", state });
     }
+  });
+
+  it("knows a support session from one that ended, by the exact answer", async () => {
+    const run = (error) =>
+      createAssertionMinter({
+        post: vi.fn(async () => {
+          throw error;
+        }),
+      })().catch((caught) => caught);
+    const support = envelope(
+      "support_session",
+      "A session started by support cannot use Omega.",
+    );
+    for (const status of [401, 403]) {
+      expect(await run(hostError(status, support))).toMatchObject({
+        state: OMEGA_STATE.REFUSED,
+        status,
+        code: "support_session",
+        title: "A support session can't use Omega",
+      });
+    }
+    // An older API refused a live session with this one: try again later.
+    expect(
+      await run(
+        hostError(
+          401,
+          envelope("omega_reauthentication_required", "Sign in again."),
+        ),
+      ),
+    ).toMatchObject({
+      state: OMEGA_STATE.UNAVAILABLE,
+      status: 401,
+      code: "session_exchange_unavailable",
+    });
+    // Any other 401 is an ended session, whatever its code.
+    for (const body of [envelope("not_authenticated", "No"), {}]) {
+      expect(await run(hostError(401, body))).toMatchObject({
+        state: OMEGA_STATE.SIGNED_OUT,
+        status: 401,
+      });
+    }
+    // The code counts only together with its status.
+    expect(await run(hostError(503, support))).toMatchObject({
+      state: OMEGA_STATE.UNAVAILABLE,
+      code: "session_exchange_unavailable",
+    });
   });
 
   it("refuses an exchange answer that is not a customer assertion", async () => {

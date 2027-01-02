@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "postmark"
-version: "1.0.0"
+version: "1.0.1"
 name: "Postmark"
 description: "Send transactional emails, templated emails, and inspect outbound delivery stats and bounces."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://postmarkapp.com/developer"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://postmarkapp.com/developer"

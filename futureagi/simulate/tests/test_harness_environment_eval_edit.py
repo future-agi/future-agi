@@ -261,19 +261,47 @@ def test_edit_refuses_a_harness_filled_eval_whatever_the_body(
         eval_template=template,
         run_test=environment.run_test,
         mapping={},
+        harness_managed=True,
     )
     before = _row(suite)
     clock = _clock(environment)
 
     response = _edit(env_client, environment.id, suite.id, workspace, body)
 
-    assert response.status_code == 400, response.content
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "harness_result_column"
     assert (
         response.json()["detail"]
         == "Task completion is set by the harness and can't be edited here."
     )
     assert _row(suite) == before
     assert _clock(environment) == clock
+
+
+@pytest.mark.django_db
+def test_edit_allows_editing_an_unmapped_user_ask_eval(
+    env_client, environment, workspace, no_grading, word_count
+):
+    ask_eval = SimulateEvalConfig.objects.create(
+        name="Ask eval",
+        eval_template=word_count,
+        run_test=environment.run_test,
+        mapping={},
+        harness_managed=False,
+    )
+
+    response = _edit(
+        env_client,
+        environment.id,
+        ask_eval.id,
+        workspace,
+        {"name": "Ask eval v2"},
+    )
+
+    assert response.status_code == 200, response.content
+    ask_eval.refresh_from_db()
+    assert ask_eval.name == "Ask eval v2"
+    assert ask_eval.mapping == {}
 
 
 @pytest.mark.django_db
@@ -499,3 +527,226 @@ def test_the_service_refuses_another_organizations_knowledge_base_without_a_requ
         )
 
     assert _row(politeness) == before
+
+
+@pytest.mark.django_db
+def test_edit_preserves_required_and_pass_threshold_and_replaces_other_settings(
+    env_client, environment, workspace, no_grading, politeness
+):
+    """Editing config via PATCH keeps the requirement; a setting it leaves out is removed."""
+    from simulate.services.harness_eval_suggestions import (
+        eval_requirement,
+        set_eval_requirement,
+    )
+
+    politeness.config = {
+        "params": {"min_words": 2, "max_words": 8},
+        "few_shot_examples": ["an example"],
+        "run_config": {"model": "turing_large", "agent_mode": "fast"},
+    }
+    politeness.save(update_fields=["config"])
+    set_eval_requirement(
+        environment.run_test,
+        politeness.id,
+        required=True,
+        pass_threshold=0.8,
+    )
+
+    response = _edit(
+        env_client,
+        environment.id,
+        politeness.id,
+        workspace,
+        {
+            "model": "gpt-4o-mini",
+            "config": {
+                "params": {"min_words": 3, "max_words": 10},
+                "run_config": {"model": "gpt-4o-mini"},
+            },
+        },
+    )
+
+    assert response.status_code == 200, response.content
+    politeness.refresh_from_db()
+    assert politeness.config["required"] is True
+    assert politeness.config["pass_threshold"] == 0.8
+    assert "few_shot_examples" not in politeness.config
+    assert politeness.config["params"] == {"min_words": 3, "max_words": 10}
+    assert politeness.config["run_config"] == {"model": "gpt-4o-mini"}
+    assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.8}
+
+
+@pytest.mark.django_db
+def test_edit_preserves_run_config_pass_threshold_and_allows_explicit_update(
+    env_client, environment, workspace, no_grading, politeness
+):
+    """A pass_threshold in run_config survives partial edits, and explicit edits update it."""
+    from simulate.services.harness_eval_suggestions import eval_requirement
+
+    politeness.config = {
+        "required": True,
+        "params": {"min_words": 2, "max_words": 8},
+        "run_config": {"model": "turing_large", "pass_threshold": 0.85},
+    }
+    politeness.save(update_fields=["config"])
+
+    partial = _edit(
+        env_client,
+        environment.id,
+        politeness.id,
+        workspace,
+        {
+            "config": {
+                "params": {"min_words": 2, "max_words": 9},
+                "run_config": {"model": "gpt-4o"},
+            },
+        },
+    )
+    assert partial.status_code == 200, partial.content
+    politeness.refresh_from_db()
+    assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.85}
+
+    null_patch = _edit(
+        env_client,
+        environment.id,
+        politeness.id,
+        workspace,
+        {
+            "config": {
+                "required": None,
+                "params": {"min_words": 2, "max_words": 9},
+                "run_config": {"pass_threshold": None},
+            },
+        },
+    )
+    assert null_patch.status_code == 200, null_patch.content
+    politeness.refresh_from_db()
+    assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.85}
+
+    explicit = _edit(
+        env_client,
+        environment.id,
+        politeness.id,
+        workspace,
+        {
+            "config": {
+                "params": {"min_words": 2, "max_words": 9},
+                "run_config": {"pass_threshold": 0.0},
+            },
+        },
+    )
+    assert explicit.status_code == 200, explicit.content
+    politeness.refresh_from_db()
+    assert eval_requirement(politeness) == {"required": True, "pass_threshold": 0.0}
+
+
+@pytest.mark.django_db
+def test_edit_removes_the_judge_settings_it_leaves_out(
+    environment, workspace, politeness
+):
+    from evaluations.engine.instance import choice_score_override
+
+    params = {"min_words": 2, "max_words": 8}
+    pin = {"version_pin": "v1", "pinned_version_id": str(uuid.uuid4())}
+    politeness.config = {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "run_config": {
+            "model": "jev-1",
+            "pass_threshold": 0.8,
+            "model_params": {"temperature": 0.9, "max_tokens": 50},
+            "choices": ["Good", "Bad"],
+            "choice_scores": {"Good": 1.0, "Bad": 0.0},
+            "jev_mapping": {"choice": {"labels": ["Good", "Bad"]}},
+            **pin,
+        },
+    }
+    politeness.save(update_fields=["config"])
+
+    def edit(config):
+        update_eval_config(
+            politeness,
+            {"config": {"params": params, **config}},
+            organization=environment.organization,
+            workspace=workspace,
+        )
+        politeness.refresh_from_db()
+
+    new_scores = {"Good": 0.0, "Bad": 1.0}
+    edit({"choice_scores": new_scores, "run_config": {"model": "gpt-4o"}})
+    kept_run_config = {"model": "gpt-4o", "pass_threshold": 0.8, **pin}
+    assert politeness.config == {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "choice_scores": new_scores,
+        "run_config": kept_run_config,
+    }
+    assert choice_score_override(politeness.config) == new_scores
+
+    edit({})
+    assert politeness.config == {
+        "params": params,
+        "required": True,
+        "version_pin": "v1",
+        "run_config": kept_run_config,
+    }
+
+    edit(
+        {
+            "version_pin": None,
+            "run_config": {
+                "model": "gpt-4o",
+                "version_pin": None,
+                "pinned_version_id": None,
+            },
+        }
+    )
+    assert politeness.config["version_pin"] is None
+    assert politeness.config["run_config"] == {
+        "model": "gpt-4o",
+        "pass_threshold": 0.8,
+        "version_pin": None,
+        "pinned_version_id": None,
+    }
+
+
+@pytest.mark.django_db
+def test_switching_the_template_drops_the_old_templates_settings(
+    environment, workspace, politeness
+):
+    other = EvalTemplate.objects.create(
+        name="tone_edit",
+        organization=environment.organization,
+        workspace=workspace,
+        config={"required_keys": ["text"], "optional_keys": [], "output": "score"},
+    )
+    params = {"min_words": 2, "max_words": 8}
+    politeness.config = {
+        "params": params,
+        "run_config": {"choice_scores": {"Good": 1.0}},
+    }
+    politeness.save(update_fields=["config"])
+
+    def edit(template, config):
+        update_eval_config(
+            politeness,
+            {"template_id": str(template.id), "config": config},
+            organization=environment.organization,
+            workspace=workspace,
+        )
+        politeness.refresh_from_db()
+
+    edit(
+        politeness.eval_template,
+        {"params": params, "run_config": {"model": "gpt-4o"}},
+    )
+    assert politeness.config == {
+        "params": params,
+        "run_config": {"model": "gpt-4o"},
+    }
+
+    edit(other, {"run_config": {"model": "gpt-4o"}})
+    assert politeness.eval_template_id == other.id
+    assert politeness.config == {"run_config": {"model": "gpt-4o"}}

@@ -2,6 +2,7 @@ import { Icon } from "@iconify/react";
 import {
   Box,
   Button,
+  ButtonBase,
   Typography,
   Link,
   useTheme,
@@ -46,8 +47,13 @@ const AgentConfigurationStepRightSection = ({ control, getValues }) => {
             borderRadius: "4px",
           }}
         >
-          <Box
+          <ButtonBase
+            component="div"
+            disableRipple
+            aria-label="Play the agent definition video"
             sx={{
+              display: "block",
+              cursor: "default",
               width: "160px",
               height: "90px",
               borderRadius: "4px",
@@ -75,8 +81,8 @@ const AgentConfigurationStepRightSection = ({ control, getValues }) => {
             >
               <Icon
                 icon="solar:play-linear"
-                width={22}
-                height={22}
+                width={20}
+                height={20}
                 color="white"
                 style={{ pointerEvents: "none" }}
               />
@@ -90,11 +96,12 @@ const AgentConfigurationStepRightSection = ({ control, getValues }) => {
               }
               width={"158px"}
               height={"88px"}
+              alt=""
               style={{
                 borderRadius: "4px",
               }}
             />
-          </Box>
+          </ButtonBase>
           <Box sx={{ display: "flex", flexDirection: "column", gap: "2px" }}>
             <Typography
               typography="s1"
@@ -124,8 +131,8 @@ const AgentConfigurationStepRightSection = ({ control, getValues }) => {
               <SvgColor
                 src={"/assets/icons/agent/play_button.svg"}
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                 }}
               />
               <Typography

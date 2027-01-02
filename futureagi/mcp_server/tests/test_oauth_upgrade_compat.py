@@ -86,7 +86,10 @@ def test_mcp_server_makemigrations_check_and_single_leaf():
     loader = MigrationLoader(connection)
     leaves = loader.graph.leaf_nodes("mcp_server")
     assert len(leaves) == 1
-    assert leaves[0] == ("mcp_server", "0007_cleanup_inactive_mcp_oauth_tokens")
+    assert leaves[0] == (
+        "mcp_server",
+        "0011_oauth_refresh_token_families",
+    )
 
 
 @pytest.mark.django_db

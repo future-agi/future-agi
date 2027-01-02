@@ -32,8 +32,8 @@ describe("ListLoadError look", () => {
     const body = screen.getByText("Try again in a moment.");
     const titleSize = parseFloat(getComputedStyle(title).fontSize);
     const bodySize = parseFloat(getComputedStyle(body).fontSize);
-    expect(titleSize).toBeGreaterThanOrEqual(13);
-    expect(bodySize).toBeGreaterThanOrEqual(12);
+    expect(titleSize).toBeGreaterThanOrEqual(12);
+    expect(bodySize).toBeGreaterThanOrEqual(11);
     expect(getComputedStyle(body).color).toBe("rgb(82, 82, 91)");
   });
 });

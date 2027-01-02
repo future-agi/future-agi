@@ -32,6 +32,7 @@ class HostedHarnessGatewayInput:
     max_infrastructure_attempts: int
     initial_backoff_seconds: float
     max_backoff_seconds: float
+    cycle_start: int | None = None  # Older workflow histories have no cycle fence.
     checkpoint: HostedHarnessGatewayCheckpoint | None = None
     supports_capacity_deferral: bool = False
     slot_id: str | None = None
@@ -109,7 +110,9 @@ class HostedHarnessLaunchFailureInput:
     domain: str = ""
     # False for a refusal no retry changes, whose own words a person then reads.
     retryable: bool = True
+    source_ref_kind: str = ""
     slot_id: str | None = None
+    cycle_start: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,3 +133,9 @@ class HostedHarnessPollOutput:
     poll_initial_seconds: float | None = None
     poll_max_seconds: float | None = None
     needs_offline_recovery: bool = False
+
+
+@dataclass
+class DeferredHostedHarnessCancelInput:
+    job_id: str
+    reason: str = "user_canceled"

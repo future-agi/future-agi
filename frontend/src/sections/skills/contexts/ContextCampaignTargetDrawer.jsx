@@ -53,7 +53,7 @@ export default function ContextCampaignTargetDrawer({ target, open, onClose, dec
     PaperProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': title, sx: { width: { xs: 1, sm: 640 }, maxWidth: 1, overflow: 'hidden' } }}>
     <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ position: 'sticky', top: 0, zIndex: 1, bgcolor: 'background.paper', p: 2, borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
       <Typography id={title} component="h2" variant="m1">{target?.name || 'Repository target'}</Typography>
-      <IconButton aria-label="Close target" onClick={onClose}><Iconify icon="solar:close-linear" width={18} /></IconButton>
+      <IconButton aria-label="Close target" onClick={onClose}><Iconify icon="solar:close-linear" width={16} /></IconButton>
     </Stack>
     {target && <Stack spacing={2} sx={{ minWidth: 0, minHeight: 0, overflowY: 'auto', flex: 1, px: 2, pt: 2, pb: `${footerHeight + 16}px`,
       // Content ends in a soft fade above the footer, so a heading at the fold reads as scrolled, not sliced.

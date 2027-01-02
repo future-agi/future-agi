@@ -275,8 +275,9 @@ const CompositeDetailPanel = ({
           color="text.secondary"
           sx={{ display: "block" }}
         >
-          A composite eval runs multiple child evals against the same input and
-          optionally aggregates their scores into a single value.
+          A composite eval bundles several child evals that all score the same
+          input — each on a different dimension (e.g. accuracy, tone, safety) —
+          and optionally rolls them into one combined score.
         </Typography>
       </Box>
 
@@ -456,8 +457,21 @@ const CompositeDetailPanel = ({
 
       {/* Child list */}
       <Box>
-        <Typography variant="body2" fontWeight={600} sx={{ mb: 1 }}>
+        <Typography
+          typography="s1"
+          fontWeight="fontWeightMedium"
+          color="text.primary"
+          sx={{ mb: 0.5 }}
+        >
           Children ({childrenList.length})
+        </Typography>
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ display: "block", mb: 1 }}
+        >
+          Add evals that score the same input on different dimensions (e.g.
+          accuracy, tone, safety); aggregation above combines them.
         </Typography>
         <Stack spacing={1}>
           {childrenList.map((child) => {
@@ -572,7 +586,7 @@ const CompositeDetailPanel = ({
                       onClick={() => handleRemoveChild(child.child_id, child)}
                       disabled={disabled}
                     >
-                      <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                      <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                     </IconButton>
                   )}
                 </Box>
@@ -633,11 +647,28 @@ const CompositeDetailPanel = ({
             );
           })}
 
+          {childrenList.length === 0 && (
+            <Typography
+              variant="caption"
+              color="text.disabled"
+              sx={{
+                display: "block",
+                py: 1.5,
+                px: 1.25,
+                borderRadius: 1,
+                border: "1px dashed",
+                borderColor: "divider",
+              }}
+            >
+              No child evals yet — add 2 or more to combine into one score.
+            </Typography>
+          )}
+
           {editable && (
             <Button
               variant="outlined"
               size="small"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setPickerOpen(true)}
               disabled={disabled}
               sx={{
@@ -706,11 +737,11 @@ const CompositeDetailPanel = ({
         maxWidth={false}
         PaperProps={{ sx: { maxWidth: 560 } }}
       >
-        <DialogTitle sx={{ fontSize: "16px", fontWeight: 600 }}>
+        <DialogTitle sx={{ fontSize: "14px", fontWeight: 600 }}>
           Change child evaluation type?
         </DialogTitle>
         <DialogContent>
-          <DialogContentText sx={{ fontSize: "12px" }}>
+          <DialogContentText sx={{ fontSize: "11px" }}>
             Switching the child evaluation type will clear the current{" "}
             {childrenList.length} child
             {childrenList.length === 1 ? "" : "ren"} because they don&apos;t

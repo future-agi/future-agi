@@ -700,7 +700,13 @@ def test_non_hosted_callers_share_platform_cap_and_pause_stale_sweeps(settings):
         patch.object(
             agent_reading_sandbox,
             "_launch_spec",
-            return_value=(SimpleNamespace(), {}, {}, 600),
+            return_value=agent_reading_sandbox._ReadingLaunchSpec(
+                spec=SimpleNamespace(),
+                env={},
+                material={},
+                timeout_seconds=600,
+                token="fagi_ep_rd_test",
+            ),
         ),
         agent_reading_sandbox.capacity_wait_mode(yield_on_capacity=True),
         pytest.raises(sandbox_admission.SandboxCapacityDeferred),
@@ -2097,8 +2103,7 @@ def test_lease_expired_then_recover_or_release_and_retry_slot_fences_stale_worke
 
     # 2. Even if slot_1 is still RELEASED (lease_expired) and Retry #2 has already
     #    claimed a WAITING slot_2, stale Worker #1 (with abort_event UNSET) must be
-    #    refused by activate_slot, defer_slot_for_rate_limit, _owns_launch_slot, and
-    #    _owns_certify_release.
+    #    refused by activate_slot, defer_slot_for_rate_limit and _owns_launch_slot.
     job2 = _make_job(org, state=HostedHarnessJob.State.ADMITTED)
     dec_a = sandbox_admission.try_acquire_hosted_job_slot(str(job2.id))
     assert dec_a.admitted and dec_a.slot_id is not None
@@ -2118,9 +2123,6 @@ def test_lease_expired_then_recover_or_release_and_retry_slot_fences_stale_worke
     abort_unset = threading.Event()
 
     assert HostedHarnessGateway._owns_launch_slot(dec_a.slot_id, abort_unset) is False
-    assert (
-        HostedHarnessGateway._owns_certify_release(dec_a.slot_id, abort_unset) is False
-    )
     activated = sandbox_admission.activate_slot(
         dec_a.slot_id,
         provider_ref="sbx-stale-worker1",
@@ -2660,7 +2662,7 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
     monkeypatch.setattr(
         gateway_module.HostedSourceAcquirer,
         "acquire",
-        lambda *_a, **_kw: (b"source-archive", "a" * 64),
+        lambda *_a, **_kw: (b"source-archive", job.payload["source"]["commit_sha"]),
     )
     monkeypatch.setattr(gateway_module, "_platform_simulator_material", lambda: {})
     monkeypatch.setattr(
@@ -2672,7 +2674,7 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
         lambda: {},
     )
     monkeypatch.setattr(
-        gateway_module, "_mark_running_after_submission", lambda *_a, **_kw: False
+        gateway_module, "_claim_stands_after_submission", lambda *_a, **_kw: False
     )
 
     attempt = HostedHarnessGateway().launch(

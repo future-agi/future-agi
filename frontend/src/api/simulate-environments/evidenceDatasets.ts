@@ -1,8 +1,16 @@
+import { useRef } from "react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
+import { usePageVisible } from "src/hooks/useEpochSocket";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  MIN_FALLBACK_POLL_MS,
+  createBackoffTracker,
+  isDocumentHidden,
+} from "src/hooks/useEnvironmentStatusSocket";
 import type {
   DatasetCreationProgressResponseApi,
   DatasetListResponseApi,
@@ -31,8 +39,11 @@ export function useEvidenceDatasets(search: string, enabled = true) {
   return useQuery({
     queryKey: [EVIDENCE_DATASETS_KEY, search],
     enabled,
-    queryFn: async () => {
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(endpoints.develop.getDatasets(), {
+        signal,
         params: {
           search_text: search || null,
           page: 0,
@@ -87,7 +98,7 @@ export function useDatasetRows(
 
 // Every row id matching a search, for "Select all" while searching: an import
 // names filtered rows one by one. At most `cap` are read.
-export async function matchingRowIds(
+async function matchingRowIds(
   datasetId: string,
   search: string,
   cap: number,
@@ -114,23 +125,51 @@ export async function matchingRowIds(
   return ids.slice(0, cap);
 }
 
-const UPLOAD_POLL_MS = 2_000;
+export function useMatchingRowIds() {
+  return useMutation({
+    networkMode: "always",
+    meta: { errorHandled: true },
+    mutationFn: ({
+      datasetId,
+      search,
+      cap,
+    }: {
+      datasetId: string;
+      search: string;
+      cap: number;
+    }) => matchingRowIds(datasetId, search, cap),
+  });
+}
+
+const UPLOAD_POLL_MS = MIN_FALLBACK_POLL_MS;
 
 // A file's dataset is filled in the background; this asks until it is done.
 export function useDatasetCreationProgress(datasetId: string | null) {
+  const pageVisible = usePageVisible();
+  const backoffRef = useRef(createBackoffTracker());
+
   return useQuery({
     queryKey: ["evidence-dataset-progress", datasetId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get(
         apiPath("/model-hub/develops/dataset-creation-progress/{dataset_id}/", {
           dataset_id: datasetId,
         }),
+        { signal },
       );
       return (data as DatasetCreationProgressResponseApi | undefined)?.result;
     },
     enabled: Boolean(datasetId),
-    refetchInterval: (query) =>
-      query.state.data?.is_processing === false ? false : UPLOAD_POLL_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      if (query.state.data?.is_processing === false) {
+        backoffRef.current.reset();
+        return false;
+      }
+      if (!pageVisible || isDocumentHidden()) return false;
+      return backoffRef.current.nextDelay(query, { baseMs: UPLOAD_POLL_MS });
+    },
     meta: { errorHandled: true },
   });
 }

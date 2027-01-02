@@ -14,6 +14,7 @@ Under ClickHouse 25.3's analyzer:
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from tracer.services.clickhouse import (
@@ -22,6 +23,7 @@ from tracer.services.clickhouse import (
     span_attribute_lookups,
 )
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.views import observe_comment
 
 
 class _CapturingSpanReaderClient:
@@ -84,6 +86,25 @@ def test_trace_session_ids_by_trace_ids_does_not_shadow_trace_id():
     assert "trace_id IN %(trace_ids)s" in sql
 
 
+def test_comment_trace_check_uses_the_trace_id_index_under_final(monkeypatch):
+    project_id = "11111111-1111-4111-8111-111111111111"
+    client = _CapturingSpanReaderClient(rows=[(1,)])
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader",
+        lambda: nullcontext(_reader_with(client)),
+    )
+
+    assert observe_comment._trace_exists(project_id, "trace-1") is True
+
+    assert len(client.calls) == 1
+    sql, params, settings = client.calls[0]
+    assert settings.get("use_skip_indexes_if_final") == 1
+    assert "is_deleted" not in sql
+    assert "FROM spans FINAL" in sql
+    assert "project_id = %(pid)s AND trace_id = %(tid)s" in sql
+    assert params == {"pid": project_id, "tid": "trace-1"}
+
+
 def test_attribute_reads_candidate_templates_qualify_prewhere_project_id():
     templates = (
         attribute_reads._CANDIDATE_SQL,
@@ -109,7 +130,7 @@ def test_attribute_reads_candidate_templates_qualify_prewhere_project_id():
 def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
     captured: list[str] = []
 
-    def _fake_exec(sql: str, _params: dict):
+    def _fake_exec(sql: str, _params: dict, **_kwargs):
         captured.append(sql)
         return []
 
@@ -118,13 +139,7 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
 
     pid = "11111111-1111-4111-8111-111111111111"
     tids = ["trace-1", "trace-2"]
-    with (
-        patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration.is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
-    ):
+    with patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec):
         cluster_rca_spans.list_spans_in_traces(pid, tids)
         cluster_rca_spans.search_spans_in_traces(pid, tids, "timeout")
         cluster_rca_spans.aggregate_span_field(pid, tids, "span_status")
@@ -135,22 +150,15 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
         cluster_rca_spans.distinct_sessions(pid, tids)
         cluster_rca_spans.error_messages_in_traces(pid, tids)
 
-    with (
-        patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration.is_trajectory_store_read_enabled",
-            return_value=True,
-        ),
-    ):
-        cluster_rca_spans.trace_roots(pid, tids)
-
-    assert len(captured) == 11
+    assert len(captured) == 10
     for sql in captured:
         assert "toString(trace_id) IN" not in sql
         assert not re.search(r"toString\(\s*trace_id\s*\)\s+AS\s+trace_id\b", sql)
         assert "trace_id IN %(tids)s" in sql
-    # Ensure ORDER BY on _SPAN_COLS queries resolves the real DateTime64 column.
-    assert "ORDER BY trace_id, spans.start_time" in captured[0]
+    # Ensure ORDER BY on _SPAN_COLS queries resolves the real DateTime64 column,
+    # not the toString() alias: the list page's from the newest-version derived
+    # table, the search page's from spans.
+    assert "ORDER BY trace_id, latest_spans.start_time" in captured[0]
     assert "ORDER BY trace_id, spans.start_time" in captured[2]
 
 

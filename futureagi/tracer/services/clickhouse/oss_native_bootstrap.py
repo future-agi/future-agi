@@ -1,18 +1,22 @@
 """Fresh-only OSS native CREATEs, using fixed packaged declarations.
 
 The caller owns an authorized, database-bound client, transport deadlines and an
-exclusive schema window with ALL native writers stopped. The injected transport
-must disable automatic retries/redirects as well. This module does not
-connect, select an environment, initialize PG/CDC, or run historical migrations.
-CH_DATABASE/CH25_DATABASE/FI_CH_DATABASE alignment is a caller prerequisite.
+exclusive schema window. Fresh CREATEs require ALL native writers stopped. The
+injected transport must disable automatic retries/redirects as well. This module
+does not connect, select an environment, initialize PG/CDC, or run historical
+migrations. CH_DATABASE/CH25_DATABASE/FI_CH_DATABASE alignment is a caller
+prerequisite.
 
 Complete compatible retained layouts are inspect-only. An incomplete selected
 layout must have no physical rows in ANY selected existing table: creating empty
 rollups/remaps cannot reconstruct history. Partial CREATEs survive failure; there
 is no retry, rollback, POPULATE, receipt insertion, or existing-object mutation,
-with one exception: with a ClickHouse password, a compatible existing dictionary
-whose CLICKHOUSE source lacks the connecting user is re-created (CREATE OR
-REPLACE; dictionaries hold no rows) so it stops reading as passwordless default.
+with two bounded exceptions:
+1. With a ClickHouse password, a compatible existing dictionary whose CLICKHOUSE
+   source lacks the connecting user is re-created (CREATE OR REPLACE;
+   dictionaries hold no rows) so it stops reading as passwordless default.
+2. A retained pre-028 ``spans`` table lacking ``environment``/``release`` runs
+   the packaged metadata-only 039 statements (native_spans_upgrade_statements).
 
 Existing table compatibility reuses the CDC functional column/engine/key/TTL
 contract, NOT performance equivalence of codecs/indexes/projections/settings.
@@ -59,6 +63,13 @@ _BACKFILL = {
     "spans_v2_dead_letter": ("003_dead_letter.sql", 1, 0),
     "backfill_checkpoints": ("006_backfill_checkpoints.sql", 1, 0),
 }
+# The UI-owned saved-tags table. It is created last and is additive: an install
+# that already holds data gains it without the retained-rows refusal below,
+# because it depends on no other object and nothing else depends on it.
+_SAVED_TAGS = ("saved_tags", ("041_saved_tags.sql", 1, 0))
+# Tables a retained install may gain on their own: new, empty, referenced by no
+# retained row.
+_ADDITIVE = frozenset({_SAVED_TAGS[0]})
 _EXTRAS = (
     (
         "007_additional_projections.sql",
@@ -201,6 +212,14 @@ def _spans(database):
     return _without_ttl(head + "(\n" + ",\n".join(entries) + "\n)" + tail)
 
 
+def _valid_database(database):
+    return (
+        isinstance(database, str)
+        and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", database) is not None
+        and database.lower() not in {"system", "information_schema"}
+    )
+
+
 def _qualify_reference(sql, keyword, name, database):
     # Locate exact fixed identifiers, never text inside strings/comments. Do not
     # strip an existing qualifier, including one pointing at a foreign database.
@@ -225,20 +244,16 @@ _SPANS_UPGRADE_ADDITIONS = frozenset(
 )
 
 
-def _validate_database(database):
-    if (
-        not isinstance(database, str)
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", database)
-        or database.lower() in {"system", "information_schema"}
-    ):
-        raise NativeBootstrapError(
-            "explicit native database and boolean options required"
-        )
-
-
 def native_spans_upgrade_statements(database):
-    """Metadata-only 039 statements for retained pre-028 spans tables."""
-    _validate_database(database)
+    """Metadata-only 039 statements for retained pre-028 spans tables.
+
+    A spans table created before 028 has neither ``environment`` nor
+    ``release``. The four packaged 039 statements (ADD COLUMN IF NOT EXISTS
+    with constant defaults, MODIFY COLUMN DEFAULT expressions, ADD INDEX IF NOT
+    EXISTS twice) are all metadata-only, database-qualified and in file order.
+    """
+    if not _valid_database(database):
+        raise NativeBootstrapError("explicit native database required")
     filename, count = _SPANS_UPGRADE_FILE
     return tuple(
         _qualify_reference(
@@ -263,9 +278,9 @@ def native_definitions(
     Dashboard opt-in only provisions its two objects; it does not change routing
     or claim coverage. No native eval logger or legacy lifecycle catalog is made.
     """
-    _validate_database(database)
     if (
-        type(include_backfill) is not bool
+        not _valid_database(database)
+        or type(include_backfill) is not bool
         or type(include_dashboard_rollup) is not bool
         or type(include_current_lists) is not bool
     ):
@@ -311,6 +326,8 @@ def native_definitions(
         sql = _qualify_reference(sql, "FROM", "spans", database)
         sql = _qualify_reference(sql, "TO", name, database)
         result[name + "_mv"] = sql
+    name, spec = _SAVED_TAGS
+    result[name] = _without_ttl(_statement(spec, f"CREATE TABLE IF NOT EXISTS {name}"))
     for name, sql in result.items():
         kind = (
             "MATERIALIZED VIEW"
@@ -395,7 +412,44 @@ def _check_mv(client, name, row, ddl, database):
             raise NativeBootstrapError(f"{name}: incompatible MV SELECT")
 
 
-def _inspect(client, database, definitions, *, allow_spans_upgrade=False):
+def _check_spans(row, columns, ddl, database):
+    """Native spans contract.
+
+    A retained pre-028 spans may lack the 039 ``environment``/``release``
+    columns, which the packaged 039 statements add
+    (native_spans_upgrade_statements). Returns the absent 039 columns.
+    """
+    try:
+        core._check_table(
+            "spans",
+            row,
+            columns,
+            {},
+            ddl,
+            database=database,
+            native=True,
+            allow_additions=True,
+            additions=_SPANS_UPGRADE_ADDITIONS,
+        )
+    except core.BootstrapError as exc:
+        raise NativeBootstrapError(
+            f"spans: incompatible native table contract ({exc})"
+        ) from None
+    return tuple(column for column in _SPANS_UPGRADE_COLUMNS if column not in columns)
+
+
+def _spans_upgrade_names(columns):
+    return tuple(f"spans.{column}" for column in columns)
+
+
+def _outstanding(client, database, definitions):
+    """Names still to apply: missing CREATEs, then the absent 039 spans columns."""
+    missing, spans_columns = _inspect(client, database, definitions)
+    return missing + _spans_upgrade_names(spans_columns)
+
+
+def _inspect(client, database, definitions):
+    """SELECT-only preflight: (missing CREATE names, absent 039 spans columns)."""
     if _rows(client, "SELECT currentDatabase()", width=1) != [(database,)]:
         raise NativeBootstrapError("native client database does not match target")
     if _rows(
@@ -433,6 +487,7 @@ def _inspect(client, database, definitions, *, allow_spans_upgrade=False):
             raise NativeBootstrapError("unexpected/duplicate native column metadata")
         columns[name][column] = tuple(shape)
     missing = tuple(name for name in definitions if name not in tables)
+    spans_columns: tuple[str, ...] = ()
     for name, row in tables.items():
         ddl = definitions[name]
         if name.endswith("_mv"):
@@ -450,30 +505,26 @@ def _inspect(client, database, definitions, *, allow_spans_upgrade=False):
             _identity(row[-1], name, "DICTIONARY", database)
             try:
                 core._check_dependent(name, row, ddl)
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native dictionary"
+                    f"{name}: incompatible native dictionary ({exc})"
                 ) from None
+        elif name == "spans":
+            _identity(row[-1], name, "TABLE", database)
+            spans_columns = _check_spans(row, columns[name], ddl, database)
         else:
             _identity(row[-1], name, "TABLE", database)
             try:
                 core._check_table(
-                    name,
-                    row,
-                    columns[name],
-                    {},
-                    ddl,
-                    database=database,
-                    allow_additions=allow_spans_upgrade and name == "spans",
-                    native=True,
-                    additions=_SPANS_UPGRADE_ADDITIONS,
+                    name, row, columns[name], {}, ddl, database=database, native=True
                 )
-            except core.BootstrapError:
+            except core.BootstrapError as exc:
                 raise NativeBootstrapError(
-                    f"{name}: incompatible native table contract"
+                    f"{name}: incompatible native table contract ({exc})"
                 ) from None
     # Do not start partial initialization over retained rows (including tombstones).
-    if missing:
+    # A missing additive table alone is not a partial layout.
+    if set(missing) - _ADDITIVE:
         for name, row in tables.items():
             if row[0] in {"ReplacingMergeTree", "AggregatingMergeTree", "MergeTree"}:
                 if _rows(client, f"SELECT 1 FROM {database}.{name} LIMIT 1", width=1):
@@ -536,17 +587,11 @@ def _inspect(client, database, definitions, *, allow_spans_upgrade=False):
                     f"{name}: incompatible inferred aggregate header"
                 )
             if name in tables:
-                core._check_view_columns(name, columns[name], header)
-    missing_span_cols = (
-        tuple(
-            column
-            for column in _SPANS_UPGRADE_COLUMNS
-            if column not in columns["spans"]
-        )
-        if allow_spans_upgrade and "spans" in tables
-        else ()
-    )
-    return missing, missing_span_cols
+                try:
+                    core._check_view_columns(name, columns[name], header)
+                except core.BootstrapError as exc:
+                    raise NativeBootstrapError(str(exc)) from None
+    return missing, spans_columns
 
 
 def inspect_native(
@@ -565,10 +610,7 @@ def inspect_native(
             include_dashboard_rollup=include_dashboard_rollup,
             include_current_lists=include_current_lists,
         )
-        missing, missing_span_cols = _inspect(
-            client, database, definitions, allow_spans_upgrade=True
-        )
-        return missing + tuple(f"spans.{column}" for column in missing_span_cols)
+        return _outstanding(client, database, definitions)
     except NativeBootstrapError:
         raise
     except Exception:
@@ -616,13 +658,22 @@ def _update_dictionary_credentials(client, database, definitions, ch_user, ch_pa
                 "retained, no retry"
             ) from None
     if stale and (
-        _inspect(client, database, definitions)[0]
+        _outstanding(client, database, definitions)
         or _stale_dictionaries(client, database, definitions, ch_user, ch_password)
     ):
         raise NativeBootstrapError(
             "dictionary source credentials not visible after re-create"
         )
     return stale
+
+
+def _write(client, statement, failure):
+    """Run one native write. Any client error is terminal for this invocation
+    and surfaces only as ``failure`` (no SQL, credentials or server text)."""
+    try:
+        client.command(statement)
+    except Exception:
+        raise NativeBootstrapError(failure) from None
 
 
 def bootstrap_native(
@@ -652,48 +703,36 @@ def bootstrap_native(
             include_dashboard_rollup=include_dashboard_rollup,
             include_current_lists=include_current_lists,
         )
-        missing, missing_span_cols = _inspect(
-            client, database, definitions, allow_spans_upgrade=True
-        )
+        missing, spans_columns = _inspect(client, database, definitions)
         for name in missing:
-            try:
-                client.command(
-                    with_dictionary_credentials(definitions[name], ch_user, ch_password)
-                )
-            except Exception:
-                raise NativeBootstrapError(
-                    f"native CREATE failed at {name}; partial state retained, no retry"
-                ) from None
+            _write(
+                client,
+                with_dictionary_credentials(definitions[name], ch_user, ch_password),
+                f"native CREATE failed at {name}; partial state retained, no retry",
+            )
             # Empty-server preflight cannot infer SELECT types before spans
             # exists. Verify that newly materialized prerequisite and all target
             # mappings before attaching any rollup/MV to future inserts.
-            if (
-                name == "spans"
-                and "spans" in _inspect(client, database, definitions)[0]
+            if name == "spans" and "spans" in _outstanding(
+                client, database, definitions
             ):
                 raise NativeBootstrapError(
                     "spans CREATE not visible; no rollup/MV creation attempted"
                 )
-        upgraded: tuple[str, ...] = ()
-        if missing_span_cols:
+        if spans_columns:
             for statement in native_spans_upgrade_statements(database):
-                try:
-                    client.command(statement)
-                except Exception:  # noqa: BLE001
-                    raise NativeBootstrapError(
-                        "native spans upgrade failed; partial state retained, no retry"
-                    ) from None
-            upgraded = tuple(f"spans.{column}" for column in missing_span_cols)
-        if (missing or upgraded) and _inspect(client, database, definitions)[0]:
+                _write(
+                    client,
+                    statement,
+                    "native spans upgrade failed; partial state retained, no retry",
+                )
+        done = missing + _spans_upgrade_names(spans_columns)
+        if done and _outstanding(client, database, definitions):
             raise NativeBootstrapError(
                 "native postflight incomplete; partial state retained"
             )
-        return (
-            missing
-            + upgraded
-            + _update_dictionary_credentials(
-                client, database, definitions, ch_user, ch_password
-            )
+        return done + _update_dictionary_credentials(
+            client, database, definitions, ch_user, ch_password
         )
     except NativeBootstrapError:
         raise

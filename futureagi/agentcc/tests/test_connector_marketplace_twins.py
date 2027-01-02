@@ -175,7 +175,8 @@ def _org_config_with_twin_connection():
         }
     )
     model = MagicMock()
-    model.objects.filter.return_value.order_by.return_value.first.return_value = row
+    rows = model.no_workspace_objects.filter.return_value
+    rows.order_by.return_value.first.return_value = row
     return model
 
 

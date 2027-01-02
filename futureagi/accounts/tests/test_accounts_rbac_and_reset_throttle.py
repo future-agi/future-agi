@@ -286,7 +286,7 @@ def test_password_reset_per_account_cooldown_suppresses_flood_with_generic_200()
     client = APIClient()
 
     with (
-        patch("accounts.views.signup.email_helper") as mock_email,
+        patch("accounts.services.password_reset.email_helper") as mock_email,
         patch("accounts.views.signup.track_mixpanel_event"),
         patch("accounts.views.signup._signs_in_with_sso", return_value=False),
     ):
@@ -329,7 +329,7 @@ def test_password_reset_per_account_daily_cap_suppresses_excess_requests():
     client = APIClient()
 
     with (
-        patch("accounts.views.signup.email_helper") as mock_email,
+        patch("accounts.services.password_reset.email_helper") as mock_email,
         patch("accounts.views.signup.track_mixpanel_event"),
         patch("accounts.views.signup._signs_in_with_sso", return_value=False),
     ):
@@ -369,7 +369,7 @@ def test_password_reset_revokes_previous_active_reset_tokens():
     client = APIClient()
 
     with (
-        patch("accounts.views.signup.email_helper"),
+        patch("accounts.services.password_reset.email_helper"),
         patch("accounts.views.signup.track_mixpanel_event"),
         patch("accounts.views.signup._signs_in_with_sso", return_value=False),
     ):
@@ -403,7 +403,7 @@ def test_password_reset_rate_limit_fails_closed_on_cache_error():
         patch(
             "accounts.views.signup.cache.add", side_effect=RuntimeError("redis down")
         ),
-        patch("accounts.views.signup.email_helper") as mock_email,
+        patch("accounts.services.password_reset.email_helper") as mock_email,
         patch("accounts.views.signup.track_mixpanel_event"),
         patch("accounts.views.signup._signs_in_with_sso", return_value=False),
     ):

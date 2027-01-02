@@ -32,10 +32,10 @@ const (
 var refusalReasonNames = [numRefusalReasons]string{"invalid_key", "expired_key", "missing_credentials"}
 
 // authRefusals counts auth refusals by transport and reason, and samples the
-// missing-credentials log lines. The zero value is ready to use.
+// refusal log lines per transport and reason. The zero value is ready to use.
 type authRefusals struct {
-	n          [numRefusalTransports][numRefusalReasons]atomic.Int64
-	missingLog [numRefusalTransports]refusalSample
+	n         [numRefusalTransports][numRefusalReasons]atomic.Int64
+	logSample [numRefusalTransports][numRefusalReasons]refusalSample
 }
 
 // RefusalCounts is the number of refusals of one transport by reason since
@@ -93,12 +93,18 @@ func MissingGRPCCredentialsHint(md metadata.MD) []any {
 }
 
 // refuseKey counts a request refused for a key the lookup did not accept
-// (invalid or expired) and logs the key fingerprint. The API key, the secret
-// and the project header value are never logged.
+// (invalid or expired) and logs at most one line per second per transport and
+// reason with the key fingerprint and suppressed count. The API key, the
+// secret and the project header value are never logged.
 func (a *Authenticator) refuseKey(t refusalTransport, reason refusalReason, err error, apiKey string, hasProject bool) {
 	a.refusals.n[t][reason].Add(1)
+	ok, held := a.refusals.logSample[t][reason].allow(a.now())
+	if !ok {
+		return
+	}
 	attrs := append([]any{"err", err, "transport", refusalTransportNames[t], "reason", refusalReasonNames[reason]},
 		refusalHint(apiKey, hasProject)...)
+	attrs = append(attrs, "suppressed", held)
 	a.logger().Warn(refusalTransportNames[t]+" auth failed", attrs...)
 }
 
@@ -108,7 +114,7 @@ func (a *Authenticator) refuseKey(t refusalTransport, reason refusalReason, err 
 // scanner without credentials would otherwise add a line per request.
 func (a *Authenticator) refuseMissing(t refusalTransport, apiKey string, hasProject bool) {
 	a.refusals.n[t][refusedMissingCredentials].Add(1)
-	ok, held := a.refusals.missingLog[t].allow(a.now())
+	ok, held := a.refusals.logSample[t][refusedMissingCredentials].allow(a.now())
 	if !ok {
 		return
 	}
@@ -116,6 +122,17 @@ func (a *Authenticator) refuseMissing(t refusalTransport, apiKey string, hasProj
 		refusalHint(apiKey, hasProject)...)
 	attrs = append(attrs, "suppressed", held)
 	a.logger().Warn(refusalTransportNames[t]+" auth failed", attrs...)
+}
+
+// firstNonEmpty returns the first non-empty value across repeated header or
+// metadata slots so an empty leading slot does not hide a presented key.
+func firstNonEmpty(vals []string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // refusalHint never logs raw request header values. It omits key_fp when no

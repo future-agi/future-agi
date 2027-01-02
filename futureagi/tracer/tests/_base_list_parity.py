@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Final
 from uuid import UUID
 
 from tracer.selectors.filter_seed_width import EMPTY_DENSITY_ESTIMATE
@@ -72,7 +73,40 @@ def native_session_builder():
     hydration usage SQL). It is exported from dev, never from the merged
     candidate, so its source and SQL helper closure are not current snapshots.
     """
-    return _load_frozen_session_builder(baseline_fixture()["native_dev_closure"])
+    return _load_frozen_session_builder(
+        _with_approved_native_deltas(baseline_fixture()["native_dev_closure"])
+    )
+
+
+# Approved native SQL changes made after the pinned dev base. Each entry is
+# (module, old text, new text, expected count); the frozen source stays as
+# exported and the delta is applied here, in the open, so a reviewer sees every
+# intentional divergence from 8ddeb72ab0.
+APPROVED_NATIVE_DELTAS = (
+    (
+        # Session duration is fractional seconds, so a session shorter than its
+        # longest trace no longer rounds down to whole seconds.
+        "tracer.services.clickhouse.query_builders.session_list",
+        "dateDiff('second', min(start_time), max(end_time))",
+        "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0",
+        5,
+    ),
+)
+
+
+def _with_approved_native_deltas(closure):
+    changed = {**closure, "modules": dict(closure["modules"])}
+    for module, old, new, count in APPROVED_NATIVE_DELTAS:
+        entry = changed["modules"][module]
+        source = entry["source"]
+        assert source.count(old) == count, f"approved delta no longer applies: {module}"
+        source = source.replace(old, new)
+        changed["modules"][module] = {
+            **entry,
+            "source": source,
+            "sha256": hashlib.sha256(source.encode()).hexdigest(),
+        }
+    return changed
 
 
 def old_session_builder():
@@ -235,6 +269,63 @@ def assert_sql_equal_without_session_resource_mark(actual, expected):
         cut = starts[0] + len(lead)
         remaining = remaining[:cut] + remaining[cut + len(run) :]
     assert remaining == _significant_tokens(expected[0]), "SQL token drift"
+
+
+# (old literal in the vendored native SQL, new literal), written out in full.
+# Each new side is a literal, never an import of the installed helper, so a
+# later helper change is detected here. The per-trace pair is last.
+NATIVE_DELTA_PAIRS: Final[tuple[tuple[str, str], ...]] = (
+    (
+        "CAST(NULL, 'Nullable(Float64)'), sum(cost))",
+        "CAST(NULL, 'Nullable(Float64)'), if(count(cost) = 0, sum(cost), "
+        "arrayMap(ordered_cost_values -> arrayMap(compensated_cost -> "
+        "if(isFinite(compensated_cost), compensated_cost, "
+        "arraySum(ordered_cost_values)), "
+        "[arrayReduce('sumKahan', ordered_cost_values)])[1], "
+        "[arraySort(groupArray(cost))])[1]))",
+    ),
+    (
+        "sum(usage_cost)) AS member_total_cost",
+        "if(count(usage_cost) = 0, sum(usage_cost), "
+        "arrayMap(ordered_cost_values -> arrayMap(compensated_cost -> "
+        "if(isFinite(compensated_cost), compensated_cost, "
+        "arraySum(ordered_cost_values)), "
+        "[arrayReduce('sumKahan', ordered_cost_values)])[1], "
+        "[arraySort(groupArray(usage_cost))])[1])) AS member_total_cost",
+    ),
+    (
+        "arraySum(s -> s.5, billable_usage_spans))",
+        "arrayMap(ordered_cost_values -> arrayMap(compensated_cost -> "
+        "if(isFinite(compensated_cost), compensated_cost, "
+        "arraySum(ordered_cost_values)), "
+        "[arrayReduce('sumKahan', ordered_cost_values)])[1], "
+        "[arraySort(arrayMap(s -> s.5, billable_usage_spans))])[1])",
+    ),
+)
+# Statement name -> occurrences of each old literal in the native statement,
+# one count per NATIVE_DELTA_PAIRS entry. Zeros are asserted, not skipped.
+NATIVE_DELTA_COUNTS: Final[dict[str, tuple[int, ...]]] = {
+    "build_candidate_page_query": (0, 0, 0),
+    "build_candidate_count_query": (0, 0, 0),
+    "build_candidate_cursor_page_query": (0, 0, 0),
+    "build_page_hydration_query": (1, 1, 1),
+}
+
+
+def approved_native_deltas(statement: str, sql: str) -> str:
+    """Cost sums use a sorted compensated sum.
+
+    The vendored native closure predates that change, so its SQL is compared
+    after exactly these literal, counted substitutions. Every count is checked
+    on the untouched native SQL before anything is replaced.
+    """
+    counts = NATIVE_DELTA_COUNTS[statement]
+    assert len(counts) == len(NATIVE_DELTA_PAIRS), statement
+    observed: list[int] = [sql.count(old) for old, _new in NATIVE_DELTA_PAIRS]
+    assert observed == list(counts), (statement, observed, counts)
+    for old, new in NATIVE_DELTA_PAIRS:
+        sql = sql.replace(old, new)
+    return sql
 
 
 def baseline_statements(builder_type):
@@ -460,24 +551,36 @@ class ApplicationQueries:
         return self.query(sql, parameters=params)
 
 
-def native_label_schema(client, *, sessions, users):
-    """Real dictionary-backed label helpers, using only synthetic fixture rows."""
+def native_label_schema(client, *, project_id, sessions, users):
+    """Label tables shaped like ``trace_sessions`` / ``end_users`` (and the
+    dictionaries over them), using only synthetic fixture rows."""
     client.execute(
-        "CREATE TABLE bl01_session_labels (trace_session_id UUID, external_session_id String) "
-        "ENGINE=MergeTree ORDER BY trace_session_id"
+        "CREATE TABLE trace_sessions (project_id UUID, trace_session_id UUID, "
+        "external_session_id String, version UInt64 DEFAULT 1, "
+        "is_deleted UInt8 DEFAULT 0) "
+        "ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, trace_session_id)"
     )
     client.execute(
-        "CREATE TABLE bl01_user_labels (end_user_id UUID, user_id String, "
-        "user_id_type Nullable(String), user_id_hash String) "
-        "ENGINE=MergeTree ORDER BY end_user_id"
+        "CREATE TABLE end_users (project_id UUID, end_user_id UUID, user_id String, "
+        "user_id_type Nullable(String), user_id_hash String, "
+        "version UInt64 DEFAULT 1, is_deleted UInt8 DEFAULT 0) "
+        "ENGINE=ReplacingMergeTree(version) ORDER BY (project_id, end_user_id)"
     )
-    client.execute("INSERT INTO bl01_session_labels VALUES", sessions)
-    client.execute("INSERT INTO bl01_user_labels VALUES", users)
+    client.execute(
+        "INSERT INTO trace_sessions "
+        "(project_id, trace_session_id, external_session_id) VALUES",
+        [(project_id, *row) for row in sessions],
+    )
+    client.execute(
+        "INSERT INTO end_users (project_id, end_user_id, user_id, user_id_type, "
+        "user_id_hash) VALUES",
+        [(project_id, *row) for row in users],
+    )
     client.execute(
         """CREATE DICTIONARY trace_sessions_dict (
         trace_session_id UUID, external_session_id String DEFAULT ''
     ) PRIMARY KEY trace_session_id
-    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'bl01_session_labels'))
+    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'trace_sessions'))
     LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)""",
         {
             "dictionary_user": client.connection.user,
@@ -489,7 +592,7 @@ def native_label_schema(client, *, sessions, users):
         end_user_id UUID, user_id String DEFAULT '',
         user_id_type Nullable(String), user_id_hash String DEFAULT ''
     ) PRIMARY KEY end_user_id
-    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'bl01_user_labels'))
+    SOURCE(CLICKHOUSE(USER %(dictionary_user)s PASSWORD %(dictionary_password)s TABLE 'end_users'))
     LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)""",
         {
             "dictionary_user": client.connection.user,

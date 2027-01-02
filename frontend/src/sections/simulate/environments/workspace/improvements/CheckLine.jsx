@@ -32,7 +32,7 @@ export default function CheckLine({
     >
       <Iconify
         icon={checkIcon(check)}
-        width={14}
+        width={13}
         sx={{
           color: check.status === "failed" ? "status.danger.fg" : "text.secondary",
           flexShrink: 0,

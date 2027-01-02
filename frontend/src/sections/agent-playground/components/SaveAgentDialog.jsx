@@ -14,6 +14,16 @@ import { VERSION_STATUS } from "../utils/constants";
 import { validateGraphForSave } from "../utils/workflowValidation";
 import useWorkflowExecution from "../hooks/useWorkflowExecution";
 import useCanEditAgent from "../hooks/useCanEditAgent";
+import useVersionDiff from "../hooks/useVersionDiff";
+import VersionDiffTabs from "./VersionDiffTabs";
+import { buildAgentDefinitionFileName } from "../utils/saveAgentDiff";
+
+// A draft is compared with the version it was created from; any other
+// version with itself (saving it changes nothing).
+const saveBaseline = (detail) =>
+  detail.status === VERSION_STATUS.DRAFT
+    ? detail.base_version?.id ?? null
+    : detail.id;
 
 const formSchema = z.object({
   versionName: z.string().min(1, "Version name is required"),
@@ -72,6 +82,18 @@ export default function SaveAgentDialog() {
   }, [currentAgent, reset]);
 
   const queryClient = useQueryClient();
+
+  const {
+    state: diffState,
+    diff: saveDiff,
+    retry: retryDiff,
+  } = useVersionDiff({
+    graphId: currentAgent?.id,
+    headVersionId: currentAgent?.version_id,
+    baseVersion: saveBaseline,
+    enabled: openSaveAgentDialog,
+  });
+  const fileName = buildAgentDefinitionFileName(currentAgent?.name);
 
   const { mutate: saveAgent, isPending: isSavingAgent } = useSaveDraftVersion({
     onSuccess: (data) => {
@@ -168,6 +190,10 @@ export default function SaveAgentDialog() {
     });
   };
 
+  const agentTitle = currentAgent?.name
+    ? `Save ${currentAgent.name} agent`
+    : "Save Agent";
+
   return (
     <ModalWrapper
       open={openSaveAgentDialog}
@@ -175,9 +201,9 @@ export default function SaveAgentDialog() {
         setPendingRunAfterSave(false);
         setOpenSaveAgentDialog(false);
       }}
-      title="Save Agent"
-      subTitle="Save the agent with commit"
-      actionBtnTitle={pendingRunAfterSave ? "Save & Run" : "Save"}
+      title={agentTitle}
+      subTitle="Review the details below, and save the agent."
+      actionBtnTitle={pendingRunAfterSave ? "Save & Run" : "Save agent"}
       actionBtnProps={{
         size: "small",
         onClick: handleSaveAgent,
@@ -193,6 +219,8 @@ export default function SaveAgentDialog() {
       }}
       isValid={isValid}
       isLoading={isSavingAgent}
+      modalWidth="100%"
+      paperSx={{ maxWidth: 920 }}
     >
       <form noValidate onSubmit={handleSubmit(handleSaveAgent)}>
         <Stack direction="column" gap={2}>
@@ -206,13 +234,22 @@ export default function SaveAgentDialog() {
             disabled
           />
           <FormTextFieldV2
-            label="Commit Message"
+            label="Commit message"
             fieldName="commitMessage"
             control={control}
             size="small"
             fullWidth
             disabled={isSavingAgent}
           />
+          {openSaveAgentDialog ? (
+            <VersionDiffTabs
+              state={diffState}
+              diff={saveDiff}
+              fileName={fileName}
+              onRetry={retryDiff}
+              modifiedTitle="Modified (current draft)"
+            />
+          ) : null}
         </Stack>
         {/* Hidden submit button to enable Enter key submission */}
         <button type="submit" style={{ display: "none" }} />

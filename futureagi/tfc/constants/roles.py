@@ -10,9 +10,11 @@ class OrganizationRoles(models.TextChoices):
     OWNER = "Owner", "Owner"
     ADMIN = "Admin", "Admin"
     MEMBER = "Member", "Member"
+    OPERATOR = "Operator", "Operator"
     MEMBER_VIEW_ONLY = "Viewer", "Viewer"
     WORKSPACE_ADMIN = "workspace_admin", "Workspace Admin"
     WORKSPACE_MEMBER = "workspace_member", "Workspace Member"
+    WORKSPACE_OPERATOR = "workspace_operator", "Workspace Operator"
     WORKSPACE_VIEWER = "workspace_viewer", "Workspace Viewer"
 
 
@@ -41,10 +43,12 @@ class RolePermissions:
         # OrganizationRoles.BILLING_ADMIN,
         OrganizationRoles.ADMIN,
         OrganizationRoles.MEMBER,
+        OrganizationRoles.OPERATOR,
         OrganizationRoles.MEMBER_VIEW_ONLY,
         # OrganizationRoles.WORKSPACE_OWNER,
         OrganizationRoles.WORKSPACE_ADMIN,
         OrganizationRoles.WORKSPACE_MEMBER,
+        OrganizationRoles.WORKSPACE_OPERATOR,
         OrganizationRoles.WORKSPACE_VIEWER,
     ]
 
@@ -70,6 +74,7 @@ class RoleMapping:
         # OrganizationRoles.BILLING_ADMIN: OrganizationRoles.WORKSPACE_ADMIN,
         OrganizationRoles.ADMIN: OrganizationRoles.WORKSPACE_ADMIN,
         OrganizationRoles.MEMBER: OrganizationRoles.WORKSPACE_MEMBER,
+        OrganizationRoles.OPERATOR: OrganizationRoles.WORKSPACE_OPERATOR,
         OrganizationRoles.MEMBER_VIEW_ONLY: OrganizationRoles.WORKSPACE_VIEWER,
     }
 

@@ -24,6 +24,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentFeedbackSubmitResponseSerializer,
     ExperimentFeedbackTemplateResponseSerializer,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -94,6 +95,28 @@ def _get_feedback_column_or_error(experiment, source_id, user_eval_metric, gm):
     return column, None
 
 
+_ORG_UNSET = object()
+
+
+def _request_organization(request):
+    organization = request_organization(request)
+    if organization is not None:
+        return organization
+    if getattr(request, "organization", _ORG_UNSET) is not _ORG_UNSET:
+        return None
+    raw_req = getattr(request, "_request", request)
+    for target in (request, raw_req):
+        scope = getattr(target, "_authenticated_request_scope", _ORG_UNSET)
+        if scope is not _ORG_UNSET:
+            return None
+    force_user = getattr(raw_req, "_force_auth_user", None)
+    if force_user is not None and getattr(force_user, "is_authenticated", False):
+        from accounts.authentication import APIKeyAuthentication
+
+        return APIKeyAuthentication()._resolve_organization(request, force_user)
+    return None
+
+
 class ExperimentFeedbackGetTemplateV2View(APIView):
     """Get evaluation template details for rendering the feedback form."""
 
@@ -108,9 +131,9 @@ class ExperimentFeedbackGetTemplateV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -161,9 +184,9 @@ class ExperimentFeedbackCreateV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -240,9 +263,9 @@ class ExperimentFeedbackDetailsV2View(APIView):
     )
     def get(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -327,9 +350,9 @@ class ExperimentFeedbackSubmitV2View(APIView):
     )
     def post(self, request, experiment_id):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             experiment, err = _get_experiment_or_error(
                 experiment_id, organization, self._gm, request=request
             )
@@ -467,12 +490,23 @@ class ExperimentFeedbackSubmitV2View(APIView):
             )
             row_ids = [row_id] if recalculate_row_only else []
 
-            workflow_id = self._trigger_eval_rerun(
-                experiment=experiment,
-                eval_column=eval_column,
-                snapshot_dataset_id=snapshot_dataset_id,
-                row_ids=row_ids,
+            recorded = self._recorded_eval_rerun(
+                request, organization, experiment, eval_column, row_ids
             )
+            if recorded is not None and recorded.status_code >= 300:
+                return recorded
+            if recorded is not None:
+                workflow_id = recorded.data["result"]["workflow_id"]
+            else:
+                from model_hub.views.experiments import results_kept_unless_started
+
+                with results_kept_unless_started(experiment):
+                    workflow_id = self._trigger_eval_rerun(
+                        experiment=experiment,
+                        eval_column=eval_column,
+                        snapshot_dataset_id=snapshot_dataset_id,
+                        row_ids=row_ids,
+                    )
 
             message = (
                 "Row queued for recalculation"
@@ -499,10 +533,34 @@ class ExperimentFeedbackSubmitV2View(APIView):
                 get_error_message("FAILED_TO_CREATE_FEEDBACK")
             )
 
+    def _recorded_eval_rerun(
+        self, request, organization, experiment, eval_column, row_ids
+    ):
+        """Score the rows again as a recorded run, which the results page shows.
+
+        The same path as Rerun on an evaluation cell. None when this experiment
+        keeps its results in the cells: the classic rerun below then scores them.
+        """
+        from model_hub.views.experiments import ExperimentRerunCellsV2View
+
+        if eval_column.source not in (
+            SourceChoices.EXPERIMENT_EVALUATION.value,
+            SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+        ):
+            return None
+        rows = row_ids or Row.objects.filter(
+            dataset_id=experiment.snapshot_dataset_id, deleted=False
+        ).values_list("id", flat=True)
+        cells = [{"column_id": str(eval_column.id), "row_id": str(row)} for row in rows]
+        return ExperimentRerunCellsV2View()._rerun_native_subset(
+            request, organization, experiment, {"cells": cells}, None
+        )
+
     def _trigger_eval_rerun(
         self, experiment, eval_column, snapshot_dataset_id, row_ids
     ):
         """Identify affected eval columns, reset state, and trigger temporal workflow."""
+        from model_hub.services.experiment_submit import mark_results_in_cells
         from tfc.temporal.experiments import start_rerun_cells_v2_workflow
 
         source = eval_column.source
@@ -532,6 +590,7 @@ class ExperimentFeedbackSubmitV2View(APIView):
 
             # Reset columns and cells
             self._reset_state(eval_column_ids, snapshot_dataset_id, row_ids, experiment)
+            mark_results_in_cells(experiment.pk)
 
             workflow_id = start_rerun_cells_v2_workflow(
                 experiment_id=str(experiment.id),
@@ -550,6 +609,16 @@ class ExperimentFeedbackSubmitV2View(APIView):
         ):
             # Base eval: source_id = str(metric_id)
             metric_id = source_id
+            # Without rows the worker skips a base evaluation that has cells, and
+            # the scores emptied below would never come back.
+            row_ids = row_ids or [
+                str(row_pk)
+                for row_pk in Row.objects.filter(
+                    dataset_id=snapshot_dataset_id, deleted=False
+                )
+                .order_by("order")
+                .values_list("id", flat=True)
+            ]
 
             eval_column_ids = list(
                 Column.objects.filter(

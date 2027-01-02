@@ -31,8 +31,9 @@
 schema: "connector-manifest/v1#provider"
 app: microsoft-teams
 id: futureagi-rest
-version: 1.0.0
+version: 1.1.0
 kind: rest
+hostKind: "vendor_saas"
 publisher: futureagi
 vendorStatus:
   label: ga
@@ -70,6 +71,7 @@ auth:
     refresh: { supported: true, rotates: true }
     registration: [preregistered]
     clientGroup: microsoft
+    clientSources: [org, platform]
     review:
       program: microsoft_publisher_verification
       leadTime: P1W
@@ -130,3 +132,8 @@ sources:
     url: https://learn.microsoft.com/en-us/graph/errors
     fetchedAt: 2026-10-22
 x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

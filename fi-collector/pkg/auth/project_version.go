@@ -45,31 +45,39 @@ type projectVersionResolver interface {
 	// lock. found maps each key that needs no create to its version, or to ""
 	// to leave it unversioned; ignored counts the refused keys among them. A
 	// key not in found must be created.
-	FindProjectVersions(ctx context.Context, org, workspace, project string, keys []projectVersionKey) (found map[projectVersionKey]string, ignored int, err error)
+	FindProjectVersions(ctx context.Context, org, workspace, project string, keys []ProjectVersionKey) (found map[ProjectVersionKey]string, ignored int, err error)
 	GetOrCreateProjectVersion(ctx context.Context, org, workspace, project, id, name string) (string, error)
 }
 
-// projectVersionKey is one distinct version asked for in a request.
-type projectVersionKey struct{ project, id, name string }
+type projectVersionEvalTagsResolver interface {
+	GetOrCreateProjectVersionWithEvalTags(ctx context.Context, org, workspace, project, id, name string, evalTags []EvalTagInput) (string, int, error)
+}
 
-func (k projectVersionKey) less(o projectVersionKey) bool {
-	if k.project != o.project {
-		return k.project < o.project
+// ProjectVersionKey is one distinct version asked for in a request.
+type ProjectVersionKey struct {
+	Project string
+	ID      string
+	Name    string
+}
+
+func (k ProjectVersionKey) less(o ProjectVersionKey) bool {
+	if k.Project != o.Project {
+		return k.Project < o.Project
 	}
-	if k.id != o.id {
-		return k.id < o.id
+	if k.ID != o.ID {
+		return k.ID < o.ID
 	}
-	return k.name < o.name
+	return k.Name < o.Name
 }
 
 // projectVersionKeyOf returns the version key of a resource stamped with
 // projectID, or false when it asks for none or its project is an Observe one.
-func projectVersionKeyOf(result *ResolveResult, projectID string, attrs pcommon.Map) (projectVersionKey, bool) {
+func projectVersionKeyOf(result *ResolveResult, projectID string, attrs pcommon.Map) (ProjectVersionKey, bool) {
 	id, name := getStrAttr(attrs, "project_version_id"), getStrAttr(attrs, "project_version_name")
 	if (id == "" && name == "") || result.ProjectTypeInWorkspace(result.WorkspaceID, projectID) == ProjectTypeObserve {
-		return projectVersionKey{}, false
+		return ProjectVersionKey{}, false
 	}
-	return projectVersionKey{project: projectID, id: id, name: name}, true
+	return ProjectVersionKey{Project: projectID, ID: id, Name: name}, true
 }
 
 // projectVersionKeyLimit is Config.MaxProjectVersionKeys; unset, zero or
@@ -88,11 +96,12 @@ func (a *Authenticator) projectVersionKeyLimit() int {
 // the first of them are created and ErrTooManyNewProjectVersions is returned.
 // A key left unversioned maps to "". Each resource's key is read against the
 // project the stamp gives it (resourceProjectID with the request's requests).
-func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey string, result *ResolveResult, rss ptrace.ResourceSpansSlice, requests map[string]projectRequest) (map[projectVersionKey]string, error) {
+func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey string, result *ResolveResult, rss ptrace.ResourceSpansSlice, requests map[string]projectRequest) (map[ProjectVersionKey]string, error) {
 	if a == nil {
 		return nil, nil
 	}
-	set := make(map[projectVersionKey]struct{})
+	set := make(map[ProjectVersionKey]struct{})
+	evalTagAttrs := make(map[ProjectVersionKey]pcommon.Value)
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
 		projectID, ok := resourceProjectID(result, attrs, requests)
@@ -101,17 +110,22 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 		}
 		if k, ok := projectVersionKeyOf(result, projectID, attrs); ok {
 			set[k] = struct{}{}
+			if _, seen := evalTagAttrs[k]; !seen {
+				if v, has := attrs.Get(resourceEvalTagsKey); has && hasNonEmptyEvalTagsValue(v) {
+					evalTagAttrs[k] = v
+				}
+			}
 		}
 	}
 	if len(set) == 0 {
 		return nil, nil
 	}
-	resolved := make(map[projectVersionKey]string, len(set))
+	resolved := make(map[ProjectVersionKey]string, len(set))
 	ignored := 0
-	keys := make([]projectVersionKey, 0, len(set))
+	keys := make([]ProjectVersionKey, 0, len(set))
 	for k := range set {
 		// Invalid input is ignored before the cap, so it cannot push valid keys past it.
-		if _, err := projectVersionInput(k.id, k.name); err != nil {
+		if _, err := projectVersionInput(k.ID, k.Name); err != nil {
 			resolved[k] = ""
 			ignored++
 			continue
@@ -123,11 +137,11 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 		for _, k := range keys[limit:] {
 			resolved[k] = ""
 		}
-		a.log.Warn("project versions over the per-request cap left unversioned", "count", len(keys)-limit, "cap", limit)
+		a.logger().Warn("project versions over the per-request cap left unversioned", "count", len(keys)-limit, "cap", limit)
 		keys = keys[:limit]
 	}
 	if len(keys) == 0 {
-		a.log.Warn("project version ignored", "count", ignored)
+		a.logger().Warn("project version ignored", "count", ignored)
 		return resolved, nil
 	}
 	resolver, ok := a.projects.(projectVersionResolver)
@@ -139,12 +153,12 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 	}
 	// Auth revoked or replaced while the database was in flight: publish nothing.
 	authChanged := func() bool { return a.cache.projectEntry(cacheKey, result) == nil }
-	var missing []projectVersionKey // in key order
+	var missing []ProjectVersionKey // in key order
 	for start, end := 0, 0; start < len(keys); start = end {
-		for end = start + 1; end < len(keys) && keys[end].project == keys[start].project; end++ {
+		for end = start + 1; end < len(keys) && keys[end].Project == keys[start].Project; end++ {
 		}
 		batch := keys[start:end]
-		found, n, err := resolver.FindProjectVersions(ctx, result.OrgID, result.WorkspaceID, batch[0].project, batch)
+		found, n, err := resolver.FindProjectVersions(ctx, result.OrgID, result.WorkspaceID, batch[0].Project, batch)
 		if authChanged() {
 			return nil, &ProjectAuthChangedError{}
 		}
@@ -164,8 +178,24 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 	if tooMany {
 		missing = missing[:MaxNewProjectVersionsPerRequest]
 	}
+	evalTagsResolver, hasEvalTagsResolver := resolver.(projectVersionEvalTagsResolver)
+	evalTagsSkipped := 0
 	for _, k := range missing {
-		id, err := resolver.GetOrCreateProjectVersion(ctx, result.OrgID, result.WorkspaceID, k.project, k.id, k.name)
+		var evalTags []EvalTagInput
+		if raw, ok := evalTagAttrs[k]; ok {
+			var skipped int
+			evalTags, skipped = parseEvalTagsValue(raw)
+			evalTagsSkipped += skipped
+		}
+		var id string
+		var err error
+		if hasEvalTagsResolver {
+			var skipped int
+			id, skipped, err = evalTagsResolver.GetOrCreateProjectVersionWithEvalTags(ctx, result.OrgID, result.WorkspaceID, k.Project, k.ID, k.Name, evalTags)
+			evalTagsSkipped += skipped
+		} else {
+			id, err = resolver.GetOrCreateProjectVersion(ctx, result.OrgID, result.WorkspaceID, k.Project, k.ID, k.Name)
+		}
 		if authChanged() {
 			return nil, &ProjectAuthChangedError{}
 		}
@@ -179,7 +209,10 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 		resolved[k] = id
 	}
 	if ignored > 0 {
-		a.log.Warn("project version ignored", "count", ignored)
+		a.logger().Warn("project version ignored", "count", ignored)
+	}
+	if evalTagsSkipped > 0 {
+		a.logger().Warn("project version eval_tags skipped", "count", evalTagsSkipped)
 	}
 	if tooMany {
 		return nil, ErrTooManyNewProjectVersions
@@ -189,7 +222,7 @@ func (a *Authenticator) resolveProjectVersions(ctx context.Context, cacheKey str
 
 // stampProjectVersion sets fi.project_version_id from the request's resolved
 // versions, never from the producer. Observe projects stay unversioned.
-func (a *Authenticator) stampProjectVersion(result *ResolveResult, projectID string, attrs pcommon.Map, versions map[projectVersionKey]string) error {
+func (a *Authenticator) stampProjectVersion(result *ResolveResult, projectID string, attrs pcommon.Map, versions map[ProjectVersionKey]string) error {
 	if a == nil {
 		return nil
 	}
@@ -240,14 +273,14 @@ UNION ALL
 // its versions, on the primary so a version created moments ago is found. A
 // key whose version could never be numbered is refused here, so it takes no
 // create slot.
-func (r *PGResolver) FindProjectVersions(ctx context.Context, orgID, workspaceID, projectID string, keys []projectVersionKey) (map[projectVersionKey]string, int, error) {
-	found := make(map[projectVersionKey]string, len(keys))
+func (r *PGResolver) FindProjectVersions(ctx context.Context, orgID, workspaceID, projectID string, keys []ProjectVersionKey) (map[ProjectVersionKey]string, int, error) {
+	found := make(map[ProjectVersionKey]string, len(keys))
 	ignored := 0
-	ids := make(map[projectVersionKey]string)
-	var pending []projectVersionKey
+	ids := make(map[ProjectVersionKey]string)
+	var pending []ProjectVersionKey
 	idList, names := []string{}, []string{}
 	for _, k := range keys {
-		id, err := projectVersionInput(k.id, k.name)
+		id, err := projectVersionInput(k.ID, k.Name)
 		if err != nil {
 			found[k] = ""
 			ignored++
@@ -258,7 +291,7 @@ func (r *PGResolver) FindProjectVersions(ctx context.Context, orgID, workspaceID
 			ids[k] = id
 			idList = append(idList, id)
 		} else {
-			names = append(names, k.name)
+			names = append(names, k.Name)
 		}
 	}
 	if len(pending) == 0 {
@@ -321,7 +354,7 @@ func (r *PGResolver) FindProjectVersions(ctx context.Context, orgID, workspaceID
 				}
 				continue
 			}
-		} else if id, ok := byName[k.name]; ok {
+		} else if id, ok := byName[k.Name]; ok {
 			found[k] = id
 			continue
 		}
@@ -337,48 +370,57 @@ func (r *PGResolver) FindProjectVersions(ctx context.Context, orgID, workspaceID
 // row lock, which Django's select_for_update shares. A name-only request reuses
 // the newest live version with that name instead of creating one per batch.
 func (r *PGResolver) GetOrCreateProjectVersion(ctx context.Context, orgID, workspaceID, projectID, id, name string) (string, error) {
+	created, _, err := r.GetOrCreateProjectVersionWithEvalTags(ctx, orgID, workspaceID, projectID, id, name, nil)
+	return created, err
+}
+
+// GetOrCreateProjectVersionWithEvalTags finds or creates the version row under
+// the project row lock, resolving eval_tags into CustomEvalConfig rows and
+// persisting them on tracer_project_version when creating a new version.
+// Existing versions are returned without modifying their eval_tags.
+func (r *PGResolver) GetOrCreateProjectVersionWithEvalTags(ctx context.Context, orgID, workspaceID, projectID, id, name string, evalTags []EvalTagInput) (string, int, error) {
 	if id == "" && name == "" {
-		return "", nil
+		return "", 0, nil
 	}
 	id, err := projectVersionInput(id, name)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tx, err := r.write.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}) // a waiter must see the prior holder's commit
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer tx.Rollback(ctx)
 	var traceType string
 	err = tx.QueryRow(ctx, `SELECT trace_type FROM tracer_project WHERE id=$1 AND organization_id=$2 AND workspace_id=$3 AND NOT deleted FOR UPDATE`,
 		projectID, orgID, workspaceID).Scan(&traceType)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrProjectVersionIgnored
+		return "", 0, ErrProjectVersionIgnored
 	}
 	if err != nil || traceType != "experiment" { // Observe projects are unversioned
-		return "", err
+		return "", 0, err
 	}
 	if id != "" {
 		var owner string
 		var deleted bool
 		err := tx.QueryRow(ctx, `SELECT project_id::text, deleted FROM tracer_project_version WHERE id=$1`, id).Scan(&owner, &deleted)
 		if err == nil && (owner != projectID || deleted) {
-			return "", ErrProjectVersionIgnored
+			return "", 0, ErrProjectVersionIgnored
 		} else if err == nil {
-			return id, nil
+			return id, 0, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", 0, err
 		}
 	} else {
 		var existing string
 		err := tx.QueryRow(ctx, `SELECT id::text FROM tracer_project_version WHERE project_id=$1 AND name=$2 AND NOT deleted
  ORDER BY created_at DESC, id DESC LIMIT 1`, projectID, name).Scan(&existing)
 		if err == nil {
-			return existing, nil
+			return existing, 0, nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
+			return "", 0, err
 		}
 		id = uuid.NewString()
 	}
@@ -386,31 +428,38 @@ func (r *PGResolver) GetOrCreateProjectVersion(ctx context.Context, orgID, works
 	err = tx.QueryRow(ctx, `SELECT version FROM tracer_project_version WHERE project_id=$1 AND NOT deleted ORDER BY created_at DESC, id DESC LIMIT 1`,
 		projectID).Scan(&previous)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
+		return "", 0, err
 	}
 	version, err := nextProjectVersionNumber(previous)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if name == "" {
 		name = "Version " + version
 	}
 	config, err := defaultVersionTraceConfig()
 	if err != nil {
-		return "", err
+		return "", 0, err
+	}
+	evalTagsJSON, skipped, err := resolveAndCreateEvalTags(ctx, tx, orgID, workspaceID, projectID, evalTags)
+	if err != nil {
+		return "", skipped, err
 	}
 	// clock_timestamp, not now(): a late lock holder must sort after the version it follows.
 	var created string
 	err = tx.QueryRow(ctx, `INSERT INTO tracer_project_version (id, project_id, name, version, start_time, metadata, eval_tags, config, created_at, updated_at, deleted)
- VALUES ($1, $2, $3, $4, clock_timestamp(), '{}'::jsonb, '[]'::jsonb, $5::jsonb, clock_timestamp(), clock_timestamp(), false)
- ON CONFLICT (id) DO NOTHING RETURNING id::text`, id, projectID, name, version, string(config)).Scan(&created)
+ VALUES ($1, $2, $3, $4, clock_timestamp(), '{}'::jsonb, $5::jsonb, $6::jsonb, clock_timestamp(), clock_timestamp(), false)
+ ON CONFLICT (id) DO NOTHING RETURNING id::text`, id, projectID, name, version, string(evalTagsJSON), string(config)).Scan(&created)
 	if errors.Is(err, pgx.ErrNoRows) { // another project won this new id while we held only our own row lock
-		return "", ErrProjectVersionIgnored
+		return "", 0, ErrProjectVersionIgnored
 	}
 	if err != nil {
-		return "", err
+		return "", skipped, err
 	}
-	return created, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return "", 0, err
+	}
+	return created, skipped, nil
 }
 
 // nextProjectVersionNumber follows the legacy vN / custom_vN grammar.

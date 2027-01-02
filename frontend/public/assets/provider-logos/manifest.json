@@ -4,11 +4,12 @@
   "assets": [
     {
       "providers": ["DEEPGRAM"],
-      "path": "/assets/provider-logos/deepgram.svg",
+      "path": "/assets/provider-logos/deepgram-2026.svg",
       "original_url": "https://fi-content-dev.s3.ap-south-1.amazonaws.com/provider-logos/deepgram-small.png",
-      "sha256": "df235184321867637131a2cd24d7f887cc94d45630389132a3198e071659b76e",
-      "kind": "locked-dependency",
-      "source": "@iconify/json@2.2.548/json/simple-icons.json#deepgram",
+      "sha256": "cb3889fd5bdfa327ddc488a8072908b1d39ecdfd769a8f43280176caece59a75",
+      "kind": "repository",
+      "note": "The file named in source holds the Simple Icons Deepgram symbol (SHA-256 1ca35951598146a3ed69dc5791a3574c9a837e1e8685285858c1f38b51f59190) from https://github.com/simple-icons/simple-icons/blob/8bfa5320cbdd23ae5160ec5bb74e8464d1f48480/icons/deepgram.svg; this public copy adds fill=\"#13ef93\" and holds the bytes pinned in sha256.",
+      "source": "frontend/public/assets/icons/apps/deepgram.svg",
       "license": {
         "title": "CC0 1.0",
         "spdx": "CC0-1.0",

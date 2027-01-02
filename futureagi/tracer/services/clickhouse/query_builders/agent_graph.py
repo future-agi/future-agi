@@ -29,6 +29,7 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
+    match_condition_terms,
 )
 from tracer.services.clickhouse.query_builders.graph_monetary_usage import (
     graph_monetary_rows_sql,
@@ -41,6 +42,8 @@ from tracer.services.clickhouse.query_builders.time_series import (
 AGENT_GRAPH_MAX_VISIBLE_NODES = 64
 AGENT_GRAPH_OTHER_NODE_ID = "aggregate:__other_nodes__"
 AGENT_GRAPH_OTHER_NODE_NAME = "__other_nodes__"
+# Display label for spans sent with an empty name; the node id keeps the raw name.
+AGENT_GRAPH_UNNAMED_NODE_LABEL = "(unnamed)"
 # Path edges come from observed sibling start order, not a recorded causal
 # relation; clients must be able to tell the two apart.
 AGENT_GRAPH_PATH_ORDERING_BASIS = "observed_start_order"
@@ -68,10 +71,19 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         project_id: str,
         filters: list[dict] | None = None,
         annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+        topic_units: list[dict] | None = None,
+        observe_type: str = "trace",
         **kwargs: Any,
     ) -> None:
+        """``topic_units`` are the id filters of the topic the graph is of
+        (``topics.observe_filter``): the trace or session ids of its units.
+        ``observe_type`` is the grain of the grid the filters come from."""
         super().__init__(project_id, **kwargs)
-        self.filters = list(filters or [])
+        # The predicate compiler owns the grain check and raises at build().
+        self.observe_type = str(observe_type or "trace").strip().lower()
+        self.topic_units = list(topic_units or [])
+        # Last, so that their predicates are the plan's last.
+        self.filters = [*(filters or []), *self.topic_units]
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
@@ -174,9 +186,9 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         plan = compile_exact_graph_row_predicates(
             self.filters,
             project_id=str(self.project_id),
-            # The historical Agent Graph endpoint filters traces, then graphs
-            # every contributing child of each matched trace.
-            observe_type="trace",
+            # Traces tab: filters select traces; Spans tab: a trace is graphed
+            # when one of its in-window spans meets every filter.
+            observe_type=self.observe_type,
             annotation_label_ids=self.annotation_label_ids,
             skill_window_bounds=(self.start_date, self.end_date),
         )
@@ -200,59 +212,80 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         contribution_condition = " AND ".join(
             f"({term})" for term in contribution_terms
         )
-        match_columns = []
-        match_having = []
-        for index in range(len(plan.predicates)):
-            match_condition = f"graph_row_match_{index} = 1"
-            match_columns.append(
-                "            max(toUInt8(ifNull(("
-                f"{match_condition}), 0))) AS graph_match_{index}"
+        if self.observe_type == "span":
+            # One in-window, non-excluded span must meet every filter itself,
+            # the same row the span list lists. The root may be out of window.
+            row_filter = " AND ".join(
+                match_condition_terms(plan.match_condition_groups, "graph_row_match_")
             )
-        for group in plan.match_condition_groups:
-            match_having.append(
-                f"graph_match_{group[0][0]} = {1 if group[0][1] else 0}"
-                if len(group) == 1
-                else "("
-                + " OR ".join(
-                    f"graph_match_{index} = {1 if required else 0}"
-                    for index, required in group
+            span_match = " AND ".join(
+                f"({term})" for term in (contribution_condition, row_filter) if term
+            )
+            trace_projection = (
+                ",\n            max(toUInt8(ifNull(("
+                f"{span_match}), 0))) AS graph_span_match"
+            )
+            trace_having = ["length(graph_spans) > 0", "graph_span_match = 1"]
+        else:
+            match_columns = []
+            for index in range(len(plan.predicates)):
+                match_condition = f"graph_row_match_{index} = 1"
+                match_columns.append(
+                    "            max(toUInt8(ifNull(("
+                    f"{match_condition}), 0))) AS graph_match_{index}"
                 )
-                + ")"
+            match_having = match_condition_terms(
+                plan.match_condition_groups, "graph_match_"
             )
 
-        # A trace datetime filter belongs to its canonical root. Attribute,
-        # relation, Map, and JSON membership may be witnessed by any current
-        # descendant at any timestamp. Keep the graph contribution array
-        # request-window bounded, but never time-bound those membership flags.
-        root_window_column = (
-            "            max(toUInt8(ifNull(((parent_span_id IS NULL OR "
-            "parent_span_id = '') AND ("
-            f"{output_window})), 0))) AS graph_root_in_output_window"
-        )
-        trace_projection = ",\n" + ",\n".join([root_window_column, *match_columns])
-        trace_having = [
-            "length(graph_spans) > 0",
-            "graph_root_in_output_window = 1",
-            *match_having,
-        ]
+            # A trace datetime filter belongs to its canonical root. Attribute,
+            # relation, Map, and JSON membership may be witnessed by any current
+            # descendant at any timestamp. Keep the graph contribution array
+            # request-window bounded, but never time-bound those membership flags.
+            root_window_column = (
+                "            max(toUInt8(ifNull(((parent_span_id IS NULL OR "
+                "parent_span_id = '') AND ("
+                f"{output_window})), 0))) AS graph_root_in_output_window"
+            )
+            trace_projection = ",\n" + ",\n".join([root_window_column, *match_columns])
+            trace_having = [
+                "length(graph_spans) > 0",
+                "graph_root_in_output_window = 1",
+                *match_having,
+            ]
         if self.empty_window:
             trace_having.append("0 = 1")
         trace_having_sql = " AND ".join(f"({item})" for item in trace_having)
 
         # With no non-temporal filter, only output-window rows can contribute,
-        # so retain the partition-prunable physical read. Once trace membership
-        # has any additional predicate, the sole matching descendant may lie
-        # arbitrarily far from its in-window root. The single-snapshot collapse
-        # must then replay candidate membership across all child timestamps;
-        # ``groupArrayIf`` below still prevents those remote witnesses from
-        # becoming graph nodes or edges.
+        # so retain the partition-prunable physical read. In trace grain, once
+        # trace membership has any additional predicate, the sole matching
+        # descendant may lie arbitrarily far from its in-window root. The
+        # single-snapshot collapse must then replay candidate membership across
+        # all child timestamps; ``groupArrayIf`` below still prevents those
+        # remote witnesses from becoming graph nodes or edges. In span grain
+        # the witness and every contribution are output-window rows, so the
+        # window stays.
+        #
+        # A topic's units ask for no such replay: a unit is of the topic by its
+        # root (a trace's own id, or the session its root is in), and the root
+        # is in the window. Their predicates are the plan's last.
+        others = len(plan.predicates) - len(self.topic_units)
         physical_window = ""
-        if not plan.predicates:
+        if not others or self.observe_type == "span":
             physical_window = (
                 "\n                  AND toStartOfHour(start_time) >= "
                 f"toStartOfHour(toDateTime64({start_bound}, 6, 'UTC'))"
                 f"\n                  AND toStartOfHour(start_time) < toDateTime64({end_bound}, 6, 'UTC')"
             )
+        for item, predicate in zip(
+            self.topic_units, plan.predicates[others:], strict=True
+        ):
+            # Every span carries its trace's id and no later version changes
+            # it, so the first read can keep to the topic's traces. A session
+            # id may be on the root alone, and can change.
+            if item["column_id"] == "trace_id":
+                physical_window += f"\n                  AND ({predicate})"
 
         monetary_rows = graph_monetary_rows_sql(
             source="graph_latest_spans",
@@ -750,7 +783,11 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 nodes.append(
                     {
                         "id": source_id,
-                        "name": "Other nodes" if is_aggregate else source_name,
+                        "name": (
+                            "Other nodes"
+                            if is_aggregate
+                            else source_name or AGENT_GRAPH_UNNAMED_NODE_LABEL
+                        ),
                         "type": "aggregate" if is_aggregate else source_type,
                         "span_count": count,
                         "avg_latency_ms": round(avg_latency, 2),

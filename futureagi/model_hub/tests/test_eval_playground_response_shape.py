@@ -1,9 +1,12 @@
 """Playground response shape stays canonical whether or not the metering helper is loaded (TH-6719)."""
 
+import json
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from structlog.testing import capture_logs
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
@@ -199,6 +202,47 @@ def _metered(monkeypatch):
     return emitted
 
 
+@pytest.mark.unit
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_error_localizer_dispatch_logs_only_ids_and_input_count(
+    monkeypatch, pass_fail_template, organization
+):
+    mapping = {"prompt": "synthetic prompt", "input": "synthetic input"}
+    _patch_runner(monkeypatch, format_output_return="synthetic output")
+    _metered(monkeypatch)
+    dispatch = Mock()
+    monkeypatch.setattr(
+        "model_hub.tasks.user_evaluation.trigger_error_localization_for_playground",
+        dispatch,
+    )
+
+    with capture_logs() as logs:
+        run_eval_func(
+            {"config": {}, "params": {}},
+            mapping,
+            pass_fail_template,
+            organization,
+            error_localizer=True,
+            with_examples=False,
+        )
+
+    dispatch.assert_called_once()
+    sent = dispatch.call_args.kwargs
+    assert sent["mapping"] == {"prompt": "synthetic prompt", "input": "synthetic input"}
+    assert sent["value"] == "synthetic output"
+    assert sent["eval_explanation"] == "not toxic"
+
+    [event] = [e for e in logs if e.get("event") == "error_localizer_dispatch"]
+    assert event == {
+        "event": "error_localizer_dispatch",
+        "log_level": "info",
+        "log_id": "log-abc",
+        "eval_template_id": str(pass_fail_template.id),
+        "input_count": len(mapping),
+    }
+
+
 @pytest.mark.django_db
 def test_a_caller_learns_what_the_eval_billed(
     monkeypatch, pass_fail_template, organization
@@ -269,3 +313,56 @@ def test_response_output_preserves_polymorphic_shapes(
         source="eval_playground",
     )
     assert output["output"] == value
+
+
+class _FakeAgentEvalInstance(_FakeEvalInstance):
+    """An agent run whose client ran on the managed model: its result names the
+    configured model, and only the evaluator knows the model it ran on."""
+
+    ran_on_model = "falcon_ai"
+
+    def run(self, **_kwargs):
+        return _FakeBatchResult(
+            [
+                {
+                    "data": {"result": "Pass"},
+                    "failure": False,
+                    "reason": "grounded",
+                    "runtime": 42,
+                    "model": "gpt-4o",
+                    "metrics": [{"id": "agent_eval_score", "value": "Pass"}],
+                    "metadata": json.dumps(
+                        {
+                            "usage": {"total_tokens": 150},
+                            "agent_metadata": {"model_used": "gpt-4o"},
+                        }
+                    ),
+                }
+            ]
+        )
+
+
+@pytest.mark.django_db
+def test_response_does_not_show_the_model_an_agent_ran_on(
+    monkeypatch, pass_fail_template, organization
+):
+    _patch_runner(monkeypatch, format_output_return="Passed")
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner._create_eval_instance",
+        lambda *_args, **_kwargs: _FakeAgentEvalInstance(),
+    )
+    monkeypatch.setattr(evals_module, "log_and_deduct_cost_for_api_request", None)
+
+    output = run_eval_func(
+        {"config": {}, "params": {}},
+        {"input": "hello"},
+        pass_fail_template,
+        organization,
+        source="eval_playground",
+    )
+
+    body = json.dumps(output, default=str)
+    assert "ran_on_model" not in body
+    assert "falcon_ai" not in body
+    assert output["model"] == "gpt-4o"
+    assert "gpt-4o" in json.dumps(output["metadata"], default=str)

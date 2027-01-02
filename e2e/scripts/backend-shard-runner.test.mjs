@@ -23,13 +23,19 @@ const route = ci.jobs['shard-runner'];
 const rawJob = (text, name, next) => text.split(`\n  ${name}:\n`)[1].split(`\n  ${next}:`)[0];
 
 test('only the test matrix makes pytest, metrics and agentic eval shards', () => {
+  // The test job reads test_matrix: the shard inventory plus the unsharded
+  // attachment legs. The shards output stays the bare inventory that the
+  // collection and timing jobs compare against.
   const shardJobs = Object.entries(ci.jobs)
-    .filter(([, job]) => String(job.strategy?.matrix ?? '').includes('needs.changes.outputs.shards')).map(([id]) => id);
+    .filter(([, job]) => /needs\.changes\.outputs\.(?:shards|test_matrix)\b/.test(String(job.strategy?.matrix ?? '')))
+    .map(([id]) => id);
   assert.deepEqual(shardJobs, ['test']);
+  assert.equal(ci.jobs.changes.outputs.shards, '${{ steps.shards.outputs.matrix }}');
+  assert.equal(ci.jobs.changes.outputs.test_matrix, '${{ steps.shards.outputs.test_matrix }}');
   const legs = ci.jobs.changes.steps.find(step => step.id === 'shards').run;
   for (const name of ['legs main pytest ', 'legs metrics metrics ', 'legs agentic_eval "agentic eval" ']) assert.ok(legs.includes(name), name);
   assert.equal(shard.name, '${{ matrix.name }} shard ${{ matrix.group }}');
-  assert.equal(shard.strategy.matrix, '${{ fromJSON(needs.changes.outputs.shards) }}');
+  assert.equal(shard.strategy.matrix, '${{ fromJSON(needs.changes.outputs.test_matrix) }}');
 });
 
 test('hosted by default; the off-pool label only for an opted-in merge group in this repository', () => {
@@ -175,7 +181,9 @@ test('shard and route jobs hold read-only tokens and no path forwards a secret',
   assert.deepEqual(ci.permissions, { contents: 'read' });
   assert.deepEqual(shard.permissions, { contents: 'read' });
   assert.deepEqual(route.permissions, { actions: 'read', contents: 'read' });
-  assert.equal(ci.on.workflow_call.secrets, undefined);
+  // One optional secret, the EE read token. Only the release gate forwards it
+  // (an approved tag push, an internal run); every other caller forwards none.
+  assert.deepEqual(ci.on.workflow_call.secrets, { EE_REPO_READ_TOKEN: { required: false } });
   const queueText = read('.github/workflows/backend-queue-ci.yml');
   assert.doesNotMatch(queueText, /secrets\s*[:.[]/);
   assert.equal(parse(queueText).jobs.backend.secrets, undefined);
@@ -187,10 +195,13 @@ test('shard and route jobs hold read-only tokens and no path forwards a secret',
     for (const [id, job] of Object.entries(parse(text).jobs ?? {})) {
       if (job.uses !== './.github/workflows/backend-ci.yml') continue;
       callers.push(`${file}:${id}`);
-      assert.equal(job.secrets, undefined, `${file}:${id}`);
+      if (`${file}:${id}` !== 'release-images.yml:backend_tests') assert.equal(job.secrets, undefined, `${file}:${id}`);
+      else assert.deepEqual(job.secrets, { EE_REPO_READ_TOKEN: '${{ secrets.EE_REPO_READ_TOKEN }}' });
     }
   }
-  assert.deepEqual(callers.sort(), ['backend-queue-ci.yml:backend', 'retarget-proof.yml:retarget-backend']);
+  assert.deepEqual(callers.sort(), ['backend-queue-ci.yml:backend', 'release-images.yml:backend_tests', 'retarget-proof.yml:retarget-backend']);
+  // The forwarding caller runs only on a release tag push or a dispatch, never for a pull request.
+  assert.deepEqual(Object.keys(parse(read('.github/workflows/release-images.yml')).on).sort(), ['push', 'workflow_dispatch']);
   // The private package checkout stays internal-only, so it never runs where the guard allows.
   const ee = shard.steps.find(step => step.name === 'Checkout EE package (internal runs only)');
   assert.equal(ee.if, "env.IS_INTERNAL_RUN == 'true'");
@@ -301,9 +312,18 @@ test('off the hosted pool no cache is written that a hosted, dev, main, release 
   for (const file of readdirSync(path.join(repo, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)))
     if (file !== 'backend-ci.yml') assert.doesNotMatch(read(`.github/workflows/${file}`), /mq-bs-/, file);
   // Artifact retention is unchanged: only the collection record and the
-  // impact data (dev pushes only, #7602) set their own.
+  // contract-responses upload (the report-only drift job's input) set their
+  // own. The latter is uploaded on dev pushes alone, so no PR, merge-queue,
+  // Retarget or off-pool shard writes it.
   const uploads = shard.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'));
-  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, undefined, 3]);
+  assert.deepEqual(uploads.map(step => step.with['retention-days']), [undefined, 3, 1, undefined, 3]);
+  const responses = uploads[2];
+  assert.equal(responses.name, 'Upload the recorded API responses (report-only drift job)');
+  assert.ok(responses.with.name.startsWith('contract-responses-'), responses.with.name);
+  // Pinned whole, so no clause can be dropped, negated or or-ed: dev pushes only.
+  assert.equal(responses.if,
+    "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && "
+    + "github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}");
 });
 
 test('both legs run the same setup steps, pinned, with no extra Docker access', () => {

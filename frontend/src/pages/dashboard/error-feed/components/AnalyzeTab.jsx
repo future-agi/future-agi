@@ -20,7 +20,10 @@ import PropTypes from "prop-types";
 import remarkGfm from "remark-gfm";
 import ReactMarkdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
+import { useErrorFeedRcaTrace } from "src/api/errorFeed/error-feed";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import { useErrorFeedStore } from "../store";
+import { hydrateTrailFromCache } from "../clusterAnalyzeSocket";
 import { useFollowUpRunner } from "../useAnalyzeRunner";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useStreamingText } from "../useStreamingText";
@@ -122,7 +125,7 @@ function AnalyzeMarkdown({
           overflowX: "auto",
           bgcolor: "action.selected",
         },
-        "& pre code": { bgcolor: "transparent", p: 0, fontSize: "12px" },
+        "& pre code": { bgcolor: "transparent", p: 0, fontSize: "11px" },
         "& blockquote": {
           m: 0,
           mb: 0.75,
@@ -306,7 +309,7 @@ function SequentialListItems({ items, live, onComplete, identityPrefix }) {
               identityKey={
                 identityPrefix ? `${identityPrefix}-item-${i}` : undefined
               }
-              fontSize="12px"
+              fontSize="11px"
               color="text.secondary"
               sx={{ lineHeight: 1.55 }}
             />
@@ -359,7 +362,7 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
         instant={!live}
         onComplete={onComplete}
         identityKey={identityKey}
-        fontSize="12px"
+        fontSize="11px"
         color="text.secondary"
         sx={{ lineHeight: 1.65 }}
       />
@@ -381,11 +384,11 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
         <Stack direction="row" alignItems="center" gap={0.5}>
           <Iconify
             icon="solar:toolbox-linear"
-            width={12}
+            width={11}
             sx={{ color: "status.discovery.fg" }}
           />
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -397,7 +400,7 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
         </Stack>
         {block.input != null && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             sx={{
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
               color: "text.disabled",
@@ -414,7 +417,7 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
             instant={!live}
             onComplete={onComplete}
             identityKey={identityKey}
-            fontSize="12px"
+            fontSize="11px"
             sx={{
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
               color: "text.secondary",
@@ -434,7 +437,7 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
       <Box>
         {block.title && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.disabled"
             sx={{
@@ -470,7 +473,7 @@ function StepDetailBlock({ block, live, onComplete, identityKey }) {
           borderRadius: "6px",
           bgcolor: "action.hover",
           fontFamily: "ui-monospace, SFMono-Regular, monospace",
-          fontSize: "12px",
+          fontSize: "11px",
           lineHeight: 1.5,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
@@ -622,24 +625,24 @@ function StepCard({ step }) {
           ) : isDone ? (
             <Iconify
               icon="solar:check-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.success.fg" }}
             />
           ) : (
             <Iconify
               icon="solar:menu-dots-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.disabled" }}
             />
           )}
         </Box>
         <Stack gap={0.4} flex={1} minWidth={0}>
-          <Typography fontSize="12px" fontWeight={600} color="text.primary">
+          <Typography fontSize="11px" fontWeight={600} color="text.primary">
             {step.title}
           </Typography>
           {(isRunning || isDone) && (
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.secondary"
               sx={{ lineHeight: 1.5 }}
             >
@@ -666,7 +669,7 @@ function StepCard({ step }) {
             gap={0.3}
             sx={{ flexShrink: 0, mt: "1px" }}
           >
-            <Typography fontSize="12px" color="text.disabled">
+            <Typography fontSize="11px" color="text.disabled">
               {open ? "Hide" : "Details"}
             </Typography>
             <Iconify
@@ -675,7 +678,7 @@ function StepCard({ step }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
             />
           </Stack>
@@ -720,7 +723,7 @@ function ReasoningBlock({ text }) {
     <Stack direction="row" gap={1} sx={{ pl: 0.5 }}>
       <Iconify
         icon="solar:brain-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled", mt: "3px", flexShrink: 0 }}
       />
       <Box
@@ -740,7 +743,7 @@ function ReasoningBlock({ text }) {
           sx={{ cursor: "pointer", userSelect: "none" }}
         >
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.disabled"
             sx={{
@@ -753,7 +756,7 @@ function ReasoningBlock({ text }) {
           </Typography>
           {!open && preview && (
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               color="text.disabled"
               noWrap
               sx={{ flex: 1, minWidth: 0, fontStyle: "italic", opacity: 0.6 }}
@@ -765,7 +768,7 @@ function ReasoningBlock({ text }) {
             icon={
               open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
           />
         </Stack>
@@ -773,7 +776,7 @@ function ReasoningBlock({ text }) {
           <AnalyzeMarkdown
             text={text}
             italic
-            fontSize="12px"
+            fontSize="11px"
             color="text.secondary"
             sx={{ opacity: 0.85, mt: 0.5 }}
           />
@@ -814,11 +817,11 @@ function SynthesisCard({ synthesis }) {
       <Stack direction="row" alignItems="center" gap={0.5} sx={{ mb: 1 }}>
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={12}
+          width={11}
           sx={{ color: "status.discovery.fg" }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           sx={{
             color: "status.discovery.fg",
@@ -830,7 +833,7 @@ function SynthesisCard({ synthesis }) {
         </Typography>
         {CONF_META[synthesis.confidence] && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{
               ml: "auto",
@@ -850,7 +853,7 @@ function SynthesisCard({ synthesis }) {
       <Box sx={{ mb: 1 }}>
         <AnalyzeMarkdown
           text={head.revealed}
-          fontSize="12px"
+          fontSize="11px"
           color="text.primary"
           sx={{ lineHeight: 1.55 }}
         />
@@ -859,7 +862,7 @@ function SynthesisCard({ synthesis }) {
       {headDone && synthesis.fix && (
         <Stack direction="row" gap={1} alignItems="flex-start">
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{
               color: "status.success.fg",
@@ -878,7 +881,7 @@ function SynthesisCard({ synthesis }) {
           <Box sx={{ flex: 1 }}>
             <AnalyzeMarkdown
               text={fix.revealed}
-              fontSize="12px"
+              fontSize="11px"
               color="text.secondary"
               sx={{ lineHeight: 1.6 }}
             />
@@ -900,11 +903,11 @@ function RunHeader({ label, timestamp }) {
       <Stack direction="row" alignItems="center" gap={0.5}>
         <Iconify
           icon="solar:stars-minimalistic-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.disabled"
           sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -936,7 +939,7 @@ function UserQuestionBubble({ text }) {
         }}
       >
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.primary"
           sx={{ lineHeight: 1.55 }}
         >
@@ -954,11 +957,11 @@ function AssistantIntro({ text }) {
     <Stack direction="row" alignItems="flex-start" gap={1} sx={{ pl: 0.5 }}>
       <Iconify
         icon="solar:stars-minimalistic-linear"
-        width={14}
+        width={13}
         sx={{ color: "status.discovery.fg", mt: "3px", flexShrink: 0 }}
       />
       <Typography
-        fontSize="12px"
+        fontSize="11px"
         color="text.primary"
         sx={{ lineHeight: 1.55 }}
       >
@@ -992,7 +995,7 @@ function SubagentStepRow({ step }) {
         {isDone ? (
           <Iconify
             icon="solar:check-linear"
-            width={14}
+            width={13}
             sx={{ color: "status.success.fg" }}
           />
         ) : isRunning ? (
@@ -1011,14 +1014,14 @@ function SubagentStepRow({ step }) {
         ) : (
           <Iconify
             icon="solar:circle-linear"
-            width={12}
+            width={11}
             sx={{ color: "text.disabled" }}
           />
         )}
       </Box>
       <Stack gap={0.15} sx={{ minWidth: 0 }}>
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={isRunning ? 600 : 500}
           color={
             isRunning
@@ -1033,7 +1036,7 @@ function SubagentStepRow({ step }) {
         </Typography>
         {isDone && step.detail && step.detail !== "—" && (
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             color="text.secondary"
             sx={{ lineHeight: 1.45 }}
           >
@@ -1057,7 +1060,7 @@ function StreamingMarkdown({ text, identityKey }) {
   const { revealed, isStreaming } = useStreamingText(text, { identityKey });
   return (
     <Box>
-      <AnalyzeMarkdown text={revealed} fontSize="12px" color="text.primary" />
+      <AnalyzeMarkdown text={revealed} fontSize="11px" color="text.primary" />
       {isStreaming && <StreamCursor />}
     </Box>
   );
@@ -1096,11 +1099,11 @@ function SubagentCard({ msg }) {
         >
           <Iconify
             icon="solar:bot-linear"
-            width={14}
+            width={13}
             sx={{ color: "status.discovery.fg" }}
           />
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             sx={{
               color: "status.discovery.fg",
@@ -1121,7 +1124,7 @@ function SubagentCard({ msg }) {
                 }}
               />
               <Typography
-                fontSize="12px"
+                fontSize="11px"
                 color="text.disabled"
                 sx={{
                   fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -1134,7 +1137,7 @@ function SubagentCard({ msg }) {
           <Box sx={{ flex: 1 }} />
           {isStreaming && (
             <Typography
-              fontSize="12px"
+              fontSize="11px"
               fontWeight={600}
               color="text.disabled"
               sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -1208,7 +1211,7 @@ function FollowUpInput({ disabled, placeholder, onSubmit }) {
     >
       <Iconify
         icon="solar:stars-minimalistic-linear"
-        width={16}
+        width={14}
         sx={{ color: "status.discovery.fg", ml: 0.25, flexShrink: 0 }}
       />
       <TextField
@@ -1232,7 +1235,7 @@ function FollowUpInput({ disabled, placeholder, onSubmit }) {
         InputProps={{
           disableUnderline: true,
           sx: {
-            fontSize: "12px",
+            fontSize: "11px",
             lineHeight: 1.5,
             py: 0.5,
             // Lighter than `text.secondary` at full opacity but still more
@@ -1278,7 +1281,7 @@ function FollowUpInput({ disabled, placeholder, onSubmit }) {
               },
             }}
           >
-            <Iconify icon="solar:arrow-up-linear" width={14} />
+            <Iconify icon="solar:arrow-up-linear" width={13} />
           </IconButton>
         </span>
       </Tooltip>
@@ -1307,7 +1310,7 @@ function ComposeArea({
       {suggestions?.length > 0 && (
         <Stack gap={0.5} sx={{ px: 0.25 }}>
           <Typography
-            fontSize="12px"
+            fontSize="11px"
             fontWeight={600}
             color="text.disabled"
             sx={{ textTransform: "none", letterSpacing: 0 }}
@@ -1423,12 +1426,12 @@ function StoredAnalysis({ error, readOnly, showInDepth, onExplain }) {
               : "The in-depth analysis samples the failing traces, compares them with passing ones and writes the full explanation here."}
           </Typography>
           {!readOnly && (
-            <Tooltip title="Uses 1 credit" arrow describeChild>
+            <Tooltip title="Billed by measured usage" arrow describeChild>
               <Button
                 size="small"
                 variant="outlined"
                 startIcon={
-                  <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+                  <Iconify icon="solar:stars-minimalistic-linear" width={14} />
                 }
                 onClick={onExplain}
                 sx={{ flexShrink: 0 }}
@@ -1454,8 +1457,10 @@ StoredAnalysis.propTypes = {
 
 export default function AnalyzeTab({ error }) {
   const clusterId = error?.cluster_id;
-  // A shared issue shows its saved analysis read-only: no runs, no follow-ups.
-  const readOnly = !!useSharedIssue();
+  // Shared links and workspace Viewers see the saved analysis read-only: no runs, no follow-ups.
+  const shared = !!useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
+  const readOnly = shared || !canTriage;
   const thread = useErrorFeedStore(
     (s) => s.analyzeThreadsByCluster[clusterId] ?? null,
   );
@@ -1466,6 +1471,26 @@ export default function AnalyzeTab({ error }) {
   // runner (which is mounted at the parent / headline-card layer) so the
   // two flows don't share timer state.
   const { runFollowUp } = useFollowUpRunner(clusterId, error);
+
+  // Lazily fetch the persisted investigation trail only when this tab mounts
+  // on an authenticated issue that already has a cached synthesis (GET is
+  // permitted for workspace Viewers too).
+  const shouldFetchRcaTrace =
+    !shared && Boolean(clusterId && error?.rca?.synthesis);
+  const { data: rcaTrace } = useErrorFeedRcaTrace(clusterId, {
+    enabled: shouldFetchRcaTrace,
+  });
+
+  useEffect(() => {
+    if (!shouldFetchRcaTrace || !Array.isArray(rcaTrace) || !rcaTrace.length) {
+      return;
+    }
+    hydrateTrailFromCache({
+      clusterId,
+      rca: error?.rca,
+      trace: rcaTrace,
+    });
+  }, [clusterId, error?.rca, rcaTrace, shouldFetchRcaTrace]);
 
   const messages = thread?.messages ?? [];
   const runState = thread?.runState ?? RUN_STATE.IDLE;
@@ -1574,35 +1599,38 @@ export default function AnalyzeTab({ error }) {
       >
         <Iconify
           icon="solar:layers-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={600}
           color="text.primary"
           noWrap
         >
           {error?.error?.name ?? "Cluster"}
         </Typography>
-        <Typography fontSize="12px" color="text.disabled">
+        <Typography fontSize="11px" color="text.disabled">
           · {error?.trace_count?.toLocaleString() ?? "—"} traces
         </Typography>
         {startedLabel && (
-          <Typography fontSize="12px" color="text.disabled">
+          <Typography fontSize="11px" color="text.disabled">
             · started {startedLabel}
           </Typography>
         )}
         <Box sx={{ flex: 1 }} />
         {!readOnly && (
-          <Tooltip title="Re-run with current cluster state (1 credit)" arrow>
+          <Tooltip
+            title="Re-run with current cluster state (billed by measured usage)"
+            arrow
+          >
             <span>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 disabled={isStreaming}
                 onClick={onTriggerRun}
-                startIcon={<Iconify icon="solar:refresh-linear" width={12} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={11} />}
                 sx={{
                   color: "text.secondary",
                   "&:hover": { color: "text.primary" },
@@ -1660,10 +1688,10 @@ export default function AnalyzeTab({ error }) {
                   "@keyframes spin": { to: { transform: "rotate(360deg)" } },
                 }}
               />
-              <Typography fontSize="12px" fontWeight={600} color="text.primary">
+              <Typography fontSize="11px" fontWeight={600} color="text.primary">
                 {setupStatus || "Spinning up sub-agents…"}
               </Typography>
-              <Typography fontSize="12px" color="text.secondary">
+              <Typography fontSize="11px" color="text.secondary">
                 Sampling representative calls and reading the telemetry. The
                 investigation will stream in here as it goes.
               </Typography>
@@ -1711,7 +1739,7 @@ export default function AnalyzeTab({ error }) {
             Showing the last saved analysis
           </Typography>
         ) : null
-      ) : mainRunDone && thread?.conversationId ? (
+      ) : mainRunDone && (thread?.conversationId || thread?.cachedOnly) ? (
         <ComposeArea
           suggestions={composeSuggestions}
           suggestionsHeader={composeHeader}
@@ -1721,17 +1749,6 @@ export default function AnalyzeTab({ error }) {
           }
           onSubmit={runFollowUp}
         />
-      ) : mainRunDone && thread?.cachedOnly ? (
-        // Cached result from a prior session — the live conversation (and its
-        // reasoning trail) isn't persisted yet, so re-run to chat / watch it.
-        <Typography
-          fontSize="12px"
-          color="text.disabled"
-          sx={{ textAlign: "center", flexShrink: 0, py: 0.5 }}
-        >
-          Showing the last analysis · Re-run to watch the full investigation and
-          ask follow-ups
-        </Typography>
       ) : null}
     </Stack>
   );

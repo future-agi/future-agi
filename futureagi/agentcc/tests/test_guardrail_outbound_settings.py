@@ -12,6 +12,7 @@ from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services import outbound_settings
 from agentcc.services.outbound_settings import (
     Lookups,
+    alert_rule_windows_error,
     alerting_settings_error,
     guardrail_env_reference_error,
     guardrail_secret_reference_error,
@@ -164,6 +165,10 @@ def _azure(config):
 
 def _channel(**channel):
     return {"channels": [{"name": "ops", "type": "webhook", **channel}]}
+
+
+def _rule(**rule):
+    return {"rules": [{"name": "errors", "metric": "error_count", **rule}]}
 
 
 def _stored_lakera(enabled):
@@ -379,6 +384,7 @@ REFUSED = [
         "SYNTHETIC",
         f"{CHANNEL}.headers",
     ),
+    ("alerting", _rule(window="59ns"), "59ns", "alerting.rules[0].window"),
 ]
 
 
@@ -1379,6 +1385,50 @@ def test_refused_on_create(auth_client, user, field, value, leaf, path):
     assert _versions(user) == []
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("window", [None, "", "1s", "5m", "1h30m", "1.5h", "1000ms"])
+def test_alert_window_the_gateway_can_use_is_accepted(window):
+    assert alert_rule_windows_error(_rule(window=window)) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "window",
+    ["1ns", "59ns", "999ms", "0", "0s", "-5m", "five minutes", "5", " 5m", "5 m", 300],
+)
+def test_alert_window_the_gateway_cannot_use_is_refused(window):
+    assert alert_rule_windows_error(_rule(window=window)) == (
+        "alerting.rules[0].window must be a duration of at least 1s, such as 5m"
+    )
+
+
+@pytest.mark.unit
+def test_alert_window_of_a_rule_turned_off_is_not_checked():
+    assert alert_rule_windows_error(_rule(window="59ns", enabled=False)) is None
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "patched", [{"ip_acl": {"enabled": False}}, {"alerting": {"enabled": False}}]
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_stored_unusable_alert_window_does_not_block_saves_that_do_not_run_it(
+    push, auth_client, user, patched
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        alerting=_rule(window="59ns"),
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-config/", patched, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    assert (2, True) in _versions(user)
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @pytest.mark.parametrize("field,value,leaf,path", REFUSED)
@@ -1734,9 +1784,16 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
     guardrails = {
         "checks": {
             "lakera-guard": _check(
-                {"config": {"endpoint": "https://api.lakera.ai/v2/guard"}}
+                {
+                    "config": {
+                        "endpoint": "https://api.lakera.ai/v2/guard",
+                        "api_key": "test-key",
+                    }
+                }
             ),
-            "azure-content-safety": _check({"config": {"endpoint": CUSTOM_ENDPOINT}}),
+            "azure-content-safety": _check(
+                {"config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"}}
+            ),
         }
     }
     alerting = _channel(type="slack", url="https://hooks.slack.com/services/a")
@@ -1771,7 +1828,7 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
 @pytest.mark.api
 def test_port_8443_and_custom_headers_are_saved(auth_client, user):
     endpoint = "https://contoso-guard.example.com:8443/v1/guard"
-    guardrails = _azure({"endpoint": endpoint})
+    guardrails = _azure({"endpoint": endpoint, "api_key": "test-key"})
     alerting = _channel(
         url="https://example.com:8443/hook", headers={"x-synthetic": "synthetic"}
     )
@@ -1798,7 +1855,7 @@ def test_port_8443_and_custom_headers_are_saved(auth_client, user):
 def test_settings_save_looks_each_host_up_once(auth_client, user, looked_up):
     # The guardrails, the alerting channels and the stored org checks of one
     # save share one set of lookups.
-    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"})
     alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
     with patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
@@ -1855,7 +1912,7 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         ), route
         held.clear()
 
-    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"})
     alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
     with patch(
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
@@ -1870,7 +1927,9 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
             organization=user.organization,
             version=2,
             is_active=False,
-            guardrails=guardrails,
+            guardrails=AgentccOrgConfig.no_workspace_objects.get(
+                organization=user.organization, is_active=True
+            ).guardrails,
             alerting=alerting,
         )
         activated = auth_client.post(f"/agentcc/org-configs/{older.id}/activate/")
@@ -1893,7 +1952,10 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
         f"{gateway}/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "__encrypted__"},
+            },
         },
         format="json",
     )
@@ -1923,19 +1985,40 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
 def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looked_up):
     # The payload and the merged entry it is saved as share one set of lookups.
-    AgentccOrgConfig.no_workspace_objects.create(
-        organization=user.organization,
-        version=1,
-        is_active=True,
-        guardrails={
-            "checks": {"pii-detection": _check({"config": {"entities": ["email"]}})}
-        },
-    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        created = auth_client.post(
+            "/agentcc/org-configs/",
+            {
+                "guardrails": {
+                    "checks": {
+                        "pii-detection": _check({"config": {"entities": ["email"]}}),
+                        "azure-content-safety": _check(
+                            {
+                                "enabled": False,
+                                "config": {
+                                    "endpoint": CUSTOM_ENDPOINT,
+                                    "api_key": "test-key",
+                                },
+                            }
+                        ),
+                    }
+                }
+            },
+            format="json",
+        )
+        assert created.status_code == 200, created.json()
+    looked_up.clear()
     response = auth_client.post(
         "/agentcc/gateways/default/update-guardrail/",
         {
             "name": "azure-content-safety",
-            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+            "config": {
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "__encrypted__"},
+            },
         },
         format="json",
     )
@@ -2066,6 +2149,28 @@ def test_older_version_with_only_entries_turned_off_is_activated(auth_client, us
         is_active=False,
         guardrails=_stored_lakera(enabled=False),
         alerting=_channel(url="https://hookhost/a", enabled=False),
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=2, is_active=True
+    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        response = auth_client.post(f"/agentcc/org-configs/{old.id}/activate/")
+    assert response.status_code == 200, response.json()
+    old.refresh_from_db()
+    assert old.is_active
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_older_version_with_unusable_alert_window_is_activated(auth_client, user):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=False,
+        alerting=_rule(window="59ns"),
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization, version=2, is_active=True
@@ -2487,7 +2592,13 @@ def test_update_guardrail_lookup_time_starts_after_the_row_lock(
     push, auth_client, user, monkeypatch
 ):
     stored = _check(
-        {"enabled": False, "config": {"endpoint": "https://api.lakera.ai/v2/guard"}}
+        {
+            "enabled": False,
+            "config": {
+                "endpoint": "https://api.lakera.ai/v2/guard",
+                "api_key": "test-key",
+            },
+        }
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,

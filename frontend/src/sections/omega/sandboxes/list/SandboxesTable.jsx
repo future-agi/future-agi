@@ -18,6 +18,11 @@ import CopyIdButton from "../components/CopyIdButton";
 import RelativeTime from "../components/RelativeTime";
 import { RuntimeChip, StateChip, QuietTag } from "../components/SandboxStatus";
 import {
+  AGENT_COMPUTER_TAG,
+  chatOfComputer,
+  isAgentComputer,
+} from "../lib/agentComputer";
+import {
   EMPTY,
   formatExactTime,
   formatLimits,
@@ -30,6 +35,7 @@ import {
   SANDBOX_SORTS,
   SORT_LABEL_SX,
   nextSort,
+  sandboxLabels,
   sortSandboxes,
 } from "./listView";
 
@@ -79,9 +85,52 @@ export function useCardLayout(ref) {
   return narrowWindow || (width > 0 && width < TABLE_MIN_WIDTH);
 }
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
+
+function LabelPills({ sandbox }) {
+  const entries = sandboxLabels(sandbox);
+  if (entries.length === 0) return null;
+  const visible = entries.slice(0, 3);
+  const overflow = entries.length - visible.length;
+  return (
+    <Box
+      component="span"
+      data-testid="sandbox-row-labels"
+      sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 0.5 }}
+    >
+      {visible.map((entry) => (
+        <Box
+          key={entry.tag}
+          component="span"
+          sx={{
+            px: 0.75,
+            py: 0.125,
+            borderRadius: 0.75,
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+            color: "text.secondary",
+            fontFamily: "monospace",
+            fontSize: 10,
+            lineHeight: 1.5,
+          }}
+        >
+          {entry.tag}
+        </Box>
+      ))}
+      {overflow > 0 && (
+        <Typography component="span" typography="s3" color="text.secondary">
+          +{overflow}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+LabelPills.propTypes = { sandbox: PropTypes.object.isRequired };
 
 function NameCell({ sandbox, copy = true }) {
+  const chat = chatOfComputer(sandbox)?.title;
   return (
     <Box sx={{ minWidth: 0 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
@@ -95,8 +144,20 @@ function NameCell({ sandbox, copy = true }) {
           {sandbox.name}
         </Typography>
         {sandbox.origin === "agent_run" && <QuietTag>Agent run</QuietTag>}
+        {isAgentComputer(sandbox) && <QuietTag>{AGENT_COMPUTER_TAG}</QuietTag>}
         {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
       </Box>
+      {chat && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          noWrap
+          title={chat}
+          data-testid="sandbox-row-chat"
+        >
+          Works for the chat {chat}
+        </Typography>
+      )}
       <Box
         sx={{ display: "flex", alignItems: "center", gap: 0.25, minWidth: 0 }}
       >
@@ -112,6 +173,7 @@ function NameCell({ sandbox, copy = true }) {
         </Typography>
         {copy && <CopyIdButton value={sandbox.id} />}
       </Box>
+      <LabelPills sandbox={sandbox} />
     </Box>
   );
 }

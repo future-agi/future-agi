@@ -101,6 +101,8 @@ class ActorRow(ActorFields):
     files: list[str]
     records: list[RecordSource]
     scenarios: int
+    # The scenarios that include the actor, by key; `scenarios` counts them.
+    scenario_names: list[str]
     # The decision taken on the actor in the draft's change review, while the actor is as it was decided.
     review_decision: Literal["accepted", "rejected"] | None
     # The scenarios that bring the actor in by their own trigger, read differently from its own.
@@ -194,6 +196,7 @@ def _actor_row(
     name = names.get(actor_id, actor_id)
     channel = text_of(actor.get("channel")) or None
     permitted = texts_of(actor.get("permitted_actions"))
+    # The in-use reason comes first, so a reader that shows `scenario_names` itself can skip it.
     blocked = ([in_use_problem(name, using)] if using else []) + removal_problems(
         [one for one in cast if one.get("id") != actor_id], actor_id, rules, cast
     )
@@ -206,6 +209,7 @@ def _actor_row(
         "files": files,
         "records": records,
         "scenarios": len(using),
+        "scenario_names": using,
         "review_decision": (decisions or {}).get(f"actor:{actor_id}"),
         "arrival_overrides": arrivals,
         "removable": not blocked,

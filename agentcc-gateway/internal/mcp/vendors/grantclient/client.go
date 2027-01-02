@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 )
 
 const Path = "/agentcc/mcp/vendors/internal/credential/"
@@ -31,28 +32,39 @@ type EndUser struct {
 	ID     string `json:"id"`
 }
 type Request struct {
-	OrgID    string  `json:"org_id"`
-	ServerID string  `json:"server_id"`
-	Vendor   string  `json:"vendor"`
-	AppID    string  `json:"app_id,omitempty"`
-	EndUser  EndUser `json:"end_user,omitempty"`
-	Refresh  *bool   `json:"refresh,omitempty"`
+	OrgID     string  `json:"org_id"`
+	ServerID  string  `json:"server_id"`
+	Vendor    string  `json:"vendor"`
+	AppID     string  `json:"app_id,omitempty"`
+	ServerURL string  `json:"server_url,omitempty"`
+	EndUser   EndUser `json:"end_user,omitempty"`
+	Refresh   *bool   `json:"refresh,omitempty"`
+}
+
+// AuthPlacement describes where a platform-managed vendor API key goes on
+// requests to a vendor MCP upstream: a header (with optional prefix) or a
+// query parameter.
+type AuthPlacement struct {
+	In     string `json:"in"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 // Grant contains secrets. It must never be logged or placed in evidence.
 type Grant struct {
-	Vendor            string `json:"vendor"`
-	AppID             string `json:"app_id,omitempty"`
-	AccessToken       string `json:"access_token,omitempty"`
-	ExpiresAt         string `json:"expires_at,omitempty"`
-	ProjectID         string `json:"project_id,omitempty"`
-	Environment       string `json:"environment,omitempty"`
-	AppSlug           string `json:"app_slug,omitempty"`
-	ExternalUserID    string `json:"external_user_id,omitempty"`
-	AccountID         string `json:"account_id,omitempty"`
-	APIKey            string `json:"api_key,omitempty"`
-	Endpoint          string `json:"endpoint,omitempty"`
-	CredentialVersion int    `json:"credential_version"`
+	Vendor            string         `json:"vendor"`
+	AppID             string         `json:"app_id,omitempty"`
+	AccessToken       string         `json:"access_token,omitempty"`
+	ExpiresAt         string         `json:"expires_at,omitempty"`
+	ProjectID         string         `json:"project_id,omitempty"`
+	Environment       string         `json:"environment,omitempty"`
+	AppSlug           string         `json:"app_slug,omitempty"`
+	ExternalUserID    string         `json:"external_user_id,omitempty"`
+	AccountID         string         `json:"account_id,omitempty"`
+	APIKey            string         `json:"api_key,omitempty"`
+	Endpoint          string         `json:"endpoint,omitempty"`
+	AuthPlacement     *AuthPlacement `json:"auth_placement,omitempty"`
+	CredentialVersion int            `json:"credential_version"`
 }
 
 // ReasonMicrosoftComingSoon is Microsoft's hold, answered with HTTP 409:
@@ -105,7 +117,7 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 		if appID == "" {
 			appID = request.ServerID
 		}
-		if appID == "" {
+		if request.OrgID == "" || request.ServerID == "" || appID == "" {
 			return Grant{}, ErrUnavailable
 		}
 		request.AppID = appID
@@ -132,7 +144,22 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	if err == nil && res.StatusCode == http.StatusConflict && len(raw) <= maxAnswerBytes {
 		return Grant{}, held(raw)
 	}
-	if err != nil || res.StatusCode != http.StatusOK || len(raw) > maxAnswerBytes {
+	if err != nil || len(raw) > maxAnswerBytes {
+		return Grant{}, ErrUnavailable
+	}
+	// The control plane answers a managed connector whose platform vendor key
+	// is missing with HTTP 503 {"error":"vendor_key_not_configured"}. That is a
+	// definite refusal the caller can show, not a transient outage.
+	if res.StatusCode == http.StatusServiceUnavailable {
+		var errAns struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &errAns) == nil && errAns.Error == "vendor_key_not_configured" {
+			return Grant{}, &Refusal{Reason: errAns.Error}
+		}
+		return Grant{}, ErrUnavailable
+	}
+	if res.StatusCode != http.StatusOK {
 		return Grant{}, ErrUnavailable
 	}
 	var answer struct {
@@ -152,6 +179,12 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 	}
 	if answer.Vendor == VendorFutureAGIManaged {
 		if request.Vendor != VendorFutureAGIManaged || !safeValue(answer.APIKey) || answer.AccessToken != "" {
+			return Grant{}, ErrUnavailable
+		}
+		if !validAuthPlacement(answer.AuthPlacement) {
+			return Grant{}, ErrUnavailable
+		}
+		if request.ServerURL != "" && answer.Endpoint != "" && answer.Endpoint != request.ServerURL {
 			return Grant{}, ErrUnavailable
 		}
 		return answer.Grant, nil
@@ -183,27 +216,144 @@ func (c *Client) Fetch(ctx context.Context, request Request) (Grant, error) {
 // vendor credential channel. Fails closed if the key is unconfigured or the
 // control plane is unreachable.
 func (c *Client) ManagedAuth(orgID, serverID, appID string) mcp.HeaderSource {
-	return managedHeaderSource{client: c, orgID: orgID, serverID: serverID, appID: appID}
+	return c.ManagedAuthForURL(orgID, serverID, appID, "")
+}
+
+// ManagedAuthForURL pins the fetched managed vendor key to serverURL: sends
+// server_url to Django and fails closed if the granted canonical endpoint
+// differs from serverURL.
+func (c *Client) ManagedAuthForURL(orgID, serverID, appID, serverURL string) mcp.HeaderSource {
+	return c.ManagedAuthWithPlacement(orgID, serverID, appID, serverURL, "", "", "")
+}
+
+// ManagedAuthWithPlacement pins the managed vendor key to serverURL and sets a
+// catalog-derived fallback AuthPlacement used when Django omits auth_placement
+// (for example during rolling upgrades). Passing an invalid placement fails
+// closed on use rather than falling back to Authorization: Bearer.
+func (c *Client) ManagedAuthWithPlacement(orgID, serverID, appID, serverURL, in, name, prefix string) mcp.HeaderSource {
+	src := managedHeaderSource{
+		client:    c,
+		orgID:     orgID,
+		serverID:  serverID,
+		appID:     appID,
+		serverURL: serverURL,
+	}
+	if in != "" || name != "" || prefix != "" {
+		p := &AuthPlacement{In: in, Name: name, Prefix: prefix}
+		if !validAuthPlacement(p) {
+			src.invalidPlacement = true
+		} else {
+			src.defaultPlacement = p
+		}
+	}
+	return src
 }
 
 type managedHeaderSource struct {
-	client   *Client
-	orgID    string
-	serverID string
-	appID    string
+	client           *Client
+	orgID            string
+	serverID         string
+	appID            string
+	serverURL        string
+	defaultPlacement *AuthPlacement
+	invalidPlacement bool
+}
+
+var (
+	_ mcp.HeaderSource          = managedHeaderSource{}
+	_ mcp.RequestTemplateSource = managedHeaderSource{}
+	_ mcp.SensitiveHeaderSource = managedHeaderSource{}
+)
+
+func (s managedHeaderSource) fetchGrant(ctx context.Context) (Grant, AuthPlacement, error) {
+	if s.invalidPlacement {
+		return Grant{}, AuthPlacement{}, ErrUnavailable
+	}
+	grant, err := s.client.Fetch(ctx, Request{
+		OrgID:     s.orgID,
+		ServerID:  s.serverID,
+		Vendor:    VendorFutureAGIManaged,
+		AppID:     s.appID,
+		ServerURL: s.serverURL,
+	})
+	if err != nil {
+		return Grant{}, AuthPlacement{}, err
+	}
+	if s.serverURL != "" && grant.Endpoint != "" && grant.Endpoint != s.serverURL {
+		return Grant{}, AuthPlacement{}, ErrUnavailable
+	}
+	placement := AuthPlacement{
+		In:     string(credtemplate.InHeader),
+		Name:   "Authorization",
+		Prefix: "Bearer ",
+	}
+	if grant.AuthPlacement != nil {
+		placement = *grant.AuthPlacement
+	} else if s.defaultPlacement != nil {
+		placement = *s.defaultPlacement
+	}
+	return grant, placement, nil
 }
 
 func (s managedHeaderSource) Header(ctx context.Context) (http.Header, error) {
-	grant, err := s.client.Fetch(ctx, Request{
-		OrgID:    s.orgID,
-		ServerID: s.serverID,
-		Vendor:   VendorFutureAGIManaged,
-		AppID:    s.appID,
-	})
+	grant, placement, err := s.fetchGrant(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return http.Header{"Authorization": {"Bearer " + grant.APIKey}}, nil
+	if placement.In != string(credtemplate.InHeader) {
+		return nil, ErrUnavailable
+	}
+	return http.Header{http.CanonicalHeaderKey(placement.Name): {placement.Prefix + grant.APIKey}}, nil
+}
+
+func (s managedHeaderSource) Template(ctx context.Context, rawURL string) (*credtemplate.Template, error) {
+	grant, placement, err := s.fetchGrant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pinURL := grant.Endpoint
+	if pinURL == "" {
+		pinURL = s.serverURL
+	}
+	if pinURL == "" {
+		pinURL = rawURL
+	}
+	tpl, err := credtemplate.Compile(pinURL, credtemplate.Part{
+		In:     credtemplate.In(placement.In),
+		Name:   placement.Name,
+		Prefix: placement.Prefix,
+		Value:  grant.APIKey,
+	})
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return tpl, nil
+}
+
+func (s managedHeaderSource) SensitiveHeaders() []string {
+	if s.defaultPlacement != nil && s.defaultPlacement.In == string(credtemplate.InHeader) && s.defaultPlacement.Name != "" {
+		return []string{http.CanonicalHeaderKey(s.defaultPlacement.Name)}
+	}
+	return nil
+}
+
+func validAuthPlacement(p *AuthPlacement) bool {
+	if p == nil {
+		return true
+	}
+	if p.In != string(credtemplate.InHeader) && p.In != string(credtemplate.InQuery) {
+		return false
+	}
+	if p.In == string(credtemplate.InQuery) && p.Prefix != "" {
+		return false
+	}
+	_, err := credtemplate.Compile("https://example.invalid/mcp", credtemplate.Part{
+		In:     credtemplate.In(p.In),
+		Name:   p.Name,
+		Prefix: p.Prefix,
+		Value:  "x",
+	})
+	return err == nil
 }
 func safeValue(value string) bool { return value != "" && !strings.ContainsAny(value, "\r\n\x00") }
 

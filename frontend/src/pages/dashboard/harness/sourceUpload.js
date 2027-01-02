@@ -9,11 +9,11 @@ const ignoredDirectories = new Set([
   ".ruff_cache",
   ".venv",
   "__pycache__",
-  "build",
-  "dist",
   "node_modules",
   "venv",
 ]);
+
+const rootOnlyIgnoredDirectories = new Set(["build", "dist"]);
 
 const safeEnvironmentTemplates = new Set([
   ".env.example",
@@ -68,9 +68,9 @@ export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 export function prepareSourceFolder(selectedFiles) {
   const selected = Array.from(selectedFiles || []);
-  const files = selected.filter((file) => {
+  const nonExcluded = selected.filter((file) => {
     const parts = relativePathOf(file).split("/");
-    const leaf = parts.at(-1).toLowerCase();
+    const leaf = (parts.at(-1) || "").toLowerCase();
     const environmentFile =
       (leaf === ".env" || leaf.startsWith(".env.")) &&
       !safeEnvironmentTemplates.has(leaf);
@@ -79,6 +79,16 @@ export function prepareSourceFolder(selectedFiles) {
       leaf !== ".ds_store" &&
       !parts.some((part) => ignoredDirectories.has(part))
     );
+  });
+  const candidatePaths = nonExcluded.map(relativePathOf);
+  const root = candidatePaths[0]?.split("/")[0] || "uploaded-agent";
+  const stripRoot =
+    candidatePaths.length > 0 &&
+    candidatePaths.every((path) => path.startsWith(`${root}/`));
+  const files = nonExcluded.filter((file) => {
+    const parts = relativePathOf(file).split("/");
+    const normalizedParts = stripRoot ? parts.slice(1) : parts;
+    return !rootOnlyIgnoredDirectories.has(normalizedParts[0]);
   });
   const totalBytes = files.reduce((total, file) => total + file.size, 0);
   if (!files.length)
@@ -90,8 +100,6 @@ export function prepareSourceFolder(selectedFiles) {
   if (totalBytes > MAX_UPLOAD_BYTES)
     throw new Error("Source uploads support at most 200 MiB.");
   const originalPaths = files.map(relativePathOf);
-  const root = originalPaths[0]?.split("/")[0] || "uploaded-agent";
-  const stripRoot = originalPaths.every((path) => path.startsWith(`${root}/`));
   return {
     files,
     paths: originalPaths.map((path) =>

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "expedia-rapid"
-version: "1.0.0"
+version: "1.0.1"
 name: "Expedia Rapid"
 description: "Shop 700,000+ global hotels, room rate plans, and manage lodging itineraries via Expedia Rapid."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.expediagroup.com/rapid"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.expediagroup.com/rapid"

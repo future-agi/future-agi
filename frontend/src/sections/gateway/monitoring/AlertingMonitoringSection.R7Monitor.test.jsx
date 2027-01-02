@@ -24,6 +24,13 @@ vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default", isLoading: false }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useTestAlertChannel: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAlertChannel: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useGatewayConfig: () => ({ data: mock.config, isLoading: false }),
   useProviderHealth: () => ({ data: null }),
   useUpdateConfig: () => ({
@@ -108,6 +115,30 @@ describe("Alert Rules status chip (contract K2)", () => {
     expect(within(row).getByText("Alerting off")).toBeInTheDocument();
     expect(within(row).queryByText("Active")).not.toBeInTheDocument();
   });
+
+  it.each(["five minutes", "500ms", "0", " 5m"])(
+    "says a rule with the window %j is not running",
+    (window) => {
+      setConfig({ enforced: ["alerting"], rules: [{ ...RULE, window }] });
+      render(<AlertingMonitoringSection />);
+      const row = ruleRow("high-errors");
+      expect(
+        within(row).getByText("Not running: fix window"),
+      ).toBeInTheDocument();
+      expect(within(row).queryByText("Active")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([undefined, "", "1s", "1h30m"])(
+    "is Active with the window %j",
+    (window) => {
+      setConfig({ enforced: ["alerting"], rules: [{ ...RULE, window }] });
+      render(<AlertingMonitoringSection />);
+      expect(
+        within(ruleRow("high-errors")).getByText("Active"),
+      ).toBeInTheDocument();
+    },
+  );
 
   it("shows a disabled rule as Disabled", () => {
     setConfig({

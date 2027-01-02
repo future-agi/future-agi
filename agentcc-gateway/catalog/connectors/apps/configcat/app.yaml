@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "configcat"
-version: "1.0.0"
+version: "1.0.1"
 name: "ConfigCat"
 description: "Manage ConfigCat feature flags, configuration files, environments, targeting rules, and segments."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.configcat.com/docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.configcat.com/docs/"

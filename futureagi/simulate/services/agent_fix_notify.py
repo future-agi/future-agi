@@ -1,5 +1,5 @@
 """Completion notifications for Epochs: opt-in/toggle per user, atomic single-send
-claim across retries, and active organization membership re-check at send time."""
+claim across retries, and a workspace access re-check at send time."""
 
 from __future__ import annotations
 
@@ -14,14 +14,13 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import WorkspaceMembership
 from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
 from simulate.selectors.agent_fix import resume_segment
 from simulate.services.harness_environment import environment_name
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import EPOCH_COMPLETION
+from tracer.services.feed_alerts.events import notify_issue_epoch_ended
 from webhooks.core import ids as webhook_ids
 from webhooks.core.payloads import canonical as canonical_webhook_json
 from webhooks.publish import publish as publish_webhook
@@ -124,13 +123,13 @@ def toggle_notify_fix_run(
 
 
 def _active_org_recipient_emails(
-    organization_id: Any,
+    organization: Any,
     user_ids: Sequence[str],
     *,
-    workspace_id: Any = None,
+    workspace: Any = None,
 ) -> list[str]:
-    """Resolve active emails for users who STILL hold active membership in
-    ``organization_id`` (and ``workspace_id`` when workspace memberships are scoped)."""
+    """Emails of the active users who can still open ``workspace``, or ``organization``
+    when there is no workspace. Organization owners and admins need no workspace seat."""
     valid_ids: list[UUID] = []
     for raw in user_ids:
         try:
@@ -140,66 +139,19 @@ def _active_org_recipient_emails(
     if not valid_ids:
         return []
 
-    user_model = get_user_model()
-    users = list(
-        user_model.objects.filter(id__in=valid_ids, is_active=True).only(
-            "id", "email", "organization_id"
-        )
-    )
-    if not users:
-        return []
-
-    found_ids = [u.id for u in users]
-    active_memberships = list(
-        OrganizationMembership.no_workspace_objects.filter(
-            organization_id=organization_id,
-            user_id__in=found_ids,
-            is_active=True,
-            deleted=False,
-        ).values_list("user_id", "role")
-    )
-    active_members = {uid for uid, _ in active_memberships}
-    org_admins = {
-        uid
-        for uid, role in active_memberships
-        if str(role or "").lower() in ("owner", "admin")
-    }
-    # Only fall back to legacy user.organization_id when the user has ZERO membership rows
-    # (deactivated or deleted membership rows must NOT receive the fallback).
-    any_membership_users = set(
-        OrganizationMembership._base_manager.filter(
-            organization_id=organization_id,
-            user_id__in=found_ids,
-        ).values_list("user_id", flat=True)
-    )
-    ws_restricted = False
-    ws_members: set[Any] = set()
-    if workspace_id is not None:
-        ws_restricted = WorkspaceMembership._base_manager.filter(
-            workspace_id=workspace_id, deleted=False
-        ).exists()
-        if ws_restricted:
-            ws_members = set(
-                WorkspaceMembership._base_manager.filter(
-                    workspace_id=workspace_id,
-                    user_id__in=found_ids,
-                    deleted=False,
-                ).values_list("user_id", flat=True)
-            )
-
     emails: list[str] = []
-    for user in users:
-        if not (user.email or "").strip():
+    for user in get_user_model().objects.filter(id__in=valid_ids, is_active=True):
+        email = (user.email or "").strip()
+        if not email:
             continue
-        has_org_access = user.id in active_members or (
-            user.organization_id == organization_id
-            and user.id not in any_membership_users
-        )
-        if not has_org_access:
-            continue
-        if ws_restricted and user.id not in ws_members and user.id not in org_admins:
-            continue
-        emails.append(user.email.strip())
+        # Both organization checks also read the role on the account of someone who
+        # never had a membership row; an ended membership gives no access.
+        if user.has_global_workspace_access(organization) or (
+            user.can_access_workspace(workspace)
+            if workspace is not None
+            else user.get_membership_level(organization) is not None
+        ):
+            emails.append(email)
     return emails
 
 
@@ -317,6 +269,67 @@ def _publish_epoch_webhooks(
             )
 
 
+def _root_fix_run_id(fix_run: AgentFixRun) -> Any:
+    """Walk ``retried_from`` and ``attempt_of`` links back to the root fix run ID."""
+    current_id = fix_run.id
+    parent_id = getattr(fix_run, "retried_from_id", None) or getattr(
+        fix_run, "attempt_of_id", None
+    )
+    seen: set[Any] = {current_id}
+    while parent_id and parent_id not in seen and len(seen) < 32:
+        seen.add(parent_id)
+        current_id = parent_id
+        row = (
+            AgentFixRun.no_workspace_objects.filter(id=current_id)
+            .values("retried_from_id", "attempt_of_id")
+            .first()
+        )
+        if not row:
+            break
+        parent_id = row.get("retried_from_id") or row.get("attempt_of_id")
+    return current_id
+
+
+def _notify_issue_slack_thread(
+    fix_run: AgentFixRun, *, status_label: str, number: int
+) -> bool:
+    """Post a one-line Slack notice on the Error Feed issue's alert thread, if any."""
+    try:
+        root_run_id = _root_fix_run_id(fix_run)
+        issue_job = (
+            AgentFixIssueJob.no_workspace_objects.select_related(
+                "evidence_import__source_issue__project"
+            )
+            .filter(fix_run_id=root_run_id)
+            .first()
+        )
+        if issue_job is None or not issue_job.evidence_import_id:
+            return False
+        issue = issue_job.evidence_import.source_issue
+        if issue is None:
+            return False
+        pr_url = next(
+            (
+                cand.pull_request_url
+                for cand in fix_run.candidates.all()
+                if cand.outcome == AgentFixCandidate.Outcome.WINNER
+                and cand.pull_request_url
+            ),
+            "",
+        )
+        epoch_label = f"Epoch {number}" if number else "Epoch"
+        return notify_issue_epoch_ended(
+            cluster=issue,
+            ending=status_label,
+            epoch_url=_epoch_url(fix_run),
+            pr_url=pr_url,
+            epoch_label=epoch_label,
+        )
+    except Exception:  # noqa: BLE001 - Slack notice never blocks completion emails
+        logger.exception("agent_fix_slack_notify_failed", fix_run=str(fix_run.id))
+        return False
+
+
 def notify_fix_run_completed(fix_run_id: Any) -> int:
     """Send completion webhooks and opt-in email(s) for a terminal Epoch at most once.
 
@@ -389,15 +402,20 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
                 env_name=env_name,
                 agent_name=agent_name,
             )
+            transaction.on_commit(
+                lambda: _notify_issue_slack_thread(
+                    fix_run, status_label=status_label, number=number
+                )
+            )
 
         subscribers = _dedupe_ids(fix_run.notify_user_ids or [])
         if not subscribers:
             return 0
 
         recipients = _active_org_recipient_emails(
-            fix_run.organization_id,
+            fix_run.organization,
             subscribers,
-            workspace_id=fix_run.workspace_id,
+            workspace=fix_run.workspace,
         )
         if not recipients:
             return 0
@@ -457,9 +475,9 @@ def notify_issue_job_ended(job_id: Any) -> int:
             job.save(update_fields=["ending", "updated_at"])
 
         recipients = _active_org_recipient_emails(
-            job.organization_id,
+            job.organization,
             subscribers,
-            workspace_id=job.workspace_id,
+            workspace=job.workspace,
         )
         if not recipients:
             return 0

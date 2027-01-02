@@ -10,15 +10,19 @@ so aggregation semantics stay consistent across surfaces.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from evaluations.engine.instance import resolve_pass_threshold
+from evaluations.usage_step import UsageStep, log_unreadable_step
+from model_hub.models.choices import ModelChoices, OwnerChoices
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
+from model_hub.utils.code_eval_signature import inputs_left_unmapped
 from model_hub.utils.composite_aggregation import (
     aggregate_error_localizers,
     aggregate_scores,
@@ -26,12 +30,22 @@ from model_hub.utils.composite_aggregation import (
 )
 from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.error_codes import get_error_for_api_status
+from tfc.utils.evaluation_denials import EvaluationDenied, api_call_refusal_status
 
 logger = logging.getLogger(__name__)
 
 PER_CHILD_ERROR_LOCALIZER_ENABLED = False
 _UNSET = object()
+
+
+def live_pinned_version(link: CompositeEvalChild):
+    """The link's pinned version, or None when it pins nothing or the
+    pinned version was deleted (a deleted pin runs the live template)."""
+    version = link.pinned_version
+    if version is None or getattr(version, "deleted", False):
+        return None
+    return version
 
 
 def _live_pinned_version(link: CompositeEvalChild):
@@ -93,6 +107,31 @@ class CompositeRunOutcome:
     summary: str | None
     error_localizer_results: dict | None
     log_id: str | None = field(default=None)
+    jury_report: dict | None = field(default=None)
+
+
+def incomplete_composite_reason(
+    parent: EvalTemplate, outcome: CompositeRunOutcome
+) -> str | None:
+    """Why ``outcome`` is not a result of the whole composite, or None.
+
+    An aggregated composite with a failed child has only a score of its other
+    children, so callers record an error, not that score. A jury settles a
+    missing judge itself, and with aggregation off each child stands alone.
+    """
+    if not parent.aggregation_enabled or (parent.config or {}).get("jury"):
+        return None
+    failed = [cr for cr in outcome.child_results if cr.status == "failed"]
+    if not failed:
+        return None
+    # A failed child holds only fixed texts, never a provider's reply.
+    reasons = "; ".join(
+        f"{cr.child_name}: {cr.reason or cr.error or 'unknown error'}" for cr in failed
+    )
+    return (
+        f"{len(failed)} of {len(outcome.child_results)} child evaluations failed. "
+        f"{reasons}"
+    )
 
 
 def resolve_child_weights(
@@ -178,6 +217,113 @@ def resolve_child_binding(
     return runtime_config, effective_model
 
 
+def _child_usage_step(
+    usage_step: UsageStep | None, link: CompositeEvalChild
+) -> UsageStep | None:
+    """The step one child of a composite evaluates, as its usage events are
+    keyed: the composite's step, evaluated by the child. None when the
+    composite's step or the child is not known or cannot be read."""
+    try:
+        child_id = getattr(link, "child_id", None)
+        if not usage_step or child_id is None:
+            return None
+        evaluator = usage_step.get("evaluator")
+        parts = evaluator if isinstance(evaluator, tuple | list) else (evaluator,)
+        return {**usage_step, "evaluator": (*parts, str(child_id))}
+    except Exception:  # noqa: BLE001
+        log_unreadable_step()
+        return None
+
+
+def _reported_child_cost(evaluator: Any, model: str | None, template: Any) -> Any:
+    """The cost dict a child's run is billed by. As ``run_eval_func`` bills a
+    composite's child, one that reports tokens and no cost is priced by them."""
+    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+        calculate_total_cost,
+    )
+
+    cost = getattr(evaluator, "cost", None)
+    tokens = getattr(evaluator, "token_usage", None)
+    if not tokens or (cost and (not isinstance(cost, dict) or cost.get("total_cost"))):
+        return cost
+    named = getattr(evaluator, "_effective_model", None)
+    if not isinstance(named, str) or not named:
+        named = model or getattr(template, "model", None)
+    try:
+        priced = calculate_total_cost(named or ModelChoices.TURING_LARGE.value, tokens)
+    except Exception as exc:  # noqa: BLE001 - billed by its reported cost then
+        logger.warning("Composite child not priced by tokens: %s", type(exc).__name__)
+        return cost
+    return priced if priced.get("total_cost") else cost
+
+
+def _run_child(run_eval_func, config, mapping, template, org, **kwargs) -> Any:
+    """Run one child. Inside an eval-task entry run, record what it cost against
+    the task, so its weekly spend limit counts a composite's children as it
+    counts a single evaluator (``tracer.utils.eval._run_eval_with_task_cost``).
+    """
+    from tracer.services.eval_tasks.entries import engine_cost_owner, engine_run_epoch
+
+    owner = engine_cost_owner()
+    if owner is None:
+        return run_eval_func(config, mapping, template, org, **kwargs)
+    from evaluations.charge_boundary import on_paid_call_failure
+    from tracer.services.eval_tasks.costs import billable_eval_cost, record_eval_cost
+
+    ledger: dict[str, Any] = {
+        # A jury runs one child several times for a row, and pays each time.
+        "custom_eval_config_id": f"{template.id}:{uuid.uuid4()}",
+        "owner": owner,
+        "run": engine_run_epoch(),
+    }
+    built: list[Any] = []
+    with on_paid_call_failure(lambda: record_eval_cost(None, **ledger)):
+        result = run_eval_func(
+            config, mapping, template, org, on_evaluator=built.append, **kwargs
+        )
+    evaluator = built[-1] if built else None
+    cost = _reported_child_cost(evaluator, kwargs.get("model"), template)
+    billed = billable_eval_cost(cost, evaluator, org_id=getattr(org, "id", None))
+    record_eval_cost(billed, **ledger)
+    return result
+
+
+def _require_code_child_input(
+    child_template: EvalTemplate,
+    runtime_config: dict[str, Any],
+    mapping: dict[str, Any],
+    config: dict[str, Any],
+) -> None:
+    """Refuse a user's code child whose inputs the composite's mapping leaves out.
+
+    The child would run on empty values and still return a verdict. Its
+    template declares no required keys, so nothing earlier can notice.
+    """
+    child_config = getattr(child_template, "config", None)
+    if (
+        not isinstance(child_config, dict)
+        or child_config.get("eval_type_id") != "CustomCodeEval"
+        or getattr(child_template, "owner", None) == OwnerChoices.SYSTEM.value
+    ):
+        return
+    params = runtime_config.get("params")
+    provided = {*(mapping or {}), *(params if isinstance(params, dict) else {})}
+    if not mapping:
+        # run_eval_func then reads the inputs from the caller's flat config,
+        # where "output" is the output type.
+        provided.update(key for key in config if key != "output")
+    unmapped = inputs_left_unmapped(
+        runtime_config.get("code") or child_config.get("code"),
+        runtime_config.get("language") or child_config.get("language"),
+        provided,
+    )
+    if unmapped:
+        raise EvalConfigError(
+            "This evaluation is missing input. Map each of these variables: "
+            f"{', '.join(unmapped)}."
+        )
+
+
 def _execute_child(
     *,
     child_template: EvalTemplate,
@@ -196,6 +342,8 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
+    agent_context_evidence: bool = True,
+    usage_step: UsageStep | None = None,
     resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
@@ -209,6 +357,7 @@ def _execute_child(
         runtime_config, effective_model = resolve_child_binding(
             link, config, model, child_template=child_template
         )
+        _require_code_child_input(child_template, runtime_config, mapping, config)
         effective_error_localizer = bool(
             error_localizer
             or (
@@ -222,7 +371,8 @@ def _execute_child(
             else resolved_version
         )
 
-        result = run_eval_func(
+        result = _run_child(
+            run_eval_func,
             runtime_config,
             mapping,
             child_template,
@@ -237,7 +387,10 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
+            agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
+            usage_step=usage_step,
+            composite_child=True,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.
@@ -276,6 +429,18 @@ def _execute_child(
 
         # The judge's text can quote a provider's reply: record the fixed
         # reason and log only the error class.
+        status = api_call_refusal_status(e)
+        if status is not None:
+            logger.warning("Composite child evaluation denied: %s", status)
+            return CompositeChildResult(
+                child_id=str(child_template.id),
+                child_name=child_template.name,
+                order=link.order,
+                status="failed",
+                error=status,
+                reason=str(get_error_for_api_status(status)),
+                weight=weight,
+            )
         logger.warning(
             "Child eval %s failed: %s", child_template.name, type(e).__name__
         )
@@ -384,9 +549,11 @@ def _log_composite_usage(
                 exc_info=True,
             )
 
+        # A partial score is no result of an aggregated composite.
+        incomplete = parent.aggregation_enabled and failed > 0
         status = (
             APICallStatusChoices.SUCCESS.value
-            if completed > 0
+            if completed > 0 and not incomplete
             else APICallStatusChoices.ERROR.value
         )
 
@@ -431,6 +598,8 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
+    agent_context_evidence: bool = True,
+    usage_step: UsageStep | None = None,
     prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
@@ -449,14 +618,44 @@ def execute_composite_children_sync(
     - Aggregate only when `parent.aggregation_enabled`; otherwise return
       raw child results with a null aggregate. The per-child summary is
       built either way.
-    - Defer pass/fail until a numeric aggregate is actually available.
+    - Defer pass/fail until a numeric aggregate is actually available, and
+      never pass when a child failed: the score covers only the others.
 
     The caller is responsible for:
     - Filtering / validating children against `composite_child_axis` if the
       parent declares one. This helper trusts what it is handed.
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
+
+    `agent_context_evidence` is handed to each child's agent evaluator (eval
+    tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
+    EvalRequest.agent_context_evidence).
     """
+    if (parent.config or {}).get("jury"):
+        from model_hub.services.composite_jury import execute_jury
+
+        return cast(
+            CompositeRunOutcome,
+            execute_jury(
+                parent=parent,
+                child_links=child_links,
+                mapping=mapping,
+                org=org,
+                workspace=workspace,
+                config=config or {},
+                model=model,
+                input_data_types=input_data_types or {},
+                row_context=row_context,
+                span_context=span_context,
+                trace_context=trace_context,
+                session_context=session_context,
+                call_context=call_context,
+                error_localizer=error_localizer,
+                source=source,
+                usage_step=usage_step,
+            ),
+        )
+
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
     _start_time = time.time()
@@ -494,6 +693,8 @@ def execute_composite_children_sync(
                 call_context=call_context,
                 error_localizer=error_localizer,
                 source=source,
+                agent_context_evidence=agent_context_evidence,
+                usage_step=_child_usage_step(usage_step, link),
             )
         )
 
@@ -538,6 +739,8 @@ def execute_composite_children_sync(
                 parent.pass_threshold if parent.pass_threshold is not None else 0.5
             )
             aggregate_pass = determine_pass_fail(aggregate_score, parent_threshold)
+            if any(cr.status == "failed" for cr in child_results):
+                aggregate_pass = False
 
     # Built in both modes: with aggregation off there is no aggregate, and
     # every caller (tracer span/trace/session, dataset cell, external eval)

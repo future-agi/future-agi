@@ -129,15 +129,20 @@ def test_cross_org_caller_with_no_workspace_never_inherits_template_workspace(
 
     if eval_type == "AgentEvaluator":
         template = _agent_template(organization=org_a, workspace=ws_a)
-        config, _ = instance.prepare_eval_config(
-            template,
-            {},
-            model="gpt-4o",
-            organization_id=org_b,
-            workspace_id=None,
-        )
+        org_b_default_ws = str(uuid.uuid4())
+        with patch.object(
+            instance, "_default_workspace_id", return_value=org_b_default_ws
+        ):
+            config, _ = instance.prepare_eval_config(
+                template,
+                {},
+                model="gpt-4o",
+                organization_id=org_b,
+                workspace_id=None,
+            )
         assert config["organization_id"] == org_b
-        assert config["workspace_id"] is None
+        assert config["workspace_id"] == org_b_default_ws
+        assert config["workspace_id"] != str(ws_a.id)
     else:
         template = _custom_prompt_template(organization=org_a, workspace=ws_a)
         captured = {}

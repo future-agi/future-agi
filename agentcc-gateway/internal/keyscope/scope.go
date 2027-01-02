@@ -21,20 +21,73 @@ const (
 	MetaScopes         = "scopes"
 	MetaBudgetLimitUSD = "budget_limit_usd"
 	MetaBudgetPeriod   = "budget_period"
+	MetaBillingMode    = "billing_mode"
 )
+
+// Reserved platform-set billing_mode values for bundle/scoped keys.
+const (
+	BillingModeBundleOnly       = "bundle_only"
+	BillingModeBundleThenWallet = "bundle_then_wallet"
+)
+
+// BillingMode controls whether a bundle-funded key hard-stops when its bundle
+// allowance is exhausted or may draw from an opt-in paid wallet. An unrecognized
+// or blank billing_mode fails closed (Valid() == false, AllowsWalletFallback() == false).
+type BillingMode struct {
+	raw   string
+	valid bool
+}
+
+// ParseBillingMode reads the reserved platform-set billing_mode metadata key.
+// set is false when MetaBillingMode is absent from metadata. Any present value
+// other than "bundle_only" or "bundle_then_wallet" returns (invalid, true) so
+// callers fail closed without touching the wallet.
+func ParseBillingMode(metadata map[string]string) (mode BillingMode, set bool) {
+	raw, ok := metadata[MetaBillingMode]
+	if !ok {
+		return BillingMode{}, false
+	}
+	trimmed := strings.TrimSpace(raw)
+	switch trimmed {
+	case BillingModeBundleOnly, BillingModeBundleThenWallet:
+		return BillingMode{raw: trimmed, valid: true}, true
+	default:
+		return BillingMode{raw: trimmed, valid: false}, true
+	}
+}
+
+// Valid reports whether the billing_mode value was recognized.
+func (m BillingMode) Valid() bool { return m.valid }
+
+// String returns the normalized billing_mode string.
+func (m BillingMode) String() string { return m.raw }
+
+// IsBundleOnly reports whether the key is explicitly hard-stopped at its bundle
+// cap without ever touching the paid wallet.
+func (m BillingMode) IsBundleOnly() bool {
+	return m.valid && m.raw == BillingModeBundleOnly
+}
+
+// AllowsWalletFallback reports whether the key has explicit platform-set opt-in
+// to overflow from the bundle pool into the paid wallet.
+func (m BillingMode) AllowsWalletFallback() bool {
+	return m.valid && m.raw == BillingModeBundleThenWallet
+}
 
 // The scopes a key may carry, as a comma list in MetaScopes.
 const (
 	MCP    = "mcp"    // the MCP endpoint and everything under it
-	Models = "models" // POST /v1/chat/completions, /v1/embeddings, /v1/responses
+	Models = "models" // POST /v1/chat/completions, /v1/embeddings, /v1/responses, /v1/messages, /v1/messages/count_tokens
 )
 
 // modelRoutes are the model endpoints the models scope admits: canonical path
 // to method.
 var modelRoutes = map[string]string{
-	"/v1/chat/completions": "POST",
-	"/v1/embeddings":       "POST",
-	"/v1/responses":        "POST",
+	"/v1/chat/completions":      "POST",
+	"/v1/embeddings":            "POST",
+	"/v1/responses":             "POST",
+	"/v1/messages":              "POST",
+	"/v1/messages/count_tokens": "POST",
 }
 
 // Scope is what a key may call. The zero Scope is unrestricted.

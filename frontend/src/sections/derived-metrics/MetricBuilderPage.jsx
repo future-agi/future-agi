@@ -43,9 +43,11 @@ import {
   needsRebuild,
   newBuilder,
   previewDefinition,
+  previewUnavailableMessage,
   rebuildAsUser,
   sourceMatches,
   supportedSourceOptions,
+  supportsLivePreview,
 } from "./builderSpec";
 import {
   clearMetricDraft,
@@ -116,7 +118,7 @@ function BuilderTitleBar({ title, onBack, children }) {
     >
       <Tooltip title="Back to metrics">
         <IconButton size="small" aria-label="Back to metrics" onClick={onBack}>
-          <Iconify icon="solar:arrow-left-linear" width={18} />
+          <Iconify icon="solar:arrow-left-linear" width={16} />
         </IconButton>
       </Tooltip>
       <Typography
@@ -365,11 +367,13 @@ function BuilderForm({ scope: workspaceScope, metric, projectId, canWrite }) {
       window_end: end.toISOString(),
     };
   });
+  const previewSupported = supportsLivePreview(form.level);
   const preview = usePreview({
     scope,
     definition: previewDefinition(form),
     window: range,
-    enabled: !previewProblems.length && !(legacy && !rebuilding),
+    enabled:
+      previewSupported && !previewProblems.length && !(legacy && !rebuilding),
   });
   useEffect(() => {
     if (dirty)
@@ -657,11 +661,13 @@ function BuilderForm({ scope: workspaceScope, metric, projectId, canWrite }) {
             idleMessage={
               legacy && !rebuilding
                 ? "Rebuild this metric to see a preview."
-                : capabilities.data
-                  ? undefined
-                  : capabilities.readState === "loading"
-                    ? "The preview starts once sources load."
-                    : "Preview is unavailable until sources load."
+                : !previewSupported
+                  ? previewUnavailableMessage(form.level)
+                  : capabilities.data
+                    ? undefined
+                    : capabilities.readState === "loading"
+                      ? "The preview starts once sources load."
+                      : "Preview is unavailable until sources load."
             }
           />
         </Box>

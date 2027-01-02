@@ -123,7 +123,7 @@ export default function useMatrixRunActions({
           label: readOnly
             ? `${item.label} (Editors can start runs)`
             : `${item.label} · creates ${item.next} on ${n} ${n === 1 ? noun : `${noun}s`}`,
-          icon: "mdi:play-circle-outline",
+          icon: "solar:play-circle-linear",
           disabled: readOnly,
           onClick: () =>
             send([item], {
@@ -159,7 +159,7 @@ export default function useMatrixRunActions({
           }}
         >
           <ListItemIcon>
-            <Iconify icon={icon} width={18} />
+            <Iconify icon={icon} width={16} />
           </ListItemIcon>
           <ListItemText
             primary={it.label}
@@ -171,12 +171,12 @@ export default function useMatrixRunActions({
       );
       return [
         cell
-          ? entry("cell", cell, "mdi:play-outline", () =>
+          ? entry("cell", cell, "solar:play-linear", () =>
               send([cell], { fallback: "1 cell re-run" }),
             )
           : null,
         row
-          ? entry("row", row, "mdi:table-row", () =>
+          ? entry("row", row, "solar:table-linear", () =>
               send(row.requests, { fallback: row.label }),
             )
           : null,

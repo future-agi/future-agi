@@ -20,7 +20,7 @@ const BreakdownTooltip = ({ data, totalMs }) => {
 
   return (
     <Box sx={{ p: 0.5, minWidth: 180 }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, mb: 1 }}>
         Latency pipeline
       </Typography>
       {stages.map((s) => (
@@ -33,12 +33,12 @@ const BreakdownTooltip = ({ data, totalMs }) => {
             gap: 2,
           }}
         >
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {s.label}
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontVariantNumeric: "tabular-nums",
             }}
           >
@@ -57,12 +57,12 @@ const BreakdownTooltip = ({ data, totalMs }) => {
           gap: 2,
         }}
       >
-        <Typography sx={{ fontSize: 12, fontWeight: 600 }}>
+        <Typography sx={{ fontSize: 11, fontWeight: 600 }}>
           Avg total
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             fontVariantNumeric: "tabular-nums",
           }}
@@ -92,7 +92,7 @@ const VoiceLatencyCell = (params) => {
     return (
       <Typography
         variant="body2"
-        sx={{ fontSize: 12, color: "text.disabled", px: 2 }}
+        sx={{ fontSize: 11, color: "text.disabled", px: 2 }}
       >
         -
       </Typography>
@@ -112,7 +112,7 @@ const VoiceLatencyCell = (params) => {
       <Typography
         variant="body2"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontVariantNumeric: "tabular-nums",
           whiteSpace: "nowrap",
         }}
@@ -130,18 +130,25 @@ const VoiceLatencyCell = (params) => {
           }}
         >
           <Box
+            component="button"
+            type="button"
+            aria-label="Show latency breakdown"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             sx={{
+              border: 0,
+              p: 0,
+              background: "transparent",
+              color: "inherit",
               display: "flex",
               cursor: "default",
               opacity: 0.4,
-              "&:hover": { opacity: 1 },
+              "&:hover, &:focus-visible": { opacity: 1 },
             }}
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               color="text.secondary"
             />
           </Box>

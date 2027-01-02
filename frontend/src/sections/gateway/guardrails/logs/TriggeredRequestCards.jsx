@@ -6,7 +6,6 @@ import StackedRowCards from "../../components/StackedRowCards";
 import { GatewayStatusChip } from "../../components/frame";
 import EventTime from "../../components/EventTime";
 import { EMPTY } from "../../utils/formatters";
-import { CopyRuleId } from "./RuleIdentity";
 
 /**
  * The requests a guardrail matched, below 640px (shell contract section 5):
@@ -46,7 +45,6 @@ export default function TriggeredRequestCards({
           ) : (
             r.action || null
           )}
-          {r.rule && <CopyRuleId id={r.rule} touch />}
         </Box>
       )}
     />

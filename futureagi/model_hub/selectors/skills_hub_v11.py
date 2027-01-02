@@ -49,6 +49,17 @@ def _parent(*, principal: SkillPrincipal, skill_id: UUID) -> HubSkill:
     return skill
 
 
+def visible_test_runs_queryset(
+    principal: SkillPrincipal, *, scope: SkillScope | None = None
+) -> QuerySet[HubSkillTestRun]:
+    _authorize(principal=principal, scope=scope)
+    return HubSkillTestRun.objects.filter(
+        job__organization_id=principal.scope.organization_id,
+        job__workspace_id=principal.scope.workspace_id,
+        job__kind="test",
+    ).filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+
+
 def list_visible_runs(
     *,
     principal: SkillPrincipal,
@@ -57,16 +68,10 @@ def list_visible_runs(
     page_size: int = 25,
     scope: SkillScope | None = None,
 ) -> dict:
-    _authorize(principal=principal, scope=scope)
+    visible = visible_test_runs_queryset(principal, scope=scope)
     _parent(principal=principal, skill_id=skill_id)
     queryset = (
-        HubSkillTestRun.objects.filter(
-            job__organization_id=principal.scope.organization_id,
-            job__workspace_id=principal.scope.workspace_id,
-            job__kind="test",
-            job__skill_id=skill_id,
-        )
-        .filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+        visible.filter(job__skill_id=skill_id)
         .select_related("job", "job__skill")
         .order_by("-job__created_at", "-job_id")
     )
@@ -104,16 +109,12 @@ def get_visible_run(
     skill_id: UUID | None = None,
     scope: SkillScope | None = None,
 ) -> HubSkillTestRun:
-    _authorize(principal=principal, scope=scope)
-    queryset = HubSkillTestRun.objects.filter(
+    queryset = visible_test_runs_queryset(principal, scope=scope).filter(
         job_id=run_id,
-        job__organization_id=principal.scope.organization_id,
-        job__workspace_id=principal.scope.workspace_id,
-        job__kind="test",
         job__skill__deleted=False,
         job__skill__organization_id=principal.scope.organization_id,
         job__skill__workspace_id=principal.scope.workspace_id,
-    ).filter(Q(job__owner_user_id=principal.user_id) | Q(visibility="workspace"))
+    )
     if skill_id is not None:
         queryset = queryset.filter(job__skill_id=skill_id)
     from django.db.models import BooleanField, ExpressionWrapper
@@ -734,6 +735,8 @@ def run_summary(*, principal: SkillPrincipal, run: HubSkillTestRun) -> dict:
 
 
 def _run_summary(run: HubSkillTestRun, context: dict) -> dict:
+    from model_hub.services.skills_hub.v11.revise import stored_answer_comparisons
+
     job = run.job
     skill_id = job.skill_id
     digest = (
@@ -812,13 +815,16 @@ def _run_summary(run: HubSkillTestRun, context: dict) -> dict:
             else {}
         ),
         "competitors": run.competitors,
+        # Base identity only (revision and digest); the proposal stays owner-only.
+        "base": run.base,
+        "assist_proposal_id": run.assist_proposal_id,
         "suite_revision": run.suite_revision,
         "selected_case_ids": run.selected_case_ids,
         "full_suite": run.full_suite,
         "repetitions": run.repetitions,
         "counts": counts,
         "decision": decision,
-        "answer_comparisons": run.summary.get("answer_comparisons", []),
+        "answer_comparisons": stored_answer_comparisons(run),
         "validity": run.validity,
         "validity_reasons": run.validity_reasons,
         "currentness": freshness,
@@ -911,12 +917,58 @@ def get_snapshot_file(
     )
 
 
-def proposal_summary(*, proposal: HubSkillAssistProposal) -> dict:
+def _revision_verification(
+    *, principal: SkillPrincipal, proposal: HubSkillAssistProposal
+) -> dict | None:
+    from model_hub.services.skills_hub.v11.revise import verification_summary
+
+    run = (
+        HubSkillTestRun.objects.filter(
+            assist_proposal=proposal,
+            job__organization_id=principal.scope.organization_id,
+            job__workspace_id=principal.scope.workspace_id,
+            job__owner_user_id=principal.user_id,
+            job__skill_id=proposal.skill_id,
+            job__kind="test",
+        )
+        .select_related("job")
+        .defer("snapshot")
+        .order_by("-job__created_at", "-job_id")
+        .first()
+    )
+    if run is None:
+        return None
+    attempts: list[dict] = [
+        dict(row)
+        for row in HubSkillTestAttempt.objects.filter(run=run).values(
+            "variant",
+            "status",
+            "routing_verdict",
+            "delivery_verdict",
+            "answer_verdict",
+        )
+    ]
+    return verification_summary(run=run, attempts=attempts)
+
+
+def proposal_summary(
+    *, principal: SkillPrincipal, proposal: HubSkillAssistProposal
+) -> dict:
+    """Owner-only proposal view; callers load it through get_owned_proposal."""
     job = proposal.job
     expired = proposal.payload_purged_at is not None or (
         proposal.payload_expires_at is not None
         and proposal.payload_expires_at <= timezone.now()
     )
+    comparison, verification = None, None
+    if proposal.kind == "revise":
+        from model_hub.services.skills_hub.v11.revise import revise_comparison
+
+        if not expired and proposal.proposal and proposal.input:
+            comparison = revise_comparison(
+                proposal.input["resolved"]["files"], proposal.proposal["files"]
+            )
+        verification = _revision_verification(principal=principal, proposal=proposal)
     return {
         "id": proposal.pk,
         "status": job.status,
@@ -935,6 +987,8 @@ def proposal_summary(*, proposal: HubSkillAssistProposal) -> dict:
         ),
         "error": _job_error(job),
         "payload_expired": expired,
+        "comparison": comparison,
+        "verification": verification,
     }
 
 

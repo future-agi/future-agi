@@ -71,6 +71,57 @@ def _get_knowledge_base_sdk(auth_client, kb_type="create"):
     )
 
 
+@pytest.mark.django_db
+def test_dataset_names_hide_denied_datasets_from_members(user, workspace):
+    from typing import Any
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from model_hub.models.choices import DatasetSourceChoices
+    from model_hub.models.dataset_share import DatasetAccessRecord
+    from model_hub.views.develop_dataset import GetDatasetsNamesView
+    from tfc.constants.levels import Level
+
+    organization = user.organization
+    member = User.objects.create(
+        email="dataset-reader@example.com", organization=organization, is_active=True
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member, organization=organization, level=Level.MEMBER, is_active=True
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=member, workspace=workspace, level=Level.MEMBER, is_active=True
+    )
+
+    def create_dataset(name):
+        return Dataset.no_workspace_objects.create(
+            name=name,
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+
+    visible = create_dataset("Shared dataset")
+    hidden = create_dataset("Restricted dataset")
+    DatasetAccessRecord.objects.create(
+        dataset=hidden, workspace_level="none", grants=[]
+    )
+    request: Any = APIRequestFactory().get("/model-hub/develops/get-datasets-names/")
+    force_authenticate(request, user=member)
+    request.organization = organization
+    request.workspace = workspace
+
+    response = GetDatasetsNamesView.as_view()(request)
+
+    assert response.status_code == status.HTTP_200_OK
+    names = {item["name"] for item in response.data["result"]["datasets"]}
+    assert visible.name in names
+    assert hidden.name not in names
+
+
 def test_dataset_list_query_contract_matches_frontend_list_params():
     serializer = DatasetListQuerySerializer(
         data=_query_data(
@@ -348,7 +399,8 @@ def test_legacy_dataset_sort_stays_database_native_before_pagination():
 
     assert 'row_id=OuterRef("pk")' in sort_source
     assert "Subquery(value_subquery)" in sort_source
-    assert "Subquery(cell_id_subquery)" in sort_source
+    # Sorting orders the rows; it never drops one.
+    assert "rows.filter(" not in sort_source
     assert "list(cells.values_list" not in sort_source
     assert "Case(" not in sort_source
 

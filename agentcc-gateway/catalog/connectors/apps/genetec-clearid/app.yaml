@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "genetec-clearid"
-version: "1.0.0"
+version: "1.0.1"
 name: "Genetec ClearID"
 description: "Automate physical access requests, area approvals, and visitor workflows in Genetec ClearID."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.genetec.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.genetec.com/"

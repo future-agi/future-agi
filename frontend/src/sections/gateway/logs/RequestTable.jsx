@@ -9,10 +9,11 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import Typography from "@mui/material/Typography";
+import LinearProgress from "@mui/material/LinearProgress";
 import { useTheme } from "@mui/material/styles";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { TablePaginationCustom } from "src/components/table";
 import Tooltip from "@mui/material/Tooltip";
 import MenuItem from "@mui/material/MenuItem";
@@ -21,13 +22,20 @@ import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 
+import StatusBadge from "src/components/status-badge";
 import {
   GatewayEmptyState,
   GatewayGrid,
   GatewayStatusChip,
 } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
-import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
+import {
+  EMPTY,
+  ESTIMATED_COST_HINT,
+  costTooltip,
+  isEstimatedCost,
+  unknownCostText,
+} from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
 import useRequestLogs from "./hooks/useRequestLogs";
 import { MIN_LOG_SEARCH_LENGTH } from "./explorerFilters";
@@ -137,6 +145,60 @@ Flag.propTypes = {
   color: PropTypes.string,
 };
 
+function parseCacheSimilarity(raw) {
+  if (raw === null || raw === undefined || typeof raw === "boolean") {
+    return null;
+  }
+  if (typeof raw === "string" && raw.trim() === "") {
+    return null;
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0 || num > 1) {
+    return null;
+  }
+  return num.toFixed(2);
+}
+
+function CacheFlag({ data }) {
+  if (!data.cache_hit) return null;
+  const rawStatus = data.cache_status ?? data.metadata?.cache_status;
+  const cacheStatus =
+    typeof rawStatus === "string" ? rawStatus.trim().toLowerCase() : "";
+  const isSemantic =
+    cacheStatus === "hit_semantic" || cacheStatus === "semantic";
+  if (!isSemantic) {
+    return (
+      <Flag icon="cache" label="Served from cache" color="text.secondary" />
+    );
+  }
+  const simText = parseCacheSimilarity(
+    data.cache_similarity ?? data.metadata?.cache_similarity,
+  );
+  const badgeLabel = simText ? `Semantic ${simText}` : "Semantic";
+  const tooltipLabel = simText
+    ? `Semantic cache hit (${simText})`
+    : "Semantic cache hit";
+  return (
+    <Tooltip title={tooltipLabel} placement="top" arrow>
+      <Box
+        component="span"
+        data-testid="semantic-cache-badge"
+        sx={{ display: "inline-flex", alignItems: "center" }}
+      >
+        <StatusBadge
+          role="info"
+          size="sm"
+          dot={false}
+          icon={<GatewayIcon name="cache" size={12} />}
+          label={badgeLabel}
+        />
+      </Box>
+    </Tooltip>
+  );
+}
+
+CacheFlag.propTypes = { data: PropTypes.object.isRequired };
+
 // A request the gateway refused names who refused it, in the category
 // filter's and the drawer's words (enforcement.js CATEGORY_LABELS), with its
 // HTTP status after it as the quieter detail; a denied tool call has no
@@ -152,25 +214,20 @@ function RefusalStatus({ status }) {
       component="span"
       title={title}
       sx={{
-        typography: "s2",
-        lineHeight: "14px",
-        whiteSpace: "normal",
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.5,
         minWidth: 0,
-        overflow: "hidden",
-        display: "-webkit-box",
-        WebkitLineClamp: 2,
-        WebkitBoxOrient: "vertical",
+        maxWidth: "100%",
+        typography: "s2",
       }}
     >
-      <Box
-        component="span"
-        sx={{
-          fontWeight: 500,
-          color: status.tone === "error" ? "error.main" : "warning.dark",
-        }}
-      >
-        {status.refusal}
-      </Box>
+      <StatusBadge
+        role={status.tone === "error" ? "danger" : "warning"}
+        label={status.refusal}
+        size="sm"
+        dot={false}
+      />
       {status.code && (
         <>
           {" "}
@@ -249,9 +306,7 @@ function StatusCell({ data }) {
           color="warning.dark"
         />
       )}
-      {data.cache_hit && (
-        <Flag icon="cache" label="Served from cache" color="text.secondary" />
-      )}
+      <CacheFlag data={data} />
       {data.fallback_used && (
         <Flag icon="fallbacks" label="Fallback used" color="text.secondary" />
       )}
@@ -313,14 +368,21 @@ const BUILTIN_RENDERERS = {
       {formatMs(data.latency_ms)}
     </Text>
   ),
-  // A request the gateway found no price for is unknown, not free; one no
+  // A cost with no price found, or not known yet, is unknown, not free; one no
   // charge was computed for (refused before it was priced) is not $0.00
   // either (logCost.js).
   cost: ({ data }) =>
-    isUnpriced(data) ? (
-      <Text title={NO_PRICE}>{EMPTY}</Text>
+    unknownCostText(data) ? (
+      <Text title={unknownCostText(data)}>{EMPTY}</Text>
     ) : noChargeComputed(data) ? (
       <Text title={NO_CHARGE}>{EMPTY}</Text>
+    ) : isEstimatedCost(data) ? (
+      <Text
+        title={ESTIMATED_COST_HINT}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {`${formatLogCostCell(data.cost)} (est.)`}
+      </Text>
     ) : (
       <Text
         title={costTooltip(data.cost) ?? undefined}
@@ -703,6 +765,7 @@ const RequestTable = ({
   if (error && !results) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="alertCircle"
         title="Request logs could not be loaded"
         description={
@@ -729,24 +792,18 @@ const RequestTable = ({
         flexDirection: "column",
       }}
     >
-      {(isFetching || isPlaceholderData) && (
-        <Typography
-          role="status"
-          typography="s2"
-          color="text.secondary"
-          sx={{ py: 1 }}
-        >
-          Updating requests…
-          {isPlaceholderData
-            ? " Showing previous results until the new query completes."
-            : ""}
-        </Typography>
-      )}
+      {/* Kept in the layout so a refetch does not shift the table. */}
+      <Box sx={{ height: 2, flexShrink: 0 }}>
+        {(isFetching || isPlaceholderData) && (
+          <LinearProgress aria-label="Updating requests" sx={{ height: 2 }} />
+        )}
+      </Box>
       {error && results && (
         <Alert
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}
@@ -779,8 +836,8 @@ const RequestTable = ({
           onGridReady={onGridReady}
           onSortChanged={handleSortChanged}
           getMainMenuItems={withoutColumnChooser}
-          rowHeight={32}
-          headerHeight={36}
+          rowHeight={ROW_HEIGHT.default}
+          headerHeight={TABLE_HEADER_HEIGHT.default}
           suppressMovableColumns
           scrollCue
           rowStyle={{ cursor: "pointer" }}

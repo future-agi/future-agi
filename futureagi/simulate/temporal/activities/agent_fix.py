@@ -9,6 +9,7 @@ from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.types.agent_fix import (
     AgentFixCloseInput,
     AgentFixInput,
+    AgentFixIssueCloseInput,
     AgentFixIssueInput,
     AgentFixIssueLook,
     AgentFixLaunch,
@@ -43,6 +44,19 @@ async def advance_agent_fix_issue(input: AgentFixIssueInput) -> AgentFixIssueLoo
     from simulate.services.agent_fix_issue import advance_issue_job
 
     return AgentFixIssueLook(done=await _run_db(advance_issue_job, input.job_id))
+
+
+@activity.defn(name="close_agent_fix_issue")
+async def close_agent_fix_issue(input: AgentFixIssueCloseInput) -> None:
+    """Durably end an issue job when its workflow exhausts outage retries."""
+    from simulate.services.agent_fix_issue import close_issue_job
+
+    await _run_db(
+        close_issue_job,
+        input.job_id,
+        code=input.code,
+        message=input.message,
+    )
 
 
 @activity.defn(name="watch_agent_fix_engine")

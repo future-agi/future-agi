@@ -1,5 +1,9 @@
+from collections.abc import Mapping
+from enum import StrEnum
 from functools import wraps
 from inspect import Parameter, iscoroutinefunction, signature
+from itertools import islice
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -14,6 +18,7 @@ from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.schema_defaults import (
     EncodedInputDefaultInspector,
+    OmitInputDefaultInspector,
     RepeatedQueryArrayInspector,
 )
 
@@ -22,6 +27,15 @@ logger = structlog.get_logger(__name__)
 DEFAULT_ERROR_STATUS_CODE = "default"
 RUNTIME_REQUEST_VALIDATION_EXTENSION = "x-runtime-request-validation"
 RUNTIME_RESPONSE_VALIDATION_EXTENSION = "x-runtime-response-validation"
+VALIDATION_FAILURE_LOG_EVENT = "api_request_validation_failed"
+MAX_LOGGED_VALIDATION_FIELDS = 20
+MAX_LOGGED_FIELD_NAME_LENGTH = 64
+MAX_LOGGED_ROUTE_LENGTH = 200
+
+
+class ValidationSource(StrEnum):
+    QUERY = "query"
+    BODY = "body"
 
 
 def hide_swagger_schema_for_actions(*action_names):
@@ -56,6 +70,7 @@ class ManagementAPIAutoSchema(SwaggerAutoSchema):
 
     field_inspectors = [
         EncodedInputDefaultInspector,
+        OmitInputDefaultInspector,
         RepeatedQueryArrayInspector,
         *SwaggerAutoSchema.field_inspectors,
     ]
@@ -201,6 +216,41 @@ def _query_params_without_framework_params(query_params, framework_query_params)
     return filtered
 
 
+def _validation_route(request: Any, view_func: Any) -> str:
+    resolver_match = getattr(request, "resolver_match", None)
+    route = getattr(resolver_match, "route", None) or getattr(
+        resolver_match, "url_name", None
+    )
+    if route:
+        return str(route)[:MAX_LOGGED_ROUTE_LENGTH]
+    view_name = getattr(view_func, "__qualname__", None) or getattr(
+        view_func, "__name__", "unknown"
+    )
+    return str(view_name)[:MAX_LOGGED_ROUTE_LENGTH]
+
+
+def _failing_field_names(errors: Mapping[Any, Any]) -> list[str]:
+    return [
+        str(field)[:MAX_LOGGED_FIELD_NAME_LENGTH]
+        for field in islice(errors, MAX_LOGGED_VALIDATION_FIELDS)
+    ]
+
+
+def _log_validation_failure(
+    request: Any,
+    view_func: Any,
+    errors: Mapping[Any, Any],
+    source: ValidationSource,
+) -> None:
+    logger.warning(
+        VALIDATION_FAILURE_LOG_EVENT,
+        route=_validation_route(request, view_func),
+        source=source.value,
+        fields=_failing_field_names(errors),
+        field_count=len(errors),
+    )
+
+
 def _validate_response(view_name, serializer, response, strict):
     validator = _response_validator(serializer, response.data)
     if validator is None:
@@ -232,21 +282,28 @@ def validate_query_params(request, serializer_class):
     return serializer.validated_data
 
 
-def _request_from_call(args):
+def _is_request(value, reads_body):
+    """``hasattr(request, "data")`` parses the body, so an unread one asks the class."""
+    return hasattr(value, "method") and hasattr(
+        value if reads_body else type(value), "data"
+    )
+
+
+def _request_from_call(args, reads_body=True):
     """Return the DRF request from either a function view or APIView method call."""
-    if args and hasattr(args[0], "method") and hasattr(args[0], "data"):
+    if args and _is_request(args[0], reads_body):
         return args[0]
-    if len(args) >= 2 and hasattr(args[1], "method") and hasattr(args[1], "data"):
+    if len(args) >= 2 and _is_request(args[1], reads_body):
         return args[1]
     raise TypeError("validated_request could not locate a DRF request argument.")
 
 
-def _view_args_from_call(args):
+def _view_args_from_call(args, reads_body=True):
     """Return URL positional args without the view instance or request object."""
 
-    if args and hasattr(args[0], "method") and hasattr(args[0], "data"):
+    if args and _is_request(args[0], reads_body):
         return args[1:]
-    if len(args) >= 2 and hasattr(args[1], "method") and hasattr(args[1], "data"):
+    if len(args) >= 2 and _is_request(args[1], reads_body):
         return args[2:]
     return ()
 
@@ -291,6 +348,17 @@ def _serializer_context(serializer_context, request, view_args=(), view_kwargs=N
     return serializer_context
 
 
+def read_only_post(handler):
+    """Mark a POST handler that only reads, so workspace Viewers may call it.
+
+    For a handler whose POST body has its own request serializer, where
+    ``validated_request(read_post=True)`` does not apply. Apply it outermost:
+    the workspace write check reads the marker from the routed handler.
+    """
+    handler._read_query_post = True
+    return handler
+
+
 def validated_request(
     request_serializer=None,
     *,
@@ -298,6 +366,7 @@ def validated_request(
     read_post=False,
     responses=None,
     request_methods=None,
+    reads_body=True,
     strict_request_validation=True,
     strict_response_validation=False,
     partial_request_validation=False,
@@ -317,6 +386,9 @@ def validated_request(
     development. Set ``strict_response_validation=True`` only for compact,
     deterministic endpoints where a response mismatch should fail the request in
     production too.
+
+    ``reads_body=False`` only documents ``request_serializer``. The body is never
+    parsed, so one that cannot be read does not stop the view.
     """
     request_method_set = (
         {method.upper() for method in request_methods} if request_methods else None
@@ -355,7 +427,7 @@ def validated_request(
             return wrapper
 
         def prepare_request(*args, **kwargs):
-            request = _request_from_call(args)
+            request = _request_from_call(args, reads_body)
             request.validated_data = {}
             request.validated_query_data = {}
             request.validated_serializer = None
@@ -364,7 +436,7 @@ def validated_request(
             context = _serializer_context(
                 serializer_context,
                 request,
-                _view_args_from_call(args),
+                _view_args_from_call(args, reads_body),
                 kwargs,
             )
 
@@ -394,6 +466,12 @@ def validated_request(
                     context=context,
                 )
                 if not is_valid:
+                    source = (
+                        ValidationSource.BODY
+                        if read_post and request.method.upper() == "POST"
+                        else ValidationSource.QUERY
+                    )
+                    _log_validation_failure(request, view_func, errors, source)
                     request._pre_auth_validation_error = True
                     raw_req = getattr(request, "_request", None)
                     if raw_req is not None:
@@ -404,9 +482,13 @@ def validated_request(
                 request.validated_query_data = serializer.validated_data
                 request.validated_query_serializer = serializer
 
-            should_validate_body = request_serializer is not None and (
-                request_method_set is None
-                or request.method.upper() in request_method_set
+            should_validate_body = (
+                reads_body
+                and request_serializer is not None
+                and (
+                    request_method_set is None
+                    or request.method.upper() in request_method_set
+                )
             )
             if should_validate_body:
                 serializer, errors, is_valid = _validate_serializer(
@@ -418,6 +500,9 @@ def validated_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        _log_validation_failure(
+                            request, view_func, errors, ValidationSource.BODY
+                        )
                         request._pre_auth_validation_error = True
                         raw_req = getattr(request, "_request", None)
                         if raw_req is not None:
@@ -564,6 +649,9 @@ def validated_api_request(
                     context=context,
                 )
                 if not is_valid:
+                    _log_validation_failure(
+                        request, view_func, errors, ValidationSource.QUERY
+                    )
                     request._pre_auth_validation_error = True
                     raw_req = getattr(request, "_request", None)
                     if raw_req is not None:
@@ -588,6 +676,9 @@ def validated_api_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        _log_validation_failure(
+                            request, view_func, errors, ValidationSource.BODY
+                        )
                         request._pre_auth_validation_error = True
                         raw_req = getattr(request, "_request", None)
                         if raw_req is not None:

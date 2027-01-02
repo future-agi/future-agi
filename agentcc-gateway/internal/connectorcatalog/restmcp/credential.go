@@ -20,8 +20,10 @@ import (
 // and where it goes on the vendor request: the same place for both.
 type credentialSpec struct {
 	app                   string
+	noAuth                bool       // auth.kind == none: public zero-auth REST endpoint
 	bearer                bool       // oauth2 / managed_vendor: Authorization: Bearer <token>
-	managedBearerFallback bool       // sibling managed_vendor shares route: Bearer maps to single secret part
+	oauth2                bool       // auth.kind == oauth2: the bearer is a person's own token
+	managedBearerFallback bool       // sibling or standalone managed_vendor: Bearer maps to single secret part
 	scopes                []string   // oauth2 scopes, named in the challenge
 	parts                 []credPart // api_key: each part the caller must send
 	consts                []credPart // api_key: non-secret constants from the manifest
@@ -68,9 +70,10 @@ type credPart struct {
 // credential is one request's credential, ready to place on the vendor
 // request. It never prints its values.
 type credential struct {
-	header  http.Header
-	query   url.Values
-	secrets []string // every value, for scrubbing vendor text
+	header          http.Header
+	query           url.Values
+	secrets         []string // every value, for scrubbing vendor text
+	managedFallback bool     // true when request authenticated via managedBearerFallback
 	// host is the connection's vendor host when the provider declares a host
 	// selector; its origin is where every call of the connection goes. It is
 	// display and routing data only: nothing about a credential is decided
@@ -97,12 +100,22 @@ type challenge struct {
 func compileCredential(app string, domains []string, auth manifest.Auth) (*credentialSpec, error) {
 	spec := &credentialSpec{app: app}
 	switch auth.Kind {
-	case manifest.AuthOAuth2, manifest.AuthManagedVendor:
-		spec.bearer = true
+	case manifest.AuthNone:
+		spec.noAuth = true
+		return spec, nil
+	case manifest.AuthOAuth2:
+		spec.bearer, spec.oauth2 = true, true
 		if auth.OAuth2 != nil {
 			spec.scopes = auth.OAuth2.Scopes
 		}
 		return spec, nil
+	case manifest.AuthManagedVendor:
+		if len(auth.CredentialParts) == 0 {
+			spec.bearer = true
+			return spec, nil
+		}
+		spec.managedBearerFallback = true
+		fallthrough
 	case manifest.AuthAPIKey:
 		if len(auth.CredentialParts) == 0 {
 			return nil, fmt.Errorf("auth kind api_key declares no credentialParts")
@@ -248,12 +261,20 @@ func (s *credentialSpec) queryClash(t *Tool) string {
 // extract reads the request's credential, or says why it cannot.
 func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 	c := &credential{header: http.Header{}, query: url.Values{}}
+	if s.noAuth {
+		return c, nil
+	}
 	if s.bearer {
 		token, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok {
 			return nil, s.bearerChallenge(r.Header.Get("Authorization") != "")
 		}
 		c.header.Set("Authorization", "Bearer "+token)
+		if s.app == "quickbooks" {
+			if realm := r.Header.Get("X-Agentcc-QuickBooks-RealmId"); realm != "" {
+				c.header.Set("X-Agentcc-QuickBooks-RealmId", realm)
+			}
+		}
 		c.addSecret(token)
 		return c, nil
 	}
@@ -284,6 +305,7 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
 				v = p.prefix + token
 				c.addSecret(token)
+				c.managedFallback = true
 			}
 		}
 		if strings.TrimSpace(v) == "" {
@@ -315,7 +337,7 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 		}
 	}
 	if b := s.basic; b != nil {
-		if ch := b.assemble(s.app, r, c); ch != nil {
+		if ch := b.assemble(s.app, r, c, s.managedBearerFallback); ch != nil {
 			return nil, ch
 		}
 	}
@@ -334,9 +356,15 @@ var basicTokenRE = regexp.MustCompile(`^[A-Za-z0-9+/]+=*$`)
 // colon, or a part with a CR, LF or NUL, is refused. Neither the parts nor
 // the header appear in the refusal: they reach c's secrets so any vendor text
 // that repeats them is scrubbed.
-func (b *basicSpec) assemble(app string, r *http.Request, c *credential) *challenge {
-	read := func(name string) (string, *challenge) {
+func (b *basicSpec) assemble(app string, r *http.Request, c *credential, managedBearerFallback bool) *challenge {
+	read := func(name string, allowBearer bool) (string, *challenge) {
 		v := r.Header.Get(name)
+		if strings.TrimSpace(v) == "" && allowBearer {
+			if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
+				v = token
+				c.managedFallback = true
+			}
+		}
 		if strings.TrimSpace(v) == "" {
 			return "", &challenge{
 				header:  fmt.Sprintf(`APIKey realm=%s, in="header", name=%s`, strconv.Quote(app), strconv.Quote(name)),
@@ -352,7 +380,7 @@ func (b *basicSpec) assemble(app string, r *http.Request, c *credential) *challe
 	user := b.user
 	if b.userPart != "" {
 		var ch *challenge
-		if user, ch = read(b.userPart); ch != nil {
+		if user, ch = read(b.userPart, false); ch != nil {
 			return ch
 		}
 		if strings.Contains(user, ":") {
@@ -361,7 +389,7 @@ func (b *basicSpec) assemble(app string, r *http.Request, c *credential) *challe
 		}
 		c.addSecret(user)
 	}
-	pass, ch := read(b.passPart)
+	pass, ch := read(b.passPart, managedBearerFallback && b.userPart == "" && b.user != "")
 	if ch != nil {
 		return ch
 	}

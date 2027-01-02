@@ -4,7 +4,7 @@ import Typography from "@mui/material/Typography";
 import { Stack, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import SvgColor from "src/components/svg-color";
-import { getNodeConfig } from "./common";
+import NodeTypeIcon from "../../nodeKit/NodeTypeIcon";
 import { formatMs } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 
@@ -30,7 +30,6 @@ export const CustomTreeNode = ({
   onToggle,
 }) => {
   const { type, name, duration } = node || {};
-  const config = getNodeConfig(type) || {};
 
   return (
     <Box
@@ -74,14 +73,7 @@ export const CustomTreeNode = ({
           zIndex: 1,
         }}
       >
-        <SvgColor
-          src={config.iconSrc}
-          sx={{
-            width: 16,
-            height: 16,
-            bgcolor: config.color,
-          }}
-        />
+        <NodeTypeIcon type={type} />
       </Box>
 
       {/* Node Name and Metadata */}
@@ -134,8 +126,8 @@ export const CustomTreeNode = ({
             >
               <SvgColor
                 sx={{
-                  height: 12,
-                  width: 12,
+                  height: 11,
+                  width: 11,
                   bgcolor: "text.disabled",
                 }}
                 src="/assets/icons/navbar/ic_new_clock.svg"
@@ -166,7 +158,7 @@ export const CustomTreeNode = ({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             color="text.secondary"
           />
         </IconButton>

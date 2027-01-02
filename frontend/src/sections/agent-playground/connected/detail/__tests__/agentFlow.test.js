@@ -42,7 +42,11 @@ describe("unitName", () => {
 
 describe("buildAgentFlow", () => {
   it("names a coordinator with workers and makes one edge per transition", () => {
-    const flow = buildAgentFlow(MULTI_AGENT_STORED_AGENT.agent.behaviour, []);
+    const flow = buildAgentFlow(
+      MULTI_AGENT_STORED_AGENT.agent.behaviour,
+      [],
+      "main",
+    );
     expect(flow.units.map((u) => u.name)).toEqual([
       "Main",
       "Researcher",
@@ -109,7 +113,7 @@ describe("buildAgentFlow", () => {
       [unit("main", ["b"]), unit("b", ["main"])],
       [],
     );
-    const unlinked = buildAgentFlow([unit("main"), unit("b")], []);
+    const unlinked = buildAgentFlow([unit("main"), unit("b")], [], "main");
     [skips, loops, unlinked].forEach((flow) =>
       expect(flow.isChain).toBe(false),
     );
@@ -127,6 +131,7 @@ describe("buildAgentFlow", () => {
         {},
       ],
       null,
+      "main",
     );
     expect(flow.units).toHaveLength(3);
     expect(flow.units[0]).toMatchObject({
@@ -160,6 +165,54 @@ describe("buildAgentFlow", () => {
         .handoffsMissing,
     ).toBe(false);
   });
+
+  it("names the entry it is given even when it is not first", () => {
+    const flow = buildAgentFlow(
+      [
+        unit("billing"),
+        unit("supervisor", ["billing", "technical"], { instructions: null }),
+        unit("technical"),
+      ],
+      [],
+      "supervisor",
+    );
+    expect(flow.hasEntry).toBe(true);
+    expect(flow.units.map((u) => [u.id, u.isEntry, u.role])).toEqual([
+      ["billing", false, "Agent"],
+      ["supervisor", true, "Coordinator · starts the conversation"],
+      ["technical", false, "Agent"],
+    ]);
+  });
+
+  it.each([null, undefined, "gone"])(
+    "picks no entry of its own when it is given %s",
+    (flowEntry) => {
+      const flow = buildAgentFlow(
+        [
+          unit("main", ["billing", "technical"]),
+          unit("billing"),
+          unit("technical"),
+        ],
+        [],
+        flowEntry,
+      );
+      expect(flow.hasEntry).toBe(false);
+      expect(flow.units.map((u) => u.role)).toEqual([
+        "Agent",
+        "Agent",
+        "Agent",
+      ]);
+    },
+  );
+
+  it("shows a prompt exactly as it is given", () => {
+    const instructions = '"Help.\\n" + _load_skill("refund-policy")';
+    const flow = buildAgentFlow(
+      [unit("billing", [], { instructions }), unit("technical")],
+      [],
+    );
+    expect(flow.units[0].instructions).toBe(instructions);
+  });
 });
 
 describe("layoutAgentFlow", () => {
@@ -172,6 +225,7 @@ describe("layoutAgentFlow", () => {
         unit("loose"),
       ],
       [],
+      "main",
     );
     const at = layoutAgentFlow(flow.units, flow.edges);
     expect(Object.keys(at)).toEqual(["main", "a", "b", "loose"]);

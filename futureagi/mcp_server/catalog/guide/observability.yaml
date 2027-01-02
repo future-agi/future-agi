@@ -1,0 +1,320 @@
+list_projects:
+  title: List tracing projects
+  description: >
+    List the tracing projects of the workspace, newest first, with id, name, tags, type and the
+    number of traces in the last 30 days (trace_count). The id is the project_id of the trace,
+    session and SQL tools.
+  keywords: [apps, agents, project id, which project, observe]
+  params:
+    name: 'Part of the name, any case.'
+    project_type: 'observe is live traffic, experiment is prototype runs.'
+    tags: 'Only projects with all of these tags, for example prod,eu.'
+    page_number: 'The first page is 0.'
+    page_size: 'Projects per page.'
+  drop: [filters, sort_by, sort_direction]
+  enum:
+    project_type: [observe, experiment]
+
+get_project:
+  title: Open a tracing project
+  description: >
+    Return one tracing project with its name, type, tags, metadata, linked agent and Error Feed sampling rate.
+    list_projects already gives name, tags and trace count; use this one for the linked agent, the sampling rate
+    or to learn whether the project ever received a trace or a voice call.
+  keywords: [project settings, linked agent, sampling rate]
+  params:
+    id: Project UUID from list_projects.
+    include_has_traces: true adds has_traces and has_voice_calls for an observe project.
+search_traces:
+  title: Search traces
+  description: >
+    Find traces (one row per run of an agent), newest first, by status, time, latency, cost, text,
+    user, model, your own attributes or eval score. Rows give the trace_id, status, latency in ms,
+    cost in USD, tokens, shortened input and output, and eval scores under eval IDs that "names"
+    explains. Open a row with get_trace. For totals, trends or the slowest traces use run_sql; for
+    single failed steps, list_spans.
+  keywords: [failed runs, errors today, slow requests, conversations, logs, requests, find a call]
+  params:
+    project_id: 'ID from list_projects. Omit to search all projects.'
+    filters: >-
+      JSON array as a string; every item must match. Failed runs:
+      [{"column_id":"status","filter_config":{"filter_type":"text","filter_op":"equals","filter_value":"ERROR"}}]
+      Slower than 5 s:
+      [{"column_id":"latency_ms","filter_config":{"filter_type":"number","filter_op":"greater_than","filter_value":5000}}]
+      Time range:
+      [{"column_id":"start_time","filter_config":{"filter_type":"datetime","filter_op":"between","filter_value":["2026-12-30T00:00:00Z","2026-12-31T00:00:00Z"]}}]
+      Your own attribute:
+      [{"column_id":"customer.tier","filter_config":{"col_type":"SPAN_ATTRIBUTE","filter_type":"text","filter_op":"equals","filter_value":"gold"}}]
+      Times are ISO 8601, UTC without an offset; "24h" or "yesterday" is refused. Without a start_time filter
+      the last 30 days are searched. For older traces use between: less_than alone still starts 30 days ago.
+      Columns of the whole run: status (OK, UNSET, or ERROR when any step failed; list_spans finds
+      the step), latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, trace_name, trace_id,
+      user_id, session_id. Columns that match when any step matches: span_name, observation_type (llm, tool,
+      agent, retriever), model, provider, input_output (literal text, no patterns; use contains). Eval score: column_id is
+      the eval ID, col_type EVAL_METRIC, a number from 0 to 100, or text Passed or Failed. Tags: filter_type
+      array, contains, ["prod"]. Operators: equals, not_equals, is_null, is_not_null. Text also: in, not_in,
+      contains, not_contains, starts_with, ends_with. Number and time also: greater_than,
+      greater_than_or_equal, less_than, less_than_or_equal, between, not_between.
+    cursor: 'next_cursor of the previous answer, with the other inputs unchanged and without page_number. Read on while has_more is true, even after a short or empty page.'
+    page_size: 'Traces per page.'
+    sort_params: 'JSON array as a string, most expensive first: [{"column_id":"cost","direction":"desc"}]. Only cost, total_tokens, prompt_tokens and completion_tokens; needs project_id, and filters may then hold only time, cost and tokens.'
+    page_number: 'Only with sort_params; the first page is 0. Other lists continue with cursor.'
+    attribute_keys: 'Your own attributes to add to each row, a JSON array as a string: ["customer.tier"]. Names are in list_trace_properties.'
+    session_id: 'Only traces of this session, by its UUID from list_sessions.'
+    simulation_filter: 'Traces of simulated test calls are hidden unless you send only (just those) or include (both).'
+  drop: [cursor_mode, interval, include_skill_links, allow_sampled, topic, project_version_id, bookmarked]
+  no_default: [page_number]
+
+get_trace:
+  title: Open a trace
+  description: >
+    Open one trace and see what happened, step by step: every span with its parent, type, status,
+    error message, start in ms after the trace began, latency, model, tokens, cost, eval results and
+    the start and end of its input and output. summary has the totals and failed_span_ids, issues the
+    linked Error Feed issues. attribute_names are facts your app recorded on the first span. Read
+    their values, and the full prompt and answer of a step, with get_span.
+  keywords: [why did it fail, debug a run, steps, span tree, timeline, trace id]
+  params:
+    id: 'trace_id from search_traces or an issue. 32 hex digits from OpenTelemetry work too.'
+    project_id: 'Only needed when the same trace ID exists in more than one project.'
+    cluster_id: 'Issue ID from list_error_clusters (when Error Feed is enabled); marks the spans that belong to that issue.'
+    test_execution_id: 'Only for a trace of a simulation run: the ID of that run. Not with call_execution_id.'
+    call_execution_id: 'Only for a trace of one simulated call: the ID of that call. Not with test_execution_id.'
+
+list_spans:
+  title: Search spans
+  description: >
+    Find single steps (LLM calls, tool calls, retrievals) across traces, newest first, such as every failed tool
+    call of yesterday or the calls of one model. Rows give span_id, trace_id, name, type, status, latency in ms,
+    tokens, cost, model, and shortened input and output. search_traces has one row per run instead. Without a time
+    filter it covers the last 30 days. Open a row with get_span.
+  keywords:
+    [error, llm call, model call, failed step, retriever, observation, slowest step, planner, took
+     longest, tool call]
+  params:
+    project_id: Project UUID from list_projects. Omit to search all projects of the workspace.
+    filters: >-
+      JSON array as a string, in the format of search_traces; every item must match the same span. Failed tool calls:
+      [{"column_id":"observation_type","filter_config":{"filter_type":"text","filter_op":"equals","filter_value":"tool"}},{"column_id":"status","filter_config":{"filter_type":"text","filter_op":"equals","filter_value":"ERROR"}}]
+      Since a time:
+      [{"column_id":"start_time","filter_config":{"filter_type":"datetime","filter_op":"greater_than","filter_value":"2026-12-30T00:00:00Z"}}]
+      Your own attribute:
+      [{"column_id":"tool.name","filter_config":{"col_type":"SPAN_ATTRIBUTE","filter_type":"text","filter_op":"equals","filter_value":"lookup_vendor"}}]
+      Columns: status (OK, ERROR, UNSET), observation_type (llm, tool, agent, chain, retriever), span_name,
+      latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, model, provider, input_output, trace_id,
+      span_id, user_id, session_id, service_name, start_time.
+    user_id: Only the spans of one of your end users, by your own ID for that user.
+    attribute_keys: 'Your own attributes to add to each row, a JSON array as a string: ["customer.tier"].'
+    cursor: next_cursor of the previous answer, to read on. Repeat the other inputs unchanged. Read on while has_more is true, even after a short or empty page.
+    page_size: Spans per page.
+  drop: [cursor_mode, allow_sampled, page_number]
+get_span:
+  title: Open a span
+  description: >
+    Open one step of a trace in full: the exact prompt and answer or the tool arguments and result,
+    model and its parameters, tokens, cost, status, error message, events, attributes and eval
+    results. An attribute that only repeats the input or output is left out and named. A span above
+    60 KB is shortened in the middle of its longest texts.
+  keywords: [exact prompt, full input, system prompt, model answer, tool arguments, stack trace]
+  params:
+    id: 'Span ID: id in get_trace, span_id in list_spans.'
+    trace_id: 'Only needed when two traces share a span ID.'
+    project_id: 'Optional: the project of the span.'
+    test_execution_id: 'Only for a span of a simulation run: the ID of that run. Not with call_execution_id.'
+    call_execution_id: 'Only for a span of one simulated call: the ID of that call. Not with test_execution_id.'
+  drop: [start_hour, observation_type, service_name, expected_start_time, expected_version]
+  whole_text: true
+
+list_sessions:
+  title: List conversations
+  description: >
+    List conversations (sessions: the traces of one chat or user visit), newest first, with first
+    and last message, duration in seconds, cost in USD, tokens, number of traces, user and time.
+    Without a time filter it covers the last 30 days. Read a conversation with get_session.
+  keywords: [chats, user conversation, longest chat, threads, messages of a user]
+  params:
+    project_id: 'ID from list_projects. Omit for all projects.'
+    user_id: 'Only conversations of this end user, by your own ID for them, for example nadia_k.'
+    filters: >-
+      JSON array as a string, in the format of filters in search_traces. More than 3 traces:
+      [{"column_id":"total_traces_count","filter_config":{"filter_type":"number","filter_op":"greater_than","filter_value":3}}]
+      First message:
+      [{"column_id":"first_message","filter_config":{"filter_type":"text","filter_op":"contains","filter_value":"refund"}}]
+      Columns: start_time, duration (whole seconds), total_cost, total_tokens, total_traces_count, first_message,
+      last_message, user_id, session_id (UUID). status, model, input_output and your own attributes match when any
+      trace of the session matches.
+    sort_params: 'JSON array as a string, longest first: [{"column_id":"duration","direction":"desc"}]. Also start_time, total_cost, total_tokens, total_traces_count.'
+    page_number: 'Only with sort_params; the first page is 0. Other lists continue with cursor.'
+    cursor: 'next_cursor of the previous answer, used as in search_traces.'
+    page_size: 'Conversations per page.'
+    attribute_keys: 'Your own attributes to add to each row, as in search_traces.'
+  drop: [cursor_mode, interval, allow_sampled, topic, bookmarked]
+  no_default: [page_number]
+
+get_session:
+  title: Read a conversation
+  description: >
+    Read one conversation turn by turn, oldest first: the user's input, the answer, latency, cost,
+    tokens, failed tools and eval scores of each trace, with the totals of the session. Long texts
+    are cut in the middle; open one turn in full with get_trace and get_span.
+  keywords: [chat history, transcript, turns, what the user said, forgot, hangs]
+  params:
+    id: 'session_id from list_sessions or search_traces, or the session name that your own app sent. For a name with a slash use the session_id.'
+    page_number: 'Page of turns; the first page is 0. Read on while next is true.'
+    page_size: 'Turns per page.'
+  drop: [navigation, navigation_context, filters, sort_params, user_id]
+  whole_text: true
+
+get_trace_error_analysis:
+  title: Read a trace's error analysis
+  description: >
+    Return the stored automatic analysis of one trace: a score, the errors it found with evidence, root cause and
+    suggested fix, and scores for grounding, safety and following instructions. It starts no analysis. Many traces
+    were never analysed: analysis_exists false means not analysed, not free of errors. To see what failed in any
+    trace use get_trace; for a problem across traces use list_error_clusters if available, or search_traces with its filter for failed runs.
+  keywords: [root cause, hallucination, why wrong answer, suggested fix, Error Feed]
+  params:
+    trace_id: Full trace_id from search_traces, or from list_error_cluster_traces if Error Feed is enabled.
+list_trace_properties:
+  title: List filterable properties
+  description: >
+    List what traces, spans or sessions can be filtered by: built-in columns, your own attributes,
+    evals and annotation labels. Use it for the exact spelling of an attribute or the ID of an eval.
+    It gives names, not values. "name" is the column_id, and category gives the col_type:
+    custom_attribute is SPAN_ATTRIBUTE, eval_metric is EVAL_METRIC, annotation_metric is ANNOTATION.
+  keywords: [attribute names, metadata keys, eval ids, what can I filter by, columns]
+  params:
+    cursor_mode: 'Always true.'
+    page_size: 'Send 50.'
+    source: 'traces for search_traces, spans for list_spans, sessions for list_sessions. Your own attributes are under traces and spans only; list_sessions takes the same names.'
+    project_ids: 'ID from list_projects, or several separated by commas. Omit for the whole workspace.'
+    search: 'Part of the name, for example tier.'
+    category: 'Omit for all. system_metric is built-in columns; some are only for charts, and a filter on one is refused with the columns that work.'
+    per_eval_config: 'Send true with evals: lists each one by the ID that trace rows and filters use.'
+    cursor: 'next_cursor of the previous answer, with the other inputs unchanged.'
+  drop: [page, workflow, exclude_custom_attributes, agent_definition_id, context, level, role, dashboard_query]
+  require: [cursor_mode, page_size, source]
+  no_default: [cursor_mode, category, source]
+  enum:
+    source: [traces, spans, sessions]
+    category: [custom_attribute, eval_metric, annotation_metric, system_metric]
+
+list_fired_alerts:
+  title: List fired alerts
+  description: >
+    List the alerts that fired in the workspace, newest first: rule, project, severity, message, time window and
+    who resolved it when. Start here for "did anything alert last night". Then read the traces of that time with
+    search_traces and a start_time filter, and the threshold of the rule with list_alert_rules.
+  keywords: [incidents, notifications, paged, overnight, went off, monitoring]
+  params:
+    page: Page to return; the first page is 1. Read on while has_more is true.
+    limit: Alerts per page, 10 when omitted.
+list_alert_rules:
+  title: List alert rules
+  description: >
+    List the alert rules: metric, project, threshold, how often it is checked, muted or not, status and when it
+    last fired. Use it to see whether a problem is watched at all, or why no alert came. What fired is in
+    list_fired_alerts.
+  keywords:
+    [monitor, threshold, notification, muted, pager, fired, spike warning, overnight, watch, email]
+  params:
+    project_id: Project UUID from list_projects, or an array of them.
+    status: triggered has an alert that nobody resolved, healthy has none. A rule without a project cannot run; it is in neither and shows needs_project.
+    metric_type: 'One or more of count_of_errors, llm_api_failure_rates, error_rates_for_function_calling, span_response_time, llm_response_time, token_usage, daily_cost, evaluation_metrics. A wrong name is answered with the full list.'
+    search_text: Part of the rule name.
+    eval_template_id: Only rules on an eval made from this template, by its UUID from list_eval_templates.
+    sort_by: What to sort by; created_at when omitted.
+    sort_direction: desc (default) or asc.
+    page_number: Page to return; the first page is 0.
+    page_size: Rules per page.
+  enum:
+    sort_by: [created_at, updated_at, name]
+
+create_alert_rule:
+  title: Create an alert rule
+  description: >
+    Create a rule that sends an email or a Slack message when a project metric crosses a limit
+    (kind metric: errors, latency, tokens, cost, an evaluation score) or when an error issue is new,
+    grows or gets worse (kind error_feed). It is active at once. Returns the rule with its ID.
+    A metric rule without a recipient sends nothing; its alerts show in
+    list_fired_alerts. Existing metric rules are in list_alert_rules.
+  keywords: [notify me, ping me, monitor, threshold, error rate, budget alert, page me]
+  require: [kind, name]
+  drop: [is_mute, slack_notes]
+  enum:
+    metric_type: [count_of_errors, llm_api_failure_rates, error_rates_for_function_calling, error_free_session_rates, service_provider_error_rates, span_response_time, llm_response_time, token_usage, daily_tokens_spent, monthly_tokens_spent, daily_cost, evaluation_metrics]
+    threshold_type: [static, percentage_change, anomaly_detection]
+    threshold_operator: [greater_than, less_than]
+    trigger_type: [new_issue, severity_reached, escalating, occurrences_crossed]
+  params:
+    kind: 'metric: needs project, metric_type, threshold_operator, threshold_type and critical_threshold_value. error_feed: needs trigger_type and a recipient.'
+    name: 'Name of the rule. A metric rule needs a name that is new in the project. Example: LLM errors above 5%.'
+    enabled: false creates the rule switched off. Default true.
+    project: 'metric only, required: project ID from list_projects.'
+    metric_type: 'metric only. count_of_errors and token_usage count per check. The ..._rates are shares from 0 to 1, so 5% is 0.05. The ..._response_time are averages in milliseconds. daily_cost is US dollars in the last 24 hours.'
+    metric: 'Only for evaluation_metrics: the ID of an evaluation config from list_eval_configs.'
+    threshold_metric_value: 'evaluation_metrics only: the choice whose share, from 0 to 1, is compared with the limit, such as Failed. Required if choices in get_eval_template is filled, else refused; a pass/fail evaluation then counts the failed share.'
+    threshold_type: 'static compares with the number itself. percentage_change (the default) compares with the average of the past, so 30 means 30% above it. anomaly_detection learns the limit; the threshold values are ignored.'
+    threshold_operator: 'metric only, required: greater_than or less_than.'
+    critical_threshold_value: 'The limit, in the unit of metric_type: 0.05 for a 5% rate, 3000 for 3 seconds, 40 for 40 dollars. Required unless anomaly_detection.'
+    warning_threshold_value: Optional earlier limit for a warning. It must be reached before the critical one, for example 0.02 with 0.05.
+    alert_frequency: 'metric only: minutes between checks, at least 5, default 60. Each check looks at that many minutes, except the daily_ and monthly_ metrics.'
+    auto_threshold_time_window: 'percentage_change only: minutes of history for the average. Default 10080, which is 7 days.'
+    notification_emails: 'metric only: up to 5 email addresses to notify. Example: ["dev@example.com"]'
+    slack_webhook_url: 'metric only: a Slack incoming webhook, which starts with https://hooks.slack.com/services/. The user must supply it.'
+    trigger_type: 'error_feed only. occurrences_crossed also needs occurrence_threshold, and severity_reached needs severity_threshold.'
+    project_id: 'error_feed only: project ID from list_projects. Leave it out to watch every project of the workspace.'
+    occurrence_threshold: 'Only for occurrences_crossed: total occurrences of one issue, not a number per hour. Example: 20.'
+    severity_threshold: 'Only for severity_reached: the lowest severity that alerts.'
+    email_enabled: 'error_feed only: true to send email. Needs email_recipients.'
+    email_recipients: 'error_feed only: up to 10 email addresses. Example: ["dev@example.com"]'
+    slack_enabled: 'error_feed only: true to post in Slack. Needs slack_connection_id and slack_channel_id.'
+    slack_connection_id: 'error_feed only: ID of the Slack connection from list_integration_connections.'
+    slack_channel_id: 'error_feed only: Slack channel ID, not its name. Example: C0123456789. The user must supply it.'
+    cooldown_seconds: 'error_feed only: shortest time between two messages, 300 to 86400 with email. Default 3600.'
+    filters: 'Metric: {"observation_type": ["tool"]} looks only at these spans. error_feed: {"sources": ["eval"], "severities": ["high"]}.'
+
+update_alert_rule:
+  title: Change or mute an alert rule
+  description: >
+    Change an alert rule, or mute it with enabled false and unmute it with enabled true.
+    Fields that are not sent stay as they are, except: slack_enabled false forgets the Slack connection
+    and channel, anomaly_detection removes both limits, and a new metric_type removes metric and
+    threshold_metric_value. A muted rule is not checked and sends nothing.
+    Metric rules and their IDs come from list_alert_rules; the ID of an error_feed rule is
+    in the answer of create_alert_rule. The type of a rule cannot be changed.
+  keywords: [snooze, silence, disable alert, too noisy, raise threshold, turn off alert, change recipients]
+  require: []
+  drop: [kind, is_mute, slack_notes, project, project_id]
+  enum:
+    alert_kind: [metric, error_feed]
+    metric_type: [count_of_errors, llm_api_failure_rates, error_rates_for_function_calling, error_free_session_rates, service_provider_error_rates, span_response_time, llm_response_time, token_usage, daily_tokens_spent, monthly_tokens_spent, daily_cost, evaluation_metrics]
+    threshold_type: [static, percentage_change, anomaly_detection]
+    threshold_operator: [greater_than, less_than]
+    trigger_type: [new_issue, severity_reached, escalating, occurrences_crossed]
+  params:
+    alert_kind: metric for every rule in list_alert_rules, error_feed for a rule on error issues.
+    alert_id: ID of the rule.
+    enabled: false mutes the rule, true unmutes it. There is no end time; a muted rule stays muted.
+    name: New name.
+    metric_type: 'metric only: watch another metric. Send the new limits with it, because the unit may differ.'
+    metric: 'Only for evaluation_metrics: the ID of an evaluation config from list_eval_configs.'
+    threshold_metric_value: 'evaluation_metrics only: the choice to watch, one of choices in get_eval_template.'
+    threshold_type: 'static compares with the number itself, percentage_change with the average of the past, anomaly_detection learns the limit.'
+    threshold_operator: 'metric only: greater_than or less_than.'
+    critical_threshold_value: 'The new limit, in the unit of the metric: rates are 0 to 1, so 10% is 0.1; response times are milliseconds; daily_cost is US dollars.'
+    warning_threshold_value: New earlier limit for a warning. It must be reached before the critical one.
+    alert_frequency: 'metric only: minutes between checks, at least 5.'
+    auto_threshold_time_window: 'percentage_change only: minutes of history for the average.'
+    notification_emails: 'metric only: the complete new list, up to 5 addresses. [] stops the email.'
+    slack_webhook_url: 'metric only: new Slack incoming webhook. The user must supply it.'
+    trigger_type: 'error_feed only. occurrences_crossed also needs occurrence_threshold, and severity_reached needs severity_threshold.'
+    occurrence_threshold: 'Only for occurrences_crossed: total occurrences of one issue.'
+    severity_threshold: 'Only for severity_reached: the lowest severity that alerts.'
+    email_enabled: 'error_feed only: send email or not.'
+    email_recipients: 'error_feed only: the complete new list, up to 10 addresses.'
+    slack_enabled: 'error_feed only: post in Slack or not. false also forgets the Slack connection and channel.'
+    slack_connection_id: 'error_feed only: ID of the Slack connection from list_integration_connections.'
+    slack_channel_id: 'error_feed only: Slack channel ID, not its name. Example: C0123456789.'
+    cooldown_seconds: 'error_feed only: shortest time between two messages, 300 to 86400 with email.'
+    filters: 'The complete new filter; {} removes it. Metric: {"observation_type": ["tool"]}. error_feed: {"severities": ["high"]}.'

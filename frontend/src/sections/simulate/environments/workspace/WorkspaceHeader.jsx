@@ -20,6 +20,7 @@ import {
 } from "../benchmarks/benchmarkCopy";
 import { paths } from "src/routes/paths";
 import { useDeleteEnvironment } from "src/api/simulate-environments/environments";
+import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
 import { ENTRY_TAB } from "../environmentOptions";
 import {
   DELETE_DIALOG_COPY,
@@ -35,6 +36,7 @@ import TrialsPicker from "./scenarios/TrialsPicker";
 import { compositionSummary } from "./composition/composition.helpers";
 import ForkMenu from "./ForkMenu";
 import RunSimulationMenu from "./runFromCode/RunSimulationMenu";
+import RlTrainingButton from "./rl/RlTrainingButton";
 import { WORKSPACE_COPY } from "./workspace.constants";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import useDeleteRefusal from "../hooks/useDeleteRefusal";
@@ -60,6 +62,9 @@ export default function WorkspaceHeader({
   selectionActive = false,
   scenarioCount: serverScenarioCount,
   trialsInPlan = false,
+  rlTraining = false,
+  rlBlockedReason = null,
+  onReviewChanges,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -100,6 +105,15 @@ export default function WorkspaceHeader({
   // Delete (§2) is live today, but only a real backend-backed env has a row to
   // remove — a forked/template env has none, so it is offered only when backed.
   const canDelete = backed && !locked && !benchmarkLocked;
+  const { data: versionsData } = useEnvironmentVersions(env?.id, {
+    enabled: Boolean(canDelete && env?.versioning?.enabled && env?.id),
+  });
+  const hasActiveLock = Boolean(
+    versionsData?.lockedVersions?.some((lv) => !lv.unlockedAt),
+  );
+  const deleteDisabledReason = hasActiveLock
+    ? "Unlock all locked versions before deleting this environment."
+    : undefined;
   const onDelete = () =>
     deleteEnv.mutate(env.id, {
       onSuccess: () =>
@@ -111,161 +125,220 @@ export default function WorkspaceHeader({
 
   return (
     <Stack
-      direction="row"
-      alignItems="center"
-      spacing={2}
-      // The back arrow lines up with the chat rail's icons below it.
+      direction={{ xs: "column", md: "row" }}
+      alignItems={{ xs: "stretch", md: "center" }}
+      justifyContent="space-between"
+      useFlexGap
       sx={{
+        flexWrap: { xs: "nowrap", md: "wrap" },
+        rowGap: 1.5,
+        columnGap: 2,
+        // The back arrow lines up with the chat rail's icons below it.
         pl: 1,
-        pr: 3,
-        py: 2,
+        pr: { xs: 2, md: 3 },
+        py: { xs: 1.5, md: 2 },
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
       }}
     >
-      <CustomTooltip show title={WORKSPACE_COPY.back} size="small" arrow>
-        <IconButton
-          aria-label={WORKSPACE_COPY.back}
-          // Back to the environment list on its My Environments tab — the root
-          // alone defaults to Build, which dropped you on an empty builder.
-          onClick={() =>
-            navigate(
-              `${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`,
-            )
-          }
-          sx={{ color: "text.subtitle" }}
-        >
-          <Iconify icon="solar:alt-arrow-left-linear" width={16} />
-        </IconButton>
-      </CustomTooltip>
+      <Stack
+        direction="row"
+        alignItems={{ xs: "flex-start", md: "center" }}
+        spacing={{ xs: 1, md: 2 }}
+        sx={{ minWidth: 0, flex: { md: "1 1 280px" } }}
+      >
+        <CustomTooltip show title={WORKSPACE_COPY.back} size="small" arrow>
+          <IconButton
+            aria-label={WORKSPACE_COPY.back}
+            // Back to the environment list on its My Environments tab — the root
+            // alone defaults to Build, which dropped you on an empty builder.
+            onClick={() =>
+              navigate(
+                `${paths.dashboard.simulate.environments.root}?tab=${ENTRY_TAB.MY}`,
+              )
+            }
+            sx={{ color: "text.subtitle", flexShrink: 0 }}
+          >
+            <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+          </IconButton>
+        </CustomTooltip>
 
-      <Box minWidth={0} flex={1}>
-        <Stack direction="row" alignItems="center" spacing={1}>
-          {/* Object header: the name is 15/600 (as on every object page), not a 20px page title. */}
-          <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
-            {env.name}
-          </Typography>
-          {benchmarkLocked && (
-            <CustomTooltip
-              show
-              title={frozenSummaryOf(benchmarkRelease)}
-              size="small"
-              arrow
+        <Box minWidth={0} flex={1}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            useFlexGap
+            sx={(theme) => ({
+              flexWrap: "wrap",
+              [theme.breakpoints.up("md")]: { flexWrap: "nowrap" },
+            })}
+          >
+            {/* Object header: the name is 15/600 (as on every object page), not a 20px page title. */}
+            <Typography
+              noWrap
+              sx={{
+                typography: "m1",
+                fontWeight: 600,
+                minWidth: 0,
+                maxWidth: "100%",
+              }}
             >
-              <span>
-                <StatusBadge
-                  status="Locked"
-                  label="Locked"
-                  role="info"
-                  variant="badge"
-                  size="sm"
-                  dot={false}
-                  icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
-                />
-              </span>
-            </CustomTooltip>
-          )}
-          <LivePill env={env} />
-          {canRename && (
-            <CustomTooltip
-              show
-              title={
-                canEdit ? "Rename environment" : WORKSPACE_COPY.viewer.rename
-              }
-              size="small"
-              arrow
-            >
-              <span>
-                <IconButton
-                  aria-label="Rename environment"
-                  size="small"
-                  disabled={!canEdit}
-                  onClick={() => setRenameOpen(true)}
-                  sx={{ color: "text.subtitle" }}
-                >
-                  <Iconify icon="solar:pen-linear" width={15} />
-                </IconButton>
-              </span>
-            </CustomTooltip>
-          )}
-          {/* The default environment version; hidden while versioning is off. */}
-          <EnvVersionPin
-            env={env}
-            onHistory={() => setTab("versions", { kind: "environment" })}
-          />
-        </Stack>
-        <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
-          {unconnectedBenchmark
-            ? BENCHMARK_COPY.unconnectedSubtitle
-            : env.composition
-              ? compositionSummary(env.composition)
-              : env.tagline}
-        </Typography>
-      </Box>
-
-      {/* Run controls yield to the in-table selection bar: while a scenario
-          selection is active it owns the primary Run, so the header hides its
-          Repeats pill + Run to keep one primary action at a time. */}
-      {!selectionActive && (
-        <Stack direction="row" alignItems="center" spacing={1}>
-          {effectiveCanRun &&
-            (lockedRepeats != null ? (
+              {env.name}
+            </Typography>
+            {benchmarkLocked && (
               <CustomTooltip
                 show
-                arrow
+                title={frozenSummaryOf(benchmarkRelease)}
                 size="small"
-                title={`Repeats locked at ${lockedRepeats} by benchmark release`}
+                arrow
               >
                 <span>
-                  <Chip
-                    size="small"
-                    variant="outlined"
+                  <StatusBadge
+                    status="Locked"
+                    label="Locked"
+                    role="info"
+                    variant="badge"
+                    size="sm"
+                    dot={false}
                     icon={
-                      <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                      <Iconify icon="solar:lock-keyhole-linear" width={11} />
                     }
-                    label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
                   />
                 </span>
               </CustomTooltip>
-            ) : (
-              !trialsInPlan && (
-                <TrialsPicker
-                  trials={headerTrials}
-                  onChange={setHeaderTrials}
-                  scenarioCount={scenarioCount}
-                  composition={env.composition}
-                />
-              )
-            ))}
-          <RunSimulationMenu
-            env={env}
-            canRun={effectiveCanRun}
-            runBlockedReason={effectiveRunBlockedReason}
-            backed={backed && !locked}
-            trials={effectiveTrials}
-            onRunHere={() => onStartRun?.(undefined, effectiveTrials)}
-          />
-        </Stack>
-      )}
+            )}
+            <LivePill env={env} />
+            {canRename && (
+              <CustomTooltip
+                show
+                title={
+                  canEdit ? "Rename environment" : WORKSPACE_COPY.viewer.rename
+                }
+                size="small"
+                arrow
+              >
+                <span>
+                  <IconButton
+                    aria-label="Rename environment"
+                    size="small"
+                    disabled={!canEdit}
+                    onClick={() => setRenameOpen(true)}
+                    sx={{ color: "text.subtitle" }}
+                  >
+                    <Iconify icon="solar:pen-linear" width={14} />
+                  </IconButton>
+                </span>
+              </CustomTooltip>
+            )}
+            {/* The default environment version; hidden while versioning is off. */}
+            <EnvVersionPin
+              env={env}
+              onHistory={() => setTab("versions", { kind: "environment" })}
+              onReview={onReviewChanges}
+            />
+          </Stack>
+          <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
+            {unconnectedBenchmark
+              ? BENCHMARK_COPY.unconnectedSubtitle
+              : env.composition
+                ? compositionSummary(env.composition)
+                : env.tagline}
+          </Typography>
+        </Box>
+      </Stack>
 
-      {/* Cancel build sits to the right of Run simulation while building; it
-          self-hides once the build is no longer running. */}
-      <CancelBuildControl
-        envId={env?.id}
-        building={building && !env.adaptationJobId}
-        designing={Boolean(env?.beforeDesignApproval)}
-        resumable={Boolean(env?.designApproved)}
-      />
+      <Stack
+        data-testid="workspace-header-actions"
+        direction="row"
+        alignItems="center"
+        spacing={{ xs: 1, md: 2 }}
+        useFlexGap
+        sx={{
+          flexWrap: "wrap",
+          flexShrink: 0,
+          justifyContent: { xs: "flex-start", md: "flex-end" },
+          pl: { xs: 1, md: 0 },
+          "&:empty": { display: "none" },
+        }}
+      >
+        {/* Run controls yield to the in-table selection bar: while a scenario
+            selection is active it owns the primary Run, so the header hides its
+            Repeats pill + Run to keep one primary action at a time. */}
+        {!selectionActive && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1}
+            useFlexGap
+            sx={{ flexWrap: "wrap" }}
+          >
+            {effectiveCanRun &&
+              (lockedRepeats != null ? (
+                <CustomTooltip
+                  show
+                  arrow
+                  size="small"
+                  title={`Repeats locked at ${lockedRepeats} by benchmark release`}
+                >
+                  <span>
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      icon={
+                        <Iconify icon="solar:lock-keyhole-linear" width={11} />
+                      }
+                      label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
+                    />
+                  </span>
+                </CustomTooltip>
+              ) : (
+                !trialsInPlan && (
+                  <TrialsPicker
+                    trials={headerTrials}
+                    onChange={setHeaderTrials}
+                    scenarioCount={scenarioCount}
+                    composition={env.composition}
+                  />
+                )
+              ))}
+            {rlTraining && (
+              <RlTrainingButton
+                envId={env.id}
+                disabledReason={rlBlockedReason}
+              />
+            )}
+            <RunSimulationMenu
+              env={env}
+              canRun={effectiveCanRun}
+              runBlockedReason={effectiveRunBlockedReason}
+              backed={backed && !locked}
+              trials={effectiveTrials}
+              onRunHere={() => onStartRun?.(undefined, effectiveTrials)}
+            />
+          </Stack>
+        )}
 
-      {!benchmarkLocked && (
-        <ForkMenu
-          onFork={locked ? undefined : onFork}
-          onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
-          onOpenBuildLog={backed ? onOpenBuildLog : undefined}
-          buildLogMeta={buildLogMeta}
+        {/* Cancel build sits to the right of Run simulation while building; it
+            self-hides once the build is no longer running. */}
+        <CancelBuildControl
+          envId={env?.id}
+          building={building && !env.adaptationJobId}
+          designing={Boolean(env?.beforeDesignApproval)}
+          resumable={Boolean(env?.designApproved)}
         />
-      )}
+
+        {!benchmarkLocked && (
+          <ForkMenu
+            onFork={locked ? undefined : onFork}
+            onDelete={canDelete ? () => setConfirmDelete(true) : undefined}
+            deleteDisabledReason={deleteDisabledReason}
+            onOpenBuildLog={backed ? onOpenBuildLog : undefined}
+            buildLogMeta={buildLogMeta}
+          />
+        )}
+      </Stack>
 
       {canRename && (
         <RenameEnvironmentDialog
@@ -310,6 +383,7 @@ export default function WorkspaceHeader({
 }
 
 WorkspaceHeader.propTypes = {
+  onReviewChanges: PropTypes.func,
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
@@ -355,4 +429,7 @@ WorkspaceHeader.propTypes = {
   // Runs open the run plan, whose Trials per scenario sets this, so the header has no picker of its own.
   trialsInPlan: PropTypes.bool,
   scenarioCount: PropTypes.number,
+  // Shows wherever rl-access exists (backed, not a template, versioning on); rl-access says what can run.
+  rlTraining: PropTypes.bool,
+  rlBlockedReason: PropTypes.string,
 };

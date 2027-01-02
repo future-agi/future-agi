@@ -38,10 +38,12 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.gcp_procurement import gcp_procurement
 from accounts.utils import (
-    generate_password,
+    SIGNUP_DOMAIN_BLOCKED_MESSAGE,
+    is_blocked_email_domain,
     is_disposable_email_domain,
     process_post_registration,
 )
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -538,8 +540,10 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
     # check below misses case variants and two users differ only in casing.
     email = (email or "").strip().lower()
 
-    if is_disposable_email_domain(email.split("@")[-1]):
+    if is_disposable_email_domain(normalize_email_domain(email.rsplit("@", 1)[-1])):
         raise ValueError("Disposable email addresses are not accepted")
+    if is_blocked_email_domain(email):
+        raise ValueError(SIGNUP_DOMAIN_BLOCKED_MESSAGE)
 
     gcp_account = GCPMarketplaceAccount.objects.filter(
         procurement_account_id=session["procurement_account_id"]
@@ -562,14 +566,17 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
         raise ValueError("An account with this email already exists")
 
     with transaction.atomic():
-        generated_password = generate_password()
+        # No usable password until the owner sets one through the link in
+        # the welcome email.
         user = User.objects.create_user(
             email=email,
             name=full_name,
-            password=generated_password,
+            password=None,
             organization=gcp_account.organization,
             organization_role=OrganizationRoles.OWNER,
         )
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
         organization = gcp_account.organization
         # Without this row get_org_membership returns None and RBAC denies the
         # owner everything. The FK on User alone is not enough.
@@ -586,7 +593,7 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
         organization.display_name = full_name or organization.display_name
         organization.save(update_fields=["name", "display_name"])
 
-    process_post_registration(user.id, generated_password)
+    process_post_registration(user.id)
     _finish_signup(gcp_account, onboarding_token)
 
     return user

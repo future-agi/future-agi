@@ -18,6 +18,21 @@ export const CONVERSATION_CARD_CONTENT_SX = {
   overflow: "hidden",
 };
 
+const COPY_BUTTON_POSITION_SX = {
+  position: "absolute",
+  top: 12,
+  right: 12,
+  zIndex: 2,
+};
+
+const COPY_BUTTON_SX = {
+  backgroundColor: "background.paper",
+  color: "text.primary",
+  "&:hover": {
+    backgroundColor: "background.neutral",
+  },
+};
+
 const ConversationCard = ({ value, column }) => {
   const { viewType: tabValue } = useTraceDrawerStore();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -91,6 +106,13 @@ const ConversationCard = ({ value, column }) => {
     return formattedValue;
   }, [tabValue, formattedValue, dataType]);
 
+  const handleCopy = () => {
+    copyToClipboard(contentToCopy);
+    enqueueSnackbar("Copied to clipboard", {
+      variant: "success",
+    });
+  };
+
   const wordCount = useMemo(() => {
     if (typeof formattedValue === "string") {
       const trimmed = formattedValue.trim();
@@ -104,8 +126,10 @@ const ConversationCard = ({ value, column }) => {
 
   const displayValue = useMemo(() => {
     if (shouldTruncate && typeof formattedValue === "string") {
-      const words = formattedValue.trim().split(/\s+/);
-      return words.slice(0, 100).join(" ") + "...";
+      // Cut after the 100th word but keep the original line breaks.
+      const trimmed = formattedValue.trim();
+      const match = trimmed.match(/^(?:\S+\s+){99}\S+/);
+      return (match ? match[0] : trimmed) + "...";
     }
     return formattedValue;
   }, [formattedValue, shouldTruncate]);
@@ -142,30 +166,15 @@ const ConversationCard = ({ value, column }) => {
     <Box sx={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
       {/* Copy Button */}
       <IconButton
-        onClick={() => {
-          copyToClipboard(contentToCopy);
-          enqueueSnackbar("Copied to clipboard", {
-            variant: "success",
-          });
-        }}
-        sx={{
-          position: "absolute",
-          top: 12,
-          right: 12,
-          zIndex: 2,
-          backgroundColor: "background.paper",
-          color: "text.primary",
-          "&:hover": {
-            backgroundColor: "background.neutral",
-          },
-        }}
+        onClick={handleCopy}
+        sx={{ ...COPY_BUTTON_POSITION_SX, ...COPY_BUTTON_SX }}
         size="small"
       >
         <SvgColor
           src={"/assets/icons/ic_copy.svg"}
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
           }}
         />
       </IconButton>
@@ -229,7 +238,7 @@ const ConversationCard = ({ value, column }) => {
               />
             ) : (
               // NOT JSON → render cell markdown
-              <CellMarkdown spacing={0} text={displayValue} />
+              <CellMarkdown spacing={0} preserveText text={displayValue} />
             )}
 
             {!isJsonContent && wordCount > 100 && (

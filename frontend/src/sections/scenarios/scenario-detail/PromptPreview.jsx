@@ -158,7 +158,7 @@ const PromptPreview = ({ scenario }) => {
                 paddingX: 2,
                 paddingY: "12px",
                 backgroundColor: "background.default",
-                fontSize: "12px",
+                fontSize: "11px",
               }}
             >
               <MarkdownWithVariableHighlight
@@ -178,8 +178,8 @@ const PromptPreview = ({ scenario }) => {
           <SvgColor
             src="/assets/icons/ic_info.svg"
             sx={{
-              width: 16,
-              height: 16,
+              width: 14,
+              height: 14,
               color: "status.info.fg",
               flexShrink: 0,
             }}

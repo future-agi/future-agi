@@ -59,8 +59,8 @@ export const IssueCell = ({ data }) => {
             <SvgColor
               src="/assets/icons/ic_mute.svg"
               sx={{
-                height: 16,
-                width: 16,
+                height: 14,
+                width: 14,
                 bgcolor: "status.danger.solid",
               }}
             />

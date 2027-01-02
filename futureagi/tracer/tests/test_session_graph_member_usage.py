@@ -55,6 +55,7 @@ OTHER_METRICS = (
     "error_rate",
     "avg_duration",
     "avg_traces_per_session",
+    "total_traces_count",
 )
 
 
@@ -342,7 +343,8 @@ def test_every_caller_flag_path_carries_the_member_pass(options):
         assert "argMin(rs.input, rs.start_time) AS first_message" in sql
         assert "root_sessions.first_message AS first_message" in compact
         assert (
-            "first_message ILIKE %(session_having_1)s"
+            "positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(session_having_1)s))) > 0"
             in compact.rsplit("session_member_usage_rows_filtered WHERE", 1)[1]
         )
 
@@ -566,6 +568,22 @@ def test_other_charts_keep_the_root_statement(metric_id):
 
 
 @pytest.mark.parametrize(
+    ("metric_id", "value"),
+    [
+        ("avg_traces_per_session", "avg(session_traces)"),
+        ("total_traces_count", "sum(session_traces)"),
+    ],
+)
+def test_trace_count_charts_aggregate_the_session_trace_counts(metric_id, value):
+    analytics = _Analytics()
+
+    _read(analytics, metric_id)
+
+    (call,) = analytics.calls
+    assert f"{value} AS value" in call.query
+
+
+@pytest.mark.parametrize(
     ("metric_id", "aggregate"), [("cost", "avg"), ("total_cost", "sum")]
 )
 def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
@@ -595,8 +613,10 @@ def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
     assert points[day.isoformat()]["value"] is None
     assert points[day.isoformat()]["primary_traffic"] == 2
     assert points[(day + timedelta(days=1)).isoformat()]["value"] == 0.75
-    # A bucket with no session is still zero, not unknown.
-    assert points[(day + timedelta(days=2)).isoformat()]["value"] == 0.0
+    # A bucket with no session has a sum, 0, and no average.
+    empty = points[(day + timedelta(days=2)).isoformat()]
+    assert empty["value"] == (None if aggregate == "avg" else 0.0)
+    assert empty["primary_traffic"] == 0
 
 
 def test_a_null_token_value_is_never_published_as_unknown():
@@ -1065,3 +1085,106 @@ def test_an_unstarted_refresh_never_reads(monkeypatch, start, expected):
 
     assert published == []
     assert finished == expected
+
+
+def test_busy_retry_backoff_grows_caps_and_defers_reschedule(monkeypatch):
+    from django.core.cache import cache
+
+    from tracer.services import exact_aggregation_cache as cache_mod
+
+    cache.clear()
+    now = [1000.0]
+    monkeypatch.setattr(cache_mod.time, "time", lambda: now[0])
+    namespace = "observe-session-system-graph"
+    identity = {"project_id": PROJECT, "metric_id": "total_cost"}
+
+    delays = [
+        cache_mod.record_exact_refresh_busy(namespace, identity) for _ in range(6)
+    ]
+    assert delays == [5, 10, 20, 40, 60, 60]
+
+    # While cooling down, polls stay pending/running without enqueueing a workflow.
+    enqueued = []
+    monkeypatch.setattr(
+        cache_mod, "_configured_exact_aggregation_task_queue", lambda: "exact"
+    )
+    monkeypatch.setattr(cache_mod, "exact_refresh_workers_ready", lambda _ns: True)
+    monkeypatch.setattr(
+        cache_mod,
+        "_enqueue_exact_refresh",
+        lambda *args: enqueued.append(args) or True,
+    )
+
+    cooling = cache_mod.read_or_schedule_exact_snapshot(
+        namespace,
+        identity,
+        refresh=False,
+        pending_payload={"data": []},
+    )
+    assert cooling["query_refreshing"] is True
+    assert enqueued == []
+
+    # Once the backoff window elapses, the next poll schedules a refresh again.
+    now[0] += 61.0
+    resumed = cache_mod.read_or_schedule_exact_snapshot(
+        namespace,
+        identity,
+        refresh=False,
+        pending_payload={"data": []},
+    )
+    assert resumed["query_refreshing"] is True
+    assert len(enqueued) == 1
+    cache.clear()
+
+
+def test_busy_retry_backoff_resets_after_publish(monkeypatch):
+    from django.core.cache import cache
+
+    from tracer.services import exact_aggregation_cache as cache_mod
+
+    cache.clear()
+    namespace = "observe-session-system-graph"
+    identity = {"project_id": PROJECT, "metric_id": "total_tokens"}
+
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 5
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 10
+
+    monkeypatch.setattr(cache_mod, "_publish_fenced_snapshot", lambda *_a: True)
+    published = cache_mod.publish_exact_snapshot_for_refresh(
+        namespace,
+        identity,
+        {
+            "data": [],
+            "query_complete": True,
+            "query_status": "complete",
+            "query_sampled": False,
+        },
+        "token-1",
+    )
+    assert published is not None
+    assert cache_mod.record_exact_refresh_busy(namespace, identity) == 5
+    cache.clear()
+
+
+def test_busy_worker_records_backoff_interval(monkeypatch):
+    from tracer.tasks import exact_aggregation
+
+    recorded = []
+    monkeypatch.setattr(
+        exact_aggregation,
+        "record_exact_refresh_busy",
+        lambda ns, ident: recorded.append((ns, ident)) or 5,
+    )
+    worker, finished, published = _run_worker(
+        monkeypatch, ExactRefreshBusy("session member usage read already running")
+    )
+
+    worker(
+        namespace="observe-session-system-graph",
+        identity={"project_id": PROJECT},
+        refresh_token="token",
+    )
+
+    assert recorded == [("observe-session-system-graph", {"project_id": PROJECT})]
+    assert published == []
+    assert finished == [True]

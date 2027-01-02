@@ -28,14 +28,22 @@ import (
 // return its cited vendor descriptor and dedicated vendor verification key.
 // AdminScope runs AFTER admin auth and must authorize the actor/agent/connection;
 // for connector discovery Agent is empty. It must not trust public actor headers.
+// ConnectedApps runs after admin auth and lists only what the org itself has
+// connected, never a person's own connection.
 // Organizations includes orgs with queued jobs even after connection revocation.
 type ConnectorTriggerControlPlane interface {
 	ct.BindingResolver
 	ct.SigningKeys
 	ResolveEndpoint(context.Context, string) (ct.Endpoint, ct.Vendor, []byte, error)
 	AdminScope(context.Context, *http.Request, string, string, string) (ct.Scope, error)
+	ConnectedApps(context.Context, *http.Request, string) ([]ct.ConnectedApp, error)
 	Organizations(context.Context) ([]string, error)
+	ConnectorWebhookSetup
 }
+
+// everyConnector asks the events route for all connected apps of the org. No
+// connection can have this id: an id starts with a letter or a digit.
+const everyConnector = "-"
 
 // SetConnectorTriggers is startup-only, before serving requests.
 func (s *Server) SetConnectorTriggers(service *ct.Service, control ConnectorTriggerControlPlane) {
@@ -49,9 +57,10 @@ func triggerReply(w http.ResponseWriter, status int, body any, err error) {
 		var e *ct.Error
 		known := map[string]int{
 			"trigger_unavailable": 503, "trigger_queue_full": 503, "trigger_not_found": 404, "trigger_not_available": 404,
-			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409,
+			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409, "delivery_not_kept": 409,
 			"invalid_body": 400, "event_unknown": 400, "filter_invalid": 400, "event_invalid": 400, "cursor_invalid": 400, "invalid_json": 400,
-			"body_too_large": 413, "content_encoding_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
+			"webhook_secret_vendor_issued": 409, "webhook_secret_invalid": 400,
+			"body_too_large": 413, "content_encoding_unsupported": 415, "content_type_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
 		}
 		if errors.As(err, &e) && known[e.Code] == e.Status && e.Status != 0 {
 			status, code = e.Status, e.Code
@@ -222,6 +231,11 @@ func (s *Server) connectorTriggerIngress(w http.ResponseWriter, r *http.Request)
 		triggerRefusal(w, 404, "trigger_not_found")
 		return
 	}
+	if event.Challenge != "" {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		triggerReply(w, 200, map[string]string{"challenge": event.Challenge}, nil)
+		return
+	}
 	_, _, err = s.connectorTriggers.Accept(r.Context(), ep, event)
 	triggerReply(w, 202, map[string]bool{"accepted": true}, err)
 }
@@ -238,10 +252,11 @@ func (s *Server) triggerVendorURL(v ct.Vendor) ct.Vendor {
 func (s *Server) registerConnectorTriggerRoutes(router *Router) {
 	router.Handle("POST", "/v1/connectors/triggers/{endpointId}", s.connectorTriggerIngress)
 	base := "/-/orgs/{orgId}/agents/{agentId}/triggers"
-	for _, route := range []struct{ method, suffix, action string }{{"GET", "", "list"}, {"POST", "", "create"}, {"GET", "/{id}", "get"}, {"PATCH", "/{id}", "patch"}, {"DELETE", "/{id}", "delete"}, {"GET", "/{id}/deliveries", "deliveries"}, {"POST", "/{id}/test", "test"}} {
+	for _, route := range []struct{ method, suffix, action string }{{"GET", "", "list"}, {"POST", "", "create"}, {"GET", "/{id}", "get"}, {"PATCH", "/{id}", "patch"}, {"DELETE", "/{id}", "delete"}, {"GET", "/{id}/deliveries", "deliveries"}, {"POST", "/{id}/deliveries/{deliveryId}/redrive", "redrive"}, {"POST", "/{id}/test", "test"}} {
 		router.Handle(route.method, base+route.suffix, s.connectorTriggerAdmin(route.action))
 	}
 	router.Handle("GET", "/-/orgs/{orgId}/connectors/{connectorId}/trigger-events", s.connectorTriggerAdmin("events"))
+	s.registerConnectorWebhookSetupRoutes(router)
 }
 
 // checkTriggerAdminAuth grants only the connector trigger admin route scope.
@@ -283,6 +298,11 @@ func (s *Server) connectorTriggerAdmin(action string) http.HandlerFunc {
 		org, agent, connector := q.Get("orgId"), q.Get("agentId"), ""
 		if action == "events" {
 			agent, connector = "", q.Get("connectorId")
+			if connector == everyConnector {
+				apps, err := s.triggerControlPlane.ConnectedApps(r.Context(), r, org)
+				triggerReply(w, 200, apps, err)
+				return
+			}
 		}
 		scope, err := s.triggerControlPlane.AdminScope(r.Context(), r, org, agent, connector)
 		if err != nil {
@@ -341,6 +361,22 @@ func (s *Server) connectorTriggerAdmin(action string) http.HandlerFunc {
 			}
 			var deliveryID string
 			deliveryID, err = service.Test(ctx, scope, id)
+			status, body = 202, map[string]string{"deliveryId": deliveryID}
+		case "redrive":
+			// The control plane says for whom it asks; nobody else can call this.
+			var request struct {
+				By string `json:"by"`
+			}
+			if text := strings.TrimSpace(string(raw)); text != "" {
+				d := json.NewDecoder(strings.NewReader(text))
+				d.DisallowUnknownFields()
+				if d.Decode(&request) != nil || d.More() {
+					triggerRefusal(w, 400, "invalid_body")
+					return
+				}
+			}
+			deliveryID := q.Get("deliveryId")
+			err = service.SendAgain(ctx, scope, id, deliveryID, request.By)
 			status, body = 202, map[string]string{"deliveryId": deliveryID}
 		}
 		triggerReply(w, status, body, err)

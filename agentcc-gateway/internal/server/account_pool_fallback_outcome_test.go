@@ -19,7 +19,7 @@ type stubFallbackOutcomeProvider struct {
 	fn   func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)
 }
 
-func (p *stubFallbackOutcomeProvider) ID() string { return p.name }
+func (p *stubFallbackOutcomeProvider) ID() string   { return p.name }
 func (p *stubFallbackOutcomeProvider) Name() string { return p.name }
 func (p *stubFallbackOutcomeProvider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	return p.fn(ctx, req)
@@ -30,9 +30,9 @@ func (p *stubFallbackOutcomeProvider) ChatCompletionStream(ctx context.Context, 
 func (p *stubFallbackOutcomeProvider) Embedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	return nil, nil
 }
-func (p *stubFallbackOutcomeProvider) Models() []string { return []string{"grok-4.5", "gpt-4o-mini"} }
+func (p *stubFallbackOutcomeProvider) Models() []string                      { return []string{"grok-4.5", "gpt-4o-mini"} }
 func (p *stubFallbackOutcomeProvider) HealthCheck(ctx context.Context) error { return nil }
-func (p *stubFallbackOutcomeProvider) Close() error { return nil }
+func (p *stubFallbackOutcomeProvider) Close() error                          { return nil }
 
 func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 	for _, tc := range []struct {
@@ -62,8 +62,10 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 				t.Fatalf("CreateAccount: %v", err)
 			}
 
+			// The pooled account's own instance, as selectAccountPoolProvider
+			// builds it: only its outcome is recorded on the account.
 			pooledProv := &stubFallbackOutcomeProvider{
-				name: "xai",
+				name: "xai_org_" + poolProviderCacheOrg(caller.WorkspaceID, acct.ID, "oa-test-revoked-token-1234"),
 				fn: func(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 					return nil, &models.APIError{
 						Status:         tc.status,
@@ -102,6 +104,7 @@ func TestRunNonStreamRecordsPooled401And5xxBeforeModelFallback(t *testing.T) {
 			rc.Model = "grok-4.5"
 			rc.Provider = "xai"
 			rc.Metadata["account_pool_id"] = acct.ID
+			rc.Metadata["account_pool_workspace_id"] = caller.WorkspaceID
 			rc.Metadata["key_type"] = "internal"
 
 			_, err = h.runNonStream(context.Background(), rc, pooledProv, nil)

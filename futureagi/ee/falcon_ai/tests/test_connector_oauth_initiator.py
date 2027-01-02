@@ -13,6 +13,7 @@ from accounts.models.organization_membership import (
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.falcon_ai.models import MCPConnector
+from ee.falcon_ai.views_connectors import bind_oauth_browser, oauth_browser_cookie_name
 from tfc.constants.levels import Level
 
 
@@ -69,6 +70,9 @@ class TestMCPConnectorOAuthInitiator:
     def test_callback_succeeds_when_initiator_retains_access(self):
         _, _, user, connector = _create_tenant_and_connector()
         client = APIClient()
+        client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+            connector.id, connector.oauth_state
+        )
 
         with (
             patch(
@@ -116,6 +120,9 @@ class TestMCPConnectorOAuthInitiator:
             is_active=False
         )
         client = APIClient()
+        client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+            connector.id, connector.oauth_state
+        )
 
         with patch(
             "ee.falcon_ai.oauth_client.exchange_code_for_tokens"
@@ -157,6 +164,9 @@ class TestMCPConnectorOAuthInitiator:
         )
 
         client = APIClient()
+        client.cookies[oauth_browser_cookie_name()] = bind_oauth_browser(
+            connector.id, connector.oauth_state
+        )
         with patch(
             "ee.falcon_ai.oauth_client.exchange_code_for_tokens"
         ) as mock_exchange:

@@ -306,6 +306,69 @@ class TestPostHog:
             _log_upload_failure(RuntimeError("x"), [])
         broken_logger.warning.assert_called_once()
 
+    def test_dropped_batch_logs_http_status_without_message_or_contents(self):
+        from posthog.request import APIError
+
+        from analytics.posthog_util import _log_upload_failure
+
+        batch = [
+            {
+                "event": "synthetic_event_marker",
+                "distinct_id": "synthetic-distinct-marker",
+                "properties": {"email": "synthetic@example.invalid"},
+            }
+        ]
+        response_error = RuntimeError("synthetic response failure detail")
+        response_error.response = type("Resp", (), {"status_code": 429})()
+        errors = [
+            (APIError(401, "synthetic refused key detail"), 401),
+            (APIError("400", "synthetic bad payload detail"), 400),
+            (response_error, 429),
+        ]
+
+        with capture_logs() as records:
+            for err, _ in errors:
+                _log_upload_failure(err, batch)
+
+        assert [r["log_level"] for r in records] == ["warning", "warning", "warning"]
+        assert [r["event"] for r in records] == [
+            "posthog_upload_failed",
+            "posthog_upload_failed",
+            "posthog_upload_failed",
+        ]
+        assert [r["status_code"] for r in records] == [401, 400, 429]
+        assert all(type(r["status_code"]) is int for r in records)
+        assert [r["batch_size"] for r in records] == [1, 1, 1]
+
+        logged = repr(records)
+        for marker in (
+            "synthetic_event_marker",
+            "synthetic-distinct-marker",
+            "synthetic@example.invalid",
+            "synthetic refused key detail",
+            "synthetic bad payload detail",
+            "synthetic response failure detail",
+        ):
+            assert marker not in logged
+
+    def test_dropped_batch_omits_non_http_status_values(self):
+        from posthog.request import APIError
+
+        from analytics.posthog_util import _log_upload_failure
+
+        bool_status_err = RuntimeError("bool status")
+        bool_status_err.status = True
+        out_of_range_err = RuntimeError("bad status")
+        out_of_range_err.status_code = 999
+
+        with capture_logs() as records:
+            _log_upload_failure(APIError("N/A", "synthetic text"), [])
+            _log_upload_failure(bool_status_err, [])
+            _log_upload_failure(out_of_range_err, [])
+
+        assert [r["log_level"] for r in records] == ["warning", "warning", "warning"]
+        assert all("status_code" not in r for r in records)
+
     def test_identify_user_keys_the_person_by_user_id_not_email(self, monkeypatch):
         """The frontend calls posthog.identify(user.id); the backend must use
         the same distinct id or its events land on a separate person."""

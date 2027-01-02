@@ -247,8 +247,8 @@ const renderResult = ({ getValue, row: tableRow }) => {
       >
         <Iconify
           icon="solar:danger-triangle-linear"
-          width="14px"
-          height="14px"
+          width="13px"
+          height="13px"
         />
       </Box>
     </CustomTooltip>
@@ -313,7 +313,9 @@ const renderSource = ({ getValue }) => {
   const label =
     v === "eval_playground" || v === "composite_eval"
       ? "Playground"
-      : v === "dataset_evaluation" || v === "composite_eval_dataset"
+      : v === "dataset" ||
+          v === "dataset_evaluation" ||
+          v === "composite_eval_dataset"
         ? "Dataset"
         : v === "tracer_composite"
           ? "Tracer"
@@ -373,7 +375,7 @@ const renderFeedback = ({ row: tableRow }) => {
             color: "text.tertiary",
           }}
         >
-          <Iconify icon="solar:widget-4-linear" width={12} />
+          <Iconify icon="solar:widget-4-linear" width={11} />
           <Typography
             variant="s3"
             sx={{ fontVariantNumeric: "tabular-nums", color: "inherit" }}
@@ -391,7 +393,7 @@ const renderFeedback = ({ row: tableRow }) => {
     <Tooltip title={`Feedback: ${fb.value}`}>
       <Iconify
         icon={fb.value === "passed" ? "solar:like-bold" : "solar:dislike-bold"}
-        width={14}
+        width={13}
         sx={{
           color:
             fb.value === "passed" ? "status.success.fg" : "status.danger.fg",

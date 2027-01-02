@@ -97,7 +97,7 @@ def test_llm_client_simple_call_accumulates_summary_usage_and_cost(monkeypatch):
 
     monkeypatch.setattr(
         "ee.licensing.managed_ai.chat_completion",
-        lambda payload: {
+        lambda payload, **kwargs: {
             "choices": [{"message": {"content": "Compacted summary"}}],
             "usage": {"prompt_tokens": 1000, "completion_tokens": 100},
             "_agentcc_cost": 0.02,
@@ -118,7 +118,7 @@ def test_agent_loop_rechecks_usage_pause_before_second_model_call():
     tool_context = MagicMock()
     tool_context.user = SimpleNamespace(id="u-1", email="u@example.com")
     tool_context.organization = SimpleNamespace(id="org-1")
-    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS")
+    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS", display_name=None)
     tool_context.require_foreground_execution = MagicMock()
     tool_context.background_analysis = None
 
@@ -217,7 +217,7 @@ def test_agent_loop_blocks_oversized_mcp_tool_definition_against_prompt_budget()
     tool_context = MagicMock()
     tool_context.user = SimpleNamespace(id="u-1", email="u@example.com")
     tool_context.organization = SimpleNamespace(id="org-1")
-    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS")
+    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS", display_name=None)
     tool_context.require_foreground_execution = MagicMock()
     tool_context.background_analysis = None
 

@@ -1,5 +1,6 @@
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
 import { isDecisionModel } from "src/sections/evals/utils/decisionModels";
+import { evalDisplayName } from "src/sections/develop-detail/Experiment/variableMapping";
 
 const OUTPUT_TYPE_CONFIG_MAP = {
   pass_fail: "Pass/Fail",
@@ -12,6 +13,23 @@ const ROW_TYPE_CONTEXT_OPTIONS = {
   traces: ["trace_context"],
   sessions: ["session_context"],
   voiceCalls: ["call_context"],
+};
+
+const EVAL_NAME_MAX_LENGTH = 50;
+
+// The name an experiment's new eval starts with: the one the experiment wizard
+// saves for the same template ("task_completion" -> "Task completion"), so runs
+// scored by either line up. A name in use gets the wizard's _v2, _v3, ...
+// Names are matched exactly, as the server matches them.
+export const defaultExperimentEvalName = (templateName, takenNames = []) => {
+  const base = evalDisplayName(String(templateName ?? "").trim());
+  const taken = new Set(takenNames);
+  let name = base.slice(0, EVAL_NAME_MAX_LENGTH).trimEnd();
+  for (let version = 2; taken.has(name); version += 1) {
+    const suffix = `_v${version}`;
+    name = `${base.slice(0, EVAL_NAME_MAX_LENGTH - suffix.length).trimEnd()}${suffix}`;
+  }
+  return name;
 };
 
 export const contextOptionsForRowType = (rowType) =>
@@ -68,7 +86,12 @@ export const buildDataInjection = (contextOptions = []) => {
   return Object.keys(flags).length > 0 ? flags : { full_row: true };
 };
 
-export { extractCodeEvaluateParams } from "src/utils/codeEvalParams";
+export {
+  STANDARD_MAPPING_VARS,
+  extractCodeEvaluateParams,
+  mergeCodeFunctionParamsSchema,
+  splitCodeEvaluateParams,
+} from "src/utils/codeEvalParams";
 
 export const hasNonEmptyPromptMessage = (messages = []) =>
   messages.some((message) => {
@@ -81,6 +104,9 @@ export const hasNonEmptyPromptMessage = (messages = []) =>
 
     return normalizedContent.length > 0;
   });
+
+export const templatePassThreshold = (template) =>
+  template?.config?.pass_threshold ?? template?.pass_threshold ?? 0.5;
 
 export const buildEvalTemplateConfig = ({
   baseConfig = {},

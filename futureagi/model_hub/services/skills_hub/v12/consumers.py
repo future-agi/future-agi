@@ -50,6 +50,7 @@ from model_hub.services.skills_hub.v12.credentials import (
     canonical_digest,
     record_credential_use,
     require_active_credential,
+    require_credential_admin,
 )
 from model_hub.services.skills_hub.v12.limits import (
     MAX_RECEIPT_BYTES,
@@ -370,6 +371,8 @@ def update_binding(
     """A None request explicitly retires; no external files or thread messages change."""
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=True)
+    # The same role as the credentials and rollouts that use this binding.
+    require_credential_admin(principal=principal)
     binding = _binding(principal=principal, binding_id=binding_id)
     values = _validate_binding(request) if request is not None else None
     if values is not None and values["kind"] != "runtime":

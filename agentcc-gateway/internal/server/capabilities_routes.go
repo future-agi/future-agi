@@ -13,6 +13,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -154,10 +155,15 @@ func (c *capabilityRoutes) inputs(ps []capabilities.Provider, audience capabilit
 // capabilityEndpointTypes maps a launch endpoint to the request endpoint type
 // its handler sets.
 var capabilityEndpointTypes = map[string]string{
-	capabilities.EndpointChat:       "chat",
-	capabilities.EndpointResponses:  "responses",
-	capabilities.EndpointMessages:   "anthropic_messages",
-	capabilities.EndpointEmbeddings: "embedding",
+	capabilities.EndpointChat:           "chat",
+	capabilities.EndpointResponses:      "responses",
+	capabilities.EndpointMessages:       "anthropic_messages",
+	capabilities.EndpointEmbeddings:     "embedding",
+	capabilities.EndpointImages:         "image",
+	capabilities.EndpointSpeech:         "speech",
+	capabilities.EndpointTranscriptions: "transcription",
+	capabilities.EndpointRerank:         "rerank",
+	capabilities.EndpointVideos:         "video",
 }
 
 // managedServes reports whether the gateway serves managed traffic on a
@@ -228,10 +234,7 @@ func orgBYOKProvider(id string, pc *tenant.ProviderConfig, global *capabilities.
 		}
 		return p
 	}
-	format := pc.APIFormat
-	if format == "" {
-		format = inferOrgAPIFormat(id)
-	}
+	format := providers.EffectiveAPIFormat(id, pc.APIFormat, pc.BaseURL)
 	return capabilities.Provider{
 		ID:             id,
 		Interfaces:     capabilities.FormatInterfaces(format),
@@ -239,21 +242,6 @@ func orgBYOKProvider(id string, pc *tenant.ProviderConfig, global *capabilities.
 		Upstream:       capabilities.UpstreamOf("", pc.BaseURL),
 		Models:         pc.Models,
 		CredentialType: capabilities.CredentialBYOK,
-	}
-}
-
-// inferOrgAPIFormat is the api_format OrgProviderCache gives an org provider
-// that names none (providers.inferAPIFormat, which is unexported).
-func inferOrgAPIFormat(providerID string) string {
-	switch providerID {
-	case "anthropic":
-		return "anthropic"
-	case "google", "gemini":
-		return "gemini"
-	case "cohere":
-		return "cohere"
-	default:
-		return "openai"
 	}
 }
 

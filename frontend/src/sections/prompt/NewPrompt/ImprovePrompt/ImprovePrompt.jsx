@@ -263,7 +263,7 @@ const ImprovePromptDrawer = (props) => {
           Improve Existing Prompt
         </Typography>
         <Box sx={{ display: "flex", gap: 0.8, alignItems: "center" }}>
-          {/* <Iconify icon="solar:info-circle-bold" color="#637381" width="15px" /> */}
+          {/* <Iconify icon="solar:info-circle-bold" color="#637381" width="14px" /> */}
           <Typography variant="caption" color="text.secondary">
             Enhance your prompt with nuanced refinements for more precise and
             effective results.

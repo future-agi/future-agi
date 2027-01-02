@@ -136,7 +136,7 @@ const ActionMenu = (props) => {
           onClick={handleClick}
           startIcon={
             <SvgColor
-              width={16}
+              width={14}
               sx={{ color: "text.disabled" }}
               src="/assets/icons/action_buttons/ic_configure.svg"
             />
@@ -144,8 +144,8 @@ const ActionMenu = (props) => {
           endIcon={
             <Iconify
               icon={`fluent:chevron-${open ? "up" : "down"}-16-filled`}
-              width="18px"
-              height="18px"
+              width="16px"
+              height="16px"
               color="text.disabled"
             />
           }
@@ -201,14 +201,14 @@ const ActionMenu = (props) => {
                   {item.iconType === "svg" && (
                     <SvgColor
                       src={item.icon}
-                      sx={{ width: 16, height: 16, color: item.iconColor }}
+                      sx={{ width: 14, height: 14, color: item.iconColor }}
                     />
                   )}
                   {item.iconType === "iconify" && (
                     <Iconify
                       icon={item.icon}
-                      width="16px"
-                      height="16px"
+                      width="14px"
+                      height="14px"
                       color={item.iconColor}
                     />
                   )}

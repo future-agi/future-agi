@@ -119,10 +119,17 @@ def test_explicit_raw_reserved_keys_do_not_become_native_session_filters(key, or
 
 
 @pytest.mark.parametrize(
-    "key", ["duration", "total_cost", "total_tokens", "traces_count"]
+    ("key", "compared"),
+    [
+        # Whole seconds, as the session graph compares.
+        ("duration", "dateDiff('second', min(start_time), max(end_time))"),
+        ("total_cost", "total_cost"),
+        ("total_tokens", "total_tokens"),
+        ("traces_count", "traces_count"),
+    ],
 )
 @pytest.mark.parametrize("source", [None, "SYSTEM_METRIC"])
-def test_native_session_aggregate_contract_is_unchanged(key, source):
+def test_native_session_aggregate_contract_is_unchanged(key, compared, source):
     item = _filter(key, 5, kind="number", operation="greater_than", source=source)
     if source is None:
         item["filter_config"].pop("col_type")
@@ -130,7 +137,7 @@ def test_native_session_aggregate_contract_is_unchanged(key, source):
     assert builder.supports_candidate_first_page()
     assert builder._bounded_scalar_span_filters() == []
     sql, params = builder.build_candidate_page_query()
-    assert f"HAVING {key} >" in _cte(sql, "sessions")
+    assert f"HAVING {compared} >" in _cte(sql, "sessions")
     assert "latest_candidate_scalar_spans AS" not in sql
     assert 5 in params.values()
 
@@ -220,7 +227,7 @@ def test_latest_physical_replay_remaps_and_all_root_metrics_are_preserved():
     assert "SELECT project_id, session_id FROM member_session_scope" in members
     usage = _cte(sql, "session_usage")
     assert "countIf(isNull(usage_cost)) > 0" in usage
-    assert "sum(usage_cost)) AS member_total_cost" in usage
+    assert "[arraySort(groupArray(usage_cost))])[1])) AS member_total_cost" in usage
     assert "sum(usage_total_tokens) AS member_total_tokens" in usage
     assert "GROUP BY project_id, member_session_id" in usage
     sessions = _cte(sql, "sessions")

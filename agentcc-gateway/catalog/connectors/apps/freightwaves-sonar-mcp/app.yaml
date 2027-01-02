@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "freightwaves-sonar-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "FreightWaves SONAR MCP"
 description: "Query real-time freight tender rejection indices (OTRI) and truckload spot rates via SONAR MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://sonar.freightwaves.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://sonar.freightwaves.com/"

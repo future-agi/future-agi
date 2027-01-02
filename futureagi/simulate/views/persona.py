@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from model_hub.utils.workspace_scope import request_organization
 from simulate.models import Persona
 from simulate.serializers.persona import (
     PersonaCreateSerializer,
@@ -41,7 +42,7 @@ def accessible_persona_queryset(request):
     resolved request workspace or global workspace access (``no_workspace_q``).
     """
     queryset = Persona.no_workspace_objects.all()
-    organization = getattr(request, "organization", None)
+    organization = request_organization(request)
     if organization is None:
         return queryset.filter(persona_type=Persona.PersonaType.SYSTEM)
 
@@ -363,9 +364,7 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="workspace")
     def workspace_personas(self, request):
         """Get only workspace-level personas"""
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
 
         workspace = getattr(request, "workspace", None)
 
@@ -415,9 +414,7 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     def _duplicate_persona(self, source_persona, request):
         """Helper method to duplicate a persona"""
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
 
         workspace = getattr(request, "workspace", None)
 
@@ -429,7 +426,19 @@ class PersonaViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,
@@ -507,9 +516,7 @@ class PersonaDuplicateView(APIView):
         if not source_persona:
             return self._gm.bad_request("Persona not found")
 
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
         workspace = getattr(request, "workspace", None)
 
         if not organization:
@@ -519,7 +526,19 @@ class PersonaDuplicateView(APIView):
         if not new_name:
             return self._gm.bad_request("Name is required in the request payload")
 
-        # Check if persona with same name already exists in workspace
+        if not workspace and hasattr(request.user, "workspace"):
+            workspace = request.user.workspace
+
+        # Check if persona with same name already exists (system or workspace)
+        system_persona_exists = Persona.no_workspace_objects.filter(
+            name__iexact=new_name,
+            persona_type=Persona.PersonaType.SYSTEM,
+        ).exists()
+        if system_persona_exists:
+            return self._gm.bad_request(
+                "A system persona with this name already exists. Please choose a different name."
+            )
+
         if workspace:
             workspace_persona_exists = Persona.no_workspace_objects.filter(
                 name__iexact=new_name,

@@ -22,6 +22,7 @@ from tracer.models.trace_investigation import (
 )
 from tracer.services.grouping.control import GroupingConflict
 from tracer.services.grouping.publish import _protected, _recount
+from tracer.services.grouping.severity import reconcile_severity_after_deprojection
 
 
 def deproject_superseded_report(
@@ -34,11 +35,14 @@ def deproject_superseded_report(
     successor = TraceInvestigationReport.no_workspace_objects.get(
         pk=successor_report_id
     )
-    if (
-        old.project_id != successor.project_id
-        or old.trace_id != successor.trace_id
-        or old.is_current
-    ):
+    if old.project_id != successor.project_id or old.trace_id != successor.trace_id:
+        raise GroupingConflict("source replacement identity is invalid")
+    return deproject_retired_report(old)
+
+
+def deproject_retired_report(old: TraceInvestigationReport) -> dict:
+    """Remove a retired report from live groups, even before a replacement exists."""
+    if old.is_current:
         raise GroupingConflict("source replacement identity is invalid")
     scope = (
         TraceGroupingScope.no_workspace_objects.select_for_update()
@@ -153,6 +157,7 @@ def deproject_superseded_report(
             ]
         )
         _recount(state, structural=True)
+        reconcile_severity_after_deprojection(issue=state, now=now)
     if states:
         scope.registry_revision = F("registry_revision") + 1
         scope.save(update_fields=["registry_revision", "updated_at"])

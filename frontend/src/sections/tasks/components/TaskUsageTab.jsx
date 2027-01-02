@@ -53,11 +53,11 @@ const StatPill = ({ label, value }) => (
     <Typography
       variant="caption"
       color="text.secondary"
-      sx={{ fontSize: "12px" }}
+      sx={{ fontSize: "11px" }}
     >
       {label}:
     </Typography>
-    <Typography variant="caption" fontWeight={600} sx={{ fontSize: "12px" }}>
+    <Typography variant="caption" fontWeight={600} sx={{ fontSize: "11px" }}>
       {value}
     </Typography>
   </Box>
@@ -71,7 +71,7 @@ const ScoreCell = ({ value }) => {
         component="span"
         variant="body2"
         color="text.disabled"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         —
       </Typography>
@@ -149,7 +149,7 @@ const RunResult = ({ run, compact = false }) => {
         >
           <Iconify
             icon="solar:danger-triangle-bold"
-            width={14}
+            width={13}
             sx={{ color: "warning.main", cursor: "help" }}
           />
         </Tooltip>
@@ -168,7 +168,7 @@ const RunTime = ({ value, compact = false }) => {
       variant="body2"
       noWrap={!compact}
       sx={{
-        fontSize: "12px",
+        fontSize: "11px",
         color: compact ? "text.secondary" : "text.disabled",
       }}
     >
@@ -331,7 +331,7 @@ const useDesktopColumns = () =>
           <Typography
             variant="body2"
             noWrap
-            sx={{ fontSize: "12px", color: "text.secondary" }}
+            sx={{ fontSize: "11px", color: "text.secondary" }}
           >
             {getValue() || "—"}
           </Typography>
@@ -348,7 +348,7 @@ const useDesktopColumns = () =>
             variant="body2"
             noWrap
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.secondary",
               fontStyle: "italic",
             }}
@@ -480,7 +480,7 @@ const DetailRow = ({
           <Typography
             variant="body2"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: color || "text.primary",
               fontFamily: mono ? "monospace" : "inherit",
               wordBreak: "break-word",
@@ -513,7 +513,7 @@ const DetailRow = ({
           >
             <Iconify
               icon="solar:copy-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.secondary" }}
             />
           </IconButton>
@@ -589,7 +589,7 @@ const ErrorDetails = ({ rawError }) => {
         >
           <Iconify
             icon={classified.icon}
-            width={16}
+            width={14}
             sx={{ color: "error.main" }}
           />
         </Box>
@@ -597,14 +597,14 @@ const ErrorDetails = ({ rawError }) => {
           <Typography
             variant="subtitle2"
             fontWeight={600}
-            sx={{ fontSize: "12px", lineHeight: 1.4, mb: 0.25 }}
+            sx={{ fontSize: "11px", lineHeight: 1.4, mb: 0.25 }}
           >
             {classified.title}
           </Typography>
           <Typography
             variant="body2"
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontFamily: "monospace",
               color: "text.secondary",
               wordBreak: "break-word",
@@ -624,7 +624,7 @@ const ErrorDetails = ({ rawError }) => {
             fontWeight={600}
             sx={{
               display: "block",
-              fontSize: "12px",
+              fontSize: "11px",
               textTransform: "none",
               letterSpacing: "0.5px",
               color: "text.disabled",
@@ -650,7 +650,7 @@ const ErrorDetails = ({ rawError }) => {
                 component="li"
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   lineHeight: 1.5,
                   color: "text.secondary",
                 }}
@@ -674,7 +674,7 @@ const ErrorDetails = ({ rawError }) => {
             border: "none",
             background: "transparent",
             color: "text.disabled",
-            fontSize: "12px",
+            fontSize: "11px",
             textTransform: "none",
             letterSpacing: "0.5px",
             fontWeight: 600,
@@ -689,7 +689,7 @@ const ErrorDetails = ({ rawError }) => {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
           />
           Raw error
         </ButtonBase>
@@ -706,7 +706,7 @@ const ErrorDetails = ({ rawError }) => {
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontFamily: "monospace",
                 color: "text.secondary",
                 whiteSpace: "pre-wrap",
@@ -778,7 +778,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
                 px: 1.5,
                 py: 0.375,
                 borderRadius: "6px",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: viewMode === m ? 600 : 400,
                 color: viewMode === m ? "text.primary" : "text.secondary",
                 backgroundColor:
@@ -798,7 +798,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:eye-linear" width={14} />}
+            startIcon={<Iconify icon="solar:eye-linear" width={13} />}
             onClick={onOpenTrace}
             sx={{ ml: "auto" }}
           >
@@ -822,7 +822,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
               options={{
                 readOnly: true,
                 minimap: { enabled: false },
-                fontSize: 12,
+                fontSize: 11,
                 fontFamily: "'Fira Code', Menlo, monospace",
                 lineNumbers: "on",
                 scrollBeyondLastLine: false,
@@ -890,7 +890,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ display: "block", py: 0.75, fontSize: "12px" }}
+                  sx={{ display: "block", py: 0.75, fontSize: "11px" }}
                 >
                   Some large fields are not shown here.
                   {onOpenTrace && " Open the trace to see the full span."}
@@ -914,7 +914,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
                 <Typography
                   variant="caption"
                   color="text.secondary"
-                  sx={{ display: "block", py: 0.75, fontSize: "12px" }}
+                  sx={{ display: "block", py: 0.75, fontSize: "11px" }}
                 >
                   {`Ran on ${detail.ran_on_label}`}
                 </Typography>
@@ -994,7 +994,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
                         mt: 1.5,
                         mb: 0.5,
                         display: "block",
-                        fontSize: "12px",
+                        fontSize: "11px",
                         textTransform: "none",
                         letterSpacing: "0.5px",
                         color: "text.disabled",
@@ -1035,7 +1035,7 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
                     </Typography>
                     <Box
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         color: "text.secondary",
                         lineHeight: 1.6,
                       }}
@@ -1056,6 +1056,18 @@ const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
 // Usage runs completed without an execution error, regardless of verdict.
 const NO_COMPLETED_RUNS_MESSAGE = "No completed evaluation runs in this period";
 
+const PRESET_PERIOD_MS = {
+  "30m": 30 * 60 * 1000,
+  "1h": 60 * 60 * 1000,
+  "6h": 6 * 60 * 60 * 1000,
+  "1d": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000,
+  "90d": 90 * 24 * 60 * 60 * 1000,
+  "180d": 180 * 24 * 60 * 60 * 1000,
+  "365d": 365 * 24 * 60 * 60 * 1000,
+};
+
 // ── Main ──
 const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
   const theme = useTheme();
@@ -1064,6 +1076,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
 
   const [dateOption, setDateOption] = useState(DATE_OPTION.THIRTY_DAYS);
   const [dateFilter, setDateFilter] = useState(null);
+  const [pinnedPresetRange, setPinnedPresetRange] = useState(null);
   const [page, setPage] = useState(0);
   // Default to 50 per page — tasks typically have many runs and 25 felt
   // too narrow once users started exploring all-time data.
@@ -1099,6 +1112,8 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
     evalId: apiEvalId,
     dateRange: explicitDateRange,
   });
+  const logsDateRange =
+    explicitDateRange || (page > 0 ? pinnedPresetRange : undefined);
   const {
     data: logsData,
     isLoading: logsLoading,
@@ -1110,17 +1125,37 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
     pageSize,
     period,
     evalId: apiEvalId,
-    dateRange: explicitDateRange,
+    dateRange: logsDateRange,
   });
+
+  useEffect(() => {
+    if (
+      typeof logsData?.current_page === "number" &&
+      logsData.current_page >= 1 &&
+      logsData.current_page - 1 !== page
+    ) {
+      setPage(logsData.current_page - 1);
+      if (logsData.current_page === 1) {
+        setPinnedPresetRange(null);
+      }
+    }
+  }, [logsData?.current_page, page]);
 
   const stats = chartData?.stats || {};
   const chart = chartData?.chart || [];
   const evalsList = chartData?.evals || [];
   const logItems = logsData?.results || [];
-  const totalLogs = logsData?.count || 0;
-  const logsCountIsLowerBound = !!logsData?.count_is_lower_bound;
   const summaryIsSampled = !!stats.runs_period_is_lower_bound;
   const lowerBoundSuffix = summaryIsSampled ? "+" : "";
+  // The table's read counts only up to the row after its page. The chart's
+  // read of the same period and evaluation counted every run, unless sampled.
+  const summaryHasTotal =
+    !!logsData?.count_is_lower_bound &&
+    !summaryIsSampled &&
+    stats.runs_period >= logsData.count;
+  const totalLogs = summaryHasTotal ? stats.runs_period : logsData?.count || 0;
+  const logsCountIsLowerBound =
+    !!logsData?.count_is_lower_bound && !summaryHasTotal;
   const hasMoreLogs = !!logsData?.has_more;
   const pageLimitReached = !!logsData?.page_limit_reached;
   // The server flags only its last allowed page, so the runs browsed up to
@@ -1331,6 +1366,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
               dateOption={dateOption}
               setDateOption={(opt) => {
                 setDateOption(opt);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}
@@ -1338,6 +1374,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 // The custom range feeds the API query, so editing it while on
                 // page N can land past the end of the new result set.
                 setDateFilter(range);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}
@@ -1349,12 +1386,13 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 value={evalIdFilter}
                 onChange={(e) => {
                   setEvalIdFilter(e.target.value);
+                  setPinnedPresetRange(null);
                   setPage(0);
                   closeDetail();
                 }}
                 size="small"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   height: 32,
                   minWidth: 180,
                 }}
@@ -1478,7 +1516,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 <Typography
                   variant="caption"
                   color="warning.main"
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   Showing the most recent {browsedRunCount.toLocaleString()}{" "}
                   runs. Narrow the date range or pick one evaluation to see
@@ -1489,7 +1527,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {totalLogs.toLocaleString()}
                   {logsCountIsLowerBound ? "+" : ""} total run
@@ -1557,12 +1595,23 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 alignItems: "center",
                 justifyContent: "space-between",
                 color: "warning.main",
-                fontSize: 12,
+                fontSize: 11,
                 py: 0.5,
               }}
             >
               {QUERY_FAILED_RETRY_MESSAGE}
-              <Button size="small" onClick={() => retryLogs()}>
+              <Button
+                size="small"
+                onClick={() => {
+                  if (page > 0) {
+                    setPinnedPresetRange(null);
+                    setPage(0);
+                    closeDetail();
+                  } else {
+                    retryLogs();
+                  }
+                }}
+              >
                 Retry
               </Button>
             </Box>
@@ -1573,11 +1622,28 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
               pageSize={pageSize}
               total={paginationTotal}
               onPageChange={(p) => {
+                if (p === 0) {
+                  setPinnedPresetRange(null);
+                } else if (!explicitDateRange && !pinnedPresetRange) {
+                  const newestTs = Date.parse(
+                    logsData?.results?.[0]?.created_at || "",
+                  );
+                  const endMs = Number.isFinite(newestTs)
+                    ? newestTs + 1
+                    : Date.now();
+                  const spanMs =
+                    PRESET_PERIOD_MS[period] || PRESET_PERIOD_MS["30d"];
+                  setPinnedPresetRange([
+                    new Date(endMs - spanMs).toISOString(),
+                    new Date(endMs).toISOString(),
+                  ]);
+                }
                 setPage(p);
                 closeDetail();
               }}
               onPageSizeChange={(s) => {
                 setPageSize(s);
+                setPinnedPresetRange(null);
                 setPage(0);
                 closeDetail();
               }}
@@ -1651,7 +1717,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                     disabled={detailIndex === 0}
                     onClick={() => showRunAt(detailIndex - 1)}
                   >
-                    <Iconify icon="solar:arrow-up-linear" width={16} />
+                    <Iconify icon="solar:arrow-up-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1664,7 +1730,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                     disabled={detailIndex >= visibleLogs.length - 1}
                     onClick={() => showRunAt(detailIndex + 1)}
                   >
-                    <Iconify icon="solar:arrow-down-linear" width={16} />
+                    <Iconify icon="solar:arrow-down-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1683,7 +1749,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -1698,7 +1764,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -1715,7 +1781,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontFamily: "monospace", fontSize: "12px" }}
+                  sx={{ fontFamily: "monospace", fontSize: "11px" }}
                 >
                   {detailRow.id?.slice(0, 12)}
                 </Typography>
@@ -1727,7 +1793,7 @@ const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
                   size="small"
                   onClick={closeDetail}
                 >
-                  <Iconify icon="solar:close-linear" width={16} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               </Tooltip>
             </Box>

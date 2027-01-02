@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sivella
+version: 1.0.0
+name: Sivella
+description: 'Read and update a Sivella household: tasks, calendar, budget, reminders, decisions and memory.'
+vendor:
+  name: Sivella
+  domains:
+  - sivella.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://sivella.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://sivella.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude
